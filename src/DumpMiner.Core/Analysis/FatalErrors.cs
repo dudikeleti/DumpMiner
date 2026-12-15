@@ -26,6 +26,25 @@ public enum FatalErrorKind
     NativeCrash,
 }
 
+/// <summary>Where the methods of a recursion that overflowed a stack were read. New values may be added.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<RecursionSource>))]
+public enum RecursionSource
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The frames of the thread's stack walk.</summary>
+    StackWalk,
+
+    /// <summary>
+    /// Return addresses into managed code in the thread's stack memory, read because the stack walk stopped before the
+    /// recursion: each address that a call pushed names the method that made the call. Only addresses that follow a call
+    /// instruction and that the stack holds at least 64 times are read, and their methods must repeat in a cycle at least
+    /// 64 times in a row.
+    /// </summary>
+    ReturnAddresses,
+}
+
 /// <summary>A thread on which the runtime ended the process without an exception that code threw.</summary>
 /// <param name="Kind">What ended the process.</param>
 /// <param name="OSThreadId">The OS ID of the thread.</param>
@@ -73,6 +92,10 @@ internal static class FatalErrors
     // A cycle is a cycle when it repeats at least this many times in a row.
     private const int MinRepeats = 3;
 
+    // A cycle read from return addresses must repeat many more times: stack memory can hold stale values, and an
+    // overflowed stack holds thousands of the calls of a recursion.
+    internal const int MinReadRepeats = 64;
+
     /// <summary>The threads a fatal error ended; at most one when the dump's crash record names a thread.</summary>
     public static IReadOnlyList<FatalError> Find(CrashRecord crash, ThreadStacks stacks, Func<ClrThread, ExceptionEvidence?> exceptionOf, CancellationToken cancellationToken)
     {
@@ -86,11 +109,11 @@ internal static class FatalErrors
             ThreadActivity? recorded = stacks.Activities.FirstOrDefault(a => a.Thread.OSThreadId == crash.OSThreadId);
             if (recorded is null)
             {
-                return IsCrash(crash) ? [Create(FatalErrorKind.NativeCrash, crash, activity: null, exception: null, stacks)] : [];
+                return IsCrash(crash) ? [Create(FatalErrorKind.NativeCrash, crash, activity: null, exception: null, stacks, cancellationToken)] : [];
             }
 
             ExceptionEvidence? thrown = exceptionOf(recorded.Thread);
-            return Classify(recorded, thrown, crash) is { } kind ? [Create(kind, crash, recorded, thrown, stacks)] : [];
+            return Classify(recorded, thrown, crash) is { } kind ? [Create(kind, crash, recorded, thrown, stacks, cancellationToken)] : [];
         }
 
         List<FatalError> found = [];
@@ -100,7 +123,7 @@ internal static class FatalErrors
             ExceptionEvidence? thrown = exceptionOf(activity.Thread);
             if (Classify(activity, thrown, crash: null) is { } kind)
             {
-                found.Add(Create(kind, crash: null, activity, thrown, stacks));
+                found.Add(Create(kind, crash: null, activity, thrown, stacks, cancellationToken));
             }
         }
 
@@ -180,19 +203,15 @@ internal static class FatalErrors
 
     private static bool IsFailFast(ClrMethod method) => method is { Name: "FailFast", Type.Name: "System.Environment" } && ClrMapping.IsCoreLibrary(method);
 
-    private static FatalError Create(FatalErrorKind kind, CrashRecord? crash, ThreadActivity? activity, ExceptionEvidence? exception, ThreadStacks stacks)
+    private static FatalError Create(FatalErrorKind kind, CrashRecord? crash, ThreadActivity? activity, ExceptionEvidence? exception, ThreadStacks stacks, CancellationToken cancellationToken)
     {
         uint osThreadId = activity?.Thread.OSThreadId ?? crash!.OSThreadId;
         IReadOnlyList<ClrStackFrame> frames = activity?.Frames ?? [];
-        ClrStackFrame? caller = kind == FatalErrorKind.FailFast
-            ? frames.FirstOrDefault(f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } m } && !IsFailFast(m))
-            : frames.FirstOrDefault(f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: not null });
-        ClrMethod? nativeMethod = kind == FatalErrorKind.NativeCrash
-            ? frames.TakeWhile(f => f.Kind != ClrStackFrameKind.ManagedMethod).FirstOrDefault(f => f is { FrameName: "InlinedCallFrame", Method: not null })?.Method
-            : null;
-        IReadOnlyList<string> recursion = kind == FatalErrorKind.StackOverflow && activity is not null && stacks.GroupOf(activity.Thread) is { } group
-            ? Recursion([.. group.Frames.Where(f => f.Kind == FrameKind.Managed).Select(f => f.Name)])
-            : [];
+        ClrMethod? caller = Caller(frames, kind);
+        ClrMethod? nativeMethod = kind == FatalErrorKind.NativeCrash ? NativeMethod(frames) : null;
+        (IReadOnlyList<string> recursion, RecursionSource? source, int? returnAddresses) = kind == FatalErrorKind.StackOverflow && activity is not null
+            ? RecursionOn(activity.Thread, stacks, cancellationToken)
+            : ([], null, null);
         string? message = kind == FatalErrorKind.FailFast && activity is not null
             ? FailFastMessage(activity.Thread) ?? exception?.Exception.Message
             : null;
@@ -211,11 +230,81 @@ internal static class FatalErrors
             Thread = activity is null ? null : ClrMapping.Thread(activity.Thread),
             OSThreadId = osThreadId,
             Recursion = recursion,
+            RecursionSource = source,
+            ReturnAddresses = returnAddresses,
             Message = message,
             NativeMethod = nativeMethod is null ? null : ClrMapping.Method(nativeMethod),
-            Caller = caller?.Method is { } callerMethod ? ClrMapping.Method(callerMethod) : null,
+            Caller = caller is null ? null : ClrMapping.Method(caller),
         };
         return new FatalError(kind, osThreadId, activity, crash is null ? null : CrashEvidenceOf(crash), exception, evidence);
+    }
+
+    /// <summary>
+    /// The managed method that called <c>Environment.FailFast</c>, or the native code that crashed: the innermost managed
+    /// frame outside <c>Environment.FailFast</c> and outside the stubs the runtime makes, such as the IL stub of a
+    /// P/Invoke, which run no code of the program.
+    /// </summary>
+    private static ClrMethod? Caller(IReadOnlyList<ClrStackFrame> frames, FatalErrorKind kind) => frames
+        .FirstOrDefault(f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } m } && !IsStub(m) && !(kind == FatalErrorKind.FailFast && IsFailFast(m)))?.Method;
+
+    /// <summary>
+    /// The method through which managed code called the native code that crashed: the method of the first
+    /// <c>InlinedCallFrame</c> above the innermost managed frame of the program, other than a stub.
+    /// </summary>
+    private static ClrMethod? NativeMethod(IReadOnlyList<ClrStackFrame> frames) => frames
+        .TakeWhile(f => f.Kind != ClrStackFrameKind.ManagedMethod || f.Method is { } m && IsStub(m))
+        .FirstOrDefault(f => f is { FrameName: "InlinedCallFrame", Method: { } m } && !IsStub(m))?.Method;
+
+    private static bool IsStub(ClrMethod method) => IsStub(method.Type.Name, method.Name);
+
+    /// <summary>
+    /// Whether a method is a stub the runtime makes, such as <c>IL_STUB_PInvoke</c>, which marshals the arguments of a
+    /// P/Invoke: its class is <c>ILStubClass</c>, or <c>DomainBoundILStubClass</c> on .NET Framework, whose name the
+    /// runtime does not always give.
+    /// </summary>
+    internal static bool IsStub(string? typeName, string? methodName) =>
+        methodName?.StartsWith("IL_STUB", StringComparison.Ordinal) == true || typeName is "ILStubClass" or "DomainBoundILStubClass";
+
+    /// <summary>
+    /// The recursion that overflowed the thread's stack: read from its frames, or, when the stack walk stopped before the
+    /// recursion, from the return addresses on the stack (see <see cref="ReadRecursion"/>). The walk stopped before it when
+    /// it ended by itself within the frames kept of a stack, without a frame of any method of the recursion read.
+    /// </summary>
+    private static (IReadOnlyList<string> Methods, RecursionSource? Source, int? ReturnAddresses) RecursionOn(ClrThread thread, ThreadStacks stacks, CancellationToken cancellationToken)
+    {
+        if (stacks.GroupOf(thread) is not { } group)
+        {
+            return ([], null, null);
+        }
+
+        string[] walked = [.. group.Frames.Where(f => f.Kind == FrameKind.Managed).Select(f => f.Name)];
+        if (Recursion(walked) is { Count: > 0 } recursion)
+        {
+            return (recursion, RecursionSource.StackWalk, null);
+        }
+
+        return group.FrameCount <= ClrMapping.MaxFrames && ReadRecursion(thread, cancellationToken) is { } read && !read.Methods.Any(walked.Contains)
+            ? (read.Methods, RecursionSource.ReturnAddresses, read.ReturnAddresses)
+            : ([], null, null);
+    }
+
+    /// <summary>
+    /// The recursion that return addresses on the thread's stack show, without its stack walk: its methods in the order
+    /// they call each other, and how many return addresses in a row return into them. Null when no cycle of up to 16
+    /// methods repeats at least 64 times in a row, starting within the innermost 32 return addresses of those that the
+    /// stack holds at least 64 times.
+    /// </summary>
+    internal static (IReadOnlyList<string> Methods, int ReturnAddresses)? ReadRecursion(ClrThread thread, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> names = ReturnAddresses.Repeated(thread, MinReadRepeats, cancellationToken);
+        if (Cycle(names, MinReadRepeats) is not var (start, length, run))
+        {
+            return null;
+        }
+
+        // A return address belongs to the method that made the call, so the innermost frame of the cycle, which the cycle
+        // starts with when it is read from frames, is the one the first of them called: the method before it in the cycle.
+        return (Methods([names[start + length - 1], .. names.Skip(start).Take(length - 1)]), run + length);
     }
 
     private static CrashEvidence CrashEvidenceOf(CrashRecord crash) => new()
@@ -261,7 +350,15 @@ internal static class FatalErrors
     /// that repeats over the most frames is taken, and of those the shortest. A method that appears twice in the cycle is
     /// listed once.
     /// </summary>
-    internal static IReadOnlyList<string> Recursion(IReadOnlyList<string> names)
+    internal static IReadOnlyList<string> Recursion(IReadOnlyList<string> names) =>
+        Cycle(names, MinRepeats) is var (start, length, _) ? Methods(names.Skip(start).Take(length)) : [];
+
+    /// <summary>
+    /// Where the cycle that <see cref="Recursion"/> looks for starts in <paramref name="names"/>, how many entries it has,
+    /// and how many entries from its start equal the entry one cycle further; null when no cycle repeats at least
+    /// <paramref name="minRepeats"/> times.
+    /// </summary>
+    private static (int Start, int Length, int Run)? Cycle(IReadOnlyList<string> names, int minRepeats)
     {
         (int Length, int Start, int Run) best = (0, 0, 0);
         for (int length = 1; length <= MaxCycle; length++)
@@ -274,20 +371,16 @@ internal static class FatalErrors
                     run++;
                 }
 
-                if (run >= length * (MinRepeats - 1) && run > best.Run)
+                if (run >= length * (minRepeats - 1) && run > best.Run)
                 {
                     best = (length, start, run);
                 }
             }
         }
 
-        if (best.Length == 0)
-        {
-            return [];
-        }
-
-        // The stack lists callees first, so the methods are reversed into the order they call each other.
-        List<string> cycle = [.. names.Skip(best.Start).Take(best.Length).Reverse().Distinct(StringComparer.Ordinal)];
-        return cycle;
+        return best.Length == 0 ? null : (best.Start, best.Length, best.Run);
     }
+
+    // The stack lists callees first, so the methods are reversed into the order they call each other.
+    private static List<string> Methods(IEnumerable<string> innermostFirst) => [.. innermostFirst.Reverse().Distinct(StringComparer.Ordinal)];
 }

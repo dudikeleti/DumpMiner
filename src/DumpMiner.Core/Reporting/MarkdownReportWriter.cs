@@ -157,6 +157,11 @@ public static class MarkdownReportWriter
                 {
                     writer.WriteLine();
                     writer.WriteLine($"Cycle of calls: {Escape(string.Join(" -> ", fatal.Recursion))}.");
+                    if (fatal is { RecursionSource: RecursionSource.ReturnAddresses, ReturnAddresses: { } returnAddresses })
+                    {
+                        writer.WriteLine();
+                        writer.WriteLine(string.Create(Invariant, $"Read from {returnAddresses:N0} return addresses on the stack: the stack walk stopped before the recursion."));
+                    }
                 }
 
                 if (fatal.Caller is { } caller)

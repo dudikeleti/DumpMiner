@@ -227,8 +227,9 @@ internal sealed class UnhandledExceptionRule : IRule
             subjects: subjects,
             evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>()],
             messageFormat: confidence == Confidence.High ? null : crashId is null ? StoppedAtThrow : WrittenFor,
-            doubt: confidence == Confidence.High
-                ? null
+            doubt: confidence == Confidence.High ? null
+                // The sentence already says that no handler had run.
+                : crashId is null ? "The dump does not record a crash, so a handler may still have caught the exception."
                 : "A dump can be written when an exception is raised, before any handler runs, so the exception may still have been caught.");
     }
 }

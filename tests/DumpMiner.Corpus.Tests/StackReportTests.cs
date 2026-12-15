@@ -47,6 +47,13 @@ public sealed class StackReportTests
 
             Assert.NotEqual(StackRootsNote.NoThreadContext, report.RootsNote);
 
+            // A walk that finds no frame is said to, rather than shown as an empty stack.
+            if (frames.Length == 0)
+            {
+                Assert.Equal((StackRootsNote.NoFrames, 0), (report.RootsNote, report.Frames.Total));
+                continue;
+            }
+
             Assert.Equal((thread.OSThreadId, Hex.Address(thread.Address)), (report.Thread!.OSThreadId, report.Thread.Address));
             Assert.Equal((frames.Length, 0, false), (report.Frames.Total, report.Frames.Skip, report.Frames.Truncated));
             Assert.Equal(

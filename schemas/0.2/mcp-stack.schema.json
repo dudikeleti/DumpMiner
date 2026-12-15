@@ -715,6 +715,10 @@
           "description": "The dump holds no registers for the thread, so its stack cannot be walked: the report lists neither frames nor roots."
         },
         {
+          "const": "no-frames",
+          "description": "The walk from the registers the dump saved for the thread found no frame, so the report lists neither frames nor roots: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows."
+        },
+        {
           "type": "null"
         }
       ],

@@ -134,7 +134,7 @@ public sealed class GroundingContextTests
             "field", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
             "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "links", "lockObject", "locks",
             "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "method", "name", "nativeMethod", "notChecked", "operationName", "os", "osThreadId",
-            "outcome", "owner", "parentSpanId", "problem", "reasonCode", "recursion", "relation", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
+            "outcome", "owner", "parentSpanId", "problem", "reasonCode", "recursion", "recursionSource", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
             "spanId", "startTime", "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
             "unit", "value", "verdict", "version", "waiters",
         ];
@@ -144,7 +144,13 @@ public sealed class GroundingContextTests
         {
             Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
             {
-                ["E9"] = fatal with { NativeMethod = new MethodRef { Name = "Shop.Native.Memset" }, Recursion = ["Shop.Menu.Trail"] },
+                ["E9"] = fatal with
+                {
+                    NativeMethod = new MethodRef { Name = "Shop.Native.Memset" },
+                    Recursion = ["Shop.Menu.Trail"],
+                    RecursionSource = RecursionSource.ReturnAddresses,
+                    ReturnAddresses = 10_701,
+                },
                 ["E10"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005" },
             },
             Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10"] }],

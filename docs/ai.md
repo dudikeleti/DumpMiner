@@ -87,7 +87,8 @@ contains:
 - the evidence those findings and rules cite: thread groups, exceptions, lock
   tables, object paths, counters, GC state, crash details (the crashing
   thread, signal and exception code), fatal errors (what ended the process,
-  the methods of a stack overflow's recursion, and the method that called
+  the methods of a stack overflow's recursion and whether they were read from
+  return addresses on the stack, and the method that called
   `Environment.FailFast` or native code, by name) and activities (the trace and
   span IDs, operation name and start time of the work a thread was doing). A
   stack keeps its 12 innermost frames.

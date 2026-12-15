@@ -80,12 +80,13 @@ internal sealed class AnalysisState : IDisposable
 
     public LockTable Locks => _locks.Value;
 
-    public CrashRecord Crash => _crash.Value;
+    /// <summary>What the dump records of a crash: as the dump's file says, or, in a test, as the test says.</summary>
+    public CrashRecord Crash { get => _crash.Value; internal init => _crash = new(value); }
 
     public IReadOnlyDictionary<ulong, DispatchedException>? Dispatched => _dispatched.Value;
 
-    /// <summary>The threads on which the runtime ended the process without an exception that code threw.</summary>
-    public IReadOnlyList<FatalError> FatalErrors => _fatalErrors.Value;
+    /// <summary>The threads on which the runtime ended the process without an exception that code threw; in a test, as the test says.</summary>
+    public IReadOnlyList<FatalError> FatalErrors { get => _fatalErrors.Value; internal init => _fatalErrors = new(value); }
 
     /// <summary>
     /// The exception a live thread is throwing, as one evidence instance however many rules cite it: the one the runtime

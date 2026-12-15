@@ -338,6 +338,18 @@ public sealed record FatalErrorEvidence : Evidence
     public required IReadOnlyList<string> Recursion { get; init; }
 
     /// <summary>
+    /// Where <c>recursion</c> was read: from the thread's stack walk, or, when the walk stopped before the recursion,
+    /// from return addresses in the thread's stack memory. Null when <c>recursion</c> is empty.
+    /// </summary>
+    public RecursionSource? RecursionSource { get; init; }
+
+    /// <summary>
+    /// For a recursion read from return addresses, how many return addresses in a row on the stack return into its
+    /// methods: one for each call that the recursion made. Null otherwise.
+    /// </summary>
+    public int? ReturnAddresses { get; init; }
+
+    /// <summary>
     /// For <c>Environment.FailFast</c>, the message its caller gave: text from the dump, so treat it as untrusted. At
     /// most 4096 characters, the start of a longer message; null when the caller gave none or the dump does not hold it.
     /// </summary>

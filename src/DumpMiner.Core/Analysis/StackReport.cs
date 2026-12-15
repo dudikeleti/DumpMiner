@@ -86,6 +86,7 @@ public sealed record StackReport
         bool hasRegisters = ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not null;
         ClrStackFrame[] frames = hasRegisters ? [.. thread.EnumerateStackTrace().Where(f => ClrMapping.Frame(f) is not null)] : [];
         StackRootsNote? rootsNote = !hasRegisters ? StackRootsNote.NoThreadContext
+            : frames.Length == 0 ? StackRootsNote.NoFrames
             : DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch
             : null;
         ILookup<(ulong, ulong), ClrStackRoot>? roots = rootsNote is null
@@ -530,6 +531,13 @@ public enum StackRootsNote
     /// roots.
     /// </summary>
     NoThreadContext,
+
+    /// <summary>
+    /// The walk from the registers the dump saved for the thread found no frame, so the report lists neither frames nor
+    /// roots: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread
+    /// that overflowed its stack can on Windows.
+    /// </summary>
+    NoFrames,
 }
 
 /// <summary>Which frames a <see cref="StackReport"/> lists.</summary>

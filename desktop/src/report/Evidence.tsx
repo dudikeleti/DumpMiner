@@ -342,6 +342,15 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                                     ))}
                                 </ol>
                             </dd>
+                            {evidence.recursionSource === 'return-addresses' && evidence.returnAddresses !== null && (
+                                <>
+                                    <dt>Read from</dt>
+                                    <dd>
+                                        {evidence.returnAddresses.toLocaleString('en-US')} return addresses on the stack: the stack walk stopped before the
+                                        recursion
+                                    </dd>
+                                </>
+                            )}
                         </>
                     )}
                     {evidence.caller !== null && (

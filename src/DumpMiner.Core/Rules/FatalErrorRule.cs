@@ -17,6 +17,8 @@ internal sealed class FatalErrorRule : IRule
     private static readonly CompositeFormat CalledItselfAtLeast = CompositeFormat.Parse("Thread {0} ended the process with a stack overflow: {1} called itself until the stack ran out, at least {2} frames deep.");
     private static readonly CompositeFormat Cycle = CompositeFormat.Parse("Thread {0} ended the process with a stack overflow: {1} called each other in a cycle until the stack ran out, {2} frames deep.");
     private static readonly CompositeFormat CycleAtLeast = CompositeFormat.Parse("Thread {0} ended the process with a stack overflow: {1} called each other in a cycle until the stack ran out, at least {2} frames deep.");
+    private static readonly CompositeFormat ReadCalledItself = CompositeFormat.Parse("Thread {0} ended the process with a stack overflow: {1} called itself until the stack ran out. The stack walk stopped before the recursion, so the calls were read from {2} return addresses on the stack.");
+    private static readonly CompositeFormat ReadCycle = CompositeFormat.Parse("Thread {0} ended the process with a stack overflow: {1} called each other in a cycle until the stack ran out. The stack walk stopped before the recursion, so the calls were read from {2} return addresses on the stack.");
     private static readonly CompositeFormat NoRecursion = CompositeFormat.Parse("Thread {0} ended the process with a stack overflow in {1}; no method on its stack calls itself.");
     private static readonly CompositeFormat OverflowWithoutFrames = CompositeFormat.Parse("Thread {0} ended the process with a stack overflow; its stack shows no managed frame, so the method that recursed is not known.");
     private static readonly CompositeFormat FailFastWithMessage = CompositeFormat.Parse("Thread {0} ended the process: {1} called Environment.FailFast with the message \"{2}\".");
@@ -27,6 +29,10 @@ internal sealed class FatalErrorRule : IRule
     private static readonly CompositeFormat CalledFrom = CompositeFormat.Parse("Thread {0} ended the process with {1} in native code called from {2}.");
     private static readonly CompositeFormat NoManagedFrame = CompositeFormat.Parse("Thread {0} ended the process with {1} in native code; its stack shows no managed frame.");
     private static readonly CompositeFormat NativeThread = CompositeFormat.Parse("OS thread {0}, which runs no managed code, ended the process with {1}.");
+    private static readonly CompositeFormat WrittenThroughNativeMethod = CompositeFormat.Parse("The dump was written for {1} on thread {0}, in native code that {2} called through {3}.");
+    private static readonly CompositeFormat WrittenCalledFrom = CompositeFormat.Parse("The dump was written for {1} on thread {0}, in native code called from {2}.");
+    private static readonly CompositeFormat WrittenWithoutManagedFrame = CompositeFormat.Parse("The dump was written for {1} on thread {0}, in native code; its stack shows no managed frame.");
+    private static readonly CompositeFormat WrittenOnNativeThread = CompositeFormat.Parse("The dump was written for {1} on OS thread {0}, which runs no managed code.");
     private static readonly CompositeFormat FatalThroughNativeMethod = CompositeFormat.Parse("Thread {0} ended the process with a fatal error in native code that {1} called through {2}.");
     private static readonly CompositeFormat FatalCalledFrom = CompositeFormat.Parse("Thread {0} ended the process with a fatal error in native code called from {1}.");
     private static readonly CompositeFormat FatalWithoutFrames = CompositeFormat.Parse("Thread {0} ended the process with a fatal error in native code; its stack shows no managed frame.");
@@ -41,19 +47,23 @@ internal sealed class FatalErrorRule : IRule
         Description =
             "Reports a process that the runtime ended without an exception that code threw: a stack overflow, a call to "
             + "Environment.FailFast, or a crash in native code. A stack overflow names the methods that called each other "
-            + "until the stack ran out; Environment.FailFast, its caller, message and exception; a native crash, the signal "
-            + "or exception code and the managed code that called into native code. A Linux core records the thread whose "
-            + "signal ended the process, and then the finding has high confidence; so does a Windows minidump's exception "
-            + "record of a stack overflow or a fail-fast. Without such a record, as in the crash dumps the runtime writes on "
-            + "Windows and macOS, the thread is the one that holds the runtime's own exception for the error, with medium "
-            + "confidence, and so is a native crash that a Windows minidump's exception record names, which a tool may have "
-            + "written before native code handled it.",
+            + "until the stack ran out, read from return addresses on the stack when the stack walk stops before them; "
+            + "Environment.FailFast, its caller, message and exception; a native crash, the signal or exception code and "
+            + "the managed code that called into native code. A Linux core records the thread whose signal ended the "
+            + "process, and then the finding has high confidence; so does a Windows minidump's exception record of a stack "
+            + "overflow or a fail-fast. Without such a record, as in the crash dumps the runtime writes on Windows and "
+            + "macOS, the thread is the one that holds the runtime's own exception for the error, with medium confidence. "
+            + "A native crash that a Windows minidump's exception record names has medium confidence too, and its sentence "
+            + "says only that the dump was written for the exception, because a tool may have written it before native code "
+            + "handled the exception.",
         MessageFormat = CalledItself,
         OtherMessageFormats =
         [
-            CalledItselfAtLeast, Cycle, CycleAtLeast, NoRecursion, OverflowWithoutFrames,
+            CalledItselfAtLeast, Cycle, CycleAtLeast, ReadCalledItself, ReadCycle, NoRecursion, OverflowWithoutFrames,
             FailFastWithMessage, FailFastWithException, FailFastWithBoth, FailFastAlone,
-            ThroughNativeMethod, CalledFrom, NoManagedFrame, NativeThread, FatalThroughNativeMethod, FatalCalledFrom, FatalWithoutFrames,
+            ThroughNativeMethod, CalledFrom, NoManagedFrame, NativeThread,
+            WrittenThroughNativeMethod, WrittenCalledFrom, WrittenWithoutManagedFrame, WrittenOnNativeThread,
+            FatalThroughNativeMethod, FatalCalledFrom, FatalWithoutFrames,
         ],
     };
 
@@ -118,6 +128,18 @@ internal sealed class FatalErrorRule : IRule
     {
         ThreadGroupEvidence? stack = error.Activity is { } activity ? context.Stacks.GroupOf(activity.Thread) : null;
         string? doubt = error.Recorded ? null : $"{NoRecord}; that this one overflowed its stack rests on the runtime's stack overflow exception, which it holds.";
+        IReadOnlyList<string> recursion = error.Evidence.Recursion;
+        if (error.Evidence is { RecursionSource: RecursionSource.ReturnAddresses, ReturnAddresses: { } returnAddresses })
+        {
+            subjects.AddRange(recursion.Select(Subject.Method));
+            return (recursion.Count == 1 ? ReadCalledItself : ReadCycle,
+            [
+                thread,
+                new MessageArgument { Text = RuleSupport.List(recursion), EvidenceId = errorId },
+                new MessageArgument { Text = returnAddresses.ToString("N0", CultureInfo.InvariantCulture), EvidenceId = errorId },
+            ], doubt);
+        }
+
         if (stack?.Frames.FirstOrDefault(f => f.Kind == FrameKind.Managed) is not { } innermost)
         {
             return (OverflowWithoutFrames, [thread], error.Recorded
@@ -125,7 +147,6 @@ internal sealed class FatalErrorRule : IRule
                 : $"{NoRecord}, and the thread's stack shows no managed frame; that it overflowed its stack rests on the runtime's stack overflow exception, which it holds.");
         }
 
-        IReadOnlyList<string> recursion = error.Evidence.Recursion;
         if (recursion.Count == 0)
         {
             subjects.Add(Subject.Method(innermost.Name));
@@ -211,15 +232,26 @@ internal sealed class FatalErrorRule : IRule
         }
 
         var code = new MessageArgument { Text = CrashText.Describe(context.Crash), EvidenceId = crashId };
-        string? firstChance = context.Crash.Kind == CrashRecordKind.Exception
-            ? "A tool can write a dump when an exception is raised, before native code that handles it runs, so the process may have gone on."
-            : null;
+        if (context.Crash.Kind == CrashRecordKind.Exception)
+        {
+            // A tool can write the dump at the first chance to handle the exception, so the sentence does not say that the
+            // process ended.
+            const string FirstChance = "A tool can write a dump when an exception is raised, before native code that handles it runs, so the process may have gone on.";
+            return (error.Activity, callerArgument, nativeArgument) switch
+            {
+                (null, _, _) => (WrittenOnNativeThread, [thread, code], FirstChance),
+                (_, { } from, { } via) => (WrittenThroughNativeMethod, [thread, code, from, via], FirstChance),
+                (_, { } from, null) => (WrittenCalledFrom, [thread, code, from], FirstChance),
+                _ => (WrittenWithoutManagedFrame, [thread, code], FirstChance),
+            };
+        }
+
         return (error.Activity, callerArgument, nativeArgument) switch
         {
-            (null, _, _) => (NativeThread, [thread, code], firstChance),
-            (_, { } from, { } via) => (ThroughNativeMethod, [thread, code, from, via], firstChance),
-            (_, { } from, null) => (CalledFrom, [thread, code, from], firstChance),
-            _ => (NoManagedFrame, [thread, code], firstChance),
+            (null, _, _) => (NativeThread, [thread, code], null),
+            (_, { } from, { } via) => (ThroughNativeMethod, [thread, code, from, via], null),
+            (_, { } from, null) => (CalledFrom, [thread, code, from], null),
+            _ => (NoManagedFrame, [thread, code], null),
         };
     }
 }

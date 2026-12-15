@@ -62,7 +62,14 @@ public sealed class MarkdownReportWriterTests
         {
             Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
             {
-                ["E9"] = fatal with { Message = "Out of *balance*", NativeMethod = new MethodRef { Name = "Shop.Native.Memset" }, Recursion = ["Shop.Menu.Trail", "Shop.Menu.Prefix"] },
+                ["E9"] = fatal with
+                {
+                    Message = "Out of *balance*",
+                    NativeMethod = new MethodRef { Name = "Shop.Native.Memset" },
+                    Recursion = ["Shop.Menu.Trail", "Shop.Menu.Prefix"],
+                    RecursionSource = RecursionSource.ReturnAddresses,
+                    ReturnAddresses = 10_701,
+                },
             },
         };
 
@@ -70,6 +77,7 @@ public sealed class MarkdownReportWriterTests
 
         Assert.Contains("Error: fail fast, on thread 4 (OS 0x4d2).", markdown, StringComparison.Ordinal);
         Assert.Contains("Cycle of calls: Shop.Menu.Trail -\\> Shop.Menu.Prefix.", markdown, StringComparison.Ordinal);
+        Assert.Contains("Read from 10,701 return addresses on the stack: the stack walk stopped before the recursion.", markdown, StringComparison.Ordinal);
         Assert.Contains("Caller: Shop.Ledger.Post.", markdown, StringComparison.Ordinal);
         Assert.Contains("Native method: Shop.Native.Memset.", markdown, StringComparison.Ordinal);
         Assert.Contains("```text\nMessage: Out of *balance*\n```", markdown, StringComparison.Ordinal);

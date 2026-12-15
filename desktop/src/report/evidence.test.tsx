@@ -97,6 +97,8 @@ describe('a fatal error', () => {
         thread: { managedThreadId: 4, osThreadId: 0x4d2 },
         osThreadId: 0x4d2,
         recursion: [],
+        recursionSource: null,
+        returnAddresses: null,
         message: null,
         nativeMethod: null,
         caller: null,
@@ -104,9 +106,22 @@ describe('a fatal error', () => {
     });
 
     it('lists the methods of a stack overflow in the order they call each other', () => {
-        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ recursion: ['Shop.Menu.Trail', 'Shop.Menu.Prefix'] })} />));
+        const text = textOf(
+            renderToStaticMarkup(<EvidenceBody evidence={fatal({ recursion: ['Shop.Menu.Trail', 'Shop.Menu.Prefix'], recursionSource: 'stack-walk' })} />),
+        );
         expect(text).toContain('What ended the processA stack overflow');
         expect(text).toContain('Methods that called each other, in orderMenu.TrailMenu.Prefix');
+        expect(text).not.toContain('Read from');
+    });
+
+    it('says when the methods of a stack overflow were read from return addresses', () => {
+        const text = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody evidence={fatal({ recursion: ['Shop.Menu.Walk'], recursionSource: 'return-addresses', returnAddresses: 10701 })} />,
+            ),
+        );
+        expect(text).toContain('Method that called itselfMenu.Walk');
+        expect(text).toContain('Read from10,701 return addresses on the stack: the stack walk stopped before the recursion');
     });
 
     it('names the caller of Environment.FailFast and its message, and the native method a crash went through', () => {

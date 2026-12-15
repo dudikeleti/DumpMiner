@@ -169,6 +169,8 @@ FatalErrorEvidence.error                 generated
 FatalErrorEvidence.message               dump-text        # the message given to Environment.FailFast; withheld unless --include-exception-messages
 FatalErrorEvidence.osThreadId            dump-name
 FatalErrorEvidence.recursion             dump-name
+FatalErrorEvidence.recursionSource       generated
+FatalErrorEvidence.returnAddresses       generated
 FieldComparison.declaringType            dump-name
 FieldComparison.equal                    generated
 FieldComparison.name                     dump-name

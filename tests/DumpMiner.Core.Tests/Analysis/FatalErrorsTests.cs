@@ -60,6 +60,27 @@ public sealed class FatalErrorsTests
         Assert.Empty(FatalErrors.Recursion(stack));
     }
 
+    [Fact]
+    public void The_published_limits_of_a_recursion_read_from_return_addresses_match_the_code()
+    {
+        using var reader = new StreamReader(PublishedSchema.AnalysisReport.Open());
+
+        Assert.Contains(
+            $"that the stack holds at least {FatalErrors.MinReadRepeats} times are read, and their methods must repeat in a cycle at least {FatalErrors.MinReadRepeats} times in a row",
+            reader.ReadToEnd(),
+            StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("(dynamicClass)", "IL_STUB_PInvoke", true)]
+    [InlineData(null, "IL_STUB_PInvoke", true)]
+    [InlineData("DomainBoundILStubClass", "IL_STUB_PInvoke", true)]
+    [InlineData("ILStubClass", "IL_STUB_ReversePInvoke", true)]
+    [InlineData("Shop.Pixels", "Clear", false)]
+    [InlineData("(dynamicClass)", "lambda_method1", false)]
+    public void The_runtime_s_stubs_are_not_taken_for_the_program_s_code(string? type, string method, bool stub) =>
+        Assert.Equal(stub, FatalErrors.IsStub(type, method));
+
     [Theory]
     [InlineData(true, 11u, true)]
     [InlineData(true, 6u, true)]

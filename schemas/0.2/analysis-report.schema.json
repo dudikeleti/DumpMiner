@@ -1485,6 +1485,30 @@
                   "type": "string"
                 }
               },
+              "recursionSource": {
+                "description": "Where recursion was read: from the thread's stack walk, or, when the walk stopped before the recursion, from return addresses in the thread's stack memory. Null when recursion is empty.",
+                "oneOf": [
+                  {
+                    "const": "stack-walk",
+                    "description": "The frames of the thread's stack walk."
+                  },
+                  {
+                    "const": "return-addresses",
+                    "description": "Return addresses into managed code in the thread's stack memory, read because the stack walk stopped before the recursion: each address that a call pushed names the method that made the call. Only addresses that follow a call instruction and that the stack holds at least 64 times are read, and their methods must repeat in a cycle at least 64 times in a row."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "returnAddresses": {
+                "description": "For a recursion read from return addresses, how many return addresses in a row on the stack return into its methods: one for each call that the recursion made. Null otherwise.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "message": {
                 "description": "For Environment.FailFast, the message its caller gave: text from the dump, so treat it as untrusted. At most 4096 characters, the start of a longer message; null when the caller gave none or the dump does not hold it.",
                 "type": [
@@ -1596,6 +1620,8 @@
               "thread",
               "osThreadId",
               "recursion",
+              "recursionSource",
+              "returnAddresses",
               "message",
               "nativeMethod",
               "caller"

@@ -156,8 +156,13 @@ public sealed class ThreadRuleTests
         Assert.All(findings, finding => Assert.Contains(crashes, label => label.IsMatchedBy(finding)));
         Assert.All(crashes, label => Assert.Contains(findings, label.IsMatchedBy));
 
-        // Without a record the exception may still have been caught, so the sentence does not say that it ended the process.
-        Assert.All(findings, finding => Assert.Equal("Thread {0} was stopped where it threw {1} in {2}, before any handler ran.", finding.Message.Template));
+        // Without a record the exception may still have been caught, so the sentence does not say that it ended the process,
+        // and the doubt adds only what the sentence does not say.
+        Assert.All(findings, finding =>
+        {
+            Assert.Equal("Thread {0} was stopped where it threw {1} in {2}, before any handler ran.", finding.Message.Template);
+            Assert.Equal("The dump does not record a crash, so a handler may still have caught the exception.", finding.Doubt);
+        });
     }
 
     [Theory]
@@ -193,6 +198,11 @@ public sealed class ThreadRuleTests
                 {
                     Assert.Equal([.. facts["recursion"]!.AsArray().Select(m => m!.GetValue<string>())], fatal.Recursion);
                     Assert.Matches(@"^Thread \d+ ended the process with a stack overflow: .+ called each other in a cycle until the stack ran out, at least [\d,]+ frames deep\.$", finding.Message.Text);
+                }
+                else if (fatal.Recursion.Count > 0)
+                {
+                    // Where the walk stops before the recursion, it is read from return addresses, and must still be the right one.
+                    Assert.Equal([.. facts["recursion"]!.AsArray().Select(m => m!.GetValue<string>())], fatal.Recursion);
                 }
 
                 break;
@@ -267,6 +277,113 @@ public sealed class ThreadRuleTests
                 }
 
                 break;
+        }
+    }
+
+    // A Windows minidump's exception record can be written at the first chance to handle the exception, so a native crash
+    // it names is reported as what the dump was written for, never as the end of the process. Linux cores record a
+    // signal instead, so the record is given to the state here, on the thread that crashed.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_native_crash_that_an_exception_record_names_is_not_said_to_have_ended_the_process(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "native-crash")
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        int threadId = corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
+        ClrThread thread = Assert.Single(session.Runtime!.Threads, t => t.IsAlive && t.ManagedThreadId == threadId);
+        var state = new AnalysisState(session.Summary, session.Runtime!, TestContext.Current.CancellationToken)
+        {
+            Crash = new CrashRecord(CrashRecordKind.Exception, thread.OSThreadId, 0xc0000005),
+        };
+        var rule = new FatalErrorRule();
+
+        RuleResult result = rule.Evaluate(new RuleContext(state, rule.Descriptor), TestContext.Current.CancellationToken);
+
+        Finding finding = Assert.Single(Assert.IsType<Detected>(result.Value).Findings);
+        Assert.Equal("The dump was written for {1} on thread {0}, in native code that {2} called through {3}.", finding.Message.Template);
+        Assert.Equal(
+            $"The dump was written for exception 0xc0000005 (an access violation) on thread {threadId}, in native code that {corpusCase.Facts["caller"]!.GetValue<string>()} called through {corpusCase.Facts["nativeMethod"]!.GetValue<string>()}.",
+            finding.Message.Text);
+        Assert.Equal(Confidence.Medium, finding.Confidence);
+        Assert.Equal("A tool can write a dump when an exception is raised, before native code that handles it runs, so the process may have gone on.", finding.Doubt);
+    }
+
+    // The stack walk of a stack overflow can stop before the recursion, as it does on Windows, where the recursion is then
+    // read from the return addresses on the stack alone: here the walk gets through, and both must show the same cycle.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Return_addresses_on_an_overflowed_stack_show_the_recursion_its_walk_shows(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "stack-overflow")
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        var state = new AnalysisState(session.Summary, session.Runtime!, TestContext.Current.CancellationToken);
+        int threadId = corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
+        ClrThread thread = Assert.Single(session.Runtime!.Threads, t => t.IsAlive && t.ManagedThreadId == threadId);
+        FatalError error = Assert.Single(state.FatalErrors);
+        string[] recursion = [.. corpusCase.Facts["recursion"]!.AsArray().Select(m => m!.GetValue<string>())];
+
+        (IReadOnlyList<string> methods, int returnAddresses) = Assert.NotNull(FatalErrors.ReadRecursion(thread, TestContext.Current.CancellationToken));
+
+        Assert.Equal(recursion, methods);
+        Assert.InRange(returnAddresses, FatalErrors.MinReadRepeats * recursion.Length, int.MaxValue);
+        if (error.Evidence.RecursionSource == RecursionSource.StackWalk)
+        {
+            Assert.Equal(error.Evidence.Recursion, methods);
+            Assert.Null(error.Evidence.ReturnAddresses);
+
+            // Each call of the cycle pushed one return address; the walk shows the calls the stack holds, up to 4,096 frames.
+            ThreadGroupEvidence walked = Assert.IsType<ThreadGroupEvidence>(state.Stacks.GroupOf(thread));
+            Assert.True(walked.FrameCountIsLowerBound ? returnAddresses >= walked.FrameCount - ClrMapping.MaxFrames : returnAddresses <= walked.FrameCount, $"{returnAddresses} return addresses, {walked.FrameCount} frames walked");
+        }
+        else
+        {
+            // Only on Windows does the walk stop before the recursion.
+            Assert.Equal("windows", corpusCase.Labels["dump"]!["os"]!.GetValue<string>());
+            Assert.Equal((RecursionSource.ReturnAddresses, returnAddresses), (error.Evidence.RecursionSource, error.Evidence.ReturnAddresses));
+            Assert.Equal(recursion, error.Evidence.Recursion);
+        }
+
+        // The finding says where the methods were read when the walk did not show them.
+        var read = new AnalysisState(session.Summary, session.Runtime!, TestContext.Current.CancellationToken)
+        {
+            FatalErrors = [error with { Evidence = error.Evidence with { Recursion = methods, RecursionSource = RecursionSource.ReturnAddresses, ReturnAddresses = returnAddresses } }],
+        };
+        var rule = new FatalErrorRule();
+        Finding finding = Assert.Single(Assert.IsType<Detected>(rule.Evaluate(new RuleContext(read, rule.Descriptor), TestContext.Current.CancellationToken).Value).Findings);
+        Assert.Equal(
+            $"Thread {threadId} ended the process with a stack overflow: {string.Join(" and ", recursion)} called each other in a cycle until the stack ran out. The stack walk stopped before the recursion, so the calls were read from {returnAddresses.ToString("N0", CultureInfo.InvariantCulture)} return addresses on the stack.",
+            finding.Message.Text);
+        Assert.All(recursion, method => Assert.Contains(AnalysisSubject.Method(method), finding.Subjects));
+        Assert.Equal(error.Recorded ? Confidence.High : Confidence.Medium, finding.Confidence);
+    }
+
+    // Stack memory holds stale values, so return addresses must never show a recursion that the stack does not hold.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Return_addresses_show_a_recursion_only_where_the_walk_shows_its_methods(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive))
+        {
+            if (FatalErrors.ReadRecursion(thread, TestContext.Current.CancellationToken) is not var (methods, returnAddresses))
+            {
+                continue;
+            }
+
+            HashSet<string> walked = [.. thread.EnumerateStackTrace().Where(f => f.Method is not null).Select(f => ClrMapping.MethodName(f.Method!))];
+            Assert.All(methods, method => Assert.Contains(method, walked));
+            Assert.True(corpusCase.Scenario == "stack-overflow", $"Thread {thread.ManagedThreadId}: {returnAddresses} return addresses into {string.Join(", ", methods)}");
         }
     }
 
