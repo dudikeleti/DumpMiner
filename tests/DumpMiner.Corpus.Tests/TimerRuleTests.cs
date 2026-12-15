@@ -50,7 +50,10 @@ public sealed class TimerRuleTests
             Assert.Contains(Subject.Type(corpusCase.Facts[$"{group}Type"]!.GetValue<string>()), finding.Subjects);
             Assert.Equal($"{count} objects that nothing else references stay alive only because periodic timers that call {method} hold them.", finding.Message.Text);
             CounterEvidence[] counters = [.. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>()];
-            Assert.Equal(count, Assert.Single(counters, c => c.Name == "objects-kept-alive-by-timers").Value);
+            CounterEvidence kept = Assert.Single(counters, c => c.Name == "objects-kept-alive-by-timers");
+            Assert.Equal(count, kept.Value);
+            Assert.Equal(Math.Min(count, CounterEvidence.MaxObjects), kept.Objects!.Count);
+            Assert.All(kept.Objects, o => Assert.Equal(corpusCase.Facts[$"{group}Type"]!.GetValue<string>(), o.Type));
 
             // Each object keeps at least itself, the smallest object of a 64-bit process, and nothing large.
             double bytes = Assert.Single(counters, c => c.Name == "bytes-kept-alive-by-timers").Value;

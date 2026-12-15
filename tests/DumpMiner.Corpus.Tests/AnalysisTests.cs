@@ -48,6 +48,14 @@ public sealed partial class AnalysisTests
             }
         }
 
+        // A counter of objects lists the first of them by address, each once.
+        foreach (CounterEvidence counter in report.Evidence.Values.OfType<CounterEvidence>().Where(static c => c.Objects is not null))
+        {
+            ulong[] addresses = [.. counter.Objects!.Select(static o => Convert.ToUInt64(o.Address, 16))];
+            Assert.Equal(Math.Min(CounterEvidence.MaxObjects, counter.Value), addresses.Length);
+            Assert.Equal(addresses.Order().Distinct(), addresses);
+        }
+
         string json = JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport);
         Assert.Equal(json, JsonSerializer.Serialize(JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.AnalysisReport), AnalysisJsonContext.Default.AnalysisReport));
 

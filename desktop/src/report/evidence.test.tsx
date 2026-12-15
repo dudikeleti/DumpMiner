@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { AnalysisReport } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/analysis-report.json';
+import { setExpert } from '../app/expert';
 import { EvidenceBody, hasBody, lockSos, RestOfFinding, whereItStopped } from './Evidence';
 
 type Evidence = AnalysisReport['evidence'][string];
@@ -86,6 +87,15 @@ describe('the calls of an async hang', () => {
         expect(text).toContain('The first 2 of the 150 calls, by address, of Checkout.PayAsync, each with the task it awaits.');
         expect(text).toContain('CallAwaits0x7f7000Tasks.Task<System.Int32> 0x7f80000x7f9000Threading.SemaphoreSlim+TaskNode 0x7fa000');
     });
+
+    it('leads to every chain of async calls, and gives dumpasync for the first call in the expert view', () => {
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={calls} />))).toContain('Every chain of async calls, with the state of each call and task');
+        setExpert(true);
+        const markup = renderToStaticMarkup(<EvidenceBody evidence={calls} />);
+        setExpert(false);
+        expect(markup).toContain('<code>dumpasync</code>');
+        expect(markup).toContain('<code>dumpasync --address 0x7f7000 --fields</code>');
+    });
 });
 
 describe('a counter', () => {
@@ -97,6 +107,80 @@ describe('a counter', () => {
         const said = { ...counter, title: '64.0 MiB in Shop.Cache' };
         expect(hasBody(said)).toBe(false);
         expect(renderToStaticMarkup(<EvidenceBody evidence={said} />)).toBe('');
+    });
+});
+
+describe('a counter of objects', () => {
+    afterEach(() => setExpert(false));
+    const base = evidence('E4') as Extract<Evidence, { kind: 'counter' }>;
+    const timers = {
+        ...base,
+        title: '300 objects, most of them Shop.PriceWatcher, that only periodic timers calling Shop.PriceWatcher.Poll keep alive',
+        name: 'objects-kept-alive-by-timers',
+        value: 300,
+        unit: 'count',
+        objects: [
+            { address: '0x7f1000', type: 'Shop.PriceWatcher' },
+            { address: '0x7f2000', type: 'Shop.PriceWatcher' },
+        ],
+    } as typeof base;
+
+    it('opens even when its title states the value: it lists the first objects, each a link, and where the explorer lists them all', () => {
+        expect(hasBody(timers)).toBe(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={timers} />));
+        expect(text).toContain('The first 2 of the 300 by address, each a Shop.PriceWatcher. Each opens its object');
+        expect(text).toContain('0x7f10000x7f2000');
+        expect(text).toContain('The timers: what each one calls, when it is due and how often');
+        expect(text).not.toContain('300 objects');
+        expect(text).not.toContain('timerinfo');
+    });
+
+    it('gives the SOS command that lists them and the one that opens the first, in the expert view', () => {
+        setExpert(true);
+        const markup = renderToStaticMarkup(<EvidenceBody evidence={timers} />);
+        expect(markup).toContain('<code>timerinfo</code>');
+        expect(markup).toContain('<code>dumpobj 0x7f1000</code>');
+    });
+
+    it('names the type of each object when they differ, and says when it lists them all', () => {
+        const mixed = { ...timers, value: 2, objects: [timers.objects?.[0], { address: '0x7f3000', type: 'Shop.AuditFlusher' }] } as typeof base;
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={mixed} />));
+        expect(text).toContain('All 2. Each opens its object');
+        expect(text).toContain('0x7f1000 Shop.PriceWatcher');
+        expect(text).toContain('0x7f3000 Shop.AuditFlusher');
+    });
+
+    it('leads a thread pool counter to the thread pool and threadpool -wi, and native memory to a command only WinDbg runs', () => {
+        setExpert(true);
+        const queued = {
+            ...base,
+            title: '23 work items in the thread pool',
+            name: 'queued-work-items',
+            value: 23,
+            unit: 'count',
+            objects: null,
+        } as typeof base;
+        const pool = textOf(renderToStaticMarkup(<EvidenceBody evidence={queued} />));
+        expect(pool).toContain('The thread pool: its counters, its threads and every queued work item');
+        expect(pool).toContain('threadpool -wi');
+        const native = { ...base, name: 'unclaimed-native-bytes', objects: null } as typeof base;
+        const memory = textOf(renderToStaticMarkup(<EvidenceBody evidence={native} />));
+        expect(memory).toContain('maddress -summary');
+        expect(memory).toContain('maddress runs in WinDbg and cdb, not in dotnet-dump.');
+    });
+});
+
+describe('a crash', () => {
+    afterEach(() => setExpert(false));
+    const crash = { kind: 'crash', title: 'SIGSEGV on thread 0xa4b', osThreadId: 0xa4b, signal: 11, exceptionCode: null, unhandled: null } as Evidence;
+
+    it('gives the commands that show the crashing thread, with the OS thread ID in decimal as setthread takes it', () => {
+        setExpert(true);
+        const markup = renderToStaticMarkup(<EvidenceBody evidence={crash} />);
+        expect(markup).toContain('<code>setthread -t 2635</code>');
+        expect(markup).toContain('<code>clrstack -f</code>');
+        expect(markup).toContain('<code>pe -nested</code>');
+        expect(textOf(markup)).toContain('~~[0xa4b]s');
     });
 });
 

@@ -204,9 +204,7 @@ internal sealed record ThreadActivity(
     {
         foreach (FrameDescription frame in frames)
         {
-            if (frame is { Type: "System.Threading.PortableThreadPool+GateThread", Method: "GateThreadStart" }
-                or { Type: "System.Threading.PortableThreadPool+WaitThread", Method: "WaitThreadStart" }
-                or { Type: "System.Threading.PortableThreadPool+IOCompletionPoller", Method: "Poll" })
+            if (frame.Type is { } type && ThreadTable.RoleOfFrame(type, frame.Method) is { } role && ThreadTable.IsPoolHelper(role))
             {
                 return true;
             }
