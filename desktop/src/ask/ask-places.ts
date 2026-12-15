@@ -167,7 +167,11 @@ export function stepWords(tool: string, args: Readonly<Record<string, unknown>>)
         case 'list_types':
             return 'Count the heap’s objects by type';
         case 'list_objects':
-            return text(args.type) === null ? 'List objects' : `List the ${shortName(String(args.type))} objects`;
+            return text(args.type) !== null
+                ? `List the ${shortName(String(args.type))} objects`
+                : text(args.methodTable) !== null
+                  ? `List the objects of method table ${String(args.methodTable)}`
+                  : 'List objects';
         case 'get_object':
             return `Read the object at ${text(args.address) ?? '?'}`;
         case 'find_roots':
@@ -188,6 +192,14 @@ export function stepWords(tool: string, args: Readonly<Record<string, unknown>>)
             return 'Read the finalizer queue';
         case 'list_segments':
             return 'List the heap’s segments';
+        case 'list_strings':
+            return 'Count the duplicate strings';
+        case 'list_sync_blocks':
+            return 'List the sync block table';
+        case 'verify_heap':
+            return 'Check the heap for corruption';
+        case 'get_out_of_memory':
+            return 'Read the allocations that failed for lack of memory';
         case 'get_metadata':
             return text(args.target) === null ? 'Read metadata' : `Read the metadata of ${shortName(String(args.target))}`;
         case 'get_method':

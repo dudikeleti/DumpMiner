@@ -175,6 +175,10 @@
     border-inline-start: none;
 }
 
+.view-switch > :not(:first-child, :last-child) .react-aria-RadioButton {
+    border-inline-start: none;
+}
+
 .view-switch .react-aria-RadioButton[data-selected] {
     color: var(--text-on-claim);
     background: var(--claim);

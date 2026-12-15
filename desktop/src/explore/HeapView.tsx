@@ -1,30 +1,31 @@
 import { useEffect, useState } from 'react';
 import { Breakable } from '../report/Breakable';
-import { Button, Input, Label, SearchField } from 'react-aria-components';
+import { Button, CheckboxButton, CheckboxField, Input, Label, SearchField, Text } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { ObjectListReport, TypeReport } from '../host/protocol';
-import { Sos } from '../report/Evidence';
+import type { Liveness, ObjectListReport, TypeReport } from '../host/protocol';
 import { bytes, count, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
-import { ask, type Answer } from './explore-session';
+import { ask, LIVE, type Answer, type HeapFilter } from './explore-session';
 import { CompareView } from './CompareView';
-import { Crumbs, generationText, Pager } from './HeapParts';
+import { Crumbs, generationText, HeapFilterFields, HeapTallyTable, LIVENESS_WORDS, Pager, SosHeap, sosFilter, sosStatistics, useSize } from './HeapParts';
+import { HeapCheckList, OutOfMemoryList, StringsList, SyncBlocksList } from './HeapHealth';
 import { ExceptionsList, FinalizerList, HandlesList, HeapNav, SegmentsList } from './HeapLists';
-import { ObjectLink, PlaceLink, TypeLink } from './links';
+import { ObjectLink, PlaceLink } from './links';
 import { ObjectView } from './ObjectView';
-import { typeCodePlace, type HeapPlace } from './places';
+import { filterOf, objectsPlace, PART_WORDS, typeCodePlace, type HeapPlace } from './places';
 import { WhatIfView } from './WhatIfView';
 
 /**
- * The heap: its objects by type, a type's objects, one object and what keeps it alive, what a fix would free, and the
- * runtime's lists of exceptions, objects to finalize, GC handles and segments.
+ * The heap: its objects by type, a type's objects, one object and what keeps it alive, what a fix would free, the
+ * runtime's lists of exceptions, objects to finalize, GC handles and segments, and the heap's health: duplicate strings,
+ * the sync block table, corruption and allocations that failed for lack of memory.
  */
 export function HeapView({ place }: { place: HeapPlace }) {
     return (
         <div className="explore heap-view">
             {place.kind === 'types' && <Types />}
-            {place.kind === 'objects' && <Objects type={place.type} skip={place.skip} />}
+            {place.kind === 'objects' && <Objects place={place} />}
             {place.kind === 'object' && <ObjectView address={place.address} elementOffset={place.elementOffset} graph={place.graph === true} />}
             {place.kind === 'whatif' && <WhatIfView cuts={place.cuts} />}
             {place.kind === 'compare' && <CompareView left={place.left} right={place.right} elementOffset={place.elementOffset} />}
@@ -32,6 +33,10 @@ export function HeapView({ place }: { place: HeapPlace }) {
             {place.kind === 'finalizer' && <FinalizerList skip={place.skip} />}
             {place.kind === 'handles' && <HandlesList skip={place.skip} />}
             {place.kind === 'segments' && <SegmentsList />}
+            {place.kind === 'strings' && <StringsList skip={place.skip} liveness={place.liveness ?? 'live'} />}
+            {place.kind === 'sync-blocks' && <SyncBlocksList skip={place.skip} heldOnly={place.heldOnly === true} />}
+            {place.kind === 'heap-check' && <HeapCheckList skip={place.skip} />}
+            {place.kind === 'out-of-memory' && <OutOfMemoryList />}
         </div>
     );
 }
@@ -63,8 +68,11 @@ function Types() {
     const expert = useExpert();
     const [filter, setFilter] = useKept('types.filter', '');
     const [top, setTop] = useKept('types.top', TYPE_STEPS[0] ?? 100);
+    const [counted, setCounted] = useKept<HeapFilter>('types.counted', LIVE);
+    const [split, setSplit] = useKept('types.byMethodTable', false);
+    const byMethodTable = expert && split;
     const nameContains = useSettled(filter, 300);
-    const query = ask.types(top, nameContains);
+    const query = ask.types(top, nameContains, counted, byMethodTable);
     const current = useAnswer(session, query);
     const answer = useLastDone(current);
     return (
@@ -77,21 +85,43 @@ function Types() {
                 Pick a type to list its objects. Each object counts its own size only, so the type with the most bytes is not always the cause: its objects may
                 be the buffers of smaller objects that something keeps alive. To see what keeps an object alive, open it and press Find what keeps it alive.
             </p>
+            <HeapFilterFields filter={counted} onChange={setCounted} noun="objects" />
+            <p className="small mute">{LIVENESS_WORDS[counted.liveness]}</p>
             <SearchField className="filter" value={filter} onChange={setFilter}>
                 <Label>Find types by name</Label>
                 <Input />
             </SearchField>
-            <Answered answer={answer} query={query} doing="Counting the live objects by type: this walks the heap">
+            {expert && (
+                <CheckboxField className="check" isSelected={split} onChange={setSplit}>
+                    <CheckboxButton>
+                        <span className="mark" aria-hidden="true" />
+                        One row per method table, with its module
+                    </CheckboxButton>
+                    <Text slot="description" className="small mute">
+                        As SOS lists them: a type loaded twice, as by two load contexts, has two method tables.
+                    </Text>
+                </CheckboxField>
+            )}
+            <Answered
+                answer={answer}
+                query={query}
+                doing={`Counting the ${counted.liveness === 'all' ? '' : `${counted.liveness} `}objects by type: this walks the heap`}
+            >
                 {(report) => <TypeTable report={report} busy={current.status === 'running'} onMore={setTop} />}
             </Answered>
-            {expert && <Sos commands={['dumpheap -stat']} />}
+            <SosHeap commands={sosStatistics(counted)} liveness={counted.liveness} />
         </section>
     );
 }
 
 function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean; onMore: (top: number) => void }) {
+    const size = useSize();
     const { heap, types, thresholds } = report;
+    const filter: HeapFilter = { liveness: thresholds.liveness, generation: thresholds.generation };
+    const byMethodTable = thresholds.byMethodTable;
+    const split = thresholds.liveness === 'all';
     const next = TYPE_STEPS.find((step) => step === 0 || step > thresholds.top);
+    const noun = byMethodTable ? 'method table' : 'type';
     return (
         <div aria-busy={busy}>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -105,34 +135,54 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
                     The stacks of {plural(heap.unscannedThreadStacks, 'thread')} are not in the dump: objects that only they referenced are not counted.
                 </p>
             )}
+            {report.allObjects !== null && <HeapTallyTable tally={report.allObjects} generation={thresholds.generation} />}
             {types !== null && (
                 <>
                     <p className="small mute" role="status">
-                        {thresholds.nameContains !== null && `${plural(types.total, 'type')} with “${thresholds.nameContains}” in the name. `}
+                        {thresholds.nameContains !== null && `${plural(types.total, noun)} with “${thresholds.nameContains}” in the name. `}
                         {types.truncated ? `The ${count(types.items.length)} with the most bytes, of ${count(types.total)}.` : 'Most bytes first.'}
                     </p>
+                    {types.items.length === 0 && <p>{thresholds.nameContains === null ? `No object is counted.` : `No ${noun} matches.`}</p>}
                     {types.items.length > 0 && (
-                        <div className="table-wrap">
+                        <div className="table-wrap" role="region" aria-label={`The objects by ${noun}`} tabIndex={0}>
                             <table className="changes explore-table types">
                                 <thead>
                                     <tr>
                                         <th scope="col">Type</th>
+                                        {byMethodTable && <th scope="col">Method table</th>}
+                                        {byMethodTable && <th scope="col">Module</th>}
                                         <th scope="col" className="num">
                                             Objects
                                         </th>
                                         <th scope="col" className="num">
                                             Own size
                                         </th>
+                                        {split && (
+                                            <th scope="col" className="num">
+                                                Live
+                                            </th>
+                                        )}
+                                        {split && (
+                                            <th scope="col" className="num">
+                                                Dead
+                                            </th>
+                                        )}
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {types.items.map((item) => (
-                                        <tr key={item.type}>
+                                        <tr key={item.methodTable ?? item.type}>
                                             <th scope="row">
-                                                <TypeLink type={item.type} full />
+                                                <PlaceLink to={objectsPlace(item.type, filter, item.methodTable ?? null)} mono>
+                                                    {item.type}
+                                                </PlaceLink>
                                             </th>
+                                            {byMethodTable && <td className="mono">{item.methodTable ?? 'not read'}</td>}
+                                            {byMethodTable && <td className="mono">{item.module ?? 'not known'}</td>}
                                             <td className="num">{count(item.count)}</td>
-                                            <td className="num">{bytes(item.bytes)}</td>
+                                            <td className="num">{size(item.bytes)}</td>
+                                            {split && <td className="num">{count(item.live?.count ?? 0)}</td>}
+                                            {split && <td className="num">{count(item.dead?.count ?? 0)}</td>}
                                         </tr>
                                     ))}
                                 </tbody>
@@ -141,7 +191,7 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
                     )}
                     {types.truncated && next !== undefined && (
                         <Button className="react-aria-Button quiet" onPress={() => onMore(next)}>
-                            {next === 0 || next >= types.total ? `Show all ${count(types.total)} types` : `Show ${count(next)} types`}
+                            {next === 0 || next >= types.total ? `Show all ${plural(types.total, noun)}` : `Show ${plural(next, noun)}`}
                         </Button>
                     )}
                 </>
@@ -150,14 +200,21 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
     );
 }
 
-function Objects({ type, skip }: { type: string; skip: number }) {
+function Objects({ place }: { place: Extract<HeapPlace, { kind: 'objects' }> }) {
     const session = useExplorer()?.session ?? null;
-    const expert = useExpert();
-    const query = ask.objects(type, skip);
+    const explorer = useExplorer();
+    const { type, skip } = place;
+    const methodTable = place.methodTable ?? null;
+    const filter = filterOf(place);
+    const query = ask.objects(type, skip, filter, methodTable);
     const answer = useLastDone(useAnswer(session, query));
+    const choose = (chosen: HeapFilter) => {
+        const next = objectsPlace(type, chosen, methodTable);
+        explorer?.replace(next);
+    };
     return (
         <section aria-labelledby="objects">
-            <Crumbs place={{ kind: 'objects', type, skip }} type={type} />
+            <Crumbs place={place} type={type} />
             <h2 id="objects" tabIndex={-1}>
                 <span className="mono">
                     <Breakable text={shortName(type)} />
@@ -165,10 +222,16 @@ function Objects({ type, skip }: { type: string; skip: number }) {
                 objects
             </h2>
             <TypeFacts type={type} />
+            {methodTable !== null && (
+                <p className="small">
+                    Of method table <span className="mono">{methodTable}</span> only: the type&apos;s objects of other load contexts are not listed.
+                </p>
+            )}
+            <HeapFilterFields filter={filter} onChange={choose} noun="objects" />
             <Answered answer={answer} query={query} doing={`Finding the ${shortName(type)} objects: this walks the heap`}>
-                {(report) => <ObjectTable type={type} report={report} />}
+                {(report) => <ObjectTable place={place} report={report} />}
             </Answered>
-            {expert && <Sos commands={[`dumpheap -type ${type}`]} />}
+            <SosHeap commands={[`dumpheap ${methodTable === null ? `-type ${type}` : `-mt ${methodTable}`}${sosFilter(filter)}`]} liveness={filter.liveness} />
         </section>
     );
 }
@@ -184,10 +247,18 @@ function TypeFacts({ type }: { type: string }) {
     );
 }
 
-function ObjectTable({ type, report }: { type: string; report: ObjectListReport }) {
+/** What a list of objects holds, in words: "live objects", "dead objects" or "objects, live and dead". */
+const objectsWords = (n: number, liveness: Liveness): string =>
+    liveness === 'all' ? `${plural(n, 'object')}, live and dead` : plural(n, `${liveness} object`);
+
+function ObjectTable({ place, report }: { place: Extract<HeapPlace, { kind: 'objects' }>; report: ObjectListReport }) {
     const explorer = useExplorer();
+    const size = useSize();
     const { objects } = report;
-    const turn = (skip: number) => explorer?.replace({ tab: 'heap', heap: { kind: 'objects', type, skip } });
+    const { type } = place;
+    const turn = (skip: number) => explorer?.replace({ tab: 'heap', heap: { ...place, skip } });
+    const split = report.liveness === 'all';
+    const where = report.generation === null ? 'on the heap' : `in ${PART_WORDS[report.generation]}`;
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -195,8 +266,8 @@ function ObjectTable({ type, report }: { type: string; report: ObjectListReport 
                 <>
                     <p>
                         {objects.total === 0
-                            ? 'No live object of this type is on the heap.'
-                            : `${plural(objects.total, 'live object')}, ${bytes(objects.bytes)} in all, each counted by its own size. Pick one to see its fields and what keeps it alive.`}
+                            ? `No ${report.liveness === 'all' ? '' : `${report.liveness} `}object of this type is ${where}.`
+                            : `${objectsWords(objects.total, report.liveness)}, ${bytes(objects.bytes)} in all, each counted by its own size. Pick one to see its fields and what keeps it alive.`}
                     </p>
                     {objects.items.length > 0 && (
                         <div className="table-wrap">
@@ -208,6 +279,7 @@ function ObjectTable({ type, report }: { type: string; report: ObjectListReport 
                                             Own size
                                         </th>
                                         <th scope="col">Where on the heap</th>
+                                        {split && <th scope="col">Live</th>}
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -222,8 +294,9 @@ function ObjectTable({ type, report }: { type: string; report: ObjectListReport 
                                                     </span>
                                                 )}
                                             </th>
-                                            <td className="num">{bytes(item.size)}</td>
+                                            <td className="num">{size(item.size)}</td>
                                             <td>{generationText(item.generation)}</td>
+                                            {split && <td>{item.live === true ? 'live' : item.live === false ? 'dead' : 'not known'}</td>}
                                         </tr>
                                     ))}
                                 </tbody>

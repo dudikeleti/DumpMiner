@@ -16,7 +16,12 @@ function host() {
                 signal?.addEventListener('abort', () => reject(cancelled()));
             }),
     );
-    const client = Object.fromEntries(['threads', 'locks', 'modules', 'types', 'objects', 'object', 'roots', 'whatIf'].map((m) => [m, request]));
+    const client = Object.fromEntries(
+        ['threads', 'locks', 'modules', 'types', 'objects', 'object', 'roots', 'whatIf', 'strings', 'syncBlocks', 'verifyHeap', 'outOfMemory'].map((m) => [
+            m,
+            request,
+        ]),
+    );
     return {
         client: client as unknown as HostClient,
         request,
@@ -62,6 +67,30 @@ describe('ExploreSession', () => {
             { handle: 'h-1', address: '0x10', maxPaths: 0 },
             { handle: 'h-1', cuts: ['root:Shop.Cache.Entries'], top: 50, minBytes: 0 },
         ]);
+    });
+
+    it('asks for other objects than the live ones of the whole heap only when the user picks them', () => {
+        const { client, request } = host();
+        const session = new ExploreSession(client, 'h-1');
+        session.ask(ask.types(100, '', { liveness: 'all', generation: 'large' }, true));
+        session.ask(ask.types(100, '', { liveness: 'live', generation: null }, false));
+        session.ask(ask.objects('System.String', 0, { liveness: 'dead', generation: null }, '0x7F3A3A206E18'));
+        session.ask(ask.strings('all', 100));
+        session.ask(ask.strings('live', 0));
+        session.ask(ask.syncBlocks(true, 0));
+        session.ask(ask.verifyHeap(0));
+        session.ask(ask.outOfMemory());
+        expect(request.mock.calls.map(([params]) => params)).toEqual([
+            { handle: 'h-1', top: 100, liveness: 'all', generation: 'large', byMethodTable: true },
+            { handle: 'h-1', top: 100 },
+            { handle: 'h-1', methodTable: '0x7f3a3a206e18', liveness: 'dead', skip: 0, top: PAGE },
+            { handle: 'h-1', liveness: 'all', skip: 100, top: PAGE },
+            { handle: 'h-1', skip: 0, top: PAGE },
+            { handle: 'h-1', heldOnly: true, skip: 0, top: PAGE },
+            { handle: 'h-1', skip: 0, top: PAGE },
+            { handle: 'h-1' },
+        ]);
+        expect(ask.types(100, '')).toEqual(ask.types(100, '', { liveness: 'live', generation: null }, false));
     });
 
     it('keeps why a query failed, with the error code, and asks it again on request', async () => {
