@@ -193,7 +193,10 @@ public sealed class MethodReportTests
                 Assert.All(own.Select(static (c, i) => (Clause: c, Index: i)).Where(static p => p.Clause.ILClause is not null), p => Assert.Equal(p.Index, p.Clause.ILClause));
             }
 
-            Assert.All(native.Where(static c => c.ILClause is not null), c => Assert.Equal(c.Kind, report.IL!.ExceptionClauses[c.ILClause!.Value].Kind));
+            // A fault can be a finally the JIT compiler copied into every way out of its protected block.
+            Assert.All(native.Where(static c => c.ILClause is not null), c => Assert.Contains(
+                report.IL!.ExceptionClauses[c.ILClause!.Value].Kind,
+                c.Kind == ExceptionClauseKind.Fault ? (ExceptionClauseKind[])[ExceptionClauseKind.Fault, ExceptionClauseKind.Finally] : [c.Kind]));
             linked += native.Count(static c => c.ILClause is not null);
             // Without the IL-to-native map, as for compiled code in heap dumps of .NET 10 on Windows, no native clause can be
             // traced to its IL clause; nor can one the JIT compiler inlined from a method whose IL has none, as precompiled

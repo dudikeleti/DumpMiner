@@ -1005,7 +1005,7 @@
             "type": "boolean"
           },
           "ilClause": {
-            "description": "The IL clause it was compiled from, by its index in ExceptionClauses: the clause of that kind whose blocks hold the IL offsets the native blocks start at, the innermost when several do. Null when the IL was not read, the runtime kept no map from IL to native code, or no clause matches, as for a clause of an inlined method.",
+            "description": "The IL clause it was compiled from, by its index in ExceptionClauses: the clause of that kind whose blocks hold the IL offsets the native blocks start at, the innermost when several do. A fault can come from a finally, which the JIT compiler copied into every way out of the protected block and kept for an exception only. Null when the IL was not read, the runtime kept no map from IL to native code, or no clause matches, as for a clause of an inlined method.",
             "type": [
               "integer",
               "null"
