@@ -23,15 +23,10 @@ internal sealed unsafe class LargeArray<T> : MemoryManager<T>
     private readonly int _length;
     private byte* _pointer;
 
-    // Bytes counted in LargeArrays.Held until disposed.
-    private long _held;
-
-    private LargeArray(T[] array, long held)
+    private LargeArray(T[] array)
     {
         _array = array;
         _length = array.Length;
-        _held = held;
-        LargeArrays.Hold(held);
     }
 
     private LargeArray(MemoryMappedFile file, MemoryMappedViewAccessor view, int length)
@@ -52,13 +47,30 @@ internal sealed unsafe class LargeArray<T> : MemoryManager<T>
     public Span<T> Span => _array ?? new Span<T>(_pointer, _length);
 
     /// <summary>Allocates a zeroed array.</summary>
-    public static LargeArray<T> Create(int length)
+    public static LargeArray<T> Create(int length) => Create(length, writePages: true);
+
+    // A large array in memory gets a value written on each of its pages at once: the operating system counts a page as
+    // taken only once written, and the next array placed must see this one. A resized one is written by its copy and
+    // by the values added later, which may never fill it.
+    private static LargeArray<T> Create(int length, bool writePages)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(length);
         long bytes = (long)length * Unsafe.SizeOf<T>();
         if (!LargeArrays.Maps(bytes))
         {
-            return new LargeArray<T>(new T[length], held: bytes >= LargeArrays.LargeBytes ? bytes : 0);
+            var array = new T[length];
+            if (writePages && bytes >= LargeArrays.LargeBytes)
+            {
+                int step = Math.Max(1, Environment.SystemPageSize / Unsafe.SizeOf<T>());
+                for (int i = 0; i < array.Length; i += step)
+                {
+                    array[i] = default;
+                }
+
+                array[^1] = default;
+            }
+
+            return new LargeArray<T>(array);
         }
 
         string path = Path.Combine(Path.GetTempPath(), $"dumpminer-{Environment.ProcessId}-{Guid.NewGuid():N}.tmp");
@@ -112,7 +124,7 @@ internal sealed unsafe class LargeArray<T> : MemoryManager<T>
     /// <summary>A new array with the first <paramref name="length"/> values of this one; this one is disposed.</summary>
     public LargeArray<T> Resize(int length)
     {
-        LargeArray<T> resized = Create(length);
+        LargeArray<T> resized = Create(length, writePages: false);
         Span[..Math.Min(length, _length)].CopyTo(resized.Span);
         ((IDisposable)this).Dispose();
         return resized;
@@ -136,7 +148,6 @@ internal sealed unsafe class LargeArray<T> : MemoryManager<T>
 
     protected override void Dispose(bool disposing)
     {
-        LargeArrays.Hold(-Interlocked.Exchange(ref _held, 0));
         if (_view is not null && _pointer is not null)
         {
             _view.SafeMemoryMappedViewHandle.ReleasePointer();
@@ -220,23 +231,29 @@ internal static class LargeArrays
 
     private static readonly AsyncLocal<long?> MappedBytesOverride = new();
 
-    // Bytes of the large arrays that live in the process's memory now.
-    private static long s_held;
+    // Bytes of the open dumps.
+    private static long s_dumps;
 
     /// <summary>
     /// Whether an array of <paramref name="bytes"/> goes to a memory-mapped file: when it is large and would take more
-    /// than half of the free memory, the large arrays already held counted as taken even where the operating system
-    /// does not count them yet. While there is room an array stays in memory, which is faster: the pages of a mapped
-    /// file are written to disk as they fill, gigabytes for the dominator tree of a heap of shared objects. Where there
-    /// is not, the operating system can page the file out instead of the analysis running out of memory.
+    /// than half of the room left. The room is the lesser of what the .NET runtime can still allocate and what the
+    /// operating system has free, less the open dumps, whose pages sit in the file cache that the system counts as free
+    /// but that the analysis reads again and again. While there is room an array stays in memory, which is faster: the
+    /// pages of a mapped file are written to disk as they fill, gigabytes for the dominator tree of a heap of shared
+    /// objects. Where there is not, the operating system can page the file out instead of the analysis running out of
+    /// memory or reading the dump from disk again.
     /// </summary>
     internal static bool Maps(long bytes) =>
         MappedBytesOverride.Value is { } from
             ? bytes > 0 && bytes >= from
-            : bytes >= LargeBytes && bytes > (FreeMemory.Bytes() - Volatile.Read(ref s_held)) / 2;
+            : bytes >= LargeBytes && bytes > Math.Min(FreeMemory.Runtime(), FreeMemory.System() - Volatile.Read(ref s_dumps)) / 2;
 
-    /// <summary>Counts <paramref name="bytes"/> more (or, negative, fewer) bytes of large arrays held in memory.</summary>
-    internal static void Hold(long bytes) => Interlocked.Add(ref s_held, bytes);
+    /// <summary>Counts the <paramref name="bytes"/> of an open dump as taken until the result is disposed.</summary>
+    internal static IDisposable KeepRoomFor(long bytes)
+    {
+        Interlocked.Add(ref s_dumps, bytes);
+        return new Release(bytes);
+    }
 
     /// <summary>Maps arrays from <paramref name="bytes"/> bytes in the calling flow until the result is disposed; for tests.</summary>
     public static IDisposable MapFrom(long bytes)
@@ -249,5 +266,12 @@ internal static class LargeArrays
     private sealed class Restore(long? previous) : IDisposable
     {
         public void Dispose() => MappedBytesOverride.Value = previous;
+    }
+
+    private sealed class Release(long bytes) : IDisposable
+    {
+        private long _bytes = bytes;
+
+        public void Dispose() => Interlocked.Add(ref s_dumps, -Interlocked.Exchange(ref _bytes, 0));
     }
 }
