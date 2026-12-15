@@ -171,4 +171,5 @@ added. `verdict.kind` and `status` are closed.
   hold objects of the same type are one owner.
 - A word on a thread's stack that happens to hold an object's address keeps that
   object live, as it does for the heap rules. This can add a few objects, never
-  remove one.
+  remove one. The stack of a thread that runs no managed code is not counted
+  ([`stack`](cli.md#stack-dump---thread-id)).

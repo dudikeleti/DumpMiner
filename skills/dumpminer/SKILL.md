@@ -61,7 +61,9 @@ without claiming more than the evidence shows.
    source line (from the program's PDB, when the build left it on this
    machine), IL offset, and the objects the frame keeps alive, which
    `get_object` reads. `rootsNote` `exception-dispatch` means the roots of a
-   thread throwing on .NET 10 or earlier were not read, not that it holds none.
+   thread throwing on .NET 10 or earlier were not read, not that it holds none;
+   `no-managed-code` means the thread holds none, and an address on its stack
+   is left from earlier work.
 6. When the user asks what takes the memory, call `get_memory(handle)` first:
    where the process's memory goes among the managed heap, the runtime,
    thread stacks, images, mapped files and native memory that nothing accounts
