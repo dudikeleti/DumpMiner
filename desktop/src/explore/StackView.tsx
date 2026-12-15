@@ -48,7 +48,7 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
     // A thread of native code only has nothing but the frames to show.
     const [expanded, setExpanded] = useState(expert || thread === null);
     // A thread the runtime has no record of has only native frames, and what the operating system records of it.
-    const intro = thread !== null ? threadWords(thread, report.threadDetails) : report.threadDetails !== null ? osThreadWords(report.threadDetails) : null;
+    const intro = thread !== null ? threadWords(thread, report.threadDetails, expert) : report.threadDetails !== null ? osThreadWords(report.threadDetails) : null;
     if (intro === null || frames === null) {
         return <Incomplete status={report.status} reasonCode={report.reasonCode} />;
     }
@@ -135,10 +135,11 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
     );
 }
 
-function threadWords(thread: NonNullable<StackReport['thread']>, details: ThreadDetails | null): string {
-    const os = thread.osThreadId === 0 ? 'no OS thread' : `OS thread 0x${thread.osThreadId.toString(16)}`;
+/** The thread, its name and roles, and in the expert view the OS thread a debugger names it by; a thread with no OS thread says so in both. */
+function threadWords(thread: NonNullable<StackReport['thread']>, details: ThreadDetails | null, expert: boolean): string {
+    const os = thread.osThreadId === 0 ? 'no OS thread' : expert ? `OS thread 0x${thread.osThreadId.toString(16)}` : null;
     const named = details?.name ?? null;
-    const name = named === null ? '' : `, named “${named}”`;
+    const facts = [os, named === null ? null : `named “${named}”`].filter((f) => f !== null);
     const roles = details === null ? [] : details.roles.flatMap((r) => roleWords(r) ?? []);
     const role =
         details !== null
@@ -151,7 +152,7 @@ function threadWords(thread: NonNullable<StackReport['thread']>, details: Thread
                 ? ', a thread of the garbage collector'
                 : '';
     const ended = thread.isAlive ? '' : ' It had ended when the dump was written; its ID was not yet reused.';
-    return `Thread ${String(thread.managedThreadId)} (${os}${name})${role}.${ended}`;
+    return `Thread ${String(thread.managedThreadId)}${facts.length === 0 ? '' : ` (${facts.join(', ')})`}${role}.${ended}`;
 }
 
 function osThreadWords(details: ThreadDetails): string {

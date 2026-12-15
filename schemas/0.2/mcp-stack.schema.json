@@ -210,7 +210,7 @@
             "oneOf": [
               {
                 "const": "main",
-                "description": "The process's main thread, which ran Main: on Linux the thread whose ID is the process's; elsewhere, on .NET, the thread with managed ID 1, which started the runtime; and from .NET 11 on the thread whose stack starts in System.Environment.CallEntryPoint."
+                "description": "The process's main thread, which ran Main: on Linux the thread whose ID is the process's; elsewhere, on .NET, the thread with managed ID 1, which started the runtime, unless it runs in the background, as Main's thread does not; and from .NET 11 on the thread whose stack starts in System.Environment.CallEntryPoint."
               },
               {
                 "const": "finalizer",
@@ -429,11 +429,11 @@
           ]
         },
         "apartment": {
-          "description": "The COM apartment the thread entered; null for a thread the runtime has no record of.",
+          "description": "The COM apartment the thread is in, as the APT column of clrthreads shows it: read from COM's own data of the thread, which its TEB points to, not from the runtime's flags, since COM can put a thread in an apartment the runtime did not ask for. Null for a thread the runtime has no record of.",
           "oneOf": [
             {
               "const": "none",
-              "description": "None (SOS shows Ukn): the thread entered no apartment, as on Linux and macOS, which have none."
+              "description": "None (SOS shows Ukn): COM keeps no apartment for the thread, or the dump lacks COM's data of it; Linux and macOS have no apartments."
             },
             {
               "const": "sta",
@@ -442,6 +442,10 @@
             {
               "const": "mta",
               "description": "The multithreaded apartment (MTA)."
+            },
+            {
+              "const": "neutral",
+              "description": "The neutral apartment (NTA)."
             },
             {
               "type": "null"
@@ -1228,6 +1232,10 @@
         {
           "const": "no-thread-context",
           "description": "The dump holds no registers for the thread, so its stack cannot be walked: the report lists neither frames nor roots."
+        },
+        {
+          "const": "no-managed-code",
+          "description": "The thread runs no managed code: it is in preemptive mode, its stack has no managed frame and no runtime frame that reports references, and, where the runtime publishes them (.NET 11), its native code protects no object for the thread, as for the garbage collector's background thread or an idle finalizer thread. The garbage collector finds no references on such a stack, so a word there that holds an object's address is left from earlier work, and DumpMiner does not count it as a reference to the object."
         },
         {
           "type": "null"

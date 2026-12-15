@@ -138,12 +138,14 @@ public sealed partial class SosAgreementTests
             (string attr, string sosValue, _) = rows[Address(field.Token!)];
             Assert.Equal("static", attr);
             StaticValue value = Assert.Single(field.Values);
-            if (sosValue.Length == 0)
+            Assert.Equal(value.Initialized == true, value.Location is not null);
+
+            // Since .NET 9 the runtime can allocate a type's statics before its static constructor runs. SOS prints a
+            // slot as soon as it is allocated; ClrMD, and so DumpMiner, gives its location only once the constructor ran.
+            if (sosValue.Length == 0 || value.Initialized != true)
             {
                 continue;
             }
-
-            Assert.NotNull(value.Location);
             if (value.Kind == ObjectValueKind.Reference)
             {
                 Assert.Equal(Address(sosValue), Address(value.Address ?? "0"));

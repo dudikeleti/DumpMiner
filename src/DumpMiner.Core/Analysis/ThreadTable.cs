@@ -65,7 +65,11 @@ public sealed record ThreadDetails
     /// </summary>
     public required int? LockCount { get; init; }
 
-    /// <summary>The COM apartment the thread entered; null for a thread the runtime has no record of.</summary>
+    /// <summary>
+    /// The COM apartment the thread is in, as the APT column of <c>clrthreads</c> shows it: read from COM's own data of
+    /// the thread, which its TEB points to, not from the runtime's flags, since COM can put a thread in an apartment
+    /// the runtime did not ask for. Null for a thread the runtime has no record of.
+    /// </summary>
     public required ThreadApartment? Apartment { get; init; }
 
     /// <summary>Whether it is a background thread, which does not keep the process running; null for a thread the runtime has no record of.</summary>
@@ -110,8 +114,8 @@ public enum ThreadRole
 
     /// <summary>
     /// The process's main thread, which ran <c>Main</c>: on Linux the thread whose ID is the process's; elsewhere, on
-    /// .NET, the thread with managed ID 1, which started the runtime; and from .NET 11 on the thread whose stack starts in
-    /// <c>System.Environment.CallEntryPoint</c>.
+    /// .NET, the thread with managed ID 1, which started the runtime, unless it runs in the background, as Main's thread
+    /// does not; and from .NET 11 on the thread whose stack starts in <c>System.Environment.CallEntryPoint</c>.
     /// </summary>
     Main,
 
@@ -271,7 +275,10 @@ public enum ThreadApartment
     /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
     Unknown = -1,
 
-    /// <summary>None (SOS shows <c>Ukn</c>): the thread entered no apartment, as on Linux and macOS, which have none.</summary>
+    /// <summary>
+    /// None (SOS shows <c>Ukn</c>): COM keeps no apartment for the thread, or the dump lacks COM's data of it; Linux and
+    /// macOS have no apartments.
+    /// </summary>
     None,
 
     /// <summary>A single-threaded apartment (<c>STA</c>), as a Windows UI thread's.</summary>
@@ -279,6 +286,9 @@ public enum ThreadApartment
 
     /// <summary>The multithreaded apartment (<c>MTA</c>).</summary>
     Mta,
+
+    /// <summary>The neutral apartment (<c>NTA</c>).</summary>
+    Neutral,
 }
 
 /// <summary>Reads the rows of a dump's thread table.</summary>
@@ -291,12 +301,16 @@ internal sealed class ThreadTable
     private readonly Dictionary<uint, int> _debuggerIndex;
     private readonly uint[] _osThreads;
     private readonly uint? _mainOSThread;
+    private readonly IDataReader _reader;
+    private readonly IThreadReader? _windowsThreads;
 
     public ThreadTable(ClrRuntime runtime, CancellationToken cancellationToken)
     {
         _runtime = runtime;
         IDataReader reader = runtime.DataTarget.DataReader;
+        _reader = reader;
         _osThreads = reader is IThreadReader threads ? [.. threads.EnumerateOSThreadIds()] : [];
+        _windowsThreads = reader.TargetPlatform == OSPlatform.Windows ? reader as IThreadReader : null;
         _debuggerIndex = [];
         for (int i = 0; i < _osThreads.Length; i++)
         {
@@ -356,7 +370,7 @@ internal sealed class ThreadTable
             StateFlags = Flags(state),
             GcMode = thread.GCMode == GCMode.Cooperative ? ThreadGcMode.Cooperative : ThreadGcMode.Preemptive,
             LockCount = unchecked((int)thread.LockCount),
-            Apartment = (state & InSta) != 0 ? ThreadApartment.Sta : (state & InMta) != 0 ? ThreadApartment.Mta : ThreadApartment.None,
+            Apartment = ApartmentOf(thread.OSThreadId),
             IsBackground = (state & Background) != 0,
             CurrentException = thread.CurrentException is { } exception
                 ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.Name ?? HeapGraph.UnknownType }
@@ -434,15 +448,37 @@ internal sealed class ThreadTable
     };
 
     // Only Linux names the main thread, by the process's ID. Elsewhere .NET gives the thread that starts the runtime, which
-    // runs Main, the first managed ID; .NET Framework can start on a thread of its host that runs no Main.
-    private bool IsMain(ClrThread thread) => _mainOSThread is { } main
+    // runs Main, the first managed ID; but on Windows .NET 11 that thread can be one in the background that runs no Main,
+    // and .NET Framework can start on a thread of its host that runs none.
+    private bool IsMain(ClrThread thread, uint state) => _mainOSThread is { } main
         ? thread.OSThreadId == main
-        : thread.ManagedThreadId == 1 && _runtime.ClrInfo.Flavor == ClrFlavor.Core;
+        : thread.ManagedThreadId == 1 && (state & Background) == 0 && _runtime.ClrInfo.Flavor == ClrFlavor.Core;
+
+    // COM keeps a thread's apartment in its own data of the thread, which the TEB's ReservedForOle points to: the flags of
+    // SOleTlsData, as SOS reads them. Offsets from Windows' winternl.h and SOS's ComThreadState.
+    private ThreadApartment ApartmentOf(uint osThreadId)
+    {
+        if (_windowsThreads is null || osThreadId == 0 || _windowsThreads.GetThreadTeb(osThreadId) is not (not 0 and var teb))
+        {
+            return ThreadApartment.None;
+        }
+
+        bool wide = _reader.PointerSize == 8;
+        if (!_reader.ReadPointer(teb + (wide ? 0x1758UL : 0xf80UL), out ulong ole) || ole == 0 || !_reader.Read(ole + (wide ? 0x14UL : 0x0cUL), out uint flags))
+        {
+            return ThreadApartment.None;
+        }
+
+        return (flags & ComApartmentThreaded) != 0 ? ThreadApartment.Sta
+            : (flags & ComMultiThreaded) != 0 ? ThreadApartment.Mta
+            : (flags & ComNeutral) != 0 ? ThreadApartment.Neutral
+            : ThreadApartment.None;
+    }
 
     private IReadOnlyList<ThreadRole> Roles(ClrThread thread, uint state, string? name, IEnumerable<string> frames)
     {
         SortedSet<ThreadRole> roles = [];
-        if (IsMain(thread))
+        if (IsMain(thread, state))
         {
             roles.Add(ThreadRole.Main);
         }
@@ -504,6 +540,9 @@ internal sealed class ThreadTable
     private const uint Background = 0x200;
     private const uint InSta = 0x4000;
     private const uint InMta = 0x8000;
+    private const uint ComApartmentThreaded = 0x80;
+    private const uint ComMultiThreaded = 0x100;
+    private const uint ComNeutral = 0x800;
     private const uint ThreadPoolWorkerFlag = 0x1000000;
     private const uint CompletionPortFlag = 0x8000000;
 }

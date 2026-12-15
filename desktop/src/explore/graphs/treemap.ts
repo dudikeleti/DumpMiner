@@ -45,6 +45,49 @@ const INSET = 3;
 /** A tile narrower or lower than this holds no tiles of its own: they could not be told apart. */
 const SMALLEST = 12;
 
+/** Height of a line of a tile's label. */
+export const LINE = 24;
+/** The share of its holder's bytes past which an owner is the whole story at its level. */
+const DOMINANT = 0.9;
+
+/**
+ * The height of the drawing at a width: about half as high as wide, unless one chain of owners holds nearly everything
+ * and its last owner holds no owners worth a tile. Such a drawing would be one block inside another down to an empty
+ * one, hundreds of pixels that say no more than the chain's names: it gets the height of the chain, a strip for each
+ * holder's name above the tile of the last owner, with room for its name and size, and the few bytes the chain leaves
+ * show as slivers named under the drawing.
+ */
+export function treemapHeight(report: RetainedReport, width: number): number {
+    const usual = Math.round(Math.min(440, Math.max(260, width * 0.45)));
+    const heap = report.heap;
+    const owners = report.owners?.items ?? [];
+    if (heap === null || heap.liveBytes <= 0) {
+        return usual;
+    }
+
+    const listed = new Set(owners.map((o) => o.signature));
+    const under = (parent: string | null): Owner[] => owners.filter((o) => (o.parent !== null && listed.has(o.parent) ? o.parent : null) === parent);
+    let holders = 0;
+    let whole = heap.liveBytes;
+    let level = under(null);
+    for (;;) {
+        const largest = level.reduce<Owner | undefined>((best, o) => (best === undefined || o.retainedBytes > best.retainedBytes ? o : best), undefined);
+        if (largest === undefined || largest.retainedBytes < DOMINANT * whole) {
+            return usual;
+        }
+
+        const inside = under(largest.signature);
+        if (inside.reduce((sum, o) => sum + o.retainedBytes, 0) < (1 - DOMINANT) * largest.retainedBytes) {
+            // The last owner of the chain, whose tile shows its name and size, under a strip for each holder's name.
+            return Math.min(usual, 2 * LINE + 2 + holders * (HEADER + INSET) + LINE);
+        }
+
+        holders++;
+        whole = largest.retainedBytes;
+        level = inside;
+    }
+}
+
 /**
  * Places areas proportional to the values in the rectangle, as close to squares as the squarified algorithm of Bruls,
  * Huizing and van Wijk gets them: values largest first, laid in rows along the shorter side, a row ended when adding

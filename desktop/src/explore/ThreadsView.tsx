@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { HeldLock, LockReport, ThreadDetails, ThreadGroup, ThreadReport } from '../host/protocol';
-import { Frames, Sos, StackSignature } from '../report/Evidence';
+import { Frames, lockSos, Sos, StackSignature } from '../report/Evidence';
 import { count, plural } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useCurrentPlace, useExplorer, useKept } from './context';
@@ -159,7 +159,7 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                 which lock is read from the thread's stack. Events, semaphores, tasks and reader-writer locks record no holder, so a thread that waits for one
                 is not listed here: its stack below shows what it waits in.
             </p>
-            {expert && <Sos commands={['syncblk']} />}
+            {expert && report.locks.length > 0 && <Sos commands={lockSos(report.locks)} />}
         </>
     );
 }
@@ -413,7 +413,7 @@ const THREAD_COLUMNS: readonly ThreadColumn[] = [
     { label: 'Exception', compare: byText((t) => t.currentException?.type ?? null) },
 ];
 
-const APARTMENT: Record<NonNullable<ThreadDetails['apartment']>, string> = { none: 'none', sta: 'STA', mta: 'MTA' };
+const APARTMENT: Record<NonNullable<ThreadDetails['apartment']>, string> = { none: 'none', sta: 'STA', mta: 'MTA', neutral: 'NTA' };
 
 /**
  * Every thread of the dump in a row, as SOS's clrthreads lists them: the threads the runtime knows, running or ended,

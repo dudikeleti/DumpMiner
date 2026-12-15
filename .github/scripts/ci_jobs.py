@@ -10,8 +10,9 @@ Reads the changed paths, one per line, on standard input. Each path falls in one
 - engine: everything else, including docs/rules/ (built into the engine and read by its tests), schemas, goldens,
   build files and workflows. A path no rule names is engine, so a new kind of file runs every job until it is placed.
 
-Engine runs every job. Otherwise desktop runs the desktop jobs and docs runs the build on Linux. No paths at all, as
-when the changes cannot be listed, run every job. With --all, every job runs whatever the input.
+Engine runs every job, the .NET tool's among them. Otherwise desktop runs the desktop jobs and docs runs the build on
+Linux. No paths at all, as when the changes cannot be listed, run every job. With --all, every job runs whatever the
+input.
 
 Writes the choice as name=value lines to $GITHUB_OUTPUT (standard output without it) and a summary to
 $GITHUB_STEP_SUMMARY when that is set.
@@ -48,6 +49,7 @@ class Jobs:
     build_systems: list[str]
     corpus: bool
     desktop: bool
+    tool: bool
 
     def outputs(self) -> dict[str, str]:
         return {
@@ -55,17 +57,18 @@ class Jobs:
             "build-systems": json.dumps(self.build_systems),
             "corpus": str(self.corpus).lower(),
             "desktop": str(self.desktop).lower(),
+            "tool": str(self.tool).lower(),
         }
 
 
-EVERY_JOB = Jobs(build_systems=ALL_SYSTEMS, corpus=True, desktop=True)
+EVERY_JOB = Jobs(build_systems=ALL_SYSTEMS, corpus=True, desktop=True, tool=True)
 
 
 def choose(paths: list[str]) -> Jobs:
     areas = {area(path) for path in paths}
     if not areas or ENGINE in areas:
         return EVERY_JOB
-    return Jobs(build_systems=["ubuntu-latest"] if DOCS in areas else [], corpus=False, desktop=DESKTOP in areas)
+    return Jobs(build_systems=["ubuntu-latest"] if DOCS in areas else [], corpus=False, desktop=DESKTOP in areas, tool=False)
 
 
 def summary(paths: list[str], jobs: Jobs, everything: bool) -> str:

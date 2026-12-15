@@ -466,6 +466,10 @@
                 "description": "The dump holds no registers for the thread, so its stack cannot be walked: the report lists neither frames nor roots."
               },
               {
+                "const": "no-managed-code",
+                "description": "The thread runs no managed code: it is in preemptive mode, its stack has no managed frame and no runtime frame that reports references, and, where the runtime publishes them (.NET 11), its native code protects no object for the thread, as for the garbage collector's background thread or an idle finalizer thread. The garbage collector finds no references on such a stack, so a word there that holds an object's address is left from earlier work, and DumpMiner does not count it as a reference to the object."
+              },
+              {
                 "type": "null"
               }
             ],

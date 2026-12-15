@@ -64,25 +64,30 @@ class ChooseTests(unittest.TestCase):
         self.assertEqual(choose(["desktop/src/app.tsx", "docs/cli.md", "src/DumpMiner.Cli/CliApp.cs"]), EVERY_JOB)
 
     def test_a_desktop_change_runs_the_desktop_jobs_only(self):
-        self.assertEqual(choose(["desktop/src/app.tsx", "desktop/e2e/app.spec.ts"]), Jobs([], corpus=False, desktop=True))
+        self.assertEqual(choose(["desktop/src/app.tsx", "desktop/e2e/app.spec.ts"]), Jobs([], corpus=False, desktop=True, tool=False))
 
     def test_a_documentation_change_builds_on_linux_only(self):
-        self.assertEqual(choose(["docs/cli.md", "README.md"]), Jobs(["ubuntu-latest"], corpus=False, desktop=False))
+        self.assertEqual(choose(["docs/cli.md", "README.md"]), Jobs(["ubuntu-latest"], corpus=False, desktop=False, tool=False))
 
     def test_desktop_and_documentation_changes_run_both_choices(self):
-        self.assertEqual(choose(["desktop/src/app.tsx", "docs/desktop.md"]), Jobs(["ubuntu-latest"], corpus=False, desktop=True))
+        self.assertEqual(choose(["desktop/src/app.tsx", "docs/desktop.md"]), Jobs(["ubuntu-latest"], corpus=False, desktop=True, tool=False))
 
     def test_no_listed_change_runs_every_job(self):
         self.assertEqual(choose([]), EVERY_JOB)
 
+    def test_the_tool_package_runs_with_the_engine_only(self):
+        self.assertTrue(choose(["src/DumpMiner.Cli/PACKAGE.md"]).tool)
+        self.assertTrue(choose([".github/scripts/mcp_handshake.py"]).tool)
+        self.assertFalse(choose(["desktop/scripts/notices.mjs", "CHANGELOG.md"]).tool)
+
     def test_outputs(self):
         self.assertEqual(
             EVERY_JOB.outputs(),
-            {"build": "true", "build-systems": '["ubuntu-latest", "windows-latest", "macos-latest"]', "corpus": "true", "desktop": "true"},
+            {"build": "true", "build-systems": '["ubuntu-latest", "windows-latest", "macos-latest"]', "corpus": "true", "desktop": "true", "tool": "true"},
         )
         self.assertEqual(
-            Jobs([], corpus=False, desktop=True).outputs(),
-            {"build": "false", "build-systems": "[]", "corpus": "false", "desktop": "true"},
+            Jobs([], corpus=False, desktop=True, tool=False).outputs(),
+            {"build": "false", "build-systems": "[]", "corpus": "false", "desktop": "true", "tool": "false"},
         )
         self.assertEqual(ALL_SYSTEMS, ["ubuntu-latest", "windows-latest", "macos-latest"])
 

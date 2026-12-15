@@ -11,7 +11,7 @@
     <!-- x86 and x64 decoder and formatter, for the native code of methods. -->
     <PackageVersion Include="Iced" Version="1.22.0" />
     <PackageVersion Include="Microsoft.Diagnostics.Runtime" Version="4.2.751201" />
-    <PackageVersion Include="System.CommandLine" Version="3.0.0" />
+    <PackageVersion Include="System.CommandLine" Version="3.0.1" />
   </ItemGroup>
 
   <ItemGroup Label="MCP server">
@@ -19,8 +19,8 @@
   </ItemGroup>
 
   <ItemGroup Label="AI">
-    <PackageVersion Include="Microsoft.Extensions.AI" Version="11.0.1" />
-    <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
+    <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
     <PackageVersion Include="OllamaSharp" Version="5.5.2" />
   </ItemGroup>
 
