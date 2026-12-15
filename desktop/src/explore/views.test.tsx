@@ -892,8 +892,11 @@ describe('ExploreLeads', () => {
     it('points at every view of the dump', async () => {
         const { render } = await explorer([]);
         const markup = render(<ExploreLeads />);
-        expect(markup.match(/class="go"/g)).toHaveLength(5);
+        expect(markup.match(/class="go"/g)).toHaveLength(8);
         expect(textOf(markup)).toContain("Every thread's stack, and the locks threads wait for.");
+        expect(textOf(markup)).toContain(
+            "The async calls in progress, which no thread's stack shows, the work that waits for the thread pool, and the timers.",
+        );
         expect(textOf(markup)).toContain('What grows over time, which one dump cannot show: compare this dump with later dumps of the same process.');
     });
 });
@@ -929,7 +932,7 @@ describe('the palette', () => {
     it('offers its views, and once the user types, the threads, types and modules read so far', async () => {
         const go = vi.fn<(place: Place) => void>();
         const { session } = await explorer([ask.threads(), ask.types(100, ''), ask.modules()]);
-        expect(exploreItems(session, go).map((i) => i.group)).toEqual(['View', 'View', 'View', 'View', 'View']);
+        expect(exploreItems(session, go).map((i) => i.group)).toEqual(['View', 'View', 'View', 'View', 'View', 'View', 'View', 'View']);
         expect(queryItems(session, ' ', go)).toEqual([]);
         const items = [...exploreItems(session, go), ...queryItems(session, 's', go)];
         expect(items.map((i) => i.label)).toEqual(

@@ -25,6 +25,17 @@ export const heapListPlace = (list: HeapList): Place => ({
     heap: list === 'types' || list === 'segments' ? { kind: list } : { kind: list, skip: 0 },
 });
 
+/** What the threads view shows besides the threads' stacks: the thread pool, the timers, and the chains of async calls. */
+export type ThreadsList = 'pool' | 'timers' | 'async';
+
+/** Where a list of the threads view starts: its first page, or the threads' stacks for null. */
+export const threadsListPlace = (list: ThreadsList | null, skip = 0): Place =>
+    list === null
+        ? { tab: 'threads', thread: null }
+        : skip === 0
+          ? { tab: 'threads', thread: null, view: list }
+          : { tab: 'threads', thread: null, view: list, skip };
+
 /**
  * A place in the views of one dump, which back and forward return to. Every address, type, thread and module the page
  * shows is a way to one of these.
@@ -35,8 +46,11 @@ export type Place =
     | { readonly tab: 'memory'; readonly owners?: 'list' }
     /** `changes` 'table' lists what grew rather than drawing it; `measure` 'bytes' draws the bytes rather than the number of objects. */
     | { readonly tab: 'compare'; readonly changes?: 'table'; readonly measure?: 'bytes' }
-    /** `locks` 'table' lists the locks threads wait for as a table rather than drawing them. */
-    | { readonly tab: 'threads'; readonly thread: number | null; readonly locks?: 'table' }
+    /**
+     * `locks` 'table' lists the locks threads wait for as a table rather than drawing them. `view` shows, in place of the
+     * threads' stacks, the thread pool, the timers or the chains of async calls, from the item `skip`.
+     */
+    | { readonly tab: 'threads'; readonly thread: number | null; readonly locks?: 'table'; readonly view?: ThreadsList; readonly skip?: number }
     | { readonly tab: 'heap'; readonly heap: HeapPlace }
     /**
      * A module, or with `metadata`, what a module defines or one type's members, by the module's file name or
@@ -170,7 +184,15 @@ export function describePlace(place: Place): string {
         case 'compare':
             return 'the comparison';
         case 'threads':
-            return place.thread === null ? 'the threads' : `thread ${String(place.thread)}`;
+            return place.view === 'pool'
+                ? 'the thread pool'
+                : place.view === 'timers'
+                  ? 'the timers'
+                  : place.view === 'async'
+                    ? 'the async calls'
+                    : place.thread === null
+                      ? 'the threads'
+                      : `thread ${String(place.thread)}`;
         case 'modules':
             return place.token !== undefined
                 ? `the metadata token ${place.token}`

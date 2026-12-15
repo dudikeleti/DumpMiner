@@ -31,6 +31,12 @@ import {
     type RuntimeParams,
     type RuntimeReport,
     type WhatIsParams,
+    type ThreadPoolParams,
+    type ThreadPoolReport,
+    type TimersParams,
+    type TimerReport,
+    type AsyncParams,
+    type AsyncReport,
     type WhatIsReport,
     type MethodParams,
     type MethodReport,
@@ -339,6 +345,18 @@ export class HostClient {
     /** The exception objects on the heap, those threads are throwing first. */
     exceptions(params: ExceptionsParams, signal?: AbortSignal): Promise<ExceptionListReport> {
         return this.#request<ExceptionListReport>(Methods.exceptions, params, signal).result;
+    }
+
+    threadPool(params: ThreadPoolParams, signal?: AbortSignal): Promise<ThreadPoolReport> {
+        return this.#request<ThreadPoolReport>(Methods.threadPool, params, signal).result;
+    }
+
+    timers(params: TimersParams, signal?: AbortSignal): Promise<TimerReport> {
+        return this.#request<TimerReport>(Methods.timers, params, signal).result;
+    }
+
+    asyncCalls(params: AsyncParams, signal?: AbortSignal): Promise<AsyncReport> {
+        return this.#request<AsyncReport>(Methods.async, params, signal).result;
     }
 
     compareObjects(params: CompareObjectsParams, signal?: AbortSignal): Promise<ObjectComparison> {

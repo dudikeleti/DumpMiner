@@ -21,6 +21,9 @@ import type {
     TypeReport,
     WhatIfReport,
     WhatIsReport,
+    ThreadPoolReport,
+    TimerReport,
+    AsyncReport,
 } from '../host/protocol';
 
 /**
@@ -47,7 +50,10 @@ export type Query =
     | { readonly method: 'handles'; readonly skip: number }
     | { readonly method: 'segments' }
     | { readonly method: 'runtime'; readonly type: string | null }
-    | { readonly method: 'whatis'; readonly value: string };
+    | { readonly method: 'whatis'; readonly value: string }
+    | { readonly method: 'threadpool'; readonly skip: number }
+    | { readonly method: 'timers'; readonly skip: number }
+    | { readonly method: 'async'; readonly skip: number; readonly tasks: boolean };
 
 interface Results {
     threads: ThreadReport;
@@ -70,6 +76,9 @@ interface Results {
     segments: SegmentReport;
     runtime: RuntimeReport;
     whatis: WhatIsReport;
+    threadpool: ThreadPoolReport;
+    timers: TimerReport;
+    async: AsyncReport;
 }
 
 export type ResultOf<Q extends Query> = Results[Q['method']];
@@ -125,6 +134,12 @@ export const ask = {
     runtime: (type: string | null = null): QueryOf<'runtime'> => ({ method: 'runtime', type: type === null ? null : type.toLowerCase() }),
     /** What an address or a metadata token is, as typed: `0x…`, or a module's file name, `!` and a token. */
     whatis: (value: string): QueryOf<'whatis'> => ({ method: 'whatis', value: value.trim() }),
+    /** The thread pool's counters and threads, and a page of its queued work items. */
+    threadpool: (skip = 0): QueryOf<'threadpool'> => ({ method: 'threadpool', skip }),
+    /** A page of the timers in the timer queues. */
+    timers: (skip = 0): QueryOf<'timers'> => ({ method: 'timers', skip }),
+    /** A page of the chains of async calls; `tasks` adds the chains with no async method, as `dumpasync --tasks` does. */
+    async: (skip = 0, tasks = false): QueryOf<'async'> => ({ method: 'async', skip, tasks }),
 } as const satisfies { [M in Query['method']]: (...args: never[]) => QueryOf<M> };
 
 /** The answer to a query, a new object on every change. */
@@ -335,6 +350,12 @@ export class ExploreSession {
                 return this.#client.runtime({ handle, ...(query.type === null ? {} : { type: query.type }) }, signal);
             case 'whatis':
                 return this.#client.whatis({ handle, value: query.value }, signal);
+            case 'threadpool':
+                return this.#client.threadPool({ handle, skip: query.skip, top: PAGE }, signal);
+            case 'timers':
+                return this.#client.timers({ handle, skip: query.skip, top: PAGE }, signal);
+            case 'async':
+                return this.#client.asyncCalls({ handle, skip: query.skip, top: PAGE, ...(query.tasks ? { includeTaskOnlyChains: true } : {}) }, signal);
         }
     }
 

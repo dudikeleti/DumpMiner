@@ -29,6 +29,9 @@ import type { ThreadReport } from '../generated/thread-report';
 import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 import type { WhatIsReport } from '../generated/whatis-report';
+import type { ThreadPoolReport } from '../generated/threadpool-report';
+import type { TimerReport } from '../generated/timer-report';
+import type { AsyncReport } from '../generated/async-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
 export const PROTOCOL_VERSION = '15';
@@ -49,6 +52,11 @@ export type {
     StackReport,
 };
 export type { MetadataReport, ReproduceReport, WhatIsReport };
+export type { AsyncReport, ThreadPoolReport, TimerReport };
+export type QueuedWorkItem = NonNullable<ThreadPoolReport['workItems']>['items'][number];
+export type QueuedTimer = NonNullable<TimerReport['timers']>['items'][number];
+export type AsyncChain = NonNullable<AsyncReport['chains']>['items'][number];
+export type AsyncFrame = AsyncChain['frames'][number];
 export type ReproducedFrame = ReproduceReport['frames'][number];
 export type MetadataTypeEntry = NonNullable<MetadataReport['types']>['items'][number];
 export type MetadataType = NonNullable<MetadataReport['type']>;
@@ -263,6 +271,34 @@ export interface ExceptionsParams {
     skip?: number;
     /** How many exceptions to list after `skip`; 0 for all. */
     top?: number;
+}
+
+/** Parameters of the engine's `threadpool` method on an open dump. */
+export interface ThreadPoolParams {
+    handle: string;
+    skip?: number;
+    /** How many queued work items to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `timers` method on an open dump. */
+export interface TimersParams {
+    handle: string;
+    skip?: number;
+    /** How many timers to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `async` method on an open dump. */
+export interface AsyncParams {
+    handle: string;
+    /** Also chains with no state machine, as SOS's `dumpasync --tasks` lists them. */
+    includeTaskOnlyChains?: boolean;
+    skip?: number;
+    /** How many chains to list after `skip`; 0 for all. */
+    top?: number;
+    /** How many frames of each chain to list; 0 for all. */
+    maxFrames?: number;
 }
 
 /** Parameters of the host's `saveModules` method. */
@@ -511,6 +547,9 @@ export const Methods = {
     finalizer: 'finalizer',
     segments: 'segments',
     exceptions: 'exceptions',
+    threadPool: 'threadpool',
+    timers: 'timers',
+    async: 'async',
     object: 'object',
     compareObjects: 'compare-objects',
     stack: 'stack',
