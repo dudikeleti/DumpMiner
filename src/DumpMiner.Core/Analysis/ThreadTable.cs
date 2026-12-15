@@ -114,8 +114,9 @@ public enum ThreadRole
 
     /// <summary>
     /// The process's main thread, which ran <c>Main</c>: on Linux the thread whose ID is the process's; elsewhere, on
-    /// .NET, the thread with managed ID 1, which started the runtime, unless it runs in the background, as Main's thread
-    /// does not; and from .NET 11 on the thread whose stack starts in <c>System.Environment.CallEntryPoint</c>.
+    /// .NET, the thread in the foreground whose stack, read to its start, starts in a method named <c>Main</c> (or the
+    /// compiler's <c>&lt;Main&gt;</c> and <c>&lt;Main&gt;$</c>), and from .NET 11 on the thread whose stack starts in
+    /// <c>System.Environment.CallEntryPoint</c>.
     /// </summary>
     Main,
 
@@ -337,7 +338,9 @@ internal sealed class ThreadTable
         {
             cancellationToken.ThrowIfCancellationRequested();
             ThreadGroupEvidence? group = stacks.GroupOf(thread);
-            rows.Add(Row(thread, group?.Frames.Select(f => f.Name) ?? [], group?.StackSignature));
+            rows.Add(group is null
+                ? Row(thread, [], outermostRead: false, stackSignature: null)
+                : Row(thread, group.Frames, outermostRead: group.Frames.Count == group.FrameCount, group.StackSignature));
             if (thread.OSThreadId != 0)
             {
                 known.Add(thread.OSThreadId);
@@ -350,9 +353,10 @@ internal sealed class ThreadTable
 
     /// <summary>The row of a thread the runtime keeps a record of.</summary>
     /// <param name="thread">The thread.</param>
-    /// <param name="frames">The names of its frames, as stacks name them, which tell the runtime's own threads apart.</param>
+    /// <param name="frames">Its frames, innermost first, as stacks name them, which tell the runtime's own threads apart.</param>
+    /// <param name="outermostRead">Whether <paramref name="frames"/> run to the start of the stack, not only its innermost frames.</param>
     /// <param name="stackSignature">The signature of its group of threads with the same stack; null when it is in none.</param>
-    public ThreadDetails Row(ClrThread thread, IEnumerable<string> frames, string? stackSignature)
+    public ThreadDetails Row(ClrThread thread, IReadOnlyList<Frame> frames, bool outermostRead, string? stackSignature)
     {
         uint state = (uint)thread.State;
         string? name = _objects.TryGetValue(thread.Address, out ClrObject obj) ? NameOf(obj) : null;
@@ -364,7 +368,7 @@ internal sealed class ThreadTable
             DebuggerIndex = DebuggerIndex(thread.OSThreadId),
             Address = Hex.Address(thread.Address),
             Name = name,
-            Roles = Roles(thread, state, name, frames),
+            Roles = Roles(thread, state, name, frames, outermostRead),
             IsAlive = thread.IsAlive,
             State = string.Create(CultureInfo.InvariantCulture, $"0x{state:x}"),
             StateFlags = Flags(state),
@@ -447,12 +451,30 @@ internal sealed class ThreadTable
         _ => null,
     };
 
-    // Only Linux names the main thread, by the process's ID. Elsewhere .NET gives the thread that starts the runtime, which
-    // runs Main, the first managed ID; but on Windows .NET 11 that thread can be one in the background that runs no Main,
-    // and .NET Framework can start on a thread of its host that runs none.
-    private bool IsMain(ClrThread thread, uint state) => _mainOSThread is { } main
+    // Only Linux names the main thread, by the process's ID. Elsewhere no ID tells it: on Windows managed ID 1 is a thread
+    // in the background that runs no Main, and the main thread the dump lists first can have ended. Before .NET 11 the
+    // runtime calls Main from native code, so Main's frame starts the main thread's stack; a thread the runtime starts
+    // begins in Thread.StartCallback instead. .NET Framework can run Main on a thread of its host, in any domain.
+    private bool IsMain(ClrThread thread, uint state, IReadOnlyList<Frame> frames, bool outermostRead) => _mainOSThread is { } main
         ? thread.OSThreadId == main
-        : thread.ManagedThreadId == 1 && (state & Background) == 0 && _runtime.ClrInfo.Flavor == ClrFlavor.Core;
+        : _runtime.ClrInfo.Flavor == ClrFlavor.Core && (state & Background) == 0
+            && OutermostManagedFrame(thread, frames, outermostRead) is { } outermost && IsEntryPointName(outermost);
+
+    // The name of the managed frame that starts the stack: from the frames given when they run to the start, else from a
+    // walk of the whole stack, which only a thread in the foreground with a deep stack needs.
+    private static string? OutermostManagedFrame(ClrThread thread, IReadOnlyList<Frame> frames, bool outermostRead) => outermostRead
+        ? frames.LastOrDefault(static f => f.Kind == FrameKind.Managed)?.Name
+        : thread.EnumerateStackTrace().LastOrDefault(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null)?.Method is { } method
+            ? ClrMapping.MethodName(method)
+            : null;
+
+    /// <summary>
+    /// Whether a frame, named <c>Namespace.Type.Method</c>, is of a method named as programs name their entry point:
+    /// <c>Main</c> in C# and Visual Basic, <c>main</c> by F#'s custom, <c>&lt;Main&gt;</c> for an async Main and
+    /// <c>&lt;Main&gt;$</c> for top-level statements.
+    /// </summary>
+    internal static bool IsEntryPointName(string frame) =>
+        frame[(frame.LastIndexOf('.') + 1)..] is "Main" or "main" or "<Main>" or "<Main>$";
 
     // COM keeps a thread's apartment in its own data of the thread, which the TEB's ReservedForOle points to: the flags of
     // SOleTlsData, as SOS reads them. Offsets from Windows' winternl.h and SOS's ComThreadState.
@@ -475,10 +497,10 @@ internal sealed class ThreadTable
             : ThreadApartment.None;
     }
 
-    private IReadOnlyList<ThreadRole> Roles(ClrThread thread, uint state, string? name, IEnumerable<string> frames)
+    private IReadOnlyList<ThreadRole> Roles(ClrThread thread, uint state, string? name, IReadOnlyList<Frame> frames, bool outermostRead)
     {
         SortedSet<ThreadRole> roles = [];
-        if (IsMain(thread, state))
+        if (IsMain(thread, state, frames, outermostRead))
         {
             roles.Add(ThreadRole.Main);
         }
@@ -498,7 +520,7 @@ internal sealed class ThreadTable
             roles.Add(named);
         }
 
-        foreach (string frame in frames)
+        foreach (string frame in frames.Where(static f => f.Kind == FrameKind.Managed).Select(static f => f.Name))
         {
             int dot = frame.LastIndexOf('.');
             if (dot > 0 && RoleOfFrame(frame[..dot], frame[(dot + 1)..]) is { } role)
