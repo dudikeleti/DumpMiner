@@ -689,6 +689,7 @@ StackThread.osThreadId                   dump-name
 StackThread.stackBase                    dump-name
 StackThread.stackLimit                   dump-name
 StackView.handle                         generated
+StackView.nativeFramesNote               generated
 StackView.reasonCode                     generated
 StackView.rootsNote                      generated
 StackView.schemaVersion                  generated
@@ -715,15 +716,21 @@ Subject.kind                             generated
 TextComparison.firstDifference           generated        # an index, never the text
 TextComparison.leftLength                dump-name
 TextComparison.rightLength               dump-name
+ThreadFrame.foundBy                      generated
 ThreadFrame.ilOffset                     dump-name
 ThreadFrame.ilOffsetNote                 generated
 ThreadFrame.index                        generated
 ThreadFrame.instructionPointer           dump-name
 ThreadFrame.kind                         generated
 ThreadFrame.module                       dump-name
+ThreadFrame.moduleOffset                 dump-name
 ThreadFrame.name                         dump-name
 ThreadFrame.sourceNote                   generated
 ThreadFrame.stackPointer                 dump-name
+ThreadFrame.symbol                       dump-name        # the name a native module exports for the function that holds the instruction
+ThreadFrame.symbolIsExact                generated
+ThreadFrame.symbolOffset                 dump-name
+ThreadFrame.unwindNote                   generated
 ThreadFrame.variablesNote                generated
 ThreadGroupEvidence.frameCount           generated
 ThreadGroupEvidence.frameCountIsLowerBound generated

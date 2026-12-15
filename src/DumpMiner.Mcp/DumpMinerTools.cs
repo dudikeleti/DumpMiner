@@ -131,7 +131,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "Compare two objects of an open dump's heap by address: two objects' fields matched by name, side by side with whether each holds the same bytes (a reference is equal when it is to the same object); two arrays of one type, or of references, element by element, with one page of the elements that differ; or two strings' lengths and the index where they first differ, never their text. Every field, element and character is compared; differences and notCompared count them. Objects of kinds that do not compare (a string and an array, say) give compared: none. Use it to see what sets two instances of a leaking type apart, or whether two buffers or caches hold the same data. The values of differing elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents; their indexes and counts stay.",
                 McpArgumentsContext.Default.CompareObjectsArguments, McpSchemas.ObjectComparisonView, openWorld: online, CompareObjectsAsync),
             Define("get_stack", "Show a thread's stack",
-                "Show one thread's stack by its managed thread ID, innermost frame first: each frame's method (name, signature, module, metadata token, method descriptor), stack pointer, IL offset and source line, and the objects the frame keeps alive with the stack slot or register that holds each. Source lines come from the modules' portable PDBs, where the dump's modules were built, next to them, embedded, or in the symbol cache; a frame without one says why. Thread IDs come from list_threads, list_locks and findings. Source files are reduced to their names unless the user started the server with --include-paths. Paged.",
+                "Show one thread's stack by its managed thread ID, or by its operating system ID for any thread of the dump, innermost frame first: each frame's method (name, signature, module, metadata token, method descriptor), stack pointer, IL offset and source line, and the objects the frame keeps alive with the stack slot or register that holds each. On x64 Windows and Linux dumps also the native frames between them, each by module, offset and the exported function that holds it, with how it was found and why unwinding stopped where it did. Source lines come from the modules' portable PDBs, where the dump's modules were built, next to them, embedded, or in the symbol cache; a frame without one says why. Thread IDs come from list_threads, list_locks and findings. Source files are reduced to their names unless the user started the server with --include-paths. Paged.",
                 McpArgumentsContext.Default.GetStackArguments, McpSchemas.StackView, openWorld: online, GetStackAsync),
             Define("get_method", "Show a method's IL and native code",
                 "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked; with list=native, its x64 or x86 instructions instead of the IL, each call or jump out of the method with the method or JIT helper it reaches, also through a precode or call counting stub. Instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
@@ -977,9 +977,14 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private async Task<ToolResult> GetStackAsync(GetStackArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        string query = string.Create(CultureInfo.InvariantCulture, $"get_stack\n{arguments.Handle}\n{arguments.Thread}");
+        if ((arguments.Thread is null) == (arguments.OsThread is null))
+        {
+            throw new ArgumentException("Give either thread or osThread.");
+        }
+
+        string query = string.Create(CultureInfo.InvariantCulture, $"get_stack\n{arguments.Handle}\n{arguments.Thread}\n{arguments.OsThread}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new StackRequest { Thread = arguments.Thread, Skip = offset, Top = maxItems };
+        var request = new StackRequest { Thread = arguments.Thread, OSThread = arguments.OsThread, Skip = offset, Top = maxItems };
         StackReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Stack, request, EngineJsonContext.Default.StackRequest, AnalysisJsonContext.Default.StackReport, null, budget.Token),
@@ -997,11 +1002,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Frames = report.Frames is { } read ? [.. read.Items.Select(redactor.Frame)] : null,
             RootsNote = report.RootsNote,
             VariablesNote = report.VariablesNote,
+            NativeFramesNote = report.NativeFramesNote,
             Redactions = redactor.Redactions,
             Next =
             [
                 .. position?.NextCursor is { } cursor
-                    ? [Next("get_stack", arguments.Handle, "More frames follow, toward the thread's start.", ("thread", arguments.Thread), ("cursor", cursor), ("maxItems", maxItems))]
+                    ? [Next("get_stack", arguments.Handle, "More frames follow, toward the thread's start.", ("thread", arguments.Thread), ("osThread", (long?)arguments.OsThread), ("cursor", cursor), ("maxItems", maxItems))]
                     : Array.Empty<NextCall>(),
                 .. report.Thread?.CurrentException is { } exception
                     ? [Next("get_object", arguments.Handle, "See the exception the thread is throwing or handling.", ("address", exception.Address))]

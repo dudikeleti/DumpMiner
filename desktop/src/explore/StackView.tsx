@@ -69,7 +69,7 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                         It is throwing or handling <TypeLink type={thread.currentException.type} /> <ObjectLink address={thread.currentException.address} />.
                     </>
                 )}
-                {frames.total > 0 && (
+                {frames.items.some((f) => f.kind !== 'native') && (
                     <>
                         {' '}
                         Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source. Under a frame are{' '}
@@ -77,8 +77,12 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                         references in its stack slots and registers, which the garbage collector counts as roots.
                     </>
                 )}
+                {frames.items.some((f) => f.kind === 'native') && (
+                    <> A native frame names its module and, where the module exports it, its function; names from debug symbols are not read.</>
+                )}
             </p>
-            {thread.currentException !== null && <RunAgain thread={thread.managedThreadId} />}
+            {thread.currentException !== null && thread.managedThreadId !== null && <RunAgain thread={thread.managedThreadId} />}
+            {report.nativeFramesNote !== null && <p className="small">{nativeFramesNoteWords(report.nativeFramesNote)}</p>}
             {report.rootsNote !== null && <p className="banner">{rootsNoteWords(report.rootsNote)}</p>}
             {report.variablesNote !== null && frames.total > 0 && <p className="small">{report.variablesNote}</p>}
             {[...mapNotes(frames.items), ...sourceNotes(frames.items)].map((note) => (
@@ -124,7 +128,11 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
     );
 }
 
-function threadWords(thread: NonNullable<StackReport['thread']>): string {
+export function threadWords(thread: NonNullable<StackReport['thread']>): string {
+    if (thread.managedThreadId === null) {
+        return `OS thread 0x${thread.osThreadId.toString(16)}, unknown to .NET: the runtime keeps no record of it, as of a thread native code started that never ran managed code, so all its frames are native.`;
+    }
+
     const os = thread.osThreadId === 0 ? 'no OS thread' : `OS thread 0x${thread.osThreadId.toString(16)}`;
     const role = thread.isFinalizer ? ', the thread that runs finalizers' : thread.isGc ? ', a thread of the garbage collector' : '';
     const ended = thread.isAlive ? '' : ' It had ended when the dump was written; its ID was not yet reused.';
@@ -155,15 +163,18 @@ function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: Stac
             ) : (
                 <span className="mono">{frame.name}</span>
             )}
-            {frame.module !== null && <span className="small mute"> {frame.module}</span>}
+            {frame.module !== null && frame.kind !== 'native' && <span className="small mute"> {frame.module}</span>}
             {frame.kind === 'runtime' && <span className="small mute">, a frame of the runtime{frame.method !== null && <> for {frame.method.name}</>}</span>}
+            {frame.kind === 'native' && <span className="small mute">{nativeWords(frame)}</span>}
             {expert && (
                 <span className="small mute mono">
                     {' '}
                     ip {frame.instructionPointer} sp {frame.stackPointer}
                 </span>
             )}
+            {expert && frame.foundBy !== null && <span className="small mute">, {foundByWords(frame.foundBy)}</span>}
             {where !== '' && <div className="small">{where}</div>}
+            {frame.unwindNote !== null && <div className="small">{unwindNoteWords(frame.unwindNote)}</div>}
             <FrameVariables frame={frame} open={user} />
             {frame.roots !== null && frame.roots.length > 0 && <Roots roots={frame.roots} locks={locks} />}
         </li>
@@ -195,6 +206,60 @@ export function whereWords(frame: StackFrame, callee: StackFrame | null = null):
     return frame.sourceNote === 'no-sequence-point'
         ? `${il}${call}; no source line for this instruction, as for code the compiler generated.`
         : `${il}${call}.`;
+}
+
+type NativeFrameSource = NonNullable<StackFrame['foundBy']>;
+type UnwindNote = NonNullable<StackFrame['unwindNote']>;
+
+/** What a native frame's name leaves out: that it is native code, a name that may not be its function's, where the thread was interrupted. */
+export function nativeWords(frame: StackFrame): string {
+    return [
+        ', native code',
+        frame.symbolIsExact === false ? ', named by the nearest function its module exports before it' : '',
+        frame.foundBy === 'interrupted-context' ? ', where the thread was interrupted, as by a signal or an exception' : '',
+    ].join('');
+}
+
+const FOUND_BY: Record<NativeFrameSource, string> = {
+    'thread-context': 'from the registers the dump saved for the thread',
+    'runtime-frame': 'from the registers the runtime recorded where managed code was left',
+    'unwind-table': 'unwound with its callee’s module’s unwind information',
+    'leaf-function': 'unwound from a callee that keeps nothing on the stack, by the return address on top of it',
+    'interrupted-context': 'from the registers saved when the thread was interrupted',
+};
+
+/** How a native frame was found, for the expert view; a value from a newer engine gets a plain phrase. */
+export function foundByWords(source: string): string {
+    return Object.hasOwn(FOUND_BY, source) ? FOUND_BY[source as NativeFrameSource] : 'found by native unwinding';
+}
+
+const UNWIND_NOTES: Record<UnwindNote, string> = {
+    'image-not-found': 'its module is not in the dump and no file of the same build was found, so its unwind information was not read',
+    'no-unwind-info': 'its module records no unwind information for its function',
+    'unwind-info-unreadable': 'its module’s unwind information for its function could not be read',
+    'not-in-module': 'its code is in no module, such as code generated while the program ran, which records no unwind information',
+    'stack-unreadable': 'the dump lacks the stack memory its caller’s registers were saved in',
+    'not-progressing': 'unwinding did not move up the stack: the stack is damaged, or the unwind information does not match the code',
+    'managed-code-not-listed': 'its caller is managed code that the runtime’s walk does not list',
+    'passed-managed-frame': 'unwinding went past a managed frame without reaching managed code, so it does not match the runtime’s walk',
+    'no-caller-registers': 'native code called it, and the runtime kept no record of the caller’s registers',
+    'too-many-frames': 'the thread has more native frames than DumpMiner reads',
+};
+
+/** Why no frame is shown past this one toward the thread's start; nothing is guessed. A note from a newer engine gets a plain sentence. */
+export function unwindNoteWords(note: string): string {
+    const why = Object.hasOwn(UNWIND_NOTES, note) ? UNWIND_NOTES[note as UnwindNote] : 'native unwinding could not go on';
+    return `The native frames past this one are not shown: ${why}.`;
+}
+
+const NATIVE_FRAMES_NOTES: Record<NonNullable<StackReport['nativeFramesNote']>, string> = {
+    'unsupported-platform':
+        'Native frames are not shown: DumpMiner unwinds native code on x64 Windows and Linux dumps only, so this stack lists the frames .NET knows.',
+};
+
+/** Why a stack lists no native frames; a note from a newer engine gets a plain sentence. */
+export function nativeFramesNoteWords(note: string): string {
+    return Object.hasOwn(NATIVE_FRAMES_NOTES, note) ? NATIVE_FRAMES_NOTES[note as keyof typeof NATIVE_FRAMES_NOTES] : 'Native frames are not shown.';
 }
 
 const ROOTS_NOTES: Record<NonNullable<StackReport['rootsNote']>, string> = {

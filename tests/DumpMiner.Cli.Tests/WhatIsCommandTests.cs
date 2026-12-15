@@ -66,7 +66,7 @@ public sealed class WhatIsCommandTests
         Assert.Equal(("DumpMiner.Corpus.dll", 0L), (image.Module, image.Offset));
 
         StackReport stack = Read(AnalysisJsonContext.Default.StackReport, "stack", dump, "--thread", "1");
-        WhatIsMeaning thread = First(dump, stack.Thread!.Address);
+        WhatIsMeaning thread = First(dump, stack.Thread!.Address!);
         Assert.Equal((WhatIsKind.Thread, 1), (thread.Kind, thread.Thread));
         if (stack.Frames!.Items.FirstOrDefault(f => Address(f.StackPointer) != 0)?.StackPointer is { } pointer)
         {

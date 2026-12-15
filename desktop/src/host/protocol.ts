@@ -184,14 +184,23 @@ export interface MethodParams {
 }
 
 /** Parameters of the engine's `stack` method on an open dump. */
-export interface StackParams {
+export type StackParams = {
     handle: string;
-    /** The thread's managed ID. */
-    thread: number;
     skip?: number;
     /** How many frames to list after `skip`; 0 for all. */
     top?: number;
-}
+} & (
+    | {
+          /** The thread's managed ID. */
+          thread: number;
+          osThread?: never;
+      }
+    | {
+          thread?: never;
+          /** The thread's operating system ID: any thread of the dump, also one .NET does not know, whose frames are then all native. */
+          osThread: number;
+      }
+);
 
 /** Parameters of the engine's `decompile` method on an open dump. */
 export interface DecompileParams {

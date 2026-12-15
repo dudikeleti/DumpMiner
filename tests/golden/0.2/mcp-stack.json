@@ -85,11 +85,41 @@
         }
       ],
       "locals": [],
-      "variablesNote": null
+      "variablesNote": null,
+      "moduleOffset": null,
+      "symbol": null,
+      "symbolOffset": null,
+      "symbolIsExact": null,
+      "foundBy": null,
+      "unwindNote": null
+    },
+    {
+      "index": 1,
+      "kind": "native",
+      "name": "libcoreclr.so+0x3b1e69",
+      "module": "libcoreclr.so",
+      "instructionPointer": "0x7f4a11db1e69",
+      "stackPointer": "0x7f3a24ffdd10",
+      "method": null,
+      "ilOffset": null,
+      "ilOffsetNote": null,
+      "source": null,
+      "sourceNote": null,
+      "roots": [],
+      "arguments": null,
+      "locals": null,
+      "variablesNote": null,
+      "moduleOffset": "0x3b1e69",
+      "symbol": null,
+      "symbolOffset": null,
+      "symbolIsExact": null,
+      "foundBy": "runtime-frame",
+      "unwindNote": null
     }
   ],
   "rootsNote": null,
   "variablesNote": null,
+  "nativeFramesNote": null,
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,

@@ -331,8 +331,11 @@ internal sealed record GetStackArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("The thread's managed ID, as list_threads, list_locks and findings give it.")]
-    public required int Thread { get; init; }
+    [Description("The thread's managed ID, as list_threads, list_locks and findings give it. Give this or osThread.")]
+    public int? Thread { get; init; }
+
+    [Description("Instead of thread, the thread's operating system ID (osThreadId): any thread of the dump, also one .NET does not know, whose frames are then all native.")]
+    public uint? OsThread { get; init; }
 
     [Description("Most frames to return, innermost first (1-200, default 20).")]
     public int MaxItems { get; init; } = Limits.DefaultItems;

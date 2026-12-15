@@ -4,8 +4,10 @@
 using System.Collections.Immutable;
 using System.Text.Json.Serialization;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using DumpMiner.Serialization;
 using Microsoft.Diagnostics.Runtime;
+using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
 namespace DumpMiner.Analysis;
 
@@ -48,6 +50,12 @@ public sealed record StackReport
     /// </summary>
     public required string? VariablesNote { get; init; }
 
+    /// <summary>
+    /// Why the report lists no native frames; null when it lists them, and when the stack was not read. Native frames
+    /// are unwound on x64 Windows and x64 Linux dumps.
+    /// </summary>
+    public required NativeFramesNote? NativeFramesNote { get; init; }
+
     /// <summary>Reads the stack of the thread with managed ID <paramref name="managedThreadId"/> of an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="managedThreadId">The thread's managed ID, as thread reports and findings give it.</param>
@@ -60,47 +68,95 @@ public sealed record StackReport
     {
         ArgumentNullException.ThrowIfNull(session);
         StackOptions.Validate(options);
-        DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         if (session.Runtime is not { } runtime)
         {
-            return new StackReport
-            {
-                SchemaVersion = AnalysisReport.CurrentSchemaVersion,
-                Tool = ToolInfo.Current,
-                Dump = dump,
-                Status = AnalysisStatus.Failed,
-                ReasonCode = OutcomeReason.NoRuntime,
-                Thread = null,
-                Frames = null,
-                RootsNote = null,
-                VariablesNote = null,
-            };
+            return NoRuntime(session);
         }
 
         // A thread that has ended can keep its ID in the runtime's list until its object is collected.
         ClrThread thread = runtime.Threads.Where(t => t.ManagedThreadId == managedThreadId).OrderByDescending(t => t.IsAlive).FirstOrDefault()
             ?? throw new UnknownThreadException(managedThreadId);
+        return Read(session, runtime, thread, thread.OSThreadId, options, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads the stack of the thread with operating system ID <paramref name="osThreadId"/> of an open dump, also of a
+    /// thread the runtime does not know, such as one native code started: its frames are native frames only.
+    /// </summary>
+    /// <param name="session">The open dump; it stays open.</param>
+    /// <param name="osThreadId">The thread's operating system ID.</param>
+    /// <param name="options">Which frames to list.</param>
+    /// <param name="cancellationToken">Cancels reading the stack.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
+    /// <exception cref="UnknownThreadException">The dump has no thread with that operating system ID.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public static StackReport ReadOSThread(DumpSession session, uint osThreadId, StackOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        StackOptions.Validate(options);
+        if (session.Runtime is not { } runtime)
+        {
+            return NoRuntime(session);
+        }
+
+        ClrThread? thread = runtime.Threads.Where(t => t.OSThreadId == osThreadId && osThreadId != 0).OrderByDescending(t => t.IsAlive).FirstOrDefault();
+        if (thread is null && !(session.Target.DataReader is IThreadReader reader && reader.EnumerateOSThreadIds().Contains(osThreadId)))
+        {
+            throw UnknownThreadException.ForOSThread(osThreadId);
+        }
+
+        return Read(session, runtime, thread, osThreadId, options, cancellationToken);
+    }
+
+    private static StackReport NoRuntime(DumpSession session) => new()
+    {
+        SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+        Tool = ToolInfo.Current,
+        Dump = session.Summary with { SymbolNotes = session.SymbolNotes },
+        Status = AnalysisStatus.Failed,
+        ReasonCode = OutcomeReason.NoRuntime,
+        Thread = null,
+        Frames = null,
+        RootsNote = null,
+        VariablesNote = null,
+        NativeFramesNote = null,
+    };
+
+    private static StackReport Read(DumpSession session, ClrRuntime runtime, ClrThread? thread, uint osThreadId, StackOptions options, CancellationToken cancellationToken)
+    {
+        DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         IDataReader memory = runtime.DataTarget.DataReader;
+        bool native = NativeStack.Supports(memory);
         // A stack is walked from the registers the dump saved for the thread. Without them the runtime's library walks
         // nothing, yet reports references for the thread from whatever registers it last read.
-        bool hasRegisters = ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not null;
-        ClrStackFrame[] frames = hasRegisters ? [.. thread.EnumerateStackTrace().Where(f => ClrMapping.Frame(f) is not null)] : [];
+        bool hasRegisters = ThreadRegisters.Read(memory, osThreadId, new byte[ThreadRegisters.ContextSize]) is not null;
+        ClrStackFrame[] frames = hasRegisters && thread is not null ? [.. thread.EnumerateStackTrace(includeContext: native).Where(f => ClrMapping.Frame(f) is not null)] : [];
+        IReadOnlyList<StackEntry> entries = native && hasRegisters
+            ? NativeStack.Read(session.NativeModules, memory, runtime, osThreadId, frames, cancellationToken)
+            : [.. frames.Select((_, i) => new RuntimeEntry(i, null))];
         StackRootsNote? rootsNote = !hasRegisters ? StackRootsNote.NoThreadContext
             : DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch
             : null;
-        ILookup<(ulong, ulong), ClrStackRoot>? roots = rootsNote is null
+        ILookup<(ulong, ulong), ClrStackRoot>? roots = rootsNote is null && thread is not null
             ? thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !RefersToStack(r, runtime.Heap, memory)).ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
             : null;
         using var sources = new SourceLines(session);
         IReadOnlyList<DacFrame>? walk = null;
-        string? variablesNote = frames.Length == 0 ? null : FrameVariables.WhyNotRead(session, thread, out walk);
-        using var variables = variablesNote is null ? new FrameVariables(session, runtime, sources, cancellationToken) : null;
+        string? variablesNote = frames.Length == 0 || thread is null ? null : FrameVariables.WhyNotRead(session, thread, out walk);
+        using var variables = variablesNote is null && thread is not null ? new FrameVariables(session, runtime, sources, cancellationToken) : null;
         var items = new List<ThreadFrame>();
-        for (int i = options.Skip; i < frames.Length && (options.Top == 0 || items.Count < options.Top); i++)
+        for (int i = options.Skip; i < entries.Count && (options.Top == 0 || items.Count < options.Top); i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ClrStackFrame frame = frames[i];
-            ThreadFrame described = Describe(i, frame, roots?[(frame.StackPointer, frame.InstructionPointer)], sources, session.Dac);
+            if (entries[i] is NativeEntry nativeFrame)
+            {
+                items.Add(Describe(i, nativeFrame, rootsRead: rootsNote is null));
+                continue;
+            }
+
+            var (index, unwindNote) = (RuntimeEntry)entries[i];
+            ClrStackFrame frame = frames[index];
+            ThreadFrame described = Describe(i, index, frame, rootsNote is null ? roots?[(frame.StackPointer, frame.InstructionPointer)] ?? [] : null, sources, session.Dac) with { UnwindNote = unwindNote };
             if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method })
             {
                 // The library walks a runtime frame that stands in a method, such as an InlinedCallFrame, at the method's own
@@ -117,11 +173,11 @@ public sealed record StackReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
-            // Looking for PDBs can add notes.
+            // Looking for PDBs and module files can add notes.
             Dump = dump with { SymbolNotes = session.SymbolNotes },
             Status = RetainedAnalysis.StatusOf(dump, measured: true),
             ReasonCode = null,
-            Thread = new StackThread
+            Thread = thread is not null ? new StackThread
             {
                 ManagedThreadId = thread.ManagedThreadId,
                 OSThreadId = thread.OSThreadId,
@@ -132,10 +188,23 @@ public sealed record StackReport
                 StackBase = thread.StackBase == 0 ? null : Hex.Address(thread.StackBase),
                 StackLimit = thread.StackLimit == 0 ? null : Hex.Address(thread.StackLimit),
                 CurrentException = thread.CurrentException is { } exception ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.Name ?? HeapGraph.UnknownType } : null,
+            }
+            : new StackThread
+            {
+                ManagedThreadId = null,
+                OSThreadId = osThreadId,
+                Address = null,
+                IsAlive = true,
+                IsFinalizer = false,
+                IsGc = false,
+                StackBase = null,
+                StackLimit = null,
+                CurrentException = null,
             },
-            Frames = new StackFrames(frames.Length, options.Skip, options.Skip + items.Count < frames.Length, items),
+            Frames = new StackFrames(entries.Count, options.Skip, options.Skip + items.Count < entries.Count, items),
             RootsNote = rootsNote,
             VariablesNote = variablesNote,
+            NativeFramesNote = native ? null : Analysis.NativeFramesNote.UnsupportedPlatform,
         };
     }
 
@@ -162,13 +231,13 @@ public sealed record StackReport
     private static bool RefersToStack(ClrStackRoot root, ClrHeap heap, IDataReader memory) =>
         root is { IsInterior: true, Address: not 0 } && memory.ReadPointer(root.Address, out ulong value) && heap.GetSegmentByAddress(value) is null;
 
-    private static ThreadFrame Describe(int index, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DacProcess? ilOffsets)
+    private static ThreadFrame Describe(int index, int walked, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DacProcess? ilOffsets)
     {
         Frame mapped = ClrMapping.Frame(frame)!;
         // A runtime frame can name a method, such as the native method an InlinedCallFrame calls, but runs none of its IL.
         ClrMethod? running = frame.Kind == ClrStackFrameKind.ManagedMethod ? frame.Method : null;
         // A caller's frame stands at the instruction after its call, which can belong to the next line.
-        ulong at = index == 0 ? frame.InstructionPointer : frame.InstructionPointer - 1;
+        ulong at = walked == 0 ? frame.InstructionPointer : frame.InstructionPointer - 1;
         (int? ilOffset, IlOffsetNote? ilNote) = running is not null ? IlOffset(running, at, ilOffsets) : (null, null);
         (SourceLocation? source, SourceNote? sourceNote) = (running, ilOffset) switch
         {
@@ -193,6 +262,48 @@ public sealed record StackReport
             Arguments = null,
             Locals = null,
             VariablesNote = null,
+            ModuleOffset = null,
+            Symbol = null,
+            SymbolOffset = null,
+            SymbolIsExact = null,
+            FoundBy = null,
+            UnwindNote = null,
+        };
+    }
+
+    private static ThreadFrame Describe(int index, NativeEntry frame, bool rootsRead)
+    {
+        ExportSymbol? symbol = frame.Symbol();
+        string offset = $"0x{frame.InstructionPointer - (frame.Module?.Base ?? 0):x}";
+        return new ThreadFrame
+        {
+            Index = index,
+            Kind = FrameKind.Native,
+            Name = (frame.Module, symbol) switch
+            {
+                (null, _) => Hex.Address(frame.InstructionPointer),
+                ({ } module, null) => $"{module.FileName}+{offset}",
+                ({ } module, { } found) => $"{module.FileName}!{found.Name}+0x{found.Offset:x}",
+            },
+            Module = frame.Module?.FileName,
+            InstructionPointer = Hex.Address(frame.InstructionPointer),
+            StackPointer = Hex.Address(frame.StackPointer),
+            Method = null,
+            IlOffset = null,
+            IlOffsetNote = null,
+            Source = null,
+            SourceNote = null,
+            // Native code holds no references the garbage collector reports.
+            Roots = rootsRead ? [] : null,
+            Arguments = null,
+            Locals = null,
+            VariablesNote = null,
+            ModuleOffset = frame.Module is null ? null : offset,
+            Symbol = symbol?.Name,
+            SymbolOffset = symbol is null ? null : $"0x{symbol.Offset:x}",
+            SymbolIsExact = symbol?.Exact,
+            FoundBy = frame.Source,
+            UnwindNote = frame.Note,
         };
     }
 
@@ -256,16 +367,19 @@ public sealed record StackReport
 /// <summary>The thread whose stack a <see cref="StackReport"/> reads.</summary>
 public sealed record StackThread
 {
-    /// <summary>The thread's managed ID.</summary>
-    public required int ManagedThreadId { get; init; }
+    /// <summary>The thread's managed ID; null for a thread the runtime does not know, such as one native code started.</summary>
+    public required int? ManagedThreadId { get; init; }
 
     /// <summary>The operating system's ID of the thread; 0 when it has none, such as a thread that has not started.</summary>
     public required uint OSThreadId { get; init; }
 
-    /// <summary>Address of the runtime's native thread object.</summary>
-    public required string Address { get; init; }
+    /// <summary>Address of the runtime's native thread object; null for a thread the runtime does not know.</summary>
+    public required string? Address { get; init; }
 
-    /// <summary>Whether the thread was running when the dump was written; a thread that ended can keep its ID for a while.</summary>
+    /// <summary>
+    /// Whether the thread was running when the dump was written; a thread that ended can keep its ID for a while. A
+    /// thread the runtime does not know is one the dump holds, so it was running.
+    /// </summary>
     public required bool IsAlive { get; init; }
 
     /// <summary>Whether it is the thread that runs finalizers.</summary>
@@ -300,10 +414,17 @@ public sealed record ThreadFrame
     /// <summary>What kind of frame it is.</summary>
     public required FrameKind Kind { get; init; }
 
-    /// <summary><c>Namespace.Type.Method</c> for a managed frame, as other reports name frames; the runtime's name for a runtime frame.</summary>
+    /// <summary>
+    /// <c>Namespace.Type.Method</c> for a managed frame, as other reports name frames; the runtime's name for a runtime
+    /// frame; for a native frame, <c>module!export+0x1d</c> when the module exports the function that holds the
+    /// instruction, else <c>module+0x98e31</c>, else the instruction's address.
+    /// </summary>
     public required string Name { get; init; }
 
-    /// <summary>File name of the module that contains the method; null for runtime frames.</summary>
+    /// <summary>
+    /// File name of the module that contains the method, or for a native frame the instruction; null for runtime
+    /// frames, and for a native frame in no module.
+    /// </summary>
     public required string? Module { get; init; }
 
     /// <summary>Address of the next instruction to run in the frame: for every frame but the innermost, where the call it made returns to.</summary>
@@ -353,6 +474,36 @@ public sealed record ThreadFrame
 
     /// <summary>Why this frame's arguments or local variables were not read when the report's were; null otherwise.</summary>
     public required FrameVariablesNote? VariablesNote { get; init; }
+
+    /// <summary>A native frame's instruction as an offset from its module's start, such as <c>0x98e31</c>; null for other frames.</summary>
+    public required string? ModuleOffset { get; init; }
+
+    /// <summary>
+    /// The name under which a native frame's module exports the function that holds the instruction; null when it
+    /// exports none there, for other frames, and when the module could not be read. Names from debug symbols (PDB,
+    /// DWARF) are not read.
+    /// </summary>
+    public required string? Symbol { get; init; }
+
+    /// <summary>The instruction's offset from the start of <see cref="Symbol"/>, such as <c>0x1d</c>; null when there is no symbol.</summary>
+    public required string? SymbolOffset { get; init; }
+
+    /// <summary>
+    /// Whether the module records that <see cref="Symbol"/> holds the instruction: an ELF symbol has a size, and a
+    /// Windows module's function table says where the function starts. False when the symbol is the nearest export
+    /// before the instruction, which is the function's only if the function between them is not exported; null when
+    /// there is no symbol.
+    /// </summary>
+    public required bool? SymbolIsExact { get; init; }
+
+    /// <summary>How a native frame was found; null for other frames.</summary>
+    public required NativeFrameSource? FoundBy { get; init; }
+
+    /// <summary>
+    /// Why the frames past this one, toward the thread's start, are not all shown: unwinding stopped here, and no frame
+    /// is guessed. Null when they are, and on the frame that started the thread, which has no caller.
+    /// </summary>
+    public required UnwindNote? UnwindNote { get; init; }
 }
 
 /// <summary>
@@ -576,6 +727,13 @@ public sealed class UnknownThreadException : Exception
     {
     }
 
-    /// <summary>The managed ID asked for.</summary>
+    /// <summary>The managed ID asked for; 0 when an operating system ID was asked for.</summary>
     public int ManagedThreadId { get; }
+
+    /// <summary>The operating system ID asked for; null when a managed ID was asked for.</summary>
+    public uint? OSThreadId { get; private init; }
+
+    /// <summary>Creates the exception for an operating system thread ID the dump does not hold.</summary>
+    public static UnknownThreadException ForOSThread(uint osThreadId) =>
+        new($"The dump has no thread with operating system ID {osThreadId}.") { OSThreadId = osThreadId };
 }

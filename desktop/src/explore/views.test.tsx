@@ -68,7 +68,20 @@ import {
     whatIfPlace,
     type Place,
 } from './places';
-import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, whereWords } from './StackView';
+import {
+    calleeOf,
+    foldWords,
+    foundByWords,
+    heldWords,
+    mapNotes,
+    nativeFramesNoteWords,
+    nativeWords,
+    rootsNoteWords,
+    sourceNotes,
+    threadWords,
+    unwindNoteWords,
+    whereWords,
+} from './StackView';
 import { frameVariablesNoteWords, unnamedArgumentWords, unnamedWords, whereItLives } from './FrameVariables';
 import { ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
@@ -182,8 +195,8 @@ describe('ThreadsView', () => {
         expect(shown).toContain('Thread 5 (OS thread 0x5f6). It is throwing or handling System.InvalidOperationException 0x7f3a29c0d210.');
         expect(shown).toContain('Shop.Banking.Account.Transfer Shop.dllAt IL_002a, line 28 of /src/Shop/Banking/Account.cs.');
         expect(shown).toContain('Keeps alive Banking.Account 0x7f3a29c0b088Keeps alive Banking.Account 0x7f3a29c0c100');
-        expect(shown).toContain('1 frame outside your code');
-        expect(shown).toContain('The first 3 frames of 14. Show all 14 frames');
+        expect(shown).toContain('2 frames outside your code');
+        expect(shown).toContain('The first 5 frames of 15. Show all 15 frames');
         expect(markup).toContain('<span tabindex="-1" class="here">5</span>');
         // The other threads of a group go to their own stacks.
         expect(render(<ThreadsView thread={null} />)).toMatch(/Threads <span>(<a|<span)[^>]*role="link"[^>]*>4</);
@@ -215,7 +228,7 @@ describe('ThreadsView', () => {
 
     it("folds the arguments and locals of frames outside the user's code behind a button that counts them", async () => {
         const items = goldenStack.frames.items.map((f, i) =>
-            i === 1 ? { ...f, module: 'System.Private.CoreLib.dll', name: 'System.Threading.Monitor.Enter' } : f,
+            i === 2 ? { ...f, module: 'System.Private.CoreLib.dll', name: 'System.Threading.Monitor.Enter' } : f,
         );
         const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 }, frames: { ...goldenStack.frames, items } } as StackReport;
         setExpert(true);
@@ -241,7 +254,7 @@ describe('ThreadsView', () => {
         expect(shown).toContain('Under a frame are the objects it keeps alive');
         expect(shown).not.toMatch(/(Show|Hide) its/);
 
-        const unwalked = goldenStack.frames.items.map((f, i) => (i === 1 ? { ...f, arguments: null, locals: null, variablesNote: 'not-walked' } : f));
+        const unwalked = goldenStack.frames.items.map((f, i) => (i === 2 ? { ...f, arguments: null, locals: null, variablesNote: 'not-walked' } : f));
         const other = { ...stack, variablesNote: null, frames: { ...goldenStack.frames, items: unwalked } } as StackReport;
         const again = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack: other });
         expect(again.text(<ThreadsView thread={5} />)).toContain(
@@ -251,7 +264,7 @@ describe('ThreadsView', () => {
     });
 
     it("says why a local has no name, where a variable lives, and why a struct's fields are not shown", async () => {
-        const frame = goldenStack.frames.items[1] as StackFrame;
+        const frame = goldenStack.frames.items[2] as StackFrame;
         const locals = (frame.locals ?? []) as FrameVariable[];
         // The stack says once for each module that its PDB was not read, and so names no local.
         expect(unnamedWords({ ...frame, sourceNote: 'pdb-not-found', source: null }, locals)).toBeNull();
@@ -279,7 +292,7 @@ describe('ThreadsView', () => {
         const generic = { ...startedAt, type: 'System.Collections.Generic.KeyValuePair<System.String, System.Int32>', fields: null };
         const structThis = { ...startedAt, name: 'this', value: '0x7f3a24ffdc40', home: '0x7f3a24ffdc08' };
         const variables = [inRegisters, generic, structThis, { ...startedAt, index: 5, fields: [] }].map((v, i) => ({ ...v, index: i }));
-        const items = goldenStack.frames.items.map((f, i) => (i === 1 ? { ...f, locals: variables } : f));
+        const items = goldenStack.frames.items.map((f, i) => (i === 2 ? { ...f, locals: variables } : f));
         const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 }, frames: { ...goldenStack.frames, items } } as StackReport;
         const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
         const shown = text(<ThreadsView thread={5} />);
@@ -293,9 +306,9 @@ describe('ThreadsView', () => {
 
     it('names the locks a frame keeps alive: the one the thread holds and the one it waits for', async () => {
         const [held, awaited] = (goldenLocks as unknown as LockReport).locks;
-        const roots = (goldenStack.frames.items[1] as StackFrame).roots ?? [];
+        const roots = (goldenStack.frames.items[2] as StackFrame).roots ?? [];
         const items = goldenStack.frames.items.map((f, i) =>
-            i === 1
+            i === 2
                 ? {
                       ...f,
                       roots: roots.map((r, k) => ({
@@ -314,8 +327,43 @@ describe('ThreadsView', () => {
         expect(text(<ThreadsView thread={5} />)).toContain('the lock this thread holds, which thread 4 waits for, in rbp-0x30');
     });
 
+    it('shows native frames by module and export, folded outside the user’s code, with how each was found in the expert view', async () => {
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const plain = text(<ThreadsView thread={5} />);
+        expect(plain).toContain('A native frame names its module and, where the module exports it, its function; names from debug symbols are not read.');
+        expect(plain).not.toContain('libc.so.6!pthread_cond_wait+0x20d');
+        setExpert(true);
+        const expert = text(<ThreadsView thread={5} />);
+        expect(expert).toContain(
+            'libc.so.6!pthread_cond_wait+0x20d, native code ip 0x7f4a1209b8ad sp 0x7f3a24ffd740, from the registers the dump saved for the thread',
+        );
+        expect(expert).toContain(
+            'libcoreclr.so+0x3b1e69, native code ip 0x7f4a11db1e69 sp 0x7f3a24ffdd10, from the registers the runtime recorded where managed code was left',
+        );
+        expect(expert).not.toContain('libc.so.6!pthread_cond_wait+0x20d libc.so.6');
+    });
+
+    it('says what a native frame’s name leaves out, why unwinding stopped, and when a thread is unknown to .NET', () => {
+        const native = goldenStack.frames.items[0] as StackFrame;
+        expect(nativeWords(native)).toBe(', native code');
+        expect(nativeWords({ ...native, symbolIsExact: false, foundBy: 'interrupted-context' })).toBe(
+            ', native code, named by the nearest function its module exports before it, where the thread was interrupted, as by a signal or an exception',
+        );
+        expect(unwindNoteWords('no-caller-registers')).toBe(
+            'The native frames past this one are not shown: native code called it, and the runtime kept no record of the caller’s registers.',
+        );
+        expect(unwindNoteWords('from-a-newer-engine')).toBe('The native frames past this one are not shown: native unwinding could not go on.');
+        expect(foundByWords('from-a-newer-engine')).toBe('found by native unwinding');
+        expect(nativeFramesNoteWords('unsupported-platform')).toContain('DumpMiner unwinds native code on x64 Windows and Linux dumps only');
+        expect(nativeFramesNoteWords('from-a-newer-engine')).toBe('Native frames are not shown.');
+        expect(threadWords({ ...goldenStack.thread, managedThreadId: null, address: null, currentException: null })).toBe(
+            'OS thread 0x5f6, unknown to .NET: the runtime keeps no record of it, as of a thread native code started that never ran managed code, so all its frames are native.',
+        );
+    });
+
     it('says why a frame has no IL offset or source line, and where a frame holds an object', () => {
-        const frame = goldenStack.frames.items[1] as StackFrame;
+        const frame = goldenStack.frames.items[2] as StackFrame;
         expect(whereWords({ ...frame, ilOffset: null, ilOffsetNote: 'prolog', source: null, sourceNote: 'no-il-offset' })).toBe(
             'In the prolog, before the method’s first IL instruction.',
         );
@@ -323,7 +371,7 @@ describe('ThreadsView', () => {
         const enter: StackFrame = { ...frame, name: 'System.Threading.Monitor.Enter' };
         expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter)).toBe('At IL_002a, in its call to Monitor.Enter.');
         expect(whereWords(frame, enter)).toBe('At IL_002a, line 28 of /src/Shop/Banking/Account.cs, in its call to Monitor.Enter.');
-        const runtime = goldenStack.frames.items[0] as StackFrame;
+        const runtime = goldenStack.frames.items[1] as StackFrame;
         expect(calleeOf([runtime, frame, enter], enter)).toBe(frame);
         expect(calleeOf([runtime, frame, enter], frame)).toBeNull();
         expect(whereWords({ ...frame, source: null, sourceNote: 'no-sequence-point' })).toBe(
@@ -355,7 +403,7 @@ describe('ThreadsView', () => {
         ]);
         expect(whereWords({ ...unmapped, ilOffsetNote: 'other-code' })).toBe('At an IL offset that is not known.');
         expect(mapNotes([frame])).toEqual([]);
-        expect(whereWords(goldenStack.frames.items[0] as StackFrame)).toBe('');
+        expect(whereWords(goldenStack.frames.items[1] as StackFrame)).toBe('');
         const root: StackRoot = {
             slot: '0x7f3a24ffdc00',
             register: 'rbp-0x30',

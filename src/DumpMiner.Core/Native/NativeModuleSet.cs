@@ -1,0 +1,64 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Symbols;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Native;
+
+/// <summary>The modules of a dump, by address, each read on first use.</summary>
+internal sealed class NativeModuleSet : IDisposable
+{
+    private readonly NativeModule[] _modules;
+    private readonly ulong[] _bases;
+
+    public NativeModuleSet(DataTarget target, SymbolStoreFileLocator files)
+    {
+        IDataReader memory = target.DataReader;
+        _modules = [.. target.EnumerateModules()
+            .Where(m => m.ImageSize > 0)
+            .OrderBy(m => m.ImageBase)
+            .Select(m => new NativeModule(m, memory, info => Open(info, files)))];
+        _bases = [.. _modules.Select(m => m.Base)];
+    }
+
+    /// <summary>The module that holds <paramref name="address"/>; null when none does.</summary>
+    public NativeModule? Find(ulong address)
+    {
+        int index = Array.BinarySearch(_bases, address);
+        if (index < 0)
+        {
+            index = ~index - 1;
+        }
+
+        // Mappings can overlap, as a module mapped twice: the latest start that still holds the address wins.
+        for (int i = index; i >= 0 && i > index - 8; i--)
+        {
+            if (_modules[i].Contains(address))
+            {
+                return _modules[i];
+            }
+        }
+
+        return null;
+    }
+
+    public void Dispose()
+    {
+        foreach (NativeModule module in _modules)
+        {
+            module.Dispose();
+        }
+    }
+
+    private static LoadedImageFile? Open(ModuleInfo module, SymbolStoreFileLocator files)
+    {
+        string? path = module.Kind switch
+        {
+            ModuleKind.PortableExecutable => files.FindImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize)?.Path,
+            ModuleKind.Elf => files.FindElfImage(module.FileName, module.BuildId)?.Path,
+            _ => null,
+        };
+        return path is null ? null : LoadedImageFile.Open(path);
+    }
+}
