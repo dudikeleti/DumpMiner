@@ -717,7 +717,7 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownMethodException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, ex.InDynamicMethod ? null : MethodReport.AddressHint));
         }
         catch (UnknownTypeException ex)
         {
@@ -751,7 +751,7 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownMethodException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, ex.InDynamicMethod ? null : MethodReport.AddressHint));
         }
         catch (UnknownTypeException ex)
         {

@@ -16,6 +16,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0008](DM0008.md) | Excessive threads | `excessive-threads` | stacks | none |
 | [DM0009](DM0009.md) | Unobserved task exception | `unobserved-task-exception` | heap | objects |
 | [DM0010](DM0010.md) | Async hang | `async-hang` | heap | objects |
+| [DM0011](DM0011.md) | High CPU | `high-cpu` | stacks | none |
 | [DM0012](DM0012.md) | Exception storm | `exception-storm` | heap | objects |
 | [DM0100](DM0100.md) | Event subscribers kept alive only by the event | `memory-leak` | heap | objects |
 | [DM0101](DM0101.md) | Collection that only grows | `memory-growth` | heap | objects |

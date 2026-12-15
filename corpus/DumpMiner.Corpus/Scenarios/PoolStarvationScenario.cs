@@ -64,8 +64,12 @@ internal sealed class PoolStarvationScenario(string name, string title, string d
         ["DOTNET_ThreadPool_ForceMinWorkerThreads"] = "4",
     };
 
+    // The mixed pool's plans also keep processors busy for as long as the process lives.
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
-        [new(Problem, [.. facts["blockingMethods"]!.AsArray().Select(m => Subject.Method(m!.GetValue<string>()))])];
+    [
+        new(Problem, [.. facts["blockingMethods"]!.AsArray().Select(m => Subject.Method(m!.GetValue<string>()))]),
+        .. facts["runningMethod"] is { } running ? [new ExpectedFinding("high-cpu", [Subject.Method(running.GetValue<string>())])] : (ExpectedFinding[])[],
+    ];
 
     public override JsonObject Arrange(ScenarioContext context) => _arrange();
 

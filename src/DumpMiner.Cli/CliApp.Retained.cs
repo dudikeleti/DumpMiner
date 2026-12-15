@@ -121,7 +121,7 @@ internal sealed partial class CliApp
             }
             catch (UnknownMethodException ex)
             {
-                return Fail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint, json);
+                return Fail(ErrorCode.UnknownMethod, ex.Message, ex.InDynamicMethod ? null : MethodReport.AddressHint, json);
             }
             catch (UnknownTypeException ex)
             {
