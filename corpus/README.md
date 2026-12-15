@@ -137,7 +137,7 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 92 heap dumps, about 11.5 GB on Linux, a minidump of about 8 MB for
+full run writes 92 heap dumps, about 11.7 GB on Linux, a minidump of about 8 MB for
 each of the 86 live cases, and 38 series dumps (19 for each .NET build), about
 3.6 GB; `finalizer-touched-cache` calls the GNU C library, so a build that runs
 without it, on Windows or macOS, writes two heap dumps fewer. On Windows it also
