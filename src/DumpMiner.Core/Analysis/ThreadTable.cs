@@ -109,8 +109,9 @@ public enum ThreadRole
     Unknown = -1,
 
     /// <summary>
-    /// The process's main thread, which ran <c>Main</c>: on Linux the thread whose ID is the process's, and from .NET 11
-    /// on the thread whose stack starts in <c>System.Environment.CallEntryPoint</c>.
+    /// The process's main thread, which ran <c>Main</c>: on Linux the thread whose ID is the process's; elsewhere, on
+    /// .NET, the thread with managed ID 1, which started the runtime; and from .NET 11 on the thread whose stack starts in
+    /// <c>System.Environment.CallEntryPoint</c>.
     /// </summary>
     Main,
 
@@ -432,10 +433,16 @@ internal sealed class ThreadTable
         _ => null,
     };
 
+    // Only Linux names the main thread, by the process's ID. Elsewhere .NET gives the thread that starts the runtime, which
+    // runs Main, the first managed ID; .NET Framework can start on a thread of its host that runs no Main.
+    private bool IsMain(ClrThread thread) => _mainOSThread is { } main
+        ? thread.OSThreadId == main
+        : thread.ManagedThreadId == 1 && _runtime.ClrInfo.Flavor == ClrFlavor.Core;
+
     private IReadOnlyList<ThreadRole> Roles(ClrThread thread, uint state, string? name, IEnumerable<string> frames)
     {
         SortedSet<ThreadRole> roles = [];
-        if (thread.OSThreadId != 0 && thread.OSThreadId == _mainOSThread)
+        if (IsMain(thread))
         {
             roles.Add(ThreadRole.Main);
         }
