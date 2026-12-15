@@ -249,6 +249,44 @@ internal sealed record WhatIsArguments
     public required string Value { get; init; }
 }
 
+/// <summary>Arguments of <c>read_memory</c>.</summary>
+internal sealed record ReadMemoryArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("The first address to read (0x...), such as an object's address, a frame's stackPointer or instructionPointer, or a value what_is or another tool gives.")]
+    public required string Address { get; init; }
+
+    [Description("Bytes to read, from 1 to 65536 (64 KiB), default 128; rounded up to whole values of unit.")]
+    public int Length { get; init; } = MemoryReadReport.DefaultLength;
+
+    [Description("How to show the bytes: bytes (as db, 16 a row), words (dw), dwords (dd), qwords (dq), or pointers, one a row with what each points to (dps). Default bytes.")]
+    public MemoryUnit Unit { get; init; } = MemoryUnit.Bytes;
+
+    [Description("Most rows to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>save_memory</c>.</summary>
+internal sealed record SaveMemoryArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("The first address to save (0x...).")]
+    public required string Address { get; init; }
+
+    [Description("Bytes to save, from 1 to 65536 (64 KiB).")]
+    public required int Length { get; init; }
+
+    [Description("Write zeros for the bytes the dump does not hold, and count them, instead of refusing to save a range the dump does not hold whole (default false).")]
+    public bool FillUnreadable { get; init; }
+}
+
 /// <summary>Arguments of <c>list_exceptions</c>.</summary>
 internal sealed record ListExceptionsArguments
 {

@@ -22,7 +22,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "14";
+    public const string Version = "15";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -95,6 +95,15 @@ public static class HostProtocol
     /// </summary>
     public const string SaveObject = "saveObject";
 
+    /// <summary>
+    /// Writes a range of an open dump's memory to a new file, in the same folder for the dump inside the folder the user
+    /// chose as <see cref="SaveObject"/>: <see cref="SaveMemoryParams"/> in, the <see cref="MemoryReadReport"/> of
+    /// <c>dumpminer read --save --json</c> out, whose <c>saved</c> names the file. The file is named after the range's
+    /// address and length and replaces nothing. A range the dump does not hold whole is saved only with
+    /// <see cref="SaveMemoryParams.FillUnreadable"/>.
+    /// </summary>
+    public const string SaveMemory = "saveMemory";
+
     /// <summary>Closes an open dump and ends its engine: <see cref="HandleParams"/> in, <c>{}</c> out.</summary>
     public const string Close = "close";
 
@@ -140,19 +149,19 @@ public static class HostProtocol
     /// <summary>
     /// Engine methods the host serves for an open dump: the parameters are the engine method's with a <c>handle</c>
     /// added, and the result is the engine's document (docs/engine.md). They only read the dump: the engine's
-    /// <c>extract</c> and <c>object</c>'s <c>save</c>, which write files, come through <see cref="SaveModules"/> and
-    /// <see cref="SaveObject"/>, which choose the files themselves.
+    /// <c>extract</c>, <c>object</c>'s <c>save</c> and <c>read-memory</c>'s <c>save</c>, which write files, come through
+    /// <see cref="SaveModules"/>, <see cref="SaveObject"/> and <see cref="SaveMemory"/>, which choose the files themselves.
     /// </summary>
     public static IReadOnlyList<string> EngineMethods { get; } =
     [
         EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Locks, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.Handles,
         EngineProtocol.Finalizer, EngineProtocol.Segments, EngineProtocol.Exceptions, EngineProtocol.ReadObject, EngineProtocol.CompareObjects, EngineProtocol.Stack,
         EngineProtocol.ReadMethod, EngineProtocol.Decompile, EngineProtocol.Metadata, EngineProtocol.Roots, EngineProtocol.Referrers, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory,
-        EngineProtocol.Runtime, EngineProtocol.WhatIs,
+        EngineProtocol.Runtime, EngineProtocol.WhatIs, EngineProtocol.ReadMemory,
     ];
 
     /// <summary>The request methods a host of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, DumpsBeside, Reproduce, Close, .. EngineMethods];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, SaveMemory, DumpsBeside, Reproduce, Close, .. EngineMethods];
 }
 
 /// <summary>What the host is, returned by <see cref="HostProtocol.Initialize"/>.</summary>
@@ -294,6 +303,25 @@ public sealed record SaveObjectParams
 
     /// <summary>Whether to write the object as the heap stores it, also for a string or an array.</summary>
     public bool Raw { get; init; }
+}
+
+/// <summary>Parameters of <see cref="HostProtocol.SaveMemory"/>.</summary>
+public sealed record SaveMemoryParams
+{
+    /// <summary>The open dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The first address to save: <c>0x</c> and hexadecimal digits.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Bytes to save, from 1 to <see cref="MemoryReadReport.MaxLength"/>.</summary>
+    public required int Length { get; init; }
+
+    /// <summary>Full path of the folder the user chose, on this machine; the file goes into a folder for the dump inside it.</summary>
+    public required string Folder { get; init; }
+
+    /// <summary>Whether to write zeros for the bytes the dump does not hold, rather than refuse to save the range.</summary>
+    public bool FillUnreadable { get; init; }
 }
 
 /// <summary>
@@ -493,6 +521,7 @@ public sealed record AnalysisProgress
 [JsonSerializable(typeof(ExplainParams))]
 [JsonSerializable(typeof(SaveModulesParams))]
 [JsonSerializable(typeof(SaveObjectParams))]
+[JsonSerializable(typeof(SaveMemoryParams))]
 [JsonSerializable(typeof(ReproduceParams))]
 [JsonSerializable(typeof(DumpFolder))]
 [JsonSerializable(typeof(AnalysisProgress))]

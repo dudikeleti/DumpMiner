@@ -555,6 +555,99 @@ public sealed record WhatIsView
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>
+/// Result of <c>read_memory</c>: a range of the dump's memory as a debugger's db, dw, dd, dq and dps print it, with one
+/// page of its rows.
+/// </summary>
+public sealed record MemoryReadView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, or partial when a runtime could not be opened; the bytes are read either way.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary><c>no-runtime</c> when no runtime could be opened, so nothing was named; null otherwise.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The first address of the range.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>The bytes of the whole range: the length asked for, rounded up to whole values of <see cref="Unit"/>.</summary>
+    public required int Length { get; init; }
+
+    /// <summary>How the bytes are shown.</summary>
+    public required MemoryUnit Unit { get; init; }
+
+    /// <summary>Bytes of each value.</summary>
+    public required int UnitSize { get; init; }
+
+    /// <summary>How many bytes of the whole range the dump holds.</summary>
+    public required int HeldBytes { get; init; }
+
+    /// <summary>What the first address of the range is, the most specific first, as <c>what_is</c> says.</summary>
+    public required IReadOnlyList<WhatIsMeaning> Meanings { get; init; }
+
+    /// <summary>Where this page is in the range's rows.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>
+    /// This page of rows. Unless the server runs with <c>--include-object-contents</c>, each value is
+    /// <c>&lt;withheld&gt;</c> and each row's text null, but for a pointer that something of the dump is at; a value the
+    /// dump does not hold is null either way.
+    /// </summary>
+    public required IReadOnlyList<MemoryRow> Rows { get; init; }
+
+    /// <summary>The parts of the whole range the dump does not hold, with why.</summary>
+    public required IReadOnlyList<MemoryGap> Unreadable { get; init; }
+
+    /// <summary>For pointers, what each value of this page's rows that something of the dump is at points to; null for the other units.</summary>
+    public required IReadOnlyList<MemorySymbol>? Symbols { get; init; }
+
+    /// <summary>What the result lacks and why.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>save_memory</c>: the file a range of the dump's memory was written to.</summary>
+public sealed record SavedMemoryView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The first address saved.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>The bytes saved.</summary>
+    public required int Length { get; init; }
+
+    /// <summary>The parts of the range the dump does not hold, written as zeros, with why.</summary>
+    public required IReadOnlyList<MemoryGap> Unreadable { get; init; }
+
+    /// <summary>
+    /// The file written, inside a folder for this dump in the folder the user gave the server with
+    /// <c>--write-files-to</c>; its path is only the file name unless the server runs with <c>--include-paths</c>.
+    /// </summary>
+    public required SavedMemory Saved { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Result of <c>list_exceptions</c>: the exception objects on the heap counted by type, and one page of them.</summary>
 public sealed record ExceptionListView
 {

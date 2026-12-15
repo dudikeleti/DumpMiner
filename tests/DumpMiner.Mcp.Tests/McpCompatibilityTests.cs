@@ -59,6 +59,38 @@ public sealed class McpCompatibilityTests
         });
     }
 
+    // The first page of the CLI's golden range, with contents withheld but for the pointers that something is at.
+    private static MemoryReadView MemoryReadSample(MemoryReadReport range, McpRedactor redactor)
+    {
+        MemoryRow[] rows = [.. range.Rows.Take(2)];
+        string[] named = [.. rows.SelectMany(static r => r.Values).OfType<string>().Where(v => range.Symbols!.Any(s => s.Value == $"0x{v.TrimStart('0')}"))];
+        return new MemoryReadView
+        {
+            SchemaVersion = range.SchemaVersion,
+            Handle = Handle,
+            Status = range.Status,
+            ReasonCode = range.ReasonCode,
+            Address = range.Address,
+            Length = range.Length,
+            Unit = range.Unit,
+            UnitSize = range.UnitSize,
+            HeldBytes = range.HeldBytes,
+            Meanings = redactor.Meanings(range.Meanings),
+            Page = new Page { Total = range.Rows.Count, Truncated = true, NextCursor = "c2" },
+            Rows = redactor.Rows(rows, named),
+            Unreadable = range.Unreadable,
+            Symbols = [.. range.Symbols!.Select(s => s with { Meanings = redactor.Meanings(s.Meanings) })],
+            Notes = range.Notes,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                Next("read_memory", "More rows follow.", ("address", range.Address), ("length", range.Length), ("unit", "pointers"), ("cursor", "c2"), ("maxItems", 2)),
+                Next("get_stack", "The thread's stack.", ("thread", 1)),
+                Next("get_object", "Read the object's fields.", ("address", "0x7f3a2c4e1000")),
+            ],
+        };
+    }
+
     // The CLI's golden document of the same data, which the tool's result pages through.
     private static T CliGolden<T>(string name) =>
         (T)JsonSerializer.Deserialize(RepositoryFiles.ReadText($"{Golden}/{AnalysisReport.CurrentSchemaVersion}/{name}.json"), AnalysisJsonContext.Default.GetTypeInfo(typeof(T))!)!;
@@ -317,6 +349,9 @@ public sealed class McpCompatibilityTests
                     Next = [Next("get_method", "The method's IL, exception clauses and native code.", ("address", "0x7f49ac7f7960"))],
                 },
                 McpJsonContext.Default.WhatIsView),
+            "mcp-memory-read-view" => Serialize(
+                MemoryReadSample(CliGolden<MemoryReadReport>("memory-read-report"), redactor),
+                McpJsonContext.Default.MemoryReadView),
             "mcp-exception-list" => Serialize(
                 new ExceptionListView
                 {
@@ -484,6 +519,19 @@ public sealed class McpCompatibilityTests
                     Next = [],
                 },
                 McpJsonContext.Default.SavedObjectView),
+            "mcp-saved-memory" => Serialize(
+                new SavedMemoryView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Address = "0x7ffd5e3a1f80",
+                    Length = 32,
+                    Unreadable = CliGolden<MemoryReadReport>("memory-read-report").Unreadable,
+                    Saved = redactor.Saved(new SavedMemory("/srv/saved/app-objects/0x7ffd5e3a1f80-32-bytes.bin", 32, 8)),
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.SavedMemoryView),
             "mcp-method-view" => Serialize(
                 new MethodView
                 {

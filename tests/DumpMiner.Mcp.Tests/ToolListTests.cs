@@ -27,6 +27,7 @@ public sealed class ToolListTests
         ["list_segments"] = McpSchemas.SegmentListView,
         ["get_runtime"] = McpSchemas.RuntimeView,
         ["what_is"] = McpSchemas.WhatIsView,
+        ["read_memory"] = McpSchemas.MemoryReadView,
         ["list_exceptions"] = McpSchemas.ExceptionListView,
         ["get_object"] = McpSchemas.ObjectView,
         ["compare_objects"] = McpSchemas.ObjectComparisonView,

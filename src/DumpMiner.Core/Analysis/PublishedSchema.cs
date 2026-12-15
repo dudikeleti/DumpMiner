@@ -108,6 +108,9 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.WhatIsReport"/>.</summary>
     public static PublishedSchema WhatIsReport { get; } = new("whatis-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner whatis report", typeof(WhatIsReport));
 
+    /// <summary>The schema of <see cref="Analysis.MemoryReadReport"/>.</summary>
+    public static PublishedSchema MemoryReadReport { get; } = new("memory-read-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner memory read", typeof(MemoryReadReport));
+
     /// <summary>The schema of <see cref="Analysis.SegmentReport"/>.</summary>
     public static PublishedSchema SegmentReport { get; } = new("segment-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner heap segment report", typeof(SegmentReport));
 
@@ -118,7 +121,7 @@ public sealed class PublishedSchema
     public static PublishedSchema Investigation { get; } = new("investigation", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner investigation", typeof(Investigation));
 
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, ReferrerReport, HandleReport, FinalizerQueueReport, SegmentReport, RuntimeReport, WhatIsReport, ExceptionListReport, ReproduceReport, Investigation];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, ReferrerReport, HandleReport, FinalizerQueueReport, SegmentReport, RuntimeReport, WhatIsReport, MemoryReadReport, ExceptionListReport, ReproduceReport, Investigation];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }

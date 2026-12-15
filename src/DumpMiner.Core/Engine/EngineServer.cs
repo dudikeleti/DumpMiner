@@ -300,6 +300,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.WhatIs:
                     await _rpc.WriteResultAsync(id, WhatIs(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.WhatIsRequest), cancellationToken), AnalysisJsonContext.Default.WhatIsReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.ReadMemory:
+                    await _rpc.WriteResultAsync(id, ReadMemory(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MemoryReadRequest), cancellationToken), AnalysisJsonContext.Default.MemoryReadReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
                     break;
@@ -647,6 +650,32 @@ public sealed class EngineServer : IDisposable
         try
         {
             return WhatIsReport.Read(SessionOrFail(), request.Value, cancellationToken);
+        }
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        {
+            throw new JsonRpcParamsException(ex.Message);
+        }
+    }
+
+    private MemoryReadReport ReadMemory(MemoryReadRequest request, CancellationToken cancellationToken)
+    {
+        ulong address = AddressOf(request.Address);
+        if (request.Save is { } save && !Path.IsPathFullyQualified(save.Path))
+        {
+            throw new JsonRpcParamsException("save.path must be a full path: the engine's working folder is not the host's.");
+        }
+
+        try
+        {
+            return MemoryReadReport.Read(SessionOrFail(), address, new MemoryReadOptions { Length = request.Length, Unit = request.Unit, Save = request.Save }, cancellationToken);
+        }
+        catch (UnreadableMemoryException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, ex.Message, "Set fillUnreadable to write zeros for the bytes the dump does not hold, or save a range it holds."));
+        }
+        catch (ObjectSaveException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, ex.Message));
         }
         catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
         {
