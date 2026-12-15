@@ -5,7 +5,6 @@ using System.Collections;
 using System.Diagnostics;
 using System.Text;
 using DumpMiner.Analysis;
-using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Rules.HeapFindings;
 
@@ -214,14 +213,15 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         // it is given work, which reaches it through a root of its own; a stale word on its stack would hide every call.
         // Nor can a thread that sleeps for good, whatever its frames hold, as a program's main thread does in
         // Thread.Sleep(Timeout.Infinite) under the frame that started the calls.
-        ReadMemory read = context.Runtime.DataTarget.DataReader.Read;
         HashSet<string> idleStacks =
         [
             .. context.Stacks.Groups
                 .Where(static g => g.FrameCount == g.Frames.Count && !g.Frames.Any(static f => f.Kind == FrameKind.Managed && ClrTasks.IsProgramMethod(f.Name)))
                 .SelectMany(static g => g.Threads)
                 .Select(static t => HeapGraph.StackRootName(t.ManagedThreadId)),
-            .. context.Stacks.Activities.Where(a => a.SleepsForever(read)).Select(static a => HeapGraph.StackRootName(a.Thread.ManagedThreadId)),
+            .. context.Session is { } session
+                ? context.Stacks.Activities.Where(a => a.SleepsForever(session)).Select(static a => HeapGraph.StackRootName(a.Thread.ManagedThreadId))
+                : [],
         ];
         HashSet<ulong> unreached = [.. WaitsThatCanEnd(context.Runtime, heap, waits, Skip, cancellationToken).Hung.Select(static w => w.Task.Address)];
         return [.. candidates.Where(w => unreached.Contains(w.Task.Address))];

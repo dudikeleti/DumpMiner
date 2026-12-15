@@ -41,6 +41,9 @@ public sealed class RuleContext
     /// <summary>The open .NET runtime.</summary>
     public ClrRuntime Runtime => _state.Runtime;
 
+    /// <summary>The open dump, for what a rule reads through it, such as a method's IL; null where a test builds the context from a runtime alone.</summary>
+    internal DumpSession? Session => _state.Session;
+
     /// <summary>Stacks of all live threads, grouped by identical stack; read on first use and shared by all rules.</summary>
     public ThreadStacks Stacks => _state.Stacks;
 

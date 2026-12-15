@@ -69,10 +69,11 @@ internal sealed record ThreadActivity(
     /// <summary>
     /// Whether the thread sleeps for good: it is blocked in <c>Thread.Sleep</c>, and each call to <c>Thread.Sleep</c> in
     /// the IL of its caller passes <c>Timeout.Infinite</c> or <c>Timeout.InfiniteTimeSpan</c>, so only
-    /// <c>Thread.Interrupt</c> can wake it. False when the dump lacks the caller's IL.
+    /// <c>Thread.Interrupt</c> can wake it. The IL is read from the dump, or, as a heap dump lacks module images, from
+    /// the same build of the module's file; false when neither has it.
     /// </summary>
-    public bool SleepsForever(ReadMemory read) =>
-        Blocking == Blocking.Sleep && Caller is { } caller && MethodBodyReader.InstructionsInDump(read, caller) is { } il && SleepsOnlyForever(il);
+    public bool SleepsForever(DumpSession session) =>
+        Blocking == Blocking.Sleep && Caller is { } caller && MethodBodyReader.Read(session, caller).IL is { } il && SleepsOnlyForever(il.Instructions);
 
     /// <summary>Whether <paramref name="il"/> calls <c>Thread.Sleep</c>, each time with an infinite timeout.</summary>
     internal static bool SleepsOnlyForever(IReadOnlyList<ILInstruction> il)

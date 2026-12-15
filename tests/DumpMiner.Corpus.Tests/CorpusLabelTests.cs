@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
@@ -399,7 +400,8 @@ public sealed class CorpusLabelTests
                 {
                     // Every request is alive and waits, no thread runs one, and each gate's completion source, in its
                     // static field, is pending. The only thread in a gateway's code, if any, sleeps for good, and its
-                    // stack references the source.
+                    // stack references the source, as the heap graph's scan of the stack finds it.
+                    IReadOnlyList<HeapRoot> roots = new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken).RootReferences;
                     foreach (string group in new[] { "gate", "archive", "replica" })
                     {
                         string method = facts[$"{group}Method"]!.GetValue<string>();
@@ -415,9 +417,8 @@ public sealed class CorpusLabelTests
                         }
 
                         Assert.Equal([sleeping], inGateway);
-                        ClrThread sleeper = dump.Thread(sleeping);
-                        Assert.Contains("System.Threading.Thread.Sleep", OpenDump.Frames(sleeper));
-                        Assert.Contains(sleeper.EnumerateStackRoots(), r => r.Object.Address == source.Address);
+                        Assert.Contains("System.Threading.Thread.Sleep", OpenDump.Frames(dump.Thread(sleeping)));
+                        Assert.Contains(roots, r => r.Kind == RootKind.Stack && r.Name == HeapGraph.StackRootName(sleeping) && r.Object == source.Address);
                     }
 
                     // The waiter blocks on the gate's task with no frame of the program.
@@ -1017,11 +1018,14 @@ public sealed class CorpusLabelTests
                     Assert.All(facts["waitsIn"]!.AsArray(), list => Assert.Equal(waits, PendingTasks(dump.StaticObject(list!.GetValue<string>()))));
                     Assert.All(facts["gatesIn"]!.AsArray(), list => Assert.Equal(waits, PendingTasks(dump.StaticObject(list!.GetValue<string>()))));
 
-                    // The inspector sleeps, for a second at a time, with the inspection gate's source on its stack.
-                    ClrThread inspector = dump.Thread(facts["inspectorThread"]!.GetValue<int>());
-                    Assert.Contains("System.Threading.Thread.Sleep", OpenDump.Frames(inspector));
+                    // The inspector sleeps, for a second at a time, with the inspection gate's source on its stack, as
+                    // the heap graph's scan of the stack finds it.
+                    int inspector = facts["inspectorThread"]!.GetValue<int>();
+                    Assert.Contains("System.Threading.Thread.Sleep", OpenDump.Frames(dump.Thread(inspector)));
                     ulong inspectorGate = dump.StaticObject(facts["inspectorGate"]!.GetValue<string>()).Address;
-                    Assert.Contains(inspector.EnumerateStackRoots(), r => r.Object.Address == inspectorGate);
+                    Assert.Contains(
+                        new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken).RootReferences,
+                        r => r.Kind == RootKind.Stack && r.Name == HeapGraph.StackRootName(inspector) && r.Object == inspectorGate);
                     Assert.Equal(facts["manifests"]!.GetValue<int>(), PendingTasks(dump.StaticObject(facts["manifestsIn"]!.GetValue<string>())));
 
                     // The dock's and the ledger's waiting completion sources come after the first 4,096 references of

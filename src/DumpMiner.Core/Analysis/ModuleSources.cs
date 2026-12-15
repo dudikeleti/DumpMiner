@@ -27,9 +27,13 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
     /// <summary>The module's metadata and where it was read; null when neither the dump nor a file of the same build has it.</summary>
     public (MetadataReaderProvider Provider, ModuleFileSource Source)? Metadata()
     {
-        if (MetadataInDump(session.Target.DataReader.Read, module) is { } inDump)
+        if (module.MetadataLength is > 0 and <= MaxMetadataBytes && module.MetadataAddress != 0)
         {
-            return (inDump, ModuleFileSource.Dump);
+            byte[] image = new byte[module.MetadataLength];
+            if (session.Target.DataReader.Read(module.MetadataAddress, image) == image.Length && image.AsSpan().StartsWith("BSJB"u8))
+            {
+                return (MetadataReaderProvider.FromMetadataImage([.. image]), ModuleFileSource.Dump);
+            }
         }
 
         if (File() is not { } file)
@@ -46,21 +50,6 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
         {
             return null;
         }
-    }
-
-    /// <summary>The metadata of <paramref name="module"/> as the dump holds it; null when the dump lacks it.</summary>
-    public static MetadataReaderProvider? MetadataInDump(ReadMemory read, ClrModule module)
-    {
-        if (module.MetadataLength is > 0 and <= MaxMetadataBytes && module.MetadataAddress != 0)
-        {
-            byte[] image = new byte[module.MetadataLength];
-            if (read(module.MetadataAddress, image) == image.Length && image.AsSpan().StartsWith("BSJB"u8))
-            {
-                return MetadataReaderProvider.FromMetadataImage([.. image]);
-            }
-        }
-
-        return null;
     }
 
     /// <summary>

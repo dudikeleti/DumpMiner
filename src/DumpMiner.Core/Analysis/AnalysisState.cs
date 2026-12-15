@@ -67,6 +67,9 @@ internal sealed class AnalysisState : IDisposable
     /// <summary>The dump's memory map, null when the file has none: as the caller read it, or read when a rule needs it.</summary>
     internal DumpMemoryMap? MemoryMap { get => _memoryMap.Value; init => _memoryMap = new(value); }
 
+    /// <summary>The open dump, for what a rule reads through it, such as a method's IL; null where a test builds the state from a runtime alone.</summary>
+    internal DumpSession? Session { get; init; }
+
     public HeapState HeapState { get; }
 
     public ClrRuntime Runtime { get; }
