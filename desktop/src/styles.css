@@ -334,8 +334,15 @@ ol.plain li {
 }
 
 .title-name h1,
-.path-text {
-    overflow-wrap: break-word;
+.path-text,
+code.command {
+    overflow-wrap: anywhere;
+}
+
+/* A path is no table cell: a piece of it too long for the line, such as a folder named with hyphens, may break too. */
+.path-text .nowrap,
+code.command .nowrap {
+    white-space: normal;
 }
 
 .path-text {
@@ -469,6 +476,19 @@ ol.plain li {
 
 .checks .pending {
     color: var(--text-quiet);
+}
+
+/* The check that runs now reads as text, apart from those still waiting. */
+.checks .pending.running {
+    color: var(--text);
+}
+
+.checks .running .out {
+    font-weight: var(--weight-strong);
+}
+
+p.elapsed {
+    font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1261,6 +1281,18 @@ pre.sent:focus-visible {
 
 .station details.help ul {
     padding-inline-start: 1.25rem;
+}
+
+/* The way to the same report outside the app. */
+.hand-on-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block-start: 0.5rem;
+}
+
+.hand-on p[role='status']:empty {
+    display: none;
 }
 
 /* The expert view's finding as the report stores it: the JSON the command-line tool writes, scrolled in its box. */

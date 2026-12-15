@@ -794,6 +794,27 @@ test.describe('on the corpus', () => {
         await expect(page.getByRole('button', { name: 'Expert view' })).toHaveAttribute('aria-pressed', 'true');
     });
 
+    test('deadlock.net11.0: the report copies as the JSON the command-line tool writes, and gives the command that writes it', async ({ page, context }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        const expected = analyzeWithCli(dump);
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        await analyze(page, dump);
+        const section = page.getByRole('region', { name: 'Use the report elsewhere' });
+        await expect(section.locator('code.command')).toHaveText(`dumpminer analyze ${dump} --json`);
+
+        await section.getByRole('button', { name: 'Copy the report as JSON' }).click();
+        await expect(section.getByRole('status')).toHaveText('Copied the report as JSON.');
+        const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText())) as CliReport;
+        expect(copied.verdict).toEqual(expected.verdict);
+        expect(copied.findings.map((f) => [f.id, f.ruleId, f.message.text])).toEqual(expected.findings.map((f) => [f.id, f.ruleId, f.message.text]));
+        expect(copied.rules.map((r) => [r.ruleId, r.outcome, r.findingIds])).toEqual(expected.rules.map((r) => [r.ruleId, r.outcome, r.findingIds]));
+
+        await section.getByRole('button', { name: 'Copy the command' }).click();
+        await expect(section.getByRole('status')).toHaveText('Copied the command.');
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`dumpminer analyze ${dump} --json`);
+        await expectAccessible(page);
+    });
+
     test('deadlock.net11.0: the check IDs show only when Settings says so, which says what they are for, and stay after a restart', async ({ page }) => {
         const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
         const expected = analyzeWithCli(dump);
@@ -1258,13 +1279,29 @@ test.describe('on the corpus', () => {
     test.describe('with an engine that hangs', () => {
         test.use({ baseURL: 'http://127.0.0.1:4175' });
 
-        test('the page shows the partial report within the time limit and the grace period to stop', async ({ page }) => {
+        test('the page names the check it waits for and counts the seconds, then shows the partial report within the time limit and the grace period to stop', async ({
+            page,
+        }) => {
             const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
             const expected = analyzeWithCli(dump, { DUMPMINER_ENGINE_HANG_ON: crashAfterRule }, ['--time-limit', String(hangTimeLimitSeconds)]);
             expect(expected.status).toBe('partial');
 
             const started = Date.now();
-            await analyze(page, dump);
+            await openPage(page);
+            await page.getByLabel('Full path of a dump on this machine').fill(dump);
+            await page.getByRole('button', { name: 'Open', exact: true }).click();
+            // The engine hangs once the last check of the stacks completes: the first heap check is the one that runs.
+            const running = page.locator('.checks li.running');
+            await expect(running).toHaveCount(1);
+            const firstHeapCheck = await page.locator('ul.checks').nth(1).locator('li').first().getAttribute('data-rule');
+            await expect(running).toHaveAttribute('data-rule', firstHeapCheck ?? '');
+            await expect(running.locator('.out')).toHaveText('Running');
+            const title = (await running.locator('span').nth(1).textContent()) ?? '';
+            await expect(page.locator('p.elapsed')).toHaveText(
+                new RegExp(`^Running for \\d+ s\\. Now: ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, for [2-9] s\\.$`),
+            );
+            await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+            await expect(page.locator('p.elapsed')).toHaveCount(0);
             // The time limit, then up to 10 seconds for the engine to stop before the host ends it, and some slack for
             // opening the dump and a busy machine.
             expect(Date.now() - started).toBeLessThan((hangTimeLimitSeconds + 10 + 15) * 1000);

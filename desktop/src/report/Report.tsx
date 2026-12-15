@@ -12,6 +12,7 @@ import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from '
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText } from './reasons';
 import { Breakable } from './Breakable';
+import { copyText, shellArgument } from './clipboard';
 
 type Open = (open: OpenEvidence) => void;
 
@@ -85,8 +86,47 @@ export function Report({
                     <RuledOut report={report} catalog={catalog} />
                 </div>
             )}
+            {report.verdict.kind !== 'not-analyzed' && <HandOn report={report} />}
             <EvidenceDrawer report={report} open={open} onClose={() => setOpen(null)} />
         </>
+    );
+}
+
+/**
+ * The way to the same report outside the app: the command that writes it as JSON, the MCP tools an AI agent reads it
+ * with, and the report itself, copied as JSON, for whoever goes on from here with a tool, a script or a colleague.
+ */
+function HandOn({ report }: { report: AnalysisReport }) {
+    const [copied, setCopied] = useState<string | null>(null);
+    const command = `dumpminer analyze ${shellArgument(report.dump.path)} --json`;
+    const copy = (what: string, text: string) => {
+        void copyText(text).then((done) =>
+            setCopied(done ? `Copied ${what}.` : `Could not copy ${what}: this window has no clipboard. Select it and copy it by hand.`),
+        );
+    };
+    return (
+        <section className="box alt hand-on" aria-labelledby="hand-on">
+            <h2 id="hand-on">Use the report elsewhere</h2>
+            <p className="small">
+                The command-line tool writes the same report as JSON, with the same IDs:{' '}
+                <code className="command">
+                    <Breakable text={command} />
+                </code>
+                . An AI agent reads it through DumpMiner&apos;s MCP server: <span className="mono">open_dump</span>, then{' '}
+                <span className="mono">analyze_dump</span>, and <span className="mono">get_finding</span> for each finding.
+            </p>
+            <div className="hand-on-actions">
+                <Button className="react-aria-Button quiet" onPress={() => copy('the command', command)}>
+                    Copy the command
+                </Button>
+                <Button className="react-aria-Button quiet" onPress={() => copy('the report as JSON', JSON.stringify(report, null, 2))}>
+                    Copy the report as JSON
+                </Button>
+            </div>
+            <p className="small mute" role="status">
+                {copied}
+            </p>
+        </section>
     );
 }
 

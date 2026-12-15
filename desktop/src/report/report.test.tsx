@@ -176,6 +176,17 @@ describe('Report', () => {
         expect(text).not.toContain('Not ruled out');
         expect(text).not.toContain('could not finish or decide');
         expect(text).not.toContain('Analyse again');
+        expect(text).not.toContain('Use the report elsewhere');
+    });
+
+    it('gives the command that writes the same report and the MCP tools that read it, and copies either', () => {
+        const report = sample();
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text).toContain(
+            "Use the report elsewhereThe command-line tool writes the same report as JSON, with the same IDs: dumpminer analyze /dumps/shop.dmp --json. An AI agent reads it through DumpMiner's MCP server: open_dump, then analyze_dump, and get_finding for each finding.Copy the commandCopy the report as JSON",
+        );
+        report.dump.path = 'C:\\dumps\\my shop.dmp';
+        expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />))).toContain('dumpminer analyze "C:\\dumps\\my shop.dmp" --json');
     });
 
     it('offers to analyse a dump again when the DAC could not be downloaded, and only then', () => {
