@@ -29,6 +29,14 @@ public sealed class DecompileCommandTests
         Assert.Contains("lock (from)", report.Code, StringComparison.Ordinal);
         Assert.Equal(0, report.WithheldStrings);
 
+        // What the decompiler had to read on this machine depends on the machine; each one is a file here, and the note counts them.
+        Assert.All(report.ReadOnThisMachine, a => Assert.True(File.Exists(a.Path), a.Path));
+        Assert.All(report.ReadOnThisMachine.Where(a => a.ForwardedTypesUsed.Count > 0), a => Assert.True(a.Direct, a.Name));
+        if (report.ReadOnThisMachine.Count > 1)
+        {
+            Assert.Contains(report.Notes, n => n.StartsWith($"The process had not loaded {report.ReadOnThisMachine.Count} assemblies", StringComparison.Ordinal));
+        }
+
         (exitCode, string markdown, error) = Run("decompile", dump, address);
         Assert.True(exitCode == CliApp.Success, error);
         markdown = markdown.ReplaceLineEndings("\n");
@@ -36,6 +44,7 @@ public sealed class DecompileCommandTests
         Assert.Contains($"- Method of DumpMiner.Corpus.dll, metadata token {report.Item.MetadataToken}, method descriptor {report.Item.Method!.MethodDesc}", markdown, StringComparison.Ordinal);
         Assert.Contains("## C#\n\n```csharp\n", markdown, StringComparison.Ordinal);
         Assert.Contains("\tlock (from)\n", markdown, StringComparison.Ordinal);
+        Assert.Equal(report.ReadOnThisMachine.Count > 0, markdown.Contains("## Read on this machine\n", StringComparison.Ordinal));
     }
 
     [Fact]

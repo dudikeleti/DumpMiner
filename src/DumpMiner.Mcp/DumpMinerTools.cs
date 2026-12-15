@@ -1098,6 +1098,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             Code = code,
             Notes = report.Notes,
+            ReadOnThisMachine = [.. report.ReadOnThisMachine.Select(redactor.Assembly)],
             Redactions = redactor.Redactions,
             Next = next,
         };

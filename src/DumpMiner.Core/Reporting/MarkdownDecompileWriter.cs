@@ -50,6 +50,19 @@ public static class MarkdownDecompileWriter
             writer.WriteLine($"- {Escape(note)}");
         }
 
+        if (report.ReadOnThisMachine.Count > 0)
+        {
+            writer.WriteLine();
+            writer.WriteLine("## Read on this machine");
+            writer.WriteLine();
+            writer.WriteLine("| Assembly | Version | Why the module needs it | Forwards | File |");
+            writer.WriteLine("| --- | --- | --- | --- | --- |");
+            foreach (LocalAssembly assembly in report.ReadOnThisMachine)
+            {
+                writer.WriteLine(string.Create(CultureInfo.InvariantCulture, $"| {Escape(assembly.Name)} | {Escape(VersionText(assembly))} | {Escape(WhyText(assembly))} | {Escape(ForwardsText(assembly))} | {Escape(assembly.Path)} |"));
+            }
+        }
+
         if (report.Project is { } project)
         {
             writer.WriteLine();
@@ -75,6 +88,20 @@ public static class MarkdownDecompileWriter
         writer.WriteLine();
         writer.WriteLine($"{report.Tool.Name} {report.Tool.Version}, report format {report.SchemaVersion}.");
     }
+
+    private static string VersionText(LocalAssembly assembly) =>
+        assembly.Version is not { } version ? "unknown"
+        : assembly.RequestedVersion is { } requested && requested != version ? $"{version}, where the reference asks for {requested}"
+        : version;
+
+    private static string WhyText(LocalAssembly assembly) =>
+        assembly.Direct ? "the module references it"
+        : assembly.ReferencedBy.Count > 0 ? $"referenced by {string.Join(", ", assembly.ReferencedBy)}"
+        : "a reference the decompiler followed";
+
+    private static string ForwardsText(LocalAssembly assembly) =>
+        assembly.ForwardedTypes == 0 ? "none"
+        : string.Create(CultureInfo.InvariantCulture, $"{assembly.ForwardedTypes:N0} {(assembly.ForwardedTypes == 1 ? "type" : "types")}, to {string.Join(", ", assembly.ForwardsTo)}{(assembly.ForwardedTypesUsed.Count > 0 ? $"; the module names {assembly.ForwardedTypesUsed.Count:N0} of them: {string.Join(", ", assembly.ForwardedTypesUsed.Select(static t => t.Type))}" : string.Empty)}");
 
     /// <summary>Where a module image or its metadata came from, in words.</summary>
     internal static string SourceText(ModuleFileSource source) => source switch

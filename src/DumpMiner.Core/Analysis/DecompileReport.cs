@@ -70,6 +70,12 @@ public sealed record DecompileReport
     /// </summary>
     public IReadOnlyList<CodeLink> Links { get; init; } = [];
 
+    /// <summary>
+    /// The assemblies the decompiler needed that the process had not loaded, read on this machine instead: where each
+    /// was read, why the module needs it, and the types it forwards. Empty when every assembly came from the dump.
+    /// </summary>
+    public IReadOnlyList<LocalAssembly> ReadOnThisMachine { get; init; } = [];
+
     /// <summary>What <see cref="Code"/> says in place of a withheld string literal.</summary>
     public const string WithheldString = "<withheld>";
 
@@ -159,6 +165,7 @@ public sealed record DecompileReport
                 Source = source,
                 Code = code,
                 Links = links,
+                ReadOnThisMachine = references.ReadOnThisMachine(file),
                 WithheldStrings = withheld.Count,
                 Notes = references.Notes(),
             };
@@ -279,6 +286,43 @@ public enum CodeLinkKind
 
     /// <summary>A method, a constructor or an operator.</summary>
     Method,
+}
+
+/// <summary>An assembly the decompiler needed that the process had not loaded, read on this machine.</summary>
+/// <param name="Name">The assembly's name.</param>
+/// <param name="Version">The version of the file read; null when the file is a module and not an assembly.</param>
+/// <param name="RequestedVersion">The version the reference that led to it asks for; null when it names none.</param>
+/// <param name="Path">The file read.</param>
+/// <param name="Folder">
+/// Where it was found: the folder of the decompiled module's file, or the folder of the runtime, which this machine
+/// has in the same build as the dump's.
+/// </param>
+/// <param name="Direct">Whether the decompiled module references it itself, and not only through other assemblies.</param>
+/// <param name="ReferencedBy">The other assemblies the decompiler read that reference it, not the decompiled module.</param>
+/// <param name="ForwardedTypes">How many types it forwards to other assemblies: a facade forwards all of its types.</param>
+/// <param name="ForwardsTo">The assemblies it forwards types to, those it forwards most to first.</param>
+/// <param name="ForwardedTypesUsed">The types the decompiled module names in it that it forwards, each with the assembly that defines it.</param>
+public sealed record LocalAssembly(
+    string Name, string? Version, string? RequestedVersion, string Path, LocalAssemblyFolder Folder, bool Direct, IReadOnlyList<string> ReferencedBy,
+    int ForwardedTypes, IReadOnlyList<string> ForwardsTo, IReadOnlyList<ForwardedType> ForwardedTypesUsed);
+
+/// <summary>A type an assembly forwards to the assembly that defines it.</summary>
+/// <param name="Type">The type's full name.</param>
+/// <param name="To">The assembly that defines it.</param>
+public sealed record ForwardedType(string Type, string To);
+
+/// <summary>The folder an assembly read on this machine was found in.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<LocalAssemblyFolder>))]
+public enum LocalAssemblyFolder
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The folder of the decompiled module's file.</summary>
+    Module,
+
+    /// <summary>The runtime's folder, the same build as the dump's runtime.</summary>
+    Runtime,
 }
 
 /// <summary>The decompiler DumpMiner uses.</summary>

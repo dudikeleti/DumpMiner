@@ -192,6 +192,8 @@ FindingMessage.template                  generated-text
 FindingMessage.text                      generated-text
 FixedRerun.outcome                       generated
 FixedRerun.reason                        generated-text   # the program's text it ends with (an exception message, a rerun's output) is withheld like dump-text
+ForwardedType.to                         dump-name        # an assembly name from the forwarding assembly's metadata
+ForwardedType.type                       dump-name
 Frame.instructionPointer                 dump-name
 Frame.kind                               generated
 Frame.module                             dump-name
@@ -262,6 +264,15 @@ LoaderHeap.address                       dump-name
 LoaderHeap.inDumpBytes                   generated
 LoaderHeap.kind                          generated
 LoaderHeap.size                          dump-name
+LocalAssembly.direct                     generated
+LocalAssembly.folder                     generated
+LocalAssembly.forwardedTypes             generated
+LocalAssembly.forwardsTo                 dump-name
+LocalAssembly.name                       dump-name
+LocalAssembly.path                       path             # a file on this machine; its name unless --include-paths
+LocalAssembly.referencedBy               dump-name
+LocalAssembly.requestedVersion           dump-name
+LocalAssembly.version                    dump-name        # the version in the file read on this machine
 LocalVariable.byRef                      dump-name
 LocalVariable.index                      generated
 LocalVariable.pinned                     dump-name
