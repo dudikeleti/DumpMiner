@@ -37,6 +37,7 @@ jobs:
       build-systems: ${{ steps.choose.outputs.build-systems }}
       corpus: ${{ steps.choose.outputs.corpus }}
       desktop: ${{ steps.choose.outputs.desktop }}
+      tool: ${{ steps.choose.outputs.tool }}
 
     steps:
       - name: Check out
@@ -644,12 +645,82 @@ jobs:
           if ($missing.errorCode -ne 'dac-unavailable-offline') { throw 'An offline miss was not reported.' }
           exit 0
 
+  # The .NET tool as nuget.org serves it: the package that lists the systems and the Linux one, installed with the
+  # oldest SDK that installs a tool built for one system, .NET 10, and started as an MCP client starts it. The release
+  # workflow does the same on every system, with the packages it publishes.
+  tool:
+    name: .NET tool package
+    needs: changes
+    if: needs.changes.outputs.tool == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - *checkout
+
+      - *setup-dotnet
+
+      # The package's notices are written by the desktop app's script (desktop/scripts/notices.mjs).
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Pack the tool for Linux
+        run: |
+          dotnet pack src/DumpMiner.Cli --configuration Release -p:ToolRuntimeIdentifiersToPack=linux-x64 --output "$RUNNER_TEMP/packages"
+          ls -l "$RUNNER_TEMP/packages"
+          version=$(dotnet msbuild src/DumpMiner.Cli -getProperty:Version)
+          for id in dumpminer dumpminer.linux-x64; do
+            if [[ ! -f "$RUNNER_TEMP/packages/$id.$version.nupkg" ]]; then
+              echo "::error::No $id.$version.nupkg was packed."
+              exit 1
+            fi
+          done
+          package="$RUNNER_TEMP/packages/dumpminer.linux-x64.$version.nupkg"
+          # Self-contained, with the notices of what it ships, and within nuget.org's limit of 250 MB.
+          for file in dumpminer libcoreclr.so System.Private.CoreLib.dll LICENSE.txt NOTICE.txt THIRD-PARTY-NOTICES.txt; do
+            if ! unzip -l "$package" "tools/any/linux-x64/$file" > /dev/null; then
+              echo "::error::The Linux package has no $file."
+              exit 1
+            fi
+          done
+          if (( $(stat -c %s "$package") > 250 * 1000 * 1000 )); then
+            echo "::error::The Linux package is larger than nuget.org accepts."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # Outside the repository, whose global.json chooses .NET 11.
+      - name: Install the tool with the .NET 10 SDK
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir sdk10
+          cd sdk10
+          echo '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }' > global.json
+          sdk=$(dotnet --version)
+          if [[ "$sdk" != 10.* ]]; then
+            echo "::error::The .NET 10 SDK was expected, not $sdk."
+            exit 1
+          fi
+          dotnet tool install dumpminer --version "$VERSION" --source "$RUNNER_TEMP/packages" --tool-path "$RUNNER_TEMP/tool"
+
+      - name: Run the installed tool and serve MCP with it
+        run: |
+          installed=$("$RUNNER_TEMP/tool/dumpminer" --version)
+          echo "dumpminer $installed"
+          if [[ "$installed" != "$VERSION" && "$installed" != "$VERSION"+* ]]; then
+            echo "::error::The installed tool is version $installed, not $VERSION."
+            exit 1
+          fi
+          python3 .github/scripts/mcp_handshake.py "$RUNNER_TEMP/tool/dumpminer"
+
   # One check that passes when every job the change needs passed and no other job ran. A job left out reports skipped,
   # and a matrix job left out reports under its unexpanded name, so branch protection should require this check.
   ci-passed:
     name: CI passed
     if: ${{ !cancelled() && needs.changes.result != 'skipped' }}
-    needs: [changes, build, desktop-page, desktop-app, corpus-tests, corpus-tool-tests, desktop-page-corpus, corpus-runs]
+    needs: [changes, build, desktop-page, desktop-app, corpus-tests, corpus-tool-tests, desktop-page-corpus, corpus-runs, tool]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -660,6 +731,7 @@ jobs:
           BUILD: ${{ needs.changes.outputs.build }}
           CORPUS: ${{ needs.changes.outputs.corpus }}
           DESKTOP: ${{ needs.changes.outputs.desktop }}
+          TOOL: ${{ needs.changes.outputs.tool }}
         run: |
           failed=0
           check() {
@@ -681,4 +753,5 @@ jobs:
           check corpus-tests "$CORPUS"
           check corpus-tool-tests "$CORPUS"
           check corpus-runs "$CORPUS"
+          check tool "$TOOL"
           exit "$failed"
