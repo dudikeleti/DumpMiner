@@ -1,6 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+#if !NETFRAMEWORK && !WINDOWS
+using System.Runtime.InteropServices;
+#endif
 using DumpMiner.Corpus.Scenarios;
 
 namespace DumpMiner.Corpus;
@@ -30,7 +33,8 @@ internal static class ScenarioCatalog
         SyncOverAsyncScenario.Result,
         new EventHandlerLeakScenario(),
         new SingletonEventLeakScenario(),
-        new BlockedFinalizerScenario(),
+        BlockedFinalizerScenario.OnEvent,
+        BlockedFinalizerScenario.AsleepForGood,
         new FinalizerLockWaitScenario(),
         new LargeObjectCacheScenario(),
         new DictionaryCacheScenario(),
@@ -62,6 +66,7 @@ internal static class ScenarioCatalog
         new DedicatedWorkersScenario(),
         new ThreadStaticCacheScenario(),
         new InFlightWorkSetScenario(),
+        new FinalizerTouchedCacheScenario(),
         new DelegateKindsScenario(),
         new LargeHeapScenario(),
         UiSyncOverAsyncScenario.WindowsForms,
@@ -77,7 +82,8 @@ internal static class ScenarioCatalog
 
     /// <summary>
     /// The scenarios this build runs. The generator knows every scenario, but a build for Windows (<c>net11.0-windows</c>)
-    /// runs only the ones that need a UI framework, and the other .NET builds run the rest.
+    /// runs only the ones that need a UI framework, and the other .NET builds run the rest, except those that need the
+    /// GNU C library where it is missing.
     /// </summary>
     public static IEnumerable<Scenario> Hosted =>
 #if NETFRAMEWORK
@@ -85,7 +91,10 @@ internal static class ScenarioCatalog
 #elif WINDOWS
         All.Where(s => s.NeedsDesktop);
 #else
-        All.Where(s => !s.NeedsDesktop);
+        All.Where(s => !s.NeedsDesktop && (!s.NeedsGlibc || HasGlibc()));
+
+    private static bool HasGlibc() =>
+        OperatingSystem.IsLinux() && NativeLibrary.TryLoad("libc.so.6", out nint library) && NativeLibrary.TryGetExport(library, "gnu_get_libc_version", out _);
 #endif
 
     public static Scenario? Find(string name) => All.FirstOrDefault(s => s.Name == name);

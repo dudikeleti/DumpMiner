@@ -11,32 +11,199 @@ dump of the labelled corpus, on Windows, Linux and macOS.
 
 ## Setting up
 
-DumpMiner is not published to NuGet yet. Build it and install it as a .NET tool:
+Install DumpMiner first: the desktop app, a command-line archive or the .NET
+tool ([Installing DumpMiner](install.md)). A client starts the server as a
+command with the argument `mcp`, followed by any of the server's
+[options](#options). The command depends on how DumpMiner was installed:
 
-```shell
-dotnet pack src/DumpMiner.Cli --configuration Release --output artifacts/packages
-dotnet tool install --global DumpMiner.Cli --add-source artifacts/packages --prerelease
-```
+| Installed as | Command |
+|---|---|
+| The .NET tool | `dumpminer`; on Windows, `cmd` with `/c dumpminer` before the server's arguments (see below) |
+| A command-line archive | `dumpminer` once its folder is on `PATH`; otherwise the full path of `dumpminer` (`dumpminer.exe` on Windows) in the extracted folder |
+| The desktop app, on Windows | `%LOCALAPPDATA%\DumpMiner\host\dumpminer.exe` |
+| The desktop app, on macOS | `/Applications/DumpMiner.app/Contents/Resources/host/dumpminer` |
+| The desktop app, on Linux | `/usr/lib/DumpMiner/host/dumpminer` |
 
-Then register `dumpminer mcp` with your client. In Claude Code:
+The examples below use `dumpminer`; put your command in its place.
+
+- A client that runs as a desktop app may not see the `PATH` of your terminal.
+  If it cannot start `dumpminer`, give it the full path. The .NET tool's is
+  `/Users/<you>/.dotnet/tools/dumpminer` on macOS,
+  `/home/<you>/.dotnet/tools/dumpminer` on Linux, and
+  `C:\Users\<you>\.dotnet\tools\dumpminer.cmd` on Windows.
+- On Windows, the .NET tool's `dumpminer` is a batch file, `dumpminer.cmd`, and
+  a client that starts a server without a shell cannot start a batch file
+  itself. Give such a client the command `cmd` with the arguments
+  `/c dumpminer mcp`, as in
+  `claude mcp add --transport stdio dumpminer -- cmd /c dumpminer mcp`. The
+  archive's and the app's `dumpminer.exe` need no `cmd`.
+- In a JSON file, write a Windows path in full, with each backslash doubled:
+  `"C:\\Users\\<you>\\AppData\\Local\\DumpMiner\\host\\dumpminer.exe"`.
+- The desktop app's `dumpminer` is updated with the app. On macOS, open the app
+  once before a client starts its `dumpminer`, so that macOS has allowed it
+  ([The app on macOS](install.md#the-app-on-macos)).
+
+The server speaks MCP 2026-07-28 and the earlier versions that start with an
+`initialize` handshake, so current and older clients both work.
+
+### Claude Code
 
 ```shell
 claude mcp add --transport stdio dumpminer -- dumpminer mcp
 ```
 
-Clients configured with a JSON file take the same command and arguments; the
-name of the top-level key depends on the client:
+Everything after `--` is the command that starts the server, so the server's
+options go there too:
+
+```shell
+claude mcp add --transport stdio dumpminer -- dumpminer mcp --allow-reproduce
+```
+
+With the desktop app on Windows, in PowerShell:
+
+```powershell
+claude mcp add --transport stdio dumpminer -- "$env:LOCALAPPDATA\DumpMiner\host\dumpminer.exe" mcp
+```
+
+`--scope` says who gets the server: `local`, the default, adds it for you in the
+current project; `user` for you in every project; `project` for everyone who
+works on the project. `project` keeps the server in `.mcp.json` at the
+project's root, to commit with it, in an entry such as:
 
 ```json
 {
   "mcpServers": {
-    "dumpminer": { "command": "dumpminer", "args": ["mcp"] }
+    "dumpminer": { "type": "stdio", "command": "dumpminer", "args": ["mcp"] }
   }
 }
 ```
 
-The server speaks MCP 2026-07-28 and the earlier versions that start with an
-`initialize` handshake, so current and older clients both work.
+Claude Code asks you before it starts the servers of a project's `.mcp.json`.
+`claude mcp get dumpminer`, or `/mcp` in a session, shows whether the server
+started. Claude Code waits 30 seconds for a server to start; `MCP_TIMEOUT` sets
+another wait in milliseconds, as in `MCP_TIMEOUT=60000 claude`. For calls that
+take long, see [Long calls](#long-calls).
+
+### Claude Desktop
+
+1. Open Claude Desktop's configuration file: choose "Settings" from the Claude
+   menu, then "Developer" > "Edit Config", or open the file yourself:
+   - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+   - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+2. Add DumpMiner under `mcpServers`, next to any servers already there. Give the
+   full path of `dumpminer`. On macOS, with the .NET tool:
+
+   ```json
+   {
+     "mcpServers": {
+       "dumpminer": { "command": "/Users/<you>/.dotnet/tools/dumpminer", "args": ["mcp"] }
+     }
+   }
+   ```
+
+   On Windows, with the desktop app:
+
+   ```json
+   {
+     "mcpServers": {
+       "dumpminer": {
+         "command": "C:\\Users\\<you>\\AppData\\Local\\DumpMiner\\host\\dumpminer.exe",
+         "args": ["mcp"]
+       }
+     }
+   }
+   ```
+
+3. Save the file, quit Claude Desktop completely, not only its window, and start
+   it again. It reads the file only when it starts.
+
+### VS Code
+
+GitHub Copilot in VS Code reads servers from two kinds of file, each with its own
+top-level key.
+
+The Copilot files, which VS Code's Copilot sessions read: `.mcp.json` at the root
+of the workspace, to share with everyone who works on it, or
+`~/.copilot/mcp-config.json` (`$COPILOT_HOME/mcp-config.json` when `COPILOT_HOME`
+is set) for every workspace. Their key is `mcpServers`:
+
+```json
+{
+  "mcpServers": {
+    "dumpminer": { "type": "stdio", "command": "dumpminer", "args": ["mcp"], "tools": ["*"] }
+  }
+}
+```
+
+`"tools": ["*"]` offers all of DumpMiner's tools. To write the entry from VS Code
+instead, run "MCP: Add Server" from the Command Palette, choose "Command
+(stdio)", enter `dumpminer mcp`, and choose where to keep it: "Global", then
+"Copilot Global", for every workspace, or the workspace's `.mcp.json`.
+
+The editor's own files: `.vscode/mcp.json` in the workspace, or `mcp.json` in your
+user profile. They serve VS Code's Local harness, which VS Code has deprecated and
+will remove in February 2027. Their key is `servers`:
+
+```json
+{
+  "servers": {
+    "dumpminer": { "type": "stdio", "command": "dumpminer", "args": ["mcp"] }
+  }
+}
+```
+
+`code --add-mcp` adds such an entry to your user profile from a terminal:
+
+```shell
+code --add-mcp '{"name":"dumpminer","type":"stdio","command":"dumpminer","args":["mcp"]}'
+```
+
+VS Code may ask you to trust the server before it starts it.
+
+### Cursor
+
+Cursor, now named Grok Build, reads `~/.cursor/mcp.json` for every project and
+`.cursor/mcp.json` for one project. Their key is `mcpServers`:
+
+```json
+{
+  "mcpServers": {
+    "dumpminer": { "type": "stdio", "command": "dumpminer", "args": ["mcp"] }
+  }
+}
+```
+
+### Long calls
+
+Calls that walk the heap of a large dump, such as the first `analyze_dump`,
+`get_retained` or `diff_dumps` on it, can take many minutes. The server stops a
+call after `--call-time-limit` seconds ([Options](#options) gives the default):
+an analysis then returns the rules that finished, and any other call fails with
+`time-limit`. To give calls more time, raise the limit in the server's
+arguments, such as `dumpminer mcp --call-time-limit 3600`.
+
+A client has limits of its own:
+
+- Claude Code fails a call after `MCP_TOOL_TIMEOUT` milliseconds, about 28 hours
+  when it is not set, and a call to a server that sends nothing for 30 minutes,
+  neither a result nor progress (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, in
+  milliseconds; `0` turns it off). `analyze_dump` reports progress after each
+  rule when the client asks for it; the other tools send nothing until they
+  finish. So with a `--call-time-limit` above 1800, also give the server a
+  `timeout` in milliseconds, which raises both limits for it, a little above
+  the server's own limit:
+
+  ```shell
+  claude mcp add-json dumpminer '{"type":"stdio","command":"dumpminer","args":["mcp","--call-time-limit","3600"],"timeout":3700000}'
+  ```
+
+  or add `"timeout": 3700000` to the server's entry in `.mcp.json`. A call that
+  runs longer than two minutes goes on as a background task while Claude Code
+  keeps working; `/tasks` shows it.
+- Claude Desktop, VS Code and Cursor document no setting for how long a tool call
+  may take. If one of them gives up on a long call, run the analysis with the
+  command-line tool, whose [`analyze`](cli.md#analyze-dump) has a limit of 30
+  minutes by default (`--time-limit`).
 
 ## Options
 
@@ -51,7 +218,7 @@ change them.
 | `--write-files-to <folder>` | Let tools write files into this folder, which is created when the server starts: `extract_modules` writes a dump's modules, each call into a new folder inside it, and `save_object` writes objects into a folder for each open dump. Without it no tool writes files, other than downloads into the symbol cache. |
 | `--allow-reproduce` | Offer `reproduce_exception`, which runs the program's code from a dump again in a sandbox. Without it, no tool runs code from a dump. |
 | `--max-open-dumps <n>` | Most dumps open at once, from 1 to 64. Default: 4. When one more dump has opened, the server closes the one used least recently, preferring one that is not busy, and its handle then fails with `unknown-handle`. |
-| `--call-time-limit <seconds>` | Most time a tool call may work on a dump, from 1 to 86400. Default: 600. An analysis that runs longer returns the rules that finished and marks the others `cancelled` with `reasonCode` `time-limit`; when the rule that runs does not stop, the server ends the dump's engine 15 seconds after the limit and still returns that report. Any other call that runs longer fails with `time-limit`. |
+| `--call-time-limit <seconds>` | Most time a tool call may work on a dump, from 1 to 86400. Default: 1800, as the command line and the desktop app have it. An analysis that runs longer returns the rules that finished and marks the others `cancelled` with `reasonCode` `time-limit`; when the rule that runs does not stop, the server ends the dump's engine 15 seconds after the limit and still returns that report. Any other call that runs longer fails with `time-limit`. |
 | `--no-verify-dac-signature`, `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | How the runtime's data access component (DAC), which reads the dump, is found and checked; see [Opening dumps](dump-access.md). |
 
 There is no `--dac` option: a DAC is a native library that the engine loads, so an
@@ -68,7 +235,7 @@ agent must not be able to choose one.
 | `list_modules` | `handle`, `nameContains`, `maxItems`, `cursor` | The PE modules of the dumped process, by address ([schema](../schemas/0.2/mcp-module-list.schema.json)). |
 | `extract_modules` | `handle`, `names` (1 to 20 parts of file names, such as `MyApp.dll`), `maxModules` (default 20, at most 200) | Only when the server runs with `--write-files-to`. Writes the modules whose file name contains one of `names` as files, as `dumpminer modules --extract` does ([Extracting modules](modules.md)), into a new folder inside the `--write-files-to` folder, named after the dump (`app-modules`, then `app-modules-2`, and so on), and never replaces a file ([schema](../schemas/0.2/mcp-extracted-modules.schema.json)). The result names that folder and each file written, by name only unless the server runs with `--include-paths`, with where each file's bytes came from, how many of its pages the dump lacked and its notes. When no module or more than `maxModules` modules match, the call fails with `invalid-arguments` before anything is written. |
 | `list_threads` | `handle`, `maxItems`, `maxFrames`, `cursor` | The live managed threads, grouped by identical stack, most threads first, as `dumpminer threads --json`; shows what every thread was doing, also where no rule found a problem ([schema](../schemas/0.2/mcp-thread-list.schema.json)). |
-| `get_stack` | `handle`, `thread` (a managed thread ID, as `list_threads`, `list_locks` and findings give it), `maxItems`, `cursor` | One thread's stack, one page of frames at a time, innermost first, as `dumpminer stack --json` ([schema](../schemas/0.2/mcp-stack.schema.json)): each frame's method, stack pointer, IL offset, source line, its arguments and local variables with their values where it stands, as SOS's `clrstack -a` reads them, and the objects it keeps alive in its stack slots and registers, as the garbage collector reports them. `variablesNote` says why a frame's variables, or the stack's, were not read: they are read from dumps of x64 processes. Source files are reduced to their names unless the server runs with `--include-paths`. Portable PDBs are read from where the build wrote them, next to the module, embedded in the module, the symbol cache, and, for a .NET runtime's own modules only and unless the server runs with `--offline`, the symbol servers. A thread of .NET 10 or earlier that is throwing an exception lists no roots, with `rootsNote` `exception-dispatch`, because that runtime crashes while it reports them ([`stack`](cli.md#stack-dump---thread-id)). A thread the dump holds no registers for lists no frames, with `rootsNote` `no-thread-context`. |
+| `get_stack` | `handle`, `thread` (a managed thread ID, as `list_threads`, `list_locks` and findings give it), `maxItems`, `cursor` | One thread's stack, one page of frames at a time, innermost first, as `dumpminer stack --json` ([schema](../schemas/0.2/mcp-stack.schema.json)): each frame's method, stack pointer, IL offset, source line, its arguments and local variables with their values where it stands, as SOS's `clrstack -a` reads them, and the objects it keeps alive in its stack slots and registers, as the garbage collector reports them. `variablesNote` says why a frame's variables, or the stack's, were not read: they are read from dumps of x64 processes. Source files are reduced to their names unless the server runs with `--include-paths`. Portable PDBs are read from where the build wrote them, next to the module, embedded in the module, the symbol cache, and, for a .NET runtime's own modules only and unless the server runs with `--offline`, the symbol servers. A thread of .NET 10 or earlier that is throwing an exception lists no roots, with `rootsNote` `exception-dispatch`, because that runtime crashes while it reports them ([`stack`](cli.md#stack-dump---thread-id)). A thread the dump holds no registers for lists no frames, with `rootsNote` `no-thread-context`. A thread that runs no managed code, such as the background GC thread or a finalizer thread that waits for work, lists no roots, with `rootsNote` `no-managed-code`: the garbage collector finds no references on its stack, and a word there that holds an object's address is left from earlier work. |
 | `list_locks` | `handle`, `maxItems`, `cursor` | The locks that threads wait for, each with its object, kind, the thread that holds it and the threads blocked acquiring it, and the threads blocked on a lock their stack does not identify, as `dumpminer locks --json` ([schema](../schemas/0.2/mcp-lock-list.schema.json)). Monitors and `System.Threading.Lock` only; a dump without the heap, such as a minidump, gives a `failed` result with `heap-not-in-dump`. |
 | `list_types` | `handle`, `nameContains`, `minBytes`, `maxItems`, `cursor` | The types of the live objects, most bytes first, with their object counts and bytes, as `dumpminer types --json` ([schema](../schemas/0.2/mcp-type-list.schema.json)). The first call walks the whole heap, unless `list_objects`, `get_retained` or `diff_dumps` already did. |
 | `list_objects` | `handle`, `type` (its full name, exactly as `list_types` gives it), `minBytes` (default 0; above 0 when `type` is left out), `maxItems`, `cursor` | The live objects of one type, or of every type from `minBytes` on, largest first, each with its address, type, size and the part of the heap it is in, as `dumpminer objects --json` ([schema](../schemas/0.2/mcp-object-list.schema.json)): the addresses that `get_object` and `find_roots` take. The objects of a type listed whole are the live objects `list_types` counts, so `page.total` and `bytes` are the type's count and bytes there; a name no live object has lists none. Listing another type or size than the last one listed walks the whole heap again; the pages of one listing reuse that walk. |
@@ -93,6 +260,14 @@ agent must not be able to choose one.
 | `diff_dumps` | `handles` (2 or more open dumps of one process, in the order they were written: at most 8, and no more than `--max-open-dumps`), `list` (`types`, the default, or `owners`), `owners` (default true), `minBytes` (default 1 MiB), `minCount` (default 1000), `maxItems`, `cursor` | How the live objects changed from each dump to the next, as `dumpminer diff --json` ([schema](../schemas/0.2/mcp-diff-view.schema.json)): a verdict, each dump's live heap or why it was not compared, and the types or owners whose objects changed, growing ones first, with their counts and bytes in every dump. A type or owner grows when it gains, in every interval, its share of `minBytes` or `minCount`. A dump without a whole heap, such as a minidump, is not compared, and the exception message of a failed heap walk is withheld unless the server runs with `--include-exception-messages`. Each dump's engine counts its heap once, with owners when asked, and the server compares the counts; the handles must still be open, so the server's `--max-open-dumps` (default 4) caps how many dumps one call compares, and more handles than that is `invalid-arguments`. |
 | `list_rules` | none | The rule catalog, as `dumpminer rules --json` ([schema](../schemas/0.2/rule-catalog.schema.json)). |
 | `close_dump` | `handle` | Ends the dump's engine process ([schema](../schemas/0.2/mcp-closed-dump.schema.json)). |
+
+When the call carries a progress token, `analyze_dump` sends a progress
+notification as each rule completes, with `progress` the rules completed so far,
+`total` the rules the analysis reports on, and a message with the rule's ID and
+outcome. The notification of the rule that completes the rules of one cost adds
+the verdict so far: the rules that read thread stacks end in seconds, so an agent
+has a first verdict before the heap rules, which can take minutes on a large
+heap, have finished.
 
 `get_finding` and `get_evidence` read the latest `analyze_dump` result of the
 handle, and run a full analysis first when there is none. Stacks are cut to

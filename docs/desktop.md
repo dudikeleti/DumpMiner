@@ -562,6 +562,9 @@ or WinDbg:
 
 ## Installers and releases
 
+[Installing DumpMiner](install.md) tells a person how to install the app on each
+system, and what the system asks the first time the app opens.
+
 `npm run package`, in `desktop/`, builds the installers for the system it runs
 on ([`scripts/package.mjs`](../desktop/scripts/package.mjs)): it publishes a
 self-contained `dumpminer` into `src-tauri/host/`, builds the app with
@@ -621,7 +624,10 @@ itself, in line with [ADR 0003](adr/0003-local-first.md). On Windows the
 installer runs with a progress window; on Linux, installing the `.deb` or `.rpm`
 asks for the administrator password; on macOS, the new app replaces the old one
 in place. Builds that do not come from the release workflow, such as
-`npm run tauri dev`, do not update.
+`npm run tauri dev`, do not update. Nor do test builds, which the release
+workflow makes of a commit rather than a release tag, versioned `X.Y.Z-dev.N`:
+they are signed with a throwaway key, so they say so and point to the latest
+release instead of checking.
 
 | Updater target | File |
 |---|---|
