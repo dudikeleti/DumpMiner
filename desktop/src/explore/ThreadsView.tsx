@@ -475,7 +475,7 @@ const THREAD_COLUMNS: readonly ThreadColumn[] = [
     { label: 'Exception', compare: byText((t) => t.currentException?.type ?? null) },
 ];
 
-const APARTMENT: Record<NonNullable<ThreadDetails['apartment']>, string> = { none: 'none', sta: 'STA', mta: 'MTA' };
+const APARTMENT: Record<NonNullable<ThreadDetails['apartment']>, string> = { none: 'none', sta: 'STA', mta: 'MTA', neutral: 'NTA' };
 
 /**
  * Every thread of the dump in a row, as SOS's clrthreads lists them: the threads the runtime knows, running or ended,

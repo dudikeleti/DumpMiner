@@ -87,7 +87,7 @@ public sealed partial class SosAgreementTests
                 thread.AllocationContext is { } context ? (Address(context.Start), Address(context.End)) : (0UL, 0UL));
             Assert.Equal(Parse(row.Groups["domain"].Value), thread.Domain is { } domain ? Address(domain) : 0);
             Assert.Equal(int.Parse(row.Groups["lock"].Value, CultureInfo.InvariantCulture), thread.LockCount);
-            Assert.Equal(row.Groups["apt"].Value, thread.Apartment switch { ThreadApartment.Sta => "STA", ThreadApartment.Mta => "MTA", _ => "Ukn" });
+            Assert.Equal(row.Groups["apt"].Value, thread.Apartment switch { ThreadApartment.Sta => "STA", ThreadApartment.Mta => "MTA", ThreadApartment.Neutral => "NTA", _ => "Ukn" });
 
             // The exception column: the exception, then a tag for the finalizer, the pool's threads and the GC's.
             Match exception = SosException().Match(SosTag().Replace(rest, string.Empty).Trim());
