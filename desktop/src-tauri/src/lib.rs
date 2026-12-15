@@ -2,6 +2,7 @@
 //! lines between them without reading them (docs/desktop.md). All of the app's logic is in the host and the page.
 
 mod host;
+mod host_log;
 mod keys;
 mod look;
 mod navigation;
@@ -9,6 +10,8 @@ mod opened;
 #[cfg(feature = "smoke-test")]
 mod smoke;
 mod update;
+
+use std::io::Write as _;
 
 use host::{Host, HostEvent};
 use keys::{KeyState, Keys};
@@ -226,6 +229,22 @@ pub fn run() {
             let window = window.initialization_script(smoke::initialization_script());
             app.manage(looks);
             window.build()?;
+
+            // The app has no console, so what its host writes to standard error is kept in a log for bug reports.
+            let first_line = format!(
+                "DumpMiner {} on {} {}",
+                app.package_info().version,
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            );
+            let kept = app
+                .path()
+                .app_log_dir()
+                .map_err(|error| format!("The app's log folder is unknown: {error}"))
+                .and_then(|folder| app.state::<Host>().keep_log(&folder, &first_line));
+            if let Err(error) = kept {
+                let _ = writeln!(std::io::stderr(), "{error}");
+            }
 
             // Only installers update themselves: the release build's configuration names where releases come from
             // and the key that signs them (tauri.release.conf.json).
