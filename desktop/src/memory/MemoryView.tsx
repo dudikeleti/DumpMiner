@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { Breakable } from '../report/Breakable';
 import { useExpert } from '../app/expert';
 import { Button } from 'react-aria-components';
 import type { MemoryCategory, MemoryReport, Owner, RetainedReport } from '../host/protocol';
@@ -318,7 +319,7 @@ function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
                                     <span className="small">{rootKind(owner.root.kind)}</span>{' '}
                                     {name !== null && (
                                         <span className="mono" title={name}>
-                                            {shortName(name)}
+                                            <Breakable text={shortName(name)} />
                                         </span>
                                     )}{' '}
                                     →{' '}

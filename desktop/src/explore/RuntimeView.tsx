@@ -7,6 +7,7 @@ import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
 import { ObjectLink, PlaceLink } from './links';
 import { codePlace, runtimeTypePlace, threadPlace, typePlace } from './places';
+import { Breakable } from '../report/Breakable';
 
 type RuntimeType = NonNullable<RuntimeReport['type']>;
 type Domain = NonNullable<RuntimeReport['domains']>[number];
@@ -369,7 +370,9 @@ function Statics({ fields, perThread }: { fields: readonly StaticField[]; perThr
                                       <th scope="row" className="mono">
                                           {field.name}
                                       </th>
-                                      <td className="mono">{field.type ?? 'a reference'}</td>
+                                      <td className="mono">
+                                          <Breakable text={field.type ?? 'a reference'} />
+                                      </td>
                                       <td colSpan={2} className="mute">
                                           no thread has a value of it
                                       </td>
@@ -381,7 +384,9 @@ function Statics({ fields, perThread }: { fields: readonly StaticField[]; perThr
                                           {field.name}
                                           {expert && field.token !== null && <span className="small mute"> {field.token}</span>}
                                       </th>
-                                      <td className="mono">{field.type ?? 'a reference'}</td>
+                                      <td className="mono">
+                                          <Breakable text={field.type ?? 'a reference'} />
+                                      </td>
                                       {perThread ? (
                                           <td>
                                               {value.managedThreadId !== null && (
@@ -435,7 +440,11 @@ function Slots({ slots }: { slots: RuntimeType['slots'] }) {
                                 <td>{slot.slot ?? 'none (added by edit and continue)'}</td>
                                 <th scope="row" className="mono">
                                     {slot.methodDesc === null || slot.method === null ? (
-                                        (slot.method ?? <span className="mute">not described by the dump</span>)
+                                        slot.method === null ? (
+                                            <span className="mute">not described by the dump</span>
+                                        ) : (
+                                            <Breakable text={slot.method} />
+                                        )
                                     ) : (
                                         <PlaceLink to={codePlace(slot.methodDesc)} mono>
                                             {slot.method}

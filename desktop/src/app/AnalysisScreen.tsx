@@ -17,7 +17,7 @@ import { describePlace, isTab, Navigation, type Place } from '../explore/places'
 import { exploreItems, lookUpQuery, queryItems } from '../explore/palette';
 import { ThreadsView } from '../explore/ThreadsView';
 import '../explore/explore.css';
-import { evidenceTitle, type OpenEvidence } from '../report/Evidence';
+import { evidenceTitle, hasBody, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
 import { Report } from '../report/Report';
 import { choiceName, setThemeChoice, THEME_CHOICES, useThemeChoice } from '../themes/theme';
@@ -195,7 +195,12 @@ export function AnalysisScreen({
                   { id: 'view-memory', label: 'Memory: where it goes and what keeps it', group: 'View', run: () => go({ tab: 'memory' }) },
                   { id: 'view-compare', label: 'Compare with other dumps of this process', group: 'View', run: () => go({ tab: 'compare' }) },
                   ...exploreItems(explore, go),
-                  ...Object.entries(report.evidence).map(([evidenceId, item]) => {
+                  // A count whose title says it all is a line of its finding's evidence, not a place to go.
+                  ...Object.entries(report.evidence).flatMap(([evidenceId, item]) => {
+                      if (!hasBody(item)) {
+                          return [];
+                      }
+
                       const finding = report.findings.find((f) => f.evidenceIds.includes(evidenceId));
                       return {
                           id: `evidence-${evidenceId}`,

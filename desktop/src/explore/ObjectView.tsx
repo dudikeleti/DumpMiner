@@ -16,6 +16,7 @@ import { ReferenceGraph } from './graphs/ReferenceGraph';
 import { ViewSwitch } from './graphs/ViewSwitch';
 import { codePlace, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
+import { Breakable } from '../report/Breakable';
 
 /** The most characters of a string the view asks for at once. */
 const TEXT_LIMIT = 1_048_576;
@@ -33,7 +34,14 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
         <section aria-labelledby="object">
             <Crumbs place={{ kind: 'object', address, elementOffset }} type={type} />
             <h2 id="object" tabIndex={-1}>
-                {type === null ? 'Object' : <span className="mono">{shortName(type)}</span>} at <span className="mono">{address}</span>
+                {type === null ? (
+                    'Object'
+                ) : (
+                    <span className="mono">
+                        <Breakable text={shortName(type)} />
+                    </span>
+                )}{' '}
+                at <span className="mono">{address}</span>
             </h2>
             {explorer !== null && (
                 <ViewSwitch
@@ -145,7 +153,12 @@ export function Value({ item, quote = false }: { item: Held; quote?: boolean }) 
             ) : (
                 <>
                     <ObjectLink address={item.address} />
-                    {item.objectType !== null && <span className="small mute mono"> {shortName(item.objectType)}</span>}
+                    {item.objectType !== null && (
+                        <span className="small mute mono">
+                            {' '}
+                            <Breakable text={shortName(item.objectType)} />
+                        </span>
+                    )}
                     {quote && item.objectType === 'System.String' && <Quoted address={item.address} />}
                 </>
             );
@@ -173,7 +186,12 @@ export function Quoted({ address }: { address: string }) {
         return null;
     }
 
-    return <span className="mono quoted"> “{text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text}”</span>;
+    return (
+        <span className="mono quoted">
+            {' '}
+            “<Breakable text={text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text} />”
+        </span>
+    );
 }
 
 function Fields({ fields }: { fields: readonly ObjectField[] }) {
@@ -207,11 +225,20 @@ function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
                     {fields.map((field, i) => (
                         <tr key={`${field.declaringType ?? ''}.${field.name}.${String(i)}`}>
                             <th scope="row" className="mono">
-                                {field.name}
-                                {field.declaringType !== null && <span className="small mute"> of {shortName(field.declaringType)}</span>}
+                                <span>
+                                    <Breakable text={field.name} />
+                                </span>
+                                {field.declaringType !== null && (
+                                    <span className="small mute">
+                                        {' '}
+                                        of <Breakable text={shortName(field.declaringType)} />
+                                    </span>
+                                )}
                             </th>
                             {expert && <td className="num mono small">0x{field.offset.toString(16)}</td>}
-                            <td className="mono small">{field.type === null ? <span className="mute">reference</span> : shortName(field.type)}</td>
+                            <td className="mono small">
+                                {field.type === null ? <span className="mute">reference</span> : <Breakable text={shortName(field.type)} />}
+                            </td>
                             <td>
                                 <Value item={field} quote />
                             </td>

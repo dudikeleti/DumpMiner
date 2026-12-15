@@ -441,7 +441,7 @@ describe('HeapView', () => {
         const markup = render(<HeapView place={{ kind: 'types' }} />);
         expect(textOf(markup)).toContain('The heap holds 126.5 KiB in 888 live objects of 282 types.');
         expect(textOf(markup)).toContain('The 3 with the most bytes, of 282.');
-        expect(markup).toContain('<span class="go mono" data-rac="" tabindex="0" data-react-aria-pressable="true" role="link">System.String</span>');
+        expect(markup).toContain('<span class="go mono" data-rac="" tabindex="0" data-react-aria-pressable="true" role="link">System.<wbr/>String</span>');
         expect(textOf(markup)).toContain('System.String24051.0 KiB');
         expect(textOf(markup)).toContain('Show 100 types');
     });

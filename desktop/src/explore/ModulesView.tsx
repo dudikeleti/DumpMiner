@@ -12,6 +12,7 @@ import { MetadataView } from './MetadataView';
 import { metadataPlace } from './places';
 import { Domains, RuntimeTypeView } from './RuntimeView';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
+import { Breakable } from '../report/Breakable';
 
 /** Whether a module matches what the user typed, in its file name or its path, ignoring case. */
 export const moduleMatches = (module: LoadedModule, text: string): boolean => {
@@ -184,8 +185,12 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                     className={m.name === focus ? 'focused' : undefined}
                                 >
                                     <th scope="row">
-                                        <span className="mono">{m.name}</span>
-                                        <span className="small mute mono module-path">{m.path ?? 'no path: loaded from bytes'}</span>
+                                        <span className="mono">
+                                            <Breakable text={m.name} />
+                                        </span>
+                                        <span className="small mute mono module-path">
+                                            <Breakable text={m.path ?? 'no path: loaded from bytes'} />
+                                        </span>
                                         <span className="small module-actions">
                                             {m.inRuntimeList && <PlaceLink to={metadataPlace(m.name)}>Its types</PlaceLink>}
                                             <Button
@@ -349,7 +354,7 @@ function Saved({ extractions }: { extractions: readonly Extraction[] }) {
                         {extractions.map((e) => (
                             <tr key={e.module.imageBase}>
                                 <th scope="row" className="mono">
-                                    {e.module.name}
+                                    <Breakable text={e.module.name} />
                                 </th>
                                 <td>{e.source === null ? <span className="mute">not written</span> : SOURCE[e.source]}</td>
                                 <td>{caveats(e).join('; ') || <span className="mute">none</span>}</td>

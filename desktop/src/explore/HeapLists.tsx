@@ -1,4 +1,5 @@
 import { Button } from 'react-aria-components';
+import { Breakable } from '../report/Breakable';
 import { useExpert } from '../app/expert';
 import type { ExceptionListReport, FinalizerQueueReport, HandleReport, SegmentReport } from '../host/protocol';
 import { Sos } from '../report/Evidence';
@@ -162,7 +163,7 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                                             </span>
                                         ) : item.throwSite.kind === 'managed' ? (
                                             <PlaceLink to={codePlace(item.throwSite.instructionPointer)} mono>
-                                                {shortName(item.throwSite.name)}
+                                                <Breakable text={shortName(item.throwSite.name)} />
                                             </PlaceLink>
                                         ) : (
                                             <span className="mono">{item.throwSite.name}</span>

@@ -29,6 +29,8 @@ ArrayElement.value                       dump-name        # the elements of arra
 ArrayElements.elementType                dump-name
 ArrayElements.length                     dump-name
 ArrayElements.truncated                  generated
+AsyncCallsEvidence.count                 generated
+AsyncCallsEvidence.method                dump-name
 AttributeUse.arguments                   dump-name        # C# of the arguments; string arguments are withheld like dump-contents
 AttributeUse.type                        dump-name
 CallTarget.address                       dump-name

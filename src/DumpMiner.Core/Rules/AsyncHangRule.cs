@@ -664,13 +664,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             _ => throw new UnreachableException(),
         };
         string count = one ? "1 call" : $"{Count(calls.Count)} calls";
-        string countId = context.AddEvidence(new CounterEvidence
-        {
-            Title = $"{count} of {method} that {(one ? "waits" : "wait")} forever for {what}",
-            Name = "hung-async-calls",
-            Value = calls.Count,
-            Unit = CounterUnit.Count,
-        });
+        string countId = context.AddEvidence(Calls(heap, method, calls, $"{count} of {method} that {(one ? "waits" : "wait")} forever for {what}"));
         string? pathId = PathToWait(heap, marking, calls, $"How a root reaches a hung call of {method} and the task it waits for", cancellationToken) is { } path
             ? context.AddEvidence(path)
             : null;
@@ -706,13 +700,8 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     {
         bool one = calls.Count == 1;
         string count = one ? "1 call" : $"{Count(calls.Count)} calls";
-        string countId = context.AddEvidence(new CounterEvidence
-        {
-            Title = $"{count} of {method} that {(one ? "awaits" : "await")} the task of a TaskCompletionSource that only static fields of the program can reach",
-            Name = "async-calls-on-static-sources",
-            Value = calls.Count,
-            Unit = CounterUnit.Count,
-        });
+        string countId = context.AddEvidence(Calls(
+            heap, method, calls, $"{count} of {method} that {(one ? "awaits" : "await")} the task of a TaskCompletionSource that only static fields of the program can reach"));
 
         // The marking reached the task from a static field of the program, unless a call that such a field let resume led
         // to it from another root.
@@ -759,6 +748,25 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             messageFormat: format,
             doubt: DoubtGivenStackGaps(doubt, heap.UnscannedThreads.Count));
     }
+
+    /// <summary>The calls of <paramref name="method"/> by address, each with the task it awaits, as evidence.</summary>
+    private static AsyncCallsEvidence Calls(HeapGraph heap, string method, List<(Call Call, PendingWait Wait)> calls, string title) => new()
+    {
+        Title = title,
+        Method = method,
+        Count = calls.Count,
+        Calls =
+        [
+            .. calls
+                .OrderBy(static c => c.Call.Address)
+                .Take(AsyncCallsEvidence.MaxCalls)
+                .Select(c => new AsyncCall
+                {
+                    Call = new ObjectRef { Address = Hex.Address(c.Call.Address), Type = heap.TypeOf(c.Call.Address) },
+                    Awaits = new ObjectRef { Address = Hex.Address(c.Wait.Task.Address), Type = c.Wait.Task.Type?.Name ?? HeapGraph.UnknownType },
+                }),
+        ],
+    };
 
     /// <summary>
     /// A chain of references from a root through one of <paramref name="calls"/> to the task it waits for. It starts at

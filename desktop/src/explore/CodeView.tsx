@@ -11,6 +11,7 @@ import { lexCSharp, type CSharpKind } from './csharp';
 import { ask } from './explore-session';
 import { PlaceLink } from './links';
 import { codePlace, isAddress } from './places';
+import { Breakable } from '../report/Breakable';
 
 /** How many instructions a listing shows before the user asks for the rest. */
 const SHOWN = 1000;
@@ -229,7 +230,10 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                     {callee !== null && (
                                         <>
                                             {' '}
-                                            to <span className="mono">{shortName(callee)}</span>
+                                            to{' '}
+                                            <span className="mono">
+                                                <Breakable text={shortName(callee)} />
+                                            </span>
                                         </>
                                     )}
                                     {ilCall !== undefined ? ` at ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}, at{' '}
@@ -306,12 +310,16 @@ function CallTarget({ target }: { target: NonNullable<NativeInstruction['target'
 
 export function MethodLink({ method }: { method: MethodRef }) {
     if (method.methodDesc === null) {
-        return <span className="mono">{shortName(method.name)}</span>;
+        return (
+            <span className="mono">
+                <Breakable text={shortName(method.name)} />
+            </span>
+        );
     }
 
     return (
         <PlaceLink to={codePlace(method.methodDesc)} mono>
-            {shortName(method.name)}
+            <Breakable text={shortName(method.name)} />
         </PlaceLink>
     );
 }
@@ -537,7 +545,9 @@ function ILRow({ instruction, clauses, here }: { instruction: ILInstruction; cla
                 {instruction.operand !== null && (
                     <>
                         {' '}
-                        <span className={ilOperandClass(instruction) ?? undefined}>{instruction.operand}</span>
+                        <span className={ilOperandClass(instruction) ?? undefined}>
+                            <Breakable text={instruction.operand} />
+                        </span>
                     </>
                 )}
             </td>
@@ -617,7 +627,9 @@ function NativeRow({ instruction, expert, here }: { instruction: NativeInstructi
                 {at && <span className="tag">The frame</span>}
             </th>
             {expert && <td className="mono small code-punct">{instruction.bytes}</td>}
-            <td className="mono">{instruction.text}</td>
+            <td className="mono">
+                <Breakable text={instruction.text} />
+            </td>
             <td>{instruction.target !== null && <CallTarget target={instruction.target} />}</td>
         </tr>
     );
@@ -717,20 +729,24 @@ function ReadOnThisMachine({ assemblies }: { assemblies: readonly LocalAssembly[
                     {ordered.map((assembly) => (
                         <tr key={assembly.name}>
                             <th scope="row" className="mono">
-                                {assembly.name}
+                                <Breakable text={assembly.name} />
                             </th>
                             <td>
-                                <span className="mono">{assembly.version ?? 'unknown'}</span>
+                                <span className="mono nowrap">{assembly.version ?? 'unknown'}</span>
                                 {assembly.requestedVersion !== null && assembly.version !== null && assembly.requestedVersion !== assembly.version && (
                                     <span className="small mute"> {requested(assembly.requestedVersion, assembly.version)}</span>
                                 )}
                             </td>
-                            <td>{why(assembly)}</td>
+                            <td>
+                                <Breakable text={why(assembly)} />
+                            </td>
                             <td>
                                 <Forwards assembly={assembly} />
                             </td>
                             <td>
-                                <span className="mono small">{assembly.path}</span>
+                                <span className="mono small">
+                                    <Breakable text={assembly.path} />
+                                </span>
                                 <span className="small mute">
                                     {' '}
                                     {assembly.folder === 'runtime'
@@ -788,14 +804,23 @@ function Forwards({ assembly }: { assembly: LocalAssembly }) {
     const to = assembly.forwardsTo.join(', ');
     return (
         <>
-            {plural(assembly.forwardedTypes, 'type')}, to <span className="mono">{to}</span>
+            {plural(assembly.forwardedTypes, 'type')}, to{' '}
+            <span className="mono">
+                <Breakable text={to} />
+            </span>
             {assembly.forwardedTypesUsed.length > 0 && (
                 <details>
                     <summary>{count(assembly.forwardedTypesUsed.length)} of them the module names</summary>
                     <ul className="small">
                         {assembly.forwardedTypesUsed.map((type) => (
                             <li key={type.type}>
-                                <span className="mono">{type.type}</span> lives in <span className="mono">{type.to}</span>
+                                <span className="mono">
+                                    <Breakable text={type.type} />
+                                </span>{' '}
+                                lives in{' '}
+                                <span className="mono">
+                                    <Breakable text={type.to} />
+                                </span>
                             </li>
                         ))}
                     </ul>

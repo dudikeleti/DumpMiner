@@ -89,7 +89,11 @@ export async function analyze(page: Page, dump: string): Promise<void> {
 
 export const WIDTHS = [1440, 720, 400];
 
-/** Fails if the page, or an open dialog, is wider than the window and so scrolls sideways. */
+/**
+ * Fails if the page, or an open dialog, is wider than the window and so scrolls sideways, or if a button, a tab or a
+ * table cell splits a word over two lines, as a squeezed "Close" or "Version" would. A name that breaks at its dots is
+ * several words here: Breakable puts each piece in a text node of its own.
+ */
 export async function expectNoOverflow(page: Page, state: string): Promise<void> {
     const wider = await page.evaluate(() =>
         [document.documentElement, ...document.querySelectorAll('[role="dialog"]')]
@@ -97,6 +101,31 @@ export async function expectNoOverflow(page: Page, state: string): Promise<void>
             .map((element) => `${element.tagName.toLowerCase()}.${element.className}`),
     );
     expect(wider, `elements wider than the window: ${state}`).toEqual([]);
+
+    const split = await page.evaluate(() => {
+        const found: string[] = [];
+        for (const element of document.querySelectorAll('button, [role="tab"], th, td')) {
+            if (!(element instanceof HTMLElement) || element.getClientRects().length === 0) {
+                continue;
+            }
+
+            const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+                for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
+                    const range = document.createRange();
+                    range.setStart(node, word.index);
+                    range.setEnd(node, word.index + word[0].length);
+                    const lines = new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top)));
+                    if (lines.size > 1) {
+                        found.push(`${element.tagName.toLowerCase()}: ${word[0]}`);
+                    }
+                }
+            }
+        }
+
+        return found;
+    });
+    expect(split, `words split over lines: ${state}`).toEqual([]);
 }
 
 export const SCHEMES = ['light', 'dark'] as const;

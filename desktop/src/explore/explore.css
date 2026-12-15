@@ -55,14 +55,9 @@
     order: 3;
 }
 
-/* Long .NET names wrap anywhere rather than widening the table past the window. */
+/* Long .NET names break at their dots (Breakable) rather than widening the table past the window. */
 table.explore-table {
     table-layout: auto;
-}
-
-table.explore-table th,
-table.explore-table td {
-    overflow-wrap: anywhere;
 }
 
 table.explore-table tbody th {
@@ -313,11 +308,6 @@ table.explore-table tr.part > th {
     padding-block-start: 0.75rem;
     color: var(--text-quiet);
     font-weight: var(--weight-strong);
-}
-
-table.il td,
-table.native td {
-    overflow-wrap: anywhere;
 }
 
 .clauses li + li,

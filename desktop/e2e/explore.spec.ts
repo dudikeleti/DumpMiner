@@ -96,6 +96,7 @@ interface CliDecompile {
     status: string;
     code: string | null;
     links: { start: number; length: number; kind: string; target: string }[];
+    readOnThisMachine: { name: string }[];
 }
 
 interface CliMetadata {
@@ -267,6 +268,11 @@ test.describe('the explorer', () => {
         } else {
             await expect(panel.locator('pre.code')).toHaveText(csharp.code);
             await expect(panel.locator('pre.code .code-def')).toHaveText(['Transfer']);
+            // The assemblies read on this machine, open, so that their table's columns are checked at every width and theme.
+            if (csharp.readOnThisMachine.length > 0) {
+                await panel.locator('details.read-here > summary').click();
+                await expect(panel.locator('table.read-here tbody tr')).toHaveCount(csharp.readOnThisMachine.length);
+            }
         }
         await expectReadsWell(page, 'the C# of a method');
         await expectReadsWellInChosenThemes(page, 'the C# of a method');

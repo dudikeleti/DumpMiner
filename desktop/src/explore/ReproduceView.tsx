@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Breakable } from '../report/Breakable';
 import { Button } from 'react-aria-components';
 import { HostError } from '../host/client';
 import type { ReproducedFrame, ReproduceReport } from '../host/protocol';
@@ -170,10 +171,12 @@ function FrameItem({ frame, sharedReason }: { frame: ReproducedFrame; sharedReas
                 <b>Frame {frame.index}</b>{' '}
                 {method.methodDesc !== null ? (
                     <PlaceLink to={codePlace(method.methodDesc)} mono>
-                        {shortName(method.name)}
+                        <Breakable text={shortName(method.name)} />
                     </PlaceLink>
                 ) : (
-                    <span className="mono">{shortName(method.name)}</span>
+                    <span className="mono">
+                        <Breakable text={shortName(method.name)} />
+                    </span>
                 )}
                 {method.module !== null && <span className="small mute"> {method.module}</span>}
             </div>
