@@ -6,6 +6,7 @@ using System.Buffers.Binary;
 using System.Collections.Frozen;
 using System.Text;
 using DumpMiner.Dumps;
+using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -69,11 +70,25 @@ internal sealed record ThreadActivity(
     /// <summary>
     /// Whether the thread sleeps for good: it is blocked in <c>Thread.Sleep</c>, and each call to <c>Thread.Sleep</c> in
     /// the IL of its caller passes <c>Timeout.Infinite</c> or <c>Timeout.InfiniteTimeSpan</c>, so only
-    /// <c>Thread.Interrupt</c> can wake it. The IL is read from the dump, or, as a heap dump lacks module images, from
-    /// the same build of the module's file; false when neither has it.
+    /// <c>Thread.Interrupt</c> can wake it. The IL and the names it uses are read from the dump, or, as a heap dump lacks
+    /// module images, from the same build of the module's file. Null when the thread is not in <c>Thread.Sleep</c> or
+    /// no frame outside the core library made the call.
     /// </summary>
-    public bool SleepsForever(DumpSession session) =>
-        Blocking == Blocking.Sleep && Caller is { } caller && MethodBodyReader.Read(session, caller).IL is { } il && SleepsOnlyForever(il.Instructions);
+    public SleepCheck? CheckSleep(DumpSession session)
+    {
+        if (Blocking != Blocking.Sleep || Caller is not { } caller)
+        {
+            return null;
+        }
+
+        if (MethodBodyReader.Read(session, caller).IL is not { MetadataSource: { } names } il)
+        {
+            return new SleepCheck(Thread.ManagedThreadId, caller, ForGood: null, FileSource: null);
+        }
+
+        ModuleFileSource? outside = il.Source is not ModuleFileSource.Dump ? il.Source : names is not ModuleFileSource.Dump ? names : null;
+        return new SleepCheck(Thread.ManagedThreadId, caller, SleepsOnlyForever(il.Instructions), outside);
+    }
 
     /// <summary>Whether <paramref name="il"/> calls <c>Thread.Sleep</c>, each time with an infinite timeout.</summary>
     internal static bool SleepsOnlyForever(IReadOnlyList<ILInstruction> il)
@@ -370,3 +385,13 @@ internal sealed record ThreadActivity(
 /// <param name="WaitsForContext">Whether the method is a synchronization context's override of <c>Wait</c>.</param>
 /// <param name="WithoutTimeout">Whether the method is <c>Wait</c> or <c>WaitAll</c> and takes no timeout and no cancellation token.</param>
 internal readonly record struct FrameDescription(string? Type, string Method, bool InCoreLibrary, bool WaitsForContext = false, bool WithoutTimeout = false);
+
+/// <summary>What the code that made a thread sleep says about how long it sleeps.</summary>
+/// <param name="ThreadId">The managed ID of the thread.</param>
+/// <param name="Caller">The method that called <c>Thread.Sleep</c>.</param>
+/// <param name="ForGood">
+/// Whether every call to <c>Thread.Sleep</c> in <paramref name="Caller"/> sleeps for good; null when neither the dump nor
+/// a file of the same build of its module has its IL and the names it uses.
+/// </param>
+/// <param name="FileSource">Where its IL or names were read outside the dump, as the dump lacks them; null when the dump has both.</param>
+internal sealed record SleepCheck(int ThreadId, ClrMethod Caller, bool? ForGood, ModuleFileSource? FileSource);

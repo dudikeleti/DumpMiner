@@ -5,6 +5,7 @@ using System.Collections;
 using System.Diagnostics;
 using System.Text;
 using DumpMiner.Analysis;
+using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Rules.HeapFindings;
 
@@ -158,23 +159,26 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
         Marking marking = WaitsThatCanEnd(context.Runtime, heap, waits, skipRoot: null, cancellationToken);
         List<WaitGroup> groups = Groups(marking.Hung);
-        List<WaitGroup> staticGroups = groups.Count < MaxFindings ? Groups(OnlyStaticFieldsReach(context, heap, waits, marking, cancellationToken)) : [];
+        List<SleepCheck> sleeps = [];
+        List<WaitGroup> staticGroups = groups.Count < MaxFindings ? Groups(OnlyStaticFieldsReach(context, heap, waits, marking, sleeps, cancellationToken)) : [];
         if (groups.Count == 0 && staticGroups.Count == 0)
         {
+            string[] notCheckedIds = SleepsNotChecked(context, sleeps, out string notChecked);
             return new RuledOut((waits.Count == 1
                 ? "1 task that an async state machine of the program awaits can still be completed: something that does not wait for it can reach it."
-                : $"{Count(waits.Count)} tasks that async state machines of the program await can still be completed: something that does not wait for them can reach them.") + notFollowed)
+                : $"{Count(waits.Count)} tasks that async state machines of the program await can still be completed: something that does not wait for them can reach them.") + notFollowed + notChecked)
             {
-                EvidenceIds = notFollowedIds,
+                EvidenceIds = [.. notFollowedIds, .. notCheckedIds],
             };
         }
 
         string[] caveatIds = [.. StackGapEvidence(context, heap), .. notFollowedIds];
+        string[] sleepIds = staticGroups.Count > 0 ? [.. SleepsReadOutsideTheDump(context, sleeps), .. SleepsNotChecked(context, sleeps, out _)] : [];
         Confidence confidence = GivenStackGaps(Confidence.High, heap.UnscannedThreads.Count);
         return new Detected(
         [
             .. groups.Select(g => Report(context, heap, marking, g.Method, g.Kind, g.Calls, caveatIds, confidence, cancellationToken)),
-            .. staticGroups.Take(MaxFindings - groups.Count).Select(g => ReportStaticSource(context, heap, marking, g.Method, g.Calls, caveatIds, cancellationToken)),
+            .. staticGroups.Take(MaxFindings - groups.Count).Select(g => ReportStaticSource(context, heap, marking, g.Method, g.Calls, [.. caveatIds, .. sleepIds], cancellationToken)),
         ]);
     }
 
@@ -195,9 +199,11 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// and that code can still complete only through the program's own static fields: marked again without them as
     /// roots, and without the stacks of threads that run no code of the program, nothing reaches their tasks. A thread
     /// that runs code of the program, unless it sleeps for good, a handle, a timer, a work item, an event of .NET, such as
-    /// <c>AppDomain.ProcessExit</c>, or a call that can resume, would reach them through a root of its own.
+    /// <c>AppDomain.ProcessExit</c>, or a call that can resume, would reach them through a root of its own. Adds to
+    /// <paramref name="sleeps"/> what the code of each thread in <c>Thread.Sleep</c> says about how long it sleeps.
     /// </summary>
-    private static List<PendingWait> OnlyStaticFieldsReach(RuleContext context, HeapGraph heap, List<PendingWait> waits, Marking marking, CancellationToken cancellationToken)
+    private static List<PendingWait> OnlyStaticFieldsReach(
+        RuleContext context, HeapGraph heap, List<PendingWait> waits, Marking marking, List<SleepCheck> sleeps, CancellationToken cancellationToken)
     {
         HashSet<ulong> hung = [.. marking.Hung.Select(static w => w.Task.Address)];
         List<PendingWait> candidates =
@@ -219,10 +225,34 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
                 .Where(static g => g.FrameCount == g.Frames.Count && !g.Frames.Any(static f => f.Kind == FrameKind.Managed && ClrTasks.IsProgramMethod(f.Name)))
                 .SelectMany(static g => g.Threads)
                 .Select(static t => HeapGraph.StackRootName(t.ManagedThreadId)),
-            .. context.Session is { } session
-                ? context.Stacks.Activities.Where(a => a.SleepsForever(session)).Select(static a => HeapGraph.StackRootName(a.Thread.ManagedThreadId))
-                : [],
         ];
+        if (context.Session is { } session)
+        {
+            // Threads that one method made sleep share what its code says.
+            Dictionary<ulong, SleepCheck?> byCaller = [];
+            foreach (ThreadActivity activity in context.Stacks.Activities)
+            {
+                if (activity is not { Blocking: Blocking.Sleep, Caller: { } caller })
+                {
+                    continue;
+                }
+
+                if (!byCaller.TryGetValue(caller.MethodDesc, out SleepCheck? sleep))
+                {
+                    byCaller[caller.MethodDesc] = sleep = activity.CheckSleep(session);
+                }
+
+                if (sleep is not null)
+                {
+                    sleeps.Add(sleep with { ThreadId = activity.Thread.ManagedThreadId });
+                    if (sleep.ForGood is true)
+                    {
+                        idleStacks.Add(HeapGraph.StackRootName(activity.Thread.ManagedThreadId));
+                    }
+                }
+            }
+        }
+
         HashSet<ulong> unreached = [.. WaitsThatCanEnd(context.Runtime, heap, waits, Skip, cancellationToken).Hung.Select(static w => w.Task.Address)];
         return [.. candidates.Where(w => unreached.Contains(w.Task.Address))];
 
@@ -233,6 +263,64 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             _ => false,
         };
     }
+
+    /// <summary>
+    /// Threads counted as asleep for good on code read outside the dump, as evidence: the same dump can be read
+    /// differently on a machine without that file.
+    /// </summary>
+    private static string[] SleepsReadOutsideTheDump(RuleContext context, List<SleepCheck> sleeps) =>
+    [
+        .. sleeps
+            .Where(static s => s is { ForGood: true, FileSource: not null })
+            .GroupBy(static s => (Method: ClrMapping.MethodName(s.Caller), File: FileName(s.Caller), Where: s.FileSource!.Value))
+            .Select(g => context.AddEvidence(new CounterEvidence
+            {
+                Title = $"{Threads(g, "sleeps", "sleep")} for good in Thread.Sleep, as the code of {g.Key.Method} shows; the dump lacks that code, "
+                    + $"so it was read from the same build of {g.Key.File} {Where(g.Key.Where)}",
+                Name = "sleeps-read-outside-the-dump",
+                Value = g.Count(),
+                Unit = CounterUnit.Count,
+            })),
+    ];
+
+    /// <summary>Threads in <c>Thread.Sleep</c> whose code neither the dump nor this machine has, as a sentence for a message and as evidence.</summary>
+    private static string[] SleepsNotChecked(RuleContext context, List<SleepCheck> sleeps, out string sentence)
+    {
+        List<SleepCheck> notChecked = [.. sleeps.Where(static s => s.ForGood is null)];
+        sentence = notChecked.Count == 0
+            ? string.Empty
+            : $" {Threads(notChecked, "is", "are")} in Thread.Sleep, and neither the dump nor this machine has the code that made {(notChecked.Count == 1 ? "it" : "them")} sleep, "
+                + $"so whether {(notChecked.Count == 1 ? "it sleeps" : "they sleep")} for good was not checked.";
+        return
+        [
+            .. notChecked
+                .GroupBy(static s => (Method: ClrMapping.MethodName(s.Caller), File: FileName(s.Caller)))
+                .Select(g => context.AddEvidence(new CounterEvidence
+                {
+                    Title = $"{Threads(g, "sleeps", "sleep")} in Thread.Sleep, but neither the dump nor this machine has the code of {g.Key.Method} in {g.Key.File}, "
+                        + $"so whether {(g.Count() == 1 ? "it sleeps" : "they sleep")} for good was not checked, and {(g.Count() == 1 ? "its stack counts" : "their stacks count")} as code that can still complete a TaskCompletionSource",
+                    Name = "sleeps-not-checked",
+                    Value = g.Count(),
+                    Unit = CounterUnit.Count,
+                })),
+        ];
+    }
+
+    private static string Threads(IEnumerable<SleepCheck> sleeps, string verb, string pluralVerb) => sleeps.ToList() switch
+    {
+        [var one] => $"Thread {one.ThreadId} {verb}",
+        var many => $"{Count(many.Count)} threads {pluralVerb}",
+    };
+
+    private static string FileName(ClrMethod method) => Path.GetFileName(method.Type.Module.Name ?? method.Type.Module.AssemblyName) is { Length: > 0 } name ? name : "its module";
+
+    private static string Where(ModuleFileSource source) => source switch
+    {
+        ModuleFileSource.LocalFile => "on this machine",
+        ModuleFileSource.SymbolCache => "in the symbol cache",
+        ModuleFileSource.SymbolServer => "from a symbol server",
+        _ => "outside the dump",
+    };
 
     /// <summary>The waits the rule did not follow, as a sentence for a message and as evidence.</summary>
     private string[] NotFollowed(RuleContext context, int runtimeAsync, int pastLimit, out string sentences)
