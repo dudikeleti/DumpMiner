@@ -118,6 +118,15 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("list_exceptions", "List the exceptions on the heap",
                 "List the exception objects on an open dump's heap, also those no rule reported: those threads are throwing first, then live ones, then garbage, each with its type, HRESULT, throw site, the number of frames it was thrown through and its inner exception, with every exception counted by type. Messages are withheld unless the user started the server with --include-exception-messages. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListExceptionsArguments, McpSchemas.ExceptionListView, openWorld: online, ListExceptionsAsync),
+            Define("get_threadpool", "Show the thread pool and its queued work",
+                "Show an open dump's thread pool, as SOS's threadpool -wi prints it: the runtime's counters (workers total, running and idle, the minimum and maximum, CPU utilization), the pool's threads with what each does (worker, gate, wait, I/O), its queues (high priority, global, low priority, and each worker's local queue with its owner), every queued work item grouped by the method it will run, and one page of the items, each with its address, type, queue, the method it will run, the delegate, its target and its state. Paged.",
+                McpArgumentsContext.Default.GetThreadPoolArguments, McpSchemas.ThreadPoolView, openWorld: online, GetThreadPoolAsync),
+            Define("list_timers", "List the timers",
+                "List the timers of an open dump that have not been disposed, as SOS's timerinfo prints them: each runtime timer (TimerQueueTimer) with its queue and list, due time and period in milliseconds (no period for a timer that fires once), the method it calls, the delegate, its target and its state, and what it is: a System.Threading.Timer, a System.Timers.Timer (with its Elapsed handlers), a PeriodicTimer, a Task.Delay or a CancellationTokenSource timeout; with all timers grouped by kind and method. Paged.",
+                McpArgumentsContext.Default.ListTimersArguments, McpSchemas.TimerListView, openWorld: online, ListTimersAsync),
+            Define("list_async", "List the chains of async calls",
+                "List the async calls of an open dump, as SOS's dumpasync prints them: every task on the heap that has not completed, joined into chains, each from the task it waits for to the calls that await it, and on to the outermost; each frame with its address, method table, type, state machine and state (<>1__state), task status and state flags decoded, the awaiter it is suspended at and what that holds, and whether a root reaches it; a thread blocked in Task.Wait or .Result shows as a frame with the waiting thread; .NET 11 runtime-async calls show as their tasks and continuations, without the methods inside them. Also every async method with calls in progress, counted by state. The first call walks the whole heap, which takes a while on a large dump. Paged by chain, the longest first.",
+                McpArgumentsContext.Default.ListAsyncArguments, McpSchemas.AsyncListView, openWorld: online, ListAsyncAsync),
             .. (settings.Rerun is null ? (ToolDefinition[])[] :
             [
                 Define("reproduce_exception", "Run an exception's frames again",
@@ -854,6 +863,144 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             ],
         };
         return Success(document, McpJsonContext.Default.ExceptionListView, redactor);
+    }
+
+    private async Task<ToolResult> GetThreadPoolAsync(GetThreadPoolArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        if (arguments.Queue == WorkQueueKind.Unknown)
+        {
+            throw new ArgumentException($"queue must name a queue: {string.Join(", ", Enum.GetValues<WorkQueueKind>().Where(k => k != WorkQueueKind.Unknown).Select(AnalysisJsonContext.Wire))}.");
+        }
+
+        string query = $"get_threadpool\n{arguments.Handle}\n{arguments.Queue}\n{arguments.Callback}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new ThreadPoolOptions { Queue = arguments.Queue, Callback = arguments.Callback, Skip = offset, Top = maxItems };
+        ThreadPoolReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.ThreadPool, request, EngineJsonContext.Default.ThreadPoolOptions, AnalysisJsonContext.Default.ThreadPoolReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        IReadOnlyList<QueuedWorkItemView> page = report.WorkItems?.Items ?? [];
+        Page position = Paging.PageOf(report.WorkItems?.Total ?? 0, offset, page.Count, query);
+        var document = new ThreadPoolView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Counters = report.Counters,
+            Threads = report.Threads,
+            Queues = report.Queues,
+            QueuedWorkItems = report.QueuedWorkItems,
+            Callbacks = report.Callbacks,
+            Page = position,
+            WorkItems = page,
+            Notes = report.Notes,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor
+                    ? [Next("get_threadpool", arguments.Handle, "More work items follow.", ("queue", arguments.Queue is { } queue ? AnalysisJsonContext.Wire(queue) : null), ("callback", arguments.Callback), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
+                .. report.Counters is { WorkersRunning: > 0 } ? [Next("list_threads", arguments.Handle, "See what the running workers are doing.")] : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.ThreadPoolView, redactor);
+    }
+
+    private async Task<ToolResult> ListTimersAsync(ListTimersArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        if (arguments.Kind == TimerKind.Unknown)
+        {
+            throw new ArgumentException($"kind must name a kind of timer: {string.Join(", ", Enum.GetValues<TimerKind>().Where(k => k != TimerKind.Unknown).Select(AnalysisJsonContext.Wire))}.");
+        }
+
+        string query = $"list_timers\n{arguments.Handle}\n{arguments.Kind}\n{arguments.Callback}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new TimerOptions { Kind = arguments.Kind, Callback = arguments.Callback, Skip = offset, Top = maxItems };
+        TimerReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Timers, request, EngineJsonContext.Default.TimerOptions, AnalysisJsonContext.Default.TimerReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        IReadOnlyList<TimerView> page = report.Timers?.Items ?? [];
+        Page position = Paging.PageOf(report.Timers?.Total ?? 0, offset, page.Count, query);
+        var document = new TimerListView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Count = report.Count,
+            Periodic = report.Periodic,
+            Queues = report.Queues,
+            Callbacks = report.Callbacks,
+            Page = position,
+            Timers = page,
+            Notes = report.Notes,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor
+                    ? [Next("list_timers", arguments.Handle, "More timers follow.", ("kind", arguments.Kind is { } kind ? AnalysisJsonContext.Wire(kind) : null), ("callback", arguments.Callback), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
+                .. page is [{ Target: { } target }, ..] ? [Next("get_object", arguments.Handle, "See the object the first timer's callback runs on.", ("address", target.Address))] : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.TimerListView, redactor);
+    }
+
+    private async Task<ToolResult> ListAsyncAsync(ListAsyncArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxFrames = InRange(arguments.MaxFrames, 1, Limits.MaxFrames, "maxFrames");
+        if (arguments.Address is { } address && !ObjectReport.TryParseAddress(address, out _))
+        {
+            throw new ArgumentException($"address must be {ObjectReport.AddressFormat}.");
+        }
+
+        string query = $"list_async\n{arguments.Handle}\n{arguments.Method}\n{arguments.Address}\n{arguments.IncludeTaskOnlyChains}\n{arguments.GarbageOnly}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new AsyncOptions
+        {
+            Method = arguments.Method,
+            Address = arguments.Address,
+            IncludeTaskOnlyChains = arguments.IncludeTaskOnlyChains,
+            GarbageOnly = arguments.GarbageOnly,
+            Skip = offset,
+            Top = maxItems,
+            MaxFrames = maxFrames,
+        };
+        AsyncReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Async, request, EngineJsonContext.Default.AsyncOptions, AnalysisJsonContext.Default.AsyncReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        IReadOnlyList<AsyncChain> page = report.Chains?.Items ?? [];
+        Page position = Paging.PageOf(report.Chains?.Total ?? 0, offset, page.Count, query);
+        var document = new AsyncListView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Counts = report.Counts,
+            Methods = report.Methods,
+            Page = position,
+            Chains = page,
+            Notes = report.Notes,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor
+                    ? [Next("list_async", arguments.Handle, "More chains follow.", ("method", arguments.Method), ("address", arguments.Address), ("includeTaskOnlyChains", arguments.IncludeTaskOnlyChains), ("garbageOnly", arguments.GarbageOnly), ("cursor", cursor), ("maxItems", maxItems), ("maxFrames", maxFrames))]
+                    : Array.Empty<NextCall>(),
+                .. page is [{ Frames: [var first, ..] }, ..] ? [Next("find_roots", arguments.Handle, "See what keeps the first chain's first task alive.", ("address", first.Address))] : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.AsyncListView, redactor);
     }
 
     // The part of a type name that a near miss most likely shares: "List" of "System.Collections.Generic.List<Shop.Item>".

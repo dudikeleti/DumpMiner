@@ -674,6 +674,108 @@ expected:
 - An instruction pointer of an exception's stack can be one byte lower than
   `pe` prints, as said above.
 
+### `threadpool <dump>`
+
+Shows the thread pool, as SOS's `threadpool -wi` prints it: the runtime's
+counters (workers total, running and idle, the minimum and maximum number of
+workers, and the processor use the pool last measured), the pool's threads with
+what each does (`worker`, `gate`, `wait`, `io-completion`, `io-poller`), its
+queues (high priority, global, low priority, assignable, and each worker's local
+queue with the worker that owns it), every queued work item grouped by the
+method it will run, and one page of the items in queue order. Each item comes
+with its address, type, queue, what it runs (`callback`: a delegate it calls,
+`task`, `async-method`: an async method's state machine box resumed by its
+`MoveNext`, `continuation`, or `work-item`: its own `Execute`), the method, the
+delegate, the object it runs on and the state it passes. A method that was never
+called before the dump, such as a fresh `IThreadPoolWorkItem.Execute`, is found
+among its type's slots, as SOS's `dumpmt -md` lists them.
+
+| Option | Meaning |
+|---|---|
+| `--queue <queue>` | List only the work items of this queue: `high-priority`, `global`, `low-priority`, `assignable`, `local`. |
+| `--callback <method>` | List only the work items that will run this method, as `Namespace.Type.Method`, as the report names it. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`threadpool-report.schema.json`](../schemas/0.2/threadpool-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many work items; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many work items first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. The counters are null when the pool never started a thread (SOS:
+"Failed to obtain ThreadPool data."). The queues are objects on the heap: a dump
+without the heap, and .NET Framework, whose queues this version does not read,
+list the counters and threads only, with status `partial`. SOS's `threadpool -wi`
+prints every item as `[Global]`; DumpMiner names the queue that holds it, and
+the worker that owns a local queue.
+
+### `timers <dump>`
+
+Shows the timers in the runtime's timer queues that have not been disposed, as
+SOS's `timerinfo` prints them: every runtime timer (`TimerQueueTimer`) with its
+queue and list (`short-timers`, `long-timers`; SOS: `(S)`, `(L)`), when it fires
+(`dueTime`, milliseconds from when it was last set, as SOS prints it after `@`),
+how often (`period`; null for a timer that fires once, SOS: `every ------ ms`),
+the method it calls, the delegate, its target and its state, and what it is: a
+`System.Threading.Timer` (`timer`), a `System.Timers.Timer` (`timers-timer`, with
+the handlers of its `Elapsed` event), a `PeriodicTimer`, a `Task.Delay`, or a
+`CancellationTokenSource` timeout (`cancel-after`). All timers are grouped by
+kind and method, a `System.Timers.Timer` by its first `Elapsed` handler, with the
+period they share.
+
+| Option | Meaning |
+|---|---|
+| `--kind <kind>` | List only timers of this kind: `timer`, `timers-timer`, `periodic-timer`, `task-delay`, `cancel-after`. |
+| `--callback <method>` | List only the timers that call this method, as the report names it. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`timer-report.schema.json`](../schemas/0.2/timer-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many timers; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many timers first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. SOS names a timer's callback only when it runs on an object; DumpMiner
+names static ones too.
+
+### `async <dump>`
+
+Shows the async calls of a dump, as SOS's `dumpasync` prints them: every task on
+the heap that has not completed, joined into chains, each from a task that
+continues no other to the tasks that continue it, and on to the outermost call.
+Each frame comes with its address, method table and type; for an async method's
+state machine box, the state machine type and its `<>1__state` (SOS: the number
+in parentheses), the awaiter it is suspended at (SOS: `<< Awaiting: >>`) and
+what that holds; for every task, its status and state flags decoded
+(`m_stateFlags`), and whether a root reaches it. A chain also ends at a thread
+that blocks on its task in `Task.Wait`, `.Result` or `GetAwaiter().GetResult()`
+(`blocking-wait`, with the thread that waits), and, on .NET 11, at the
+continuation through which a runtime-async call awaits it
+(`runtime-async-continuation`, with the call's task and the number of methods
+waiting in it; this version does not name those methods). A task that several
+frames continue, such as the task of `Task.WhenAll`, is listed under each, as
+SOS lists it, with `repeated` after its first listing. Chains are numbered as
+`dumpasync --tasks` numbers them, by the address of the task they start at, and
+listed with the most frames first. Every async method with calls in progress is
+counted by state. The first call walks the heap and marks what roots reach.
+
+| Option | Meaning |
+|---|---|
+| `--method <method>` | List only chains with a call of this async method, as `Namespace.Type.Method`. |
+| `--address <address>` | List only the chain with the task or box at this address. |
+| `--tasks` | Also list chains with no async method call, as `dumpasync --tasks` does. |
+| `--garbage` | List only chains that no root reaches, which nothing can resume. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`async-report.schema.json`](../schemas/0.2/async-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many chains; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many chains first. Default: 0. |
+| `--frames <n>` | List at most this many frames of each chain; 0 lists all. Default: 100. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. The CLI tests compare `threadpool`, `timers` and `async --tasks` with
+SOS's `threadpool -wi`, `timerinfo` and `dumpasync --tasks`, as `dotnet-dump
+analyze` prints them, on every corpus dump of .NET: the same counters and work
+items, the same timers, and the same chains, frame by frame.
+
 ### `reproduce <dump>`
 
 Runs the program's own frames of a dump's exception again, each with the

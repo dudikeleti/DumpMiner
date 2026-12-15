@@ -1,7 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json.Serialization;
 using DumpMiner.Dumps;
+using DumpMiner.Serialization;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -105,8 +107,12 @@ internal sealed record CompletionPortCounters(int Total, int Free, int MaxFree, 
 internal sealed record LegacyWorkRequest(ulong Function, ulong Context, bool IsAsyncTimerCallback);
 
 /// <summary>What a thread does for the thread pool.</summary>
-internal enum ThreadPoolThreadRole
+[JsonConverter(typeof(KebabCaseEnumConverter<ThreadPoolThreadRole>))]
+public enum ThreadPoolThreadRole
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>Runs the work items of the pool's queues.</summary>
     Worker,
 
@@ -199,8 +205,12 @@ internal sealed record ThreadPoolThread(ClrThread Thread, ThreadPoolThreadRole R
 }
 
 /// <summary>Which of the thread pool's queues a work item waits in.</summary>
-internal enum WorkQueueKind
+[JsonConverter(typeof(KebabCaseEnumConverter<WorkQueueKind>))]
+public enum WorkQueueKind
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>The global queue the pool takes work from before the normal one (<c>highPriorityWorkItems</c>).</summary>
     HighPriority,
 
@@ -495,8 +505,12 @@ internal sealed record QueuedWorkItem(WorkQueue Queue, ClrObject Item)
 }
 
 /// <summary>How a work item runs its code.</summary>
-internal enum WorkItemKind
+[JsonConverter(typeof(KebabCaseEnumConverter<WorkItemKind>))]
+public enum WorkItemKind
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>A delegate queued with <c>ThreadPool.QueueUserWorkItem</c> or <c>UnsafeQueueUserWorkItem</c>, with its state.</summary>
     Callback,
 
@@ -587,6 +601,10 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
         session.Dac?.SlotsOf(type.MethodTable, type.Methods.Length) is { } slots && session.Runtime is { } runtime
             ? slots.Where(static s => s.MethodDesc != 0).Select(s => runtime.GetMethodByHandle(s.MethodDesc)).OfType<ClrMethod>()
             : type.Methods;
+
+    /// <summary>What a callback delegate that the runtime calls with <paramref name="state"/> will run, as for a timer.</summary>
+    public static WorkItemCallback OfDelegate(ClrObject @delegate, ClrObject state, Func<ClrType, IEnumerable<ClrMethod>>? methods = null) =>
+        FromDelegate(WorkItemKind.Callback, @delegate, state, methods ?? (static type => type.Methods));
 
     /// <summary>
     /// The method a delegate calls and the object it calls it on; when that object is an async method's state machine

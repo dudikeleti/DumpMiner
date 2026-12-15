@@ -80,6 +80,11 @@ without claiming more than the evidence shows.
    reports; the runtime allocates an `OutOfMemoryException`, a
    `StackOverflowException` and an `ExecutionEngineException` at startup, so
    every dump has them, never thrown.
+   `get_threadpool` shows the pool's workers and the work items waiting in its
+   queues with the method each will run: many waiting items while every worker
+   runs mean starvation; `list_timers` lists the timers with what they call and
+   how often; `list_async` lists the chains of async calls with each state
+   machine's state, what it awaits, and the threads that block on a task.
 7. To look inside an object that a finding, a path, `list_objects` or another
    object names, call `get_object(handle, address)`: its fields with their
    values and the objects they reference, an array's elements, or a string's

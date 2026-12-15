@@ -335,6 +335,67 @@ public sealed class McpCompatibilityTests
                     ],
                 },
                 McpJsonContext.Default.ExceptionListView),
+            "mcp-threadpool-view" => Serialize(
+                new ThreadPoolView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Counters = CliGolden<ThreadPoolReport>("threadpool-report").Counters,
+                    Threads = CliGolden<ThreadPoolReport>("threadpool-report").Threads,
+                    Queues = CliGolden<ThreadPoolReport>("threadpool-report").Queues,
+                    QueuedWorkItems = 3,
+                    Callbacks = CliGolden<ThreadPoolReport>("threadpool-report").Callbacks,
+                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    WorkItems = [.. CliGolden<ThreadPoolReport>("threadpool-report").WorkItems!.Items.Take(2)],
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("get_threadpool", "More work items follow.", ("cursor", "c2"), ("maxItems", 2)),
+                        Next("list_threads", "See what the running workers are doing."),
+                    ],
+                },
+                McpJsonContext.Default.ThreadPoolView),
+            "mcp-timer-list" => Serialize(
+                new TimerListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Count = 2,
+                    Periodic = 2,
+                    Queues = CliGolden<TimerReport>("timer-report").Queues,
+                    Callbacks = CliGolden<TimerReport>("timer-report").Callbacks,
+                    Page = new Page { Total = 2, Truncated = true, NextCursor = "c1" },
+                    Timers = [.. CliGolden<TimerReport>("timer-report").Timers!.Items.Take(1)],
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_timers", "More timers follow.", ("cursor", "c1"), ("maxItems", 1)),
+                        Next("get_object", "See the object the first timer's callback runs on.", ("address", "0x7fe131c48fa0")),
+                    ],
+                },
+                McpJsonContext.Default.TimerListView),
+            "mcp-async-list" => Serialize(
+                new AsyncListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Counts = CliGolden<AsyncReport>("async-report").Counts,
+                    Methods = CliGolden<AsyncReport>("async-report").Methods,
+                    Page = new Page { Total = 1, Truncated = false, NextCursor = null },
+                    Chains = CliGolden<AsyncReport>("async-report").Chains!.Items,
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("find_roots", "See what keeps the first chain's first task alive.", ("address", "0x7f16a9c108b0"))],
+                },
+                McpJsonContext.Default.AsyncListView),
             "mcp-object-view" => Serialize(
                 new ObjectView
                 {
