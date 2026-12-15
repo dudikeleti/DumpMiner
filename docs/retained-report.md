@@ -102,13 +102,16 @@ computation adds about 60 bytes per object that is not a dead end and 8 per
 reference between such objects, which matters on a heap whose objects are
 shared, such as a cache that a dictionary and a list both hold. An array of
 64 MiB or more stays in the process's memory while it takes at most half of the
-memory free, within the limits of a container; otherwise it is a memory-mapped
-file in the temporary folder, which the operating system can page out, deleted
-when the report is done. A dump whose measurement needs more memory than the
-machine has free is then measured instead of failing, at the cost of writing
-those arrays to disk. The space is reserved up front, so a full disk fails the
-command with `resource-limit` instead of crashing it. On a temporary folder held
-in memory, such as `tmpfs`, mapping saves no memory.
+memory left: the lesser of what the .NET runtime can still allocate and what the
+operating system has free within the limits of a container, less the open dump,
+whose pages the measurement reads again and again from the operating system's
+cache. Otherwise the array is a memory-mapped file in the temporary folder,
+which the operating system can page out, deleted when the report is done. A dump
+whose measurement needs more memory than the machine has free is then measured
+instead of failing, at the cost of writing those arrays to disk. The space is
+reserved up front, so a full disk fails the command with `resource-limit`
+instead of crashing it. On a temporary folder held in memory, such as `tmpfs`,
+mapping saves no memory.
 
 Measured with `dumpminer retained` on Linux x64 (4 cores, 16 GB of memory), the
 dump in the operating system's cache, counting the process's private memory, not
@@ -117,8 +120,8 @@ the dump's pages that the operating system caches, and the mapped files apart:
 | Heap | Dump file | Live objects | Time | Private memory, peak | Mapped, peak |
 |---|---:|---:|---:|---:|---:|
 | Small objects, nearly all dead ends | 8.9 GB | 111.1 million | 26 s | 2.2 GB | 0 |
-| A cache held by a dictionary and a linked list | 4.5 GB | 81.0 million | 34 s | 6.4 GB | 1.0 GB |
-| The same, limited to 3 GB of memory | 4.5 GB | 81.0 million | 57 s | 1.6 GB | 4.6 GB |
+| A cache held by a dictionary and a linked list | 4.5 GB | 81.0 million | 32 s | 7.4 GB | 0 |
+| The same, limited to 3 GB of memory, the dump not cached | 4.5 GB | 81.0 million | 52 s | 1.0 GB | 5.2 GB |
 
 Most of the time is the heap walk, which takes longer when free memory is short
 and the dump's pages are read from disk again. The work runs on one thread.

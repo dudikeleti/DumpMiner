@@ -1,6 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using DumpMiner.Analysis;
 
 namespace DumpMiner.Tests.Analysis;
@@ -15,6 +18,40 @@ public sealed class LargeArrayTests
 
         Assert.False(array.IsMapped);
         Assert.All(array.Span.ToArray(), static value => Assert.Equal(0, value));
+    }
+
+    [Fact]
+    public void A_large_array_in_memory_has_every_page_written_at_once_so_the_next_placement_counts_it()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "The test reads the page table in /proc/self/pagemap.");
+        LargeArray<int> array;
+        using (LargeArrays.MapFrom(long.MaxValue))
+        {
+            array = LargeArray<int>.Create((int)(LargeArrays.LargeBytes / sizeof(int)));
+        }
+
+        using IDisposable owner = array;
+        using MemoryHandle pin = array.Pin();
+        long start = Unsafe.ByteOffset(ref Unsafe.NullRef<int>(), ref array.Span[0]);
+        int page = Environment.SystemPageSize;
+        long first = start / page;
+        long last = (start + LargeArrays.LargeBytes - 1) / page;
+        byte[] entries = new byte[(last - first + 1) * sizeof(ulong)];
+        using (FileStream pagemap = File.OpenRead("/proc/self/pagemap"))
+        {
+            pagemap.Position = first * sizeof(ulong);
+            pagemap.ReadExactly(entries);
+        }
+
+        // Bit 63 marks a page in memory, bit 62 one swapped out; neither, a page never written.
+        int unwritten = 0;
+        for (int i = 0; i < entries.Length; i += sizeof(ulong))
+        {
+            unwritten += BinaryPrimitives.ReadUInt64LittleEndian(entries.AsSpan(i)) >> 62 == 0 ? 1 : 0;
+        }
+
+        Assert.False(array.IsMapped);
+        Assert.Equal(0, unwritten);
     }
 
     [Fact]

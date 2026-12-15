@@ -10,7 +10,11 @@ public sealed class FreeMemoryTests : IDisposable
     private readonly string _root = Directory.CreateTempSubdirectory("dumpminer-cgroup-").FullName;
 
     [Fact]
-    public void The_machine_has_some_memory_free() => Assert.InRange(FreeMemory.Bytes(), 1, long.MaxValue);
+    public void The_runtime_and_the_machine_have_some_memory_free()
+    {
+        Assert.InRange(FreeMemory.Runtime(), 1, long.MaxValue);
+        Assert.InRange(FreeMemory.System(), 1, long.MaxValue);
+    }
 
     [Fact]
     public void Available_memory_is_read_from_meminfo()
@@ -20,13 +24,13 @@ public sealed class FreeMemoryTests : IDisposable
     }
 
     [Fact]
-    public void A_cgroup_v2_leaves_the_smallest_room_of_its_levels_with_inactive_file_cache_counted_free()
+    public void A_cgroup_v2_leaves_the_smallest_room_of_its_levels_with_the_file_cache_counted_free()
     {
         Write("app/service", ("memory.max", "max"), ("memory.current", "500"), ("memory.stat", "anon 400\nfile 100\n"));
         Write("app", ("memory.max", "3000"), ("memory.current", "2500"), ("memory.stat", "anon 1500\ninactive_file 700\nactive_file 300\n"));
         Write("", ("memory.max", "100000"), ("memory.current", "10000"));
 
-        Assert.Equal(3000 - 2500 + 700, FreeMemory.CgroupFree("0::/app/service", _root));
+        Assert.Equal(3000 - 2500 + 700 + 300, FreeMemory.CgroupFree("0::/app/service", _root));
     }
 
     [Fact]
@@ -37,9 +41,9 @@ public sealed class FreeMemoryTests : IDisposable
     public void A_cgroup_v1_uses_the_hierarchical_limit()
     {
         Write("memory/jobs/run", ("memory.limit_in_bytes", "9223372036854771712"), ("memory.usage_in_bytes", "2000"),
-            ("memory.stat", "cache 900\nhierarchical_memory_limit 3221225472\ntotal_inactive_file 600\n"));
+            ("memory.stat", "cache 900\nhierarchical_memory_limit 3221225472\ntotal_inactive_file 600\ntotal_active_file 250\n"));
 
-        Assert.Equal(3_221_225_472 - 2000 + 600, FreeMemory.CgroupFree("4:memory:/jobs/run", _root));
+        Assert.Equal(3_221_225_472 - 2000 + 600 + 250, FreeMemory.CgroupFree("4:memory:/jobs/run", _root));
         Assert.Null(FreeMemory.CgroupFree("5:cpu,cpuacct:/jobs/run", _root));
     }
 

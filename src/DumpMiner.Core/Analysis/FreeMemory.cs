@@ -7,8 +7,8 @@ using System.Runtime.InteropServices;
 namespace DumpMiner.Analysis;
 
 /// <summary>
-/// The memory free for this process: what the operating system could give it without paging anything out but its file
-/// cache, within the memory limits of its container and of the .NET runtime.
+/// The memory free for this process, by the two limits that can stop it: the .NET runtime's (<see cref="Runtime"/>) and
+/// the operating system's, within the process's container (<see cref="System"/>).
 /// </summary>
 internal static partial class FreeMemory
 {
@@ -17,14 +17,29 @@ internal static partial class FreeMemory
     // cgroup v1 reports no limit as a number near 2^63.
     private const long NoLimit = 1L << 62;
 
-    /// <summary>The free bytes now; never negative.</summary>
-    public static long Bytes()
+    /// <summary>
+    /// The bytes the garbage collector can still allocate before it throws <see cref="OutOfMemoryException"/>: its
+    /// limit (a container's sets one) less the managed memory allocated. Exact for managed arrays from the moment they
+    /// are allocated.
+    /// </summary>
+    public static long Runtime() =>
+        GC.GetGCMemoryInfo().TotalAvailableMemoryBytes - GC.GetTotalMemory(forceFullCollection: false);
+
+    /// <summary>
+    /// The bytes the operating system could give the process without paging out anything but its file cache, within
+    /// the process's container. The pages of a file the process reads, such as the dump, count as free, as do the
+    /// pages of memory allocated but not written yet.
+    /// </summary>
+    public static long System()
     {
+        long? free = OperatingSystem.IsLinux() ? Linux() : OperatingSystem.IsWindows() ? Windows() : null;
+        if (free is { } bytes)
+        {
+            return bytes;
+        }
+
         GCMemoryInfo gc = GC.GetGCMemoryInfo();
-        long runtime = gc.TotalAvailableMemoryBytes - GC.GetTotalMemory(forceFullCollection: false);
-        long system = (OperatingSystem.IsLinux() ? Linux() : OperatingSystem.IsWindows() ? Windows() : null)
-            ?? gc.TotalAvailableMemoryBytes - gc.MemoryLoadBytes;
-        return Math.Max(0, Math.Min(runtime, system));
+        return gc.TotalAvailableMemoryBytes - gc.MemoryLoadBytes;
     }
 
     /// <summary>MemAvailable of <c>/proc/meminfo</c>, in bytes; null when it has none.</summary>
@@ -33,7 +48,8 @@ internal static partial class FreeMemory
 
     /// <summary>
     /// The bytes a cgroup line of <c>/proc/self/cgroup</c> leaves free: its memory limit (and its parents', with cgroup
-    /// v2) less the memory used, the inactive file cache not counted as used; null when the line sets no memory limit.
+    /// v2) less the memory used, the file cache not counted as used, as MemAvailable does not count it; null when the line
+    /// sets no memory limit.
     /// </summary>
     /// <param name="line">A line of <c>/proc/self/cgroup</c>: hierarchy ID, controllers and path, separated by colons.</param>
     /// <param name="root">Where the cgroup file systems are mounted.</param>
@@ -54,7 +70,8 @@ internal static partial class FreeMemory
             {
                 if (Number(Path.Join(folder, "memory.max")) is { } limit && Number(Path.Join(folder, "memory.current")) is { } used)
                 {
-                    long level = limit - used + (Field(Read(Path.Join(folder, "memory.stat")), "inactive_file") ?? 0);
+                    string stat = Read(Path.Join(folder, "memory.stat"));
+                    long level = limit - used + (Field(stat, "active_file") ?? 0) + (Field(stat, "inactive_file") ?? 0);
                     free = free is { } f ? Math.Min(f, level) : level;
                 }
             }
@@ -71,7 +88,7 @@ internal static partial class FreeMemory
             long? limit = Field(stat, "hierarchical_memory_limit") ?? Number(Path.Join(folder, "memory.limit_in_bytes"));
             if (limit is { } bytes && bytes < NoLimit && Number(Path.Join(folder, "memory.usage_in_bytes")) is { } used)
             {
-                return bytes - used + (Field(stat, "total_inactive_file") ?? 0);
+                return bytes - used + (Field(stat, "total_active_file") ?? 0) + (Field(stat, "total_inactive_file") ?? 0);
             }
         }
 
