@@ -11,6 +11,7 @@ import { Pager } from './HeapParts';
 import { useLastDone, useSettled } from './HeapView';
 import { PlaceLink } from './links';
 import { codePlace, metadataPlace, moduleOf, runtimeTypePlace, typePlace } from './places';
+import { Breakable } from '../report/Breakable';
 
 /**
  * What a module defines and references, read from its metadata, or one type's members: the declarations, tokens and
@@ -150,9 +151,9 @@ function ModuleFacts({ report, children }: { report: MetadataReport; children: R
                                 {references.map((r) => (
                                     <tr key={r.token}>
                                         <th scope="row" className="mono">
-                                            {r.name}
+                                            <Breakable text={r.name} />
                                         </th>
-                                        <td className="mono">{r.version ?? <span className="mute">none</span>}</td>
+                                        <td className="mono nowrap">{r.version ?? <span className="mute">none</span>}</td>
                                         <td>{r.loaded ? 'yes' : <span className="mute">no</span>}</td>
                                         {expert && <td className="mono">{r.publicKeyToken ?? <span className="mute">none</span>}</td>}
                                     </tr>

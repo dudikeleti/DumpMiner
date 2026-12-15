@@ -91,7 +91,8 @@ Signed-off-by: Jane Developer <jane@example.com>
 ```
 
 The name and email must match the commit author. A CI check verifies this on
-every pull request from contributors other than the maintainer.
+every pull request from contributors other than the maintainer and Dependabot,
+whose pull requests only change dependency versions.
 
 ## AI-assisted contributions
 

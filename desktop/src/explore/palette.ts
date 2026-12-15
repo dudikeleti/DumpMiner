@@ -12,6 +12,7 @@ import {
     runtimeTypePlace,
     tabStart,
     threadPlace,
+    tokenPlace,
     typePlace,
     whatIfPlace,
     type Place,
@@ -165,7 +166,7 @@ export function whatIsItems(report: WhatIsReport, go: (place: Place) => void): P
             {
                 id: `whatis-${report.value}`,
                 label: `Nothing of the dump is at ${report.value}: ${nothing}`,
-                group: 'Looking up',
+                group: 'Not in the dump',
                 made: true,
                 run: () => undefined,
             },
@@ -202,9 +203,9 @@ function meaningPlace(meaning: Meaning): [string, Place | null] {
                 ? ['Metadata', null]
                 : meaning.member === 'method'
                   ? ['Code', codePlace(`${meaning.module}!${meaning.token}`)]
-                  : meaning.member === 'field' && meaning.type !== null
-                    ? ['Metadata', metadataPlace(`${meaning.module}!${meaning.type}`)]
-                    : ['Metadata', metadataPlace(`${meaning.module}!${meaning.token}`)];
+                  : meaning.member === 'type'
+                    ? ['Metadata', metadataPlace(`${meaning.module}!${meaning.token}`)]
+                    : ['Metadata', tokenPlace(`${meaning.module}!${meaning.token}`)];
         case 'module-image':
         case 'runtime-module':
             return ['Module', { tab: 'modules', module: meaning.module }];
@@ -218,6 +219,6 @@ function meaningPlace(meaning: Meaning): [string, Place | null] {
         case 'loader-heap':
             return ['Runtime', { tab: 'modules', module: null }];
         default:
-            return ['Looking up', null];
+            return ['Found', null];
     }
 }

@@ -41,6 +41,12 @@ public sealed record HostSettings
     /// </summary>
     public string? ShellToken { get; init; }
 
+    /// <summary>
+    /// The file in which the app's shell keeps what the host writes to standard error; null when no shell keeps one.
+    /// Errors that a person should report name it.
+    /// </summary>
+    public string? LogFile { get; init; }
+
     /// <summary>Default of <see cref="MaxOpenDumps"/>.</summary>
     public const int DefaultMaxOpenDumps = 8;
 

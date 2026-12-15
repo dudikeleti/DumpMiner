@@ -79,6 +79,14 @@ public sealed class MetadataReportTests
             Assert.Equal(definition.GetEvents().Select(static h => Token(MetadataTokens.GetToken(h))), type.Events.Select(static e => e.Token));
             Assert.Equal(definition.GetNestedTypes().Select(static h => Token(MetadataTokens.GetToken(h))), type.NestedTypes.Select(static n => n.Token));
             Assert.Equal((entry.Fields, entry.Methods, entry.Properties, entry.Events, entry.NestedTypes), (type.Fields.Count, type.Methods.Count, type.Properties.Count, type.Events.Count, type.NestedTypes.Count));
+
+            // A page of the members takes them as one list, fields first, and says where it is in that list.
+            string[] tokens = [.. Tokens(type)];
+            MetadataType page = MetadataReport.Read(session, $"{FileName(module)}!{entry.Token}", new MetadataOptions { MemberSkip = 1, MemberTop = 2 }, TestContext.Current.CancellationToken).Type!;
+            int skipped = Math.Min(1, tokens.Length);
+            Assert.Equal(new ListPage(tokens.Length, 0, false), type.Members);
+            Assert.Equal(new ListPage(tokens.Length, skipped, skipped + 2 < tokens.Length), page.Members);
+            Assert.Equal(tokens.Skip(1).Take(2), Tokens(page));
             Assert.All(type.Methods, method =>
             {
                 MethodDefinition defined = metadata.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(MetadataTokens.GetRowNumber(MetadataTokens.EntityHandle(Value(method.Token)))));
@@ -101,6 +109,9 @@ public sealed class MetadataReportTests
         Assert.Equal(Hex.Address(transfer.MethodDesc), reported.MethodDesc);
         Assert.True(reported.Compiled);
     }
+
+    private static IEnumerable<string> Tokens(MetadataType type) =>
+        [.. type.Fields.Select(static f => f.Token), .. type.Methods.Select(static m => m.Token), .. type.Properties.Select(static p => p.Token), .. type.Events.Select(static e => e.Token), .. type.NestedTypes.Select(static n => n.Token)];
 
     [Theory]
     [MemberData(nameof(Cases))]
