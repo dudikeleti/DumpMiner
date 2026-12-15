@@ -317,6 +317,18 @@ Other documents share the report's `schemaVersion` and conventions:
 - the object report, written by `dumpminer object --json`
   ([`object-report.schema.json`](../schemas/0.2/object-report.schema.json), described in
   [the command-line tool](cli.md#object-dump-address));
+- the string report, written by `dumpminer strings --json`
+  ([`string-report.schema.json`](../schemas/0.2/string-report.schema.json), described in
+  [the command-line tool](cli.md#strings-dump));
+- the sync block report, written by `dumpminer sync-blocks --json`
+  ([`sync-block-report.schema.json`](../schemas/0.2/sync-block-report.schema.json), described in
+  [the command-line tool](cli.md#sync-blocks-dump));
+- the heap verification report, written by `dumpminer verify-heap --json`
+  ([`heap-verification-report.schema.json`](../schemas/0.2/heap-verification-report.schema.json), described in
+  [the command-line tool](cli.md#verify-heap-dump));
+- the out-of-memory report, written by `dumpminer out-of-memory --json`
+  ([`out-of-memory-report.schema.json`](../schemas/0.2/out-of-memory-report.schema.json), described in
+  [the command-line tool](cli.md#out-of-memory-dump));
 - the method report, written by `dumpminer method --json`
   ([`method-report.schema.json`](../schemas/0.2/method-report.schema.json), described in
   [the command-line tool](cli.md#method-dump-address)), whose `method` is a method reference: name, signature, module, metadata token and method descriptor;
@@ -401,8 +413,19 @@ installed version. In .NET, `PublishedSchema` opens them.
 - New documents: the diff report of `dumpminer diff`, the retained report of
   `dumpminer retained`, the thread report of `dumpminer threads`, the type report
   of `dumpminer types`, the object list of `dumpminer objects`, the object report of `dumpminer object`, the method report of `dumpminer method`, the decompile report of `dumpminer decompile`, the metadata report of `dumpminer metadata`, the root path
-  report of `dumpminer roots`, and the results of the MCP server's tools,
-  `mcp-*.schema.json`.
+  report of `dumpminer roots`, the string report of `dumpminer strings`, the sync
+  block report of `dumpminer sync-blocks`, the heap verification report of
+  `dumpminer verify-heap`, the out-of-memory report of `dumpminer out-of-memory`,
+  and the results of the MCP server's tools, `mcp-*.schema.json`.
+- The type report counts dead objects, or all, one part of the heap, or each
+  method table apart: its `thresholds` give `liveness`, `generation` and
+  `byMethodTable`, each type its `methodTable` and `module` when listed by
+  method table and its `live` and `dead` objects with `liveness` `all`, and the report `allObjects`, every object
+  counted live, dead and as free space. The object list selects objects the
+  same way and by `methodTable` and `maxBytes`, and each object says whether it
+  is `live` (`null` where an object is read on its own). Each lock of the lock
+  report gives its `state` as the runtime keeps it; in `lock-table` evidence it
+  is `null`.
 - Root kind `multiple`: several roots keep an object alive and none of them
   alone does. Only the owners of a retained report use it; an `object-path`
   always starts at one root.

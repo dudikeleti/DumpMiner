@@ -54,7 +54,9 @@ without claiming more than the evidence shows.
    are blocked acquiring a lock (`Monitor.Enter`, `Lock.Enter`), call
    `list_locks(handle)`: who holds each lock and who waits for it. Threads that
    each hold the lock the next one waits for are in a cycle; many waiters
-   behind one owner that is busy are queued, not stuck. To see one thread in
+   behind one owner that is busy are queued, not stuck. `list_sync_blocks`
+   gives the whole sync block table, as SOS `syncblk -all`, monitors no thread
+   waits for included. To see one thread in
    detail, call `get_stack(handle, thread)` with its managed ID: each frame's
    source line (from the program's PDB, when the build left it on this
    machine), IL offset, and the objects the frame keeps alive, which
@@ -71,7 +73,12 @@ without claiming more than the evidence shows.
    first. Use `nameContains` to find a type, and cite the counts and bytes as
    returned. `list_objects(handle, type)` lists the live objects of one type,
    largest first, with the addresses that steps 7 and 8 take, and
-   `list_objects(handle, minBytes)` the largest objects of every type.
+   `list_objects(handle, minBytes)` the largest objects of every type. With
+   `liveness` `dead` or `all`, `generation` or `byMethodTable`, `list_types`
+   counts as SOS `dumpheap -stat` and `dumpgen` do; DumpMiner counts objects
+   that only a thread-static field keeps alive as live and SOS `-live` does not,
+   so SOS can count fewer live objects. `list_strings` gives the text kept more
+   than once and the bytes its extra copies take.
    `list_segments` shows how much memory each part of the managed heap has
    committed, `list_handles` the GC handles (pinned ones keep objects from
    moving), and `get_finalizer_queue` the objects waiting for their finalizers:
@@ -79,7 +86,9 @@ without claiming more than the evidence shows.
    `list_exceptions` lists the exception objects on the heap, also those no rule
    reports; the runtime allocates an `OutOfMemoryException`, a
    `StackOverflowException` and an `ExecutionEngineException` at startup, so
-   every dump has them, never thrown.
+   every dump has them, never thrown. `get_out_of_memory` says which allocation
+   each GC heap could not make, and why; `verify_heap` checks the heap for
+   corruption, as SOS `verifyheap`.
 7. To look inside an object that a finding, a path, `list_objects` or another
    object names, call `get_object(handle, address)`: its fields with their
    values and the objects they reference, an array's elements, or a string's
