@@ -1,0 +1,235 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
+using static DumpMiner.Tests.Cli.CliRunner;
+
+namespace DumpMiner.Tests.Cli;
+
+/// <summary>
+/// The native frames DumpMiner unwinds for every thread of each corpus dump are those the platform's native debugger
+/// finds, by instruction and stack pointer: gdb on Linux, cdb on Windows. gdb does not unwind managed code, so where it
+/// reaches some, only the frames before are compared; on a thread that runs no managed code, every frame is. cdb
+/// unwinds managed code with the runtime's help, so on Windows every native frame of the thread is compared, up to a
+/// managed frame whose caller DumpMiner says it cannot find.
+/// Skipped unless <see cref="Variable"/> names the debugger and <c>DUMPMINER_CORPUS</c> a generated corpus.
+/// </summary>
+public sealed partial class NativeStackAgreementTests
+{
+    /// <summary>The native debugger to run: gdb on Linux, cdb on Windows.</summary>
+    public const string Variable = "DUMPMINER_NATIVE_DEBUGGER";
+
+    // CONTEXT_AMD64 | CONTEXT_CONTROL | CONTEXT_INTEGER
+    private const uint ControlAndInteger = 0x100003;
+
+    // gdb's Python prints each thread's physical frames, inlined ones left out, and why the last one has no caller.
+    private const string GdbScript = """
+        import gdb
+        for thread in gdb.selected_inferior().threads():
+            thread.switch()
+            print(f"T {thread.ptid[1]}")
+            frame = gdb.newest_frame()
+            last = None
+            while frame is not None:
+                if frame.type() != gdb.INLINE_FRAME:
+                    print(f"F {frame.pc():x} {int(frame.read_register('rsp')):x}")
+                last = frame
+                try:
+                    frame = frame.older()
+                except gdb.error:
+                    frame = None
+            print(f"E {gdb.frame_stop_reason_string(last.unwind_stop_reason()) if last is not None else ''}")
+        """;
+
+    public static TheoryData<string> Cases() => SosAgreementTests.Cases();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Native_frames_are_those_the_native_debugger_finds(string id)
+    {
+        string? debugger = Environment.GetEnvironmentVariable(Variable);
+        Assert.SkipWhen(string.IsNullOrEmpty(debugger), $"Set {Variable} to gdb on Linux or cdb on Windows to compare native frames with it.");
+        string dump = CorpusDump(id);
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new() { Offline = true } }, cancellationToken);
+        // The modules as the dump lists them, native ones included, to tell which code a debugger can unwind.
+        using DataTarget target = DataTarget.LoadDump(dump);
+        IDataReader reader = target.DataReader;
+        bool windows = reader.TargetPlatform == OSPlatform.Windows;
+        Assert.SkipUnless(reader.Architecture == Architecture.X64, $"{id} is a dump of {reader.Architecture}, whose native frames DumpMiner does not unwind.");
+        Assert.SkipUnless(windows ? OperatingSystem.IsWindows() : reader.TargetPlatform == OSPlatform.Linux && OperatingSystem.IsLinux(), $"{id} is read by the native debugger of its own platform.");
+
+        ModuleInfo[] modules = [.. target.EnumerateModules().Where(m => m.ImageSize > 0)];
+        // The debugger unwinds code in modules, managed code aside: precompiled managed code is in a module too.
+        bool IsNative(ulong address) =>
+            modules.Any(m => address >= m.ImageBase && address < m.ImageBase + (ulong)m.ImageSize) && session.Runtime?.GetMethodByInstructionPointer(address) is null;
+        IReadOnlyList<DebuggerThread> threads = windows ? Cdb(debugger, dump) : Gdb(debugger, dump, modules);
+        Assert.NotEmpty(threads);
+
+        int compared = 0;
+        byte[] context = new byte[Marshal.SizeOf<AMD64Context>()];
+        foreach (DebuggerThread thread in threads)
+        {
+            ThreadFrame[] frames = [.. StackReport.ReadOSThread(session, thread.Id, new StackOptions { Top = 0 }, cancellationToken).Frames!.Items];
+            // cdb prints no instruction for the innermost frame: its first row's stack pointer, then each row's return
+            // address, are the next frame's. The thread's registers have the first instruction.
+            if (thread is { FirstInstructionUnknown: true, Frames.Count: > 0 } && reader.GetThreadContext(thread.Id, ControlAndInteger, context))
+            {
+                thread.Frames[0] = (MemoryMarshal.Read<AMD64Context>(context).Rip, thread.Frames[0].StackPointer);
+            }
+
+            (ulong, ulong)[] expected;
+            (ulong, ulong)[] actual;
+            string scope;
+            if (thread.UnwindsManagedCode)
+            {
+                // Every native frame up to the managed frame, if any, past which DumpMiner says it finds no caller.
+                ulong end = frames.FirstOrDefault(f => f.UnwindNote == UnwindNote.NoCallerRegisters) is { } last ? Convert.ToUInt64(last.StackPointer, 16) : ulong.MaxValue;
+                expected = [.. thread.Frames.Where(f => f.StackPointer < end && IsNative(f.InstructionPointer))];
+                actual = [.. frames.Where(f => f.Kind == FrameKind.Native).Select(f => (Convert.ToUInt64(f.InstructionPointer, 16), Convert.ToUInt64(f.StackPointer, 16)))];
+                scope = end == ulong.MaxValue ? "every frame" : $"up to managed frame at 0x{end:x}";
+            }
+            else
+            {
+                expected = [.. thread.Frames.TakeWhile(f => IsNative(f.InstructionPointer))];
+                bool whole = thread.Outermost && expected.Length == thread.Frames.Count;
+                actual = [.. frames.TakeWhile(f => whole || f.Kind != FrameKind.Managed).Where(f => f.Kind == FrameKind.Native)
+                    .Select(f => (Convert.ToUInt64(f.InstructionPointer, 16), Convert.ToUInt64(f.StackPointer, 16)))];
+                scope = whole ? "every frame" : "up to managed code";
+            }
+
+            Assert.True(
+                actual.SequenceEqual(expected),
+                $"OS thread {thread.Id} ({scope}): the debugger found\n{Rows(expected)}\nDumpMiner unwound\n{Rows(actual)}\nDumpMiner's whole stack:\n{string.Join('\n', frames.Select(f => $"{f.Kind} {f.Name} {f.InstructionPointer} {f.StackPointer} {f.UnwindNote}"))}\nThe debugger wrote:\n{string.Join('\n', thread.Output.Take(80))}");
+            compared += expected.Length;
+
+            // Every walk ends where the thread started, at managed code the runtime lists, or at a managed frame native
+            // code called: on the corpus, nothing stops it early.
+            Assert.All(frames, f => Assert.True(f.UnwindNote is null or UnwindNote.NoCallerRegisters, $"OS thread {thread.Id}, frame {f.Index} ({f.Name}): {f.UnwindNote}"));
+        }
+
+        Assert.True(compared > 0, $"{id}: the debugger found no native frame to compare.");
+    }
+
+    private static string Rows(IEnumerable<(ulong Ip, ulong Sp)> frames) => string.Join('\n', frames.Select(f => $"  ip {f.Ip:x} sp {f.Sp:x}"));
+
+    // gdb needs the program's executable to find its shared libraries in a core dump.
+    private static List<DebuggerThread> Gdb(string gdb, string dump, ModuleInfo[] modules)
+    {
+        string executable = modules.Select(m => m.FileName).FirstOrDefault(f => Path.GetFileName(f) is var name && !name.Contains(".so", StringComparison.Ordinal) && !name.EndsWith(".dll", StringComparison.Ordinal) && File.Exists(f))
+            ?? throw new InvalidOperationException($"{dump} names no executable on this machine.");
+        string script = Path.Combine(Path.GetTempPath(), $"dumpminer-native-frames-{Guid.NewGuid():n}.py");
+        File.WriteAllText(script, GdbScript);
+        try
+        {
+            string output = Run(gdb, ["-batch", "-nx", "-x", script, executable, dump]);
+            var threads = new List<DebuggerThread>();
+            foreach (string line in output.ReplaceLineEndings("\n").Split('\n'))
+            {
+                if (threads.Count > 0)
+                {
+                    threads[^1].Output.Add(line);
+                }
+
+                switch (line)
+                {
+                    case ['T', ' ', .. var id]:
+                        threads.Add(new DebuggerThread(uint.Parse(id, CultureInfo.InvariantCulture), [], [], Outermost: false, FirstInstructionUnknown: false, UnwindsManagedCode: false));
+                        break;
+                    case ['F', ' ', .. var frame] when frame.Split(' ') is [var ip, var sp]:
+                        threads[^1].Frames.Add((ulong.Parse(ip, NumberStyles.HexNumber, CultureInfo.InvariantCulture), ulong.Parse(sp, NumberStyles.HexNumber, CultureInfo.InvariantCulture)));
+                        break;
+                    case ['E', ' ', .. var reason]:
+                        threads[^1] = threads[^1] with { Outermost = reason == "outermost" };
+                        break;
+                }
+            }
+
+            return threads;
+        }
+        finally
+        {
+            File.Delete(script);
+        }
+    }
+
+    // cdb reads the dump's own images: corpus dumps of Windows hold all memory. An empty symbol path keeps it offline.
+    private static List<DebuggerThread> Cdb(string cdb, string dump)
+    {
+        DirectoryInfo symbols = Directory.CreateTempSubdirectory("dumpminer-cdb-");
+        try
+        {
+            string output = Run(cdb, ["-z", dump, "-y", symbols.FullName, "-c", "~*k 2000; q"]);
+            var threads = new List<DebuggerThread>();
+            ulong? returnAddress = null;
+            foreach (string line in output.ReplaceLineEndings("\n").Split('\n'))
+            {
+                if (CdbThread().Match(line) is { Success: true } thread)
+                {
+                    threads.Add(new DebuggerThread(uint.Parse(thread.Groups["id"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture), [], [], Outermost: false, FirstInstructionUnknown: true, UnwindsManagedCode: true));
+                    returnAddress = null;
+                }
+                else if (threads.Count > 0 && CdbFrame().Match(line) is { Success: true } frame)
+                {
+                    // Each row's return address is where the next row's frame stands.
+                    threads[^1].Frames.Add((returnAddress ?? 0, CdbNumber(frame.Groups["sp"].Value)));
+                    returnAddress = CdbNumber(frame.Groups["ret"].Value);
+                    threads[^1] = threads[^1] with { Outermost = returnAddress == 0 };
+                }
+
+                if (threads.Count > 0)
+                {
+                    threads[^1].Output.Add(line);
+                }
+            }
+
+            return threads;
+        }
+        finally
+        {
+            symbols.Delete(recursive: true);
+        }
+    }
+
+    private static ulong CdbNumber(string text) => ulong.Parse(text.Replace("`", string.Empty, StringComparison.Ordinal), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
+    private static string Run(string fileName, string[] arguments)
+    {
+        var start = new ProcessStartInfo(fileName) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using Process process = Process.Start(start)!;
+        Task<string> error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        string output = process.StandardOutput.ReadToEnd();
+        Assert.True(process.WaitForExit(TimeSpan.FromMinutes(5)), $"{fileName} did not finish in 5 minutes.");
+        Assert.True(process.ExitCode == 0, $"{fileName} exited with {process.ExitCode}: {error.Result}\n{output}");
+        return output;
+    }
+
+    //    0  Id: 1a2c.1b3c Suspend: 0 Teb: 000000c4`1f2a1000 Unfrozen
+    [GeneratedRegex(@"^\s*[.#]?\s*\d+\s+Id:\s+[0-9a-f]+\.(?<id>[0-9a-f]+)\s")]
+    private static partial Regex CdbThread();
+
+    // 00 000000c4`1f4ff4c8 00007ffc`1b2a3cfe     ntdll!NtWaitForSingleObject+0x14, the frame number shown or not.
+    // An inlined function's row has no stack pointer of its own and is not matched.
+    [GeneratedRegex(@"^\s*(?:[0-9a-f]+\s+)?(?<sp>[0-9a-f]{8}`[0-9a-f]{8})\s+(?<ret>[0-9a-f]{8}`[0-9a-f]{8})\s+\S")]
+    private static partial Regex CdbFrame();
+
+    /// <summary>One thread as the debugger unwound it.</summary>
+    /// <param name="Id">The thread's operating system ID.</param>
+    /// <param name="Frames">Its physical frames, innermost first.</param>
+    /// <param name="Output">What the debugger wrote about the thread.</param>
+    /// <param name="Outermost">Whether the debugger's last frame is where the thread started.</param>
+    /// <param name="FirstInstructionUnknown">Whether the debugger does not print the innermost frame's instruction.</param>
+    /// <param name="UnwindsManagedCode">Whether the debugger unwinds managed code too, as cdb does through the runtime's library.</param>
+    private sealed record DebuggerThread(uint Id, List<(ulong InstructionPointer, ulong StackPointer)> Frames, List<string> Output, bool Outermost, bool FirstInstructionUnknown, bool UnwindsManagedCode);
+}

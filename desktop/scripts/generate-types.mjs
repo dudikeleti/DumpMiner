@@ -37,11 +37,19 @@ const documents = {
     'finalizer-queue-report': 'FinalizerQueueReport',
     'runtime-report': 'RuntimeReport',
     'whatis-report': 'WhatIsReport',
+    'memory-read-report': 'MemoryReadReport',
     'segment-report': 'SegmentReport',
     'exception-list-report': 'ExceptionListReport',
+    'threadpool-report': 'ThreadPoolReport',
+    'timer-report': 'TimerReport',
+    'async-report': 'AsyncReport',
     'object-comparison': 'ObjectComparison',
     'stack-report': 'StackReport',
     'reproduce-report': 'ReproduceReport',
+    'string-report': 'StringReport',
+    'sync-block-report': 'SyncBlockReport',
+    'heap-verification-report': 'HeapVerificationReport',
+    'out-of-memory-report': 'OutOfMemoryReport',
 };
 
 await mkdir(output, { recursive: true });
