@@ -85,6 +85,7 @@ public sealed class MethodReportTests
             }
 
             Assert.Equal(expected.GetILBytes()!.Length, il.SizeBytes);
+            Assert.Equal(Convert.ToHexStringLower(expected.GetILBytes()!), string.Concat(il.Instructions.Select(static i => i.Bytes)));
             Assert.Equal(expected.MaxStack, il.MaxStack);
             Assert.Equal(expected.LocalVariablesInitialized, il.InitLocals);
             Assert.Equal(expected.LocalSignature.IsNil ? null : ILNames.Token(MetadataTokens.GetToken(expected.LocalSignature)), il.LocalSignature);
@@ -455,6 +456,9 @@ public sealed class MethodReportTests
             }
         });
         Assert.Equal(0, il.Instructions[0].Offset);
+        // Each instruction's bytes end where the next one starts, and together they are the method's IL.
+        Assert.All(il.Instructions.Zip(il.Instructions.Skip(1)), pair => Assert.Equal(pair.Second.Offset, pair.First.Offset + pair.First.Bytes.Length / 2));
+        Assert.Equal(il.SizeBytes, il.Instructions[^1].Offset + il.Instructions[^1].Bytes.Length / 2);
     }
 
     private sealed class LocalCounter : ISignatureTypeProvider<int, object?>

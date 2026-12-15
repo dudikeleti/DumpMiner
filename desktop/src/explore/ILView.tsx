@@ -27,7 +27,7 @@ const CLAUSE: Record<ExceptionClause['kind'], string> = {
 /**
  * A method's IL: its exception handlers, local variables and instructions, the protected blocks drawn in the listing as
  * IL assembly writes them. In Expert view, the method body's header and exception clauses as the module stores them,
- * and each operand's token. `mark` is the clause the user marked, here or from the native code's handlers.
+ * and each instruction's bytes and its operand's token. `mark` is the clause the user marked, here or from the native code's handlers.
  */
 export function IL({ report, here, mark, onMark }: { report: MethodReport; here: number | null; mark: ILMark | null; onMark: (mark: ILMark) => void }) {
     const expert = useExpert();
@@ -105,6 +105,7 @@ export function IL({ report, here, mark, onMark }: { report: MethodReport; here:
                     <thead>
                         <tr>
                             <th scope="col">Offset</th>
+                            {expert && <th scope="col">Bytes</th>}
                             <th scope="col">Instruction</th>
                             {expert && <th scope="col">Token</th>}
                         </tr>
@@ -370,6 +371,7 @@ function ILRow({ line, here, marked, module, expert }: { line: ILLine; here: boo
         return (
             <tr className={classes}>
                 <td />
+                {expert && <td />}
                 <td className="mono">
                     <span className="il-line code-punct" style={depthStyle(line.depth)}>
                         {line.kind === 'open' ? line.block.open : line.block.close}
@@ -387,6 +389,7 @@ function ILRow({ line, here, marked, module, expert }: { line: ILLine; here: boo
                 <span className="code-punct">{ilLabel(instruction.offset)}</span>
                 {here && <span className="tag">The frame</span>}
             </th>
+            {expert && <td className="mono small code-punct">{spaced(instruction.bytes)}</td>}
             <td className="mono">
                 <span className="il-line" style={depthStyle(line.depth)}>
                     {instruction.opCode}

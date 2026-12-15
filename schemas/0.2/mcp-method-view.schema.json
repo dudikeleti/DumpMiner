@@ -395,13 +395,18 @@
                   "string",
                   "null"
                 ]
+              },
+              "bytes": {
+                "description": "Its bytes in hexadecimal, opcode then operand, as the method body stores them.",
+                "type": "string"
               }
             },
             "required": [
               "offset",
               "opCode",
               "operand",
-              "token"
+              "token",
+              "bytes"
             ]
           }
         },

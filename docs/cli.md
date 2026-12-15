@@ -926,9 +926,9 @@ Shows one managed method of the dump:
   in Markdown, the listing opens and closes each protected block, filter and
   handler (`.try {`, `}  // end .try`) as `ildasm` does;
 - the method body as the module stores it: the header (`header`: tiny or fat,
-  its bytes and flags), each clause's bytes, small or fat, with its flags and
-  class token, and the bytes of the local variables' signature and of each
-  local in it;
+  its bytes and flags), each instruction's bytes, each clause's bytes, small or
+  fat, with its flags and class token, and the bytes of the local variables'
+  signature and of each local in it;
 - which native code each IL offset became, with the prolog, the epilogs and
   code for no IL offset marked, from the runtime's debug information;
 - its native code as x64 or x86 instructions in MASM syntax, each call or jump

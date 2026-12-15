@@ -1241,7 +1241,7 @@ describe('CodeView', () => {
         expect(markup).toContain(
             '<tr class="here" data-offset="25"><th scope="row" class="mono"><span class="code-punct">IL_0019</span><span class="tag">The frame</span></th>',
         );
-        const il = (opCode: string, operand: string | null, token: string | null = null) => ({ offset: 0, opCode, operand, token });
+        const il = (opCode: string, operand: string | null, token: string | null = null) => ({ offset: 0, opCode, operand, token, bytes: '00' });
         expect(ilOperandClass(il('ldstr', '"prices"', '0x70000001'))).toBe('code-string');
         expect(ilOperandClass(il('ldc.i4.s', '-3'))).toBe('code-number');
         expect(ilOperandClass(il('ldc.r8', '1.5'))).toBe('code-number');
@@ -1294,7 +1294,8 @@ describe('CodeView', () => {
         expect(shown).toContain('[0] class DumpMiner.Corpus.Scenarios.Banking.Account V_0, // 12 83 54');
         const markup = render(<CodeView target={frame} />);
         expect(markup).toMatch(/LocalVarSigTok<\/dt><dd><span class="go mono"[^>]*role="link">0x110000d1</);
-        expect(markup).toMatch(/<th scope="col">Token<\/th>/);
+        expect(markup).toMatch(/<th scope="col">Offset<\/th><th scope="col">Bytes<\/th><th scope="col">Instruction<\/th><th scope="col">Token<\/th>/);
+        expect(shown).toContain('IL_0019The frame28 1d 02 00 0acall void [System.Threading]System.Threading.Monitor::Enter(object, bool&)0x0a00021d');
         expect(markup).toMatch(
             /Monitor::<wbr\/>Exit\(<wbr\/>object\)<\/span><\/span><\/td><td class="mono small"><span class="go mono"[^>]*role="link">0x0a00021e</,
         );

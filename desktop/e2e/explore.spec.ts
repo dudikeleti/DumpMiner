@@ -341,6 +341,7 @@ test.describe('the explorer', () => {
         await expertView.click();
         await expect(panel.getByRole('heading', { name: 'Method body header' })).toBeVisible();
         await expect(panel.locator('table.stored-clauses tbody tr')).toHaveCount(ilClauses.length);
+        await expect(panel.locator('table.il thead th')).toHaveText(['Offset', 'Bytes', 'Instruction', 'Token']);
         await expectReadsWell(page, 'the IL of a method in the expert view', ['light']);
         const signature = method.il?.localSignature ?? null;
         if (signature !== null) {

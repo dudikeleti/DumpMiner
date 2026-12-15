@@ -45,25 +45,29 @@
         "offset": 0,
         "opCode": "ldarg.0",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "02"
       },
       {
         "offset": 1,
         "opCode": "ldstr",
         "operand": null,
-        "token": "0x70000123"
+        "token": "0x70000123",
+        "bytes": "7223010070"
       },
       {
         "offset": 6,
         "opCode": "call",
         "operand": "void [System.Console]System.Console::WriteLine(string)",
-        "token": "0x0a000019"
+        "token": "0x0a000019",
+        "bytes": "281900000a"
       },
       {
         "offset": 11,
         "opCode": "leave.s",
         "operand": "IL_0014",
-        "token": null
+        "token": null,
+        "bytes": "de07"
       }
     ],
     "exceptionClauses": [

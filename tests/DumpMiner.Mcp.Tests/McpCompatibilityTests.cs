@@ -511,10 +511,10 @@ public sealed class McpCompatibilityTests
                         MetadataSource = ModuleFileSource.Dump,
                         Instructions =
                         [
-                            new ILInstruction(0, "ldarg.0", null, null),
-                            new ILInstruction(1, "ldstr", null, "0x70000123"),
-                            new ILInstruction(6, "call", "void [System.Console]System.Console::WriteLine(string)", "0x0a000019"),
-                            new ILInstruction(11, "leave.s", "IL_0014", null),
+                            new ILInstruction(0, "ldarg.0", null, null, "02"),
+                            new ILInstruction(1, "ldstr", null, "0x70000123", "7223010070"),
+                            new ILInstruction(6, "call", "void [System.Console]System.Console::WriteLine(string)", "0x0a000019", "281900000a"),
+                            new ILInstruction(11, "leave.s", "IL_0014", null, "de07"),
                         ],
                         ExceptionClauses = [new ExceptionClause(ExceptionClauseKind.Catch, 0, 13, 13, 7, "[System.Runtime]System.IO.IOException", null, 0, "0x01000015", Fat: false, "000000000d0d000715000001")],
                         Locals = [new LocalVariable(0, "class Shop.CacheEntry", Pinned: false, ByRef: false, "1208")],

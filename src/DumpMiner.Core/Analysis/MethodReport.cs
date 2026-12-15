@@ -403,7 +403,8 @@ public sealed record MethodIL
 /// type or signature a token names; the token itself when the metadata could not be read. Null when it has none.
 /// </param>
 /// <param name="Token">The metadata token of the operand (<c>0x0Axxxxxx</c>); null when the operand is not a token.</param>
-public sealed record ILInstruction(int Offset, string OpCode, string? Operand, string? Token);
+/// <param name="Bytes">Its bytes in hexadecimal, opcode then operand, as the method body stores them.</param>
+public sealed record ILInstruction(int Offset, string OpCode, string? Operand, string? Token, string Bytes);
 
 /// <summary>The header of a method body, as ECMA-335 II.25.4 lays it out.</summary>
 /// <param name="Format">Tiny, one byte, or fat, twelve.</param>

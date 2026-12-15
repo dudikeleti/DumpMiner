@@ -251,6 +251,7 @@ HeapSegment.reservedBytes                dump-name
 HeapSegment.start                        dump-name
 HeapTotals.liveBytes                     generated
 HeapTotals.liveObjects                   generated
+ILInstruction.bytes                      dump-name        # opcode and operand bytes: a token, never a string's text
 ILInstruction.offset                     dump-name
 ILInstruction.opCode                     dump-name
 ILInstruction.operand                    dump-name        # the names a module's metadata gives; a string literal (ldstr) is withheld like dump-contents
