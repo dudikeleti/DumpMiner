@@ -102,7 +102,8 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {heap !== null && (
                 <p>
-                    The heap holds <b>{bytes(heap.liveBytes)}</b> in {plural(heap.liveObjects, 'live object')} of {plural(heap.typeCount, 'type')}.
+                    The heap holds <b>{bytes(heap.liveBytes)}</b> in {plural(heap.liveObjects, 'live object')} of {plural(heap.typeCount, 'type')}: the objects
+                    the program can still reach, without dead ones and free space.
                 </p>
             )}
             {heap !== null && heap.unscannedThreadStacks > 0 && (

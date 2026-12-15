@@ -316,16 +316,30 @@ ol.plain li {
     padding: 0.25rem 0;
 }
 
+/*
+ * The dump's name and path, then the actions, which go to a row of their own before they squeeze the name: a path breaks
+ * only after a separator or a dot (Breakable), and a word only when it is wider than the whole row.
+ */
 .title {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 1rem;
+    gap: 0.5rem 1rem;
+}
+
+.title-name {
+    flex: 1 1 20rem;
+    min-inline-size: 0;
+}
+
+.title-name h1,
+.path-text {
+    overflow-wrap: break-word;
 }
 
 .path-text {
     margin: 0;
-    word-break: break-all;
 }
 
 .status {
@@ -1165,6 +1179,13 @@ pre.sent:focus-visible {
 
 .switch {
     margin: 1rem 0;
+}
+
+/* What a switch does, as a block of its own under its label, lined up with the label's text past the track. */
+.switch [slot='description'] {
+    display: block;
+    margin-block-start: 0.25rem;
+    margin-inline-start: 2.7rem;
 }
 
 .switch .track {

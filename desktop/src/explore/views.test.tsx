@@ -152,7 +152,11 @@ describe('ThreadsView', () => {
         expect(markup).toContain('data-lock="0x7f3a2c01e0a8" data-waiters="5" data-holder="4"');
         expect(textOf(markup)).toContain('A red loop is a deadlock.');
         expect(markup).not.toContain('<table');
-        expect(markup).toContain('aria-label="Show the locks as"');
+        // The switch's name is shown before it, and is what names the group of buttons.
+        const named = /role="radiogroup"[^>]*aria-labelledby="([^"]+)"[^>]*><span class="view-switch-label" id="([^"]+)">Show the locks as<\/span>/.exec(
+            markup,
+        );
+        expect(named?.[1]).toBe(named?.[2]);
         expect(render(<ThreadsView thread={null} locksTable />)).not.toContain('data-graph');
     });
 
@@ -442,7 +446,9 @@ describe('HeapView', () => {
     it('counts the heap and lists the types with the most bytes first, each a link to its objects', async () => {
         const { render } = await explorer([ask.types(100, '')]);
         const markup = render(<HeapView place={{ kind: 'types' }} />);
-        expect(textOf(markup)).toContain('The heap holds 126.5 KiB in 888 live objects of 282 types.');
+        expect(textOf(markup)).toContain(
+            'The heap holds 126.5 KiB in 888 live objects of 282 types: the objects the program can still reach, without dead ones and free space.',
+        );
         expect(textOf(markup)).toContain('The 3 with the most bytes, of 282.');
         expect(markup).toContain('<span class="go mono" data-rac="" tabindex="0" data-react-aria-pressable="true" role="link">System.<wbr/>String</span>');
         expect(textOf(markup)).toContain('System.String24051.0 KiB');

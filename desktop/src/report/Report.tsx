@@ -114,9 +114,15 @@ function Summary({ report }: { report: AnalysisReport }) {
     if (runtime !== undefined) {
         parts.push(`${runtime.kind === 'framework' ? '.NET Framework' : '.NET'} ${runtime.version ?? runtime.fileVersion ?? '(version not recorded)'}`);
         if (runtime.managedHeapCoverage !== null) {
+            // The heap's segments: more than its live objects, which the Heap tab counts, and less than the memory the GC
+            // holds, which the Memory tab counts, so the size says what it counts.
             const whole = runtime.managedHeapCoverage >= 1 && runtime.managedHeapWalkable === true;
-            const size = runtime.managedHeapBytes === null ? '' : `, ${bytes(runtime.managedHeapBytes)}`;
-            parts.push(whole ? `whole heap${size}` : `${(runtime.managedHeapCoverage * 100).toFixed(1)}% of the heap${size}`);
+            const size = runtime.managedHeapBytes === null ? '' : `${bytes(runtime.managedHeapBytes)} of objects, dead ones and free space included`;
+            parts.push(
+                whole
+                    ? `whole heap read${size === '' ? '' : `: ${size}`}`
+                    : `${(runtime.managedHeapCoverage * 100).toFixed(1)}% of the heap read${size === '' ? '' : `, of ${size}`}`,
+            );
         }
 
         if (runtime.threads !== null) {

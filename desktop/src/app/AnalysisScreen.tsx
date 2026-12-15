@@ -20,6 +20,7 @@ import { ThreadsView } from '../explore/ThreadsView';
 import '../explore/explore.css';
 import { evidenceTitle, hasBody, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
+import { Breakable } from '../report/Breakable';
 import { Report } from '../report/Report';
 import { choiceName, setThemeChoice, THEME_CHOICES, useThemeChoice } from '../themes/theme';
 import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
@@ -265,11 +266,13 @@ export function AnalysisScreen({
     return (
         <main className={askOpen && state.report !== null ? 'screen analysis with-ask' : 'screen analysis'}>
             <header className="title">
-                <div>
+                <div className="title-name">
                     <h1 ref={heading} tabIndex={-1}>
                         {fileName(state.path)}
                     </h1>
-                    <p className="mute small path-text">{state.path}</p>
+                    <p className="mute small path-text">
+                        <Breakable text={state.path} />
+                    </p>
                 </div>
                 <div className="title-actions">
                     {state.report !== null && (

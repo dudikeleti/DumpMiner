@@ -21,7 +21,12 @@ it states what it must do.
 
 The report reads from the verdict down. The verdict sentence is the report's own
 text; the words in it that cite evidence open that evidence in a side panel, and
-Escape returns to the word. Below it, the findings follow the report's links from
+Escape returns to the word. What follows the lead's sentence, such as why a
+likely cause is not proven, is a paragraph of its own below it. The line above
+says which app the dump is of, when it was written, and how much of the heap the
+dump holds, counting dead objects and free space, as against the live objects the
+Heap tab counts and the memory the Memory tab counts. Every switch between a
+graph and a list shows what it switches before it. Below it, the findings follow the report's links from
 cause to effect, each with the first sentence of its rule's description, what
 to do about it and when it can be wrong, from the rule catalog's `whatToDo` and
 `whenItCanBeWrong` (the first finding's advice open, the rest folded), and the
