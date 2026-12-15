@@ -17,6 +17,9 @@ public sealed class StackReportTests
 {
     private const string CorpusModule = "DumpMiner.Corpus";
 
+    // The most frames ClrMD's stack walk returns unless asked for more.
+    private const int MaxWalkedFrames = 8096;
+
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     [Theory]
@@ -68,7 +71,11 @@ public sealed class StackReportTests
             // out. A runtime frame's slots are in the native code that erected it, wherever that keeps them.
             // A ref to a location on the stack, such as a struct method's this, is reported as an interior root of the
             // object that location references; the report leaves it to the frame that owns the location, which has it.
-            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots()];
+            // ClrMD walks at most 8,096 frames, as the report does, but reports the roots of the whole stack: on a deeper
+            // stack, such as one that overflowed, only the roots of the frames walked are compared.
+            bool deeper = thread.EnumerateStackTrace().Count() >= MaxWalkedFrames;
+            HashSet<(ulong, ulong)> walked = [.. frames.Select(f => (f.StackPointer, f.InstructionPointer))];
+            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots().Where(r => !deeper || r.StackFrame is { } f && walked.Contains((f.StackPointer, f.InstructionPointer)))];
             StackRoot[] listed = [.. items.SelectMany(f => f.Roots!)];
             ClrStackRoot[] toStack = [.. roots.Where(r => r.IsInterior && r.Address != 0 && dump.Heap.GetSegmentByAddress(memory.ReadPointer(r.Address)) is null)];
             Assert.True(

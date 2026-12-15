@@ -24,6 +24,16 @@ public sealed class StackScanTests
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
+    /// <summary>
+    /// Whether the dump saved the thread's registers outside its stack: on Linux the runtime handles the SIGSEGV of a
+    /// stack overflow or of a fault in native code on the thread's alternate signal stack, a small mapping of its own,
+    /// and writes the crash dump from there.
+    /// </summary>
+    private static bool OnItsSignalStack(CorpusCase corpusCase, ClrThread thread) =>
+        corpusCase.Scenario is "stack-overflow" or "native-crash"
+        && corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux"
+        && thread.ManagedThreadId == corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void The_runtime_publishes_where_each_thread_stack_ends(string id)
@@ -42,7 +52,7 @@ public sealed class StackScanTests
         Assert.True(descriptor.TryGetOffset("Thread", "CachedStackLimit", out int limitOffset));
 
         int threads = 0;
-        foreach (ClrThread thread in dump.Runtime.Threads.Where(static t => t.IsAlive && t.OSThreadId != 0))
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0 && !OnItsSignalStack(corpusCase, t)))
         {
             if (StackPointer(reader, thread.OSThreadId) is not { } stackPointer)
             {
@@ -76,7 +86,7 @@ public sealed class StackScanTests
         using OpenDump dump = corpusCase.Open();
         IDataReader reader = dump.Runtime.DataTarget.DataReader;
         List<(ulong Thread, ulong StackPointer)> threads = [];
-        foreach (ClrThread thread in dump.Runtime.Threads.Where(static t => t.IsAlive && t.OSThreadId != 0))
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0 && !OnItsSignalStack(corpusCase, t)))
         {
             if (StackPointer(reader, thread.OSThreadId) is { } stackPointer)
             {
@@ -124,7 +134,7 @@ public sealed class StackScanTests
             descriptor.TryGetOffset("Thread", "CachedStackBase", out int offset) ? offset : null;
         Assert.Equal(corpusCase.RuntimeMajorVersion >= 11, published is not null);
         int? baseOffset = published ?? HeapGraph.ScanCachedStackBounds(reader, [.. dump.Runtime.Threads
-            .Where(static t => t.IsAlive && t.OSThreadId != 0)
+            .Where(t => t.IsAlive && t.OSThreadId != 0 && !OnItsSignalStack(corpusCase, t))
             .Select(t => (t.Address, StackPointer: StackPointer(reader, t.OSThreadId)))
             .Where(static t => t.StackPointer is not null)
             .Select(static t => (t.Address, t.StackPointer!.Value))]);
@@ -133,7 +143,7 @@ public sealed class StackScanTests
         int threads = 0;
         foreach (ClrThread thread in dump.Runtime.Threads)
         {
-            if (!thread.IsAlive || thread.OSThreadId == 0 || StackPointer(reader, thread.OSThreadId) is not { } stackPointer)
+            if (!thread.IsAlive || thread.OSThreadId == 0 || OnItsSignalStack(corpusCase, thread) || StackPointer(reader, thread.OSThreadId) is not { } stackPointer)
             {
                 continue;
             }

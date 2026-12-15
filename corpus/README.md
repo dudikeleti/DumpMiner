@@ -17,6 +17,9 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `idle` | none (control case: any finding is a false positive); the waiting worker's stack points into a buffer of numbers at an element that holds the method table of `System.Object`, where no object starts, and is all that references the worker's work item | live |
 | `unhandled-exception` | `NullReferenceException` thrown in `OrderService.Apply` on the `OrderProcessor` thread | crash dump written by the runtime |
 | `async-void-crash` | `InvalidOperationException` thrown in the `async void` handler `ShipmentNotifier.OnShipped` and rethrown on a thread-pool thread, whose stack does not show the handler | crash dump written by the runtime |
+| `stack-overflow` | Linux and Windows only: on the `MenuBuilder` thread, `Breadcrumbs.Trail` and `Breadcrumbs.Prefix` call each other until the stack runs out, because a category was moved under its own child | crash dump written by the runtime |
+| `fail-fast` | Linux and Windows only: on the `LedgerPoster` thread, `LedgerBook.Post` calls `Environment.FailFast` with a message and an `InvalidDataException`, because a journal batch is out of balance | crash dump written by the runtime |
+| `native-crash` | Linux and Windows only: on the `ImageEncoder` thread, `PixelBuffer.Clear` passes a null pointer to the C runtime's `memset` through P/Invoke, which writes at address 0 (`SIGSEGV` on Linux, an access violation on Windows) | crash dump written by the runtime |
 | `deadlock` | two threads take the same two locks in opposite order | live |
 | `deadlock-three-way` | three threads wait for each other in a cycle; no two of them wait for each other directly | live |
 | `threading-lock-deadlock` | the two-thread deadlock on `System.Threading.Lock` instances instead of `lock (account)` | live |
@@ -134,7 +137,7 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 86 heap dumps, about 11.1 GB on Linux, a minidump of about 8 MB for
+full run writes 92 heap dumps, about 11.6 GB on Linux, a minidump of about 8 MB for
 each of the 80 live cases, and 38 series dumps (19 for each .NET build), about
 3.6 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
 MB (the two deadlocks, the two large object heap cases and the eight UI cases)
@@ -217,6 +220,7 @@ Problem categories:
 | Problem | Meaning |
 |---|---|
 | `unhandled-exception` | an exception nobody caught terminated the process |
+| `fatal-error` | the runtime ended the process without an exception that code threw: a stack overflow, `Environment.FailFast`, or a crash in native code |
 | `exception-in-flight` | a thread was throwing an exception when the dump was taken |
 | `deadlock` | threads wait for each other's locks in a cycle |
 | `lock-contention` | three or more threads wait at once for a lock another thread holds, without a cycle |

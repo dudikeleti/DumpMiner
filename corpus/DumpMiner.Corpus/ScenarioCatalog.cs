@@ -22,6 +22,9 @@ internal static class ScenarioCatalog
         new IdleScenario(),
         new UnhandledExceptionScenario(),
         new AsyncVoidCrashScenario(),
+        FatalErrorScenario.StackOverflow,
+        FatalErrorScenario.FailFast,
+        FatalErrorScenario.NativeCrash,
         DeadlockScenario.TwoThreads,
         DeadlockScenario.ThreeThreads,
         DeadlockScenario.ThreadingLock,
@@ -76,7 +79,7 @@ internal static class ScenarioCatalog
 
     /// <summary>
     /// The scenarios this build runs. The generator knows every scenario, but a build for Windows (<c>net11.0-windows</c>)
-    /// runs only the ones that need a UI framework, and the other .NET builds run the rest.
+    /// runs only the ones that need a UI framework, and the other .NET builds run the rest, on macOS only those that run there.
     /// </summary>
     public static IEnumerable<Scenario> Hosted =>
 #if NETFRAMEWORK
@@ -84,7 +87,7 @@ internal static class ScenarioCatalog
 #elif WINDOWS
         All.Where(s => s.NeedsDesktop);
 #else
-        All.Where(s => !s.NeedsDesktop);
+        All.Where(s => !s.NeedsDesktop && (s.RunsOnMacOS || !OperatingSystem.IsMacOS()));
 #endif
 
     public static Scenario? Find(string name) => All.FirstOrDefault(s => s.Name == name);
