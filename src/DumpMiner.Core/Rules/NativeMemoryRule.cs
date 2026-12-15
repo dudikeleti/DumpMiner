@@ -13,9 +13,10 @@ namespace DumpMiner.Rules;
 /// <summary>DM0200: much of the process's private memory is native memory that no module, stack or runtime heap holds.</summary>
 internal sealed class NativeMemoryRule : IRule
 {
-    // A .NET process keeps a few MiB of native memory that nothing claims, such as the C runtime's heaps and the
-    // runtime's own allocations; the corpus measures it, and these bars stay well above it.
-    internal const ulong MinBytes = 64 * 1024 * 1024;
+    // A healthy process keeps native memory that nothing claims, such as the C runtime's heaps and the runtime's own
+    // allocations: a few MiB in a .NET app, and up to 74 MiB in a native host such as IIS Express. In a small process
+    // that is most of the private memory, so only the floor keeps it out; DM0200.md gives the measurements.
+    internal const ulong MinBytes = 128 * 1024 * 1024;
     internal const int MinPercent = 25;
 
     public RuleDescriptor Descriptor { get; } = new()
@@ -31,7 +32,7 @@ internal sealed class NativeMemoryRule : IRule
         HeapAccess = HeapAccess.Objects,
         Description =
             "Reports native memory that no managed heap, runtime heap, thread stack, loaded image or mapped file holds, "
-            + "when it is at least 64 MiB and a quarter of the process's private memory. On Windows it counts committed "
+            + "when it is at least 128 MiB and a quarter of the process's private memory. On Windows it counts committed "
             + "memory, which the system charges whether or not it was written; on Linux and macOS it counts the pages "
             + "that hold data, because those systems back a page with memory only once it is written, and leaves the "
             + "native pages that hold none out of the private memory as well. Native code the "
