@@ -367,7 +367,7 @@ function HandleTable({ report }: { report: HandleReport }) {
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {report.kinds.length > 0 && (
-                <div className="table-wrap">
+                <div className="table-wrap" role="region" aria-label="The GC handles by kind" tabIndex={0}>
                     <table className="changes explore-table handle-kinds">
                         <caption className="small mute">By kind, most first</caption>
                         <thead>
@@ -493,7 +493,7 @@ function SegmentTables({ report }: { report: SegmentReport }) {
                 </p>
             )}
             {report.kinds.length > 0 && (
-                <div className="table-wrap">
+                <div className="table-wrap" role="region" aria-label={`The ${report.regions === true ? 'regions' : 'segments'} by kind`} tabIndex={0}>
                     <table className="changes explore-table segment-kinds">
                         <caption className="small mute">By kind</caption>
                         <thead>
@@ -530,7 +530,7 @@ function SegmentTables({ report }: { report: SegmentReport }) {
             {report.segments.length > 0 && (
                 <details className="segment-list">
                     <summary>Every {report.regions === true ? 'region' : 'segment'}</summary>
-                    <div className="table-wrap">
+                    <div className="table-wrap" role="region" aria-label={`Every ${report.regions === true ? 'region' : 'segment'}`} tabIndex={0}>
                         <table className="changes explore-table segments">
                             <thead>
                                 <tr>

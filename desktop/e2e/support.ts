@@ -111,6 +111,12 @@ export async function expectNoOverflow(page: Page, state: string): Promise<void>
 
             const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
             for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+                // Text the page doesn't show, such as a closed details' content, takes no width, and the browser lays it
+                // out in whatever width is left.
+                if (node.parentElement?.checkVisibility() === false) {
+                    continue;
+                }
+
                 for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
                     const range = document.createRange();
                     range.setStart(node, word.index);

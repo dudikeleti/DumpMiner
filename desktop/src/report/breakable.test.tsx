@@ -43,4 +43,12 @@ describe('Breakable', () => {
         expect(renderToStaticMarkup(<Breakable text="mov rax, qword ptr [rbp-0x38]" />)).toBe('mov rax, qword ptr <span class="nowrap">[rbp-0x38]</span>');
         expect(renderToStaticMarkup(<Breakable text="System.String" />)).toBe('System.<wbr/>String');
     });
+
+    it("keeps whole a generic's closing angle with the array bracket or the signature's parenthesis after it", () => {
+        expect(renderToStaticMarkup(<Breakable text="System.Threading.Tasks.Task<System.Int32>[]" />)).toBe(
+            'System.<wbr/>Threading.<wbr/>Tasks.<wbr/>Task&lt;System.<wbr/><span class="nowrap">Int32&gt;[]</span>',
+        );
+        expect(renderToStaticMarkup(<Breakable text="Func<Int32>(Int32)" />)).toBe('<span class="nowrap">Func&lt;Int32&gt;(</span><wbr/>Int32)');
+        expect(renderToStaticMarkup(<Breakable text="List<Int32>" />)).toBe('List&lt;Int32&gt;');
+    });
 });

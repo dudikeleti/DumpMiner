@@ -8,9 +8,10 @@ const BREAK_AFTER = new Set(['.', '\\', '/', '+', ',', ':', ']', '(']);
 // Characters a piece never starts with: another break character, a space, which breaks anyway, or a closing bracket.
 const NO_BREAK_BEFORE = new Set([...BREAK_AFTER, ' ', ')', ']']);
 
-// Characters after which the browser itself breaks inside a word, such as the hyphen of [rbp-0x28]: a word that holds
-// one is kept whole.
-const BREAKS_INSIDE = /[-?!}%]/;
+// Where the browser itself breaks inside a word: after the hyphen of [rbp-0x28], or between the angle that closes a
+// generic and the bracket of an array or the parenthesis of a signature, as in Task<Int32>[]. A word that holds one is
+// kept whole.
+const BREAKS_INSIDE = /[-?!}%]|>[[(]/;
 
 /** The pieces of a name, an IL operand or a path, each ending at a point where it may break. */
 export function breakPoints(text: string): string[] {
