@@ -228,6 +228,15 @@ public sealed record CounterEvidence : Evidence
 
     /// <summary>The unit of <see cref="Value"/>.</summary>
     public required CounterUnit Unit { get; init; }
+
+    /// <summary>
+    /// The objects the counter counts, the first 20 by address; null when it counts no objects or the
+    /// rule keeps none.
+    /// </summary>
+    public IReadOnlyList<ObjectRef>? Objects { get; init; }
+
+    /// <summary>The most objects a counter lists.</summary>
+    public const int MaxObjects = 20;
 }
 
 /// <summary>Units of a counter.</summary>

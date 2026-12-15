@@ -20,7 +20,7 @@ import {
 } from './explorer';
 import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
 import { methodTitle } from '../src/explore/threads';
-import type { ReproduceReport } from '../src/host/protocol';
+import type { AnalysisReport, ReproduceReport } from '../src/host/protocol';
 import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
 interface CliReferenceField {
@@ -291,6 +291,48 @@ test.beforeEach(expectHost);
 
 test.describe('the explorer', () => {
     test.skip(!corpus, 'Set DUMPMINER_CORPUS to a generated corpus to run these tests.');
+
+    test('timer-leak.net11.0: a count of objects lists the first of them as the command-line tool does, opens each one, and leads to the timers and timerinfo', async ({
+        page,
+    }) => {
+        const dump = corpusDump('timer-leak.net11.0');
+        const [report] = await Promise.all([cliJson<AnalysisReport>('analyze', dump), analyze(page, dump)]);
+        const counters = Object.values(report.evidence).flatMap((e) => (e.kind === 'counter' && e.name === 'objects-kept-alive-by-timers' ? [e] : []));
+        expect(counters.length).toBeGreaterThan(0);
+        const drawer = page.getByRole('dialog');
+        for (const counter of counters) {
+            const objects = counter.objects ?? [];
+            expect(objects).toHaveLength(Math.min(20, counter.value));
+            // The finding's claim of the count opens it.
+            await page.getByRole('button', { name: count(counter.value), exact: true }).click();
+            await expect(drawer.getByRole('heading', { level: 2 })).toHaveText(counter.title);
+            await expect(drawer.locator('ul.value-grid').first().getByRole('link')).toHaveText(objects.map((o) => o.address));
+            await expect(drawer.getByRole('link', { name: 'The timers: what each one calls, when it is due and how often' })).toBeVisible();
+            await expectAccessible(page);
+            await page.keyboard.press('Escape');
+            await expect(drawer).toBeHidden();
+        }
+
+        // The expert view gives the SOS command that lists the timers and the one that opens the first object.
+        const [counter] = counters;
+        const first = counter?.objects?.[0];
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await page.getByRole('button', { name: `Show the evidence: ${counter?.title ?? ''}` }).click();
+        await expect(drawer.locator(':scope > .sos code')).toHaveText(['timerinfo', `dumpobj ${first?.address ?? ''}`]);
+
+        // An object opens in the explorer.
+        await drawer.getByRole('link', { name: first?.address ?? '' }).click();
+        await expect(drawer).toBeHidden();
+        await expect(selectedTab(page)).toHaveText('Heap');
+        await expect(page.getByRole('tabpanel', { name: 'Heap' })).toContainText(first?.address ?? '');
+
+        // And the timers list from the report's evidence.
+        await page.getByRole('button', { name: '← Back' }).click();
+        await page.getByRole('button', { name: `Show the evidence: ${counter?.title ?? ''}` }).click();
+        await drawer.getByRole('link', { name: 'The timers: what each one calls, when it is due and how often' }).click();
+        await expect(selectedTab(page)).toHaveText('Threads');
+        await expect(page.getByRole('tabpanel', { name: 'Threads' }).getByRole('heading', { level: 2 }).first()).toContainText('Timers');
+    });
 
     test("deadlock.net11.0: the evidence leads to the threads and the lock's object, and back and forward return", async ({ page }) => {
         const dump = corpusDump('deadlock.net11.0');
