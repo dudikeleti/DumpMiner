@@ -126,6 +126,11 @@ public sealed partial class SosAgreementTests
             .Select(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken))];
         // gcroot crashes on a dump whose runtime cannot report a thread's references, as the stack report says.
         Assert.SkipWhen(stacks.Any(s => s.RootsNote == StackRootsNote.ExceptionDispatch), $"gcroot crashes SOS on {id}: a thread throws an exception on .NET 10.");
+        // It also crashes on a dump of .NET 10 where a thread runs a dynamic method, such as a compiled regular expression's
+        // code, which no module defines: after the handles, as it walks the stacks.
+        Assert.SkipWhen(
+            id.EndsWith(".net10.0", StringComparison.Ordinal) && stacks.Any(s => s.Frames!.Items.Any(static f => f is { Kind: FrameKind.Managed, Module: null })),
+            $"gcroot crashes SOS on {id}: a thread runs a dynamic method on .NET 10.");
         string[] objects = [.. stacks
             .SelectMany(s => s.Frames!.Items.SelectMany(f => f.Roots ?? []).Select(r => r.Target?.Address).OfType<string>().Distinct(StringComparer.Ordinal).Take(2))
             .Distinct(StringComparer.Ordinal)
