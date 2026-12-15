@@ -223,7 +223,8 @@ public sealed record MethodReport
 
     // The IL clause of the native clause's kind whose blocks hold the IL offsets the native blocks start at, the innermost
     // when several do; null when neither start maps to IL. A finally the JIT compiler copied has an empty protected
-    // block, so only its handler is matched.
+    // block, so only its handler is matched. A fault can be an IL finally: once the compiler copied the finally into
+    // every way out of the protected block, it keeps the clause as a fault, for an exception only.
     private static int? ILClauseOf(NativeExceptionClause clause, IReadOnlyList<ExceptionClause> il, ILToNativeMap[] map)
     {
         int? tryAt = clause.TryStart == clause.TryEnd ? null : ILOffsetAt(map, clause.TryStart);
@@ -239,7 +240,8 @@ public sealed record MethodReport
             ExceptionClause candidate = il[i];
             bool tries = tryAt is not { } t || (t >= candidate.TryOffset && t < candidate.TryOffset + candidate.TryLength);
             bool handles = handlerAt is not { } h || (h >= (candidate.FilterOffset ?? candidate.HandlerOffset) && h < candidate.HandlerOffset + candidate.HandlerLength);
-            if (candidate.Kind == clause.Kind && tries && handles && (found is not { } best || candidate.TryLength < il[best].TryLength))
+            bool kind = candidate.Kind == clause.Kind || (clause.Kind == ExceptionClauseKind.Fault && candidate.Kind == ExceptionClauseKind.Finally);
+            if (kind && tries && handles && (found is not { } best || candidate.TryLength < il[best].TryLength))
             {
                 found = i;
             }
@@ -527,8 +529,10 @@ public sealed record CodeVersion(string Start, ulong? SizeBytes, CodeTier? Tier,
 /// </param>
 /// <param name="ILClause">
 /// The IL clause it was compiled from, by its index in <see cref="MethodIL.ExceptionClauses"/>: the clause of that kind
-/// whose blocks hold the IL offsets the native blocks start at, the innermost when several do. Null when the IL was not
-/// read, the runtime kept no map from IL to native code, or no clause matches, as for a clause of an inlined method.
+/// whose blocks hold the IL offsets the native blocks start at, the innermost when several do. A fault can come from a
+/// finally, which the JIT compiler copied into every way out of the protected block and kept for an exception only.
+/// Null when the IL was not read, the runtime kept no map from IL to native code, or no clause matches, as for a clause
+/// of an inlined method.
 /// </param>
 public sealed record NativeExceptionClause(
     ExceptionClauseKind Kind, string TryStart, string TryEnd, string HandlerStart, string HandlerEnd, string? FilterStart, string? CatchType, bool CatchesAll, bool Duplicate, int? ILClause = null);
