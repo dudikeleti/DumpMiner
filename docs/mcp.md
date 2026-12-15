@@ -51,7 +51,7 @@ change them.
 | `--write-files-to <folder>` | Let tools write files into this folder, which is created when the server starts: `extract_modules` writes a dump's modules, each call into a new folder inside it, and `save_object` writes objects into a folder for each open dump. Without it no tool writes files, other than downloads into the symbol cache. |
 | `--allow-reproduce` | Offer `reproduce_exception`, which runs the program's code from a dump again in a sandbox. Without it, no tool runs code from a dump. |
 | `--max-open-dumps <n>` | Most dumps open at once, from 1 to 64. Default: 4. When one more dump has opened, the server closes the one used least recently, preferring one that is not busy, and its handle then fails with `unknown-handle`. |
-| `--call-time-limit <seconds>` | Most time a tool call may work on a dump, from 1 to 86400. Default: 600. An analysis that runs longer returns the rules that finished and marks the others `cancelled` with `reasonCode` `time-limit`; when the rule that runs does not stop, the server ends the dump's engine 15 seconds after the limit and still returns that report. Any other call that runs longer fails with `time-limit`. |
+| `--call-time-limit <seconds>` | Most time a tool call may work on a dump, from 1 to 86400. Default: 1800, as the command line and the desktop app have it. An analysis that runs longer returns the rules that finished and marks the others `cancelled` with `reasonCode` `time-limit`; when the rule that runs does not stop, the server ends the dump's engine 15 seconds after the limit and still returns that report. Any other call that runs longer fails with `time-limit`. |
 | `--no-verify-dac-signature`, `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | How the runtime's data access component (DAC), which reads the dump, is found and checked; see [Opening dumps](dump-access.md). |
 
 There is no `--dac` option: a DAC is a native library that the engine loads, so an
@@ -93,6 +93,14 @@ agent must not be able to choose one.
 | `diff_dumps` | `handles` (2 or more open dumps of one process, in the order they were written: at most 8, and no more than `--max-open-dumps`), `list` (`types`, the default, or `owners`), `owners` (default true), `minBytes` (default 1 MiB), `minCount` (default 1000), `maxItems`, `cursor` | How the live objects changed from each dump to the next, as `dumpminer diff --json` ([schema](../schemas/0.2/mcp-diff-view.schema.json)): a verdict, each dump's live heap or why it was not compared, and the types or owners whose objects changed, growing ones first, with their counts and bytes in every dump. A type or owner grows when it gains, in every interval, its share of `minBytes` or `minCount`. A dump without a whole heap, such as a minidump, is not compared, and the exception message of a failed heap walk is withheld unless the server runs with `--include-exception-messages`. Each dump's engine counts its heap once, with owners when asked, and the server compares the counts; the handles must still be open, so the server's `--max-open-dumps` (default 4) caps how many dumps one call compares, and more handles than that is `invalid-arguments`. |
 | `list_rules` | none | The rule catalog, as `dumpminer rules --json` ([schema](../schemas/0.2/rule-catalog.schema.json)). |
 | `close_dump` | `handle` | Ends the dump's engine process ([schema](../schemas/0.2/mcp-closed-dump.schema.json)). |
+
+When the call carries a progress token, `analyze_dump` sends a progress
+notification as each rule completes, with `progress` the rules completed so far,
+`total` the rules the analysis reports on, and a message with the rule's ID and
+outcome. The notification of the rule that completes the rules of one cost adds
+the verdict so far: the rules that read thread stacks end in seconds, so an agent
+has a first verdict before the heap rules, which can take minutes on a large
+heap, have finished.
 
 `get_finding` and `get_evidence` read the latest `analyze_dump` result of the
 handle, and run a full analysis first when there is none. Stacks are cut to

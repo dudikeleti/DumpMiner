@@ -68,7 +68,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "Open a .NET memory dump and get a handle for the other tools, with the OS, architecture and .NET runtimes in the dump. Call this first; the same path returns the same handle.",
                 McpArgumentsContext.Default.OpenDumpArguments, McpSchemas.OpenedDump, openWorld: online, OpenDumpAsync),
             Define("analyze_dump", "Analyse a dump",
-                "Run DumpMiner's deterministic rules on an open dump: the verdict, the findings with their severity and confidence, cause-and-effect links, and what each rule ruled out or could not check. Evidence is listed by ID; read it with get_finding or get_evidence.",
+                "Run DumpMiner's deterministic rules on an open dump: the verdict, the findings with their severity and confidence, cause-and-effect links, and what each rule ruled out or could not check. Evidence is listed by ID; read it with get_finding or get_evidence. The rules that read thread stacks finish in seconds; the rules that walk the heap take longer as the heap holds more objects, minutes on a heap of tens of GB. With a progress token, a notification follows each rule (progress out of total rules) and the one that completes the stack rules adds their verdict, before the heap rules run.",
                 McpArgumentsContext.Default.AnalyzeDumpArguments, McpSchemas.AnalysisOverview, openWorld: online, AnalyzeDumpAsync),
             Define("get_finding", "Show a finding",
                 "Show one finding of the latest analyze_dump result with the rule that reported it, all the evidence it cites (stacks, locks, exceptions, object paths) and its links. Runs the analysis first if the dump was not analysed yet.",
@@ -1616,9 +1616,17 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             MaxCost = request.MaxCost,
             TimeLimit = budget.Remaining,
         };
+        // One notification per rule, out of every rule the analysis reports on; the one that completes the rules of a
+        // cost adds the verdict so far, since the stack rules end in seconds and the heap rules can take minutes.
         int completed = 0;
-        Action<RuleCompleted>? onRule = call.Progress is { } progress
-            ? rule => progress(++completed, null, $"{rule.Run.RuleId} {AnalysisJsonContext.Wire(rule.Run.Outcome)}")
+        int total = options.RuleIds?.Count ?? _runner.Rules.Count();
+        Action<RuleCompleted, StageCompleted?>? onRule = call.Progress is { } progress
+            ? (rule, stage) => progress(
+                ++completed,
+                total,
+                stage is null
+                    ? $"{rule.Run.RuleId} {AnalysisJsonContext.Wire(rule.Run.Outcome)}"
+                    : $"{rule.Run.RuleId} {AnalysisJsonContext.Wire(rule.Run.Outcome)}. Verdict after the {AnalysisJsonContext.Wire(stage.Cost)} rules: {stage.Verdict.Text}")
             : null;
         AnalysisReport report;
         try

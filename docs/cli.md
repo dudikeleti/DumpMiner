@@ -214,7 +214,7 @@ could not be opened or a module could not be extracted complete. See
 Serves DumpMiner to AI agents over the Model Context Protocol on standard input
 and output, until the input ends. Each open dump is analysed in its own engine
 process, so a dump that crashes the runtime's DAC does not stop the server, and a
-call that runs past `--call-time-limit` (600 seconds by default) is stopped. Paths
+call that runs past `--call-time-limit` (1800 seconds by default) is stopped. Paths
 and exception messages are left out of results unless
 `--include-paths` or `--include-exception-messages` is given. No tool writes
 files unless `--write-files-to <folder>` is given, which offers the tools that
