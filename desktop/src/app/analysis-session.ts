@@ -25,6 +25,13 @@ export interface AnalysisState {
     readonly error: { readonly message: string; readonly hint: string | null; readonly code: string | null } | null;
     readonly stopping: boolean;
     readonly options: AnalysisOptions;
+    /** When the user asked for the dump, in milliseconds since the epoch. */
+    readonly started: number;
+    /**
+     * When the check that runs now started: when the checks began, then when the last one completed, since the engine
+     * runs the checks one at a time in the catalog's order. Null before the checks begin.
+     */
+    readonly checkStarted: number | null;
 }
 
 /**
@@ -60,6 +67,8 @@ export class AnalysisSession {
             error: null,
             stopping: false,
             options,
+            started: Date.now(),
+            checkStarted: null,
         };
         this.#opened = this.#run();
     }
@@ -172,7 +181,7 @@ export class AnalysisSession {
                 return handle;
             }
 
-            this.#update({ phase: 'analyzing', info: opened.info });
+            this.#update({ phase: 'analyzing', info: opened.info, checkStarted: Date.now() });
             const { timeLimitSeconds, rules } = this.#state.options;
             const done = this.#client.analyze(
                 { handle, timeLimitSeconds, ...(rules === null ? {} : { rules: [...rules] }) },
@@ -199,7 +208,7 @@ export class AnalysisSession {
             noteProgressReceived();
             const runs = new Map(this.#state.runs);
             runs.set(progress.run.ruleId, progress.run);
-            this.#update({ runs, findings: [...this.#state.findings, ...progress.findings] });
+            this.#update({ runs, findings: [...this.#state.findings, ...progress.findings], checkStarted: Date.now() });
         } else if (progress.verdict !== null) {
             this.#update({ firstVerdict: progress.verdict });
         }

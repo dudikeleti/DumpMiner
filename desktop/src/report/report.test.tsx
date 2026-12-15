@@ -68,10 +68,35 @@ describe('Report', () => {
         expect(textOf(sentence)).toBe(report.verdict.text);
     });
 
+    it("sets the sentences after the lead's below the headline, never inside its line", () => {
+        const report = sample();
+        const lead = report.findings.find((finding) => finding.id === report.verdict.findingIds[0]);
+        const split = (text: string) => {
+            Object.assign(report.verdict, { text });
+            const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+            return [textOf(/<p class="sentence">([\s\S]*?)<\/p>/.exec(markup)?.[1] ?? ''), textOf(/<p class="detail">([\s\S]*?)<\/p>/.exec(markup)?.[1] ?? '')];
+        };
+        const words = lead?.message.text ?? '';
+        expect(words.endsWith('.')).toBe(true);
+        expect(split(`Likely cause, not proven: ${words} One dump shows one moment. Take another.`)).toEqual([
+            `Likely cause, not proven: ${words}`,
+            'One dump shows one moment. Take another.',
+        ]);
+
+        // Words that do not end their sentence keep its end in the headline.
+        Object.assign(lead?.message ?? {}, { text: words.slice(0, -1) });
+        expect(split(`${words.slice(0, -1)}, which keeps 80 MiB alive. One dump shows one moment.`)).toEqual([
+            `${words.slice(0, -1)}, which keeps 80 MiB alive.`,
+            'One dump shows one moment.',
+        ]);
+    });
+
     it('names the app and says when the dump was written, where the dump records them', () => {
         const summary = (report: AnalysisReport): string =>
             textOf(/<p class="summary[^"]*">(.*?)<\/p>/.exec(renderToStaticMarkup(<Report report={report} catalog={catalog} />))?.[1] ?? '');
         expect(summary(sample())).toMatch(/^app Shop · linux X64 · /);
+        // The heap's size says what it counts, apart from the live objects of the Heap tab and the memory of the Memory tab.
+        expect(summary(sample())).toMatch(/ · whole heap read: [\d.]+ [KMG]iB of objects, dead ones and free space included · /);
 
         const at = '2026-12-11T05:12:30+00:00';
         const windows = sample();
@@ -155,9 +180,20 @@ describe('Report', () => {
         expect(text).not.toContain('Not ruled out');
         expect(text).not.toContain('could not finish or decide');
         expect(text).not.toContain('Analyse again');
+        expect(text).not.toContain('Use the report elsewhere');
     });
 
-    it('offers to analyse a dump again when the DAC could not be downloaded, and only then', () => {
+    it('gives the command that writes the same report and the MCP tools that read it, and copies either', () => {
+        const report = sample();
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text).toContain(
+            "Use the report elsewhereThe command-line tool writes the same report as JSON, with the same IDs: dumpminer analyze /dumps/shop.dmp --json. An AI agent reads it through DumpMiner's MCP server: open_dump, then analyze_dump, and get_finding for each finding.Copy the commandCopy the report as JSON",
+        );
+        report.dump.path = 'C:\\dumps\\my shop.dmp';
+        expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />))).toContain('dumpminer analyze "C:\\dumps\\my shop.dmp" --json');
+    });
+
+    it('offers to analyse a dump again, and to choose the symbol server, when the DAC could not be had yet, and only then', () => {
         const report = sample();
         Object.assign(report.verdict, { kind: 'not-analyzed', findingIds: [], text: 'The dump was not analysed.' });
         Object.assign(report, { findings: [], links: [] });
@@ -172,10 +208,13 @@ describe('Report', () => {
         };
         expect(again('dac-fetch-failed')).toBe(true);
         expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />))).toContain(
-            'Analysing again helps once this machine can reach the symbol server, or once the files are where the steps below say.Analyse again',
+            'Analysing again helps once this machine can reach the symbol server, or once the files are where the steps below say.Analyse againChoose the symbol server',
         );
         expect(again('dac-unavailable-offline')).toBe(true);
-        expect(again('dac-not-found')).toBe(false);
+        expect(again('dac-not-found')).toBe(true);
+        expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />))).toContain(
+            'Analysing again helps once Settings name a symbol server that has this runtime build, or once the files are where the steps below say.',
+        );
         expect(again('cross-platform')).toBe(false);
     });
 

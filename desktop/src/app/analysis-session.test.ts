@@ -58,6 +58,39 @@ describe('AnalysisSession', () => {
         expect(session.state.findings).toHaveLength(1);
     });
 
+    it('keeps when the dump was asked for and when the check that runs now started', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            vi.setSystemTime(1_000);
+            let progress: (p: AnalysisProgress) => void = () => undefined;
+            const { client } = fakeClient((_params, onProgress) => {
+                progress = onProgress;
+                return new Promise(() => undefined);
+            });
+            const session = AnalysisSession.start(client, '/dumps/app.dmp');
+            expect([session.state.started, session.state.checkStarted]).toEqual([1_000, null]);
+            vi.setSystemTime(4_000);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect([session.state.phase, session.state.checkStarted]).toEqual(['analyzing', 4_000]);
+            vi.setSystemTime(9_000);
+            progress({ requestId: 2, handle: 'h-1', run: run('DM0001'), findings: [], stageCost: null, verdict: null });
+            expect(session.state.checkStarted).toBe(9_000);
+            // A verdict at the end of a stage is no check completing.
+            vi.setSystemTime(9_500);
+            progress({
+                requestId: 2,
+                handle: 'h-1',
+                run: null,
+                findings: [],
+                stageCost: 'stacks',
+                verdict: { kind: 'healthy', text: 'x', findingIds: [] } as never,
+            });
+            expect([session.state.started, session.state.checkStarted]).toEqual([1_000, 9_000]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('shows the host error and its hint when the dump cannot be opened', async () => {
         const { client } = fakeClient(
             () => Promise.reject(new Error('not reached')),

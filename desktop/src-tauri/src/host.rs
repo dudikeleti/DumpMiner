@@ -1,17 +1,20 @@
 //! Runs `dumpminer host` for the page and passes lines between them without changing them. The shell adds lines of
-//! its own: the OpenAI key saved in the app (`keys.rs`), with a token the page never learns.
+//! its own: the OpenAI key saved in the app (`keys.rs`), with a token the page never learns. What the host writes to
+//! standard error goes to the app's log (`host_log.rs`).
 
 use std::fmt::Write as _;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+
+use crate::host_log::HostLog;
 
 /// The longest line the page may send. Requests are small; documents only come the other way.
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
@@ -26,18 +29,26 @@ const TOKEN_VARIABLE: &str = "DUMPMINER_SHELL_TOKEN";
 /// The shell's message that gives the host the saved key; the host takes it only with the token.
 const KEY_METHOD: &str = "$/shell/apiKey";
 
-/// What the page receives from the host, in order: its lines, then its exit.
+/// The environment variable in which the host gets the path of its log, to name it in the errors a person should report.
+const LOG_VARIABLE: &str = "DUMPMINER_SHELL_LOG";
+
+/// How long the host's exit waits for the last lines of its standard error to reach the log.
+const LAST_LINES_WAIT: Duration = Duration::from_secs(2);
+
+/// What the page receives from the host, in order: its lines, then its exit, with the log that holds what the host
+/// wrote before it ended, if the app keeps one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum HostEvent {
     Line { line: String },
-    Exit { code: Option<i32> },
+    Exit { code: Option<i32>, log: Option<String> },
 }
 
 /// The host of the page, when one runs. No lock is held while a pipe is read or written.
 #[derive(Default)]
 pub struct Host {
     running: Mutex<Option<Running>>,
+    log: OnceLock<Arc<HostLog>>,
 }
 
 struct Running {
@@ -51,6 +62,15 @@ struct Running {
 }
 
 impl Host {
+    /// Keeps what the hosts started from now on write to standard error in a new log in `folder`, which starts with
+    /// `first_line`. Without a log, or when it cannot be created, those lines go only to the app's standard error.
+    pub fn keep_log(&self, folder: &Path, first_line: &str) -> Result<(), String> {
+        let log = HostLog::create(folder, SystemTime::now())
+            .map_err(|error| format!("Could not create the host's log in {}: {error}", folder.display()))?;
+        log.write_line(SystemTime::now(), first_line);
+        self.log.set(Arc::new(log)).map_err(|_| "The host already has a log.".to_owned())
+    }
+
     /// Starts `executable` with `args`, after stopping the host that runs. Each line it writes, then its exit, goes to
     /// `sink`, which returns false once no one listens.
     pub fn start(&self, executable: &Path, args: &[String], sink: impl Fn(HostEvent) -> bool + Send + 'static) -> Result<(), String> {
@@ -60,13 +80,18 @@ impl Host {
         }
 
         let token = new_token()?;
+        let log = self.log.get().cloned();
         let mut command = Command::new(executable);
         command
             .args(args)
             .env(TOKEN_VARIABLE, &token)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(Stdio::piped());
+        if let Some(log) = &log {
+            command.env(LOG_VARIABLE, log.path());
+            log.write_line(SystemTime::now(), &format!("Starting the host: {}", args.join(" ")));
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -77,7 +102,7 @@ impl Host {
         let mut child = command
             .spawn()
             .map_err(|error| format!("Could not start {}: {error}", executable.display()))?;
-        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
             return Err("The host's standard input and output were not redirected.".to_owned());
         };
@@ -97,7 +122,27 @@ impl Host {
             }
         })?;
 
+        let (errors_read, errors_done) = mpsc::channel::<()>();
+        let errors_log = log.clone();
+        spawn("dumpminer-host-errors", move || {
+            let mut reader = BufReader::new(stderr);
+            let mut line = Vec::new();
+            while matches!(reader.read_until(b'\n', &mut line), Ok(read) if read > 0) {
+                let text = String::from_utf8_lossy(trim_line_end(&line));
+                // Also where it went before the app kept a log: the terminal of whoever started the app from one.
+                let _ = writeln!(io::stderr().lock(), "{text}");
+                if let Some(log) = &errors_log {
+                    log.write_line(SystemTime::now(), &text);
+                }
+
+                line.clear();
+            }
+
+            drop(errors_read);
+        })?;
+
         let exited = Arc::clone(&child);
+        let log_path = log.map(|log| log.path().display().to_string());
         spawn("dumpminer-host-reader", move || {
             let mut reader = BufReader::new(stdout);
             let mut line = Vec::new();
@@ -105,11 +150,9 @@ impl Host {
             while matches!(reader.read_until(b'\n', &mut line), Ok(read) if read > 0) {
                 // Once no one listens, the host's output is still read, so that it never blocks on a full pipe.
                 if listening {
-                    let text = line.strip_suffix(b"\n").unwrap_or(&line);
-                    let text = text.strip_suffix(b"\r").unwrap_or(text);
                     // The host writes UTF-8; a byte that is not would be a bug in the host, shown as U+FFFD.
                     listening = sink(HostEvent::Line {
-                        line: String::from_utf8_lossy(text).into_owned(),
+                        line: String::from_utf8_lossy(trim_line_end(&line)).into_owned(),
                     });
                 }
 
@@ -120,7 +163,10 @@ impl Host {
                 unreachable!("a wait without a limit ends when the process does")
             };
             if listening {
-                sink(HostEvent::Exit { code });
+                // The page names the log, so the host's last lines should be in it. A process the host started and
+                // that still holds its standard error must not hold up the exit, though.
+                let _ = errors_done.recv_timeout(LAST_LINES_WAIT);
+                sink(HostEvent::Exit { code, log: log_path });
             }
         })?;
 
@@ -232,6 +278,12 @@ fn wait(child: &Mutex<Child>, limit: Option<Duration>) -> Waited {
     }
 }
 
+/// `line` without its line break, `\n` or `\r\n`.
+fn trim_line_end(line: &[u8]) -> &[u8] {
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    line.strip_suffix(b"\r").unwrap_or(line)
+}
+
 /// 32 random bytes, in hex.
 fn new_token() -> Result<String, String> {
     let mut bytes = [0_u8; 32];
@@ -291,17 +343,52 @@ pub fn executable(app: &AppHandle) -> Result<PathBuf, String> {
 /// (`LONGEST_TIME_LIMIT_SECONDS` in `src/app/analysis-options.ts`). The page gives every analysis its own limit.
 const CALL_TIME_LIMIT_SECONDS: u32 = 8 * 60 * 60;
 
-/// The host's arguments. Builds for development and tests may add options with `DUMPMINER_HOST_ARGS`, such as
-/// `--offline`, or `--call-time-limit` in place of the shell's.
-pub fn options() -> Vec<String> {
-    #[allow(unused_mut)]
-    let mut extra: Vec<String> = Vec::new();
+/// Where the host gets what a dump needs and this machine lacks, as the page's settings chose it (src/app/symbols.ts):
+/// the command-line tool's `--offline`, or the `--symbol-server` options in the order they are asked. No server and
+/// not offline is the host's default, Microsoft's public symbol server.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Symbols {
+    #[serde(default)]
+    pub offline: bool,
+    #[serde(default)]
+    pub servers: Vec<String>,
+}
+
+/// The most symbol servers the settings name: the organization's and Microsoft's.
+const MAX_SYMBOL_SERVERS: usize = 2;
+
+/// The longest symbol server address the settings take.
+const MAX_SERVER_LENGTH: usize = 2048;
+
+/// The host's arguments: `host`, the shell's limit of one request, then the symbol options. Builds for development and
+/// tests may add options with `DUMPMINER_HOST_ARGS`, such as `--offline`, or `--call-time-limit` in place of the shell's.
+pub fn options(symbols: &Symbols) -> Result<Vec<String>, String> {
+    if symbols.offline && !symbols.servers.is_empty() {
+        return Err("Offline, the host asks no symbol server.".to_owned());
+    }
+
+    if symbols.servers.len() > MAX_SYMBOL_SERVERS {
+        return Err(format!("At most {MAX_SYMBOL_SERVERS} symbol servers."));
+    }
+
+    let mut extra = Vec::new();
+    if symbols.offline {
+        extra.push("--offline".to_owned());
+    }
+
+    for server in &symbols.servers {
+        check_server(server)?;
+        extra.push("--symbol-server".to_owned());
+        extra.push(server.clone());
+    }
+
     #[cfg(any(debug_assertions, feature = "smoke-test"))]
     if let Ok(more) = std::env::var("DUMPMINER_HOST_ARGS") {
         extra.extend(more.split_whitespace().map(str::to_owned));
     }
 
-    with_call_time_limit(extra)
+    Ok(with_call_time_limit(extra))
 }
 
 /// `host`, the shell's limit of one request unless `extra` sets its own, then `extra`.
@@ -314,6 +401,42 @@ fn with_call_time_limit(extra: Vec<String>) -> Vec<String> {
 
     args.extend(extra);
     args
+}
+
+/// Refuses a symbol server the host would refuse too, before it starts: HTTPS, or HTTP to this machine, with no user
+/// name in the address and nothing that is not printable.
+fn check_server(server: &str) -> Result<(), String> {
+    let refuse = || {
+        Err(format!(
+            "{server:?} is no symbol server address: use https://, or http:// for a server on this machine."
+        ))
+    };
+    if server.is_empty() || server.len() > MAX_SERVER_LENGTH || server.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return refuse();
+    }
+
+    let rest = if let Some(rest) = server.strip_prefix("https://") {
+        rest
+    } else if let Some(rest) = server.strip_prefix("http://") {
+        let local = ["localhost", "127.0.0.1", "[::1]"].iter().any(|host| {
+            rest.strip_prefix(host)
+                .is_some_and(|after| after.is_empty() || after.starts_with([':', '/']))
+        });
+        if !local {
+            return refuse();
+        }
+
+        rest
+    } else {
+        return refuse();
+    };
+
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return refuse();
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -347,6 +470,77 @@ mod tests {
     }
 
     #[test]
+    fn the_symbol_settings_become_the_command_line_tools_options() {
+        // `host` and the time limit lead, the environment's options end: the symbol options are in between.
+        let extra = std::env::var("DUMPMINER_HOST_ARGS").map_or(0, |more| more.split_whitespace().count());
+        let base = options(&Symbols::default()).unwrap();
+        assert_eq!(base[0], "host");
+        let lead = base.len() - extra;
+        let offline = options(&Symbols {
+            offline: true,
+            servers: vec![],
+        })
+        .unwrap();
+        assert_eq!(offline[lead..offline.len() - extra], ["--offline"]);
+        let own = "https://symbols.example.com/store".to_owned();
+        let microsoft = "https://msdl.microsoft.com/download/symbols/".to_owned();
+        let servers = options(&Symbols {
+            offline: false,
+            servers: vec![own.clone(), microsoft.clone()],
+        })
+        .unwrap();
+        assert_eq!(
+            servers[lead..servers.len() - extra],
+            ["--symbol-server", own.as_str(), "--symbol-server", microsoft.as_str()]
+        );
+        let local = options(&Symbols {
+            offline: false,
+            servers: vec!["http://localhost:8080/symbols".to_owned()],
+        })
+        .unwrap();
+        assert_eq!(local[lead..lead + 2], ["--symbol-server", "http://localhost:8080/symbols"]);
+    }
+
+    #[test]
+    fn a_symbol_server_the_host_would_refuse_is_refused_before_it_starts() {
+        for server in [
+            "",
+            "http://symbols.example.com/",
+            "http://localhost.example.com/",
+            "ftp://symbols.example.com/",
+            "https://user:secret@symbols.example.com/",
+            "https://",
+            "https://symbols.example.com/a b",
+            "https://symbols.example.com/\n--offline",
+        ] {
+            assert!(
+                options(&Symbols {
+                    offline: false,
+                    servers: vec![server.to_owned()]
+                })
+                .is_err(),
+                "{server:?} passed"
+            );
+        }
+
+        let three = vec!["https://a.example/".to_owned(); 3];
+        assert!(
+            options(&Symbols {
+                offline: false,
+                servers: three
+            })
+            .is_err()
+        );
+        assert!(
+            options(&Symbols {
+                offline: true,
+                servers: vec!["https://a.example/".to_owned()]
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
     fn sending_without_a_host_fails() {
         assert!(Host::default().send("{}").is_err());
     }
@@ -374,7 +568,7 @@ mod tests {
                 line: r#"got {"id":1,"text":"a b  c"}"#.to_owned()
             }
         );
-        assert_eq!(exit, HostEvent::Exit { code: Some(3) });
+        assert_eq!(exit, HostEvent::Exit { code: Some(3), log: None });
     }
 
     #[cfg(unix)]
@@ -396,7 +590,7 @@ mod tests {
 
         assert_eq!(
             received.recv_timeout(Duration::from_secs(10)).unwrap(),
-            HostEvent::Exit { code: Some(5) }
+            HostEvent::Exit { code: Some(5), log: None }
         );
         host.stop();
     }
@@ -421,8 +615,42 @@ mod tests {
         // Killed by a signal: no exit code.
         assert_eq!(
             received.recv_timeout(Duration::from_secs(10)).unwrap(),
-            HostEvent::Exit { code: None }
+            HostEvent::Exit { code: None, log: None }
         );
+    }
+
+    /// A stand-in host that writes to standard error, also the path of the log it was given, and exits.
+    #[cfg(unix)]
+    #[test]
+    fn what_the_host_writes_to_standard_error_is_kept_in_the_log_the_exit_names() {
+        let folder = std::env::temp_dir().join(format!("dumpminer-host-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let host = Host::default();
+        host.keep_log(&folder, "DumpMiner 2.0.0 on linux x86_64").unwrap();
+        let (events, received) = mpsc::channel();
+        let script = r#"printf 'log %s\n' "$DUMPMINER_SHELL_LOG" >&2; printf 'second\r\n' >&2; exit 4"#;
+        host.start(Path::new("/bin/sh"), &["-c".to_owned(), script.to_owned()], move |event| {
+            events.send(event).is_ok()
+        })
+        .unwrap();
+
+        let HostEvent::Exit { code, log: Some(log) } = received.recv_timeout(Duration::from_secs(10)).unwrap() else {
+            panic!("the exit names no log");
+        };
+        assert_eq!(code, Some(4));
+        let text = std::fs::read_to_string(&log).unwrap();
+        // Each line starts with its time, then a space.
+        let lines: Vec<&str> = text.lines().map(|line| line.split_once(' ').unwrap().1).collect();
+        assert_eq!(
+            lines,
+            [
+                "DumpMiner 2.0.0 on linux x86_64".to_owned(),
+                format!("Starting the host: -c {script}"),
+                format!("log {log}"),
+                "second".to_owned(),
+            ]
+        );
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// A stand-in host that prints the token it was given, then echoes each line.
