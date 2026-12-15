@@ -145,6 +145,264 @@ public sealed class ThreadActivityTests
         Assert.Equal((Blocking.None, false, 0), result);
     }
 
+    [Fact]
+    public void Thread_sleep_on_net11_sleeps_although_it_waits_inside()
+    {
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Transition,
+            Core("System.Threading.WaitSubsystem+ThreadWaitInfo", "Wait"),
+            Core("System.Threading.WaitSubsystem+ThreadWaitInfo", "Sleep"),
+            Core("System.Threading.Thread", "Sleep"),
+            App("Dispatch.CarrierBookings", "AwaitConfirmation"),
+            Core("System.Threading.ThreadPoolWorkQueue", "Dispatch"),
+        ]);
+
+        Assert.Equal((Blocking.Sleep, false, 5), result);
+    }
+
+    [Fact]
+    public void A_socket_read_on_linux_is_io_and_its_caller_is_the_program_frame_above_the_framework()
+    {
+        // As a .NET 10 or 11 dump on Linux shows a NetworkStream.Read of a socket in blocking mode.
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Transition,
+            Framework("Interop+Sys", "ReceiveMessage"),
+            Framework("System.Net.Sockets.SocketPal", "SysReceive"),
+            Framework("System.Net.Sockets.SocketPal", "TryCompleteReceiveFrom"),
+            Framework("System.Net.Sockets.SocketAsyncContext", "ReceiveFrom"),
+            Framework("System.Net.Sockets.Socket", "Receive"),
+            Framework("System.Net.Sockets.Socket", "Receive"),
+            Framework("System.Net.Sockets.NetworkStream", "Read"),
+            App("Dispatch.StockReservations", "Reserve"),
+            Core("System.Threading.ThreadPoolWorkQueue", "Dispatch"),
+        ]);
+
+        Assert.Equal((Blocking.Io, false, 9), result);
+    }
+
+    [Fact]
+    public void An_anonymous_pipe_read_on_linux_reads_through_a_socket()
+    {
+        // PipeStream.Read is inlined into its caller, so ReadCore is the outermost frame of the framework.
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Transition,
+            Framework("Interop+Sys", "Read"),
+            Framework("System.Net.Sockets.SocketPal", "TryCompleteReceiveFrom"),
+            Framework("System.Net.Sockets.SocketAsyncContext", "ReceiveFrom"),
+            Framework("System.Net.Sockets.Socket", "Receive"),
+            Framework("System.Net.Sockets.Socket", "Receive"),
+            Framework("System.IO.Pipes.PipeStream", "ReadCore"),
+            App("Dispatch.ScannerFeed", "ReadScan"),
+            Core("System.Threading.ThreadPoolWorkQueue", "Dispatch"),
+        ]);
+
+        Assert.Equal((Blocking.Io, false, 8), result);
+    }
+
+    [Theory]
+    [InlineData("System.Net.Sockets.Socket", "Receive", false)]
+    [InlineData("System.Net.Sockets.Socket", "ReceiveFrom", false)]
+    [InlineData("System.Net.Sockets.Socket", "Send", false)]
+    [InlineData("System.Net.Sockets.Socket", "Accept", false)]
+    [InlineData("System.Net.Sockets.Socket", "Connect", false)]
+    [InlineData("System.Net.Sockets.Socket", "Poll", false)]
+    [InlineData("System.Net.Sockets.Socket", "Select", false)]
+    [InlineData("System.Net.Sockets.NetworkStream", "Read", false)]
+    [InlineData("System.Net.Sockets.NetworkStream", "Write", false)]
+    [InlineData("System.Net.Security.SslStream", "Read", false)]
+    [InlineData("System.Net.Dns", "GetHostEntry", false)]
+    [InlineData("System.IO.FileStream", "Read", true)]
+    [InlineData("System.IO.FileStream", "Write", true)]
+    [InlineData("System.IO.RandomAccess", "ReadAtOffset", true)]
+    [InlineData("System.IO.RandomAccess", "Write", true)]
+    [InlineData("System.IO.Pipes.PipeStream", "Read", false)]
+    [InlineData("System.IO.Pipes.NamedPipeServerStream", "WaitForConnection", false)]
+    [InlineData("System.Console", "ReadLine", false)]
+    [InlineData("System.ConsolePal+UnixConsoleStream", "Read", false)]
+    [InlineData("System.ConsolePal+WindowsConsoleStream", "Write", false)]
+    [InlineData("System.Net.Http.HttpClient", "Send", false)]
+    [InlineData("System.Net.HttpWebRequest", "GetResponse", false)]
+    [InlineData("Microsoft.Data.SqlClient.TdsParserStateObject", "ReadSniSyncOverAsync", false)]
+    [InlineData("System.Data.SqlClient.TdsParserStateObject", "ReadSniSyncOverAsync", false)]
+    public void Each_synchronous_io_api_is_io_whatever_assembly_holds_it(string type, string method, bool inCoreLibrary)
+    {
+        // The operating system call, through the Interop class of the assembly that makes it.
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            new("Interop+Sys", "Read", inCoreLibrary),
+            new(type, method, inCoreLibrary),
+            App("App.Worker", "Run"),
+            Core("System.Threading.ThreadPoolWorkQueue", "Dispatch"),
+        ]);
+
+        Assert.Equal((Blocking.Io, false, 3), result);
+    }
+
+    [Fact]
+    public void Console_read_line_reads_through_core_library_frames_between_framework_frames()
+    {
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Framework("Interop+Sys", "Read"),
+            Framework("System.ConsolePal", "Read"),
+            Framework("System.ConsolePal+UnixConsoleStream", "Read"),
+            Core("System.IO.StreamReader", "ReadBuffer"),
+            Core("System.IO.StreamReader", "ReadLine"),
+            Core("System.IO.SyncTextReader", "ReadLine"),
+            Framework("System.Console", "ReadLine"),
+            App("Kiosk.Prompt", "AskForBadge"),
+        ]);
+
+        Assert.Equal((Blocking.Io, false, 8), result);
+    }
+
+    [Fact]
+    public void A_synchronous_http_request_reading_its_response_is_io_of_the_method_that_sent_it()
+    {
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Framework("Interop+Sys", "ReceiveMessage"),
+            Framework("System.Net.Sockets.Socket", "Receive"),
+            Framework("System.Net.Sockets.NetworkStream", "Read"),
+            Framework("System.Net.Http.HttpConnection+<FillAsync>d__1", "MoveNext"),
+            Core("System.Runtime.CompilerServices.AsyncMethodBuilderCore", "Start"),
+            Framework("System.Net.Http.HttpConnection", "FillAsync"),
+            Framework("System.Net.Http.HttpConnection+<SendAsync>d__57", "MoveNext"),
+            Core("System.Runtime.CompilerServices.AsyncMethodBuilderCore", "Start"),
+            Framework("System.Net.Http.SocketsHttpHandler", "Send"),
+            Framework("System.Net.Http.HttpMessageInvoker", "Send"),
+            Framework("System.Net.Http.HttpClient", "Send"),
+            App("Rates.RatesClient", "GetRates"),
+        ]);
+
+        Assert.Equal((Blocking.Io, false, 12), result);
+    }
+
+    [Fact]
+    public void A_wait_inside_an_io_call_keeps_its_kind_and_the_caller_is_still_the_program()
+    {
+        // A synchronous request that waits for a free connection waits on a task inside HttpClient.Send.
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Core("System.Threading.Monitor", "Wait"),
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
+            Core("System.Threading.Tasks.Task", "InternalWaitCore"),
+            Core("System.Runtime.CompilerServices.TaskAwaiter", "GetResult"),
+            Framework("System.Net.Http.HttpConnectionWaiter", "WaitWithCancellation"),
+            Framework("System.Net.Http.HttpConnectionPool", "SendWithVersionDetectionAndRetryAsync"),
+            Framework("System.Net.Http.SocketsHttpHandler", "Send"),
+            Framework("System.Net.Http.HttpClient", "Send"),
+            App("Rates.RatesClient", "GetRates"),
+        ]);
+
+        Assert.Equal((Blocking.Wait, true, 10), result);
+    }
+
+    [Fact]
+    public void A_socket_in_non_blocking_mode_waits_for_an_event_inside_its_read()
+    {
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Framework("System.Net.Sockets.SocketAsyncContext+SyncOperation", "Wait"),
+            Framework("System.Net.Sockets.SocketAsyncContext", "ReceiveFrom"),
+            Framework("System.Net.Sockets.Socket", "Receive"),
+            App("Telemetry.Collector", "ReadSample"),
+        ]);
+
+        Assert.Equal((Blocking.Wait, false, 5), result);
+    }
+
+    [Fact]
+    public void A_sqlclient_read_through_native_sni_is_io_of_the_method_that_reads_the_rows()
+    {
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Framework("Microsoft.Data.SqlClient.SNINativeMethodWrapper", "SNIReadSyncOverAsync"),
+            Framework("Microsoft.Data.SqlClient.TdsParserStateObjectNative", "ReadSyncOverAsync"),
+            Framework("Microsoft.Data.SqlClient.TdsParserStateObject", "ReadSniSyncOverAsync"),
+            Framework("Microsoft.Data.SqlClient.TdsParserStateObject", "TryReadNetworkPacket"),
+            Framework("Microsoft.Data.SqlClient.TdsParserStateObject", "TryPrepareBuffer"),
+            Framework("Microsoft.Data.SqlClient.SqlDataReader", "TryReadInternal"),
+            Framework("Microsoft.Data.SqlClient.SqlDataReader", "Read"),
+            App("Orders.OrderRepository", "LoadOpenOrders"),
+        ]);
+
+        Assert.Equal((Blocking.Io, false, 8), result);
+    }
+
+    [Fact]
+    public void A_framework_call_into_the_operating_system_that_is_not_io_keeps_its_frame_as_the_caller()
+    {
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Framework("Interop+Sys", "WaitPidExitedNoHang"),
+            Framework("System.Diagnostics.Process", "WaitForExitCore"),
+            App("Build.Runner", "Compile"),
+        ]);
+
+        Assert.Equal((Blocking.None, false, 1), result);
+    }
+
+    [Fact]
+    public void A_program_frame_inside_an_io_call_is_its_caller()
+    {
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Framework("Interop+Sys", "ReceiveMessage"),
+            Framework("System.Net.Sockets.Socket", "Receive"),
+            Framework("System.Net.Sockets.NetworkStream", "Read"),
+            App("Imports.ThrottledStream", "Read"),
+            Core("System.IO.StreamReader", "ReadLine"),
+            App("Imports.Importer", "Run"),
+        ]);
+
+        Assert.Equal((Blocking.Io, false, 4), result);
+    }
+
+    [Fact]
+    public void A_program_callback_that_an_io_call_runs_is_running_code()
+    {
+        var result = ThreadActivity.Classify(
+        [
+            App("Shop.CertificatePolicy", "Validate"),
+            Framework("System.Net.Security.SslStream", "AuthenticateAsClient"),
+            App("Shop.PaymentLink", "Open"),
+        ]);
+
+        Assert.Equal((Blocking.None, false, 0), result);
+    }
+
+    [Fact]
+    public void An_io_call_without_a_program_frame_above_it_has_no_caller()
+    {
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Framework("Interop+Sys", "Read"),
+            Framework("System.Console", "ReadLine"),
+            Core("System.Threading.Tasks.Task", "InnerInvoke"),
+            Core("System.Threading.ThreadPoolWorkQueue", "Dispatch"),
+        ]);
+
+        Assert.Equal((Blocking.Io, false, -1), result);
+    }
+
     [Theory]
     [InlineData("System.Threading.PortableThreadPool+GateThread", "GateThreadStart", true)]
     [InlineData("System.Threading.PortableThreadPool+WaitThread", "WaitThreadStart", true)]
@@ -333,4 +591,7 @@ public sealed class ThreadActivityTests
     private static FrameDescription Core(string type, string method) => new(type, method, InCoreLibrary: true);
 
     private static FrameDescription App(string type, string method) => new(type, method, InCoreLibrary: false);
+
+    // A frame of a library of the framework outside the core library, such as System.Net.Sockets.
+    private static FrameDescription Framework(string type, string method) => new(type, method, InCoreLibrary: false);
 }

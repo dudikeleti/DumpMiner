@@ -23,6 +23,9 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `hostile-names` | the two-thread deadlock in code emitted at run time, whose lock type, stack frames and static field are named with instructions to an AI that reads the dump | live |
 | `sync-over-async` | thread-pool threads block on `GetAwaiter().GetResult()` of a task that never completes | live |
 | `sync-over-async-result` | the same, but through `Task.Result` | live |
+| `sleeping-pool` | 64 bookings queued to the thread pool poll their carrier in `CarrierBookings.AwaitConfirmation`, a loop of `Thread.Sleep(250)`: every pool thread sleeps, none is idle, and bookings wait in the queue while the pool, past its minimum, which the process fixes at 4, adds a thread only each time work starves | live |
+| `blocking-io-pool` | 64 work items queued to the thread pool block in synchronous reads: `StockReservations.Reserve` in `NetworkStream.Read` of the reply of a loopback service that accepts connections but never answers, and every fourth item `ScannerFeed.ReadScan` in a `PipeStream` read of an anonymous pipe that nothing writes; the pool starves as in `sleeping-pool` | live |
+| `mixed-pool` | two reservations of `blocking-io-pool` hold pool threads while route plans compute in `RoutePlanner.Plan` on all the others, more of them than block, and more plans wait in the queue | live |
 | `winforms-sync-over-async` | Windows only: a Windows Forms UI thread blocks on `Task.Wait()` of an async method whose continuation is queued to that same thread, behind two other callbacks: a deadlock | live |
 | `wpf-sync-over-async` | Windows only: a WPF dispatcher thread blocks on `GetAwaiter().GetResult()` of an async method that starts with `await Task.Yield()`, whose continuation is queued to that same thread behind another callback: a deadlock | live |
 | `winforms-blocked-on-task` | Windows only: a Windows Forms UI thread blocks on `Task.Result` of an async method that awaits data that never arrives with `ConfigureAwait(false)`. Two callbacks queued to the thread, an `await` continuation and one the application posts, refer to that task but do not complete it: the thread hangs, but it is not a deadlock | live |
@@ -43,6 +46,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked; a GC handle holds the call's completion source, as the runtime holds pending I/O | live |
+| `pool-consumers` | trap: 6 consumers hold pool threads in `NetworkStream.Read` in `StockEventConsumers.Consume`, and `LinkHealth.Poll` sleeps on another between checks, but the program raised the pool's minimum, short errands left pool threads idle, and nothing is queued | live |
 | `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |
 | `batch-in-progress` | trap: a thread waits for the printer while its locals hold 20 MB of statements in a list that only grew, an object whose event alone references 20,000 counters, and 500 previews subscribed to a static event; all of it ends with the run | live |
 | `unobserved-task-exception` | 250 receipts sent without awaiting them fault with `InvalidOperationException` thrown in `ReceiptMailer.Deliver`, and no code observes the exceptions: 150 tasks are kept in a list, 100 are unreachable but not yet collected (the process runs in a no-GC region) | live |
@@ -70,7 +74,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
 a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
 blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
-sync over async, `subscribed-widgets` is not a leak, `batch-in-progress` is
+sync over async, `pool-consumers` is not thread-pool starvation,
+`subscribed-widgets` is not a leak, `batch-in-progress` is
 neither a leak nor memory growth, `observed-task-failures` has no unobserved
 task exception, `timers-in-use` has no timer leak, `http-clients-shared` does
 not create an `HttpClient` per use, `async-waits` has no async call that waits
@@ -134,8 +139,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 86 heap dumps, about 11.1 GB on Linux, a minidump of about 8 MB for
-each of the 80 live cases, and 38 series dumps (19 for each .NET build), about
+full run writes 94 heap dumps, about 12.3 GB on Linux, a minidump of about 8 MB for
+each of the 88 live cases, and 38 series dumps (19 for each .NET build), about
 3.6 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
 MB (the two deadlocks, the two large object heap cases and the eight UI cases)
 and sixteen UI cases of about 13 MB from the Windows builds, each with its

@@ -67,7 +67,10 @@ public sealed class StackReportTests
             // convention reserves there. A funclet, such as a catch block, reports the locals of its parent frame further
             // out. A runtime frame's slots are in the native code that erected it, wherever that keeps them.
             // A ref to a location on the stack, such as a struct method's this, is reported as an interior root of the
-            // object that location references; the report leaves it to the frame that owns the location, which has it.
+            // object that location references. The ref keeps nothing alive itself, so the report leaves it out: the
+            // location is a root only when the frame that owns it reports it, as a slot that holds that object. The frame
+            // need not, as when the location is a copy that the frame no longer needs while a call it made runs: the
+            // calls under Socket.Receive hold refs to such copies of the socket and its handle.
             ClrStackRoot[] roots = [.. thread.EnumerateStackRoots()];
             StackRoot[] listed = [.. items.SelectMany(f => f.Roots!)];
             ClrStackRoot[] toStack = [.. roots.Where(r => r.IsInterior && r.Address != 0 && dump.Heap.GetSegmentByAddress(memory.ReadPointer(r.Address)) is null)];
@@ -76,7 +79,9 @@ public sealed class StackReportTests
                 $"Thread {thread.ManagedThreadId} ({thread.State}, OS thread {thread.OSThreadId:x}): the runtime reports {roots.Length} roots ({toStack.Length} refs to the stack), the report lists {listed.Length}.\n"
                 + $"Frames: {string.Join(", ", items.Select(f => $"{f.Kind} {f.StackPointer}/{f.InstructionPointer}"))}\n"
                 + $"Roots: {string.Join(", ", roots.Take(40).Select(r => $"{r.StackFrame?.Kind} {r.StackFrame?.StackPointer:x}/{r.StackFrame?.InstructionPointer:x} {r.StackFrame?.Method?.Name ?? "no method"} slot {r.Address:x} {r.RegisterName}"))}");
-            Assert.All(toStack, r => Assert.Contains(listed, l => l.Slot is { } s && Address(s) == memory.ReadPointer(r.Address) && l.Target?.Address == Hex.Address(r.Object.Address)));
+            Assert.All(toStack, r => Assert.All(
+                listed.Where(l => l.Slot is { } s && Address(s) == memory.ReadPointer(r.Address)),
+                l => Assert.Equal(Hex.Address(r.Object.Address), l.Target?.Address)));
             for (int i = 0; i < items.Length; i++)
             {
                 ThreadFrame frame = items[i];
