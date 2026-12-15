@@ -56,6 +56,9 @@ public sealed class RuleContext
     /// <summary>What the dump file records about the crash it was written for; read on first use.</summary>
     internal CrashRecord Crash => _state.Crash;
 
+    /// <summary>What the dump file records of the process's memory and of each thread, such as its CPU time; null when the file has no index to read. Read on first use.</summary>
+    internal DumpMemoryMap? MemoryMap => _state.MemoryMap;
+
     /// <summary>
     /// The runtime's record of the exception each thread is dispatching, by thread address; null before .NET 11, whose
     /// runtime does not publish it. Read on first use.

@@ -156,7 +156,7 @@ public sealed record MethodReport
 
         (ClrMethod method, MethodFoundBy foundBy) = runtime.GetMethodByHandle(address) is { } byHandle ? (byHandle, MethodFoundBy.MethodDesc)
             : ClrCode.MethodAt(runtime, address) is { } byCode ? (byCode, MethodFoundBy.InstructionPointer)
-            : throw new UnknownMethodException(address);
+            : throw UnknownMethodException.At(session, address);
         (MethodIL? il, string? ilNote) = MethodBodyReader.Read(session, method);
         HotColdRegions regions = method.HotColdInfo;
         (ulong Start, ulong Size)[] code = [
@@ -632,6 +632,17 @@ public sealed class UnknownMethodException : Exception
     {
     }
 
+    // ClrMD names no dynamic method, such as the code of a compiled regular expression; the runtime's library does.
+    internal static UnknownMethodException At(DumpSession session, ulong address) =>
+        session.Dac?.MethodAt(address) is { Name: { } name }
+            ? new UnknownMethodException(
+                address,
+                $"{Hex.Address(address)} is in the native code of {name[..(name.IndexOf('(') is >= 0 and var open ? open : name.Length)]}, a dynamic method the program made while it ran, such as a compiled regular expression's. No module defines it, so DumpMiner reads no metadata, IL or code of it.")
+            : new UnknownMethodException(address);
+
+    private UnknownMethodException(ulong address, string message)
+        : base(message) => (Address, InDynamicMethod) = (address, true);
+
     /// <inheritdoc/>
     public UnknownMethodException(string message)
         : base(message)
@@ -646,4 +657,7 @@ public sealed class UnknownMethodException : Exception
 
     /// <summary>The address asked for.</summary>
     public ulong Address { get; }
+
+    /// <summary>Whether the address is in the native code of a dynamic method, whose code DumpMiner does not read; another address will not help.</summary>
+    public bool InDynamicMethod { get; }
 }

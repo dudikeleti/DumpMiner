@@ -154,7 +154,8 @@ internal sealed class UnobservedTaskExceptionRule : IRule
     /// </summary>
     private static Finding Report(RuleContext context, HeapGraph heap, HashSet<ulong> finalizable, Fault fault, List<Unobserved> tasks)
     {
-        int unreachable = tasks.Count(t => !heap.IsLive(t.Task.Address) || finalizable.Contains(t.Holder));
+        List<ulong> unreachableTasks = [.. tasks.Where(t => !heap.IsLive(t.Task.Address) || finalizable.Contains(t.Holder)).Select(static t => t.Task.Address)];
+        int unreachable = unreachableTasks.Count;
         string count = Tasks(tasks.Count);
         string countId = context.AddEvidence(new CounterEvidence
         {
@@ -162,6 +163,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
             Name = "unobserved-faulted-tasks",
             Value = tasks.Count,
             Unit = CounterUnit.Count,
+            Objects = FirstObjects(context.Runtime.Heap, tasks.Select(static t => t.Task.Address)),
         });
         string unreachableId = context.AddEvidence(new CounterEvidence
         {
@@ -169,6 +171,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
             Name = "unreachable-unobserved-faulted-tasks",
             Value = unreachable,
             Unit = CounterUnit.Count,
+            Objects = FirstObjects(context.Runtime.Heap, unreachableTasks),
         });
 
         ExceptionDetail detail = ClrMapping.Exception(tasks[0].Exception);

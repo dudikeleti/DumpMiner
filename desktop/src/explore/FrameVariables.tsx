@@ -3,7 +3,9 @@ import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { FrameVariable, ObjectField, StackFrame } from '../host/protocol';
 import { plural, shortName } from '../report/format';
+import { PlaceLink } from './links';
 import { Value } from './ObjectView';
+import { memoryPlace } from './places';
 import { Breakable } from '../report/Breakable';
 import { fieldRows, knownElement } from './known-structs';
 
@@ -13,8 +15,6 @@ const FRAME_NOTES: Record<NonNullable<StackFrame['variablesNote']>, string> = {
         'Its arguments and locals are not read: the runtime’s data access library could not read the method’s signature, which says what its arguments are, from its module’s metadata.',
     'locals-not-read': 'Its locals are not read: the dump lacks the method’s IL header, which lists them.',
     'variables-not-read': 'Its arguments and locals are not read: the runtime’s data access library failed to read them from the dump.',
-    'method-not-read':
-        'Its arguments and locals are not read: the dump lacks the runtime’s description of the method, as a heap dump can for a method made while the program ran.',
 };
 
 /** Why a frame's arguments or locals were not read; a note from a newer engine gets a plain sentence. */
@@ -135,7 +135,15 @@ function VariableTable({ frame, args, locals }: { frame: StackFrame; args: reado
                                 <td>
                                     <VariableValue variable={variable} />
                                 </td>
-                                {expert && <td className="mono">{whereItLives(variable)}</td>}
+                                {expert && (
+                                    <td className="mono">
+                                        {variable.available && variable.home !== null ? (
+                                            <PlaceLink to={memoryPlace(variable.home, 'pointers')}>{variable.home}</PlaceLink>
+                                        ) : (
+                                            whereItLives(variable)
+                                        )}
+                                    </td>
+                                )}
                             </tr>
                         ))}
                     </tbody>

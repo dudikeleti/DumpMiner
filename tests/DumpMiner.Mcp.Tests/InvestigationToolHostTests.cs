@@ -88,6 +88,7 @@ public sealed class InvestigationToolHostTests
         Assert.Equal(
             "No known problem was found. Only the problems the rules look for were checked, so this does not show that the process is healthy.",
             analysis["verdict"]!["text"]!.GetValue<string>());
+        Assert.True(full.ContainsKey("rules"));
         int rules = full["rules"]!.AsArray().Count;
         Assert.Contains(
             string.Create(CultureInfo.InvariantCulture, $"Ruled out {rules} of {rules} problems."),

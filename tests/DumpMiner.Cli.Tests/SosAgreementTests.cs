@@ -3,6 +3,8 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -185,7 +187,8 @@ public sealed partial class SosAgreementTests
             {
                 uint osThreadId = uint.Parse(block.AsSpan(0, block.IndexOf('\n', StringComparison.Ordinal)).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
                 ClrThread thread = Assert.Single(session.Runtime!.Threads, t => t.IsAlive && t.OSThreadId == osThreadId);
-                ThreadFrame[] frames = [.. StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items];
+                // clrstack lists no native frames.
+                ThreadFrame[] frames = [.. StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items.Where(f => f.Kind != FrameKind.Native)];
                 Match[] rows = StackRow().Matches(block).ToArray();
                 Assert.True(rows.Length == frames.Length, $"Thread {thread.ManagedThreadId}: SOS printed {rows.Length} frames, DumpMiner read {frames.Length}:\n{block}");
                 foreach ((Match row, ThreadFrame frame) in rows.Zip(frames))
@@ -208,11 +211,14 @@ public sealed partial class SosAgreementTests
                     Assert.True(
                         printed == expected || (dot > 0 && printed.StartsWith(expected[..(dot + 1)], StringComparison.Ordinal) && printed.EndsWith(expected[dot..], StringComparison.Ordinal)),
                         $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner named {frame.Name}.");
-                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line.
+                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line. When the runtime maps no IL
+                    // to the instruction, as when a heap dump of Windows lacks the map of the code that replaced a loop that
+                    // runs long, SOS takes IL offset 0 and prints the method's first line; DumpMiner prints none.
                     Match line = SourceLine().Match(site);
                     Assert.True(
                         line.Success
                             ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
+                                || frame is { Source: null, IlOffset: null, Method.MethodDesc: { } md } && FirstLine(session.Runtime!.GetMethodByHandle(Address(md))) == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
                             : frame.Source is null,
                         $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner read {frame.Source} at IL offset {frame.IlOffset}.");
                     lines += line.Success ? 1 : 0;
@@ -264,7 +270,7 @@ public sealed partial class SosAgreementTests
                 }
 
                 string where = $"Thread {thread.ManagedThreadId}, frame {frame.Index} {frame.Name}";
-                if (frame.VariablesNote is FrameVariablesNote.VariablesNotRead or FrameVariablesNote.MethodNotRead)
+                if (frame.VariablesNote is FrameVariablesNote.VariablesNotRead)
                 {
                     // SOS stops at the variable the library fails to read; DumpMiner reports none of the frame's, nor
                     // those of a frame whose method the dump lacks the data of.
@@ -787,6 +793,20 @@ public sealed partial class SosAgreementTests
         output.Split('\n').Select(l => l.Trim()).Where(l => HexAddress().IsMatch(l)).Select(Parse);
 
     private static ulong Address(string text) => Convert.ToUInt64(text, 16);
+
+    /// <summary>The line of the first visible sequence point of a method, from the portable PDB beside its module; null without one.</summary>
+    private static int? FirstLine(ClrMethod? method)
+    {
+        string? pdb = method?.Type.Module.Name is { } module ? Path.ChangeExtension(module, ".pdb") : null;
+        if (method is null || method.MetadataToken >> 24 != 0x06 || !File.Exists(pdb))
+        {
+            return null;
+        }
+
+        using MetadataReaderProvider provider = MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(pdb));
+        MethodDebugInformation debug = provider.GetMetadataReader().GetMethodDebugInformation(MetadataTokens.MethodDebugInformationHandle(method.MetadataToken & 0x00FFFFFF));
+        return debug.GetSequencePoints().Where(static p => !p.IsHidden).Select(static p => (int?)p.StartLine).FirstOrDefault();
+    }
 
     private static ulong Parse(string hex) => ulong.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 

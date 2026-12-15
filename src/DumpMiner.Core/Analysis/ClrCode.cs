@@ -80,7 +80,8 @@ internal static class ClrCode
         _ => null,
     };
 
-    private static bool InStubHeap(ClrRuntime runtime, ulong address)
+    /// <summary>Whether <paramref name="address"/> is in a heap of stub precodes, whose method ClrMD's lookup can crash on.</summary>
+    public static bool InStubHeap(ClrRuntime runtime, ulong address)
     {
         MemoryRange[] heaps = StubHeaps.GetValue(runtime, static r =>
             [.. r.EnumerateClrNativeHeaps().Where(h => h.Kind == NativeHeapKind.NewStubPrecodeHeap).Select(h => h.MemoryRange).Distinct()]);

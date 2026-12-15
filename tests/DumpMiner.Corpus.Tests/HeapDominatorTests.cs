@@ -60,8 +60,9 @@ public sealed class HeapDominatorTests
         int[] mismatches = [.. Enumerable.Range(0, expected.Length).Where(node => (index.IsDeadEnd(node) ? referrer[node] : index.Dominator(node)) != expected[node])];
         Assert.True(mismatches.Length == 0, $"{mismatches.Length} of {expected.Length} nodes have another dominator, first {string.Join(", ", mismatches.Take(5))}");
 
-        var whole = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
-        long[] retained = whole.SumOverDominated(dominators.Graph.Size);
+        using var whole = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
+        using LargeArray<long> sums = whole.SumOverDominated(dominators.Graph.Size);
+        long[] retained = sums.Span.ToArray();
         Assert.All(Enumerable.Range(0, graph.NodeCount), node => Assert.Equal(retained[whole.Number(node)], index.Retained(node)));
         TestContext.Current.SendDiagnosticMessage(string.Create(CultureInfo.InvariantCulture, $"{id}: {index.KeptCount:N0} of {graph.NodeCount:N0} nodes kept"));
     }

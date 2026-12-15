@@ -1,7 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
@@ -44,6 +46,14 @@ public sealed partial class AnalysisTests
                     names.Any(n => n.Contains(name.Value, StringComparison.Ordinal) || name.Value.Contains(n, StringComparison.Ordinal)),
                     $"{finding.RuleId} quotes {name.Value}, which none of its subjects holds.");
             }
+        }
+
+        // A counter of objects lists the first of them by address, each once.
+        foreach (CounterEvidence counter in report.Evidence.Values.OfType<CounterEvidence>().Where(static c => c.Objects is not null))
+        {
+            ulong[] addresses = [.. counter.Objects!.Select(static o => Convert.ToUInt64(o.Address, 16))];
+            Assert.Equal(Math.Min(CounterEvidence.MaxObjects, counter.Value), addresses.Length);
+            Assert.Equal(addresses.Order().Distinct(), addresses);
         }
 
         string json = JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport);
@@ -97,6 +107,45 @@ public sealed partial class AnalysisTests
         Assert.IsType<ThreadGroupEvidence>(report.Evidence[crash.EvidenceIds[1]]);
         Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
         Assert.Equal([crash.Id], report.Verdict.FindingIds);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void DM0001_reports_threads_that_throw_one_type_in_one_method_as_one_finding(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["backingOff"] is null)
+        {
+            return;
+        }
+
+        var report = AnalysisRunner.CreateDefault().Analyze(
+            corpusCase.DumpPath,
+            new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0001" } },
+            TestContext.Current.CancellationToken);
+
+        // Four workers throw in one method and two in another: two findings, each naming all of its threads.
+        string type = corpusCase.Facts["exceptionType"]!.GetValue<string>();
+        JsonNode[] groups = [corpusCase.Facts["backingOff"]!, corpusCase.Facts["retrying"]!];
+        Assert.Equal(groups.Length, report.Findings.Count);
+        foreach (JsonNode group in groups)
+        {
+            string method = group["throwingMethod"]!.GetValue<string>();
+            string[] threads = [.. group["managedThreadIds"]!.AsArray().Select(t => t!.GetValue<int>()).Order().Select(t => t.ToString(CultureInfo.InvariantCulture))];
+            Finding finding = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(method)));
+            Assert.Equal([.. threads.Select(t => new Subject { Kind = SubjectKind.Thread, Id = t }), Subject.Type(type), Subject.Method(method)], finding.Subjects);
+            Assert.Equal($"Threads {List(threads)} were throwing {type} in {method} when the dump was taken.", finding.Message.Text);
+            Assert.Equal("Threads {0} were throwing {1} in {2} when the dump was taken.", finding.Message.Template);
+
+            var counter = Assert.IsType<CounterEvidence>(report.Evidence[finding.EvidenceIds[0]]);
+            Assert.Equal(("threads-throwing", threads.Length), (counter.Name, (int)counter.Value));
+            Assert.Equal(finding.EvidenceIds[0], finding.Message.Arguments[0].EvidenceId);
+            Evidence[] cited = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+            Assert.Equal(threads, cited.OfType<ExceptionEvidence>().Select(e => e.Thread!.ManagedThreadId.ToString(CultureInfo.InvariantCulture)));
+            Assert.Equivalent(threads, cited.OfType<ThreadGroupEvidence>().SelectMany(g => g.Threads).Select(t => t.ManagedThreadId.ToString(CultureInfo.InvariantCulture)), strict: true);
+        }
+
+        static string List(string[] items) => items.Length == 1 ? items[0] : $"{string.Join(", ", items[..^1])} and {items[^1]}";
     }
 
     // A rule that reads no heap must reach the same result without it. A rule that does must not rule its problem out

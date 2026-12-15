@@ -198,6 +198,7 @@ internal sealed class TimerLeakRule : IRule
             Name = "objects-kept-alive-by-timers",
             Value = owners.Count,
             Unit = CounterUnit.Count,
+            Objects = FirstObjects(context.Runtime.Heap, owners.Select(static o => o.Address)),
         });
         string bytesId = context.AddEvidence(new CounterEvidence
         {

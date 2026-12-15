@@ -195,7 +195,7 @@ the title.
 | `exception` | A managed exception, its stack, inner exceptions, and the thread it was thrown on. |
 | `lock-table` | Locks, their owners and their waiters. `sync-block` is a monitor on .NET 10 and earlier; `threading-lock` is a `System.Threading.Lock`, which also backs `Monitor` from .NET 11. |
 | `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps: the root's kind and name (not the thread, for a stack) and the steps' types, computed as an [owner signature](retained-report.md#signatures). The stack of a thread that runs no managed code is not a root ([`stack`](cli.md#stack-dump---thread-id)). |
-| `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). |
+| `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). A counter of objects lists them in `objects`, up to the first 20 by address, each to open or to give to SOS's `dumpobj`: the timers' objects, the unobserved faulted tasks, an event's subscribers, the objects of a type in the finalization queue and the HttpClient handlers a rule counts; `null` where the counter counts no objects. |
 | `async-calls` | Calls of an async method that wait for a task: the `method`, how many calls wait (`count`), and up to the first 100 of them by address (`calls`), each by the object that holds the call (the box of its state machine) and the task it `awaits`. |
 | `gc-state` | Server or workstation GC, the number of heaps, and the size of each generation. |
 | `activity` | The `System.Diagnostics.Activity` current on a thread: `traceId`, `spanId`, `parentSpanId` (null when not known, as for an activity that starts its trace), `operationName` (as the program set it, so untrusted, at most 256 characters; for an ASP.NET Core request it is `Microsoft.AspNetCore.Hosting.HttpRequestIn`), `startTime` (when the activity started, in UTC, with offset `+00:00`; null when not known), and the `thread`. |
@@ -313,10 +313,22 @@ Other documents share the report's `schemaVersion` and conventions:
   [the command-line tool](cli.md#types-dump));
 - the object list, written by `dumpminer objects --json`
   ([`object-list-report.schema.json`](../schemas/0.2/object-list-report.schema.json), described in
-  [the command-line tool](cli.md#objects-dump---type-name));
+  [the command-line tool](cli.md#objects-dump---type-name-objects-dump---min-bytes-n));
 - the object report, written by `dumpminer object --json`
   ([`object-report.schema.json`](../schemas/0.2/object-report.schema.json), described in
   [the command-line tool](cli.md#object-dump-address));
+- the string report, written by `dumpminer strings --json`
+  ([`string-report.schema.json`](../schemas/0.2/string-report.schema.json), described in
+  [the command-line tool](cli.md#strings-dump));
+- the sync block report, written by `dumpminer sync-blocks --json`
+  ([`sync-block-report.schema.json`](../schemas/0.2/sync-block-report.schema.json), described in
+  [the command-line tool](cli.md#sync-blocks-dump));
+- the heap verification report, written by `dumpminer verify-heap --json`
+  ([`heap-verification-report.schema.json`](../schemas/0.2/heap-verification-report.schema.json), described in
+  [the command-line tool](cli.md#verify-heap-dump));
+- the out-of-memory report, written by `dumpminer out-of-memory --json`
+  ([`out-of-memory-report.schema.json`](../schemas/0.2/out-of-memory-report.schema.json), described in
+  [the command-line tool](cli.md#out-of-memory-dump));
 - the method report, written by `dumpminer method --json`
   ([`method-report.schema.json`](../schemas/0.2/method-report.schema.json), described in
   [the command-line tool](cli.md#method-dump-address)), whose `method` is a method reference: name, signature, module, metadata token and method descriptor;
@@ -401,8 +413,20 @@ installed version. In .NET, `PublishedSchema` opens them.
 - New documents: the diff report of `dumpminer diff`, the retained report of
   `dumpminer retained`, the thread report of `dumpminer threads`, the type report
   of `dumpminer types`, the object list of `dumpminer objects`, the object report of `dumpminer object`, the method report of `dumpminer method`, the decompile report of `dumpminer decompile`, the metadata report of `dumpminer metadata`, the root path
-  report of `dumpminer roots`, and the results of the MCP server's tools,
-  `mcp-*.schema.json`.
+  report of `dumpminer roots`, the string report of `dumpminer strings`, the sync
+  block report of `dumpminer sync-blocks`, the heap verification report of
+  `dumpminer verify-heap`, the out-of-memory report of `dumpminer out-of-memory`,
+  and the results of the MCP server's tools, `mcp-*.schema.json`.
+- The type report counts dead objects, or all, one part of the heap, or each
+  method table apart: its `thresholds` give `liveness`, `generation` and
+  `byMethodTable`, each type its `methodTable` and `module` when listed by
+  method table and its `live` and `dead` objects with `liveness` `all`, and the report `allObjects`, every object
+  counted live, dead and as free space. The object list selects objects the
+  same way and by `methodTable` and `maxBytes`, and each object says whether it
+  is `live` (`null` where an object is read on its own). Each lock of the lock
+  report gives its `state` as the runtime keeps it; in `lock-table` evidence it
+  is `null`.
+- `counter` evidence lists the objects it counts in `objects`.
 - Root kind `multiple`: several roots keep an object alive and none of them
   alone does. Only the owners of a retained report use it; an `object-path`
   always starts at one root.
