@@ -1417,9 +1417,17 @@ test.describe('the explorer', () => {
                 // A lock reads by the first text its object holds, such as an account's name, once the object is read.
                 const boxes = section.locator(`.graph .node[data-threads="${String(owner)}"]`);
                 for (const address of addresses) {
+                    // The box and the label name the lock from the same read of its object, so the label is read after the box:
+                    // a box that names the lock by its text has a label that does too.
                     const label = section.locator(`.graph .edge-label[data-lock="${address}"]`).first();
-                    const named = id.startsWith('deadlock') ? await label.locator('.lock-name').textContent({ timeout: 15_000 }) : null;
+                    const deadlock = id.startsWith('deadlock');
+                    const deadlockName = deadlock ? await label.locator('.lock-name').textContent({ timeout: 15_000 }) : null;
                     const text = (await boxes.allTextContents()).join(' ');
+                    const named = deadlock
+                        ? deadlockName
+                        : (await label.locator('.lock-name').count()) > 0
+                          ? await label.locator('.lock-name').textContent()
+                          : null;
                     const quoted = named === null ? null : /“.*”/.exec(named)?.[0];
                     expect(
                         text.includes(`holds ${address}`) || (quoted != null && text.includes(`holds ${quoted}`)) || /and \d+ more/.test(text),
