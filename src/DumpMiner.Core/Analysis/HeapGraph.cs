@@ -1110,7 +1110,7 @@ internal sealed class HeapGraph
     /// </summary>
     internal static bool HoldsNoReferences(ClrThread thread, IEnumerable<ClrStackFrame> frames, int? protectedObjectsOffset) =>
         thread.GCMode == GCMode.Preemptive &&
-        frames.All(static frame => frame.Kind == ClrStackFrameKind.Runtime ? frame.FrameName == ThreadStartFrame : frame.Method is null) &&
+        frames.All(static frame => frame.Kind == ClrStackFrameKind.Runtime ? frame.FrameName == ThreadStartFrame : frame.Kind != ClrStackFrameKind.ManagedMethod && frame.Method is null) &&
         (protectedObjectsOffset is not { } offset ||
             (thread.Runtime.DataTarget.DataReader.ReadPointer(thread.Address + (ulong)offset, out ulong chain) && chain == 0));
 
