@@ -213,13 +213,16 @@ internal sealed class ExceptionStormRule : IRule
             return new RuledOut($"No exception that was thrown and dropped since the last garbage collection is on the heap. {since}");
         }
 
-        return new RuledOut(
-            $"At most {Count(most.Value.Count)} {most.Key.Type} objects were thrown in {most.Key.Method} and dropped since the last garbage "
-            + $"collection; a finding needs {Count(MinDropped)} of one type thrown in one method. {since}")
+        return new RuledOut($"{Largest(most.Value.Count, most.Key.Type, most.Key.Method)} {since}")
         {
             Subjects = [Subject.Type(most.Key.Type), Subject.Method(most.Key.Method)],
         };
     }
+
+    /// <summary>What the largest group of dropped exceptions holds, when it is too small for a finding.</summary>
+    internal static string Largest(int dropped, string type, string method) =>
+        $"At most {Count(dropped)} {type} {(dropped == 1 ? "object was" : "objects were")} thrown in {method} and dropped since the last "
+        + $"garbage collection; a finding needs {Count(MinDropped)} of one type thrown in one method.";
 
     /// <summary>The type of an exception and the method that threw it; null for one that was never thrown.</summary>
     private static Site? SiteOf(ClrException exception) =>
