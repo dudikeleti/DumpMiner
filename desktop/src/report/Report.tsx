@@ -13,6 +13,7 @@ import { messageSegments } from './message';
 import { reasonAdvice, reasonText } from './reasons';
 import { Breakable } from './Breakable';
 import { copyText, shellArgument } from './clipboard';
+import { showSettings } from '../app/SettingsDialog';
 
 type Open = (open: OpenEvidence) => void;
 
@@ -115,7 +116,7 @@ function HandOn({ report }: { report: AnalysisReport }) {
                 . An AI agent reads it through DumpMiner&apos;s MCP server: <span className="mono">open_dump</span>, then{' '}
                 <span className="mono">analyze_dump</span>, and <span className="mono">get_finding</span> for each finding.
             </p>
-            <div className="hand-on-actions">
+            <div className="setup-actions">
                 <Button className="react-aria-Button quiet" onPress={() => copy('the command', command)}>
                     Copy the command
                 </Button>
@@ -276,8 +277,10 @@ function NotAnalyzed({ report, onAgain }: { report: AnalysisReport; onAgain?: ((
     const retry = codes.has('dac-fetch-failed')
         ? 'Analysing again helps once this machine can reach the symbol server, or once the files are where the steps below say.'
         : codes.has('dac-unavailable-offline')
-          ? 'Analysing again helps once the files are where the steps below say.'
-          : null;
+          ? 'Analysing again helps once Settings let DumpMiner download from a symbol server, or once the files are where the steps below say.'
+          : codes.has('dac-not-found')
+            ? 'Analysing again helps once Settings name a symbol server that has this runtime build, or once the files are where the steps below say.'
+            : null;
     return (
         <div className="cols">
             <section className="box" aria-labelledby="what-happened">
@@ -289,9 +292,14 @@ function NotAnalyzed({ report, onAgain }: { report: AnalysisReport; onAgain?: ((
                 {retry !== null && onAgain !== undefined && (
                     <>
                         <p className="small">{retry}</p>
-                        <Button className="react-aria-Button" onPress={onAgain}>
-                            Analyse again
-                        </Button>
+                        <div className="setup-actions">
+                            <Button className="react-aria-Button" onPress={onAgain}>
+                                Analyse again
+                            </Button>
+                            <Button className="react-aria-Button quiet" onPress={() => showSettings(true)}>
+                                Choose the symbol server
+                            </Button>
+                        </div>
                     </>
                 )}
             </section>

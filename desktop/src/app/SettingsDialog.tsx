@@ -15,6 +15,7 @@ import {
 } from 'react-aria-components';
 import { choiceName, FOLLOW_DESCRIPTION, parseThemeChoice, setThemeChoice, THEME_CHOICES, useThemeChoice } from '../themes/theme';
 import { setShowCheckIds, useShowCheckIds } from './expert';
+import { SymbolSettings } from './SymbolSettings';
 
 const listeners = new Set<() => void>();
 let open = false;
@@ -41,7 +42,7 @@ const useSettingsOpen = (): boolean =>
         () => open,
     );
 
-/** How the screens look, beyond the expert view and AI help, which have settings of their own. */
+/** How the screens look and where dumps get what this machine lacks; the expert view and AI help have settings of their own. */
 export function SettingsDialog() {
     const isOpen = useSettingsOpen();
     const checkIds = useShowCheckIds();
@@ -84,6 +85,7 @@ export function SettingsDialog() {
                             follows its name in the report and in the list of checks. The expert view shows them either way.
                         </Text>
                     </SwitchField>
+                    <SymbolSettings />
                 </Dialog>
             </Modal>
         </ModalOverlay>

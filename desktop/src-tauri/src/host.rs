@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 /// The longest line the page may send. Requests are small; documents only come the other way.
@@ -287,17 +287,88 @@ pub fn executable(app: &AppHandle) -> Result<PathBuf, String> {
     }
 }
 
+/// Where the host gets what a dump needs and this machine lacks, as the page's settings chose it (src/app/symbols.ts):
+/// the command-line tool's `--offline`, or the `--symbol-server` options in the order they are asked. No server and
+/// not offline is the host's default, Microsoft's public symbol server.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Symbols {
+    #[serde(default)]
+    pub offline: bool,
+    #[serde(default)]
+    pub servers: Vec<String>,
+}
+
+/// The most symbol servers the settings name: the organization's and Microsoft's.
+const MAX_SYMBOL_SERVERS: usize = 2;
+
+/// The longest symbol server address the settings take.
+const MAX_SERVER_LENGTH: usize = 2048;
+
 /// The host's arguments. Builds for development and tests may add options with `DUMPMINER_HOST_ARGS`, such as
 /// `--offline`.
-pub fn options() -> Vec<String> {
-    #[allow(unused_mut)]
+pub fn options(symbols: &Symbols) -> Result<Vec<String>, String> {
     let mut args = vec!["host".to_owned()];
+    if symbols.offline && !symbols.servers.is_empty() {
+        return Err("Offline, the host asks no symbol server.".to_owned());
+    }
+
+    if symbols.servers.len() > MAX_SYMBOL_SERVERS {
+        return Err(format!("At most {MAX_SYMBOL_SERVERS} symbol servers."));
+    }
+
+    if symbols.offline {
+        args.push("--offline".to_owned());
+    }
+
+    for server in &symbols.servers {
+        check_server(server)?;
+        args.push("--symbol-server".to_owned());
+        args.push(server.clone());
+    }
+
     #[cfg(any(debug_assertions, feature = "smoke-test"))]
     if let Ok(extra) = std::env::var("DUMPMINER_HOST_ARGS") {
         args.extend(extra.split_whitespace().map(str::to_owned));
     }
 
-    args
+    Ok(args)
+}
+
+/// Refuses a symbol server the host would refuse too, before it starts: HTTPS, or HTTP to this machine, with no user
+/// name in the address and nothing that is not printable.
+fn check_server(server: &str) -> Result<(), String> {
+    let refuse = || {
+        Err(format!(
+            "{server:?} is no symbol server address: use https://, or http:// for a server on this machine."
+        ))
+    };
+    if server.is_empty() || server.len() > MAX_SERVER_LENGTH || server.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return refuse();
+    }
+
+    let rest = if let Some(rest) = server.strip_prefix("https://") {
+        rest
+    } else if let Some(rest) = server.strip_prefix("http://") {
+        let local = ["localhost", "127.0.0.1", "[::1]"].iter().any(|host| {
+            rest.strip_prefix(host)
+                .is_some_and(|after| after.is_empty() || after.starts_with([':', '/']))
+        });
+        if !local {
+            return refuse();
+        }
+
+        rest
+    } else {
+        return refuse();
+    };
+
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return refuse();
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -315,6 +386,75 @@ mod tests {
         assert!(check_line("{}\n{}").is_err());
         assert!(check_line("{}\r").is_err());
         assert!(check_line(&"x".repeat(MAX_LINE_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn the_symbol_settings_become_the_command_line_tools_options() {
+        let base = options(&Symbols::default()).unwrap();
+        assert_eq!(base[0], "host");
+        let extra = base.len() - 1;
+        let offline = options(&Symbols {
+            offline: true,
+            servers: vec![],
+        })
+        .unwrap();
+        assert_eq!(offline[1..offline.len() - extra], ["--offline"]);
+        let own = "https://symbols.example.com/store".to_owned();
+        let microsoft = "https://msdl.microsoft.com/download/symbols/".to_owned();
+        let servers = options(&Symbols {
+            offline: false,
+            servers: vec![own.clone(), microsoft.clone()],
+        })
+        .unwrap();
+        assert_eq!(
+            servers[1..servers.len() - extra],
+            ["--symbol-server", own.as_str(), "--symbol-server", microsoft.as_str()]
+        );
+        let local = options(&Symbols {
+            offline: false,
+            servers: vec!["http://localhost:8080/symbols".to_owned()],
+        })
+        .unwrap();
+        assert_eq!(local[1..3], ["--symbol-server", "http://localhost:8080/symbols"]);
+    }
+
+    #[test]
+    fn a_symbol_server_the_host_would_refuse_is_refused_before_it_starts() {
+        for server in [
+            "",
+            "http://symbols.example.com/",
+            "http://localhost.example.com/",
+            "ftp://symbols.example.com/",
+            "https://user:secret@symbols.example.com/",
+            "https://",
+            "https://symbols.example.com/a b",
+            "https://symbols.example.com/\n--offline",
+        ] {
+            assert!(
+                options(&Symbols {
+                    offline: false,
+                    servers: vec![server.to_owned()]
+                })
+                .is_err(),
+                "{server:?} passed"
+            );
+        }
+
+        let three = vec!["https://a.example/".to_owned(); 3];
+        assert!(
+            options(&Symbols {
+                offline: false,
+                servers: three
+            })
+            .is_err()
+        );
+        assert!(
+            options(&Symbols {
+                offline: true,
+                servers: vec!["https://a.example/".to_owned()]
+            })
+            .is_err()
+        );
     }
 
     #[test]

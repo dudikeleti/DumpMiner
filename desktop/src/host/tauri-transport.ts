@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import type { HostSymbols } from './symbol-options';
 import type { Transport } from './transport';
 
 /** What the shell sends on the host's channel (src-tauri/src/host.rs). */
@@ -7,8 +8,11 @@ type HostEvent = { event: 'line'; line: string } | { event: 'exit'; code: number
 /** Whether the page runs in the app's window rather than in a browser. */
 export const inTauri = (): boolean => '__TAURI_INTERNALS__' in globalThis;
 
-/** The shell: it starts `dumpminer host` and passes lines both ways without changing them. */
-export function tauriTransport(): Transport {
+/**
+ * The shell: it starts `dumpminer host`, with the symbol servers the settings chose, and passes lines both ways without
+ * changing them.
+ */
+export function tauriTransport(symbols: HostSymbols): Transport {
     return {
         async start(onLine, onClose) {
             const events = new Channel<HostEvent>();
@@ -19,7 +23,7 @@ export function tauriTransport(): Transport {
                     onClose(message.code === null ? 'The DumpMiner host ended.' : `The DumpMiner host ended with exit code ${message.code}.`);
                 }
             };
-            await invoke('host_start', { events });
+            await invoke('host_start', { events, symbols });
         },
         async send(line) {
             await invoke('host_send', { line });

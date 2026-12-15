@@ -189,7 +189,7 @@ describe('Report', () => {
         expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />))).toContain('dumpminer analyze "C:\\dumps\\my shop.dmp" --json');
     });
 
-    it('offers to analyse a dump again when the DAC could not be downloaded, and only then', () => {
+    it('offers to analyse a dump again, and to choose the symbol server, when the DAC could not be had yet, and only then', () => {
         const report = sample();
         Object.assign(report.verdict, { kind: 'not-analyzed', findingIds: [], text: 'The dump was not analysed.' });
         Object.assign(report, { findings: [], links: [] });
@@ -204,10 +204,13 @@ describe('Report', () => {
         };
         expect(again('dac-fetch-failed')).toBe(true);
         expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />))).toContain(
-            'Analysing again helps once this machine can reach the symbol server, or once the files are where the steps below say.Analyse again',
+            'Analysing again helps once this machine can reach the symbol server, or once the files are where the steps below say.Analyse againChoose the symbol server',
         );
         expect(again('dac-unavailable-offline')).toBe(true);
-        expect(again('dac-not-found')).toBe(false);
+        expect(again('dac-not-found')).toBe(true);
+        expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />))).toContain(
+            'Analysing again helps once Settings name a symbol server that has this runtime build, or once the files are where the steps below say.',
+        );
         expect(again('cross-platform')).toBe(false);
     });
 

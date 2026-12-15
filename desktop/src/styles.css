@@ -1092,6 +1092,22 @@ pre.sent:focus-visible {
     inline-size: 100%;
 }
 
+/* What a group of choices is for, under its label and above the choices. */
+.places > [slot='description'] {
+    display: block;
+    margin-block-end: 0.5rem;
+}
+
+.field .row {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.field .row .react-aria-Input {
+    inline-size: auto;
+    min-inline-size: 0;
+}
+
 .react-aria-TextArea {
     font: inherit;
     color: var(--text);
@@ -1284,13 +1300,6 @@ pre.sent:focus-visible {
 }
 
 /* The way to the same report outside the app. */
-.hand-on-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-block-start: 0.5rem;
-}
-
 .hand-on p[role='status']:empty {
     display: none;
 }

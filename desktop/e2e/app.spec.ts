@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, readdirSync, statSync, truncateSync } from 'n
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, join } from 'node:path';
-import { crashAfterRule, hangTimeLimitSeconds } from '../playwright.config';
+import { crashAfterRule, hangTimeLimitSeconds, hostArgs } from '../playwright.config';
 import { expectExplorer, expectGraphTextFits, exploreWithCli } from './explorer';
 import {
     analyze,
@@ -672,6 +672,71 @@ test('a dump that does not exist shows the host error, and the user can go back'
 
 test.describe('on the corpus', () => {
     test.skip(!corpus, 'Set DUMPMINER_CORPUS to a generated corpus to run these tests.');
+
+    test('deadlock.net11.0: Settings choose the symbol server from a closed list, and the host starts again with it once no dump is open', async ({ page }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        const extra = hostArgs.split(' ').filter(Boolean);
+        const offline = ['host', ...(extra.includes('--offline') ? [] : ['--offline']), ...extra];
+        const relay = () => page.evaluate(async () => (await (await fetch('/__dumpminer/args')).json()) as { args: string[]; started: number });
+        await openPage(page);
+        const first = await relay();
+        expect(first.args).toEqual(['host', ...extra]);
+
+        await page.getByRole('button', { name: 'Settings' }).click();
+        const settings = page.getByRole('dialog', { name: 'Settings' });
+        const servers = settings.getByRole('radiogroup', { name: 'Symbol server' });
+        const status = settings.getByRole('status');
+        await expect(servers.getByRole('radio')).toHaveCount(4);
+        await expect(servers.getByRole('radio', { name: "Microsoft's public symbol server" })).toBeChecked();
+        await expect(servers).toHaveAccessibleDescription(/Your application's own files are never asked for\.$/);
+        await expect(status).toHaveText("In use now: Microsoft's public symbol server.");
+        await expectAccessible(page);
+
+        // An address the host would refuse is refused here, and the host that runs stays.
+        await servers.getByText("Only my organization's server", { exact: true }).click();
+        await expect(status).toHaveText("In use now: Microsoft's public symbol server. Your choice needs the server's address first.");
+        const address = settings.getByRole('textbox', { name: "Your organization's symbol server" });
+        await address.fill('http://symbols.example.com/');
+        await settings.getByRole('button', { name: 'Use this server' }).click();
+        await expect(settings.getByText('Use https://: plain http:// is taken only for a server on this machine.')).toBeVisible();
+        await expectAccessible(page);
+        expect((await relay()).started).toBe(first.started);
+
+        // With no dump open, the host starts again at once, with the server.
+        await address.fill('https://symbols.example.com/');
+        await settings.getByRole('button', { name: 'Use this server' }).click();
+        await expect(status).toHaveText('In use now: https://symbols.example.com/.');
+        expect(await relay()).toEqual({ args: ['host', '--symbol-server', 'https://symbols.example.com/', ...extra], started: first.started + 1 });
+        await settings.getByRole('button', { name: 'Done' }).click();
+
+        await page.getByLabel('Full path of a dump on this machine').fill(dump);
+        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
+        await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+
+        // With a dump open, another choice waits: the dump keeps the host it opened with.
+        await page.getByRole('button', { name: 'Settings' }).click();
+        await servers.getByText('Nothing from the network (offline)', { exact: true }).click();
+        await expect(status).toHaveText(
+            'In use now: https://symbols.example.com/. Your choice takes over once no dump is open: DumpMiner starts again for it, and a dump open now keeps what it opened with.',
+        );
+        await settings.getByRole('button', { name: 'Done' }).click();
+        await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeVisible();
+        await expect(page.getByRole('status')).toContainText('Done');
+        expect((await relay()).started).toBe(first.started + 1);
+
+        await page.getByRole('button', { name: 'Open another dump' }).click();
+        await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible({ timeout: 60_000 });
+        expect(await relay()).toEqual({ args: offline, started: first.started + 2 });
+        await page.getByRole('button', { name: 'Settings' }).click();
+        await expect(status).toHaveText('In use now: this machine and the symbol cache only, offline.');
+
+        // The next start keeps the choice.
+        await openPage(page);
+        expect((await relay()).args).toEqual(offline);
+        await page.getByRole('button', { name: 'Settings' }).click();
+        await expect(servers.getByRole('radio', { name: 'Nothing from the network (offline)' })).toBeChecked();
+    });
 
     test('when the host ends during an analysis, the page says so, and starting again opens dumps again', async ({ page }) => {
         const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
