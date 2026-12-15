@@ -242,7 +242,8 @@ const UNWIND_NOTES: Record<UnwindNote, string> = {
     'not-progressing': 'unwinding did not move up the stack: the stack is damaged, or the unwind information does not match the code',
     'managed-code-not-listed': 'its caller is managed code that the runtime’s walk does not list',
     'passed-managed-frame': 'unwinding went past a managed frame without reaching managed code, so it does not match the runtime’s walk',
-    'no-caller-registers': 'native code called it, and the runtime kept no record of the caller’s registers',
+    'no-caller-registers':
+        'native code called it; the runtime kept no record of the caller’s registers, and DumpMiner reads unwind information only for precompiled methods',
     'too-many-frames': 'the thread has more native frames than DumpMiner reads',
 };
 

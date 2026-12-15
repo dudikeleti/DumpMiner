@@ -54,7 +54,7 @@ public sealed class MarkdownStackWriterTests
     [Theory]
     [InlineData(UnwindNote.ImageNotFound, "its module is not in the dump, and no file of the same build was found")]
     [InlineData(UnwindNote.NotInModule, "its code is in no module")]
-    [InlineData(UnwindNote.NoCallerRegisters, "native code called it, and the runtime kept no record of the caller's registers.")]
+    [InlineData(UnwindNote.NoCallerRegisters, "native code called it; the runtime kept no record of the caller's registers, and DumpMiner reads unwind information only for precompiled methods.")]
     public void Where_unwinding_stopped_is_said_with_why(UnwindNote note, string text)
     {
         StackReport report = Golden();

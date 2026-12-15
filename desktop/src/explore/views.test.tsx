@@ -351,7 +351,7 @@ describe('ThreadsView', () => {
             ', native code, named by the nearest function its module exports before it, where the thread was interrupted, as by a signal or an exception',
         );
         expect(unwindNoteWords('no-caller-registers')).toBe(
-            'The native frames past this one are not shown: native code called it, and the runtime kept no record of the caller’s registers.',
+            'The native frames past this one are not shown: native code called it; the runtime kept no record of the caller’s registers, and DumpMiner reads unwind information only for precompiled methods.',
         );
         expect(unwindNoteWords('from-a-newer-engine')).toBe('The native frames past this one are not shown: native unwinding could not go on.');
         expect(foundByWords('from-a-newer-engine')).toBe('found by native unwinding');

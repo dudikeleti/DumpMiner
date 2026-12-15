@@ -377,15 +377,23 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   the function table says where a function starts, and a frame in a function the
   module does not export is named by the nearest export before it only when no
   other function starts between them, with `symbolIsExact` false.
+- The runtime keeps no record of the native code that called the outermost
+  managed frame, such as the runtime code that runs the program's entry point.
+  When that frame's method was precompiled, the unwind information its module
+  holds for the method finds the caller, and native frames go on from there.
 - Nothing is guessed: where unwinding cannot go on, the last frame it reached has
-  an `unwindNote` that says why, and no frame past it is shown. The managed frame
-  that native code called last has `no-caller-registers` when no transition
-  frame recorded the caller's registers, as for the program's entry point.
+  an `unwindNote` that says why, and no frame past it is shown. The outermost
+  managed frame has `no-caller-registers` when native code called it and neither
+  a transition frame nor precompiled unwind information gives the caller's
+  registers, as for an entry point compiled at run time.
 
 The corpus tests compare every native frame of every thread of every corpus dump
-of Linux with gdb's, and of Windows with cdb's, by instruction and stack pointer:
-up to the first managed frame, which neither unwinds, and on a thread that runs
-no managed code, every frame.
+with the platform's native debugger, by instruction and stack pointer: of Linux
+with gdb's, up to the first managed frame, which gdb does not unwind, and on a
+thread that runs no managed code, every frame; of Windows with cdb's, which
+unwinds managed code with the runtime's help, every frame. Another test unwinds
+every thread over the dump's memory with bytes changed: each walk ends with a
+note, and none fails.
 
 ```sh
 dumpminer stack app.dmp --thread 7

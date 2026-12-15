@@ -87,7 +87,8 @@ public enum UnwindNote
 
     /// <summary>
     /// A managed frame whose caller is native code: the runtime keeps no record of the caller's registers there, and
-    /// DumpMiner does not unwind managed code itself, so the native frames past it are not shown.
+    /// DumpMiner unwinds managed code only where its module holds precompiled unwind information, so the native frames
+    /// past it are not shown.
     /// </summary>
     NoCallerRegisters,
 

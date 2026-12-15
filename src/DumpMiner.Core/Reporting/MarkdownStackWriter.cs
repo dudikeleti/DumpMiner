@@ -202,7 +202,7 @@ public static class MarkdownStackWriter
         UnwindNote.NotProgressing => "unwinding did not move up the stack: the stack is damaged, or the unwind information does not match the code.",
         UnwindNote.ManagedCodeNotListed => "its caller is managed code that the runtime's walk does not list.",
         UnwindNote.PassedManagedFrame => "unwinding went past a managed frame without reaching managed code, so it does not match the runtime's walk.",
-        UnwindNote.NoCallerRegisters => "native code called it, and the runtime kept no record of the caller's registers.",
+        UnwindNote.NoCallerRegisters => "native code called it; the runtime kept no record of the caller's registers, and DumpMiner reads unwind information only for precompiled methods.",
         UnwindNote.TooManyFrames => "the thread has more native frames than DumpMiner reads.",
         _ => $"{Words(note)}.",
     };
