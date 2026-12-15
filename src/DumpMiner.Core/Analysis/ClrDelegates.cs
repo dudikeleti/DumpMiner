@@ -63,7 +63,7 @@ internal static class ClrDelegates
     }
 
     /// <summary>
-    /// The method a delegate that is not multicast calls; null when the runtime names none, as for a dynamic method. An
+    /// The method a delegate that is not multicast calls; null when the runtime names none. An
     /// instance delegate keeps its method's code in <c>_methodPtr</c>; a static one keeps a thunk there, and the method's
     /// code in <c>_methodPtrAux</c>.
     /// </summary>

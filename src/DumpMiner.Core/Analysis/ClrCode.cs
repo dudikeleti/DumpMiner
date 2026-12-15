@@ -10,14 +10,17 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// Names the method at a code address. For an address that is not jitted code, ClrMD asks the DAC for a code header,
-/// and the DAC of .NET 10 and 11 crashes the process when the address is the stub precode of a dynamic method, such as
-/// the delegates ASP.NET Core and Entity Framework Core compile from expressions. So an address in a stub precode heap
-/// is read here: the stub loads its method desc from a data slot it addresses, and only that method desc goes to the
-/// runtime, which names the methods of P/Invoke and other stubs and no dynamic method.
+/// and the DAC of .NET 10 and 11 crashes the process on a return buffer stub: the stub precode through which a delegate
+/// calls a static method closed over its first argument that returns a struct through a hidden buffer, as the delegates
+/// ASP.NET Core compiles for async actions do. So an address in a stub precode heap is read here, and only the method
+/// desc the stub keeps goes to the runtime.
 /// </summary>
 internal static class ClrCode
 {
     private const int StubCodeBytes = 7;
+
+    // The stub precode type of a return buffer stub, whose secret parameter is its own data: the target, then the method desc.
+    private const ulong ReturnBufferStub = 0x08;
 
     private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> StubHeaps = new();
 
@@ -34,20 +37,32 @@ internal static class ClrCode
             return runtime.GetMethodByInstructionPointer(address);
         }
 
-        IDataReader reader = runtime.DataTarget.DataReader;
-        Span<byte> code = stackalloc byte[StubCodeBytes];
-        return reader.Read(address, code) == code.Length
-            && MethodDescSlot(reader.Architecture, address, code) is { } slot
-            && reader.ReadPointer(slot) is not 0 and var methodDesc
-                ? runtime.GetMethodByHandle(methodDesc)
-                : null;
+        return StubMethodDesc(runtime.DataTarget.DataReader, address) is { } methodDesc ? runtime.GetMethodByHandle(methodDesc) : null;
     }
 
     /// <summary>
-    /// Where the stub precode at <paramref name="address"/> keeps its method desc, from the stub's first instruction:
-    /// <c>mov r10, [rip+disp32]</c> on x64 and <c>ldr x10, literal</c> on Arm64; null for any other code.
+    /// The method desc the stub precode at <paramref name="address"/> keeps; null when it keeps none or the code is not
+    /// a stub precode. A stub's data is its secret parameter, its target and its type, each a pointer.
     /// </summary>
-    public static ulong? MethodDescSlot(Architecture architecture, ulong address, ReadOnlySpan<byte> code) => architecture switch
+    public static ulong? StubMethodDesc(IDataReader reader, ulong address)
+    {
+        Span<byte> code = stackalloc byte[StubCodeBytes];
+        if (reader.Read(address, code) != code.Length || DataSlot(reader.Architecture, address, code) is not { } data)
+        {
+            return null;
+        }
+
+        ulong pointer = (ulong)reader.PointerSize;
+        ulong secret = reader.ReadPointer(data);
+        ulong methodDesc = reader.ReadPointer(data + (2 * pointer)) == ReturnBufferStub ? reader.ReadPointer(secret + pointer) : secret;
+        return methodDesc == 0 ? null : methodDesc;
+    }
+
+    /// <summary>
+    /// Where the stub precode at <paramref name="address"/> keeps its data, from the stub's first instruction, which loads
+    /// the secret parameter: <c>mov r10, [rip+disp32]</c> on x64 and <c>ldr x10, literal</c> on Arm64; null for any other code.
+    /// </summary>
+    public static ulong? DataSlot(Architecture architecture, ulong address, ReadOnlySpan<byte> code) => architecture switch
     {
         Architecture.X64 when code is [0x4C, 0x8B, 0x15, _, _, _, _, ..] =>
             address + StubCodeBytes + (ulong)(long)BinaryPrimitives.ReadInt32LittleEndian(code[3..]),

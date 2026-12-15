@@ -8,7 +8,7 @@ namespace DumpMiner.Tests.Corpus;
 
 /// <summary>
 /// The methods of code addresses in stub precode heaps, where ClrMD's own lookup asks the DAC for a code header and the
-/// DAC of .NET 10 and 11 crashes the process on the stub of a dynamic method.
+/// DAC of .NET 10 and 11 crashes the process on a return buffer stub.
 /// </summary>
 public sealed class StubPrecodeTests
 {
@@ -16,8 +16,8 @@ public sealed class StubPrecodeTests
 
     /// <summary>
     /// Every stub whose method desc the runtime names, mostly P/Invoke and QCall stubs, names the method ClrMD names. The
-    /// stubs are found by probing every 4 bytes of the stub heaps; ClrMD is asked only about stubs the runtime names a
-    /// method for, because a dynamic method's stub would end the test process.
+    /// stubs are found by probing every 4 bytes of the stub heaps; ClrMD is asked only about stubs whose secret parameter
+    /// is a method desc the runtime names, because a return buffer stub would end the test process.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
@@ -37,7 +37,7 @@ public sealed class StubPrecodeTests
             for (ulong address = heap.Start; address + (ulong)code.Length <= heap.End; address += 4)
             {
                 if (reader.Read(address, code) != code.Length
-                    || ClrCode.MethodDescSlot(reader.Architecture, address, code) is not { } slot
+                    || ClrCode.DataSlot(reader.Architecture, address, code) is not { } slot
                     || runtime.GetMethodByHandle(reader.ReadPointer(slot)) is not { } method)
                 {
                     continue;
@@ -53,12 +53,14 @@ public sealed class StubPrecodeTests
     }
 
     /// <summary>
-    /// ASP.NET Core compiles the call of an async controller action from an expression, and the delegate it keeps calls
-    /// the dynamic method's stub precode. The delegate names no method, and the object report reads it.
+    /// ASP.NET Core compiles the call of an async controller action into a dynamic method closed over its first argument
+    /// that returns a struct, so the delegate it keeps calls a return buffer stub, the stub ClrMD's lookup crashes on. The
+    /// stub's method desc is the one the dynamic method's own handle holds, and the delegate's method is the one the
+    /// runtime names for it.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
-    public void A_delegate_to_a_dynamic_method_names_no_method(string id)
+    public void A_return_buffer_stub_keeps_the_method_desc_of_the_method_it_calls(string id)
     {
         var corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Scenario == "aspnetcore-slow-dependency", "Only the asynchronous action compiles a delegate that calls a stub.");
@@ -74,8 +76,10 @@ public sealed class StubPrecodeTests
             Assert.Contains(stubHeaps, h => h.Contains(code));
             ClrObject dynamicMethod = executor.ReadObjectField(dump.RuntimeMajorVersion >= 11 ? "_helperObject" : "_methodBase");
             Assert.Equal("System.Reflection.Emit.DynamicMethod", dynamicMethod.Type?.Name);
-            Assert.Null(ClrDelegates.Method(executor));
-            Assert.Null(ClrCode.MethodAt(runtime, code));
+            ulong methodDesc = dynamicMethod.ReadObjectField("_methodHandle").ReadField<ulong>("m_value");
+
+            Assert.Equal(methodDesc, ClrCode.StubMethodDesc(runtime.DataTarget.DataReader, code));
+            Assert.Equal(runtime.GetMethodByHandle(methodDesc)?.MethodDesc, ClrDelegates.Method(executor)?.MethodDesc);
         }
     }
 
