@@ -79,8 +79,7 @@ internal sealed class HeapGraph
     private readonly Func<ClrType, bool>? _collect;
     private readonly ulong _collectMinSize;
     private readonly Dictionary<ulong, bool>? _collectedTypes;
-    private readonly List<(ulong Address, ulong Size)>? _collected;
-    private readonly List<HeapRoot>? _collectedRoots;
+    private readonly CollectedObject? _collected;
     private readonly HashSet<ulong> _walkedSegments = [];
     private readonly CancellationToken _cancellationToken;
     private readonly ThreadStaticDefinitions? _threadStatics;
@@ -97,15 +96,23 @@ internal sealed class HeapGraph
     /// <param name="runtime">The runtime whose heap to follow.</param>
     /// <param name="cancellationToken">Cancels the walk and later queries.</param>
     /// <param name="takeCensus">Whether to count the live objects of each type, for <see cref="Census"/>.</param>
-    /// <param name="collect">Which types' live objects to keep, for <see cref="Collected"/>; null for none.</param>
-    /// <param name="collectMinSize">The size from which <paramref name="collect"/> keeps an object, in bytes.</param>
-    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken, bool takeCensus = false, Func<ClrType, bool>? collect = null, ulong collectMinSize = 0)
+    /// <param name="collect">Which types' live objects to hand to <paramref name="collected"/>; null for none.</param>
+    /// <param name="collectMinSize">The size from which <paramref name="collect"/> picks an object, in bytes.</param>
+    /// <param name="collected">
+    /// Receives each live object <paramref name="collect"/> picks, as the graph first reaches it; needed with it.
+    /// </param>
+    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken, bool takeCensus = false, Func<ClrType, bool>? collect = null, ulong collectMinSize = 0, CollectedObject? collected = null)
     {
+        if ((collect is null) != (collected is null))
+        {
+            throw new ArgumentException("A heap graph that collects objects needs both what to collect and where to hand them.", nameof(collected));
+        }
+
         _collectMinSize = collectMinSize;
         _heap = runtime.Heap;
         _census = takeCensus ? [] : null;
         _collect = collect;
-        (_collectedTypes, _collected, _collectedRoots) = collect is null ? (null, null, null) : (new Dictionary<ulong, bool>(), new List<(ulong, ulong)>(), new List<HeapRoot>());
+        (_collectedTypes, _collected) = collect is null ? (null, null) : (new Dictionary<ulong, bool>(), collected);
         _reader = runtime.DataTarget.DataReader;
         _pointerSize = _reader.PointerSize;
         _cancellationToken = cancellationToken;
@@ -139,15 +146,6 @@ internal sealed class HeapGraph
 
     /// <summary>The number and bytes of the live objects of each type; null unless the graph was built to take a census.</summary>
     internal IEnumerable<TypeTally>? Census => _census?.Values;
-
-    /// <summary>The live objects of the types the graph was built to collect, in the order it reached them; null when it collects none.</summary>
-    internal List<(ulong Address, ulong Size)>? Collected => _collected;
-
-    /// <summary>For each object of <see cref="Collected"/>, at the same position, the root that first reached it.</summary>
-    internal IReadOnlyList<HeapRoot>? CollectedRoots => _collectedRoots;
-
-    /// <summary>The method tables of the collected types that the graph reached an object of; empty when it collects none.</summary>
-    internal IEnumerable<ulong> CollectedMethodTables => _collectedTypes?.Where(static t => t.Value).Select(static t => t.Key) ?? [];
 
     /// <summary>
     /// <see cref="Census"/> by full type name: types of the same name, such as one per application domain or load
@@ -803,8 +801,7 @@ internal sealed class HeapGraph
 
                 if (_collected is not null && size >= _collectMinSize && Collects(type))
                 {
-                    _collected.Add((address, size));
-                    _collectedRoots!.Add(root);
+                    _collected(address, size, type, root);
                 }
 
                 Record(obj, size, type, root, frame.Referrer);
@@ -1424,6 +1421,9 @@ internal interface IChildVisitor
     /// <summary>The next references; the span is valid only during the call.</summary>
     void Visit(scoped ReadOnlySpan<ulong> children);
 }
+
+/// <summary>Receives a live object that a <see cref="HeapGraph"/> collects, with the root that first reached it.</summary>
+internal delegate void CollectedObject(ulong address, ulong size, ClrType type, HeapRoot root);
 
 /// <summary>A GC root the heap was followed from. <c>Name</c> is <c>Namespace.Type.Field</c> for a static or thread-static field.</summary>
 internal sealed record HeapRoot(RootKind Kind, string Name, ulong Object)
