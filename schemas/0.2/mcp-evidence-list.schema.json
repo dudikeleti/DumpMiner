@@ -839,7 +839,7 @@
                 }
               },
               "recursionSource": {
-                "description": "Where Recursion was read: from the thread's stack walk, or, when the walk stopped before the recursion, from return addresses in the thread's stack memory. Null when Recursion is empty.",
+                "description": "Where recursion was read: from the thread's stack walk, or, when the walk stopped before the recursion, from return addresses in the thread's stack memory. Null when recursion is empty.",
                 "oneOf": [
                   {
                     "const": "stack-walk",

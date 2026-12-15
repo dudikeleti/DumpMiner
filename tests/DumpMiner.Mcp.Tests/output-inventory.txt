@@ -266,6 +266,9 @@ ILToNative.end                           dump-name
 ILToNative.ilOffset                      dump-name
 ILToNative.kind                          generated
 ILToNative.start                         dump-name
+ListPage.skip                            generated
+ListPage.total                           generated
+ListPage.truncated                       generated
 LiveHeapTotals.liveBytes                 generated
 LiveHeapTotals.liveObjects               generated
 LiveHeapTotals.typeCount                 generated

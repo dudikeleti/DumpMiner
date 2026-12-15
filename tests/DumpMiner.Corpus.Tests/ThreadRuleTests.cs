@@ -114,6 +114,40 @@ public sealed class ThreadRuleTests
             contention.Message.Text);
     }
 
+    // A finalizer in Thread.Sleep is blocked when its code passes the infinite timeout, read from the dump or, where a
+    // heap dump lacks the module's image, as on Windows, from the same build of the module's file, which the finding
+    // then cites; one that sleeps for a while is slow, not blocked.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_finalizer_is_blocked_when_its_code_sleeps_for_good_and_slow_when_it_sleeps_for_a_while(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario is not ("finalizer-asleep" or "slow-finalizer"))
+        {
+            return;
+        }
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        AnalysisReport report = Analyze(corpusCase);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
+        ThreadActivity finalizer = Assert.Single(new ThreadStacks(session.Runtime!, cancellationToken).Activities, static a => a.Thread.IsFinalizer);
+        SleepCheck sleep = Assert.IsType<SleepCheck>(finalizer.CheckSleep(session));
+        RuleRun run = report.Rules.Single(r => r.RuleId == "DM0005");
+        if (corpusCase.Scenario == "slow-finalizer")
+        {
+            Assert.False(sleep.ForGood);
+            Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
+            Assert.EndsWith("which sleeps, not blocked: nowhere does its code pass Thread.Sleep the infinite timeout as a constant.", run.Message);
+            return;
+        }
+
+        Assert.True(sleep.ForGood);
+        Finding finding = Assert.Single(report.Findings, f => f.RuleId == "DM0005");
+        Assert.Contains("waiting for a sleep with no timeout to end", finding.Message.Text, StringComparison.Ordinal);
+        int cited = finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>().Count(static c => c.Name == "sleeps-read-outside-the-dump");
+        Assert.Equal(sleep.FileSource is null ? 0 : 1, cited);
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void An_unhandled_exception_on_linux_is_tied_to_the_signal_that_ended_the_process(string id)
