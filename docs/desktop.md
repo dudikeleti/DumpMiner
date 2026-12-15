@@ -168,9 +168,11 @@ the report's evidence show goes to its own view, and back and forward (the
 buttons, Alt ← and Alt →, ⌘ [ and ⌘ ] on a Mac, or the mouse's buttons)
 return through the places visited. A report whose checks found nothing, or
 could not decide, points to these views, since the checks find only the
-problems they know. The host runs one request at a time on a dump, so a view
-that waits says what it reads and can be stopped; each view's answer is kept
-until the dump is closed.
+problems they know. The host runs one long request at a time on a dump, such as
+the analysis or a measure of the heap, so a view that waits says what it reads
+and can be stopped; threads, stacks, locks, objects and code do not wait for a
+long request (see [the host protocol](#the-host-protocol)). Each view's answer is
+kept until the dump is closed.
 
 The page is written for someone who has never used a debugger. The Expert view
 switch in the header, which the app remembers and whose tooltip lists what it
@@ -283,7 +285,17 @@ not know, the host rejects a parameter it does not know with -32602, a request i
 cancelled with `$/cancelRequest`, and a response is matched to its request by `id`,
 not by order. An `id` may be used again once its response has arrived. Requests
 on different dumps run at the same time; requests on one dump run one after
-another.
+another, except the quick ones: `modules`, `threads`, `locks`, `stack`,
+`handles`, `finalizer`, `segments`, `object` without `retained`,
+`compare-objects`, `method`, `decompile`, `metadata`, `runtime` and `whatis`,
+which read no more than the stacks stage of an analysis. One that comes while a
+long request runs on the dump, such as the heap stage of `analyze`, `types` or
+`retained`, goes to a second engine of the dump, which the host starts the first
+time it needs one and ends when the dump closes. On an 8.9 GB dump, `threads` sent
+while `analyze` walked the heap was answered in 0.4 s instead of after the
+analysis, 41 s later. A second engine reads the dump again where it needs to,
+and reports in a document's `dump.symbolNotes` only the symbols it looked for
+itself.
 
 The page and the host ship together. Send `initialize` first and refuse a host
 whose `protocolVersion` is not the one the page was built for.

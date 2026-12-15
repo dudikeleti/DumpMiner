@@ -9,8 +9,9 @@ namespace DumpMiner.Engine;
 
 /// <summary>
 /// Open dumps, each in its own engine process, by handle: the part of a host that the MCP server and the desktop host
-/// share. Requests on one dump run one at a time; different dumps run in parallel. An engine that crashed is started
-/// again on the next request for its dump.
+/// share. Requests on one dump run one at a time, but for quick ones (<see cref="UseAnyAsync{T}"/>), which a second
+/// engine of the dump serves while the first runs a long request; different dumps run in parallel. An engine that
+/// crashed is started again on the next request for it.
 /// </summary>
 public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposable
 {
@@ -78,11 +79,64 @@ public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposab
         ArgumentNullException.ThrowIfNull(action);
         RegisteredDump dump = Find(handle);
         await dump.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await RunAsync(dump, second: false, action, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/>, a request that every engine of the dump answers alike without walking its heap,
+    /// such as reading threads, a stack, locks, an object or code: on the dump's engine when that is free or serves
+    /// another such request, else on a second engine of the dump, started the first time it is needed and kept until
+    /// the dump closes. So it does not wait for a long request, such as an analysis's heap stage. Otherwise as
+    /// <see cref="UseAsync{T}"/>.
+    /// </summary>
+    /// <exception cref="EngineException">
+    /// The handle is unknown or was closed, the engine could not start, the action failed, or it ran out of time.
+    /// </exception>
+    public async Task<T> UseAnyAsync<T>(string handle, Func<RegisteredDump, EngineClient, CallBudget, Task<T>> action, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        RegisteredDump dump = Find(handle);
+        CancellationToken longRequest = dump.LongRequest;
+        if (!longRequest.IsCancellationRequested)
+        {
+            // Waits for the dump's engine until a long request takes it.
+            using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, longRequest);
+            bool entered = false;
+            try
+            {
+                await dump.Gate.WaitAsync(wait.Token).ConfigureAwait(false);
+                entered = true;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A long request took the engine first.
+            }
+
+            if (entered)
+            {
+                return await RunAsync(dump, second: false, action, cancellationToken, quick: true).ConfigureAwait(false);
+            }
+        }
+
+        await dump.SecondGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await RunAsync(dump, second: true, action, cancellationToken, quick: true).ConfigureAwait(false);
+    }
+
+    // Runs the action with the dump's first or second engine, whose gate the caller holds, and releases the gate.
+    private async Task<T> RunAsync<T>(RegisteredDump dump, bool second, Func<RegisteredDump, EngineClient, CallBudget, Task<T>> action, CancellationToken cancellationToken, bool quick = false)
+    {
+        SemaphoreSlim gate = second ? dump.SecondGate : dump.Gate;
+        bool longRequest = !second && !quick;
+        if (longRequest)
+        {
+            dump.LongRequestStarts();
+        }
+
         try
         {
             if (dump.IsClosed)
             {
-                throw UnknownHandle(handle, closedWhileRunning: false);
+                throw UnknownHandle(dump.Handle, closedWhileRunning: false);
             }
 
             dump.Touch(Tick());
@@ -91,15 +145,15 @@ public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposab
             limit.CancelAfter(settings.CallTimeLimit);
             try
             {
-                EngineClient engine = dump.Engine is { HasEnded: false } running ? running : await RestartAsync(dump, limit.Token).ConfigureAwait(false);
+                EngineClient engine = dump.EngineOf(second) is { HasEnded: false } running ? running : await StartAgainAsync(dump, second, limit.Token).ConfigureAwait(false);
                 T result = await action(dump, engine, new CallBudget(settings.CallTimeLimit - TimeProvider.System.GetElapsedTime(started), limit.Token)).ConfigureAwait(false);
 
                 // Closing ends the engine, and an analysis then reports its rules as stopped instead of failing.
-                return dump.IsClosed ? throw UnknownHandle(handle, closedWhileRunning: true) : result;
+                return dump.IsClosed ? throw UnknownHandle(dump.Handle, closedWhileRunning: true) : result;
             }
             catch (EngineException) when (dump.IsClosed)
             {
-                throw UnknownHandle(handle, closedWhileRunning: true);
+                throw UnknownHandle(dump.Handle, closedWhileRunning: true);
             }
             catch (Exception ex) when (OutOfTime(ex, limit, cancellationToken))
             {
@@ -108,8 +162,13 @@ public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposab
         }
         finally
         {
+            if (longRequest)
+            {
+                dump.LongRequestEnds();
+            }
+
             dump.Touch(Tick());
-            dump.Gate.Release();
+            gate.Release();
         }
     }
 
@@ -232,17 +291,22 @@ public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposab
     private RegisteredDump? LeastRecentlyUsed(RegisteredDump except) =>
         _dumps.Values.Where(d => d != except).OrderBy(d => d.IsBusy).ThenBy(d => d.LastUsed).FirstOrDefault();
 
-    private async Task<EngineClient> RestartAsync(RegisteredDump dump, CancellationToken cancellationToken)
+    // Starts the dump's first engine again after it ended, or its second engine the first time it is needed.
+    private async Task<EngineClient> StartAgainAsync(RegisteredDump dump, bool second, CancellationToken cancellationToken)
     {
-        if (dump.TakeEngine() is { } ended)
+        if (dump.TakeEngine(second) is { } ended)
         {
             await ended.DisposeAsync().ConfigureAwait(false);
+        }
+        else if (second)
+        {
+            settings.Log($"Started a second engine for {dump.Handle}, which answers quick requests while the first runs a long one.");
         }
 
         EngineClient engine = await EngineClient.StartAsync(settings.Engine, settings.Log, cancellationToken).ConfigureAwait(false);
 
         // Set before it opens the dump, which can take long, so that closing the dump or stopping the server ends it.
-        if (!dump.TrySetEngine(engine))
+        if (!dump.TrySetEngine(engine, second))
         {
             await engine.DisposeAsync().ConfigureAwait(false);
             throw UnknownHandle(dump.Handle, closedWhileRunning: true);
@@ -255,7 +319,7 @@ public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposab
         }
         catch
         {
-            if (dump.TakeEngine() is { } failed)
+            if (dump.TakeEngine(second) is { } failed)
             {
                 await failed.DisposeAsync().ConfigureAwait(false);
             }
@@ -329,6 +393,8 @@ public sealed class RegisteredDump(string handle, string path, OpenRequest reque
 {
     private readonly Lock _lock = new();
     private EngineClient? _engine = engine;
+    private EngineClient? _second;
+    private CancellationTokenSource _longRequest = new();
     private bool _closed;
     private long _lastUsed;
 
@@ -362,6 +428,21 @@ public sealed class RegisteredDump(string handle, string path, OpenRequest reque
     /// <summary>Lets one request at a time use the engine.</summary>
     internal SemaphoreSlim Gate { get; } = new(1, 1);
 
+    /// <summary>Lets one quick request at a time use the second engine.</summary>
+    internal SemaphoreSlim SecondGate { get; } = new(1, 1);
+
+    /// <summary>Cancelled while a long request uses the engine, so that quick requests turn to the second engine.</summary>
+    internal CancellationToken LongRequest
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _longRequest.Token;
+            }
+        }
+    }
+
     internal bool IsBusy => Gate.CurrentCount == 0;
 
     /// <summary>Whether the dump was closed; its handle is then unknown.</summary>
@@ -380,19 +461,56 @@ public sealed class RegisteredDump(string handle, string path, OpenRequest reque
 
     internal void Touch(long tick) => Interlocked.Exchange(ref _lastUsed, tick);
 
-    /// <summary>Takes the engine out, to replace it.</summary>
-    internal EngineClient? TakeEngine()
+    internal void LongRequestStarts()
+    {
+        CancellationTokenSource longRequest;
+        lock (_lock)
+        {
+            longRequest = _longRequest;
+        }
+
+        // Outside the lock: the quick requests that wait for the engine turn to the second one in its callbacks.
+        longRequest.Cancel();
+    }
+
+    internal void LongRequestEnds()
     {
         lock (_lock)
         {
-            EngineClient? engine = _engine;
-            _engine = null;
+            _longRequest = new CancellationTokenSource();
+        }
+    }
+
+    /// <summary>The first engine, or the second; null while it is not running.</summary>
+    internal EngineClient? EngineOf(bool second)
+    {
+        lock (_lock)
+        {
+            return second ? _second : _engine;
+        }
+    }
+
+    /// <summary>Takes the first engine or the second out, to replace it.</summary>
+    internal EngineClient? TakeEngine(bool second)
+    {
+        lock (_lock)
+        {
+            EngineClient? engine = second ? _second : _engine;
+            if (second)
+            {
+                _second = null;
+            }
+            else
+            {
+                _engine = null;
+            }
+
             return engine;
         }
     }
 
-    /// <summary>Sets a new engine, unless the dump was closed meanwhile.</summary>
-    internal bool TrySetEngine(EngineClient engine)
+    /// <summary>Sets a new first or second engine, unless the dump was closed meanwhile.</summary>
+    internal bool TrySetEngine(EngineClient engine, bool second)
     {
         lock (_lock)
         {
@@ -401,25 +519,37 @@ public sealed class RegisteredDump(string handle, string path, OpenRequest reque
                 return false;
             }
 
-            _engine = engine;
+            if (second)
+            {
+                _second = engine;
+            }
+            else
+            {
+                _engine = engine;
+            }
+
             return true;
         }
     }
 
-    /// <summary>Ends the engine at once: a request that runs on it fails, and no new engine starts for this dump.</summary>
+    /// <summary>Ends the engines at once: a request that runs on one fails, and no new engine starts for this dump.</summary>
     public async ValueTask DisposeAsync()
     {
         EngineClient? engine;
+        EngineClient? second;
         lock (_lock)
         {
             _closed = true;
-            engine = _engine;
-            _engine = null;
+            (engine, second) = (_engine, _second);
+            (_engine, _second) = (null, null);
         }
 
-        if (engine is not null)
+        foreach (EngineClient? running in (EngineClient?[])[engine, second])
         {
-            await engine.DisposeAsync().ConfigureAwait(false);
+            if (running is not null)
+            {
+                await running.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 }

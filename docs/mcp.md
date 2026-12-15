@@ -220,8 +220,14 @@ server without a review.
 ## Crashes and damaged dumps
 
 Each open dump is analysed in its own engine process, which the server talks to
-with the [engine protocol](engine.md). A damaged dump can crash the DAC inside that
-process, or make it loop. `analyze_dump` then returns a partial report that keeps
+with the [engine protocol](engine.md). A quick call (`list_modules`,
+`list_threads`, `list_locks`, `get_stack`, `list_handles`, `get_finalizer_queue`,
+`list_segments`, `get_object` without `retained`, `compare_objects`,
+`get_method`, `decompile`, `get_metadata`, `get_runtime`, `what_is`) that comes
+while the engine runs a long one, such as the heap stage of `analyze_dump` or
+`get_retained`, goes to a second engine process of the dump, started the first
+time it is needed and ended with the dump. A damaged dump can crash the DAC
+inside an engine process, or make it loop. `analyze_dump` then returns a partial report that keeps
 the rules that finished (see [rule outcomes](analysis-report.md#rule-outcomes)),
 other calls return `engine-crashed`, or `time-limit` for a loop, and the server
 keeps serving the other dumps. When ClrMD fails on a damaged part of the dump

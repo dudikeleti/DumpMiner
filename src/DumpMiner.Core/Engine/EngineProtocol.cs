@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
 using System.Text.Json.Serialization;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
@@ -185,6 +186,14 @@ public static class EngineProtocol
 
     /// <summary>Closes the open dump, if any, so that the engine can open another: no parameters, an empty result.</summary>
     public const string Close = "close";
+
+    /// <summary>
+    /// The methods that every engine of a dump answers alike without walking its heap: <see cref="ReadObject"/> only
+    /// without <c>retained</c>. A host may send them to a second engine of the dump while the first runs a long request
+    /// (<see cref="DumpRegistry.UseAnyAsync{T}"/>).
+    /// </summary>
+    public static FrozenSet<string> QuickMethods { get; } = FrozenSet.Create(
+        StringComparer.Ordinal, Modules, Threads, Locks, Stack, Handles, Finalizer, Segments, ReadObject, CompareObjects, ReadMethod, Decompile, Metadata, Runtime, WhatIs);
 
     /// <summary>Notification from the engine while an analysis runs, with <see cref="AnalyzeProgress"/>.</summary>
     public const string AnalyzeProgressNotification = "analyze/progress";
