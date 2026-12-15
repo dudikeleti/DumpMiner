@@ -40,13 +40,15 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /**
- * A path as one argument of a shell command: in double quotes for a Windows path, which cannot hold one and which
- * both cmd and PowerShell read that way, and in single quotes elsewhere, where nothing inside them is special.
+ * A path as one argument of a shell command, as it is when nothing in it is special. Otherwise a Windows path goes in
+ * double quotes, which it cannot hold and which cmd and PowerShell both read as one argument, and any other path in
+ * single quotes, where nothing is special.
  */
 export function shellArgument(path: string): string {
     const windows = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\');
     if (windows) {
-        return `"${path}"`;
+        // Characters neither cmd nor PowerShell reads as anything but part of the path.
+        return /^[\w:\\/.-]+$/.test(path) ? path : `"${path}"`;
     }
 
     return /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`;
