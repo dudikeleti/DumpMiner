@@ -123,9 +123,12 @@ public sealed partial class SosAgreementTests
         {
             if (SosFieldRow().Match(line) is { Success: true } row)
             {
+                // A static whose base the library cannot read, as where a heap dump leaves its page out, is printed as
+                // "GetStaticBaseAddress failed <no information>": no value.
                 string[] rest = row.Groups["rest"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 threads = [];
-                rows[Address(row.Groups["token"].Value)] = (row.Groups["attr"].Value, rest.Length > 1 ? rest[0] : string.Empty, threads);
+                bool noValue = rest.Length < 2 || row.Groups["rest"].Value.Contains("<no information>", StringComparison.Ordinal);
+                rows[Address(row.Groups["token"].Value)] = (row.Groups["attr"].Value, noValue ? string.Empty : rest[0], threads);
             }
             else if (threads is not null && SosThreadValue().Match(line) is { Success: true } value)
             {
@@ -143,7 +146,7 @@ public sealed partial class SosAgreementTests
                 continue;
             }
 
-            Assert.NotNull(value.Location);
+            Assert.True(value.Location is not null, $"SOS prints {sosValue} for {type.Name}.{field.Name}, which has no location here.");
             if (value.Kind == ObjectValueKind.Reference)
             {
                 Assert.Equal(Address(sosValue), Address(value.Address ?? "0"));
