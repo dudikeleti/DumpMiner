@@ -188,7 +188,9 @@ internal sealed class RetainedIndex
     }
 
     /// <summary>The total size of a dead end and the dead ends below it.</summary>
-    public long DeadEndBytes(int node) => TreeBytes(_graph.Offsets, _graph.Targets, node, _size, []);
+    public long DeadEndBytes(int node) => _graph.Offsets[node] == _graph.Offsets[node + 1]
+        ? _size(node)
+        : TreeBytes(_graph.Offsets, _graph.Targets, node, _size, []);
 
     // The total size of a tree of dead ends: below a dead end there are only dead ends, each with a single referrer,
     // so no node is seen twice. The search keeps one frame per level, so a huge array costs one frame, not one per

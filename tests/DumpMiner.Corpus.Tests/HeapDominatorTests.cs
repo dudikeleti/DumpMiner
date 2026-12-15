@@ -187,7 +187,8 @@ public sealed class HeapDominatorTests
 
     /// <summary>
     /// The gate of the retained report: following the owner that retains the most, and then its largest child while
-    /// it holds most of that memory, passes every field and type of each retention label.
+    /// it holds most of that memory, passes every field and type of each retention label. Memory that several roots
+    /// keep alive together, such as the items of a cache's index and list, has no root or field on its path, only types.
     /// </summary>
     [Theory]
     [MemberData(nameof(RetentionCases))]
@@ -213,7 +214,7 @@ public sealed class HeapDominatorTests
         Assert.All(Labels(corpusCase), label => Assert.All(label.Subjects, subject => Assert.True(
             subject.Kind switch
             {
-                SubjectKind.Field => fields.Contains(subject.Id),
+                SubjectKind.Field => top.Root.Kind == RootKind.Multiple || fields.Contains(subject.Id),
                 SubjectKind.Type => types.Contains(subject.Id),
                 _ => true,
             },
