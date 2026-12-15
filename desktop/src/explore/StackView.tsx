@@ -48,7 +48,8 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
     // A thread of native code only has nothing but the frames to show.
     const [expanded, setExpanded] = useState(expert || thread === null);
     // A thread the runtime has no record of has only native frames, and what the operating system records of it.
-    const intro = thread !== null ? threadWords(thread, report.threadDetails, expert) : report.threadDetails !== null ? osThreadWords(report.threadDetails) : null;
+    const intro =
+        thread !== null ? threadWords(thread, report.threadDetails, expert) : report.threadDetails !== null ? osThreadWords(report.threadDetails) : null;
     if (intro === null || frames === null) {
         return <Incomplete status={report.status} reasonCode={report.reasonCode} />;
     }
