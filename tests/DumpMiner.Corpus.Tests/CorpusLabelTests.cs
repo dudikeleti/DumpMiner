@@ -502,7 +502,7 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case "blocked-finalizer":
+            case "blocked-finalizer" or "finalizer-asleep":
                 {
                     ClrThread finalizer = Assert.Single(dump.Runtime.Threads, t => t.IsFinalizer);
                     Assert.Contains(facts["blockingMethod"]!.GetValue<string>(), OpenDump.Frames(finalizer));
