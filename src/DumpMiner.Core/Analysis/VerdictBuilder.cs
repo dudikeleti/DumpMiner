@@ -64,9 +64,13 @@ internal static class VerdictBuilder
         };
         string rest = undecided is { Clause: var undecidedClause, Remedy: var undecidedRemedy } ? $"{others} {undecidedClause}.{undecidedRemedy}" : others;
 
-        return best is { Role: FindingRole.Cause, Confidence: Confidence.High }
-            ? new Verdict { Kind = VerdictKind.Diagnosed, Text = best.Message.Text + rest, FindingIds = [best.Id] }
-            : new Verdict { Kind = VerdictKind.Inconclusive, Text = $"{LeadOf(best)}, not proven: {best.Message.Text} {WhyNotProven(best)}{rest}", FindingIds = [best.Id] };
+        return best switch
+        {
+            { Role: FindingRole.Cause, Confidence: Confidence.High } => new Verdict { Kind = VerdictKind.Diagnosed, Text = best.Message.Text + rest, FindingIds = [best.Id] },
+            // A fact is not a lead to a cause: naming it as one, beside a high confidence, read as a problem not yet proven.
+            { Role: FindingRole.Info } => new Verdict { Kind = VerdictKind.Inconclusive, Text = $"No cause was found. A fact worth knowing: {best.Message.Text}{rest}", FindingIds = [best.Id] },
+            _ => new Verdict { Kind = VerdictKind.Inconclusive, Text = $"{LeadOf(best)}, not proven: {best.Message.Text} {WhyNotProven(best)}{rest}", FindingIds = [best.Id] },
+        };
     }
 
     // The checks that did not decide are counted by the clauses that say why, so the tally counts only the others.
@@ -107,7 +111,6 @@ internal static class VerdictBuilder
         { Role: FindingRole.Symptom } => "It shows what went wrong, but no check found the cause.",
         { Role: FindingRole.Contributing } => "It makes a failure worse or more likely, but no check found the cause.",
         { Role: FindingRole.Separate } => "It is a problem of its own, and no check found the cause of a failure.",
-        { Role: FindingRole.Info } => "It is a fact worth knowing, not a problem.",
         _ => "No check proved it to be the cause.",
     };
 

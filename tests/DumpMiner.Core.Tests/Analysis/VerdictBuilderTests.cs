@@ -193,13 +193,40 @@ public sealed class VerdictBuilderTests
     [InlineData(FindingRole.Symptom, Confidence.High, "It shows what went wrong, but no check found the cause.")]
     [InlineData(FindingRole.Contributing, Confidence.High, "It makes a failure worse or more likely, but no check found the cause.")]
     [InlineData(FindingRole.Separate, Confidence.High, "It is a problem of its own, and no check found the cause of a failure.")]
-    [InlineData(FindingRole.Info, Confidence.High, "It is a fact worth knowing, not a problem.")]
     public void A_best_lead_says_why_it_is_not_proven(FindingRole role, Confidence confidence, string why)
     {
         var verdict = VerdictBuilder.Build([Finding("F1", role, confidence, Severity.High)], [], Heap);
 
         Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
         Assert.Equal($"{(role == FindingRole.Cause ? "Likely cause" : "Best lead")}, not proven: Sentence F1. {why}", verdict.Text);
+    }
+
+    [Fact]
+    public void A_fact_worth_knowing_is_not_named_as_a_lead()
+    {
+        var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Info, Confidence.High, Severity.Info), Finding("F2", FindingRole.Info, Confidence.Low, Severity.Info)], [], Heap);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.Equal("No cause was found. A fact worth knowing: Sentence F1. There is 1 other finding.", verdict.Text);
+        Assert.Equal(["F1"], verdict.FindingIds);
+    }
+
+    [Fact]
+    public void A_fact_worth_knowing_also_says_which_checks_did_not_decide()
+    {
+        var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Info, Confidence.High, Severity.Info)], [Run(RuleOutcome.Found), Run(RuleOutcome.Failed, id: "DM0002")], Heap);
+
+        Assert.Equal("No cause was found. A fact worth knowing: Sentence F1. 1 of 2 checks failed (DM0002).", verdict.Text);
+    }
+
+    [Fact]
+    public void A_fact_worth_knowing_does_not_lead_over_a_weaker_finding_of_a_problem()
+    {
+        var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Info, Confidence.High, Severity.High), Finding("F2", FindingRole.Separate, Confidence.Low, Severity.Low)], [], Heap);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.StartsWith("Best lead, not proven: Sentence F2. ", verdict.Text, StringComparison.Ordinal);
+        Assert.Equal(["F2"], verdict.FindingIds);
     }
 
     [Theory]
