@@ -290,7 +290,9 @@ in the dump's order, such as the threads of native libraries. A row has:
   while the thread runs managed code, `preemptive` otherwise); `lockCount`, the
   monitors the thread holds as the runtime counts them, `-1` where it does not
   count them, as .NET 10 and 11 do not even for a thread that holds monitors
-  ([`locks`](#locks-dump) lists who holds what); `apartment`; `isBackground`; `isAlive`.
+  ([`locks`](#locks-dump) lists who holds what); `apartment`, the COM
+  apartment as COM itself records it for the thread on Windows, as `clrthreads`
+  reads it (`none` elsewhere); `isBackground`; `isAlive`.
 - `currentException`, the exception the thread is throwing or handling;
   `stackBase` and `stackLimit` where the dump records them; `allocationContext`,
   the range the thread allocates small objects into, null when it has none;
