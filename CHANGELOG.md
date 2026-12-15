@@ -1,9 +1,95 @@
 # Changelog
 
-All notable changes to DumpMiner are documented in this file. The format is based
-on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and DumpMiner follows
+All notable changes to DumpMiner are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [2.0.0] - Unreleased
 
-- The notes of 2.0.0 are being written.
+DumpMiner 2.0 is a rewrite. Version 1.x was a WPF application for Windows; it
+stays on the `legacy/wpf` branch and the `v1-wpf` tag. 2.0 reads a .NET memory
+dump with an engine that runs analysis rules, says what went wrong and cites the
+evidence in the dump, and offers the result as a command-line tool, an MCP
+server for AI agents and a desktop app for Windows, macOS and Linux.
+
+### Added
+
+- Analysis rules, each with a stable ID, run by `dumpminer analyze` and every
+  other front end, and listed by `dumpminer rules` (`docs/rules/README.md`):
+  - Threads, locks and exceptions: exception in flight (DM0001), unhandled
+    exception (DM0002), deadlock (DM0003), lock contention (DM0004), blocked
+    finalizer (DM0005), sync over async (DM0006), thread-pool starvation
+    (DM0007), excessive threads (DM0008), unobserved task exception (DM0009),
+    async hang (DM0010).
+  - The managed heap: event subscribers kept alive only by the event (DM0100),
+    collection that only grows (DM0101), memory held by one root (DM0102),
+    finalization queue backlog (DM0103), fragmented large object heap (DM0104),
+    timer leak (DM0105), HttpClient created per use (DM0106).
+  - The process's memory: native memory outside the runtime (DM0200).
+- The analysis report: a verdict, findings with their severity, confidence and
+  links to the evidence (threads, stacks, objects, GC roots), and the outcome of
+  every rule, with the problems ruled out and the checks that could not decide.
+  As Markdown, JSON or SARIF 2.1.0; every JSON output has a published JSON
+  Schema, which `dumpminer schema` writes.
+- Dumps of .NET processes on Windows, Linux and macOS, each read on the system
+  it was taken on, and of .NET Framework processes on Windows. The runtime's DAC
+  is found on the machine or downloaded from symbol servers into a verified
+  cache; `--offline` keeps DumpMiner off the network. Each dump is read in an engine process of its own,
+  so a damaged dump that crashes the DAC ends only that engine, and an analysis
+  still reports the rules that finished.
+- Command-line commands that look inside a dump, each with JSON output: `info`,
+  `threads`, `stack` (a thread's frames with their arguments, locals and the
+  objects they keep alive), `locks`, `types`, `objects`, `object`,
+  `compare-objects`, `roots`, `referrers`, `handles`, `finalizer`, `segments`,
+  `exceptions`, `runtime`, `whatis`, `modules` (and `--extract` to write them
+  back as files), `method` (IL and native code), `decompile` (C#) and
+  `metadata` (`docs/cli.md`).
+- Memory: `memory` shows where the process's memory goes, each byte counted
+  once; `retained` shows what keeps the heap alive, by root and by owner;
+  `whatif` shows what removing some references would free; `diff` compares
+  dumps of one process and shows what grew and what keeps it alive.
+- `reproduce` runs the program's own frames of a dump's exception again in a
+  sandbox, on Linux and Windows, with the arguments and state the dump holds,
+  and says whether they throw it again, and with `--fixed` whether a fixed
+  build still does.
+- Optional AI: `explain` has a language model explain the report, and
+  `investigate` has it investigate the dump with DumpMiner's tools or answer a
+  question about it. Every statement is checked against the results it cites,
+  and the ones they do not support are shown as rejected. A model on the machine
+  through Ollama is the default; OpenAI and other OpenAI-compatible services
+  work too, and `--dry-run` shows what would be sent. `eval` and
+  `eval-investigate` measure the rules and a model's investigations on a
+  labelled dump corpus.
+- `dumpminer mcp`, an MCP server that gives AI agents the analysis and the same
+  views of a dump as the command-line commands, as tools. By default it replaces
+  file paths with file names or `<path>`, and leaves out exception messages and
+  the text of strings; it writes files only with `--write-files-to`, and runs code from a
+  dump only with `--allow-reproduce` (`docs/mcp.md`).
+- The desktop app, for Windows x64, macOS on Apple silicon and Linux x64: open a
+  dump, follow the rules as they run, and read the verdict, whose words open the
+  evidence they cite. A Memory tab draws where the memory goes and what keeps
+  the heap alive; a Compare tab finds what grows across dumps; Threads, Heap,
+  Code and Modules tabs show lock graphs, stacks with arguments and locals,
+  objects, their references as a graph, what a fix would free, C#, IL and
+  native code, and modules. It has an Expert view with addresses and SOS
+  commands, a Ctrl K palette, four themes, an optional Ask AI panel, and it
+  updates only when asked (`docs/desktop.md`).
+- Ways to install (`docs/install.md`): the desktop app's installers (a
+  per-user installer for Windows, a `.dmg` for macOS, `.deb` and `.rpm`
+  packages for Linux); self-contained command-line archives,
+  `dumpminer-<version>-win-x64.zip`, `dumpminer-<version>-linux-x64.tar.gz` and
+  `dumpminer-<version>-osx-arm64.tar.gz`, which need no .NET; and the .NET tool,
+  `dotnet tool install --global dumpminer`. Each release lists the checksums of
+  its files in `SHA256SUMS` and attests where they were built.
+
+### Changed
+
+- DumpMiner runs on Windows, macOS and Linux; 1.x ran on Windows only.
+- The license is the Apache License 2.0; versions up to and including 1.x were
+  released under the MIT License.
+
+### Removed
+
+- The WPF application of 1.x. No 1.x code is in 2.0.

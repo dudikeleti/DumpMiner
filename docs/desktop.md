@@ -493,6 +493,9 @@ or WinDbg:
 
 ## Installers and releases
 
+[Installing DumpMiner](install.md) tells a person how to install the app on each
+system, and what the system asks the first time the app opens.
+
 `npm run package`, in `desktop/`, builds the installers for the system it runs
 on ([`scripts/package.mjs`](../desktop/scripts/package.mjs)): it publishes a
 self-contained `dumpminer` into `src-tauri/host/`, builds the app with
