@@ -95,11 +95,23 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "List the locks that threads of an open dump wait for: each lock's object and kind, the thread that holds it, and the threads blocked acquiring it; and the threads blocked on a lock their stack does not identify. Covers monitors (the C# lock statement) and System.Threading.Lock; events, semaphores, tasks and reader-writer locks record no owner and are not listed. A thread's ID here is its managed thread ID, as list_threads gives it. Paged.",
                 McpArgumentsContext.Default.ListLocksArguments, McpSchemas.LockList, openWorld: online, ListLocksAsync),
             Define("list_types", "List types",
-                "List the types of an open dump's live objects, most bytes first, with how many objects of each are live and how many bytes they take; list_objects lists the objects of one. Unless get_retained, list_objects or diff_dumps already walked the heap, the first call walks it, which takes a while on a large dump. Paged.",
+                "List the types of an open dump's live objects, most bytes first, with how many objects of each are live and how many bytes they take; list_objects lists the objects of one. With liveness dead or all, generation or byMethodTable, as SOS dumpheap -stat and dumpgen: the dead objects or all of them, one part of the heap, or one row per method table with its module, with every object of the heap or part counted live, dead and as free space. DumpMiner counts objects that only a thread-static field reaches as live, which SOS dumpheap -live does not. Unless get_retained, list_objects or diff_dumps already walked the heap, the first call walks it, and the first with liveness, generation or byMethodTable walks every segment too, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListTypesArguments, McpSchemas.TypeList, openWorld: online, ListTypesAsync),
             Define("list_objects", "List the objects of a type",
-                "List the live objects of one type of an open dump, largest first, each with its address, size and generation, for get_object and find_roots. Name the type exactly as list_types gives it; the objects add up to its count and bytes there. With minBytes, only objects from that size on; without a type, the largest objects of every type. Listing another type or size than the last one listed walks the whole heap again, which takes a while on a large dump; the pages of one listing reuse that walk. Paged.",
+                "List the live objects of one type of an open dump, largest first, each with its address, size and generation, for get_object and find_roots. Name the type exactly as list_types gives it, or its method table as SOS dumpheap -mt takes it; the objects add up to its count and bytes there. With minBytes and maxBytes, only objects in that size range; without a type, the largest objects of every type; with liveness and generation, the dead objects or all of them, or those of one part of the heap. Listing other objects than the last ones listed walks the whole heap again, which takes a while on a large dump; the pages of one listing reuse that walk. Paged.",
                 McpArgumentsContext.Default.ListObjectsArguments, McpSchemas.ObjectListView, openWorld: online, ListObjectsAsync),
+            Define("list_strings", "List duplicate strings",
+                "List the strings of an open dump's heap by value, the values whose copies waste the most bytes first, as SOS dumpheap -strings counts them: each value's length, a hash of its characters that matches the same text in any dump, how many strings hold it, their bytes, the bytes all copies but one waste, and the address of the first for get_object. Interning such a value, or keeping one copy, saves the wasted bytes. The text is withheld unless the user started the server with --include-object-contents. The first call for a liveness walks the whole heap, which takes a while on a large dump. Paged.",
+                McpArgumentsContext.Default.ListStringsArguments, McpSchemas.StringListView, openWorld: online, ListStringsAsync),
+            Define("list_sync_blocks", "List the sync block table",
+                "List every entry of an open dump's sync block table, as SOS syncblk -all: its index, the runtime's SyncBlock address, the object, MonitorHeld as SOS prints it, the recursion, the threads waiting, the thread that holds the monitor (its runtime Thread object, managed and OS thread IDs), the System.Threading.Lock behind it from .NET 11, and its COM interop data, with free entries. An object gets an entry for a monitor that was waited for or waited on, a hash code, or interop data; a monitor taken without contention stays in the object's header and has none. list_locks gives the locks threads wait for. Paged.",
+                McpArgumentsContext.Default.ListSyncBlocksArguments, McpSchemas.SyncBlockListView, openWorld: online, ListSyncBlocksAsync),
+            Define("verify_heap", "Check the heap for corruption",
+                "Check an open dump's managed heap for corruption, as SOS verifyheap: every object, free space included, for a method table that names a type, a size that fits its segment, a valid header and references to valid objects; and the sync block table against the headers of the objects it names. It returns how many objects, segments and sync blocks were checked and one page of the corruptions, each with the object, its type, the offset and value that are wrong, the part of the heap and the segment. Corruption comes from unsafe or native code writing outside its memory, or from a damaged dump. The first call walks the whole heap, which takes a while on a large dump. Paged.",
+                McpArgumentsContext.Default.VerifyHeapArguments, McpSchemas.HeapVerificationView, openWorld: online, VerifyHeapAsync),
+            Define("get_out_of_memory", "Show out-of-memory failures",
+                "Show the last allocation each GC heap of an open dump could not satisfy and why, as SOS analyzeoom: the reason (such as cant-commit: the system had no memory to commit), what the garbage collector failed to get from the operating system, whether it was for the large object heap, the size asked for, the commit space available and the garbage collection it happened in; or that no heap recorded one. An OutOfMemoryException that no allocation on the GC heap caused, such as one thrown by code, is not recorded here: see list_exceptions.",
+                McpArgumentsContext.Default.HandleArguments, McpSchemas.OutOfMemoryView, openWorld: online, GetOutOfMemoryAsync),
             Define("list_handles", "List GC handles",
                 "List the GC handles of an open dump: each handle's kind (strong, pinned, weak, dependent and others) and the object it refers to, with every handle counted by kind. Strong and pinned handles keep their objects alive, and a pinned one keeps it from moving; find_roots shows which handles keep an object alive. Paged.",
                 McpArgumentsContext.Default.ListHandlesArguments, McpSchemas.HandleListView, openWorld: online, ListHandlesAsync),
@@ -554,10 +566,19 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     {
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
         long minBytes = NotNegative(arguments.MinBytes, "minBytes");
-        string query = string.Create(CultureInfo.InvariantCulture, $"list_types\n{arguments.Handle}\n{arguments.NameContains}\n{minBytes}");
+        ObjectGeneration? generation = KnownGeneration(arguments.Generation);
+        string query = string.Create(CultureInfo.InvariantCulture, $"list_types\n{arguments.Handle}\n{arguments.NameContains}\n{minBytes}\n{arguments.Liveness}\n{generation}\n{arguments.ByMethodTable}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         // The engine lists the types up to the end of this page, and counts all that pass the filters.
-        var request = new TypeOptions { Top = (int)Math.Min((long)offset + maxItems, int.MaxValue), MinBytes = minBytes, NameContains = arguments.NameContains };
+        var request = new TypeOptions
+        {
+            Top = (int)Math.Min((long)offset + maxItems, int.MaxValue),
+            MinBytes = minBytes,
+            NameContains = arguments.NameContains,
+            Liveness = arguments.Liveness,
+            Generation = generation,
+            ByMethodTable = arguments.ByMethodTable,
+        };
         TypeReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Types, request, EngineJsonContext.Default.TypeOptions, AnalysisJsonContext.Default.TypeReport, null, budget.Token),
@@ -574,11 +595,18 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Heap = report.Heap,
             Page = position,
             Types = page,
+            AllObjects = report.AllObjects,
             Redactions = redactor.Redactions,
             Next =
             [
-                .. position.NextCursor is { } cursor ? [Next("list_types", arguments.Handle, "More types follow.", ("cursor", cursor), ("maxItems", maxItems), ("nameContains", arguments.NameContains), ("minBytes", minBytes))] : Array.Empty<NextCall>(),
-                .. page is [var largest, ..] ? [Next("list_objects", arguments.Handle, "List the objects of the type with the most bytes on this page.", ("type", largest.Type))] : Array.Empty<NextCall>(),
+                .. position.NextCursor is { } cursor
+                    ? [Next("list_types", arguments.Handle, "More types follow.", ("cursor", cursor), ("maxItems", maxItems), ("nameContains", arguments.NameContains), ("minBytes", minBytes), ("liveness", LivenessHint(arguments.Liveness)), ("generation", GenerationHint(generation)), ("byMethodTable", arguments.ByMethodTable ? true : null))]
+                    : Array.Empty<NextCall>(),
+                .. page is [var largest, ..]
+                    ? [largest.MethodTable is { } methodTable
+                        ? Next("list_objects", arguments.Handle, "List the objects of the method table with the most bytes on this page.", ("methodTable", methodTable), ("liveness", LivenessHint(arguments.Liveness)), ("generation", GenerationHint(generation)))
+                        : Next("list_objects", arguments.Handle, "List the objects of the type with the most bytes on this page.", ("type", largest.Type), ("liveness", LivenessHint(arguments.Liveness)), ("generation", GenerationHint(generation)))]
+                    : Array.Empty<NextCall>(),
             ],
         };
         return Success(document, McpJsonContext.Default.TypeList, redactor);
@@ -586,16 +614,43 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> ListObjectsAsync(ListObjectsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        if (arguments.Type is { Length: 0 } || (arguments.Type is null && arguments.MinBytes <= 0))
+        if (arguments.Type is { Length: 0 } || (arguments.Type is null && arguments.MethodTable is null && arguments.MinBytes <= 0))
         {
-            throw new ArgumentException("type must name a type, exactly as list_types gives it, or minBytes must be above 0 to list the largest objects of every type.");
+            throw new ArgumentException("type must name a type, exactly as list_types gives it, or methodTable a method table, or minBytes must be above 0 to list the largest objects of every type.");
+        }
+
+        if (arguments.Type is not null && arguments.MethodTable is not null)
+        {
+            throw new ArgumentException("Give type or methodTable, not both: a method table is one type already.");
+        }
+
+        if (arguments.MethodTable is { } table && !ObjectReport.TryParseAddress(table, out _))
+        {
+            throw new ArgumentException($"methodTable must be {ObjectReport.AddressFormat}, as list_types with byMethodTable gives it.");
         }
 
         long minBytes = NotNegative(arguments.MinBytes, "minBytes");
+        long? maxBytes = arguments.MaxBytes is { } max ? NotNegative(max, "maxBytes") : null;
+        if (maxBytes < minBytes)
+        {
+            throw new ArgumentException("maxBytes must be at least minBytes.");
+        }
+
+        ObjectGeneration? generation = KnownGeneration(arguments.Generation);
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        string query = string.Create(CultureInfo.InvariantCulture, $"list_objects\n{arguments.Handle}\n{arguments.Type}\n{minBytes}");
+        string query = string.Create(CultureInfo.InvariantCulture, $"list_objects\n{arguments.Handle}\n{arguments.Type}\n{arguments.MethodTable}\n{minBytes}\n{maxBytes}\n{arguments.Liveness}\n{generation}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new ObjectListOptions { Type = arguments.Type, MinBytes = minBytes, Skip = offset, Top = maxItems };
+        var request = new ObjectListOptions
+        {
+            Type = arguments.Type,
+            MethodTable = arguments.MethodTable,
+            MinBytes = minBytes,
+            MaxBytes = maxBytes,
+            Liveness = arguments.Liveness,
+            Generation = generation,
+            Skip = offset,
+            Top = maxItems,
+        };
         ObjectListReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Objects, request, EngineJsonContext.Default.ObjectListOptions, AnalysisJsonContext.Default.ObjectListReport, null, budget.Token),
@@ -611,6 +666,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             ReasonCode = report.ReasonCode,
             Type = report.Type,
             MinBytes = report.MinBytes,
+            MethodTable = report.MethodTable,
+            MaxBytes = report.MaxBytes,
+            Liveness = report.Liveness,
+            Generation = report.Generation,
             Heap = report.Heap,
             Bytes = report.Objects?.Bytes,
             Page = position,
@@ -618,13 +677,159 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Redactions = redactor.Redactions,
             Next =
             [
-                .. position.NextCursor is { } cursor ? [Next("list_objects", arguments.Handle, "More objects follow.", ("type", report.Type), ("minBytes", minBytes), ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
+                .. position.NextCursor is { } cursor
+                    ? [Next("list_objects", arguments.Handle, "More objects follow.", ("type", report.Type), ("methodTable", report.MethodTable), ("minBytes", minBytes), ("maxBytes", maxBytes), ("liveness", LivenessHint(arguments.Liveness)), ("generation", GenerationHint(generation)), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
                 .. page is [var largest, ..] ? [Next("find_roots", arguments.Handle, "Find what keeps the largest object on this page alive.", ("address", largest.Address))] : Array.Empty<NextCall>(),
                 .. report.Objects is { Total: 0 } && report.Type is { } type ? [Next("list_types", arguments.Handle, "No live object has this exact type name; find the name as list_types gives it.", ("nameContains", ShortName(type)))] : Array.Empty<NextCall>(),
             ],
         };
         return Success(document, McpJsonContext.Default.ObjectListView, redactor);
     }
+
+    private async Task<ToolResult> ListStringsAsync(ListStringsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int minCount = InRange(arguments.MinCount, 1, int.MaxValue, "minCount");
+        int maxLength = InRange(arguments.MaxLength, 0, StringOptions.MaxMaxLength, "maxLength");
+        string query = string.Create(CultureInfo.InvariantCulture, $"list_strings\n{arguments.Handle}\n{arguments.Liveness}\n{minCount}");
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        // Without object contents no text is sent, so none is read.
+        var request = new StringOptions { Liveness = arguments.Liveness, MinCount = minCount, MaxLength = _settings.IncludeObjectContents ? maxLength : 0, Skip = offset, Top = maxItems };
+        StringReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Strings, request, EngineJsonContext.Default.StringOptions, AnalysisJsonContext.Default.StringReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<StringValue> page = report.Values?.Items ?? [];
+        Page position = Paging.PageOf(report.Values?.Total ?? 0, offset, page.Count, query);
+        var redactor = Redactor();
+        if (!_settings.IncludeObjectContents)
+        {
+            redactor.WithheldStrings(page.Count(v => v.Length > 0));
+        }
+
+        var document = new StringListView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Thresholds = report.Thresholds with { MaxLength = request.MaxLength },
+            Heap = report.Heap,
+            Strings = report.Strings,
+            Page = position,
+            Values = redactor.Values(page),
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor
+                    ? [Next("list_strings", arguments.Handle, "More values follow.", ("liveness", LivenessHint(arguments.Liveness)), ("minCount", minCount), ("maxLength", maxLength), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
+                .. page is [var most, ..] && arguments.Liveness == Liveness.Live
+                    ? [Next("find_roots", arguments.Handle, "Find what keeps the first copy of the value that wastes the most bytes alive.", ("address", most.Example))]
+                    : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.StringListView, redactor);
+    }
+
+    private async Task<ToolResult> ListSyncBlocksAsync(ListSyncBlocksArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = $"list_sync_blocks\n{arguments.Handle}\n{arguments.HeldOnly}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new SyncBlockOptions { HeldOnly = arguments.HeldOnly, Skip = offset, Top = maxItems };
+        SyncBlockReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.SyncBlocks, request, EngineJsonContext.Default.SyncBlockOptions, AnalysisJsonContext.Default.SyncBlockReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<SyncBlockEntry> page = report.Entries?.Items ?? [];
+        Page position = Paging.PageOf(report.Entries?.Total ?? 0, offset, page.Count, query);
+        var redactor = Redactor();
+        var document = new SyncBlockListView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Source = report.Source,
+            Total = report.Total,
+            Free = report.Free,
+            Held = report.Held,
+            HeldOnly = report.HeldOnly,
+            Page = position,
+            Entries = page,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor ? [Next("list_sync_blocks", arguments.Handle, "More entries follow.", ("heldOnly", arguments.HeldOnly ? true : null), ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
+                .. report.Held > 0 ? [Next("list_locks", arguments.Handle, "See which threads wait for the monitors held.")] : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.SyncBlockListView, redactor);
+    }
+
+    private async Task<ToolResult> VerifyHeapAsync(VerifyHeapArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = $"verify_heap\n{arguments.Handle}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new HeapVerificationOptions { Skip = offset, Top = maxItems };
+        HeapVerificationReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.VerifyHeap, request, EngineJsonContext.Default.HeapVerificationOptions, AnalysisJsonContext.Default.HeapVerificationReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<HeapCorruption> page = report.Corruptions?.Items ?? [];
+        Page position = Paging.PageOf(report.Corruptions?.Total ?? 0, offset, page.Count, query);
+        var redactor = Redactor();
+        var document = new HeapVerificationView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Objects = report.Objects,
+            Segments = report.Segments,
+            SyncBlocks = report.SyncBlocks,
+            SyncBlockSource = report.SyncBlockSource,
+            Page = position,
+            Corruptions = page,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor ? [Next("verify_heap", arguments.Handle, "More corruptions follow.", ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
+                .. page is [var first, ..] ? [Next("what_is", arguments.Handle, "See what is at the first corrupt object's address.", ("value", first.Address))] : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.HeapVerificationView, redactor);
+    }
+
+    private async Task<ToolResult> GetOutOfMemoryAsync(HandleArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        OutOfMemoryReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.OutOfMemory, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.OutOfMemoryReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        var document = new OutOfMemoryView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Heaps = report.Heaps,
+            Records = report.Records,
+            Redactions = redactor.Redactions,
+            Next = report.Records.Count > 0
+                ? [Next("list_segments", arguments.Handle, "See how much memory each part of the heap had committed."), Next("get_memory", arguments.Handle, "See where the process's memory went.")]
+                : [],
+        };
+        return Success(document, McpJsonContext.Default.OutOfMemoryView, redactor);
+    }
+
+    private static ObjectGeneration? KnownGeneration(ObjectGeneration? generation) => generation is ObjectGeneration.Unknown
+        ? throw new ArgumentException("generation must be gen0, gen1, gen2, large, pinned or frozen.")
+        : generation;
 
     private async Task<ToolResult> ListHandlesAsync(ListHandlesArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
@@ -1733,6 +1938,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         value >= 0 ? value : throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{name} must be 0 or more; it is {value}."));
 
     // A null handle leaves it out, for a tool that takes several.
+    // The filters a hint repeats, left out where they are the default, as the call that the hint follows left them out.
+    private static string? LivenessHint(Liveness liveness) => liveness == Liveness.Live ? null : AnalysisJsonContext.Wire(liveness);
+
+    private static string? GenerationHint(ObjectGeneration? generation) => generation is { } part ? AnalysisJsonContext.Wire(part) : null;
+
     private static NextCall Next(string tool, string? handle, string reason, params (string Name, object? Value)[] arguments)
     {
         var values = handle is null ? new JsonObject() : new JsonObject { ["handle"] = handle };

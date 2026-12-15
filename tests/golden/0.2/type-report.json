@@ -40,7 +40,10 @@
   "thresholds": {
     "top": 3,
     "minBytes": 0,
-    "nameContains": null
+    "nameContains": null,
+    "liveness": "live",
+    "generation": null,
+    "byMethodTable": false
   },
   "heap": {
     "liveObjects": 888,
@@ -55,20 +58,33 @@
       {
         "type": "System.String",
         "count": 240,
-        "bytes": 52204
+        "bytes": 52204,
+        "methodTable": null,
+        "module": null,
+        "live": null,
+        "dead": null
       },
       {
         "type": "System.Byte[]",
         "count": 15,
-        "bytes": 16968
+        "bytes": 16968,
+        "methodTable": null,
+        "module": null,
+        "live": null,
+        "dead": null
       },
       {
         "type": "System.Object[]",
         "count": 2,
-        "bytes": 8208
+        "bytes": 8208,
+        "methodTable": null,
+        "module": null,
+        "live": null,
+        "dead": null
       }
     ]
   },
+  "allObjects": null,
   "timing": {
     "totalMs": 128.813
   }

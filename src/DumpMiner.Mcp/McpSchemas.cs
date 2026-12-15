@@ -65,6 +65,18 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.WhatIsView"/>, the result of <c>what_is</c>.</summary>
     public static PublishedSchema WhatIsView { get; } = new("mcp-whatis-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP what_is result", typeof(WhatIsView));
 
+    /// <summary>The schema of <see cref="Mcp.StringListView"/>, the result of <c>list_strings</c>.</summary>
+    public static PublishedSchema StringListView { get; } = new("mcp-string-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_strings result", typeof(StringListView));
+
+    /// <summary>The schema of <see cref="Mcp.SyncBlockListView"/>, the result of <c>list_sync_blocks</c>.</summary>
+    public static PublishedSchema SyncBlockListView { get; } = new("mcp-sync-block-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_sync_blocks result", typeof(SyncBlockListView));
+
+    /// <summary>The schema of <see cref="Mcp.HeapVerificationView"/>, the result of <c>verify_heap</c>.</summary>
+    public static PublishedSchema HeapVerificationView { get; } = new("mcp-heap-verification", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP verify_heap result", typeof(HeapVerificationView));
+
+    /// <summary>The schema of <see cref="Mcp.OutOfMemoryView"/>, the result of <c>get_out_of_memory</c>.</summary>
+    public static PublishedSchema OutOfMemoryView { get; } = new("mcp-out-of-memory", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_out_of_memory result", typeof(OutOfMemoryView));
+
     /// <summary>The schema of <see cref="Mcp.SegmentListView"/>, the result of <c>list_segments</c>.</summary>
     public static PublishedSchema SegmentListView { get; } = new("mcp-segment-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_segments result", typeof(SegmentListView));
 
@@ -102,5 +114,5 @@ public static class McpSchemas
     public static PublishedSchema DiffView { get; } = new("mcp-diff-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP diff_dumps result", typeof(DiffView));
 
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, RuntimeView, WhatIsView, ExceptionListView, ObjectView, SavedObjectView, ObjectComparisonView, StackView, MethodView, DecompileView, MetadataView, RootPathView, ReferrerView, MemoryView, RetainedView, WhatIfView, DiffView, ReproductionView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, StringListView, SyncBlockListView, HeapVerificationView, OutOfMemoryView, RuntimeView, WhatIsView, ExceptionListView, ObjectView, SavedObjectView, ObjectComparisonView, StackView, MethodView, DecompileView, MetadataView, RootPathView, ReferrerView, MemoryView, RetainedView, WhatIfView, DiffView, ReproductionView];
 }

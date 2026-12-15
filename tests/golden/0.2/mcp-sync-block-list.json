@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "source": "data-access-library",
+  "total": 3,
+  "free": 1,
+  "held": 1,
+  "heldOnly": false,
+  "page": {
+    "total": 3,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "entries": [
+    {
+      "index": 1,
+      "syncBlock": "0x55d0c1a42118",
+      "free": false,
+      "target": {
+        "address": "0x7f3a2c01c5f0",
+        "type": "Shop.Orders.OrderBook"
+      },
+      "monitorHeld": 1,
+      "held": true,
+      "recursion": 1,
+      "waiting": 2,
+      "owner": {
+        "threadObject": "0x55d0c19e7a40",
+        "thread": {
+          "managedThreadId": 4,
+          "osThreadId": 6303
+        }
+      },
+      "pulsable": 0,
+      "lock": "0x7f3a2c01f3d0",
+      "interop": {
+        "comCallableWrapper": false,
+        "runtimeCallableWrapper": false,
+        "classFactory": false
+      }
+    },
+    {
+      "index": 2,
+      "syncBlock": "0x55d0c1a42148",
+      "free": true,
+      "target": null,
+      "monitorHeld": 0,
+      "held": false,
+      "recursion": 0,
+      "waiting": 0,
+      "owner": null,
+      "pulsable": 0,
+      "lock": null,
+      "interop": {
+        "comCallableWrapper": false,
+        "runtimeCallableWrapper": false,
+        "classFactory": false
+      }
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "list_sync_blocks",
+      "arguments": {
+        "handle": "abcd-1",
+        "heldOnly": false,
+        "cursor": "c2",
+        "maxItems": 2
+      },
+      "reason": "More entries follow."
+    },
+    {
+      "tool": "list_locks",
+      "arguments": {
+        "handle": "abcd-1"
+      },
+      "reason": "See which threads wait for the monitors held."
+    }
+  ]
+}

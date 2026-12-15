@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/type-report.schema.json",
   "title": "DumpMiner type report",
-  "description": "The live objects of a dump's heap by type, most bytes first, as dumpminer types --json writes it.",
+  "description": "The objects of a dump's heap by type, most bytes first, as dumpminer types --json writes it: the live ones by default, or the dead ones or all of them, in every part of the heap or one, by type name or by method table.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -379,7 +379,7 @@
           "type": "integer"
         },
         "minBytes": {
-          "description": "Fewest bytes of live objects for a type to be listed.",
+          "description": "Fewest bytes of the objects counted for a type to be listed.",
           "type": "integer"
         },
         "nameContains": {
@@ -388,12 +388,69 @@
             "string",
             "null"
           ]
+        },
+        "liveness": {
+          "description": "Which objects are counted: live by default, as in documents that do not say.",
+          "oneOf": [
+            {
+              "const": "live",
+              "description": "The live objects: a static or thread-static field, a GC handle, a thread's stack or the finalization queue reaches them."
+            },
+            {
+              "const": "dead",
+              "description": "The dead objects: no root reaches them, so the next collection of their generation frees them, unless they are in a frozen segment, which is never collected."
+            },
+            {
+              "const": "all",
+              "description": "Every object on the heap, live and dead."
+            }
+          ]
+        },
+        "generation": {
+          "description": "The part of the heap whose objects are counted; null for the whole heap.",
+          "oneOf": [
+            {
+              "const": "gen0",
+              "description": "Generation 0, where small objects are allocated."
+            },
+            {
+              "const": "gen1",
+              "description": "Generation 1."
+            },
+            {
+              "const": "gen2",
+              "description": "Generation 2, where long-lived small objects end up."
+            },
+            {
+              "const": "large",
+              "description": "The large object heap: objects of 85,000 bytes and more."
+            },
+            {
+              "const": "pinned",
+              "description": "The pinned object heap, of objects allocated pinned (.NET 5 and later)."
+            },
+            {
+              "const": "frozen",
+              "description": "A frozen segment, such as one of string literals, which the garbage collector never frees or moves."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "byMethodTable": {
+          "description": "Whether each type is listed once per method table, with the module that defines it, rather than once per name: types of the same name in several application domains or load contexts, such as a plugin loaded twice, are then told apart, as SOS's dumpheap -stat lists them.",
+          "type": "boolean"
         }
       },
       "required": [
         "top",
         "minBytes",
-        "nameContains"
+        "nameContains",
+        "liveness",
+        "generation",
+        "byMethodTable"
       ]
     },
     "heap": {
@@ -446,26 +503,86 @@
           "description": "The types.",
           "type": "array",
           "items": {
-            "description": "The live objects of one type.",
+            "description": "The objects of one type that a TypeReport counts: the live ones unless it says otherwise.",
             "type": "object",
             "properties": {
               "type": {
-                "description": "The full type name, as the dump names it; types of the same name in several application domains or load contexts add up.",
+                "description": "The full type name, as the dump names it; unless the report lists by method table, types of the same name in several application domains or load contexts add up.",
                 "type": "string"
               },
               "count": {
-                "description": "Number of live objects.",
+                "description": "Number of objects counted.",
                 "type": "integer"
               },
               "bytes": {
-                "description": "Bytes of the live objects, each counted by its own size only.",
+                "description": "Bytes of the objects counted, each counted by its own size only.",
                 "type": "integer"
+              },
+              "methodTable": {
+                "description": "The type's method table, when the report lists by method table; otherwise null.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "module": {
+                "description": "File name of the module that defines the type, as modules lists it, when the report lists by method table and the runtime says; otherwise null.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "live": {
+                "description": "The live objects of those counted, when the report counts live and dead ones; otherwise null.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "count": {
+                    "description": "Number of objects.",
+                    "type": "integer"
+                  },
+                  "bytes": {
+                    "description": "Bytes they take.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "count",
+                  "bytes"
+                ]
+              },
+              "dead": {
+                "description": "The dead objects of those counted, when the report counts live and dead ones; otherwise null.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "count": {
+                    "description": "Number of objects.",
+                    "type": "integer"
+                  },
+                  "bytes": {
+                    "description": "Bytes they take.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "count",
+                  "bytes"
+                ]
               }
             },
             "required": [
               "type",
               "count",
-              "bytes"
+              "bytes",
+              "methodTable",
+              "module",
+              "live",
+              "dead"
             ]
           }
         }
@@ -474,6 +591,79 @@
         "total",
         "truncated",
         "items"
+      ]
+    },
+    "allObjects": {
+      "description": "Every object of the part of the heap listed (Generation, or the whole heap), live and dead, and the free space between them, as a walk of its segments finds them; null when only the live objects of the whole heap were counted, or the heap was not measured.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "live": {
+          "description": "The live objects.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "Number of objects.",
+              "type": "integer"
+            },
+            "bytes": {
+              "description": "Bytes they take.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "count",
+            "bytes"
+          ]
+        },
+        "dead": {
+          "description": "The dead objects, which no root reaches.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "Number of objects.",
+              "type": "integer"
+            },
+            "bytes": {
+              "description": "Bytes they take.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "count",
+            "bytes"
+          ]
+        },
+        "free": {
+          "description": "The free space between objects: gaps the collector left, each a free object, which SOS's dumpheap -stat lists as the type Free.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "Number of objects.",
+              "type": "integer"
+            },
+            "bytes": {
+              "description": "Bytes they take.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "count",
+            "bytes"
+          ]
+        },
+        "segments": {
+          "description": "Number of segments or regions walked.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "live",
+        "dead",
+        "free",
+        "segments"
       ]
     },
     "timing": {
@@ -499,6 +689,7 @@
     "thresholds",
     "heap",
     "types",
+    "allObjects",
     "timing"
   ]
 }

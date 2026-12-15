@@ -52,7 +52,8 @@ public sealed class ObjectsCommandTests
         var (exitCode, json, error) = Run("object", dump, largest.Address, "--json", "--max-elements", "1");
 
         Assert.True(exitCode == CliApp.Success, error);
-        Assert.Equal(largest, JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ObjectReport)!.Target);
+        Assert.True(largest.Live);
+        Assert.Equal(largest with { Live = null }, JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ObjectReport)!.Target);
     }
 
     [Fact]

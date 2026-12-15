@@ -62,6 +62,28 @@ public static class EngineProtocol
     public const string Objects = "objects";
 
     /// <summary>
+    /// Counts the strings of the open dump by value: <see cref="StringOptions"/> in, <see cref="StringReport"/> out. The
+    /// heap is walked once per liveness; later requests list the same count with their own options.
+    /// </summary>
+    public const string Strings = "strings";
+
+    /// <summary>
+    /// Reads the open dump's sync block table: <see cref="SyncBlockOptions"/> in, <see cref="SyncBlockReport"/> out. The
+    /// table is read once per open dump.
+    /// </summary>
+    public const string SyncBlocks = "sync-blocks";
+
+    /// <summary>
+    /// Checks the open dump's heap for corruption: <see cref="HeapVerificationOptions"/> in,
+    /// <see cref="HeapVerificationReport"/> out. The heap is checked once per open dump; later requests page through the
+    /// same corruptions.
+    /// </summary>
+    public const string VerifyHeap = "verify-heap";
+
+    /// <summary>Reads the out-of-memory failures the open dump's GC heaps recorded: no parameters, <see cref="OutOfMemoryReport"/> out.</summary>
+    public const string OutOfMemory = "out-of-memory";
+
+    /// <summary>
     /// Lists the open dump's GC handles: <see cref="HandleOptions"/> in, <see cref="HandleReport"/> out. The handle table
     /// is read once per open dump; later requests list it with their own options.
     /// </summary>
@@ -211,7 +233,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Reproduce, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Strings, SyncBlocks, VerifyHeap, OutOfMemory, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Reproduce, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -535,6 +557,9 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(TypeOptions))]
 [JsonSerializable(typeof(ObjectListOptions))]
 [JsonSerializable(typeof(HandleOptions))]
+[JsonSerializable(typeof(StringOptions))]
+[JsonSerializable(typeof(SyncBlockOptions))]
+[JsonSerializable(typeof(HeapVerificationOptions))]
 [JsonSerializable(typeof(FinalizerQueueOptions))]
 [JsonSerializable(typeof(ExceptionListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
