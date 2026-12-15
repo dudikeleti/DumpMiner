@@ -19,6 +19,8 @@ internal static class ClrCode
 {
     private const int StubCodeBytes = 7;
 
+    private const ulong StubPageSize = 0x4000;
+
     // The stub precode type of a return buffer stub, whose secret parameter is its own data: the target, then the method desc.
     private const ulong ReturnBufferStub = 0x08;
 
@@ -37,24 +39,30 @@ internal static class ClrCode
             return runtime.GetMethodByInstructionPointer(address);
         }
 
-        return StubMethodDesc(runtime.DataTarget.DataReader, address) is { } methodDesc ? runtime.GetMethodByHandle(methodDesc) : null;
+        IDataReader reader = runtime.DataTarget.DataReader;
+        return StubMethodDesc(reader, reader.Architecture, address) is { } methodDesc ? runtime.GetMethodByHandle(methodDesc) : null;
     }
 
     /// <summary>
     /// The method desc the stub precode at <paramref name="address"/> keeps; null when it keeps none or the code is not
     /// a stub precode. A stub's data is its secret parameter, its target and its type, each a pointer.
     /// </summary>
-    public static ulong? StubMethodDesc(IDataReader reader, ulong address)
+    public static ulong? StubMethodDesc(IMemoryReader memory, Architecture architecture, ulong address)
     {
+        // A dump can leave out the stubs' code, which is executable, and keep their data, which the runtime puts one
+        // interleaving page after the code: 16 KiB on x64 and Arm64, more only on Arm64 Unix with larger memory pages.
         Span<byte> code = stackalloc byte[StubCodeBytes];
-        if (reader.Read(address, code) != code.Length || DataSlot(reader.Architecture, address, code) is not { } data)
+        ulong? slot = memory.Read(address, code) == code.Length ? DataSlot(architecture, address, code)
+            : architecture is Architecture.X64 or Architecture.Arm64 ? address + StubPageSize
+            : null;
+        if (slot is not { } data)
         {
             return null;
         }
 
-        ulong pointer = (ulong)reader.PointerSize;
-        ulong secret = reader.ReadPointer(data);
-        ulong methodDesc = reader.ReadPointer(data + (2 * pointer)) == ReturnBufferStub ? reader.ReadPointer(secret + pointer) : secret;
+        ulong pointer = (ulong)memory.PointerSize;
+        ulong secret = memory.ReadPointer(data);
+        ulong methodDesc = memory.ReadPointer(data + (2 * pointer)) == ReturnBufferStub ? memory.ReadPointer(secret + pointer) : secret;
         return methodDesc == 0 ? null : methodDesc;
     }
 
