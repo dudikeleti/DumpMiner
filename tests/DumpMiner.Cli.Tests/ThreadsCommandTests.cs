@@ -88,6 +88,9 @@ public sealed class ThreadsCommandTests
         uint[] osThreads = [.. report.ThreadList.Select(t => t.OSThreadId).Where(id => id != 0)];
         Assert.Equal(osThreads.Length, osThreads.Distinct().Count());
 
+        // Names are read on every runtime, the field's type known or not.
+        Assert.Contains(known, t => t.Name is not null);
+
         // One main thread and one finalizer; the pool's workers are named and flagged as such.
         Assert.Single(report.ThreadList, t => t.Roles.Contains(ThreadRole.Main));
         Assert.Single(report.ThreadList, t => t.Roles.Contains(ThreadRole.Finalizer));
