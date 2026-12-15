@@ -313,7 +313,7 @@ Other documents share the report's `schemaVersion` and conventions:
   [the command-line tool](cli.md#types-dump));
 - the object list, written by `dumpminer objects --json`
   ([`object-list-report.schema.json`](../schemas/0.2/object-list-report.schema.json), described in
-  [the command-line tool](cli.md#objects-dump---type-name));
+  [the command-line tool](cli.md#objects-dump---type-name-objects-dump---min-bytes-n));
 - the object report, written by `dumpminer object --json`
   ([`object-report.schema.json`](../schemas/0.2/object-report.schema.json), described in
   [the command-line tool](cli.md#object-dump-address));
