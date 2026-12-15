@@ -160,6 +160,22 @@ public sealed class CaseScorerTests
         Assert.Empty(Assert.Single(result.Expected).MissedBy);
     }
 
+    [Theory]
+    [InlineData(AnalysisStatus.Complete, new[] { RuleOutcome.RuledOut }, true)]
+    [InlineData(AnalysisStatus.Partial, new[] { RuleOutcome.RuledOut, RuleOutcome.Inconclusive }, true)]
+    [InlineData(AnalysisStatus.Partial, new[] { RuleOutcome.Inconclusive, RuleOutcome.Failed }, false)]
+    [InlineData(AnalysisStatus.Partial, new[] { RuleOutcome.Inconclusive, RuleOutcome.Cancelled }, false)]
+    [InlineData(AnalysisStatus.Partial, new[] { RuleOutcome.RuledOut }, false)]
+    public void A_case_finished_when_every_rule_ran_to_its_end_even_one_that_could_not_decide(AnalysisStatus status, RuleOutcome[] outcomes, bool finished)
+    {
+        var report = Report([.. outcomes.Select((o, i) => Rule($"DM001{i}", "deadlock", o))], [], status);
+
+        Assert.Equal(finished, CaseScorer.Score(Deadlock, report).Finished());
+    }
+
+    [Fact]
+    public void A_failed_case_did_not_finish() => Assert.False(CaseScorer.Failed(Deadlock, "The dump could not be read.").Finished());
+
     [Fact]
     public void Silent_rule_on_a_case_without_its_problem_scores_nothing()
     {

@@ -98,6 +98,46 @@ public sealed class VerdictBuilderTests
     }
 
     [Fact]
+    public void Checks_that_do_not_read_the_runtime_make_the_verdict_inconclusive_and_say_that_they_could_not_be_done()
+    {
+        var verdict = VerdictBuilder.Build(
+            [],
+            [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported), Run(RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported)],
+            Heap);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 2 of 3 checks could not be done, because they do not read this .NET runtime's data. Ruled out 1 of 3 checks.",
+            verdict.Text);
+    }
+
+    [Fact]
+    public void A_check_that_does_not_read_the_runtime_is_counted_apart_from_checks_the_dump_could_not_decide()
+    {
+        var verdict = VerdictBuilder.Build(
+            [Finding("F1", FindingRole.Cause, Confidence.High, Severity.High)],
+            [Run(RuleOutcome.Found), Run(RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump), Run(RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported)],
+            new HeapState(0.13, false));
+
+        Assert.Equal(VerdictKind.Diagnosed, verdict.Kind);
+        Assert.Equal(
+            "Sentence F1. 1 of 3 checks could not decide, so its problem may be present, because the dump does not hold the whole managed heap, so a heap walk can "
+            + "miss objects, and 1 of 3 checks could not be done, because it does not read this .NET runtime's data. To check them, capture a dump that includes "
+            + "the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
+            verdict.Text);
+    }
+
+    [Theory]
+    [InlineData(RuleOutcome.NotApplicable, null)]
+    [InlineData(RuleOutcome.Skipped, OutcomeReason.CostLimit)]
+    public void Without_findings_a_rule_the_caller_left_out_or_that_cannot_apply_still_allows_no_findings(RuleOutcome outcome, OutcomeReason? reason)
+    {
+        var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(outcome, reason)], Heap);
+
+        Assert.Equal(VerdictKind.NoFindings, verdict.Kind);
+    }
+
+    [Fact]
     public void A_diagnosis_also_names_the_rules_that_failed()
     {
         var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Cause, Confidence.High, Severity.High)], [Run(RuleOutcome.Found), Run(RuleOutcome.Failed, id: "DM0002")], Heap);

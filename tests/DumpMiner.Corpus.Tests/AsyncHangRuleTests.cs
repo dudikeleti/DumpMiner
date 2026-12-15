@@ -35,13 +35,14 @@ public sealed class AsyncHangRuleTests
         var corpusCase = CorpusCase.Load(id);
         AnalysisReport report = Analyze(corpusCase);
 
-        Assert.Equal(AnalysisStatus.Complete, report.Status);
         RuleRun run = Assert.Single(report.Rules);
         if (corpusCase.IsNetFramework)
         {
-            Assert.Equal(RuleOutcome.NotApplicable, run.Outcome);
+            Assert.Equal((AnalysisStatus.Partial, RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported), (report.Status, run.Outcome, run.ReasonCode));
             return;
         }
+
+        Assert.Equal(AnalysisStatus.Complete, report.Status);
 
         var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => f.Problem == run.Problem).ToList();
         Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));

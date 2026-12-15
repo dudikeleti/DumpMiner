@@ -119,17 +119,24 @@ internal static class VerdictBuilder
         {
             List<string> clauses = [];
             List<string> remedies = [];
-            int inconclusive = runs.Count(static r => r.Outcome == RuleOutcome.Inconclusive);
+            int inconclusive = runs.Count(static r => r is { Outcome: RuleOutcome.Inconclusive, ReasonCode: not OutcomeReason.RuntimeNotSupported });
             if (inconclusive > 0)
             {
                 // The rules analyse one runtime, and its heap state maps every heap access to the same shortfall; rules
                 // that read the process's memory map can add a second one.
                 List<OutcomeReason> shortfalls = [.. runs
-                    .Where(static r => r.Outcome == RuleOutcome.Inconclusive)
+                    .Where(static r => r is { Outcome: RuleOutcome.Inconclusive, ReasonCode: not OutcomeReason.RuntimeNotSupported })
                     .Select(static r => r.ReasonCode ?? throw new UnreachableException("The runner gives every inconclusive rule a reason."))
                     .Distinct()];
                 clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} checks could not decide, so {(inconclusive == 1 ? "its problem" : "their problems")} may be present, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
                 remedies.AddRange(shortfalls.Select(heap.Remedy).OfType<string>().Distinct());
+            }
+
+            // A check that does not read the runtime never looked, so its problem is not ruled out; another dump cannot help.
+            int unsupported = runs.Count(static r => r is { Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.RuntimeNotSupported });
+            if (unsupported > 0)
+            {
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{unsupported} of {runs.Count} checks could not be done, because {(unsupported == 1 ? "it does" : "they do")} not read this .NET runtime's data"));
             }
 
             // A rule cut off by the time limit or an engine crash was never decided either, so the verdict must not read as clean.

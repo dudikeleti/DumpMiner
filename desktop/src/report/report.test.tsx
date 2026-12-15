@@ -204,6 +204,20 @@ describe('Report', () => {
         expect(text).toContain('Ruled out 1 of 8 checks');
     });
 
+    it('says that a check which does not read the runtime could not decide, and that another dump cannot help', () => {
+        const report = sample();
+        Object.assign(report, { status: 'partial' });
+        report.rules = report.rules.map((r) =>
+            r.outcome === 'ruled-out' ? { ...r, outcome: 'inconclusive', reasonCode: 'runtime-not-supported', title: 'Thread-pool starvation' } : r,
+        );
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text).toContain(
+            '1 check could not decide: it does not read the data of this kind of .NET runtime, such as .NET Framework. Another dump of the same process cannot decide either.',
+        );
+        expect(text).toContain('Thread-pool starvation');
+        expect(text).not.toContain('Ruled out');
+    });
+
     it('says in plain words what each ruled-out check looks for', () => {
         const report = sample();
         const rule = catalog.rules.find((r) => r.id === 'DM0005');

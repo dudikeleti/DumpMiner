@@ -64,12 +64,15 @@ public enum RuleOutcome
     /// <summary>The rule looked for its problem and showed that it is not present.</summary>
     RuledOut,
 
-    /// <summary>The problem cannot occur in this dump, for example because a feature it needs is not in use.</summary>
+    /// <summary>
+    /// The problem cannot occur in this dump, for example because a feature it needs is not in use. A rule that cannot
+    /// look for its problem, because it does not read this runtime's data, is inconclusive instead.
+    /// </summary>
     NotApplicable,
 
     /// <summary>
-    /// The rule found nothing, but the dump does not hold all the data it reads, so its problem is neither confirmed
-    /// nor ruled out. <see cref="RuleRun.ReasonCode"/> says what is missing.
+    /// The rule found nothing, but the dump does not hold all the data it reads, or the rule does not read this
+    /// runtime's data, so its problem is neither confirmed nor ruled out. <see cref="RuleRun.ReasonCode"/> says which.
     /// </summary>
     Inconclusive,
 
@@ -136,6 +139,12 @@ public enum OutcomeReason
     /// dump that includes the heap can decide.
     /// </summary>
     MemoryNotInDump,
+
+    /// <summary>
+    /// The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its
+    /// problem. Another dump of the same runtime cannot decide either.
+    /// </summary>
+    RuntimeNotSupported,
 
     /// <summary>
     /// The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A

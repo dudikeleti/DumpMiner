@@ -280,6 +280,17 @@ public sealed class RuleContext
             ? new Inconclusive(code, report.Note ?? Sentence(HeapState.Explain(code)))
             : null;
 
+    /// <summary>
+    /// Returns the result for a rule that does not read what it needs from this runtime, such as .NET Framework's thread
+    /// pool, so it did not look for its problem. The problem may still be there, so this is never
+    /// <see cref="NotApplicable"/>, which says that it cannot occur.
+    /// </summary>
+    /// <param name="reason">What the rule does not read, as a sentence.</param>
+    internal static Inconclusive RuntimeNotSupported(string reason) => new(OutcomeReason.RuntimeNotSupported, reason);
+
+    /// <summary>Whether the runtime the rules analyse, the first one in the dump that opened, is .NET Framework.</summary>
+    internal bool IsNetFramework => Dump.Runtimes.FirstOrDefault(static r => r.Error is null) is { Kind: RuntimeKind.Framework };
+
     private static string Sentence(string clause) => string.Concat(char.ToUpperInvariant(clause[0]).ToString(), clause.AsSpan(1), ".");
 
     internal bool Knows(string evidenceId) => _state.Evidence.ContainsKey(evidenceId) || _addedIds.Contains(evidenceId);

@@ -23,8 +23,8 @@ internal sealed class ThreadPoolStarvationRule : IRule
             + "items wait in its queues. The pool adds threads slowly when it starves, so queued work, which may "
             + "include the continuations that would unblock the waiting threads, waits seconds or minutes. Findings "
             + "of other rules that block pool threads, such as sync over async, are linked as causes. The queues are "
-            + "read on .NET 10 and later; a runtime that keeps them in other fields, such as .NET Framework, is not "
-            + "analyzed.",
+            + "read on .NET 10 and later; on a runtime that keeps them in other fields, such as .NET Framework, they are "
+            + "not read, so starvation is not ruled out there.",
         MessageFormat = CompositeFormat.Parse("The thread pool is starved: {0}, none is idle, and its queues hold {1}."),
     };
 
@@ -42,9 +42,10 @@ internal sealed class ThreadPoolStarvationRule : IRule
             return shortfall;
         }
 
-        if (ThreadPoolQueue.CountQueuedWorkItems(context.Runtime) is not { } queued)
+        // .NET Framework keeps the queues in other fields.
+        if (context.IsNetFramework || ThreadPoolQueue.CountQueuedWorkItems(context.Runtime) is not { } queued)
         {
-            return new NotApplicable("The dump does not show the thread pool's queues, as with .NET Framework.");
+            return RuleContext.RuntimeNotSupported("The thread pool's queues are not in the fields this check reads, as with .NET Framework, so thread-pool starvation is not ruled out.");
         }
 
         List<ThreadActivity> blocked = [.. pool.Where(a => a.IsBlocked && a.Caller is not null)];

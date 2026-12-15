@@ -85,8 +85,9 @@ internal static class CaseScorer
     };
 
     /// <summary>
-    /// Whether a rule's run on a dump is scored: the rule decided, failed or was cancelled. A rule that does not apply
-    /// or was not selected says nothing about the dump, and neither does an outcome this version does not know.
+    /// Whether a rule's run on a dump is scored: the rule decided, failed or was cancelled. A rule that does not apply,
+    /// could not decide or was not selected says nothing about the dump, and neither does an outcome this version does
+    /// not know.
     /// </summary>
     public static bool Applies(RuleOutcome outcome) =>
         outcome is RuleOutcome.Found or RuleOutcome.RuledOut or RuleOutcome.Failed or RuleOutcome.Cancelled;
