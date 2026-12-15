@@ -7,10 +7,9 @@ import { bytes, count, hresult, plural, rootKind, rootName, shortName } from '..
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
-import { MethodLink } from './CodeView';
 import { CompareWith } from './CompareView';
 import { Crumbs, generationText, Pager } from './HeapParts';
-import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
+import { MethodLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { ReferenceGraph } from './graphs/ReferenceGraph';
 import { ViewSwitch } from './graphs/ViewSwitch';
