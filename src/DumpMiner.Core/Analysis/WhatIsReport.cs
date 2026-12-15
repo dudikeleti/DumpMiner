@@ -200,20 +200,37 @@ public sealed record WhatIsReport
             yield return meaning;
         }
 
+        // A macOS core lists no PE images in its loader list, so the runtime's own module list is read as well; a module of
+        // unknown size still owns its image base.
+        var images = new Dictionary<ulong, (ulong Size, ClrModule? Managed, string? File)>();
         foreach (ModuleInfo image in runtime.DataTarget.EnumerateModules())
         {
-            if (address - image.ImageBase < (ulong)image.ImageSize)
+            images.TryAdd(image.ImageBase, ((ulong)image.ImageSize, null, image.FileName));
+        }
+
+        foreach (ClrModule module in runtime.EnumerateModules())
+        {
+            if (!module.IsDynamic && module.ImageBase != 0)
             {
-                ClrModule? managed = runtime.EnumerateModules().FirstOrDefault(m => m.ImageBase == image.ImageBase);
-                string file = managed is not null ? CodeTarget.FileName(managed) : ModuleExtractor.FileNameOf(image.FileName ?? Hex.Address(image.ImageBase));
-                long offset = (long)(address - image.ImageBase);
+                images[module.ImageBase] = images.TryGetValue(module.ImageBase, out var listed)
+                    ? listed with { Managed = module }
+                    : (module.Size, module, null);
+            }
+        }
+
+        foreach (var (imageBase, (size, managed, fileName)) in images)
+        {
+            if (address - imageBase < Math.Max(size, 1))
+            {
+                string file = managed is not null ? CodeTarget.FileName(managed) : ModuleExtractor.FileNameOf(fileName ?? Hex.Address(imageBase));
+                long offset = (long)(address - imageBase);
                 string kind = managed is not null ? ".NET module" : "native module";
                 yield return new WhatIsMeaning
                 {
                     Kind = WhatIsKind.ModuleImage,
                     Description = offset == 0 ? $"The image base of the {kind} {file}." : $"+0x{offset:x} into the image of the {kind} {file}.",
                     Module = file,
-                    Start = Hex.Address(image.ImageBase),
+                    Start = Hex.Address(imageBase),
                     Offset = offset,
                 };
             }
