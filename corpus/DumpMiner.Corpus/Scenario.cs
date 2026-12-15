@@ -53,6 +53,9 @@ internal abstract class Scenario
     /// <summary>Whether the scenario runs a Windows UI framework, so only the builds for Windows host it.</summary>
     public virtual bool NeedsDesktop => false;
 
+    /// <summary>Whether the scenario calls the GNU C library, so only builds that run on Linux with it host the scenario.</summary>
+    public virtual bool NeedsGlibc => false;
+
     /// <summary>Environment variables the scenario process starts with, such as runtime GC settings.</summary>
     public virtual IReadOnlyDictionary<string, string> ProcessEnvironment => NoVariables;
 

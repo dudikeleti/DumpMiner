@@ -29,6 +29,8 @@ const report = () => structuredClone(golden) as unknown as DiffReport;
 
 const textOf = (markup: string): string =>
     markup
+        // A break point inside a name is no space between words.
+        .replace(/<wbr\/>/g, '')
         .replace(/<[^>]*>/g, ' ')
         .replace(/&lt;/g, '<')
         .replace(/&gt;/g, '>')

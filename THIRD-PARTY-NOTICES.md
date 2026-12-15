@@ -10,7 +10,7 @@ distributed and are not listed.
 | ICSharpCode.Decompiler | 11.3.0.10298 | MIT | AlphaSierraPapa for the SharpDevelop Team | https://github.com/icsharpcode/ILSpy |
 | Iced | 1.22.0 | MIT | iced project and contributors | https://github.com/icedland/iced |
 | Microsoft.Diagnostics.NETCore.Client | 0.2.750501 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/diagnostics |
-| System.CommandLine | 3.0.0 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/command-line-api |
+| System.CommandLine | 3.0.1 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/command-line-api |
 | Microsoft.Bcl.AsyncInterfaces | 10.0.3 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/dotnet |
 | System.Memory.Data | 10.0.10 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/dotnet |
 | System.Security.Cryptography.ProtectedData | 4.5.0 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/corefx |
@@ -21,10 +21,10 @@ distributed and are not listed.
 | Microsoft.Identity.Client.Extensions.Msal | 4.83.1 | MIT | Microsoft Corporation | https://github.com/AzureAD/microsoft-authentication-library-for-dotnet |
 | Microsoft.IdentityModel.Abstractions | 8.14.0 | MIT | Microsoft Corporation | https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet |
 | Microsoft.Security.AntiSSRF | 1.0.0 | MIT | Microsoft Corporation | https://github.com/microsoft/AntiSSRF |
-| Microsoft.Extensions.AI | 11.0.1 | MIT | Microsoft Corporation | https://github.com/dotnet/extensions |
-| Microsoft.Extensions.AI.Abstractions | 11.0.1 | MIT | Microsoft Corporation | https://github.com/dotnet/extensions |
-| Microsoft.Extensions.AI.OpenAI | 11.0.1 | MIT | Microsoft Corporation | https://github.com/dotnet/extensions |
-| System.Numerics.Tensors | 11.0.0 | MIT | Microsoft Corporation | https://github.com/dotnet/dotnet |
+| Microsoft.Extensions.AI | 11.1.0 | MIT | Microsoft Corporation | https://github.com/dotnet/extensions |
+| Microsoft.Extensions.AI.Abstractions | 11.1.0 | MIT | Microsoft Corporation | https://github.com/dotnet/extensions |
+| Microsoft.Extensions.AI.OpenAI | 11.1.0 | MIT | Microsoft Corporation | https://github.com/dotnet/extensions |
+| System.Numerics.Tensors | 11.0.1 | MIT | Microsoft Corporation | https://github.com/dotnet/dotnet |
 | OpenAI | 2.15.0 | MIT | OpenAI | https://github.com/openai/openai-dotnet |
 | OllamaSharp | 5.5.2 | MIT | Andreas Wäscher | https://github.com/awaescher/OllamaSharp |
 | ModelContextProtocol.Core | 2.4.1 | Apache-2.0 | Model Context Protocol a Series of LF Projects, LLC. | https://github.com/modelcontextprotocol/csharp-sdk |

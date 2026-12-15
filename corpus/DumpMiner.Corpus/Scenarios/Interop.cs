@@ -21,6 +21,23 @@ internal sealed class NativeHandleWrapper
     }
 }
 
+internal sealed class SpoolFileHandle
+{
+    private static int s_finalizing;
+
+    public static ManualResetEventSlim FinalizerAsleep { get; } = new();
+
+    ~SpoolFileHandle()
+    {
+        // The defect: the finalizer sleeps until the spooler interrupts it, and nothing ever does.
+        if (Interlocked.Exchange(ref s_finalizing, 1) == 0)
+        {
+            FinalizerAsleep.Set();
+            Thread.Sleep(Timeout.Infinite);
+        }
+    }
+}
+
 internal sealed class SlowHandleWrapper
 {
     private static int s_finalized;

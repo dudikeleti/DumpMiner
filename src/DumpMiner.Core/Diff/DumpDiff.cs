@@ -34,6 +34,12 @@ public sealed record DiffOptions
     /// </summary>
     public long MinCount { get; init; } = DefaultMinCount;
 
+    /// <summary>
+    /// Changed types, and changed owners, to leave out first, each list in its own order, before those the report lists;
+    /// not negative.
+    /// </summary>
+    public int Skip { get; init; }
+
     /// <summary>Most types, and most owners, the report lists; 0 lists every changed one; not negative.</summary>
     public int Top { get; init; } = DefaultTop;
 
@@ -154,6 +160,7 @@ public static class DumpDiff
         options ??= new DiffOptions();
         ArgumentOutOfRangeException.ThrowIfNegative(options.MinBytes, $"{nameof(options)}.{nameof(DiffOptions.MinBytes)}");
         ArgumentOutOfRangeException.ThrowIfNegative(options.MinCount, $"{nameof(options)}.{nameof(DiffOptions.MinCount)}");
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Skip, $"{nameof(options)}.{nameof(DiffOptions.Skip)}");
         ArgumentOutOfRangeException.ThrowIfNegative(options.Top, $"{nameof(options)}.{nameof(DiffOptions.Top)}");
         return options;
     }
@@ -174,6 +181,10 @@ public static class DumpDiff
             : a.Steps.Count != b.Steps.Count ? a.Steps.Count.CompareTo(b.Steps.Count)
             : string.CompareOrdinal(a.Signature, b.Signature));
         int ownersMissing = owners.Length == 0 ? heaps.Count(h => h.Owners is null) : 0;
+
+        List<TypeChange> typePage = ListPage.Take(changes, options.Skip, options.Top, out ListPage types);
+        ListPage? owned = null;
+        List<OwnerChange>? ownerPage = ownerChanges is null ? null : ListPage.Take(ownerChanges, options.Skip, options.Top, out owned);
 
         int?[] processIds = [.. censuses.Select(c => c.ProcessId)];
         bool? sameProcess = processIds.Any(id => id is null) ? null : processIds.Distinct().Count() == 1;
@@ -201,16 +212,18 @@ public static class DumpDiff
             ],
             Types = new TypeChanges
             {
-                Total = changes.Count,
-                Truncated = options.Top > 0 && changes.Count > options.Top,
-                Items = options.Top > 0 && changes.Count > options.Top ? changes[..options.Top] : changes,
+                Total = types.Total,
+                Skip = types.Skip,
+                Truncated = types.Truncated,
+                Items = typePage,
             },
-            Owners = ownerChanges is null ? null : new OwnerChanges
+            Owners = ownerPage is null || owned is null ? null : new OwnerChanges
             {
                 SignatureVersion = owners[0].SignatureVersion,
-                Total = ownerChanges.Count,
-                Truncated = options.Top > 0 && ownerChanges.Count > options.Top,
-                Items = options.Top > 0 && ownerChanges.Count > options.Top ? ownerChanges[..options.Top] : ownerChanges,
+                Total = owned.Total,
+                Skip = owned.Skip,
+                Truncated = owned.Truncated,
+                Items = ownerPage,
             },
             Timing = new DiffTiming { TotalMs = (long)Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds, DumpMs = [.. censuses.Select(c => c.ElapsedMs)] },
         };

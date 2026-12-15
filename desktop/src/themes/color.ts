@@ -29,6 +29,14 @@ export const srgbBytes = (color: Oklch): [number, number, number] => {
     return [r ?? 0, g ?? 0, b ?? 0];
 };
 
+/** The color `color-mix(in oklab, one share%, other)` gives, with share from 0 to 1, back in OKLCH. */
+export function mix(one: Oklch, other: Oklch, share: number): Oklch {
+    const lab = ([l, c, h]: Oklch) => [l, c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)] as const;
+    const [[l1, a1, b1], [l2, a2, b2]] = [lab(one), lab(other)];
+    const [l, a, b] = [l1 * share + l2 * (1 - share), a1 * share + a2 * (1 - share), b1 * share + b2 * (1 - share)];
+    return [l, Math.hypot(a, b), ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360];
+}
+
 /** How far apart two colors are: their distance in OKLab, in hundredths. */
 export function distance(one: Oklch, other: Oklch): number {
     const lab = ([l, c, h]: Oklch) => [l, c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)] as const;

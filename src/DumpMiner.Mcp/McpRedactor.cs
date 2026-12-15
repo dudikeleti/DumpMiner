@@ -75,6 +75,29 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     }
 
     /// <summary>
+    /// The text of string literals that metadata tokens name withheld, unless object contents are included, as the string
+    /// literals of IL instructions are. The token and the length in the description stay.
+    /// </summary>
+    public IReadOnlyList<WhatIsMeaning> Meanings(IReadOnlyList<WhatIsMeaning> meanings)
+    {
+        if (includeObjectContents)
+        {
+            return meanings;
+        }
+
+        return [.. meanings.Select(m =>
+        {
+            if (m.Text is not { Length: > 0 })
+            {
+                return m;
+            }
+
+            _objectContents++;
+            return m with { Text = null };
+        })];
+    }
+
+    /// <summary>
     /// The string literals of IL instructions withheld, unless object contents are included: a program's own strings can
     /// hold connection strings and keys. The token stays.
     /// </summary>

@@ -11,8 +11,11 @@ const sheets = readdirSync(src, { recursive: true, encoding: 'utf8' })
 const themes = sheets.filter((sheet) => sheet.path.startsWith('themes/'));
 const rules = sheets.filter((sheet) => !sheet.path.startsWith('themes/'));
 
-/** Custom properties the page sets on an element: the reference graph its width, React Aria a popover's trigger width. */
-const SET_BY_SCRIPT = ['--graph-width', '--trigger-width'];
+/**
+ * Custom properties the page sets on an element: the reference graph its width, React Aria a popover's trigger width,
+ * the IL listing a line's depth of nesting.
+ */
+const SET_BY_SCRIPT = ['--graph-width', '--trigger-width', '--depth'];
 
 const declared = (css: string) => new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1] ?? ''));
 const read = (css: string) => new Set([...css.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1] ?? ''));

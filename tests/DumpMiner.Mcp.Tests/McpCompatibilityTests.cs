@@ -506,16 +506,18 @@ public sealed class McpCompatibilityTests
                         MaxStack = 2,
                         InitLocals = true,
                         LocalSignature = "0x11000007",
+                        LocalSignatureBytes = "07011208",
+                        Header = new MethodBodyHeader(MethodBodyFormat.Fat, "1b3002001500000007000011", 0x1b),
                         MetadataSource = ModuleFileSource.Dump,
                         Instructions =
                         [
-                            new ILInstruction(0, "ldarg.0", null, null),
-                            new ILInstruction(1, "ldstr", null, "0x70000123"),
-                            new ILInstruction(6, "call", "void [System.Console]System.Console::WriteLine(string)", "0x0a000019"),
-                            new ILInstruction(11, "leave.s", "IL_0014", null),
+                            new ILInstruction(0, "ldarg.0", null, null, "02"),
+                            new ILInstruction(1, "ldstr", null, "0x70000123", "7223010070"),
+                            new ILInstruction(6, "call", "void [System.Console]System.Console::WriteLine(string)", "0x0a000019", "281900000a"),
+                            new ILInstruction(11, "leave.s", "IL_0014", null, "de07"),
                         ],
-                        ExceptionClauses = [new ExceptionClause(ExceptionClauseKind.Catch, 0, 13, 13, 7, "[System.Runtime]System.IO.IOException", null)],
-                        Locals = [new LocalVariable(0, "class Shop.CacheEntry", Pinned: false, ByRef: false)],
+                        ExceptionClauses = [new ExceptionClause(ExceptionClauseKind.Catch, 0, 13, 13, 7, "[System.Runtime]System.IO.IOException", null, 0, "0x01000015", Fat: false, "000000000d0d000715000001")],
+                        Locals = [new LocalVariable(0, "class Shop.CacheEntry", Pinned: false, ByRef: false, "1208")],
                     },
                     ILNote = null,
                     ILToNative =
@@ -531,7 +533,7 @@ public sealed class McpCompatibilityTests
                     CodeHeaderNote = null,
                     CodeVersions = [new CodeVersion("0x7f3a80586820", 112, CodeTier.QuickJitted, Current: true, HoldsAddress: true)],
                     CodeVersionsNote = null,
-                    NativeExceptionClauses = [new NativeExceptionClause(ExceptionClauseKind.Catch, "0x7f3a80586830", "0x7f3a80586868", "0x7f3a80586878", "0x7f3a80586890", null, "System.IO.IOException", CatchesAll: false, Duplicate: false)],
+                    NativeExceptionClauses = [new NativeExceptionClause(ExceptionClauseKind.Catch, "0x7f3a80586830", "0x7f3a80586868", "0x7f3a80586878", "0x7f3a80586890", null, "System.IO.IOException", CatchesAll: false, Duplicate: false, ILClause: 0)],
                     NativeExceptionClausesNote = null,
                     Redactions = redactor.Redactions with { ObjectContents = 1 },
                     Next = [Next("get_method", "More IL instructions follow.", ("address", "0x7f3a80586868"), ("cursor", "c4"), ("maxItems", 4))],
@@ -603,6 +605,7 @@ public sealed class McpCompatibilityTests
                         Attributes = [new AttributeUse("System.Diagnostics.DebuggerDisplayAttribute", "\"<withheld>\"")],
                         Layout = new MetadataLayout(MetadataLayoutKind.Auto, 0, 0),
                         MethodTable = "0x7f3a80a1c450",
+                        Members = new ListPage(9, 0, true),
                         Fields =
                         [
                             new MetadataField { Token = "0x04000031", Name = "Prefix", Declaration = "public const string Prefix", Constant = "\"<withheld>\"", Offset = null, Attributes = [] },

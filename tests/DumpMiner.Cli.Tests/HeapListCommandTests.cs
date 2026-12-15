@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using DumpMiner.Analysis;
@@ -106,6 +107,32 @@ public sealed class HeapListCommandTests
     }
 
     [Fact]
+    public void The_segments_come_a_page_at_a_time_and_their_kinds_count_every_one()
+    {
+        string dump = CorpusDump(Cache);
+        SegmentReport all = Read(AnalysisJsonContext.Default.SegmentReport, "segments", dump);
+
+        SegmentReport first = Read(AnalysisJsonContext.Default.SegmentReport, "segments", dump, "--top", "3");
+        SegmentReport rest = Read(AnalysisJsonContext.Default.SegmentReport, "segments", dump, "--skip", "3");
+        SegmentReport past = Read(AnalysisJsonContext.Default.SegmentReport, "segments", dump, "--skip", all.Page.Total.ToString(CultureInfo.InvariantCulture), "--top", "3");
+
+        int total = all.Segments.Count;
+        Assert.True(total > 3, $"{total} segments.");
+        Assert.Equal(new ListPage(total, 0, false), all.Page);
+        Assert.Equal((new ListPage(total, 0, true), new ListPage(total, 3, false), new ListPage(total, total, false)), (first.Page, rest.Page, past.Page));
+        Assert.Equal(all.Segments, [.. first.Segments, .. rest.Segments]);
+        Assert.Empty(past.Segments);
+        Assert.All([first, rest, past], page => Assert.Equal(all.Kinds, page.Kinds));
+
+        var (exitCode, markdown, _) = Run("segments", dump, "--skip", "3", "--top", "2");
+        Assert.Equal(CliApp.Success, exitCode);
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $" in {total:N0} regions"), markdown, StringComparison.Ordinal);
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"Regions 4 to 5 of {total:N0}."), markdown, StringComparison.Ordinal);
+        Assert.Contains($"| {all.Segments[3].Address} |", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain($"| {all.Segments[0].Address} |", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_handled_exception_is_listed_with_its_throw_site_and_the_one_in_flight_with_its_thread()
     {
         ExceptionListReport report = Read(AnalysisJsonContext.Default.ExceptionListReport, "exceptions", CorpusDump(Handled), "--top", "0");
@@ -183,6 +210,8 @@ public sealed class HeapListCommandTests
     [InlineData("handles", "--top", "-1")]
     [InlineData("finalizer", "--skip", "-1")]
     [InlineData("exceptions", "--top", "-1")]
+    [InlineData("segments", "--top", "-1")]
+    [InlineData("segments", "--skip", "-1")]
     [InlineData("objects", "--min-bytes", "-1")]
     public void A_bad_option_is_a_usage_error(params string[] args)
     {

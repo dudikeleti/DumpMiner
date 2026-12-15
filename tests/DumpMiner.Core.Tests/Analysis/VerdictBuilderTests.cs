@@ -149,7 +149,6 @@ public sealed class VerdictBuilderTests
     [InlineData(RuntimeOpenError.DacFetchFailed, "the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, could not be downloaded, or its downloaded copy could not be used. This is not a problem with the dump. Opening it again once this machine can reach the symbol server, the site DumpMiner downloads the DAC from (it sends only the runtime's build ID), or on a machine with the same .NET build, can let DumpMiner analyse it.")]
     [InlineData(RuntimeOpenError.DacSignatureRejected, "the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, failed the signature check, so DumpMiner did not load it. This is not a problem with the dump.")]
     [InlineData(RuntimeOpenError.CrossPlatform, "it comes from another operating system, and the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, runs only there. Analyse it on that operating system.")]
-    [InlineData(RuntimeOpenError.CrossArchitecture, "its process has another architecture, and the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, cannot run in this process. Analyse it with a DumpMiner built for that architecture.")]
     public void A_dump_not_analysed_for_want_of_a_DAC_says_what_would_let_it_run(RuntimeOpenError code, string reason)
     {
         var verdict = VerdictBuilder.NotAnalyzed(Dump(new RuntimeError("The DAC is missing.", code)));
@@ -167,11 +166,28 @@ public sealed class VerdictBuilderTests
     }
 
     [Fact]
-    public void A_dump_without_a_runtime_says_so()
+    public void A_dump_without_a_runtime_says_so_and_what_has_none()
     {
         var verdict = VerdictBuilder.NotAnalyzed(Dump(null));
 
-        Assert.Equal("The dump could not be analysed: it contains no .NET runtime.", verdict.Text);
+        Assert.Equal("The dump could not be analysed: it holds no CoreCLR or .NET Framework runtime, the runtimes DumpMiner reads. A native program has none, and neither has a .NET program published with NativeAOT.", verdict.Text);
+    }
+
+    [Theory]
+    [InlineData(DumpOS.Windows, "X86", RuntimeKind.Core, "its process ran as x86", "No DumpMiner is published for Windows on x86, but Microsoft publishes dotnet-dump for x86, which can analyse it where x86 programs run.")]
+    [InlineData(DumpOS.Windows, "X86", RuntimeKind.Framework, "its process ran as x86", "No DumpMiner is published for Windows on x86, but a debugger that runs as x86, such as WinDbg, can analyse it with the SOS extension.")]
+    [InlineData(DumpOS.Linux, "Arm64", RuntimeKind.Core, "its process ran as Arm64", "No DumpMiner is published for Linux on Arm64, but Microsoft publishes dotnet-dump for Arm64, which can analyse it where Arm64 programs run.")]
+    [InlineData(DumpOS.Linux, "X64", RuntimeKind.Core, "its process ran as x64", "The DumpMiner for Linux on x64 can analyse it.")]
+    public void A_dump_of_another_architecture_names_what_can_read_it_and_no_build_that_is_not_published(DumpOS os, string architecture, RuntimeKind kind, string start, string instead)
+    {
+        DumpSummary any = Dump(new RuntimeError("No DAC.", RuntimeOpenError.CrossArchitecture));
+        DumpSummary dump = any with { OS = os, Architecture = architecture, Runtimes = [any.Runtimes[0] with { Kind = kind }] };
+
+        var verdict = VerdictBuilder.NotAnalyzed(dump);
+
+        Assert.StartsWith($"The dump was not analysed: {start}, and DumpMiner reads the .NET runtime in it only with a DAC", verdict.Text, StringComparison.Ordinal);
+        Assert.Contains("This is not a problem with the dump.", verdict.Text, StringComparison.Ordinal);
+        Assert.EndsWith(instead, verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
