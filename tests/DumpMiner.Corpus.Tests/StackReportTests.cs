@@ -71,7 +71,8 @@ public sealed class StackReportTests
             // location is a root only when the frame that owns it reports it, as a slot that holds that object. The frame
             // need not, as when the location is a copy that the frame no longer needs while a call it made runs: the
             // calls under Socket.Receive hold refs to such copies of the socket and its handle.
-            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots()];
+            // A frame of code without a method, such as a compiled regular expression's, is not listed, nor are its roots.
+            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots().Where(r => r.StackFrame is not { Kind: ClrStackFrameKind.ManagedMethod, Method: null })];
             StackRoot[] listed = [.. items.SelectMany(f => f.Roots!)];
             ClrStackRoot[] toStack = [.. roots.Where(r => r.IsInterior && r.Address != 0 && dump.Heap.GetSegmentByAddress(memory.ReadPointer(r.Address)) is null)];
             Assert.True(

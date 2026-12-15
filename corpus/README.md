@@ -25,7 +25,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `sync-over-async-result` | the same, but through `Task.Result` | live |
 | `sleeping-pool` | 64 bookings queued to the thread pool poll their carrier in `CarrierBookings.AwaitConfirmation`, a loop of `Thread.Sleep(250)`: every pool thread sleeps, none is idle, and bookings wait in the queue while the pool, past its minimum, which the process fixes at 4, adds a thread only each time work starves | live |
 | `blocking-io-pool` | 64 work items queued to the thread pool block in synchronous reads: `StockReservations.Reserve` in `NetworkStream.Read` of the reply of a loopback service that accepts connections but never answers, and every fourth item `ScannerFeed.ReadScan` in a `PipeStream` read of an anonymous pipe that nothing writes; the pool starves as in `sleeping-pool` | live |
-| `mixed-pool` | two reservations of `blocking-io-pool` hold pool threads while route plans compute in `RoutePlanner.Plan` on all the others, more of them than block, and more plans wait in the queue | live |
+| `mixed-pool` | two reservations of `blocking-io-pool` hold pool threads while route plans compute in `RoutePlanner.Plan` on all the others, more of them than block, and more plans wait in the queue; the plans never end, so they are high CPU too | live |
 | `winforms-sync-over-async` | Windows only: a Windows Forms UI thread blocks on `Task.Wait()` of an async method whose continuation is queued to that same thread, behind two other callbacks: a deadlock | live |
 | `wpf-sync-over-async` | Windows only: a WPF dispatcher thread blocks on `GetAwaiter().GetResult()` of an async method that starts with `await Task.Yield()`, whose continuation is queued to that same thread behind another callback: a deadlock | live |
 | `winforms-blocked-on-task` | Windows only: a Windows Forms UI thread blocks on `Task.Result` of an async method that awaits data that never arrives with `ConfigureAwait(false)`. Two callbacks queued to the thread, an `await` continuation and one the application posts, refer to that task but do not complete it: the thread hangs, but it is not a deadlock | live |
@@ -74,6 +74,12 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `parked-threads` | a thread for each of 100 idle clients: 100 connection threads, each with its own 512 KiB stack, wait on an event with one stack; their stacks account for the memory | live |
 | `dedicated-workers` | trap: a fixed pool of 40 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 40 threads outside the pool share a stack | live |
 | `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
+| `hot-loop` | three `Repricer` threads run `PriceSolver.Converge`, whose estimates swing between two prices and never come within the tolerance, so each spins on a processor for as long as the process lives | live |
+| `report-in-progress` | trap: one thread adds up a quarter's ledger in `QuarterlyReport.TotalLedger` and another computes an archive's checksum in `QuarterlyReport.ChecksumArchive`; both run, but each computation ends after minutes, and no method runs on two threads | live |
+| `regex-backtracking` | four requests on a thread pool limited to four threads check listing titles, long runs of letters that end with `!`, in `ListingValidator.HasValidTitle` with an interpreted `^(\w+\s?)*$` and no match timeout: the nested quantifiers make the engine try exponentially many ways to split the letters, and three more requests wait in the pool's queue | live |
+| `regex-backtracking-compiled` | the same with `RegexOptions.Compiled`, whose code the runtime makes at run time, so the innermost frames have no method the dump can name | live |
+| `regex-scan` | trap: one thread counts the SKUs of a 3 MB feed with `\bSKU-(?:\d+-)*\d+\b` in `FeedImport.CountSkus`, again for each of many feeds; the repeated group nests a quantifier, but each repetition ends with a hyphen that no digit matches, so a match takes one pass and the work ends | live |
+| `native-waits` | trap: three threads of `RelayServer.AcceptClients` block in `Socket.Accept` on a socket no client connects to; their innermost managed frames are the program's, and .NET does not mark the call as a wait, but they wait in the operating system | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
@@ -89,7 +95,9 @@ waits forever, `loh-few-holes`, `loh-compacted` and
 `loh-mostly-live` are not a fragmented large object heap, `parked-threads`
 and `in-flight-work-set` are not native memory that nothing accounts for (nor a
 lock problem, a leak or memory growth), and `dedicated-workers` does not start
-a thread for each item of work. A rule that fires on them is wrong, and
+a thread for each item of work, and `report-in-progress`, `regex-scan` and
+`native-waits` do not keep processors busy without end. A rule that fires on
+them is wrong, and
 the evaluation counts it as a false positive.
 
 The UI scenarios give each reason for which DM0006 reports a deadlock as not
@@ -145,8 +153,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 104 heap dumps, about 13.4 GB on Linux, a minidump of about 8 MB for
-each of the 98 live cases, and 38 series dumps (19 for each .NET build), about
+full run writes 116 heap dumps, about 14.6 GB on Linux, a minidump of about 8 MB for
+each of the 110 live cases, and 38 series dumps (19 for each .NET build), about
 3.6 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
 MB (the two deadlocks, the two large object heap cases and the eight UI cases)
 and sixteen UI cases of about 13 MB from the Windows builds, each with its
@@ -245,6 +253,7 @@ Problem categories:
 | `http-client-misuse` | many `HttpClient` handlers each keep connections of their own to one origin, so requests do not share connections |
 | `async-hang` | async calls wait forever for tasks that nothing else can complete |
 | `exception-storm` | many exceptions of one type, thrown at one place, were caught and dropped since the last garbage collection |
+| `high-cpu` | threads run code of the program and wait for nothing, so each keeps a processor busy: a loop that never ends, a spin, a regular expression that backtracks without end |
 
 A series case folder holds the step dumps `step1.dmp`, `step2.dmp`, ..., an
 `after-fix.dmp` for a series with a fix, and `series.json` instead of
