@@ -377,8 +377,8 @@ installed version. In .NET, `PublishedSchema` opens them.
 - Evidence kind `crash`.
 - Evidence kind `fatal-error`, which DM0013 cites for a process that the runtime
   ended without an exception that code threw, with problem `fatal-error`.
-- The stack report's `rootsNote` can be `no-frames`, for a thread whose stack
-  walk found no frame.
+- The stack report's `rootsNote` can be `no-frames`, for a thread on which the
+  runtime's stack walk found no .NET frame.
 - Evidence kind `async-calls`, which DM0010 cites for the calls it reports, in
   place of a `counter`.
 - Subject kind `trace` and evidence kind `activity`: the distributed traces a

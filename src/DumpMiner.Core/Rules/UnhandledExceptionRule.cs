@@ -57,7 +57,12 @@ internal sealed class UnhandledExceptionRule : IRule
 
         if (context.FatalErrors is [{ Crash: { } recorded } fatal, ..])
         {
-            return new RuledOut($"The dump was written for {Describe(crash)} on {OSThread(crash.OSThreadId)}, which ended the process with {fatal.What}, not with an exception that code threw.")
+            // A tool can write a dump at the first chance to handle an exception raised in native code, so only the
+            // runtime's own errors, and a signal, are said to have ended the process.
+            string how = fatal.Kind == FatalErrorKind.NativeCrash && crash.Kind == CrashRecordKind.Exception
+                ? "raised in native code, not by code that threw an exception"
+                : $"which ended the process with {fatal.What}, not with an exception that code threw";
+            return new RuledOut($"The dump was written for {Describe(crash)} on {OSThread(crash.OSThreadId)}, {how}.")
             {
                 EvidenceIds = [context.AddEvidence(recorded), context.AddEvidence(fatal.Evidence)],
             };

@@ -716,7 +716,7 @@
         },
         {
           "const": "no-frames",
-          "description": "The walk from the registers the dump saved for the thread found no frame, so the report lists neither frames nor roots: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows."
+          "description": "The runtime's walk from the registers the dump saved for the thread found no .NET frame, so the report lists no .NET frame and no roots: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods that recursed from return addresses on the stack (DM0013)."
         },
         {
           "const": "no-managed-code",

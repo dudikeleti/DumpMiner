@@ -204,7 +204,7 @@ const ROOTS_NOTES: Record<NonNullable<StackReport['rootsNote']>, string> = {
     'no-thread-context':
         'This thread’s stack cannot be read: a stack is walked from the registers the dump saved for the thread, and the dump holds none for this one.',
     'no-frames':
-        'The stack walk finds no frame on this thread: it runs no .NET code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods that recursed from return addresses on the stack instead.',
+        'The runtime’s stack walk finds no .NET frame on this thread: it runs no .NET code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods that recursed from return addresses on the stack instead.',
     'no-managed-code':
         'This thread runs no managed code, so the garbage collector finds no references on its stack. A word there that holds an object’s address is left from earlier work, and DumpMiner does not count it as a reference to the object.',
 };
