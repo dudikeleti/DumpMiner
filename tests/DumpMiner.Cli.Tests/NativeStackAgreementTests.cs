@@ -84,7 +84,7 @@ public sealed partial class NativeStackAgreementTests
 
             Assert.True(
                 actual.SequenceEqual(expected),
-                $"OS thread {thread.Id} ({(whole ? "every frame" : "up to managed code")}): the debugger found\n{Rows(expected)}\nDumpMiner unwound\n{Rows(actual)}\nDumpMiner's whole stack:\n{string.Join('\n', frames.Select(f => $"{f.Kind} {f.Name} {f.StackPointer} {f.UnwindNote}"))}");
+                $"OS thread {thread.Id} ({(whole ? "every frame" : "up to managed code")}): the debugger found\n{Rows(expected)}\nDumpMiner unwound\n{Rows(actual)}\nDumpMiner's whole stack:\n{string.Join('\n', frames.Select(f => $"{f.Kind} {f.Name} {f.StackPointer} {f.UnwindNote}"))}\nThe debugger wrote:\n{string.Join('\n', thread.Output.Take(80))}");
             compared += expected.Length;
 
             // Every walk ends where the thread started, at managed code the runtime lists, or at a managed frame native
@@ -110,10 +110,15 @@ public sealed partial class NativeStackAgreementTests
             var threads = new List<DebuggerThread>();
             foreach (string line in output.ReplaceLineEndings("\n").Split('\n'))
             {
+                if (threads.Count > 0)
+                {
+                    threads[^1].Output.Add(line);
+                }
+
                 switch (line)
                 {
                     case ['T', ' ', .. var id]:
-                        threads.Add(new DebuggerThread(uint.Parse(id, CultureInfo.InvariantCulture), [], Outermost: false, FirstInstructionUnknown: false));
+                        threads.Add(new DebuggerThread(uint.Parse(id, CultureInfo.InvariantCulture), [], [], Outermost: false, FirstInstructionUnknown: false));
                         break;
                     case ['F', ' ', .. var frame] when frame.Split(' ') is [var ip, var sp]:
                         threads[^1].Frames.Add((ulong.Parse(ip, NumberStyles.HexNumber, CultureInfo.InvariantCulture), ulong.Parse(sp, NumberStyles.HexNumber, CultureInfo.InvariantCulture)));
@@ -145,7 +150,7 @@ public sealed partial class NativeStackAgreementTests
             {
                 if (CdbThread().Match(line) is { Success: true } thread)
                 {
-                    threads.Add(new DebuggerThread(uint.Parse(thread.Groups["id"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture), [], Outermost: false, FirstInstructionUnknown: true));
+                    threads.Add(new DebuggerThread(uint.Parse(thread.Groups["id"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture), [], [], Outermost: false, FirstInstructionUnknown: true));
                     returnAddress = null;
                 }
                 else if (threads.Count > 0 && CdbFrame().Match(line) is { Success: true } frame)
@@ -154,6 +159,11 @@ public sealed partial class NativeStackAgreementTests
                     threads[^1].Frames.Add((returnAddress ?? 0, CdbNumber(frame.Groups["sp"].Value)));
                     returnAddress = CdbNumber(frame.Groups["ret"].Value);
                     threads[^1] = threads[^1] with { Outermost = returnAddress == 0 };
+                }
+
+                if (threads.Count > 0)
+                {
+                    threads[^1].Output.Add(line);
                 }
             }
 
@@ -187,14 +197,16 @@ public sealed partial class NativeStackAgreementTests
     [GeneratedRegex(@"^\s*[.#]?\s*\d+\s+Id:\s+[0-9a-f]+\.(?<id>[0-9a-f]+)\s")]
     private static partial Regex CdbThread();
 
-    // 000000c4`1f4ff4c8 00007ffc`1b2a3cfe     ntdll!NtWaitForSingleObject+0x14
-    [GeneratedRegex(@"^(?<sp>[0-9a-f]{8}`[0-9a-f]{8})\s+(?<ret>[0-9a-f]{8}`[0-9a-f]{8})\s+\S")]
+    // 00 000000c4`1f4ff4c8 00007ffc`1b2a3cfe     ntdll!NtWaitForSingleObject+0x14, the frame number shown or not.
+    // An inlined function's row has no stack pointer of its own and is not matched.
+    [GeneratedRegex(@"^\s*(?:[0-9a-f]+\s+)?(?<sp>[0-9a-f]{8}`[0-9a-f]{8})\s+(?<ret>[0-9a-f]{8}`[0-9a-f]{8})\s+\S")]
     private static partial Regex CdbFrame();
 
     /// <summary>One thread as the debugger unwound it.</summary>
     /// <param name="Id">The thread's operating system ID.</param>
     /// <param name="Frames">Its physical frames, innermost first.</param>
+    /// <param name="Output">What the debugger wrote about the thread.</param>
     /// <param name="Outermost">Whether the debugger's last frame is where the thread started.</param>
     /// <param name="FirstInstructionUnknown">Whether the debugger does not print the innermost frame's instruction.</param>
-    private sealed record DebuggerThread(uint Id, List<(ulong InstructionPointer, ulong StackPointer)> Frames, bool Outermost, bool FirstInstructionUnknown);
+    private sealed record DebuggerThread(uint Id, List<(ulong InstructionPointer, ulong StackPointer)> Frames, List<string> Output, bool Outermost, bool FirstInstructionUnknown);
 }
