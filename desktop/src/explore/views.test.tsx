@@ -413,6 +413,19 @@ describe('ThreadsView', () => {
         expect(shown).not.toContain('0 frames');
     });
 
+    it('says when a thread runs no managed code, whose stack words are not references', async () => {
+        const stack = {
+            ...goldenStack,
+            thread: { ...goldenStack.thread, managedThreadId: 5 },
+            rootsNote: 'no-managed-code',
+            frames: { ...goldenStack.frames, total: 0, truncated: false, items: [] },
+        } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain('This thread runs no managed code, so the garbage collector finds no references on its stack.');
+        expect(shown).not.toContain('Keeps alive');
+    });
+
     it('adds OS thread IDs, stack signatures and SOS in the expert view', async () => {
         const { text } = await explorer([ask.threads(), ask.locks()]);
         expect(text(<ThreadsView thread={null} />)).not.toContain('clrstack');
@@ -1652,6 +1665,7 @@ describe('MetadataView', () => {
                 attributes: [attribute],
                 layout: { kind: 'auto', packing: 0, size: 0 },
                 methodTable: '0x7f49ac7f6e90',
+                members: { total: 4, skip: 0, truncated: false },
                 fields: [{ token: '0x04000020', name: '_gate', declaration: 'private readonly object _gate', constant: null, offset: null, attributes: [] }],
                 methods: [
                     {

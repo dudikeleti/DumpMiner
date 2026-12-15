@@ -52,20 +52,8 @@ if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) {
 
 console.log(`Packaging DumpMiner ${version} for ${system.runtime}.`);
 rmSync(host, { recursive: true, force: true });
-// Only English resources: the app and its messages are in English.
-run('dotnet', [
-    'publish',
-    cli,
-    '--configuration',
-    'Release',
-    '--runtime',
-    system.runtime,
-    '--self-contained',
-    '--output',
-    host,
-    `-p:Version=${version}`,
-    '-p:SatelliteResourceLanguages=en',
-]);
+// The same build as the release archives and the .NET tool packages; the project sets the rest (DumpMiner.Cli.csproj).
+run('dotnet', ['publish', cli, '--configuration', 'Release', '--runtime', system.runtime, '--self-contained', '--output', host, `-p:Version=${version}`]);
 
 // The installers carry the notices of everything they ship, so the page is built here, before the app.
 execSync('npm run build', { cwd: desktop, stdio: 'inherit' });

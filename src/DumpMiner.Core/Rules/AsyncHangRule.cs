@@ -5,7 +5,6 @@ using System.Collections;
 using System.Diagnostics;
 using System.Text;
 using DumpMiner.Analysis;
-using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Rules.HeapFindings;
 
@@ -173,7 +172,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         }
 
         string[] caveatIds = [.. StackGapEvidence(context, heap), .. notFollowedIds];
-        string[] sleepIds = staticGroups.Count > 0 ? [.. SleepsReadOutsideTheDump(context, sleeps), .. SleepsNotChecked(context, sleeps, out _)] : [];
+        string[] sleepIds = staticGroups.Count > 0 ? [.. SleepEvidence.ReadOutsideTheDump(context, sleeps), .. SleepsNotChecked(context, sleeps, out _)] : [];
         Confidence confidence = GivenStackGaps(Confidence.High, heap.UnscannedThreads.Count);
         return new Detected(
         [
@@ -264,40 +263,21 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         };
     }
 
-    /// <summary>
-    /// Threads counted as asleep for good on code read outside the dump, as evidence: the same dump can be read
-    /// differently on a machine without that file.
-    /// </summary>
-    private static string[] SleepsReadOutsideTheDump(RuleContext context, List<SleepCheck> sleeps) =>
-    [
-        .. sleeps
-            .Where(static s => s is { ForGood: true, FileSource: not null })
-            .GroupBy(static s => (Method: ClrMapping.MethodName(s.Caller), File: FileName(s.Caller), Where: s.FileSource!.Value))
-            .Select(g => context.AddEvidence(new CounterEvidence
-            {
-                Title = $"{Threads(g, "sleeps", "sleep")} for good in Thread.Sleep, as the code of {g.Key.Method} shows; the dump lacks that code, "
-                    + $"so it was read from the same build of {g.Key.File} {Where(g.Key.Where)}",
-                Name = "sleeps-read-outside-the-dump",
-                Value = g.Count(),
-                Unit = CounterUnit.Count,
-            })),
-    ];
-
     /// <summary>Threads in <c>Thread.Sleep</c> whose code neither the dump nor this machine has, as a sentence for a message and as evidence.</summary>
     private static string[] SleepsNotChecked(RuleContext context, List<SleepCheck> sleeps, out string sentence)
     {
         List<SleepCheck> notChecked = [.. sleeps.Where(static s => s.ForGood is null)];
         sentence = notChecked.Count == 0
             ? string.Empty
-            : $" {Threads(notChecked, "is", "are")} in Thread.Sleep, and neither the dump nor this machine has the code that made {(notChecked.Count == 1 ? "it" : "them")} sleep, "
+            : $" {SleepEvidence.Threads(notChecked, "is", "are")} in Thread.Sleep, and neither the dump nor this machine has the code that made {(notChecked.Count == 1 ? "it" : "them")} sleep, "
                 + $"so whether {(notChecked.Count == 1 ? "it sleeps" : "they sleep")} for good was not checked.";
         return
         [
             .. notChecked
-                .GroupBy(static s => (Method: ClrMapping.MethodName(s.Caller), File: FileName(s.Caller)))
+                .GroupBy(static s => (Method: ClrMapping.MethodName(s.Caller), File: SleepEvidence.FileName(s.Caller)))
                 .Select(g => context.AddEvidence(new CounterEvidence
                 {
-                    Title = $"{Threads(g, "sleeps", "sleep")} in Thread.Sleep, but neither the dump nor this machine has the code of {g.Key.Method} in {g.Key.File}, "
+                    Title = $"{SleepEvidence.Threads(g, "sleeps", "sleep")} in Thread.Sleep, but neither the dump nor this machine has the code of {g.Key.Method} in {g.Key.File}, "
                         + $"so whether {(g.Count() == 1 ? "it sleeps" : "they sleep")} for good was not checked, and {(g.Count() == 1 ? "its stack counts" : "their stacks count")} as code that can still complete a TaskCompletionSource",
                     Name = "sleeps-not-checked",
                     Value = g.Count(),
@@ -305,22 +285,6 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
                 })),
         ];
     }
-
-    private static string Threads(IEnumerable<SleepCheck> sleeps, string verb, string pluralVerb) => sleeps.ToList() switch
-    {
-        [var one] => $"Thread {one.ThreadId} {verb}",
-        var many => $"{Count(many.Count)} threads {pluralVerb}",
-    };
-
-    private static string FileName(ClrMethod method) => Path.GetFileName(method.Type.Module.Name ?? method.Type.Module.AssemblyName) is { Length: > 0 } name ? name : "its module";
-
-    private static string Where(ModuleFileSource source) => source switch
-    {
-        ModuleFileSource.LocalFile => "on this machine",
-        ModuleFileSource.SymbolCache => "in the symbol cache",
-        ModuleFileSource.SymbolServer => "from a symbol server",
-        _ => "outside the dump",
-    };
 
     /// <summary>The waits the rule did not follow, as a sentence for a message and as evidence.</summary>
     private string[] NotFollowed(RuleContext context, int runtimeAsync, int pastLimit, out string sentences)
