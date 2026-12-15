@@ -546,6 +546,8 @@ test.describe('the explorer', () => {
         const domain = domains.domains?.find((d) => d.kind === 'application');
         const heaps = domain?.heaps ?? [];
         const section = modules.locator('section[aria-labelledby="domains"]');
+        // The plain view folds the loader heaps, which only someone chasing the runtime's own memory needs.
+        await section.locator('summary', { hasText: 'Show the domains and their loader heaps' }).click();
         await expect(section).toContainText(
             `Application domain ${String(domain?.id)}${domain?.name ? ` (${domain.name})` : ''}: ${plural(domain?.modules ?? 0, 'module')}`,
         );

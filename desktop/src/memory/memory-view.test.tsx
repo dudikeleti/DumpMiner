@@ -8,6 +8,7 @@ import { ExploreContext, PlaceContext } from '../explore/context';
 import type { Place } from '../explore/places';
 import type { MemorySession, MemoryState } from './memory-session';
 import { Composition, MemoryView, Owners } from './MemoryView';
+import { setExpert } from '../app/expert';
 
 const memory = () => structuredClone(goldenMemory) as unknown as MemoryReport;
 const retained = () => structuredClone(goldenRetained) as unknown as RetainedReport;
@@ -54,6 +55,20 @@ describe('Composition', () => {
         const windows = memory();
         windows.dump.os = 'windows';
         expect(textOf(renderToStaticMarkup(<Composition report={windows} />))).not.toContain('On Linux');
+    });
+
+    it('in the expert view, lists every category as the report stores it, to the byte, with the SOS commands that show the same', () => {
+        expect(renderToStaticMarkup(<Composition report={memory()} />)).not.toContain('As the report stores it');
+        setExpert(true);
+        try {
+            const text = textOf(renderToStaticMarkup(<Composition report={memory()} />));
+            expect(text).toContain("Read from the dump's elf-core: committed 389,849,088 bytes, private 327,614,464, reserved –, resident –.");
+            expect(text).toContain('native-unclaimed273,027,072––270,348,2880');
+            expect(text).toContain('└ managed-images');
+            expect(text).toContain('maddress -summaryeeheap -gc');
+        } finally {
+            setExpert(false);
+        }
     });
 
     it('says how much of the native memory holds data', () => {
@@ -187,6 +202,18 @@ describe('Owners', () => {
         const markup = renderToStaticMarkup(<Owners report={retained()} />);
         const indents = [...markup.matchAll(/<li class="owner" style="padding-inline-start:([\d.]+)rem"/g)].map((m) => Number(m[1]));
         expect(indents).toEqual([0, 1.25, 2.5]);
+    });
+
+    it("in the expert view, gives each owner's signature and its own objects' size, and what SOS has for owners", () => {
+        expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).not.toContain('its own objects');
+        setExpert(true);
+        try {
+            const text = textOf(renderToStaticMarkup(<Owners report={retained()} />));
+            expect(text).toContain('092af16a80b750c4 · its own objects: 80 bytes');
+            expect(text).toContain('dumpheap -stat -liveSOS has no view of what each owner keeps alive.');
+        } finally {
+            setExpert(false);
+        }
     });
 
     it('says which owners are left out', () => {

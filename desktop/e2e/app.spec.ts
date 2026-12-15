@@ -760,7 +760,9 @@ test.describe('on the corpus', () => {
         await expect(show).toBeFocused();
     });
 
-    test('deadlock.net11.0: the expert view adds addresses and SOS, and stays on after a restart', async ({ page }) => {
+    test('deadlock.net11.0: the expert view adds addresses, SOS, check and finding IDs and the finding as stored, and stays on after a restart', async ({
+        page,
+    }) => {
         const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
         await analyze(page, dump);
         const toggle = page.getByRole('button', { name: 'Expert view' });
@@ -770,7 +772,13 @@ test.describe('on the corpus', () => {
 
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-        await expect(page.locator('.checks li .mono')).toHaveCount(0);
+        // The expert view shows each check's ID whatever the setting, and each finding's.
+        await expect(page.locator('.checks li .mono').first()).toHaveText(/^ DM\d{4}$/);
+        const station = page.locator('ol.chain > li').first();
+        await expect(station).toContainText(/ · finding F\d+/);
+        await station.getByText('The finding as the report stores it').click();
+        const stored = JSON.parse((await station.locator('pre.stored-json').textContent()) ?? '') as { finding: { id: string; ruleId: string } };
+        await expect(station).toContainText(` · ${stored.finding.ruleId} · finding ${stored.finding.id}`);
         await page
             .getByRole('button', { name: /^Show the evidence/ })
             .first()

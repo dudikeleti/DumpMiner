@@ -2,7 +2,7 @@ import { useState, type KeyboardEvent } from 'react';
 import { Button } from 'react-aria-components';
 import { AskButton, EXPLAIN_FINDING, EXPLAIN_VERDICT } from '../ask/AskButton';
 import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/protocol';
-import { useExpert, useShowCheckIds } from '../app/expert';
+import { useCheckIds, useExpert } from '../app/expert';
 import { kindLabel, roleLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, hasBody, type OpenEvidence } from './Evidence';
@@ -271,7 +271,8 @@ function NotAnalyzed({ report, onAgain }: { report: AnalysisReport; onAgain?: ((
 
 /** The findings from cause to effect, each with the plain meaning of its check and a way into its evidence. */
 function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; catalog: RuleCatalog; stations: readonly Station[]; onOpen: Open }) {
-    const checkIds = useShowCheckIds();
+    const checkIds = useCheckIds();
+    const expert = useExpert();
     const lead = report.verdict.findingIds[0];
     const title = (finding: Finding) => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
     return (
@@ -303,6 +304,12 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                                         <span className="mono">{finding.ruleId}</span>
                                     </>
                                 )}
+                                {expert && (
+                                    <>
+                                        {' · finding '}
+                                        <span className="mono">{finding.id}</span>
+                                    </>
+                                )}
                             </p>
                             {/* What one dump can't show; the verdict already says it for its lead. */}
                             {finding.doubt != null && !report.verdict.text.includes(finding.doubt) && <p className="small mute">{finding.doubt}</p>}
@@ -327,6 +334,7 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                             <AskButton place={{ kind: 'finding', value: finding.id }} question={EXPLAIN_FINDING}>
                                 Explain this finding
                             </AskButton>
+                            {expert && <Stored report={report} finding={finding} />}
                         </li>
                     );
                 })}
@@ -335,9 +343,25 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
     );
 }
 
+/**
+ * The finding and its evidence as the report stores them, for whoever reads the JSON of the command-line tool or the MCP
+ * server beside the app: the same IDs, names and numbers.
+ */
+function Stored({ report, finding }: { report: AnalysisReport; finding: Finding }) {
+    const evidence = Object.fromEntries(finding.evidenceIds.flatMap((id) => (id in report.evidence ? [[id, report.evidence[id]]] : [])));
+    return (
+        <details className="stored">
+            <summary className="small">The finding as the report stores it</summary>
+            <pre className="stored-json small" tabIndex={0} aria-label={`Finding ${finding.id} and its evidence, as JSON`}>
+                {JSON.stringify({ finding, evidence }, null, 2)}
+            </pre>
+        </details>
+    );
+}
+
 /** Checks that could not decide, by reason, and problems a finding did not check: none of these is ruled out. */
 function Undecided({ report }: { report: AnalysisReport }) {
-    const checkIds = useShowCheckIds();
+    const checkIds = useCheckIds();
     const open = report.rules.filter((r) => UNDECIDED.includes(r.outcome));
     const notChecked = report.findings.flatMap((finding) => finding.notChecked.map((n) => ({ finding, n })));
     if (open.length === 0 && notChecked.length === 0) {
@@ -385,7 +409,7 @@ function RuleGloss({ rule }: { rule: RuleCatalog['rules'][number] | undefined })
 }
 
 function RuledOut({ report, catalog }: { report: AnalysisReport; catalog: RuleCatalog }) {
-    const checkIds = useShowCheckIds();
+    const checkIds = useCheckIds();
     const [all, setAll] = useState(false);
     const out = report.rules.filter((r) => r.outcome === 'ruled-out');
     if (out.length === 0) {

@@ -11,6 +11,7 @@ import { bySize, slotOf } from '../explore/graphs/composition';
 import { OwnerTreemap } from '../explore/graphs/OwnerTreemap';
 import { ViewSwitch } from '../explore/graphs/ViewSwitch';
 import { reasonText } from '../report/reasons';
+import { Sos } from '../report/Evidence';
 import type { MemoryFailure, MemorySession } from './memory-session';
 
 /** Where the dumped process's memory goes, and what keeps its .NET objects alive. */
@@ -75,6 +76,7 @@ function Failure({ title, failure }: { title: string; failure: MemoryFailure }) 
 
 /** The process's memory by category, largest first, each with what it is made of. */
 export function Composition({ report }: { report: MemoryReport }) {
+    const expert = useExpert();
     // Largest first, in the order the bar draws them.
     const measured = bySize(report.categories.filter((c) => c.bytes !== null && c.bytes > 0));
     const total = report.totals.committedBytes ?? measured.reduce((sum, c) => sum + (c.bytes ?? 0), 0);
@@ -121,7 +123,75 @@ export function Composition({ report }: { report: MemoryReport }) {
                 ))}
             </ul>
             {unmeasured.length > 0 && <p className="small mute">Not measured: {unmeasured.map((c) => categoryLabel(c.category)).join('; ')}.</p>}
+            {expert && <StoredComposition report={report} />}
         </section>
+    );
+}
+
+/** A number of bytes to the byte, or a dash where the report has none. */
+const exact = (value: number | null): string => (value === null ? '–' : count(value));
+
+/**
+ * The expert view's composition: every category as the report stores it, to the byte, with the totals, the source in
+ * the dump they were read from, and the SOS commands that break the same address space down.
+ */
+function StoredComposition({ report }: { report: MemoryReport }) {
+    const rows = report.categories.flatMap((category) => [{ category, part: false }, ...category.children.map((child) => ({ category: child, part: true }))]);
+    const { totals, processCounters } = report;
+    return (
+        <div className="stored-composition">
+            <h3 className="small">As the report stores it</h3>
+            <p className="small">
+                Read from the dump&apos;s <span className="mono">{report.source}</span>: committed {exact(totals.committedBytes)} bytes, private{' '}
+                {exact(totals.privateBytes)}, reserved {exact(totals.reservedBytes)}, resident {exact(totals.residentBytes)}.
+                {processCounters !== null &&
+                    ` The process's own counters: private ${exact(processCounters.privateBytes)} bytes, working set ${exact(processCounters.workingSetBytes)}, virtual ${exact(processCounters.virtualBytes)}.`}{' '}
+                A dash is a number the report does not have.
+            </p>
+            <div className="table-wrap" role="region" aria-label="The categories as the report stores them" tabIndex={0}>
+                <table className="changes explore-table stored-categories">
+                    <thead>
+                        <tr>
+                            <th scope="col">Category</th>
+                            <th scope="col" className="num">
+                                Bytes
+                            </th>
+                            <th scope="col" className="num">
+                                Count
+                            </th>
+                            <th scope="col" className="num">
+                                Free
+                            </th>
+                            <th scope="col" className="num">
+                                Written
+                            </th>
+                            <th scope="col" className="num">
+                                Missing
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.map(({ category, part }) => (
+                            <tr key={category.category} className={part ? 'part' : undefined}>
+                                <th scope="row" className="mono small">
+                                    {part && <span aria-hidden="true">└ </span>}
+                                    {category.category}
+                                </th>
+                                <td className="num mono small">{exact(category.bytes)}</td>
+                                <td className="num mono small">{exact(category.count)}</td>
+                                <td className="num mono small">{exact(category.freeBytes)}</td>
+                                <td className="num mono small">{exact(category.writtenBytes)}</td>
+                                <td className="num mono small">{exact(category.missingBytes)}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+            <Sos
+                commands={['maddress -summary', 'eeheap -gc']}
+                note="maddress breaks the address space down by what uses it; eeheap -gc lists the GC's own heap."
+            />
+        </div>
     );
 }
 
@@ -239,6 +309,7 @@ const rootWords = (root: Owner['root']): string => {
 
 /** What keeps the managed heap's objects alive: the owners that retain the most, each under the owner that holds it. */
 export function Owners({ report, composition = null }: { report: RetainedReport; composition?: MemoryReport | null }) {
+    const expert = useExpert();
     const { heap, owners } = report;
     const top = owners?.items.find((owner) => owner.parent === null);
     const explorer = useExplorer();
@@ -298,6 +369,12 @@ export function Owners({ report, composition = null }: { report: RetainedReport;
                     {owners.truncated && `, nor any past the first ${count(report.thresholds.top)}`}.
                 </p>
             )}
+            {expert && heap !== null && (
+                <Sos
+                    commands={['dumpheap -stat -live']}
+                    note="SOS has no view of what each owner keeps alive. dumpheap -stat lists the live objects by type; objsize with an object's address counts every object it reaches, also those that something else keeps alive too, and gcroot with that address lists its roots."
+                />
+            )}
         </section>
     );
 }
@@ -339,7 +416,12 @@ function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
                             <span className="mono" title={last?.type}>
                                 {last === undefined ? '' : shortName(last.type)}
                             </span>
-                            {expert && <span className="small mute mono"> {owner.signature}</span>}
+                            {expert && (
+                                <span className="small mute">
+                                    {' '}
+                                    <span className="mono">{owner.signature}</span> · its own objects: {bytes(owner.shallowBytes)}
+                                </span>
+                            )}
                         </span>
                         <span className="part-size">
                             {bytes(owner.retainedBytes)} <span className="small mute">{plural(owner.objectCount, 'object')}</span>

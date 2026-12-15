@@ -139,8 +139,8 @@ export function App() {
                             Expert view
                         </ToggleButton>
                         <Tooltip className="tip" placement="bottom end" offset={6}>
-                            Adds what you need to check the evidence yourself in a debugger: object addresses, OS thread IDs, stack signatures, every frame, and
-                            the SOS command that shows each piece of evidence.
+                            Adds what you need to check the evidence yourself in a debugger: object addresses, OS thread IDs, stack signatures, every frame, the
+                            SOS command that shows each piece of evidence, each finding and check ID, and the data as DumpMiner stores it.
                         </Tooltip>
                     </TooltipTrigger>
                 </span>

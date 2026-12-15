@@ -1263,6 +1263,30 @@ pre.sent:focus-visible {
     padding-inline-start: 1.25rem;
 }
 
+/* The expert view's finding as the report stores it: the JSON the command-line tool writes, scrolled in its box. */
+.station details.stored {
+    margin-top: 0.6rem;
+}
+
+.station details.stored > summary {
+    cursor: pointer;
+    color: var(--claim);
+    inline-size: fit-content;
+}
+
+pre.stored-json {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-block-size: 24rem;
+    overflow-y: auto;
+    margin: 0.4rem 0 0;
+    padding: 0.5rem 0.75rem;
+    background: var(--surface-raised);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    font-family: var(--font-mono);
+}
+
 /* The state of the chosen model place, its models, and the default model's download. */
 .setup {
     margin: 0.75rem 0;

@@ -81,7 +81,7 @@ export function SettingsDialog() {
                             Each check has an ID that never changes, such as DM0003 for Deadlock. You need it only outside this app: on the command line,{' '}
                             <span className="mono">dumpminer analyze --rule DM0003</span> runs that check alone; SARIF reports, which code scanning in CI reads,
                             name each result by it; and DumpMiner&apos;s documentation has a page for each check under its ID. Turned on, each check&apos;s ID
-                            follows its name in the report and in the list of checks.
+                            follows its name in the report and in the list of checks. The expert view shows them either way.
                         </Text>
                     </SwitchField>
                 </Dialog>
