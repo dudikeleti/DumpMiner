@@ -280,8 +280,10 @@ read but another runtime in the dump could not be opened.
 Shows one thread's stack, innermost frame first: for each frame its method, the
 module, the stack pointer and instruction pointer, where the frame stands in its
 method's IL and source, its arguments and local variables with their values
-there, and the objects the frame keeps alive. Take the thread's managed ID from
-`threads`, `locks` or a finding.
+there, and the objects the frame keeps alive; on x64 Windows and Linux dumps also
+the native frames between and around them. Take the thread's managed ID from
+`threads`, `locks` or a finding, or give `--os-thread` the operating system's
+thread ID instead, for any thread of the dump, also one .NET does not know.
 
 - The IL offset is the runtime's own map from native code to IL, asked of the
   runtime's data access library for the frame's instruction, as SOS and debuggers
@@ -348,8 +350,46 @@ A stack is walked from the registers the dump saved for the thread. For a thread
 the dump holds no registers for, the report lists no frames and `rootsNote` is
 `no-thread-context`.
 
+Native frames (`kind` `native`) are unwound on x64 Windows and x64 Linux dumps, as
+a native debugger unwinds them, and placed by stack address among the frames .NET
+lists, innermost first; on other platforms `nativeFramesNote` is
+`unsupported-platform` and the stack lists the frames .NET knows.
+
+- Native code is unwound from every point where its registers are known: the
+  registers the dump saved for the thread (`foundBy` `thread-context`), and those
+  the runtime recorded where managed code was left for native code, at its
+  transition frames (`runtime-frame`), such as the native code that started a
+  thread or that called a managed callback. From each, a frame's caller is found
+  with the unwind information of the frame's module: on Linux the `.eh_frame`
+  call frame information, which the runtime's dump writer keeps in the dump for
+  every module, and on Windows the module's function table and unwind codes
+  (`unwind-table`), or, for a function the table does not list, the return
+  address on top of the stack (`leaf-function`). The frame a signal handler or
+  the exception dispatcher interrupted stands at the instruction that was
+  running, such as the one that faulted (`interrupted-context`).
+- A module's unwind information is read from the dump, else from a file of the
+  same build: where the dump says the module was, in the symbol cache, and, for
+  the files of a .NET runtime only, on the symbol servers.
+- A native frame is named `module!function+0x1d` when the module exports the
+  function that holds the instruction, else `module+0x98e31` (`moduleOffset`),
+  else by its address when no module holds it. Names from debug symbols (PDB,
+  DWARF) are not read. An ELF symbol has a size, so its name is exact; on Windows
+  the function table says where a function starts, and a frame in a function the
+  module does not export is named by the nearest export before it only when no
+  other function starts between them, with `symbolIsExact` false.
+- Nothing is guessed: where unwinding cannot go on, the last frame it reached has
+  an `unwindNote` that says why, and no frame past it is shown. The managed frame
+  that native code called last has `no-caller-registers` when no transition
+  frame recorded the caller's registers, as for the program's entry point.
+
+The corpus tests compare every native frame of every thread of every corpus dump
+of Linux with gdb's, and of Windows with cdb's, by instruction and stack pointer:
+up to the first managed frame, which neither unwinds, and on a thread that runs
+no managed code, every frame.
+
 ```sh
 dumpminer stack app.dmp --thread 7
+dumpminer stack app.dmp --os-thread 0x9c5
 ```
 
 The corpus tests check every thread of every corpus dump against SOS
@@ -365,7 +405,8 @@ value.
 
 | Option | Meaning |
 |---|---|
-| `--thread`, `-t <id>` | The thread's managed ID. Required. |
+| `--thread`, `-t <id>` | The thread's managed ID. Give this or `--os-thread`. |
+| `--os-thread <id>` | Instead of `--thread`, the thread's operating system ID, in decimal or as `0x` and hexadecimal digits: any thread of the dump, also one .NET does not know, whose frames are then all native, and whose `managedThreadId` and `address` are null. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`stack-report.schema.json`](../schemas/0.2/stack-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -373,7 +414,8 @@ value.
 | `--skip <n>` | Leave out this many frames first, from the innermost. Default: 0. |
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 2, with
-the error `unknown-thread`, when the runtime has no thread with that managed ID; 1,
+the error `unknown-thread`, when the runtime has no thread with that managed ID or
+the dump no thread with that operating system ID; 1,
 with a `failed` report and the `reasonCode` `no-runtime`, when no runtime could be
 opened; and 1, with a `partial` report, when the stack was read but another
 runtime in the dump could not be opened.
