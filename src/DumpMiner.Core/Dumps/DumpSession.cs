@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using DumpMiner.Memory;
+using DumpMiner.Native;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.Utilities;
@@ -20,6 +21,7 @@ public sealed partial class DumpSession : IDisposable
     private readonly bool _verifyDac;
     private bool _dacMade;
     private DacProcess? _dac;
+    private NativeModuleSet? _nativeModules;
 
     private DumpSession(
         DumpSummary summary, DataTarget target, ClrRuntime? runtime, string? dacPath, bool verifyDac, SymbolStoreFileLocator files, DumpMemoryMap? memoryMap, List<IDisposable> owned)
@@ -94,6 +96,28 @@ public sealed partial class DumpSession : IDisposable
                 }
 
                 return _dac;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the dump's modules as native unwinding reads them, made on first use; their files are looked up as the
+    /// runtime reader's are.
+    /// </summary>
+    internal NativeModuleSet NativeModules
+    {
+        get
+        {
+            lock (_ownedLock)
+            {
+                if (_nativeModules is null)
+                {
+                    _nativeModules = new NativeModuleSet(Target, Files);
+                    // Disposed first, before the dump it reads.
+                    _owned.Add(_nativeModules);
+                }
+
+                return _nativeModules;
             }
         }
     }

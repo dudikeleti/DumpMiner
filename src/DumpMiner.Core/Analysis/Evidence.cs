@@ -451,4 +451,7 @@ public enum FrameKind
 
     /// <summary>A transition frame of the runtime, such as a call into native code.</summary>
     Runtime,
+
+    /// <summary>A native frame: a function of a native module, such as the runtime's or the C library's, or of the program's own native code.</summary>
+    Native,
 }
