@@ -30,6 +30,11 @@ internal sealed partial class CliApp
             Description = "List at most this many changed types, and as many owners, growing ones first; 0 lists all.",
             DefaultValueFactory = _ => DiffOptions.DefaultTop,
         };
+        var skip = new Option<int>("--skip")
+        {
+            Description = "Leave out this many changed types, and as many owners, first, each list in its own order.",
+            DefaultValueFactory = _ => 0,
+        };
         var minBytes = new Option<long>("--min-bytes")
         {
             Description = "A type or an owner grows when its bytes rise in every interval by their share of this many bytes.",
@@ -52,6 +57,7 @@ internal sealed partial class CliApp
             json,
             output,
             top,
+            skip,
             minBytes,
             minCount,
             noOwners,
@@ -69,6 +75,7 @@ internal sealed partial class CliApp
             {
                 Dump = openOptions(parse),
                 Top = parse.GetValue(top),
+                Skip = parse.GetValue(skip),
                 MinBytes = parse.GetValue(minBytes),
                 MinCount = parse.GetValue(minCount),
                 Owners = !parse.GetValue(noOwners),
@@ -83,9 +90,9 @@ internal sealed partial class CliApp
             return Fail(ErrorCode.InvalidArguments, "diff needs at least two dumps.", "Give the dumps of one process, oldest first.", json);
         }
 
-        if (options.Top < 0 || options.MinBytes < 0 || options.MinCount < 0)
+        if (options.Top < 0 || options.Skip < 0 || options.MinBytes < 0 || options.MinCount < 0)
         {
-            return Fail(ErrorCode.InvalidArguments, "--top, --min-bytes and --min-count cannot be negative.", null, json);
+            return Fail(ErrorCode.InvalidArguments, "--top, --skip, --min-bytes and --min-count cannot be negative.", null, json);
         }
 
         foreach (FileInfo dump in dumps)

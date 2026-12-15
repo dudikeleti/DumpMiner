@@ -40,9 +40,10 @@ export type Place =
     | { readonly tab: 'heap'; readonly heap: HeapPlace }
     /**
      * A module, or with `metadata`, what a module defines or one type's members, by the module's file name or
-     * `Module.dll!Type`; or with `runtime`, what the runtime keeps of a type, by its method table.
+     * `Module.dll!Type`; with `runtime`, what the runtime keeps of a type, by its method table; with `token`, what a
+     * metadata token names, as `Module.dll!0x11000002`.
      */
-    | { readonly tab: 'modules'; readonly module: string | null; readonly metadata?: string; readonly runtime?: string }
+    | { readonly tab: 'modules'; readonly module: string | null; readonly metadata?: string; readonly runtime?: string; readonly token?: string }
     /** A method, by its descriptor or an address in its native code, or a type by its full name; null before one is opened. */
     | { readonly tab: 'code'; readonly target: string | null };
 
@@ -84,6 +85,18 @@ export const metadataPlace = (target: string): Place => ({ tab: 'modules', modul
 
 /** What the runtime keeps of a type: its method table's slots, interface map and static fields, by its method table. */
 export const runtimeTypePlace = (methodTable: string): Place => ({ tab: 'modules', module: null, runtime: methodTable.toLowerCase() });
+
+/** What a metadata token names, by the module's file name and the token: `Module.dll!0x11000002`. */
+export const tokenPlace = (value: string): Place => ({ tab: 'modules', module: null, token: value });
+
+/**
+ * The place that shows what a `Module.dll!0x…` value names best: a method's code, a type's members, or what the token
+ * names.
+ */
+export function tokenValuePlace(value: string): Place {
+    const table = /!0x([0-9a-f]{2})/i.exec(value)?.[1]?.toLowerCase();
+    return table === '06' ? codePlace(value) : table === '02' ? metadataPlace(value) : tokenPlace(value);
+}
 
 /** The module a metadata target names: the part before `!`, or the whole of a module's file name. */
 export const moduleOf = (target: string): string => (target.includes('!') ? target.slice(0, target.indexOf('!')) : target);
@@ -159,15 +172,17 @@ export function describePlace(place: Place): string {
         case 'threads':
             return place.thread === null ? 'the threads' : `thread ${String(place.thread)}`;
         case 'modules':
-            return place.runtime !== undefined
-                ? `the method table ${place.runtime}`
-                : place.metadata !== undefined
-                  ? place.metadata.includes('!')
-                      ? `the members of ${shortName(place.metadata.slice(place.metadata.indexOf('!') + 1))}`
-                      : `the types of ${place.metadata}`
-                  : place.module === null
-                    ? 'the modules'
-                    : `module ${place.module}`;
+            return place.token !== undefined
+                ? `the metadata token ${place.token}`
+                : place.runtime !== undefined
+                  ? `the method table ${place.runtime}`
+                  : place.metadata !== undefined
+                    ? place.metadata.includes('!')
+                        ? `the members of ${shortName(place.metadata.slice(place.metadata.indexOf('!') + 1))}`
+                        : `the types of ${place.metadata}`
+                    : place.module === null
+                      ? 'the modules'
+                      : `module ${place.module}`;
         case 'code':
             return place.target === null ? 'the code view' : isAddress(place.target) ? `the method at ${place.target}` : codeName(place.target);
         case 'heap':

@@ -108,8 +108,8 @@ public sealed class MethodToolTests
     public void String_literals_are_withheld_and_counted_unless_object_contents_are_included(bool includeObjectContents)
     {
         var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false, includeObjectContents);
-        ILInstruction literal = new(1, "ldstr", "\"Server=db;Password=hunter2\"", "0x70000001");
-        ILInstruction call = new(6, "call", "void [System.Console]System.Console::WriteLine(string)", "0x0a000002");
+        ILInstruction literal = new(1, "ldstr", "\"Server=db;Password=hunter2\"", "0x70000001", "7201000070");
+        ILInstruction call = new(6, "call", "void [System.Console]System.Console::WriteLine(string)", "0x0a000002", "280200000a");
 
         IReadOnlyList<ILInstruction> sent = redactor.Instructions([literal, call]);
 

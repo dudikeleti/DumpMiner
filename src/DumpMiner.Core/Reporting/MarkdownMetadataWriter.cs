@@ -65,7 +65,7 @@ public static class MarkdownMetadataWriter
             writer.WriteLine();
             writer.WriteLine("## Types");
             writer.WriteLine();
-            writer.WriteLine(string.Create(Invariant, $"{types.Items.Count:N0} of {types.Total:N0} types, in metadata order."));
+            writer.WriteLine(Listed(types));
             writer.WriteLine();
             writer.WriteLine("| Token | Declaration | Base type | Method table | Fields | Methods | Properties | Events | Nested |");
             writer.WriteLine("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |");
@@ -91,6 +91,16 @@ public static class MarkdownMetadataWriter
         writer.WriteLine($"- Base type: {Escape(type.BaseType ?? "none")}{(type.Interfaces.Count > 0 ? $"; implements {Escape(string.Join(", ", type.Interfaces))}" : string.Empty)}");
         writer.WriteLine(string.Create(Invariant, $"- Layout: {Words(type.Layout.Kind)}{(type.Layout.Packing > 0 ? $", packing {type.Layout.Packing}" : string.Empty)}{(type.Layout.Size > 0 ? $", size {type.Layout.Size}" : string.Empty)}"));
         writer.WriteLine($"- Method table: {type.MethodTable ?? "none: the runtime never loaded the type"}");
+        ListPage members = type.Members;
+        if (members.Skip > 0 || members.Truncated)
+        {
+            int shown = type.Fields.Count + type.Methods.Count + type.Properties.Count + type.Events.Count + type.NestedTypes.Count;
+            string which = shown == 0
+                ? string.Create(Invariant, $"none after the first {members.Skip:N0} of {members.Total:N0}")
+                : string.Create(Invariant, $"{members.Skip + 1:N0} to {members.Skip + shown:N0} of {members.Total:N0}");
+            writer.WriteLine($"- Members: {which}, counting the fields, methods, properties, events and nested types in that order");
+        }
+
         if (type.Attributes.Count > 0)
         {
             Attributes(writer, "Attributes", type.Attributes);
@@ -160,6 +170,14 @@ public static class MarkdownMetadataWriter
             }
         }
     }
+
+    // "100 of 2,913 types, in metadata order." A later page says where it starts: "Types 101 to 200 of 2,913, in metadata order."
+    private static string Listed(MetadataTypeList types) => (types.Skip, types.Items.Count) switch
+    {
+        (0, var shown) => string.Create(Invariant, $"{shown:N0} of {types.Total:N0} types, in metadata order."),
+        (var skip, 0) => string.Create(Invariant, $"None after the first {skip:N0} of {types.Total:N0} types."),
+        var (skip, shown) => string.Create(Invariant, $"Types {skip + 1:N0} to {skip + shown:N0} of {types.Total:N0}, in metadata order."),
+    };
 
     private static void Attributes(TextWriter writer, string heading, IReadOnlyList<AttributeUse> attributes)
     {

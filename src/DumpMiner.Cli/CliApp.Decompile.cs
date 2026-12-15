@@ -15,7 +15,7 @@ internal sealed partial class CliApp
     {
         var target = new Argument<string>("target")
         {
-            Description = "A method: its descriptor (methodDesc) or an address in its native code, as 0x followed by hexadecimal digits. A type: its full name, as Namespace.Type, Outer+Inner for a nested type and Name`1 for a generic one, optionally after Module.dll!. A module: its file name, such as App.dll, with --project.",
+            Description = "A method: its descriptor (methodDesc) or an address in its native code, as 0x followed by hexadecimal digits. A type: its full name, as Namespace.Type, Outer+Inner for a nested type and Name`1 for a generic one, optionally after Module.dll!. A method or a type by its metadata token after Module.dll!, such as App.dll!0x06000123 for a method or App.dll!0x02000011 for a type. A module: its file name, such as App.dll, with --project.",
         };
         var project = new Option<DirectoryInfo?>("--project")
         {

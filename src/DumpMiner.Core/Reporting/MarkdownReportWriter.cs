@@ -128,6 +128,22 @@ public static class MarkdownReportWriter
                 writer.WriteLine();
                 writer.WriteLine(string.Create(Invariant, $"{counter.Name}: {counter.Value:#,0.###} {Words(counter.Unit)}"));
                 break;
+            case AsyncCallsEvidence calls:
+                writer.WriteLine();
+                writer.WriteLine("| Call | Awaits |");
+                writer.WriteLine("|---|---|");
+                foreach (AsyncCall call in calls.Calls)
+                {
+                    writer.WriteLine($"| {Escape(call.Call.Type)} at {call.Call.Address} | {Escape(call.Awaits.Type)} at {call.Awaits.Address} |");
+                }
+
+                if (calls.Count > calls.Calls.Count)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine(string.Create(Invariant, $"And {calls.Count - calls.Calls.Count:N0} more calls."));
+                }
+
+                break;
             case ActivityEvidence activity:
                 writer.WriteLine();
                 writer.WriteLine(string.Create(

@@ -38,7 +38,7 @@ internal static class ILDecoder
 
             if (!OpCodesByValue.TryGetValue(value, out OpCode opCode) || OperandSize(opCode, il, offset) is not { } size || offset + size > il.Length)
             {
-                instructions.Add(new ILInstruction(start, $"0x{il[start]:x2}", Operand: null, Token: null));
+                instructions.Add(new ILInstruction(start, $"0x{il[start]:x2}", Operand: null, Token: null, Convert.ToHexStringLower(il.Slice(start, 1))));
                 offset = start + 1;
                 continue;
             }
@@ -46,7 +46,7 @@ internal static class ILDecoder
             ReadOnlySpan<byte> operand = il.Slice(offset, size);
             offset += size;
             (string? text, string? token) = Operand(opCode, operand, offset, names);
-            instructions.Add(new ILInstruction(start, opCode.Name!, text, token));
+            instructions.Add(new ILInstruction(start, opCode.Name!, text, token, Convert.ToHexStringLower(il[start..offset])));
         }
 
         return instructions;

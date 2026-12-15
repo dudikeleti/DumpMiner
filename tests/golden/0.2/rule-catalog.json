@@ -65,13 +65,13 @@
       "problem": "blocked-finalizer",
       "cost": "stacks",
       "heapAccess": "objects",
-      "description": "Reports a finalizer thread that is blocked in a finalizer, waiting for a lock, an event, a task or another thread. The runtime runs all finalizers on that one thread, so while it waits no other finalizer runs, and every object queued for finalization stays in memory with everything it references. A finalizer that is only slow, such as one that sleeps, is not reported.",
+      "description": "Reports a finalizer thread that is blocked in a finalizer, waiting for a lock, an event, a task or another thread. The runtime runs all finalizers on that one thread, so while it waits no other finalizer runs, and every object queued for finalization stays in memory with everything it references. A finalizer that calls Thread.Sleep with no timeout, as its code shows, is reported too; one that is only slow, such as one that sleeps for a while, is not.",
       "messageTemplates": [
         "The finalizer thread is blocked in {0}, waiting for {1}, so no other finalizer can run."
       ],
       "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0005.md",
       "whatToDo": "A finalizer must not block. Release native resources without taking locks or waiting for other threads, and implement \u0060IDisposable\u0060 so callers release them deterministically, with the finalizer only as a fallback. If the finalizer needs shared state, hand the work to another thread instead of waiting for it.",
-      "whenItCanBeWrong": "- A finalizer that waits briefly, for example with a timeout, can be caught waiting. Blocking in a finalizer is a defect either way, but the memory effect depends on how long it waits.\n- A finalizer that is only slow, such as one that sleeps or does long work, is not reported."
+      "whenItCanBeWrong": "- A finalizer that waits briefly, for example with a timeout, can be caught waiting. Blocking in a finalizer is a defect either way, but the memory effect depends on how long it waits.\n- A finalizer that is only slow, such as one that sleeps for a while or does long work, is not reported. Neither is one that passes \u0060Thread.Sleep\u0060 a timeout it reads from a variable or a field, even one that holds \u0060Timeout.Infinite\u0060: only a constant is known to be infinite.\n- When the finalizer thread sleeps and neither the dump nor this machine has the code that made it sleep, the rule cannot tell a slow finalizer from one asleep for good, and its outcome is \u0060inconclusive\u0060 with reason \u0060image-not-found\u0060. Analyse the dump where the program\u0027s files of the same build are, or capture a full dump, which holds the modules."
     },
     {
       "id": "DM0006",

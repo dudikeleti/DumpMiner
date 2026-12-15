@@ -29,7 +29,12 @@
       "loaderHeap": null,
       "token": null,
       "member": null,
-      "name": null
+      "name": null,
+      "signature": null,
+      "blob": null,
+      "locals": null,
+      "text": null,
+      "links": null
     },
     {
       "kind": "loader-heap",
@@ -49,7 +54,12 @@
       "loaderHeap": "high-frequency",
       "token": null,
       "member": null,
-      "name": null
+      "name": null,
+      "signature": null,
+      "blob": null,
+      "locals": null,
+      "text": null,
+      "links": null
     }
   ],
   "notes": [],

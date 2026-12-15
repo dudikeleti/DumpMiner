@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
@@ -84,6 +85,7 @@ public sealed class MethodReportTests
             }
 
             Assert.Equal(expected.GetILBytes()!.Length, il.SizeBytes);
+            Assert.Equal(Convert.ToHexStringLower(expected.GetILBytes()!), string.Concat(il.Instructions.Select(static i => i.Bytes)));
             Assert.Equal(expected.MaxStack, il.MaxStack);
             Assert.Equal(expected.LocalVariablesInitialized, il.InitLocals);
             Assert.Equal(expected.LocalSignature.IsNil ? null : ILNames.Token(MetadataTokens.GetToken(expected.LocalSignature)), il.LocalSignature);
@@ -97,6 +99,7 @@ public sealed class MethodReportTests
             }
 
             AssertInstructionsCoverTheCode(il);
+            AssertStoredAsDecoded(il);
         }
 
         Assert.True(compared > 0, "No method on the stacks has IL and a module file on this machine to compare it with.");
@@ -116,7 +119,8 @@ public sealed class MethodReportTests
             .DistinctBy(static f => f.Item1.MethodDesc)];
         Assert.NotEmpty(frames);
 
-        int clauses = 0, expected = 0, typed = 0, lacked = 0;
+        int clauses = 0, expected = 0, typed = 0, lacked = 0, linked = 0, mapped = 0;
+        string? traceable = null;
         foreach ((ClrMethod method, ulong ip) in frames)
         {
             MethodReport report = MethodReport.Read(session, ip);
@@ -184,14 +188,34 @@ public sealed class MethodReportTests
                     p.Second.CatchType == p.First.CatchType || p.Second.CatchType!.EndsWith($"]{p.First.CatchType}", StringComparison.Ordinal),
                     $"{method.Name}: the native clause catches {p.First.CatchType}, the IL's {p.Second.CatchType}."));
                 typed += own.Count(static c => c is { CatchType: not null, CatchesAll: false });
+
+                // Each clause the IL-to-native map leads back to is the IL's clause in the same place.
+                Assert.All(own.Select(static (c, i) => (Clause: c, Index: i)).Where(static p => p.Clause.ILClause is not null), p => Assert.Equal(p.Index, p.Clause.ILClause));
             }
+
+            // A fault can be a finally the JIT compiler copied into every way out of its protected block.
+            Assert.All(native.Where(static c => c.ILClause is not null), c => Assert.Contains(
+                report.IL!.ExceptionClauses[c.ILClause!.Value].Kind,
+                c.Kind == ExceptionClauseKind.Fault ? (ExceptionClauseKind[])[ExceptionClauseKind.Fault, ExceptionClauseKind.Finally] : [c.Kind]));
+            linked += native.Count(static c => c.ILClause is not null);
+            // Without the IL-to-native map, as for compiled code in heap dumps of .NET 10 on Windows, no native clause can be
+            // traced to its IL clause; nor can one the JIT compiler inlined from a method whose IL has none, as precompiled
+            // code such as Thread.StartCallback holds.
+            Assert.True(report.ILToNative.Count > 0 || native.All(static c => c.ILClause is null));
+            if (report.ILToNative.Count > 0 && report.IL is { ExceptionClauses.Count: > 0 })
+            {
+                mapped += native.Count;
+                traceable ??= $"{method.Signature} ({report.Compilation}, {report.ILToNative.Count(static e => e.ILOffset is not null)} of {report.ILToNative.Count} map entries lead to IL)";
+            }
+
 
             expected += report.IL is { ExceptionClauses.Count: > 0 } && report.Compilation == MethodCompilation.Jit ? 1 : 0;
             clauses += native.Count;
         }
 
-        // The JIT compiler keeps the clauses of quickly compiled code.
+        // The JIT compiler keeps the clauses of quickly compiled code, and the map from IL leads back to their IL clauses.
         Assert.True(expected == 0 || clauses > 0, $"No native clause on {id}, although {expected} compiled methods have clauses in their IL.");
+        Assert.True(mapped == 0 || linked > 0, $"No native clause on {id} was linked to its IL clause, although {mapped} are in methods with an IL-to-native map and IL clauses, such as {traceable}.");
         // The handled exception was caught by type, by a method the program's module only refers to.
         Assert.True(id != "handled-exception.net11.0" || typed > 0 || lacked > 0, "No catch clause of a named type was compared.");
     }
@@ -261,6 +285,7 @@ public sealed class MethodReportTests
                 Assert.Equal(Hex.Address(MethodBodyReader.CodeAddress(module, layout, pe, definition.RelativeVirtualAddress) ?? 0), found.Address);
                 Assert.Equal(pe.GetMethodBody(definition.RelativeVirtualAddress).GetILBytes()!.Length, found.SizeBytes);
                 AssertInstructionsCoverTheCode(found);
+                AssertStoredAsDecoded(found);
                 read++;
             }
         }
@@ -384,6 +409,50 @@ public sealed class MethodReportTests
     private static ulong Address(string hex) => ulong.Parse(hex.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
     /// <summary>Instructions follow each other without gaps, none is unknown, and every branch lands on one.</summary>
+    // The header, clauses and local signature as stored read as System.Reflection.Metadata decodes them.
+    private static void AssertStoredAsDecoded(MethodIL il)
+    {
+        byte[] header = Convert.FromHexString(il.Header.Bytes);
+        if (il.Header.Format == MethodBodyFormat.Tiny)
+        {
+            Assert.Equal((1, il.SizeBytes, 8, null, null), (header.Length, header[0] >> 2, il.MaxStack, il.LocalSignature, il.Header.Flags));
+            Assert.Empty(il.ExceptionClauses);
+        }
+        else
+        {
+            Assert.Equal(MethodBodyFormat.Fat, il.Header.Format);
+            int flags = BinaryPrimitives.ReadUInt16LittleEndian(header) & 0xFFF;
+            int localSignature = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(8));
+            Assert.Equal(
+                (flags, il.MaxStack, il.SizeBytes, il.LocalSignature, il.InitLocals, il.ExceptionClauses.Count > 0),
+                (il.Header.Flags, (int)BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(2)), (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4)),
+                    localSignature == 0 ? null : ILNames.Token(localSignature), (flags & 0x10) != 0, (flags & 0x8) != 0));
+        }
+
+        Assert.All(il.ExceptionClauses, clause =>
+        {
+            byte[] bytes = Convert.FromHexString(clause.Bytes);
+            (int Flags, int Try, int TryLength, int Handler, int HandlerLength, uint Last) stored = clause.Fat
+                ? ((int)BinaryPrimitives.ReadUInt32LittleEndian(bytes), (int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4)), (int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8)),
+                    (int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12)), (int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(16)), BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(20)))
+                : (BinaryPrimitives.ReadUInt16LittleEndian(bytes), BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(2)), bytes[4],
+                    BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(5)), bytes[7], BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8)));
+            Assert.Equal(clause.Fat ? 24 : 12, bytes.Length);
+            Assert.Equal((clause.Flags, clause.TryOffset, clause.TryLength, clause.HandlerOffset, clause.HandlerLength), (stored.Flags, stored.Try, stored.TryLength, stored.Handler, stored.HandlerLength));
+            Assert.Equal(clause.Kind switch { ExceptionClauseKind.Catch => 0, ExceptionClauseKind.Filter => 1, ExceptionClauseKind.Finally => 2, _ => 4 }, clause.Flags);
+            Assert.Equal(clause.Kind == ExceptionClauseKind.Catch ? ILNames.Token((int)stored.Last) : null, clause.ClassToken);
+            Assert.Equal(clause.Kind == ExceptionClauseKind.Filter ? (int)stored.Last : null, clause.FilterOffset);
+        });
+
+        // A local signature is its kind (0x07), the number of locals, then each local's bytes.
+        if (il.Locals.Count > 0)
+        {
+            string signature = Assert.IsType<string>(il.LocalSignatureBytes);
+            Assert.StartsWith("07", signature, StringComparison.Ordinal);
+            Assert.EndsWith(string.Concat(il.Locals.Select(static l => l.Bytes)), signature, StringComparison.Ordinal);
+        }
+    }
+
     private static void AssertInstructionsCoverTheCode(MethodIL il)
     {
         HashSet<string> labels = [.. il.Instructions.Select(static i => ILDecoder.Label(i.Offset))];
@@ -401,6 +470,9 @@ public sealed class MethodReportTests
             }
         });
         Assert.Equal(0, il.Instructions[0].Offset);
+        // Each instruction's bytes end where the next one starts, and together they are the method's IL.
+        Assert.All(il.Instructions.Zip(il.Instructions.Skip(1)), pair => Assert.Equal(pair.Second.Offset, pair.First.Offset + pair.First.Bytes.Length / 2));
+        Assert.Equal(il.SizeBytes, il.Instructions[^1].Offset + il.Instructions[^1].Bytes.Length / 2);
     }
 
     private sealed class LocalCounter : ISignatureTypeProvider<int, object?>

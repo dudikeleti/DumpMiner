@@ -21,7 +21,8 @@ internal sealed class BlockedFinalizerRule : IRule
             "Reports a finalizer thread that is blocked in a finalizer, waiting for a lock, an event, a task or another "
             + "thread. The runtime runs all finalizers on that one thread, so while it waits no other finalizer runs, "
             + "and every object queued for finalization stays in memory with everything it references. A finalizer "
-            + "that is only slow, such as one that sleeps, is not reported.",
+            + "that calls Thread.Sleep with no timeout, as its code shows, is reported too; one that is only slow, such "
+            + "as one that sleeps for a while, is not.",
         MessageFormat = CompositeFormat.Parse("The finalizer thread is blocked in {0}, waiting for {1}, so no other finalizer can run."),
     };
 
@@ -33,10 +34,21 @@ internal sealed class BlockedFinalizerRule : IRule
         }
 
         Subject finalizerThread = Subject.Thread(finalizer.Thread.ManagedThreadId);
-        if (!finalizer.IsBlocked || finalizer.Caller is null)
+        SleepCheck? sleep = context.Session is { } session ? finalizer.CheckSleep(session) : null;
+        if (sleep is { ForGood: null })
+        {
+            return new Inconclusive(
+                OutcomeReason.ImageNotFound,
+                $"The finalizer thread sleeps in Thread.Sleep, called from {ClrMapping.MethodName(sleep.Caller)}, and neither the dump nor this machine "
+                + $"has the code of {SleepEvidence.FileName(sleep.Caller)}, so whether it sleeps for good, which blocks every other finalizer, was not checked.");
+        }
+
+        if (sleep is not { ForGood: true } && (!finalizer.IsBlocked || finalizer.Caller is null))
         {
             string reason = finalizer switch
             {
+                { Caller: { } running, Blocking: Blocking.Sleep } when sleep is not null =>
+                    $"The finalizer thread is running {ClrMapping.MethodName(running)}, which sleeps, not blocked: nowhere does its code pass Thread.Sleep the infinite timeout as a constant.",
                 { Caller: { } running } => $"The finalizer thread is running {ClrMapping.MethodName(running)}{(finalizer.Blocking == Blocking.Sleep ? ", which sleeps" : "")}, not blocked.",
                 _ when finalizer.Frames.Any(f => f.Method is not null) => "The finalizer thread is in the core library, not in a finalizer of the application.",
                 _ => "The finalizer thread is idle, waiting for objects to finalize.",
@@ -45,7 +57,7 @@ internal sealed class BlockedFinalizerRule : IRule
         }
 
         string stackId = context.AddStackOf(finalizer.Thread) ?? throw new InvalidOperationException("A live thread has no stack group.");
-        string method = ClrMapping.MethodName(FinalizeMethod(finalizer) ?? finalizer.Caller);
+        string method = ClrMapping.MethodName(FinalizeMethod(finalizer) ?? finalizer.Caller!);
         List<Subject> subjects = [Subject.Method(method), finalizerThread];
         List<string> evidenceIds = [stackId];
         string waitsFor;
@@ -64,6 +76,11 @@ internal sealed class BlockedFinalizerRule : IRule
                 subjects.Add(Subject.Thread(lockOwner.ManagedThreadId));
                 evidenceIds.AddRange(context.AddStacksOf([lockOwner]).Except(evidenceIds));
             }
+        }
+        else if (sleep is { ForGood: true })
+        {
+            waitsFor = "a sleep with no timeout to end";
+            evidenceIds.AddRange(SleepEvidence.ReadOutsideTheDump(context, [sleep]));
         }
         else
         {

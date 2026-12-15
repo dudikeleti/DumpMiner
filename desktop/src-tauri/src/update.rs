@@ -30,6 +30,9 @@ pub struct Progress {
     pub total: Option<u64>,
 }
 
+/// Where a person finds the releases a test build cannot install by itself.
+const RELEASES: &str = "https://github.com/dudikeleti/DumpMiner/releases/latest";
+
 /// Whether this build knows where its releases are and which key signs them.
 pub fn configured(app: &AppHandle) -> bool {
     app.config().plugins.0.contains_key("updater")
@@ -40,6 +43,13 @@ impl Pending {
     pub async fn check(&self, app: &AppHandle) -> Result<Option<Available>, String> {
         if !configured(app) {
             return Err("This build of DumpMiner does not update itself. Installed releases do.".into());
+        }
+        let version = app.package_info().version.to_string();
+        if test_build(&version) {
+            return Err(format!(
+                "DumpMiner {version} is a test build: its updates are signed with a key that releases do not use, so it \
+                 cannot install one. Install the latest release from {RELEASES}."
+            ));
         }
 
         let handle = app.clone();
@@ -91,6 +101,14 @@ impl Pending {
     }
 }
 
+/// Whether `version` is that of a test build: the release workflow names a build of a commit, not of a release tag,
+/// X.Y.Z-dev.N and signs it with a throwaway key, so a release's signature would fail its check.
+fn test_build(version: &str) -> bool {
+    version
+        .split_once('-')
+        .is_some_and(|(_, prerelease)| prerelease.starts_with("dev."))
+}
+
 /// The whole percent of the download that arrived, so that the page hears of each step once and not of every chunk.
 fn percent(progress: Progress) -> Option<u64> {
     progress
@@ -126,6 +144,15 @@ mod tests {
             }),
             Some(100)
         );
+    }
+
+    #[test]
+    fn only_a_build_of_a_commit_is_a_test_build() {
+        assert!(test_build("2.0.0-dev.212"));
+        assert!(test_build("2.1.0-dev.1"));
+        assert!(!test_build("2.0.0"));
+        assert!(!test_build("2.0.0-rc.3"));
+        assert!(!test_build("0.0.2"));
     }
 
     #[test]

@@ -138,6 +138,7 @@
   ],
   "types": {
     "total": 5,
+    "skip": 0,
     "truncated": true,
     "items": [
       {
@@ -199,6 +200,7 @@
   "owners": {
     "signatureVersion": "dumpminer-owner-1",
     "total": 8,
+    "skip": 0,
     "truncated": true,
     "items": [
       {

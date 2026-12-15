@@ -147,6 +147,35 @@ public sealed class DacLocatorTests : IDisposable
     }
 
     [Fact]
+    public void A_dump_of_another_architecture_whose_dac_the_servers_lack_is_a_cross_architecture_error()
+    {
+        using var symbols = Symbols();
+        var request = Request("/nowhere/libcoreclr.so", RuntimeIdentity) with
+        {
+            Architecture = Architecture.X86,
+            SymbolIndexes = [RuntimeIndexedDac],
+            ReadRuntimeStamp = () => Stamp11,
+        };
+
+        var lookup = Locator(symbols).Locate(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(RuntimeOpenError.CrossArchitecture, lookup.Error);
+        Assert.Contains(lookup.Notes, n => n.Contains("reads this build's X86 runtime", StringComparison.Ordinal));
+        Assert.Single(_server.Requests);
+    }
+
+    [Fact]
+    public void A_dump_of_this_architecture_whose_dac_the_servers_lack_is_not_found()
+    {
+        using var symbols = Symbols();
+        var request = Request("/nowhere/libcoreclr.so", RuntimeIdentity) with { SymbolIndexes = [RuntimeIndexedDac], ReadRuntimeStamp = () => Stamp11 };
+
+        var lookup = Locator(symbols).Locate(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(RuntimeOpenError.DacNotFound, lookup.Error);
+    }
+
+    [Fact]
     public void A_dac_with_the_runtime_stamp_read_from_the_dump_is_matched_by_version_and_commit()
     {
         _server.Serve(new Uri(Server, RuntimeIndexedDac.Key.RelativePath), TestModules.ElfLibrary("1234", stamp: Stamp11));

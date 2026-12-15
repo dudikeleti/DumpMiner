@@ -28,6 +28,10 @@
   and talks to it, for front ends such as the MCP server and the desktop app.
 - [The desktop app](desktop.md): its processes, and the protocol between its page
   and `dumpminer host`.
+- [Troubleshooting](troubleshooting.md): when the app does not start, a dump does
+  not open, or the host ends; where the app's log is, and what to put in a report.
+- [Privacy](privacy.md): when DumpMiner uses the network and what it sends, and
+  what it keeps on this machine.
 - [Roadmap](roadmap.md): the phases of DumpMiner 2.0 and where each one stands.
 - [Architecture decision records](adr/README.md): the significant decisions behind
   DumpMiner 2.0, with their context and consequences.

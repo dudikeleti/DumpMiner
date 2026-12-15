@@ -3,6 +3,7 @@ import { Link } from 'react-aria-components';
 import { shortName } from '../report/format';
 import { useExplorer } from './context';
 import { objectPlace, threadPlace, typePlace, type Place } from './places';
+import { Breakable } from '../report/Breakable';
 
 /**
  * A name from the dump that goes to its own view: an object, a type's objects, a thread's stack. Outside the views of a
@@ -10,13 +11,15 @@ import { objectPlace, threadPlace, typePlace, type Place } from './places';
  */
 export function PlaceLink({ to, mono = false, children }: { to: Place; mono?: boolean; children: ReactNode }) {
     const explorer = useExplorer();
+    // A name breaks at its dots, not inside a word.
+    const text = typeof children === 'string' ? <Breakable text={children} /> : children;
     if (explorer === null) {
-        return <span className={mono ? 'mono' : undefined}>{children}</span>;
+        return <span className={mono ? 'mono' : undefined}>{text}</span>;
     }
 
     return (
         <Link className={mono ? 'go mono' : 'go'} onPress={() => explorer.go(to)}>
-            {children}
+            {text}
         </Link>
     );
 }

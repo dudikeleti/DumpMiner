@@ -27,6 +27,7 @@ public sealed class StackReportTests
         using DumpSession session = Open(corpusCase);
         using OpenDump dump = corpusCase.Open();
         IDataReader memory = dump.Runtime.DataTarget.DataReader;
+        int? protectedObjectsOffset = HeapGraph.ProtectedObjectsOffset(dump.Runtime);
 
         foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
         {
@@ -49,6 +50,16 @@ public sealed class StackReportTests
             Assert.Equal(
                 frames.Select(f => (Hex.Address(f.StackPointer), Hex.Address(f.InstructionPointer), f.Method is { } m ? ClrMapping.Method(m) : null)),
                 items.Select(f => (f.StackPointer, f.InstructionPointer, f.Method)));
+
+            // A thread that runs no managed code has no roots: the runtime reports none for it either.
+            Assert.Equal(HeapGraph.HoldsNoReferences(thread, frames, protectedObjectsOffset), report.RootsNote == StackRootsNote.NoManagedCode);
+            if (report.RootsNote == StackRootsNote.NoManagedCode)
+            {
+                Assert.DoesNotContain(items, f => f.Kind == FrameKind.Managed);
+                Assert.All(items, f => Assert.Null(f.Roots));
+                Assert.Empty(thread.EnumerateStackRoots());
+                continue;
+            }
 
             // Reading the roots of a thread that throws from managed code crashes the .NET 10 runtime's data access
             // library, here as in the report: such a thread's roots are said to be not read.
