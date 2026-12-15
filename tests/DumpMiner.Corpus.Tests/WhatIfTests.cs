@@ -62,7 +62,7 @@ public sealed class WhatIfTests
         Assert.Equal(ReachedOnlyThrough(heap, owner.Signature, cancellationToken), [.. report.Freed.Types.Items.OrderBy(t => t.Type, StringComparer.Ordinal)]);
     }
 
-    /// <summary>Removing the holder a retention label names frees the objects of the type it names.</summary>
+    /// <summary>Removing the holder a retention label names frees the objects of the type it names, unless another holder keeps them.</summary>
     [Theory]
     [MemberData(nameof(HeldCases))]
     public void Cutting_the_labelled_holder_frees_the_labelled_type(string id)
@@ -77,7 +77,9 @@ public sealed class WhatIfTests
             HeapCut cut = roots.Contains(holder) ? new HeapCut(HeapCutKind.Root, holder) : new HeapCut(HeapCutKind.Field, holder);
             WhatIfReport report = WhatIfAnalysis.Measure(session, [cut], All, TestContext.Current.CancellationToken);
 
-            Assert.True(report.Freed!.Types.Items.Any(t => t.Type == type), $"{cut} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}");
+            // When the case names another holder of what the field holds, cutting the field alone frees none of it.
+            bool alone = !corpusCase.Facts.ContainsKey("alsoHeldBy");
+            Assert.True(report.Freed!.Types.Items.Any(t => t.Type == type) == alone, $"{cut} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}: {type} {(alone ? "missing" : "freed")}");
         }
     }
 

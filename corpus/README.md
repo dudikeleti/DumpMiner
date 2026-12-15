@@ -65,6 +65,12 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `parked-threads` | a thread for each of 100 idle clients: 100 connection threads, each with its own 512 KiB stack, wait on an event with one stack; their stacks account for the memory | live |
 | `dedicated-workers` | trap: a fixed pool of 40 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 40 threads outside the pool share a stack | live |
 | `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
+| `aspnetcore-sync-over-async` | an ASP.NET Core storefront whose action `OrdersController.GetAvailability` blocks its thread-pool thread on `Task.Result` of a call to an inventory service that never answers; 48 requests in Kestrel starve the pool, so most of the calls are never even sent | live |
+| `aspnetcore-slow-dependency` | trap: the storefront's `api/v2` route awaits the same call instead: 48 requests wait for the inventory service as suspended calls, and no thread is blocked | live |
+| `efcore-captive-context` | a worker service registers `ShopContext` with `AddDbContext`, and its hosted service `OrderExportWorker` takes one in its constructor: the root scope makes the context, the singleton keeps it in `OrderExportWorker._db`, and its change tracker holds the 25,000 orders it exported with their 75,000 lines (Entity Framework Core over an in-memory SQLite database) | live |
+| `efcore-import-in-progress` | trap: an import adds 25,000 orders with 75,000 lines to the `ShopContext` of a scope of its own, then waits for the database's write lock to begin its transaction; the context is large but ends with the import | live |
+| `memory-cache-unbounded` | the storefront caches each product page in the `IMemoryCache` of `AddMemoryCache`, which has no size limit, under a key that includes the query string: 12,000 visits to 400 products with tracking parameters leave 12,000 pages in the cache | live |
+| `memory-cache-size-limit` | trap: the same storefront with a `SizeLimit` of 6,000 and a size of 1 per page: the cache compacts and holds at most 6,000 pages | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
@@ -77,8 +83,10 @@ not create an `HttpClient` per use, `async-waits` has no async call that waits
 forever, `loh-few-holes`, `loh-compacted` and
 `loh-mostly-live` are not a fragmented large object heap, `parked-threads`
 and `in-flight-work-set` are not native memory that nothing accounts for (nor a
-lock problem, a leak or memory growth), and `dedicated-workers` does not start
-a thread for each item of work. A rule that fires on them is wrong, and
+lock problem, a leak or memory growth), `dedicated-workers` does not start
+a thread for each item of work, `aspnetcore-slow-dependency` is not sync over
+async, and `efcore-import-in-progress` and `memory-cache-size-limit` are not
+memory growth or a leak. A rule that fires on them is wrong, and
 the evaluation counts it as a false positive.
 
 The UI scenarios give each reason for which DM0006 reports a deadlock as not
@@ -125,7 +133,7 @@ and never on .NET Framework or the Windows UI builds.
 ## Generating
 
 Requirements: the .NET SDK from [`global.json`](../global.json) and the .NET 10
-runtime.
+and ASP.NET Core 10 runtimes (the .NET 10 SDK has both).
 
 ```shell
 dotnet build corpus/DumpMiner.Corpus -c Release
@@ -134,8 +142,9 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 86 heap dumps, about 11.1 GB on Linux, a minidump of about 8 MB for
-each of the 80 live cases, and 38 series dumps (19 for each .NET build), about
+full run writes 98 heap dumps, about 14.9 GB on Linux, a minidump for each of the
+92 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
+apps), and 38 series dumps (19 for each .NET build), about
 3.6 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
 MB (the two deadlocks, the two large object heap cases and the eight UI cases)
 and sixteen UI cases of about 13 MB from the Windows builds, each with its

@@ -22,6 +22,8 @@ internal static class BuiltInRules
         new AsyncHangRule(),
         new EventSubscriberLeakRule(),
         new AppendOnlyCollectionRule(),
+        new MemoryCacheWithoutLimitRule(),
+        new LongLivedDbContextRule(),
         new LargeRetentionRule(),
         new FinalizerBacklogRule(),
         new LohFragmentationRule(),

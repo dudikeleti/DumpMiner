@@ -33,6 +33,9 @@ public sealed class CorpusLabelTests
     private const int TaskStarted = 0x10000;
     private const int TaskCompleted = 0x1600000;
 
+    // The scope type of Microsoft.Extensions.DependencyInjection; a provider's root scope is one too.
+    private const string RootScope = "Microsoft.Extensions.DependencyInjection.ServiceLookup.ServiceProviderEngineScope";
+
     // The namespace of the async-hang and async-waits programs, with its trailing dot.
     private const string Fulfillment = "DumpMiner.Corpus.Scenarios.Fulfillment.";
 
@@ -1063,6 +1066,88 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "aspnetcore-sync-over-async":
+                {
+                    // Kestrel runs each request on a pool thread, and the controller blocks that thread on the inventory call.
+                    string blockingMethod = facts["blockingMethod"]!.GetValue<string>();
+                    Assert.StartsWith(facts["controllerType"]!.GetValue<string>() + ".", blockingMethod, StringComparison.Ordinal);
+                    int blocked = dump.Runtime.Threads.Count(t => OpenDump.Frames(t).Contains(blockingMethod));
+                    Assert.True(blocked >= facts["minimumBlockedThreads"]!.GetValue<int>(), $"only {blocked} threads are blocked in {blockingMethod}");
+                    break;
+                }
+
+            case "aspnetcore-slow-dependency":
+                {
+                    // The async route frees its thread: every request waits as a suspended call, on no thread, for an answer
+                    // that the inventory service got the call for and never sends.
+                    string controller = facts["controllerType"]!.GetValue<string>();
+                    int requests = facts["requests"]!.GetValue<int>();
+                    Assert.Equal(requests, facts["callsTheServiceGot"]!.GetValue<int>());
+                    Assert.Equal(requests, dump.AsyncStateMachines($"{controller}.GetAvailabilityAsync").Count());
+                    Assert.DoesNotContain(dump.Runtime.Threads, t => OpenDump.Frames(t).Any(f => f.StartsWith(controller + ".", StringComparison.Ordinal)));
+                    break;
+                }
+
+            case "efcore-captive-context":
+                {
+                    // The hosted service, a singleton, holds the context that the root scope made for its constructor, and
+                    // the context tracks every order the worker exported, with its lines.
+                    var (workerType, field) = OpenDump.SplitMember(facts["heldBy"]!.GetValue<string>());
+                    ClrObject context = Assert.Single(dump.Objects(workerType)).ReadObjectField(field);
+                    Assert.Equal(facts["contextType"]!.GetValue<string>(), context.Type?.Name);
+                    Assert.Equal(facts["orders"]!.GetValue<int>(), facts["exported"]!.GetValue<int>());
+                    Assert.Equal(RootScope, facts["alsoHeldBy"]!.GetValue<string>());
+                    Assert.Contains(RootScopes(dump), scope => ListItems(scope.ReadObjectField("_disposables")).Any(s => s.Address == context.Address));
+                    AssertTracks(dump, context, facts);
+                    break;
+                }
+
+            case "efcore-import-in-progress":
+                {
+                    // The import's thread waits for the write lock to begin its transaction, before SaveChanges, with every
+                    // order added to the context of a scope of its own, which no root scope keeps.
+                    JsonObject import = facts["thread"]!.AsObject();
+                    IReadOnlyList<string> frames = OpenDump.Frames(dump.Thread(import["managedThreadId"]!.GetValue<int>()));
+                    Assert.Contains(import["method"]!.GetValue<string>(), frames);
+                    Assert.Contains("Microsoft.Data.Sqlite.SqliteConnection.BeginTransaction", frames);
+                    Assert.DoesNotContain(frames, static f => f.Contains("SaveChanges", StringComparison.Ordinal));
+                    ClrObject context = Assert.Single(dump.Objects(facts["contextType"]!.GetValue<string>()));
+                    Assert.DoesNotContain(RootScopes(dump), scope => ListItems(scope.ReadObjectField("_disposables")).Any(s => s.Address == context.Address));
+                    AssertTracks(dump, context, facts);
+                    break;
+                }
+
+            case "memory-cache-unbounded" or "memory-cache-size-limit":
+                {
+                    // Each request had a key of its own, so each rendered a page. Without a size limit the cache keeps an entry
+                    // for every page; with one, the compaction keeps it at the limit or under.
+                    var (holderType, field) = OpenDump.SplitMember(facts["heldBy"]!.GetValue<string>());
+                    ClrObject cache = Assert.Single(dump.Objects(holderType)).ReadObjectField(field);
+                    Assert.Equal(facts["cacheType"]!.GetValue<string>(), cache.Type?.Name);
+                    Assert.Equal(RootScope, facts["alsoHeldBy"]!.GetValue<string>());
+                    Assert.Contains(RootScopes(dump), scope => ListItems(scope.ReadObjectField("_disposables")).Any(s => s.Address == cache.Address));
+                    int requests = facts["requests"]!.GetValue<int>();
+                    Assert.Equal(requests, facts["pagesRendered"]!.GetValue<int>());
+                    var entries = dump.Objects("Microsoft.Extensions.Caching.Memory.CacheEntry").Where(e => e.ReadObjectField("_cache").Address == cache.Address).ToList();
+                    Assert.Equal(facts["entries"]!.GetValue<int>(), entries.Count);
+                    Assert.All(entries, e => Assert.Equal(facts["valueType"]!.GetValue<string>(), e.ReadObjectField("_value").Type?.Name));
+
+                    // MemoryCacheOptions keeps a negative size limit when none is set.
+                    long sizeLimit = cache.ReadObjectField("_options").ReadField<long>("_sizeLimit");
+                    if (facts["sizeLimit"] is { } limit)
+                    {
+                        Assert.Equal(limit.GetValue<int>(), sizeLimit);
+                        Assert.InRange(entries.Count, 1, (int)sizeLimit);
+                    }
+                    else
+                    {
+                        Assert.True(sizeLimit < 0, $"size limit {sizeLimit}");
+                        Assert.Equal(requests, entries.Count);
+                    }
+
+                    break;
+                }
+
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;
@@ -1108,6 +1193,33 @@ public sealed class CorpusLabelTests
 
         return reached;
     }
+
+    /// <summary>The root scopes of the dump's service providers, which keep what they made for as long as the provider lives.</summary>
+    private static IEnumerable<ClrObject> RootScopes(OpenDump dump) =>
+        dump.Objects(RootScope)
+            .Where(static s => s.TryReadField("<IsRootScope>k__BackingField", out bool root) ? root : s.ReadField<bool>("IsRootScope"));
+
+    /// <summary>
+    /// Checks that an Entity Framework Core context tracks the scenario's orders and their lines and nothing else, counted from the
+    /// change tracker's entries, each of which names its state manager and its entity.
+    /// </summary>
+    private static void AssertTracks(OpenDump dump, ClrObject context, JsonObject facts)
+    {
+        var tracked = dump.Objects("Microsoft.EntityFrameworkCore.ChangeTracking.Internal.InternalEntityEntry")
+            .Where(e => Property(Property(e, "StateManager"), "Context").Address == context.Address)
+            .CountBy(e => Property(e, "Entity").Type?.Name ?? "")
+            .ToDictionary();
+        string[] types = [.. facts["entityTypes"]!.AsArray().Select(static t => t!.GetValue<string>())];
+        int orders = facts["orders"]!.GetValue<int>();
+        int entities = facts["trackedEntities"]!.GetValue<int>();
+        Assert.Equal(types.Order(StringComparer.Ordinal), tracked.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(orders, tracked[types[0]]);
+        Assert.Equal(entities - orders, tracked[types[1]]);
+    }
+
+    /// <summary>A property's backing field, or a field of that name.</summary>
+    private static ClrObject Property(ClrObject obj, string name) =>
+        obj.TryReadObjectField($"<{name}>k__BackingField", out ClrObject value) ? value : obj.ReadObjectField(name);
 
     /// <summary>The length of a <c>SemaphoreSlim</c>'s list of asynchronous waiters, from its head.</summary>
     private static int AsyncWaiters(ClrObject node)

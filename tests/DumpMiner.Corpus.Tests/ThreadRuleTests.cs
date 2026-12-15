@@ -183,7 +183,10 @@ public sealed class ThreadRuleTests
         Assert.Contains(new CausalLink { From = blocking.Id, To = starvation.Id, Relation = CausalRelation.Causes }, report.Links);
         var queued = Assert.IsType<CounterEvidence>(report.Evidence[starvation.EvidenceIds[0]]);
         Assert.Equal("queued-work-items", queued.Name);
-        Assert.InRange(queued.Value, 1, corpusCase.Facts["queuedWorkItems"]!.GetValue<int>());
+
+        // A scenario that queues work items of its own knows how many it queued; a web app's queues hold its requests'
+        // work, which the app does not count.
+        Assert.InRange(queued.Value, 1, corpusCase.Facts["queuedWorkItems"]?.GetValue<int>() ?? int.MaxValue);
     }
 
     [Theory]
