@@ -26,9 +26,13 @@ import type { AnalysisSession, AnalysisState } from './analysis-session';
 import { setExpert, useExpert, useShowCheckIds } from './expert';
 import { showSettings } from './SettingsDialog';
 import { Palette, type PaletteItem } from './Palette';
-import { checkLabel, checkSentences, fileName, kindLabel, sentenceSaysKind, verdictStatus } from './labels';
+import { checkLabel, checkSentences, fileName, kindLabel, reportStatus, sentenceSaysKind, verdictStatus } from './labels';
+import type { AnalysisOptions } from './analysis-options';
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator.userAgent);
+
+/** The views that read the dump through its .NET runtime: every one but the report. */
+const VIEWS_OF_THE_RUNTIME = ['memory', 'compare', 'threads', 'heap', 'modules', 'code'];
 
 export function AnalysisScreen({
     session,
@@ -39,8 +43,8 @@ export function AnalysisScreen({
     session: AnalysisSession;
     catalog: RuleCatalog;
     onDone: () => void;
-    /** Opens the same dump again. */
-    onAgain?: () => void;
+    /** Opens the same dump again and analyses it with the options given. */
+    onAgain?: (options: AnalysisOptions) => void;
 }) {
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const heading = useRef<HTMLHeadingElement>(null);
@@ -52,7 +56,9 @@ export function AnalysisScreen({
     // Measured on the first visit to the memory view: it walks the heap, which a large dump makes slow.
     const [memory, setMemory] = useState<MemorySession | null>(null);
     const [compare, setCompare] = useState<CompareSession | null>(null);
-    const explore = useMemo(() => (state.report === null ? null : session.explore()), [session, state.report]);
+    // A dump whose .NET runtime could not be read leaves the views nothing to read: only the report is offered.
+    const notRead = state.report?.verdict.kind === 'not-analyzed';
+    const explore = useMemo(() => (state.report === null || notRead ? null : session.explore()), [session, state.report, notRead]);
     // Starts what a view measures before the view shows, so that it never shows without it.
     const prepare = (to: Place) => {
         if (to.tab === 'memory') {
@@ -192,8 +198,12 @@ export function AnalysisScreen({
             ? []
             : [
                   { id: 'view-report', label: 'Report', group: 'View', run: () => go({ tab: 'report' }) },
-                  { id: 'view-memory', label: 'Memory: where it goes and what keeps it', group: 'View', run: () => go({ tab: 'memory' }) },
-                  { id: 'view-compare', label: 'Compare with other dumps of this process', group: 'View', run: () => go({ tab: 'compare' }) },
+                  ...(notRead
+                      ? []
+                      : [
+                            { id: 'view-memory', label: 'Memory: where it goes and what keeps it', group: 'View', run: () => go({ tab: 'memory' }) },
+                            { id: 'view-compare', label: 'Compare with other dumps of this process', group: 'View', run: () => go({ tab: 'compare' }) },
+                        ]),
                   ...exploreItems(explore, go),
                   // A count whose title says it all is a line of its finding's evidence, not a place to go.
                   ...Object.entries(report.evidence).flatMap(([evidenceId, item]) => {
@@ -303,7 +313,7 @@ export function AnalysisScreen({
                 </div>
             </header>
             <p className="status" role="status">
-                {statusText(state)}
+                {statusText(state, catalog)}
             </p>
             {state.error !== null && (
                 <div className="banner error" role="alert">
@@ -315,19 +325,35 @@ export function AnalysisScreen({
                 <ExploreContext value={explorer}>
                     <PlaceContext value={place}>
                         <div className={askOpen ? 'with-panel' : undefined}>
-                            <Tabs selectedKey={place.tab} onSelectionChange={show}>
-                                <TabList aria-label="Views of this dump" className="views">
-                                    <Tab id="report">Report</Tab>
-                                    <Tab id="memory">Memory</Tab>
-                                    <Tab id="compare">Compare</Tab>
-                                    <Tab id="threads">Threads</Tab>
-                                    <Tab id="heap">Heap</Tab>
-                                    <Tab id="modules">Modules</Tab>
-                                    <Tab id="code">Code</Tab>
-                                </TabList>
+                            <Tabs selectedKey={place.tab} onSelectionChange={show} disabledKeys={notRead ? VIEWS_OF_THE_RUNTIME : []}>
+                                {/* The tab list drops aria-describedby, so a group around it carries why its tabs are disabled. */}
+                                <div {...(notRead ? { role: 'group', 'aria-describedby': 'views-not-read' } : {})}>
+                                    <TabList aria-label="Views of this dump" className="views">
+                                        <Tab id="report">Report</Tab>
+                                        <Tab id="memory">Memory</Tab>
+                                        <Tab id="compare">Compare</Tab>
+                                        <Tab id="threads">Threads</Tab>
+                                        <Tab id="heap">Heap</Tab>
+                                        <Tab id="modules">Modules</Tab>
+                                        <Tab id="code">Code</Tab>
+                                    </TabList>
+                                    {notRead && (
+                                        <p id="views-not-read" className="small mute">
+                                            Memory, Compare, Threads, Heap, Modules and Code read the dump through its .NET runtime, which DumpMiner could not
+                                            read, so they have nothing to show. The report says why, and what can help.
+                                        </p>
+                                    )}
+                                </div>
                                 <TabPanel id="report">
                                     <AskContext value={askContext}>
-                                        <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
+                                        <Report
+                                            report={state.report}
+                                            catalog={catalog}
+                                            open={evidence}
+                                            onOpenChange={closeEvidence}
+                                            options={state.options}
+                                            onAgain={onAgain}
+                                        />
                                     </AskContext>
                                     <Checks state={state} catalog={catalog} />
                                 </TabPanel>
@@ -417,7 +443,7 @@ function Move({ label, to, keys, shortcut, onPress }: { label: string; to: Place
     );
 }
 
-function statusText(state: AnalysisState): string {
+function statusText(state: AnalysisState, catalog: RuleCatalog): string {
     switch (state.phase) {
         case 'opening':
             return state.stopping ? 'Stopping once the dump is open…' : "Opening the dump and its runtime's debugging component…";
@@ -431,7 +457,12 @@ function statusText(state: AnalysisState): string {
                 ? 'Checking the threads…'
                 : `First verdict: ${verdictStatus(state.firstVerdict, state.findings)}. Checking the heap…`;
         case 'done':
-            return state.report === null ? '' : `Done. ${verdictStatus(state.report.verdict, state.report.findings)}.`;
+            return state.report === null
+                ? ''
+                : reportStatus(
+                      state.report,
+                      state.options.leftOut.map((id) => catalog.rules.find((rule) => rule.id === id)?.title ?? id),
+                  );
         case 'stopped':
             return 'Stopped before the checks started.';
         case 'failed':

@@ -1,15 +1,22 @@
 // Why a check could not decide, in plain words, and what the user can do about it.
 
+/** The commands that take a full dump, which the one instruction names. */
+export const FULL_DUMP_COMMAND = 'dotnet-dump collect --type Full -p <pid>';
+export const WINDOWS_FULL_DUMP_COMMAND = 'procdump -ma <pid>';
+
+/**
+ * How to take a dump that holds the whole heap: the one instruction DumpMiner gives, word for word the one the
+ * command-line tool and the reports give (HeapState.FullDumpInstruction in DumpMiner.Core).
+ */
+export const FULL_DUMP = `Take a full dump: ${FULL_DUMP_COMMAND}, or on Windows ${WINDOWS_FULL_DUMP_COMMAND} or Task Manager's Create dump file.`;
+
 interface Reason {
     readonly text: string;
     readonly advice: string | null;
 }
 
 const REASONS: Record<string, Reason> = {
-    'heap-not-in-dump': {
-        text: 'the dump does not hold the whole managed heap',
-        advice: 'Take a full dump: dotnet-dump collect --type Full -p <pid>, procdump -ma <pid> on Windows, or createdump --full <pid> on Linux.',
-    },
+    'heap-not-in-dump': { text: 'the dump does not hold the whole managed heap', advice: FULL_DUMP },
     'heap-contents-partial': {
         text: 'the dump lacks the contents of some objects',
         advice: 'macOS dumps leave these pages out; taking the dump again does not help.',
@@ -22,16 +29,11 @@ const REASONS: Record<string, Reason> = {
     'unsupported-synchronization-context': { text: 'DumpMiner does not read this kind of synchronization context', advice: null },
     'search-limit': { text: 'what it must read is larger than DumpMiner reads', advice: null },
     'no-synchronization-context': { text: 'the thread has no synchronization context, so there is no queue to read', advice: null },
-    'memory-map-not-in-dump': {
-        text: "the dump does not describe the process's memory, only the parts it saved",
-        advice: 'Take a full dump, which describes all of the memory.',
-    },
-    'memory-not-in-dump': { text: "the dump leaves out the process's private memory", advice: 'Take a dump that includes the heap.' },
-    'engine-crashed': {
-        text: 'the part of DumpMiner that reads the dump stopped working on it',
-        advice: 'Analyse the dump again; if it stops again, the dump may be damaged.',
-    },
-    'time-limit': { text: 'the analysis ran out of time', advice: 'Analyse the dump again with more time.' },
+    'memory-map-not-in-dump': { text: "the dump does not describe the process's memory, only the parts it saved", advice: FULL_DUMP },
+    'memory-not-in-dump': { text: "the dump leaves out the process's private memory", advice: FULL_DUMP },
+    // What helps is under the verdict: analysing again with a longer time limit, or without the check that stopped it.
+    'engine-crashed': { text: 'the part of DumpMiner that reads the dump stopped working on it', advice: null },
+    'time-limit': { text: 'the analysis ran out of time', advice: null },
     'image-not-found': {
         text: "neither the dump nor this machine holds the module's file",
         advice: "Put the same build of the module's file where the dump says it was loaded from, or in the symbol cache, and open the dump again.",
@@ -42,3 +44,12 @@ const REASONS: Record<string, Reason> = {
 export const reasonText = (code: string): string => REASONS[code]?.text ?? code;
 
 export const reasonAdvice = (code: string): string | null => REASONS[code]?.advice ?? null;
+
+/** Reasons whose advice the verdict of a report gives already, so that the report says it once. */
+export const VERDICT_ADVISES: ReadonlySet<string> = new Set([
+    'heap-not-in-dump',
+    'memory-map-not-in-dump',
+    'memory-not-in-dump',
+    'time-limit',
+    'engine-crashed',
+]);

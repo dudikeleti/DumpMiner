@@ -75,7 +75,26 @@ describe('AnalysisSession', () => {
         await settled(session);
 
         expect(session.state.phase).toBe('failed');
-        expect(session.state.error).toEqual({ message: 'Dump not found: /dumps/x.dmp', hint: 'Check the path.' });
+        expect(session.state.error).toEqual({ message: 'Dump not found: /dumps/x.dmp', hint: 'Check the path.', code: 'dump-not-found' });
+        // Nothing was opened: the open screen takes the error back, under the path.
+        expect(session.state.info).toBeNull();
+    });
+
+    it('gives every analysis a time limit, the default unless one was picked, and runs only the checks not left out', async () => {
+        const report = { status: 'complete', verdict: { kind: 'no-findings', text: '', findingIds: [] } } as unknown as AnalysisReport;
+        const analyze = vi.fn<HostClient['analyze']>(() => Promise.resolve(report));
+        const { client } = fakeClient(analyze);
+
+        const first = AnalysisSession.start(client, '/dumps/app.dmp');
+        await settled(first);
+        const again = AnalysisSession.start(client, '/dumps/app.dmp', { timeLimitSeconds: 7200, rules: ['DM0001', 'DM0003'], leftOut: ['DM0002'] });
+        await settled(again);
+
+        expect(analyze.mock.calls.map(([params]) => params)).toEqual([
+            { handle: 'h-1', timeLimitSeconds: 1800 },
+            { handle: 'h-1', timeLimitSeconds: 7200, rules: ['DM0001', 'DM0003'] },
+        ]);
+        expect(again.state.options.leftOut).toEqual(['DM0002']);
     });
 
     it('stops an analysis through its signal and keeps the partial report, then closes the dump', async () => {

@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createInterface } from 'node:readline';
 import type { Connect, Plugin } from 'vite';
+import { LONGEST_TIME_LIMIT_SECONDS } from '../src/app/analysis-options.ts';
 
 /** The longest line the page may send, as in the shell. */
 export const MAX_LINE_BYTES = 1024 * 1024;
@@ -16,7 +17,8 @@ const BASE = '/__dumpminer';
  * Serves `${BASE}/events` (server-sent events: `ready` with a token, a `message` per host line, `exit`) and
  * `${BASE}/send` (POST one line with the token). Each events stream starts its own host and ends the previous one, as
  * reloading the app's window does. DUMPMINER_HOST names the dumpminer executable; DUMPMINER_HOST_ARGS adds options
- * such as --offline. With DUMPMINER_RELAY_TEST_HOOKS=1, `${BASE}/kill` (POST) kills the host, for the page tests.
+ * such as --offline, and --call-time-limit in place of the longest time limit the page offers. With
+ * DUMPMINER_RELAY_TEST_HOOKS=1, `${BASE}/kill` (POST) kills the host, for the page tests.
  */
 export function hostRelay(): Plugin {
     const relay = createRelay();
@@ -70,7 +72,11 @@ function createRelay(): Connect.NextHandleFunction {
                 end(current);
             }
 
-            const args = ['host', ...(process.env.DUMPMINER_HOST_ARGS ?? '').split(' ').filter(Boolean)];
+            // The host lets an analysis work as long as the longest time limit the page offers, as the shell starts it,
+            // unless the options say otherwise, as the tests of a hung engine do.
+            const extra = (process.env.DUMPMINER_HOST_ARGS ?? '').split(' ').filter(Boolean);
+            const cap = extra.includes('--call-time-limit') ? [] : ['--call-time-limit', String(LONGEST_TIME_LIMIT_SECONDS)];
+            const args = ['host', ...cap, ...extra];
             const host: Host = { token: randomUUID(), process: spawn(executable, args, { stdio: ['pipe', 'pipe', 'pipe'] }) };
             current = host;
             response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });

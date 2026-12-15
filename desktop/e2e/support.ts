@@ -84,7 +84,16 @@ export async function analyze(page: Page, dump: string): Promise<void> {
     await page.getByRole('button', { name: 'Open', exact: true }).click();
 
     await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
-    await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+    await analysisEnded(page);
+}
+
+/**
+ * Waits until the analysis on screen ended, however it ended: Stop turns into Open another dump then. The status line
+ * says Done only when every check ran.
+ */
+export async function analysisEnded(page: Page): Promise<void> {
+    await expect(page.getByRole('button', { name: 'Open another dump' })).toBeVisible({ timeout: 150_000 });
+    await expect(page.getByRole('status')).not.toBeEmpty();
 }
 
 export const WIDTHS = [1440, 720, 400];

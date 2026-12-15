@@ -287,22 +287,51 @@ pub fn executable(app: &AppHandle) -> Result<PathBuf, String> {
     }
 }
 
+/// How long one request on a dump may work, in seconds: the longest time limit the page offers an analysis
+/// (`LONGEST_TIME_LIMIT_SECONDS` in `src/app/analysis-options.ts`). The page gives every analysis its own limit.
+const CALL_TIME_LIMIT_SECONDS: u32 = 8 * 60 * 60;
+
 /// The host's arguments. Builds for development and tests may add options with `DUMPMINER_HOST_ARGS`, such as
-/// `--offline`.
+/// `--offline`, or `--call-time-limit` in place of the shell's.
 pub fn options() -> Vec<String> {
     #[allow(unused_mut)]
-    let mut args = vec!["host".to_owned()];
+    let mut extra: Vec<String> = Vec::new();
     #[cfg(any(debug_assertions, feature = "smoke-test"))]
-    if let Ok(extra) = std::env::var("DUMPMINER_HOST_ARGS") {
-        args.extend(extra.split_whitespace().map(str::to_owned));
+    if let Ok(more) = std::env::var("DUMPMINER_HOST_ARGS") {
+        extra.extend(more.split_whitespace().map(str::to_owned));
     }
 
+    with_call_time_limit(extra)
+}
+
+/// `host`, the shell's limit of one request unless `extra` sets its own, then `extra`.
+fn with_call_time_limit(extra: Vec<String>) -> Vec<String> {
+    let mut args = vec!["host".to_owned()];
+    if !extra.iter().any(|arg| arg == "--call-time-limit") {
+        args.push("--call-time-limit".to_owned());
+        args.push(CALL_TIME_LIMIT_SECONDS.to_string());
+    }
+
+    args.extend(extra);
     args
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_may_work_as_long_as_the_longest_time_limit_unless_told_otherwise() {
+        assert_eq!(with_call_time_limit(Vec::new()), ["host", "--call-time-limit", "28800"]);
+        assert_eq!(
+            with_call_time_limit(vec!["--offline".to_owned()]),
+            ["host", "--call-time-limit", "28800", "--offline"]
+        );
+        assert_eq!(
+            with_call_time_limit(vec!["--call-time-limit".to_owned(), "10".to_owned()]),
+            ["host", "--call-time-limit", "10"]
+        );
+    }
 
     #[test]
     fn one_line_under_the_limit_passes() {
