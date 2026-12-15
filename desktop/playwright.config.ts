@@ -2,7 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 // The page in a browser, talking to a real `dumpminer host` through the development relay (dev/host-relay.ts).
 // DUMPMINER_HOST names the built dumpminer executable; DUMPMINER_CORPUS, a generated corpus, enables the tests on dumps.
-const hostArgs = process.env.DUMPMINER_HOST_ARGS ?? '--offline';
+/** The options every test host starts with, after the page's own. */
+export const hostArgs = process.env.DUMPMINER_HOST_ARGS ?? '--offline';
 
 /** The rule after which the engines of the second server crash, and those of the third hang, as the runtime's DAC can on a damaged dump. */
 export const crashAfterRule = 'DM0200';
