@@ -84,7 +84,9 @@ public sealed record StackReport
         // A stack is walked from the registers the dump saved for the thread. Without them the runtime's library walks
         // nothing, yet reports references for the thread from whatever registers it last read.
         bool hasRegisters = ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not null;
-        ClrStackFrame[] frames = hasRegisters ? [.. thread.EnumerateStackTrace().Where(f => ClrMapping.Frame(f) is not null)] : [];
+        // A frame of a method ClrMD cannot read is kept when the runtime's library names the method: a heap dump can lack
+        // the data of a method made while the program ran, such as a compiled lambda.
+        ClrStackFrame[] frames = hasRegisters ? [.. thread.EnumerateStackTrace().Where(f => IsListed(f, session.Dac))] : [];
         StackRootsNote? rootsNote = !hasRegisters ? StackRootsNote.NoThreadContext
             : DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch
             : null;
@@ -101,7 +103,11 @@ public sealed record StackReport
             cancellationToken.ThrowIfCancellationRequested();
             ClrStackFrame frame = frames[i];
             ThreadFrame described = Describe(i, frame, roots?[(frame.StackPointer, frame.InstructionPointer)], sources, session.Dac);
-            if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method })
+            if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: null })
+            {
+                described = described with { VariablesNote = FrameVariablesNote.MethodNotRead };
+            }
+            else if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method })
             {
                 // The library walks a runtime frame that stands in a method, such as an InlinedCallFrame, at the method's own
                 // stack pointer and instruction; only the method's frame has arguments.
@@ -162,27 +168,28 @@ public sealed record StackReport
     private static bool RefersToStack(ClrStackRoot root, ClrHeap heap, IDataReader memory) =>
         root is { IsInterior: true, Address: not 0 } && memory.ReadPointer(root.Address, out ulong value) && heap.GetSegmentByAddress(value) is null;
 
-    private static ThreadFrame Describe(int index, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DacProcess? ilOffsets)
+    private static ThreadFrame Describe(int index, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DacProcess? dac)
     {
-        Frame mapped = ClrMapping.Frame(frame)!;
+        Frame? mapped = ClrMapping.Frame(frame);
         // A runtime frame can name a method, such as the native method an InlinedCallFrame calls, but runs none of its IL.
         ClrMethod? running = frame.Kind == ClrStackFrameKind.ManagedMethod ? frame.Method : null;
+        bool unread = frame.Kind == ClrStackFrameKind.ManagedMethod && running is null;
         // A caller's frame stands at the instruction after its call, which can belong to the next line.
         ulong at = index == 0 ? frame.InstructionPointer : frame.InstructionPointer - 1;
-        (int? ilOffset, IlOffsetNote? ilNote) = running is not null ? IlOffset(running, at, ilOffsets) : (null, null);
+        (int? ilOffset, IlOffsetNote? ilNote) = running is not null ? IlOffset(running, at, dac) : unread ? (null, IlOffsetNote.MapNotRead) : (null, null);
         (SourceLocation? source, SourceNote? sourceNote) = (running, ilOffset) switch
         {
-            (null, _) => (null, null),
+            (null, _) => (null, unread ? SourceNote.NoIlOffset : null),
             (_, null) => (null, SourceNote.NoIlOffset),
             ({ } managed, { } offset) => sources.Find(managed, offset),
         };
         return new ThreadFrame
         {
             Index = index,
-            Kind = mapped.Kind,
-            Name = mapped.Name,
-            Module = mapped.Module,
-            InstructionPointer = mapped.InstructionPointer,
+            Kind = mapped?.Kind ?? FrameKind.Managed,
+            Name = unread || running is { Type.Name: null } ? RuntimeName(dac, frame.InstructionPointer) ?? mapped?.Name ?? "?" : mapped!.Name,
+            Module = mapped?.Module,
+            InstructionPointer = Hex.Address(frame.InstructionPointer),
             StackPointer = Hex.Address(frame.StackPointer),
             Method = frame.Method is { } called ? ClrMapping.Method(called) : null,
             IlOffset = ilOffset,
@@ -195,6 +202,18 @@ public sealed record StackReport
             VariablesNote = null,
         };
     }
+
+    internal static bool IsListed(ClrStackFrame frame, DacProcess? dac) => frame.Kind switch
+    {
+        ClrStackFrameKind.Runtime => true,
+        ClrStackFrameKind.ManagedMethod => frame.Method is not null || dac?.MethodNameAt(frame.InstructionPointer) is not null,
+        _ => false,
+    };
+
+    // The runtime names the class of a method made while the program ran, which has no metadata, "DynamicClass", as SOS
+    // prints it; ClrMD names none. The name's parameter types are left out, as of every frame's.
+    private static string? RuntimeName(DacProcess? dac, ulong ip) =>
+        dac?.MethodNameAt(ip) is { } name ? name[..(name.IndexOf('(', StringComparison.Ordinal) is >= 0 and var end ? end : name.Length)] : null;
 
     // The IL offset the runtime maps the instruction at ip to, read as debuggers read it: from the map of the native code
     // that holds the instruction. ClrMD reads the map of the method's current native code only, which a frame that still
@@ -444,6 +463,12 @@ public enum FrameVariablesNote
 
     /// <summary>The runtime's data access library failed to read a variable of the frame from the dump, so neither was read.</summary>
     VariablesNotRead,
+
+    /// <summary>
+    /// The dump lacks the runtime's description of the frame's method, as a heap dump can for a method made while the
+    /// program ran, such as a compiled lambda, so neither was read.
+    /// </summary>
+    MethodNotRead,
 }
 
 /// <summary>A line of source.</summary>

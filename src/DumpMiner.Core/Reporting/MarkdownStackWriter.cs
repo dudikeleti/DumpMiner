@@ -124,7 +124,7 @@ public static class MarkdownStackWriter
         {
             writer.WriteLine();
             writer.WriteLine(string.Create(Invariant, $"- Frame {frame.Index:N0}, {Escape(frame.Name)}:"));
-            if (frame.VariablesNote is FrameVariablesNote.NotWalked or FrameVariablesNote.SignatureNotRead or FrameVariablesNote.VariablesNotRead or FrameVariablesNote.Unknown)
+            if (frame.VariablesNote is FrameVariablesNote.NotWalked or FrameVariablesNote.SignatureNotRead or FrameVariablesNote.VariablesNotRead or FrameVariablesNote.MethodNotRead or FrameVariablesNote.Unknown)
             {
                 writer.WriteLine($"  - Not read: {NoteText(frame.VariablesNote.Value)}");
                 continue;
@@ -157,6 +157,7 @@ public static class MarkdownStackWriter
         FrameVariablesNote.SignatureNotRead => "the runtime's data access library could not read the method's signature from its module's metadata.",
         FrameVariablesNote.LocalsNotRead => "the dump lacks the method's IL header, which lists them.",
         FrameVariablesNote.VariablesNotRead => "the runtime's data access library failed to read them from the dump.",
+        FrameVariablesNote.MethodNotRead => "the dump lacks the runtime's description of the method, as a heap dump can for a method made while the program ran.",
         _ => $"{Words(note)}.",
     };
 

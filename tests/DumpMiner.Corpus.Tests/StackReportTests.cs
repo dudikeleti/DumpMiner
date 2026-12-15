@@ -31,7 +31,7 @@ public sealed class StackReportTests
         foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
         {
             StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
-            ClrStackFrame[] frames = [.. thread.EnumerateStackTrace().Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Method is not null)];
+            ClrStackFrame[] frames = [.. thread.EnumerateStackTrace().Where(f => StackReport.IsListed(f, session.Dac))];
             ThreadFrame[] items = [.. report.Frames!.Items];
 
             // A stack is walked from the registers the dump saved for the thread; a thread without them is not walked.
@@ -122,7 +122,14 @@ public sealed class StackReportTests
                 }
 
                 Assert.True(frame.IlOffset is null != frame.IlOffsetNote is null, $"Frame {frame.Index} has both or neither an IL offset and a note.");
-                ClrMethod method = frames[frame.Index].Method!;
+                // A heap dump can lack the data of a method made while the program ran; the runtime's library still names it.
+                if (frames[frame.Index].Method is not { } method)
+                {
+                    Assert.Equal((null, IlOffsetNote.MapNotRead, null, SourceNote.NoIlOffset), (frame.IlOffset, frame.IlOffsetNote, frame.Source, frame.SourceNote));
+                    Assert.NotEqual("?", frame.Name);
+                    return;
+                }
+
                 ulong at = Address(frame.InstructionPointer) - (frame.Index == 0 ? 0UL : 1UL);
                 // Where ClrMD's map of the method's current native code holds the instruction, it gives the same offset.
                 if (method.ILOffsetMap.FirstOrDefault(e => e.StartAddress <= at && at < e.EndAddress) is { StartAddress: not 0 } entry)
@@ -137,7 +144,7 @@ public sealed class StackReportTests
                     Assert.True(expected == (frame.IlOffset, frame.IlOffsetNote), $"Frame {frame.Index} ({frame.Name}, {frame.InstructionPointer}): the map gives {expected}, the report {frame.IlOffset} {frame.IlOffsetNote}.");
                 }
                 Assert.True(frame.Source is null != frame.SourceNote is null, $"Frame {frame.Index} has both or neither a line and a note.");
-                if (frame.IlOffset is { } offset && frames[frame.Index].Method!.GetILInfo() is { Length: > 0 } il)
+                if (frame.IlOffset is { } offset && method.GetILInfo() is { Length: > 0 } il)
                 {
                     Assert.InRange(offset, 0, il.Length - 1);
                 }
@@ -170,7 +177,7 @@ public sealed class StackReportTests
                 }
 
                 string where = $"Thread {thread.ManagedThreadId}, frame {frame.Index} {frame.Name}";
-                if (frame.VariablesNote is FrameVariablesNote.VariablesNotRead)
+                if (frame.VariablesNote is FrameVariablesNote.VariablesNotRead or FrameVariablesNote.MethodNotRead)
                 {
                     Assert.Equal((null, null), (frame.Arguments, frame.Locals));
                     continue;

@@ -704,6 +704,35 @@ internal sealed unsafe class DacProcess : IDisposable
     }
 
     /// <summary>
+    /// The name the runtime gives the method whose native code holds the instruction at <paramref name="address"/>, as
+    /// SOS prints it: its type, its name and its parameters' types. It names a method that ClrMD cannot read, such as one
+    /// made while the program ran whose data a heap dump lacks. Null when no managed method's code holds the address.
+    /// </summary>
+    public string? MethodNameAt(ulong address)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                // Unlike ClrMD, no second try by the code header: the library crashes there on some stubs of delegates.
+                ulong methodDesc;
+                return ((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)sos)[GetMethodDescPtrFromIP])(sos, address, &methodDesc) == S_OK && methodDesc != 0
+                    ? MethodDescName(sos, methodDesc)
+                    : null;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
     /// What the runtime keeps of the type whose method table is at <paramref name="methodTable"/>
     /// (<c>DacpMethodTableData</c> and <c>DacpMethodTableFieldData</c>); null when the library finds no method table there.
     /// </summary>
@@ -836,15 +865,19 @@ internal sealed unsafe class DacProcess : IDisposable
                 }
             }
 
-            char* text = stackalloc char[MaxMethodNameLength];
-            uint needed;
-            if (((delegate* unmanaged<nint, ulong, uint, char*, uint*, int>)(*(nint**)sos)[GetMethodDescName])(sos, methodDesc, MaxMethodNameLength, text, &needed) == S_OK)
-            {
-                name = new string(text, 0, new ReadOnlySpan<char>(text, MaxMethodNameLength).IndexOf('\0') is >= 0 and var length ? length : MaxMethodNameLength);
-            }
+            name = MethodDescName(sos, methodDesc);
         }
 
         return new DacSlot(slot, entry, methodDesc, code, nativeCode, name);
+    }
+
+    private static string? MethodDescName(nint sos, ulong methodDesc)
+    {
+        char* text = stackalloc char[MaxMethodNameLength];
+        uint needed;
+        return ((delegate* unmanaged<nint, ulong, uint, char*, uint*, int>)(*(nint**)sos)[GetMethodDescName])(sos, methodDesc, MaxMethodNameLength, text, &needed) == S_OK
+            ? new string(text, 0, new ReadOnlySpan<char>(text, MaxMethodNameLength).IndexOf('\0') is >= 0 and var length ? length : MaxMethodNameLength)
+            : null;
     }
 
     private static List<(uint? Slot, ulong Entry, ulong MethodDesc)>? EnumeratedSlots(nint sos15, ulong methodTable)

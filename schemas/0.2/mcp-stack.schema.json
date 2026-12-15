@@ -678,6 +678,10 @@
                 "description": "The runtime's data access library failed to read a variable of the frame from the dump, so neither was read."
               },
               {
+                "const": "method-not-read",
+                "description": "The dump lacks the runtime's description of the frame's method, as a heap dump can for a method made while the program ran, such as a compiled lambda, so neither was read."
+              },
+              {
                 "type": "null"
               }
             ],
