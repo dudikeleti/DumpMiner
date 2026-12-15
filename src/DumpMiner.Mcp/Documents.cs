@@ -683,6 +683,12 @@ public sealed record DecompileView
     /// <summary>What the code may lack and why, such as referenced assemblies that neither the dump nor this machine holds.</summary>
     public required IReadOnlyList<string> Notes { get; init; }
 
+    /// <summary>
+    /// Assemblies the decompiler needed that the process had not loaded, read on this machine: each one's version, file,
+    /// why the module needs it, and the types it forwards to other assemblies.
+    /// </summary>
+    public required IReadOnlyList<LocalAssembly> ReadOnThisMachine { get; init; }
+
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
 

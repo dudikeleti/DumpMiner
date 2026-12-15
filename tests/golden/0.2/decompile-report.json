@@ -60,7 +60,7 @@
   "project": null,
   "withheldStrings": 0,
   "notes": [
-    "The process had not loaded 69 assemblies the module needs, directly or through the assemblies it references, so they were read on this machine, from the folder of the module\u0027s file or of the same build of the runtime."
+    "The process had not loaded 2 assemblies the module\u0027s code names, directly or through the assemblies it references, so they were read on this machine: the runtime loads an assembly only when code first uses it, while the decompiler reads every assembly the module\u0027s names lead to."
   ],
   "links": [
     {
@@ -98,6 +98,41 @@
       "length": 13,
       "kind": "method",
       "target": "0x7f49ac7f7960"
+    }
+  ],
+  "readOnThisMachine": [
+    {
+      "name": "Microsoft.Extensions.Logging.Abstractions",
+      "version": "11.0.0.0",
+      "requestedVersion": "8.0.0.0",
+      "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/Microsoft.Extensions.Logging.Abstractions.dll",
+      "folder": "runtime",
+      "direct": true,
+      "referencedBy": [],
+      "forwardedTypes": 0,
+      "forwardsTo": [],
+      "forwardedTypesUsed": []
+    },
+    {
+      "name": "System.Reflection.Emit",
+      "version": "11.0.0.0",
+      "requestedVersion": "11.0.0.0",
+      "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/System.Reflection.Emit.dll",
+      "folder": "runtime",
+      "direct": true,
+      "referencedBy": [
+        "Microsoft.Extensions.DependencyInjection"
+      ],
+      "forwardedTypes": 11,
+      "forwardsTo": [
+        "System.Private.CoreLib"
+      ],
+      "forwardedTypesUsed": [
+        {
+          "type": "System.Reflection.Emit.AssemblyBuilder",
+          "to": "System.Private.CoreLib"
+        }
+      ]
     }
   ]
 }

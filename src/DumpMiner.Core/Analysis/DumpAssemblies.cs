@@ -30,9 +30,11 @@ internal sealed partial class DumpAssemblies : AssemblyReferenceClassifier, IAss
     private readonly SortedSet<string> _missing = new(StringComparer.OrdinalIgnoreCase);
     private readonly SortedSet<string> _fromThisMachine = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _machinePaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IAssemblyReference> _machineReferences = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _lock = new();
     private readonly List<string> _folders = [];
     private readonly string? _referenceFolder;
+    private readonly string? _runtimeFolder;
 
     /// <param name="session">The open dump.</param>
     /// <param name="runtime">Its runtime.</param>
@@ -57,9 +59,13 @@ internal sealed partial class DumpAssemblies : AssemblyReferenceClassifier, IAss
 
         // The same build of the runtime's core library on this machine, at the path the process used, means the same runtime folder.
         if (new ModuleSources(session, runtime.BaseClassLibrary).File() is { Source: ModuleFileSource.LocalFile } coreLibrary
-            && Path.GetDirectoryName(coreLibrary.Path) is { } runtimeFolder && !_folders.Contains(runtimeFolder))
+            && Path.GetDirectoryName(coreLibrary.Path) is { } runtimeFolder)
         {
-            _folders.Add(runtimeFolder);
+            _runtimeFolder = runtimeFolder;
+            if (!_folders.Contains(runtimeFolder))
+            {
+                _folders.Add(runtimeFolder);
+            }
         }
     }
 
@@ -76,8 +82,8 @@ internal sealed partial class DumpAssemblies : AssemblyReferenceClassifier, IAss
         if (_fromThisMachine.Count > 0)
         {
             notes.Add(_fromThisMachine.Count == 1
-                ? $"The process had not loaded the assembly {_fromThisMachine.First().Split(',')[0]}, which the module needs, so it was read on this machine, from the folder of the module's file or of the same build of the runtime."
-                : string.Create(CultureInfo.InvariantCulture, $"The process had not loaded {_fromThisMachine.Count} assemblies the module needs, directly or through the assemblies it references, so they were read on this machine, from the folder of the module's file or of the same build of the runtime."));
+                ? $"The process had not loaded the assembly {_fromThisMachine.First().Split(',')[0]}, which the module's code names, so it was read on this machine: the runtime loads an assembly only when code first uses it, while the decompiler reads every assembly the module's names lead to."
+                : string.Create(CultureInfo.InvariantCulture, $"The process had not loaded {_fromThisMachine.Count} assemblies the module's code names, directly or through the assemblies it references, so they were read on this machine: the runtime loads an assembly only when code first uses it, while the decompiler reads every assembly the module's names lead to."));
         }
 
         if (_missing.Count > 0)
@@ -87,6 +93,92 @@ internal sealed partial class DumpAssemblies : AssemblyReferenceClassifier, IAss
         }
 
         return notes;
+    }
+
+    /// <summary>
+    /// The assemblies read on this machine, by name: where each was read, which of the assemblies the decompiler read
+    /// reference it, and the types it forwards to other assemblies, among them those <paramref name="module"/> names.
+    /// </summary>
+    /// <param name="module">The decompiled module.</param>
+    public List<LocalAssembly> ReadOnThisMachine(MetadataFile module)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        lock (_lock)
+        {
+            string self = AssemblyName(module);
+            MetadataFile[] read = [.. _loaded.Values.OfType<MetadataFile>().Where(f => !string.Equals(AssemblyName(f), self, StringComparison.OrdinalIgnoreCase))];
+            List<LocalAssembly> listed = [];
+            foreach ((string name, IAssemblyReference reference) in _machineReferences.OrderBy(static r => r.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                if (_loaded.GetValueOrDefault(name) is not { } file || _machinePaths.GetValueOrDefault(name) is not { } path)
+                {
+                    continue;
+                }
+
+                MetadataReader metadata = file.Metadata;
+                Dictionary<(string Namespace, string Name), string> forwarders = Forwarders(metadata);
+                listed.Add(new LocalAssembly(
+                    name,
+                    metadata.IsAssembly ? metadata.GetAssemblyDefinition().Version.ToString() : null,
+                    reference.Version?.ToString(),
+                    path,
+                    string.Equals(Path.GetDirectoryName(path), _runtimeFolder, StringComparison.OrdinalIgnoreCase) ? LocalAssemblyFolder.Runtime : LocalAssemblyFolder.Module,
+                    References(module.Metadata, name),
+                    [.. read.Where(f => References(f.Metadata, name)).Select(AssemblyName).Distinct(StringComparer.OrdinalIgnoreCase)],
+                    forwarders.Count,
+                    [.. forwarders.Values.CountBy(static to => to, StringComparer.OrdinalIgnoreCase).OrderByDescending(static c => c.Value).ThenBy(static c => c.Key, StringComparer.Ordinal).Select(static c => c.Key)],
+                    ForwardedTypesUsed(module.Metadata, name, forwarders)));
+            }
+
+            return listed;
+        }
+    }
+
+    private static string AssemblyName(MetadataFile file) =>
+        file.Metadata.IsAssembly ? file.Metadata.GetString(file.Metadata.GetAssemblyDefinition().Name) : Path.GetFileNameWithoutExtension(file.FileName);
+
+    private static bool References(MetadataReader metadata, string name) =>
+        metadata.AssemblyReferences.Any(h => string.Equals(metadata.GetString(metadata.GetAssemblyReference(h).Name), name, StringComparison.OrdinalIgnoreCase));
+
+    // The top-level types an assembly forwards, each to the assembly that defines it.
+    private static Dictionary<(string Namespace, string Name), string> Forwarders(MetadataReader metadata)
+    {
+        Dictionary<(string, string), string> forwarders = [];
+        foreach (ExportedTypeHandle handle in metadata.ExportedTypes)
+        {
+            ExportedType type = metadata.GetExportedType(handle);
+            if (type.IsForwarder && type.Implementation.Kind == HandleKind.AssemblyReference)
+            {
+                string to = metadata.GetString(metadata.GetAssemblyReference((AssemblyReferenceHandle)type.Implementation).Name);
+                forwarders.TryAdd((metadata.GetString(type.Namespace), metadata.GetString(type.Name)), to);
+            }
+        }
+
+        return forwarders;
+    }
+
+    // The types the module names in an assembly that forwards them, with the assembly that defines each.
+    private static List<ForwardedType> ForwardedTypesUsed(MetadataReader module, string assembly, Dictionary<(string Namespace, string Name), string> forwarders)
+    {
+        List<ForwardedType> used = [];
+        if (forwarders.Count == 0)
+        {
+            return used;
+        }
+
+        foreach (TypeReferenceHandle handle in module.TypeReferences)
+        {
+            TypeReference type = module.GetTypeReference(handle);
+            if (type.ResolutionScope.Kind == HandleKind.AssemblyReference
+                && string.Equals(module.GetString(module.GetAssemblyReference((AssemblyReferenceHandle)type.ResolutionScope).Name), assembly, StringComparison.OrdinalIgnoreCase)
+                && module.GetString(type.Namespace) is var space && module.GetString(type.Name) is var name
+                && forwarders.TryGetValue((space, name), out string? to))
+            {
+                used.Add(new ForwardedType(space.Length == 0 ? name : $"{space}.{name}", to));
+            }
+        }
+
+        return [.. used.OrderBy(static t => t.Type, StringComparer.Ordinal)];
     }
 
     /// <summary>The simple assembly name of a module: from its assembly name, else its file name.</summary>
@@ -187,6 +279,7 @@ internal sealed partial class DumpAssemblies : AssemblyReferenceClassifier, IAss
 
                 var file = new PEFile(fileName, new MemoryStream(File.ReadAllBytes(path), writable: false));
                 _fromThisMachine.Add(reference.FullName);
+                _machineReferences[reference.Name] = reference;
                 return file;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)

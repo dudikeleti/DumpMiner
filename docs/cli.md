@@ -959,8 +959,17 @@ says so with the reason `image-not-found`.
 
 The decompiler resolves the assemblies the code references from the dump first,
 then from this machine: the folder of the module's file, and the same build of the
-runtime. `notes` says which it read on this machine and which neither holds; the
-code then names their types as the module refers to them, and may read less well.
+runtime. The runtime loads an assembly only when code first uses one of its types,
+so a process that ran the module seldom loaded all of them, while the decompiler
+reads every assembly the module's names, signatures and attributes lead to, also
+through the assemblies it references. `notes` counts those it read on this machine
+and names those neither holds; the code then names their types as the module refers
+to them, and may read less well. `readOnThisMachine` lists each one read on this
+machine: its version and the version the reference asks for, its file and whether it
+is in the folder of the module's file or of the runtime, whether the module references
+it itself or which other assemblies it read do, and the types it forwards to another
+assembly (a facade such as `System.Runtime` forwards most of its types), with those
+the module names and the assembly that defines each.
 The C# is what the decompiler makes of the IL: names of local variables, and
 constructs the compiler lowered (such as `async` methods, iterators, and pattern
 matching), can differ from the source.

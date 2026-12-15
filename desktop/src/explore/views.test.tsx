@@ -1016,6 +1016,32 @@ describe('CodeView', () => {
         expect(code).toContain('<span class="code-def">Transfer</span>');
     });
 
+    it('lists the assemblies read on this machine: their version, why the module needs each and the types each forwards', async () => {
+        const facade = {
+            ...goldenDecompile.readOnThisMachine[0],
+            name: 'System.Runtime',
+            requestedVersion: '11.0.0.0',
+            direct: false,
+            referencedBy: ['A', 'B', 'C', 'D', 'E'],
+            path: '/app/System.Runtime.dll',
+            folder: 'module',
+        };
+        const report = { ...structuredClone(goldenDecompile), readOnThisMachine: [...goldenDecompile.readOnThisMachine, facade] };
+        const { text } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')], { ...GOLDEN, decompile: report });
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain('The 3 assemblies read on this machine: where each came from and why the module needs it');
+        expect(shown).toContain('11.0.0.0 (the reference asks for 8.0.0.0; the runtime takes this later version for it)');
+        expect(shown).toContain('The module references it.');
+        expect(shown).toContain('Referenced by A, B, C and 2 others.');
+        expect(shown).toContain('11 types, to System.Private.CoreLib');
+        expect(shown).toContain('System.Reflection.Emit.AssemblyBuilder lives in System.Private.CoreLib');
+        expect(shown).toContain("/app/System.Runtime.dll (the folder of the module's file)");
+        // A module the process had loaded needs nothing from this machine, and the list is left out.
+        const none = { ...structuredClone(goldenDecompile), readOnThisMachine: [] };
+        const { text: again } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')], { ...GOLDEN, decompile: none });
+        expect(again(<CodeView target={frame} />)).not.toContain('where each came from');
+    });
+
     it('cuts the C# at its links, and leaves out a link that does not fit the code', () => {
         const link = (start: number, length: number, target = 'A!T') => ({ start, length, kind: 'type' as const, target });
         const code = 'new Account(1);';

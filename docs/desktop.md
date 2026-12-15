@@ -151,7 +151,11 @@ tiered compilation made, with the one the frame runs marked, the prolog and
 epilogs, also those of handlers, where the GC information is, and the
 exception handlers as compiled, with those whose code the frame is in marked;
 a type's C# opens from its objects, and in C# the types the code uses and
-the methods it calls open their own code. Modules lists the loaded .NET assemblies
+the methods it calls open their own code. Under the C#, the assemblies the
+decompiler read on this machine because the process had not loaded them are
+listed with their version, the version the reference asks for, why the module
+needs each, the file and the types each forwards to another assembly, among
+them those the module names. Modules lists the loaded .NET assemblies
 and native modules, and the modules the runtime lists without an image, and
 saves their files, all of them or those a filter shows, into a folder the
 user chooses. A .NET module's types list its assembly, the assemblies it
