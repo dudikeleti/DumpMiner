@@ -466,6 +466,7 @@ jobs:
           ## Downloads
 
           Built by this repository's release workflow from ${TAG}.
+          Step by step, with what each system asks the first time: [Installing DumpMiner](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/install.md).
 
           The desktop app:
 
