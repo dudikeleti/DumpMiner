@@ -481,49 +481,52 @@ function ReadOnThisMachine({ assemblies }: { assemblies: readonly LocalAssembly[
                 {assemblies.length === 1 ? 'The assembly' : `The ${count(assemblies.length)} assemblies`} read on this machine: where each came from and why the
                 module needs it
             </summary>
-            <table className="changes explore-table read-here">
-                <thead>
-                    <tr>
-                        <th scope="col">Assembly</th>
-                        <th scope="col">Version</th>
-                        <th scope="col">Why the module needs it</th>
-                        <th scope="col">Types it forwards</th>
-                        <th scope="col">Read from</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {ordered.map((assembly) => (
-                        <tr key={assembly.name}>
-                            <th scope="row" className="mono">
-                                <Breakable text={assembly.name} />
-                            </th>
-                            <td>
-                                <span className="mono nowrap">{assembly.version ?? 'unknown'}</span>
-                                {assembly.requestedVersion !== null && assembly.version !== null && assembly.requestedVersion !== assembly.version && (
-                                    <span className="small mute"> {requested(assembly.requestedVersion, assembly.version)}</span>
-                                )}
-                            </td>
-                            <td>
-                                <Breakable text={why(assembly)} />
-                            </td>
-                            <td>
-                                <Forwards assembly={assembly} />
-                            </td>
-                            <td>
-                                <span className="mono small">
-                                    <Breakable text={assembly.path} />
-                                </span>
-                                <span className="small mute">
-                                    {' '}
-                                    {assembly.folder === 'runtime'
-                                        ? "(the runtime's folder, the same build as the dump's runtime)"
-                                        : "(the folder of the module's file)"}
-                                </span>
-                            </td>
+            {/* A narrow window scrolls the table rather than the page: paths and versions do not break. */}
+            <div className="table-wrap" role="region" aria-label="The assemblies read on this machine" tabIndex={0}>
+                <table className="changes explore-table read-here">
+                    <thead>
+                        <tr>
+                            <th scope="col">Assembly</th>
+                            <th scope="col">Version</th>
+                            <th scope="col">Why the module needs it</th>
+                            <th scope="col">Types it forwards</th>
+                            <th scope="col">Read from</th>
                         </tr>
-                    ))}
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody>
+                        {ordered.map((assembly) => (
+                            <tr key={assembly.name}>
+                                <th scope="row" className="mono">
+                                    <Breakable text={assembly.name} />
+                                </th>
+                                <td>
+                                    <span className="mono nowrap">{assembly.version ?? 'unknown'}</span>
+                                    {assembly.requestedVersion !== null && assembly.version !== null && assembly.requestedVersion !== assembly.version && (
+                                        <span className="small mute"> {requested(assembly.requestedVersion, assembly.version)}</span>
+                                    )}
+                                </td>
+                                <td>
+                                    <Breakable text={why(assembly)} />
+                                </td>
+                                <td>
+                                    <Forwards assembly={assembly} />
+                                </td>
+                                <td>
+                                    <span className="mono small">
+                                        <Breakable text={assembly.path} />
+                                    </span>
+                                    <span className="small mute">
+                                        {' '}
+                                        {assembly.folder === 'runtime'
+                                            ? "(the runtime's folder, the same build as the dump's runtime)"
+                                            : "(the folder of the module's file)"}
+                                    </span>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
         </details>
     );
 }

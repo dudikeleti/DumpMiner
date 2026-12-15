@@ -185,7 +185,7 @@ function NativeClauses({ report, here, onILClause }: { report: MethodReport; her
                     </p>
                     <ol className="clauses">
                         {clauses.map((clause, i) => (
-                            <NativeClauseItem key={i} clause={clause} number={i + 1} here={here} il={ilClauseName(report, clause)} onILClause={onILClause} />
+                            <NativeClauseItem key={i} clause={clause} number={i + 1} here={here} il={ilClauseOf(report, clause)} onILClause={onILClause} />
                         ))}
                     </ol>
                 </>
@@ -195,10 +195,15 @@ function NativeClauses({ report, here, onILClause }: { report: MethodReport; her
     );
 }
 
-/** The IL clause a native clause was compiled from, as the IL tab names it: finally 2. */
-function ilClauseName(report: MethodReport, clause: NativeClause): string | null {
+interface ILSource {
+    name: string;
+    kind: NativeClause['kind'];
+}
+
+/** The IL clause a native clause was compiled from, named as the IL tab names it: finally 2. */
+function ilClauseOf(report: MethodReport, clause: NativeClause): ILSource | null {
     const il = clause.ilClause === null ? undefined : report.il?.exceptionClauses[clause.ilClause];
-    return il === undefined || clause.ilClause === null ? null : `${HANDLER[il.kind]} ${String(clause.ilClause + 1)}`;
+    return il === undefined || clause.ilClause === null ? null : { name: `${HANDLER[il.kind]} ${String(clause.ilClause + 1)}`, kind: il.kind };
 }
 
 function NativeClauseItem({
@@ -211,7 +216,7 @@ function NativeClauseItem({
     clause: NativeClause;
     number: number;
     here: string | null;
-    il: string | null;
+    il: ILSource | null;
     onILClause: (clause: number) => void;
 }) {
     const caught = clause.catchesAll
@@ -242,9 +247,12 @@ function NativeClauseItem({
                     {' '}
                     Compiled from the IL’s{' '}
                     <Button className="react-aria-Button link" onPress={() => onILClause(clause.ilClause ?? 0)}>
-                        {il}
+                        {il.name}
                     </Button>
                     .
+                    {clause.kind === 'fault' &&
+                        il.kind === 'finally' &&
+                        ' The JIT compiler copied that finally into every way out of the protected code, so this clause runs it for an exception only.'}
                 </>
             )}
             {inTry && <span className="tag">The frame is in its protected code</span>}

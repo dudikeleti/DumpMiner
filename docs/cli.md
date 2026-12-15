@@ -997,7 +997,8 @@ Shows one managed method of the dump:
   code compiled apart (`duplicate`): a handler compiled as a funclet, or a
   `finally` copied into the protected code. `ilClause` names the IL clause a
   native clause was compiled from, by its index, when the IL-to-native map shows
-  it.
+  it; a `fault` can come from a `finally` that the compiler copied into every way
+  out of its protected code, and kept for an exception only.
 
 The address is the method descriptor (`methodDesc` of a method reference) or any
 address in the method's native code, such as a frame's `instructionPointer` in
