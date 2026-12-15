@@ -243,7 +243,11 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
     const measured = memory.categories.filter((c): c is { category: string; bytes: number } => c.bytes !== null && c.bytes > 0);
     const sum = measured.reduce((total, c) => total + c.bytes, 0);
     const committed = memory.totals.committedBytes ?? sum;
-    const known = PARTS.flatMap((part) => measured.filter((c) => c.category === part).map((c) => `${part} ${String(c.bytes)}`));
+    // Largest first, as the list under the bar; parts of the same size in the order of their colors.
+    const known = measured
+        .filter((c) => PARTS.includes(c.category))
+        .sort((a, b) => b.bytes - a.bytes || PARTS.indexOf(a.category) - PARTS.indexOf(b.category))
+        .map((c) => `${c.category} ${String(c.bytes)}`);
     const others = measured.filter((c) => !PARTS.includes(c.category)).reduce((total, c) => total + c.bytes, 0);
     const blocks = page.locator('[data-graph="composition"] .segment');
     expect(

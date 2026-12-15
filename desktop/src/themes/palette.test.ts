@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { contrast, DEFICIENCIES, distance, inSrgb, seenWith, type Oklch } from './color';
+import { contrast, DEFICIENCIES, distance, inSrgb, mix, seenWith, type Oklch } from './color';
 
 const folder = fileURLToPath(new URL('.', import.meta.url));
 const themes = readdirSync(folder)
@@ -13,13 +13,25 @@ const themes = readdirSync(folder)
 function palette(css: string) {
     const tones = new Map<string, Oklch>();
     const reads = new Map<string, string>();
+    const mixes: [name: string, one: string, share: number, other: string][] = [];
     for (const [, name = '', value = ''] of css.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
         const color = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)(?: \/ [\d.]+)?\)$/.exec(value);
         const read = /^var\((--[\w-]+)\)$/.exec(value);
+        const mixed = /^color-mix\(in oklab, var\((--[\w-]+)\) ([\d.]+)%, var\((--[\w-]+)\)\)$/.exec(value);
         if (color !== null) {
             tones.set(name, [Number(color[1]), Number(color[2]), Number(color[3])]);
         } else if (read?.[1] !== undefined) {
             reads.set(name, read[1]);
+        } else if (mixed !== null) {
+            mixes.push([name, mixed[1] ?? '', Number(mixed[2]) / 100, mixed[3] ?? '']);
+        }
+    }
+
+    // A mix of two of the theme's tones, such as a step of the treemap's ramp, is a color the theme names too.
+    for (const [name, one, share, other] of mixes) {
+        const [a, b] = [tones.get(one), tones.get(other)];
+        if (a !== undefined && b !== undefined) {
+            tones.set(name, mix(a, b, share));
         }
     }
 
@@ -41,6 +53,9 @@ function palette(css: string) {
 
 const SURFACES = ['--surface-page', '--surface-raised', '--surface-sunken'];
 
+/** The treemap's steps, from an owner at the top to one five levels down. */
+const RAMP = [1, 2, 3, 4, 5].map((step) => `--viz-ramp-${String(step)}`);
+
 /** Text, at 4.5:1 (WCAG 1.4.3), on what it is drawn on. */
 const TEXT: [string[], string[]][] = [
     [['--text', '--text-quiet', '--claim', '--cause', '--ok', '--warn', '--error', '--placeholder'], SURFACES],
@@ -53,6 +68,8 @@ const TEXT: [string[], string[]][] = [
     [['--text', '--text-quiet', '--warn'], ['--warn-wash']],
     [['--text', '--text-quiet', '--error'], ['--error-wash']],
     [['--text'], ['--viz-other']],
+    // A tile of the treemap, whose labels, sizes and links are all in ink.
+    [['--text'], RAMP],
 ];
 
 /** The edges of controls, the focus ring and the line under what the AI cited, at 3:1 (WCAG 1.4.11), on every surface. */
@@ -124,6 +141,23 @@ describe.each(themes)("$file's palette", ({ css }) => {
         it.each(Object.keys(DEFICIENCIES) as (keyof typeof DEFICIENCIES)[])('tells every two parts apart with %s, 5 apart in OKLab', (deficiency) => {
             const closest = Math.min(...pairs.map(([one = '', other = '']) => distance(seenWith(color(one), deficiency), seenWith(color(other), deficiency))));
             expect(closest).toBeGreaterThanOrEqual(5);
+        });
+    });
+
+    describe("the treemap's ramp", () => {
+        // An owner at the top reads as a fill, not an empty frame, and one inside another apart from its holder: the
+        // limits the e2e tests measure on the drawn tiles.
+        it('draws the first step 10 apart in OKLab from the page', () => {
+            expect(distance(color('--viz-ramp-1'), color('--surface-page'))).toBeGreaterThanOrEqual(10);
+        });
+
+        it.each(RAMP.slice(1).map((step, index) => [step, RAMP[index] ?? '']))('draws %s 4 apart in OKLab from %s', (step, before) => {
+            expect(distance(color(step), color(before))).toBeGreaterThanOrEqual(4);
+        });
+
+        // A tile can be neither pressed nor a cause: its fill keeps away from cobalt and vermilion as a chart's colors do.
+        it.each(RAMP.flatMap((step) => ['--claim', '--cause'].map((meaning) => [step, meaning])))('keeps %s 12 apart in OKLab from %s', (step, meaning) => {
+            expect(distance(color(step), color(meaning))).toBeGreaterThanOrEqual(12);
         });
     });
 

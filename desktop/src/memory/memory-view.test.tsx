@@ -27,7 +27,7 @@ const MARKUP = '<img src=x onerror=alert(1)>';
 const topLevelParts = (markup: string): string[] => {
     let depth = 0;
     const parts: string[] = [];
-    for (const [tag, category] of markup.matchAll(/<ul\b|<\/ul>|<li class="part ([^"]+)"/g)) {
+    for (const [tag, category] of markup.matchAll(/<ul\b|<\/ul>|<li class="part ([^" ]+)[^"]*"/g)) {
         if (tag === '</ul>') {
             depth--;
         } else if (tag.startsWith('<ul')) {
@@ -104,19 +104,24 @@ const explored = (node: ReactNode, place: Place = { tab: 'memory' }): string =>
     );
 
 describe('the graphs of the memory view', () => {
-    it('draws the parts as one bar, in a fixed order, with the legend in the same order and the parts listed largest first below', () => {
+    it('draws the parts as one bar in the order of the list below it, largest first, each part in its color in the bar, the legend and the list', () => {
         const markup = renderToStaticMarkup(<Composition report={memory()} />);
-        expect([...markup.matchAll(/data-category="([^"]+)"/g)].map((m) => m[1])).toEqual([
-            'managed-heap',
-            'runtime',
-            'stacks',
-            'images',
-            'native-unclaimed',
-            'mapped-files',
-        ]);
-        expect(markup).toContain('aria-label="The parts of the memory: .NET objects (the managed heap), 404.0 KiB (0%); ');
+        const order = ['native-unclaimed', 'images', 'stacks', 'runtime', 'managed-heap', 'mapped-files'];
+        expect([...markup.matchAll(/data-category="([^"]+)"/g)].map((m) => m[1])).toEqual(order);
+        expect(markup).toContain('aria-label="The parts of the memory: Native memory nothing else accounts for, 260.4 MiB (70%); ');
         expect(markup).toContain('data-bytes="273027072" title="Native memory nothing else accounts for: 260.4 MiB (70%)"');
-        expect(topLevelParts(markup)).toEqual(['native-unclaimed', 'images', 'stacks', 'runtime', 'managed-heap', 'mapped-files']);
+        expect(topLevelParts(markup)).toEqual(order);
+        // The slot of a part is its color, the same in the bar's block, the legend's swatch and the list's row.
+        const slots = { 'managed-heap': 1, runtime: 2, stacks: 3, images: 4, 'native-unclaimed': 5, 'mapped-files': 6 } as const;
+        for (const [part, slot] of Object.entries(slots)) {
+            expect(markup).toContain(`class="segment slot-${String(slot)}" data-category="${part}"`);
+            expect(markup).toContain(`<li class="part ${part} slot-${String(slot)}">`);
+        }
+
+        expect([...markup.matchAll(/<span class="swatch slot-(\d)"( aria-hidden="true")?><\/span>/g)].map((m) => Number(m[1]))).toEqual([
+            ...order.map((part) => slots[part as keyof typeof slots]),
+            ...order.map((part) => slots[part as keyof typeof slots]),
+        ]);
     });
 
     it('draws what keeps the objects alive as a treemap in the views of a dump, and lists it on request', () => {

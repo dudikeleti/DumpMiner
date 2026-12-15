@@ -19,6 +19,7 @@
     --tone-rule: oklch(0.365 0.006 265);
     --tone-edge: oklch(0.6 0.008 265);
     --tone-other: oklch(0.47 0.008 265);
+    --tone-ramp: oklch(0.515 0.085 200);
     --tone-chart-1: oklch(0.72 0.097 193);
     --tone-chart-2: oklch(0.72 0.074 92);
     --tone-chart-3: oklch(0.64 0.084 140);
@@ -104,12 +105,12 @@
     --viz-cat-6: var(--tone-chart-6);
     --viz-cat-6-label: var(--tone-page);
     --viz-other: var(--tone-other);
-    --viz-ramp-1: color-mix(in oklab, var(--tone-claim) 24%, var(--tone-page));
-    --viz-ramp-2: color-mix(in oklab, var(--tone-claim) 33%, var(--tone-page));
-    --viz-ramp-3: color-mix(in oklab, var(--tone-claim) 42%, var(--tone-page));
-    --viz-ramp-4: color-mix(in oklab, var(--tone-claim) 51%, var(--tone-page));
-    --viz-ramp-5: color-mix(in oklab, var(--tone-claim) 60%, var(--tone-page));
-    --viz-ramp-edge: color-mix(in oklab, var(--tone-claim) 60%, var(--tone-page));
+    --viz-ramp-1: color-mix(in oklab, var(--tone-ramp) 40%, var(--tone-page));
+    --viz-ramp-2: color-mix(in oklab, var(--tone-ramp) 55%, var(--tone-page));
+    --viz-ramp-3: color-mix(in oklab, var(--tone-ramp) 70%, var(--tone-page));
+    --viz-ramp-4: color-mix(in oklab, var(--tone-ramp) 85%, var(--tone-page));
+    --viz-ramp-5: var(--tone-ramp);
+    --viz-ramp-edge: var(--tone-ramp);
     --viz-grid: var(--tone-rule);
     --viz-axis: var(--tone-quiet);
 }

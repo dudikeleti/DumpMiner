@@ -607,7 +607,7 @@ ol.plain li {
 
 .frames li.user {
     background: var(--surface-raised);
-    border-left: 3px solid var(--claim);
+    border-left: 3px solid var(--text);
     margin-left: -2px;
     font-weight: var(--weight-strong);
 }
@@ -727,16 +727,12 @@ ul.chips {
     margin: 0.2rem 0 0.4rem;
 }
 
+/* Data, not something to press: a part's bar takes the part's color, an owner's the ink of the axes. */
 .meter > span {
     display: block;
     block-size: 100%;
-    background: var(--claim);
+    background: var(--part, var(--viz-axis));
     border-radius: 3px;
-}
-
-.part.native-unclaimed > .part-row .meter > span,
-.part.native-unclaimed > details > summary .meter > span {
-    background: var(--warn);
 }
 
 ul.parts ul.parts {
@@ -1379,8 +1375,6 @@ pre.sent:focus-visible {
     }
 
     .meter > span,
-    .part.native-unclaimed > .part-row .meter > span,
-    .part.native-unclaimed > details > summary .meter > span,
     .download-bar .fill,
     .switch .track::after {
         forced-color-adjust: none;

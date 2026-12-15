@@ -7,6 +7,7 @@ import { bytes, count, plural, rootKind, rootName, share, shortName } from '../r
 import { categoryLabel } from './categories';
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { CompositionBar } from '../explore/graphs/CompositionBar';
+import { bySize, slotOf } from '../explore/graphs/composition';
 import { OwnerTreemap } from '../explore/graphs/OwnerTreemap';
 import { ViewSwitch } from '../explore/graphs/ViewSwitch';
 import { reasonText } from '../report/reasons';
@@ -74,7 +75,8 @@ function Failure({ title, failure }: { title: string; failure: MemoryFailure }) 
 
 /** The process's memory by category, largest first, each with what it is made of. */
 export function Composition({ report }: { report: MemoryReport }) {
-    const measured = report.categories.filter((c) => c.bytes !== null && c.bytes > 0).sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
+    // Largest first, in the order the bar draws them.
+    const measured = bySize(report.categories.filter((c) => c.bytes !== null && c.bytes > 0));
     const total = report.totals.committedBytes ?? measured.reduce((sum, c) => sum + (c.bytes ?? 0), 0);
     const largest = measured[0];
     const unmeasured = report.categories.filter((c) => c.bytes === null);
@@ -112,6 +114,7 @@ export function Composition({ report }: { report: MemoryReport }) {
                         key={category.category}
                         category={category}
                         total={total}
+                        top
                         dotnetThreads={report.dump.runtimes[0]?.threads ?? null}
                         os={report.dump.os}
                     />
@@ -125,20 +128,26 @@ export function Composition({ report }: { report: MemoryReport }) {
 function Part({
     category,
     total,
+    top = false,
     dotnetThreads = null,
     os = 'windows',
 }: {
     category: MemoryCategory | MemoryCategory['children'][number];
     total: number;
+    /** Whether it is a part of the whole, which the bar draws, rather than a part of a part. */
+    top?: boolean;
     /** How many threads .NET knows, which the Report counts. */
     dotnetThreads?: number | null;
     os?: MemoryReport['dump']['os'];
 }) {
     const size = category.bytes ?? 0;
     const children = category.children.filter((c) => c.bytes !== null && c.bytes > 0).sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
+    // A part of the whole has its color in the bar, and its parts take it too; the swatch ties the row to its block.
+    const slot = top ? slotOf(category.category) : null;
     const row = (
         <>
             <span className="part-name">
+                {top && <span className={`swatch ${slot === null ? 'part-other' : `slot-${String(slot)}`}`} aria-hidden="true" />}
                 {children.length > 0 && (
                     <span className="twisty" aria-hidden="true">
                         ▸{' '}
@@ -156,7 +165,7 @@ function Part({
         </>
     );
     return (
-        <li className={`part ${category.category}`}>
+        <li className={`part ${category.category}${top ? ` ${slot === null ? 'part-other' : `slot-${String(slot)}`}` : ''}`}>
             {children.length > 0 ? (
                 <details>
                     <summary className="part-row">{row}</summary>
