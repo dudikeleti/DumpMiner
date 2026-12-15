@@ -20,8 +20,7 @@ public sealed class CompareObjectsToolTests
 
         McpClientTool tool = (await server.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken)).Single(t => t.Name == "compare_objects");
 
-        using var published = JsonDocument.Parse(McpSchemas.ObjectComparisonView.Open());
-        Assert.True(JsonElement.DeepEquals(published.RootElement, tool.ProtocolTool.OutputSchema!.Value));
+        ListedSchemaAssert.Equivalent(McpSchemas.ObjectComparisonView, tool.ProtocolTool.OutputSchema!.Value);
         Assert.True(tool.ProtocolTool.Annotations is { ReadOnlyHint: true, IdempotentHint: true });
     }
 

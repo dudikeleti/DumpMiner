@@ -432,7 +432,9 @@ lists it, such as `System.Byte[]`; objects of that name in several application
 domains or load contexts are listed together, and `(unknown type)` lists the
 objects whose type has no name. The objects of a type are the live objects
 `types` counts, so they add up to the type's count and bytes there. A name no
-live object has lists none. `--min-bytes 85000` lists the objects of the large
+live object has lists none. The report also gives the type's method tables, one
+for each module or load context that defines a type of that name, as SOS's
+`dumpheap -mt` takes them. `--min-bytes 85000` lists the objects of the large
 object heap and any other object of that size.
 
 | Option | Meaning |
@@ -1269,14 +1271,30 @@ every case was investigated, whatever the scores, and 1 when one failed; its
 ### `schema [<name>]`
 
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
-is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
-`error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
-`retained-report`, `whatif-report`, `thread-report`, `stack-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `object-comparison`, `root-path-report`, `handle-report`, `finalizer-queue-report`, `segment-report`, `exception-list-report`,
-`investigation`, `evaluation-report`, `investigation-evaluation`, or the result of an [MCP tool](mcp.md#tools):
-`mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
-`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-extracted-modules`, `mcp-thread-list`, `mcp-lock-list`,
-`mcp-type-list`, `mcp-object-list`, `mcp-handle-list`, `mcp-finalizer-queue`, `mcp-segment-list`, `mcp-exception-list`,
-`mcp-object-view`, `mcp-object-comparison`, `mcp-saved-object`, `mcp-stack`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
+is installed. The name is one of:
+
+- a command's report: `analysis-report` (the default), `rule-catalog`,
+  `dump-info`, `error-report`, `module-report`, `explanation`, `memory-report`,
+  `diff-report`, `retained-report`, `whatif-report`, `thread-report`,
+  `lock-report`, `type-report`, `object-list-report`, `object-report`,
+  `object-comparison`, `stack-report`, `method-report`, `decompile-report`,
+  `metadata-report`, `root-path-report`, `referrer-report`, `handle-report`,
+  `finalizer-queue-report`, `segment-report`, `runtime-report`, `whatis-report`,
+  `exception-list-report`, `reproduce-report`;
+- an investigation or an evaluation: `investigation`, `evaluation-report`,
+  `investigation-evaluation`;
+- the result of an [MCP tool](mcp.md#tools): `mcp-opened-dump`,
+  `mcp-closed-dump`, `mcp-analysis-overview`, `mcp-finding-detail`,
+  `mcp-evidence-list`, `mcp-module-list`, `mcp-extracted-modules`,
+  `mcp-thread-list`, `mcp-lock-list`, `mcp-type-list`, `mcp-object-list`,
+  `mcp-handle-list`, `mcp-finalizer-queue`, `mcp-segment-list`,
+  `mcp-runtime-view`, `mcp-whatis-view`, `mcp-exception-list`,
+  `mcp-object-view`, `mcp-saved-object`, `mcp-object-comparison`, `mcp-stack`,
+  `mcp-method-view`, `mcp-decompile-view`, `mcp-metadata-view`,
+  `mcp-root-path-view`, `mcp-referrer-view`, `mcp-memory-view`,
+  `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`, `mcp-reproduction`.
+
+`dumpminer schema --help` lists the same names.
 
 ## Exit codes
 
