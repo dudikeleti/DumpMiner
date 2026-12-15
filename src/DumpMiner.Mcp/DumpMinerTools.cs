@@ -523,12 +523,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
         string query = $"list_locks\n{arguments.Handle}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new LockOptions { Skip = offset, Top = maxItems };
         LockReport report = await _dumps.UseAsync(
             arguments.Handle,
-            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Locks, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.LockReport, null, budget.Token),
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Locks, request, EngineJsonContext.Default.LockOptions, AnalysisJsonContext.Default.LockReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        LockEntry[] page = [.. report.Locks.Skip(offset).Take(maxItems)];
-        Page position = Paging.PageOf(report.Locks.Count, offset, page.Length, query);
+        IReadOnlyList<LockEntry> page = report.Locks;
+        Page position = Paging.PageOf(report.Page.Total, offset, page.Count, query);
         var redactor = Redactor();
         var document = new LockList
         {
@@ -556,14 +557,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         long minBytes = NotNegative(arguments.MinBytes, "minBytes");
         string query = string.Create(CultureInfo.InvariantCulture, $"list_types\n{arguments.Handle}\n{arguments.NameContains}\n{minBytes}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        // The engine lists the types up to the end of this page, and counts all that pass the filters.
-        var request = new TypeOptions { Top = (int)Math.Min((long)offset + maxItems, int.MaxValue), MinBytes = minBytes, NameContains = arguments.NameContains };
+        var request = new TypeOptions { Skip = offset, Top = maxItems, MinBytes = minBytes, NameContains = arguments.NameContains };
         TypeReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Types, request, EngineJsonContext.Default.TypeOptions, AnalysisJsonContext.Default.TypeReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        LiveType[] page = [.. (report.Types?.Items ?? []).Skip(offset)];
-        Page position = Paging.PageOf(report.Types?.Total ?? 0, offset, page.Length, query);
+        IReadOnlyList<LiveType> page = report.Types?.Items ?? [];
+        Page position = Paging.PageOf(report.Types?.Total ?? 0, offset, page.Count, query);
         var redactor = Redactor();
         var document = new TypeList
         {
@@ -793,12 +793,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
         string query = $"list_segments\n{arguments.Handle}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new SegmentOptions { Skip = offset, Top = maxItems };
         SegmentReport report = await _dumps.UseAsync(
             arguments.Handle,
-            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Segments, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.SegmentReport, null, budget.Token),
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Segments, request, EngineJsonContext.Default.SegmentOptions, AnalysisJsonContext.Default.SegmentReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        HeapSegment[] page = [.. report.Segments.Skip(offset).Take(maxItems)];
-        Page position = Paging.PageOf(report.Segments.Count, offset, page.Length, query);
+        IReadOnlyList<HeapSegment> page = report.Segments;
+        Page position = Paging.PageOf(report.Page.Total, offset, page.Count, query);
         var redactor = Redactor();
         var document = new SegmentListView
         {
@@ -1162,6 +1163,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Name = module ? arguments.Name : null,
             Skip = module ? offset : 0,
             Top = module ? maxItems : 0,
+            MemberSkip = module ? 0 : offset,
+            MemberTop = module ? 0 : maxItems,
             WithholdStrings = !_settings.IncludeObjectContents,
         };
         MetadataReport report = await _dumps.UseAsync(
@@ -1171,26 +1174,15 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         var redactor = Redactor();
         redactor.WithheldStrings(report.WithheldStrings);
         Page? position = null;
-        MetadataType? type = null;
         if (report.Types is { } types)
         {
             position = Paging.PageOf(types.Total, offset, types.Items.Count, query);
         }
-        else if (report.Type is { } whole)
+        else if (report.Type is { } type)
         {
-            // One page of the members, in the order the type lists them: fields, methods, properties, events, nested types.
-            int total = whole.Fields.Count + whole.Methods.Count + whole.Properties.Count + whole.Events.Count + whole.NestedTypes.Count;
-            int start = offset;
-            int left = maxItems;
-            type = whole with
-            {
-                Fields = Slice(whole.Fields, ref start, ref left),
-                Methods = Slice(whole.Methods, ref start, ref left),
-                Properties = Slice(whole.Properties, ref start, ref left),
-                Events = Slice(whole.Events, ref start, ref left),
-                NestedTypes = Slice(whole.NestedTypes, ref start, ref left),
-            };
-            position = Paging.PageOf(total, offset, maxItems - left, query);
+            // One page of the members, as the engine lists them: fields, methods, properties, events, nested types.
+            int listed = type.Fields.Count + type.Methods.Count + type.Properties.Count + type.Events.Count + type.NestedTypes.Count;
+            position = Paging.PageOf(type.Members.Total, offset, listed, query);
         }
 
         List<NextCall> next = [];
@@ -1219,21 +1211,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             References = report.References,
             Page = position,
             Types = report.Types?.Items,
-            Type = type,
+            Type = report.Type,
             Notes = report.Notes,
             Redactions = redactor.Redactions,
             Next = next,
         };
         return Success(document, McpJsonContext.Default.MetadataView, redactor);
-    }
-
-    // The items of list from start on, at most left of them; start and left then count what remains for the next list.
-    private static T[] Slice<T>(IReadOnlyList<T> list, ref int start, ref int left)
-    {
-        T[] taken = [.. list.Skip(start).Take(left)];
-        start = Math.Max(0, start - list.Count);
-        left -= taken.Length;
-        return taken;
     }
 
     private async Task<ToolResult> FindRootsAsync(FindRootsArguments arguments, ToolCall call, CancellationToken cancellationToken)

@@ -15,6 +15,7 @@ public sealed class MetadataCommandTests
     private const string Case = "deadlock.net11.0";
     private const string Module = "DumpMiner.Corpus.dll";
     private const string Ledger = "DumpMiner.Corpus.Scenarios.Banking.Ledger";
+    private const string Account = "DumpMiner.Corpus.Scenarios.Banking.Account";
 
     [Fact]
     public void A_module_lists_its_references_and_its_types()
@@ -50,10 +51,54 @@ public sealed class MetadataCommandTests
         MetadataTypeList second = Types(dump, "--name", "scenarios.", "--skip", "3", "--top", "3");
         MetadataTypeList past = Types(dump, "--name", "scenarios.", "--skip", all.Total.ToString(CultureInfo.InvariantCulture));
 
+        MetadataTypeList rest = Types(dump, "--name", "scenarios.", "--skip", "6", "--top", "0");
+
         Assert.True(all.Total > 6, $"{all.Total} types match.");
-        Assert.Equal((all.Total, all.Total, all.Total), (first.Total, second.Total, past.Total));
-        Assert.Equal(all.Items.Take(6), [.. first.Items, .. second.Items]);
+        Assert.Equal((all.Total, all.Total, all.Total, all.Total), (first.Total, second.Total, rest.Total, past.Total));
+        Assert.Equal((0, 3, 6, all.Total), (first.Skip, second.Skip, rest.Skip, past.Skip));
+        Assert.Equal((false, true, true, false, false), (all.Truncated, first.Truncated, second.Truncated, rest.Truncated, past.Truncated));
+        Assert.Equal(all.Items, [.. first.Items, .. second.Items, .. rest.Items]);
         Assert.Empty(past.Items);
+
+        var (exitCode, markdown, error) = Run("metadata", dump, Module, "--name", "scenarios.", "--skip", "3", "--top", "3");
+        Assert.True(exitCode == CliApp.Success, error);
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"Types 4 to 6 of {all.Total:N0}, in metadata order."), markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_type_s_members_come_a_page_at_a_time_in_the_order_of_their_kinds()
+    {
+        string dump = CorpusDump(Case);
+        MetadataType all = TypeOf(dump, "--top", "0");
+        int total = all.Fields.Count + all.Methods.Count + all.Properties.Count + all.Events.Count + all.NestedTypes.Count;
+
+        // The first page ends among the methods, after every field; the rest starts there and ends with the properties.
+        MetadataType first = TypeOf(dump, "--top", (all.Fields.Count + 1).ToString(CultureInfo.InvariantCulture));
+        MetadataType rest = TypeOf(dump, "--skip", (all.Fields.Count + 1).ToString(CultureInfo.InvariantCulture), "--top", "0");
+        MetadataType past = TypeOf(dump, "--skip", total.ToString(CultureInfo.InvariantCulture), "--top", "3");
+
+        Assert.True(all.Fields.Count > 0 && all.Methods.Count > 1 && all.Properties.Count > 0, $"{all.Fields.Count} fields, {all.Methods.Count} methods, {all.Properties.Count} properties.");
+        Assert.Equal((total, 0, false), (all.Members.Total, all.Members.Skip, all.Members.Truncated));
+        Assert.Equal(
+            (new ListPage(total, 0, true), new ListPage(total, all.Fields.Count + 1, false), new ListPage(total, total, false)),
+            (first.Members, rest.Members, past.Members));
+        Assert.Equal((all.Fields.Count, 1, 0), (first.Fields.Count, first.Methods.Count, first.Properties.Count));
+        MetadataType joined = all with
+        {
+            Fields = [.. first.Fields, .. rest.Fields],
+            Methods = [.. first.Methods, .. rest.Methods],
+            Properties = [.. first.Properties, .. rest.Properties],
+            Events = [.. first.Events, .. rest.Events],
+            NestedTypes = [.. first.NestedTypes, .. rest.NestedTypes],
+        };
+        Assert.Equal(all, joined, MetadataTypeComparer.Instance);
+        Assert.Equal(0, past.Fields.Count + past.Methods.Count + past.Properties.Count + past.Events.Count + past.NestedTypes.Count);
+        Assert.Equal((all.Token, all.Declaration, all.MethodTable), (past.Token, past.Declaration, past.MethodTable));
+
+        var (exitCode, markdown, error) = Run("metadata", dump, $"{Module}!{Account}", "--skip", (all.Fields.Count + 1).ToString(CultureInfo.InvariantCulture), "--top", "2");
+        Assert.True(exitCode == CliApp.Success, error);
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"- Members: {all.Fields.Count + 2} to {all.Fields.Count + 3} of {total}, counting the fields, methods, properties, events and nested types in that order"), markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Fields", markdown, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -113,6 +158,13 @@ public sealed class MetadataCommandTests
         var (exitCode, json, error) = Run(["metadata", dump, Module, .. options, "--json"]);
         Assert.True(exitCode == CliApp.Success, error);
         return JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.MetadataReport)!.Types!;
+    }
+
+    private static MetadataType TypeOf(string dump, params string[] options)
+    {
+        var (exitCode, json, error) = Run(["metadata", dump, $"{Module}!{Account}", .. options, "--json"]);
+        Assert.True(exitCode == CliApp.Success, error);
+        return JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.MetadataReport)!.Type!;
     }
 
     // Records compare their lists by reference; the members are compared by their JSON.

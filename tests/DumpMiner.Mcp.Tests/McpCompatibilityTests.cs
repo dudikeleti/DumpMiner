@@ -603,6 +603,7 @@ public sealed class McpCompatibilityTests
                         Attributes = [new AttributeUse("System.Diagnostics.DebuggerDisplayAttribute", "\"<withheld>\"")],
                         Layout = new MetadataLayout(MetadataLayoutKind.Auto, 0, 0),
                         MethodTable = "0x7f3a80a1c450",
+                        Members = new ListPage(9, 0, true),
                         Fields =
                         [
                             new MetadataField { Token = "0x04000031", Name = "Prefix", Declaration = "public const string Prefix", Constant = "\"<withheld>\"", Offset = null, Attributes = [] },
