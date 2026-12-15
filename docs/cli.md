@@ -348,6 +348,16 @@ A stack is walked from the registers the dump saved for the thread. For a thread
 the dump holds no registers for, the report lists no frames and `rootsNote` is
 `no-thread-context`.
 
+A thread that runs no managed code holds no references the garbage collector
+finds: its stack has no frame of a managed method, and the runtime frames on it
+report none. The background GC thread is one, and so are the finalizer thread
+and the tiered compilation thread while they wait for work. A word on such a
+stack that holds an object's address is left from earlier work, so the report
+lists no roots for the thread and `rootsNote` is `no-managed-code`. `roots`,
+`retained`, `whatif`, `diff` and the heap rules do not count such a stack
+either. The runtime's own code can also protect objects for a thread; .NET 11
+records which, and a thread it protects any for is still counted.
+
 ```sh
 dumpminer stack app.dmp --thread 7
 ```
@@ -1106,7 +1116,9 @@ as an `object-path` in the [analysis report](analysis-report.md#evidence) does,
 and the chain's `signature` is computed the same way, so a finding's path to the
 object and the chain from the same root have the same signature when they take
 the same types. A thread's stack and the finalization queue count as one root
-each.
+each. A word on a thread's stack that holds the object's address counts, even
+one left from earlier work, except on the stack of a thread that runs no
+managed code, which is not a root ([`stack`](#stack-dump---thread-id)).
 
 The address is where the object starts, as for [`object`](#object-dump-address).
 An object that no root reaches is not live (`live` false): it is garbage, which
