@@ -584,6 +584,7 @@ RetainedView.status                      generated
 RootPath.length                          generated
 RootPath.omittedAfter                    generated
 RootPath.signature                       generated
+RootPath.stackSlotsNote                  generated
 RootPathView.handle                      generated
 RootPathView.live                        generated
 RootPathView.reasonCode                  generated
@@ -693,6 +694,11 @@ StackRoot.interior                       dump-name
 StackRoot.pinned                         dump-name
 StackRoot.register                       dump-name
 StackRoot.slot                           dump-name
+StackRootSlot.frame                      dump-name
+StackRootSlot.frameIndex                 generated
+StackRootSlot.instructionPointer         dump-name
+StackRootSlot.length                     generated
+StackRootSlot.stackPointer               dump-name
 StackThread.address                      dump-name
 StackThread.isAlive                      dump-name
 StackThread.isFinalizer                  dump-name

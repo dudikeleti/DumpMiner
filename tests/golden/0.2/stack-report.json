@@ -274,5 +274,39 @@
     ]
   },
   "rootsNote": null,
-  "variablesNote": null
+  "variablesNote": null,
+  "threadDetails": {
+    "managedThreadId": 7,
+    "osThreadId": 1526,
+    "debuggerIndex": 9,
+    "address": "0x55c41f503050",
+    "name": "Checkout-1",
+    "roles": [],
+    "isAlive": true,
+    "state": "0x2021220",
+    "stateFlags": [
+      "legal-to-join",
+      "background",
+      "clr-owns",
+      "fully-initialized",
+      "interruptible"
+    ],
+    "gcMode": "cooperative",
+    "lockCount": -1,
+    "apartment": "none",
+    "isBackground": true,
+    "currentException": {
+      "address": "0x7f3a29c0d210",
+      "type": "System.InvalidOperationException"
+    },
+    "stackBase": null,
+    "stackLimit": null,
+    "allocationContext": {
+      "start": "0x7f3a2a013060",
+      "end": "0x7f3a2a015010"
+    },
+    "domain": "0x55c41f4d75b0",
+    "stackSignature": "0f1e2d3c4b5a6978"
+  },
+  "threadNote": null
 }

@@ -664,6 +664,32 @@ public sealed class McpCompatibilityTests
                             ],
                             OmittedAfter = null,
                             Signature = "05a8be1074ad9528",
+                            Thread = null,
+                            StackSlots = null,
+                            StackSlotsNote = null,
+                        },
+                        new RootPath
+                        {
+                            Root = new PathRoot { Kind = RootKind.Stack, Name = "stack of thread 4" },
+                            Length = 1,
+                            Steps = [new PathStep { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry", Field = null }],
+                            OmittedAfter = null,
+                            Signature = "9c696bb08c07918e",
+                            Thread = new ThreadRef { ManagedThreadId = 4, OSThreadId = 0x6d5 },
+                            StackSlots =
+                            [
+                                new StackRootSlot
+                                {
+                                    FrameIndex = 4,
+                                    Frame = "Shop.Ledger.Transfer",
+                                    Method = new MethodRef { Name = "Shop.Ledger.Transfer", Signature = "Shop.Ledger.Transfer(Shop.Account, Shop.Account)", Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f2baa738bd0" },
+                                    StackPointer = "0x7f1eee119b10",
+                                    InstructionPointer = "0x7f2baa0b4492",
+                                    Root = new StackRoot("0x7f1eee119b80", "rbp-0x30", new ObjectRef { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false),
+                                    Length = 1,
+                                },
+                            ],
+                            StackSlotsNote = null,
                         },
                     ],
                     Redactions = redactor.Redactions,
