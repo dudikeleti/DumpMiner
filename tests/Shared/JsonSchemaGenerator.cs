@@ -92,6 +92,14 @@ internal static class JsonSchemaGenerator
             schema.Insert(0, "description", description);
         }
 
+        // The exporter does not see that a list's items of a reference type may be null: only the property's annotation says so.
+        if (context.PropertyInfo?.AttributeProvider is PropertyInfo property && schema["items"] is JsonObject items && items["type"] is JsonValue itemType
+            && new NullabilityInfoContext().Create(property) is { } nullability
+            && (nullability.ElementType ?? (nullability.GenericTypeArguments is [var argument] ? argument : null))?.ReadState == NullabilityState.Nullable)
+        {
+            items["type"] = new JsonArray(itemType.GetValue<string>(), "null");
+        }
+
         if (type.IsEnum && schema["enum"] is JsonArray values)
         {
             bool open = OpenEnums.IsOpen(type);

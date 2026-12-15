@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "source": "data-access-library",
+  "total": 3,
+  "free": 1,
+  "held": 1,
+  "heldOnly": false,
+  "entries": {
+    "total": 3,
+    "skip": 0,
+    "truncated": false,
+    "items": [
+      {
+        "index": 1,
+        "syncBlock": "0x55d0c1a42118",
+        "free": false,
+        "target": {
+          "address": "0x7f3a2c01c5f0",
+          "type": "Shop.Orders.OrderBook"
+        },
+        "monitorHeld": 1,
+        "held": true,
+        "recursion": 1,
+        "waiting": 2,
+        "owner": {
+          "threadObject": "0x55d0c19e7a40",
+          "thread": {
+            "managedThreadId": 4,
+            "osThreadId": 6303
+          }
+        },
+        "pulsable": 0,
+        "lock": "0x7f3a2c01f3d0",
+        "interop": {
+          "comCallableWrapper": false,
+          "runtimeCallableWrapper": false,
+          "classFactory": false
+        }
+      },
+      {
+        "index": 2,
+        "syncBlock": "0x55d0c1a42148",
+        "free": true,
+        "target": null,
+        "monitorHeld": 0,
+        "held": false,
+        "recursion": 0,
+        "waiting": 0,
+        "owner": null,
+        "pulsable": 0,
+        "lock": null,
+        "interop": {
+          "comCallableWrapper": false,
+          "runtimeCallableWrapper": false,
+          "classFactory": false
+        }
+      },
+      {
+        "index": 3,
+        "syncBlock": "0x55d0c1a42178",
+        "free": false,
+        "target": {
+          "address": "0x7f3a2c01c7a8",
+          "type": "System.Object"
+        },
+        "monitorHeld": 0,
+        "held": false,
+        "recursion": 0,
+        "waiting": 0,
+        "owner": null,
+        "pulsable": 0,
+        "lock": null,
+        "interop": {
+          "comCallableWrapper": false,
+          "runtimeCallableWrapper": false,
+          "classFactory": false
+        }
+      }
+    ]
+  }
+}

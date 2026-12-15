@@ -21,6 +21,7 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
     private LiveCount? _live;
     private TypeCensus? _types;
     private ObjectList? _objects;
+    private StringCensus? _strings;
     private RetainedReport? _retained;
     private HeapCensus? _census;
     private HeapCensus? _ownedCensus;
@@ -29,9 +30,22 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
     /// <summary>Number of completed walks of the heap; for tests.</summary>
     public int Walks { get; private set; }
 
-    /// <summary>The type report with <paramref name="options"/>.</summary>
-    public TypeReport Types(TypeOptions options, CancellationToken cancellationToken) =>
-        (_types ??= _live is { } live ? TypeCensus.Of(live) : TypeCensus.Take(session, Counted, cancellationToken)).Report(options);
+    /// <summary>
+    /// The type report with <paramref name="options"/>. The census of the live objects from the roots serves every page
+    /// and filter of them; the first report of dead objects, of a part of the heap or by method table also walks every
+    /// segment, and that census then serves every report.
+    /// </summary>
+    public TypeReport Types(TypeOptions options, CancellationToken cancellationToken)
+    {
+        if (_types?.Serves(options) != true)
+        {
+            _types = options.NeedsWalk ? TypeCensus.Take(session, walkSegments: true, Counted, cancellationToken)
+                : _live is { } live ? TypeCensus.Of(live)
+                : TypeCensus.Take(session, walkSegments: false, Counted, cancellationToken);
+        }
+
+        return _types.Report(options);
+    }
 
     /// <summary>
     /// The objects of one type, or of every type from a size on, with <paramref name="options"/>. A host pages through
@@ -45,10 +59,25 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
             // keeps none.
             _objects?.Dispose();
             _objects = null;
-            _objects = ObjectList.Take(session, options.Type, options.MinBytes, keep: null, Counted, cancellationToken);
+            _objects = ObjectList.Take(session, options, keep: null, Counted, cancellationToken);
         }
 
         return _objects.Report(options);
+    }
+
+    /// <summary>
+    /// The string report with <paramref name="options"/>. The last count serves every page and filter of its liveness;
+    /// another liveness counts again.
+    /// </summary>
+    public StringReport Strings(StringOptions options, CancellationToken cancellationToken)
+    {
+        if (_strings?.Liveness != options.Liveness)
+        {
+            _strings = null;
+            _strings = StringCensus.Take(session, options.Liveness, Counted, cancellationToken);
+        }
+
+        return _strings.Report(options);
     }
 
     /// <summary>

@@ -19,7 +19,8 @@ import {
     expectThreads,
 } from './explorer';
 import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
-import type { ReproduceReport } from '../src/host/protocol';
+import { methodTitle } from '../src/explore/threads';
+import type { AnalysisReport, ReproduceReport } from '../src/host/protocol';
 import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
 interface CliReferenceField {
@@ -133,12 +134,31 @@ interface CliStack {
     frames: {
         items: {
             name: string;
+            kind: string;
+            method: { signature: string | null } | null;
             ilOffset: number | null;
             roots: { target: { address: string } | null }[] | null;
             arguments: CliVariable[] | null;
             locals: CliVariable[] | null;
         }[];
     };
+}
+
+interface CliThreadTable {
+    threadList: {
+        managedThreadId: number | null;
+        osThreadId: number;
+        address: string | null;
+        isAlive: boolean;
+        name: string | null;
+        roles: string[];
+        stackBase: string | null;
+        stackLimit: string | null;
+    }[];
+}
+
+interface CliStackRoots {
+    roots: { items: { stackSlots: { frameIndex: number }[] | null }[] } | null;
 }
 
 interface CliDelegate {
@@ -156,10 +176,40 @@ interface CliRuntime {
     type: { name: string; slots: { method: string | null }[] } | null;
 }
 
+interface CliMemory {
+    address: string;
+    length: number;
+    unitSize: number;
+    heldBytes: number;
+    meanings: { description: string }[];
+    rows: { address: string; values: (string | null)[]; text: string | null }[];
+    symbols: { value: string; label: string }[] | null;
+    saved: { path: string; bytes: number } | null;
+}
+
 interface CliComparison {
     compared: string | null;
     differences: number | null;
     fields: { equal: boolean | null }[] | null;
+}
+
+interface CliThreadPool {
+    counters: { workersTotal: number; workersRunning: number; maxThreads: number } | null;
+    queuedWorkItems: number | null;
+    callbacks: unknown[];
+    workItems: { total: number; items: { address: string | null }[] } | null;
+}
+
+interface CliTimers {
+    count: number;
+    callbacks: unknown[];
+    timers: { total: number; items: { address: string }[] } | null;
+}
+
+interface CliAsync {
+    counts: { stateMachines: number; chains: number };
+    methods: unknown[];
+    chains: { total: number; items: { number: number; frames: { address: string; waitingThread: { managedThreadId: number } | null }[] }[] } | null;
 }
 
 interface CliExceptions {
@@ -184,6 +234,44 @@ interface CliSegments {
     segments: unknown[];
 }
 
+interface CliTally {
+    count: number;
+    bytes: number;
+}
+
+interface CliCensus {
+    types: { items: { type: string; methodTable: string | null; live: CliTally | null; dead: CliTally | null }[] } | null;
+    allObjects: { live: CliTally; dead: CliTally; free: CliTally; segments: number } | null;
+}
+
+interface CliStrings {
+    strings: { objects: number; values: number; wastedBytes: number } | null;
+    values: { total: number; items: { example: string }[] } | null;
+}
+
+interface CliSyncBlocks {
+    total: number;
+    free: number;
+    held: number;
+    entries: { items: { index: number; held: boolean; monitorHeld: number | null }[] } | null;
+}
+
+interface CliHeapCheck {
+    objects: number;
+    segments: number;
+    syncBlocks: number;
+    corruptions: { total: number } | null;
+}
+
+interface CliLockStates {
+    locks: { lockObject: { address: string }; state: { syncBlockIndex: number | null; monitorHeld: number | null; ownerThreadObject: string | null } | null }[];
+}
+
+interface CliOutOfMemory {
+    heaps: number;
+    records: { heap: number; allocationBytes: number; largeObjectHeap: boolean; gcIndex: number }[];
+}
+
 /** How many items of a list the page shows on its first page. */
 const firstPage = (total: number): number => Math.min(total, 100);
 
@@ -203,6 +291,48 @@ test.beforeEach(expectHost);
 
 test.describe('the explorer', () => {
     test.skip(!corpus, 'Set DUMPMINER_CORPUS to a generated corpus to run these tests.');
+
+    test('timer-leak.net11.0: a count of objects lists the first of them as the command-line tool does, opens each one, and leads to the timers and timerinfo', async ({
+        page,
+    }) => {
+        const dump = corpusDump('timer-leak.net11.0');
+        const [report] = await Promise.all([cliJson<AnalysisReport>('analyze', dump), analyze(page, dump)]);
+        const counters = Object.values(report.evidence).flatMap((e) => (e.kind === 'counter' && e.name === 'objects-kept-alive-by-timers' ? [e] : []));
+        expect(counters.length).toBeGreaterThan(0);
+        const drawer = page.getByRole('dialog');
+        for (const counter of counters) {
+            const objects = counter.objects ?? [];
+            expect(objects).toHaveLength(Math.min(20, counter.value));
+            // The finding's claim of the count opens it.
+            await page.getByRole('button', { name: count(counter.value), exact: true }).click();
+            await expect(drawer.getByRole('heading', { level: 2 })).toHaveText(counter.title);
+            await expect(drawer.locator('ul.value-grid').first().getByRole('link')).toHaveText(objects.map((o) => o.address));
+            await expect(drawer.getByRole('link', { name: 'The timers: what each one calls, when it is due and how often' })).toBeVisible();
+            await expectAccessible(page);
+            await page.keyboard.press('Escape');
+            await expect(drawer).toBeHidden();
+        }
+
+        // The expert view gives the SOS command that lists the timers and the one that opens the first object.
+        const [counter] = counters;
+        const first = counter?.objects?.[0];
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await page.getByRole('button', { name: `Show the evidence: ${counter?.title ?? ''}` }).click();
+        await expect(drawer.locator(':scope > .sos code')).toHaveText(['timerinfo', `dumpobj ${first?.address ?? ''}`]);
+
+        // An object opens in the explorer.
+        await drawer.getByRole('link', { name: first?.address ?? '' }).click();
+        await expect(drawer).toBeHidden();
+        await expect(selectedTab(page)).toHaveText('Heap');
+        await expect(page.getByRole('tabpanel', { name: 'Heap' })).toContainText(first?.address ?? '');
+
+        // And the timers list from the report's evidence.
+        await page.getByRole('button', { name: '← Back' }).click();
+        await page.getByRole('button', { name: `Show the evidence: ${counter?.title ?? ''}` }).click();
+        await drawer.getByRole('link', { name: 'The timers: what each one calls, when it is due and how often' }).click();
+        await expect(selectedTab(page)).toHaveText('Threads');
+        await expect(page.getByRole('tabpanel', { name: 'Threads' }).getByRole('heading', { level: 2 }).first()).toContainText('Timers');
+    });
 
     test("deadlock.net11.0: the evidence leads to the threads and the lock's object, and back and forward return", async ({ page }) => {
         const dump = corpusDump('deadlock.net11.0');
@@ -487,6 +617,68 @@ test.describe('the explorer', () => {
         }
     });
 
+    test("deadlock.net11.0: an object's raw bytes, as bytes and as named pointers, are the bytes the command-line tool reads and saves", async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const folder = await tempFolder();
+        try {
+            const locks = await cliJson<CliLocks>('locks', dump);
+            const lock = locks.locks[0]?.lockObject.address ?? '';
+            const [asBytes, asPointers, saved] = await Promise.all([
+                cliJson<CliMemory>('read', dump, lock, '--length', '256'),
+                cliJson<CliMemory>('read', dump, lock, '--length', '256', '--unit', 'pointers'),
+                cliJson<CliMemory>('read', dump, lock, '--length', '256', '--save', join(folder, 'cli.bin')),
+                analyze(page, dump),
+            ]);
+            // An object of a dump with the whole heap: every byte is there, so the range saves without zeros.
+            expect(asBytes.heldBytes).toBe(256);
+
+            await page.keyboard.press('Control+k');
+            await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(lock);
+            await page.getByRole('menuitem', { name: `Open the object at ${lock}` }).click();
+            await (await answered(page, 'Heap', 'object')).getByRole('link', { name: 'Raw bytes' }).click();
+            let heap = await answered(page, 'Heap', 'memory');
+            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at ${lock}`);
+            await expect(heap.locator('section[aria-labelledby="memory"] > p').first()).toHaveText(asBytes.meanings[0]?.description ?? '');
+            await expect(heap.locator('table')).toHaveCount(0);
+
+            await page.getByRole('button', { name: 'Expert view' }).click();
+            const cells = () =>
+                heap.locator('table.memory-grid tbody tr').evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent)));
+            const missing = (report: CliMemory) => '??'.repeat(report.unitSize);
+            expect(await cells()).toEqual(asBytes.rows.map((r) => [r.address, r.values.map((v) => v ?? missing(asBytes)).join(' '), r.text ?? '']));
+            await expectReadsWell(page, "an object's raw bytes");
+            await expectKeyboardReachesEverything(page);
+
+            await choose(heap, 'Pointers, each with what it points to (dps)');
+            heap = await answered(page, 'Heap', 'memory');
+            await expect(heap.locator('table.memory-grid thead')).toContainText('Points to');
+            const labels = new Map((asPointers.symbols ?? []).map((s) => [s.value, s.label]));
+            expect(await cells()).toEqual(
+                asPointers.rows.map((r) => {
+                    const value = r.values[0] ?? null;
+                    return [r.address, value ?? missing(asPointers), value === null ? '' : (labels.get(`0x${BigInt(`0x${value}`).toString(16)}`) ?? '')];
+                }),
+            );
+            // The object's method table is its first pointer, and goes to what the runtime keeps of its type.
+            expect(labels.size).toBeGreaterThan(0);
+            await expectReadsWell(page, "an object's raw bytes as pointers", ['light']);
+
+            await heap.getByLabel('Full path of a folder on this machine').fill(folder);
+            await heap.getByRole('button', { name: 'Save them', exact: true }).click();
+            const status = heap.locator('section[aria-labelledby="save-memory"] [role="status"]');
+            await expect(status).toContainText(`Wrote ${bytes(256)} to `);
+            const path = (await status.locator('.mono').textContent()) ?? '';
+            expect(path.startsWith(folder)).toBe(true);
+            expect(Buffer.compare(await readFile(path), await readFile(saved.saved?.path ?? ''))).toBe(0);
+
+            await heap.getByRole('button', { name: 'Next 256 bytes' }).click();
+            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at 0x${(BigInt(lock) + 256n).toString(16)}`);
+            await answered(page, 'Heap', 'memory');
+        } finally {
+            await rm(folder, { recursive: true, force: true });
+        }
+    });
+
     test('deadlock.net11.0: the two locked accounts compared field by field, as the command-line tool compares them', async ({ page }) => {
         const dump = corpusDump('deadlock.net11.0');
         const locks = await cliJson<CliLocks>('locks', dump);
@@ -603,6 +795,247 @@ test.describe('the explorer', () => {
 
         await page.keyboard.press(backKey);
         await expect(heap.getByRole('heading', { level: 2 })).toHaveText('GC handles');
+    });
+
+    test("deadlock.net11.0: the objects counted live, dead or by part of the heap, the duplicate strings, the sync block table, the heap check and the locks' raw state show what the command-line tool reports", async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const [gen0, byMethodTable, strings, syncBlocks, held, check, locks] = await Promise.all([
+            cliJson<CliCensus>('types', dump, '--liveness', 'all', '--generation', 'gen0', '--top', '100'),
+            cliJson<CliCensus>('types', dump, '--liveness', 'all', '--generation', 'gen0', '--by-method-table', '--top', '100'),
+            cliJson<CliStrings>('strings', dump, '--top', '100'),
+            cliJson<CliSyncBlocks>('sync-blocks', dump, '--top', '100'),
+            cliJson<CliSyncBlocks>('sync-blocks', dump, '--held-only', '--top', '100'),
+            cliJson<CliHeapCheck>('verify-heap', dump, '--top', '100'),
+            cliJson<CliLockStates>('locks', dump),
+            analyze(page, dump),
+        ]);
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await page.getByRole('tab', { name: 'Heap' }).click();
+        let heap = await answered(page, 'Heap', 'types');
+
+        // Every object of generation 0, live and dead, with the free space between them, as SOS's dumpgen counts it.
+        await choose(heap.getByRole('radiogroup', { name: 'Which objects to count' }), 'All');
+        await heap.getByRole('button', { name: /Part of the heap/ }).click();
+        await page.getByRole('option', { name: 'Generation 0', exact: true }).click();
+        const all = gen0.allObjects;
+        expect(all).not.toBeNull();
+        if (all === null) {
+            return;
+        }
+        const total = all.live.count + all.dead.count + all.free.count;
+        await expect(heap.locator('table.heap-tally tbody tr').last().locator('td').first()).toHaveText(count(total));
+        await expect(heap.locator('table.heap-tally caption')).toContainText('In generation 0');
+        await expect(heap.locator('table.types tbody th')).toHaveText((gen0.types?.items ?? []).map((t) => t.type));
+        await expect(heap.locator('table.types tbody tr').first().locator('td').nth(2)).toHaveText(count(gen0.types?.items[0]?.live?.count ?? 0));
+        await expect(heap.locator('.sos code')).toHaveText(['dumpheap -stat -gen gen0', 'dumpgen gen0']);
+        await expect(heap.getByText('do not follow thread-static fields')).toHaveCount(0);
+
+        // One row per method table, with its module, as SOS lists them.
+        await heap.getByText('One row per method table, with its module').click();
+        await expect(heap.locator('table.types tbody td:nth-child(2)')).toHaveText((byMethodTable.types?.items ?? []).map((t) => t.methodTable ?? 'not read'));
+        await expectReadsWell(page, 'the objects of generation 0 by method table, live and dead, in the expert view');
+
+        // The live objects only: SOS's -live does not follow thread-static fields, which the page says.
+        await choose(heap.getByRole('radiogroup', { name: 'Which objects to count' }), 'Live');
+        await expect(heap.locator('.sos code')).toHaveText(['dumpheap -stat -live -gen gen0']);
+        await expect(heap.getByText('do not follow thread-static fields')).toBeVisible();
+
+        const lists = page.getByRole('navigation', { name: "The heap's lists" });
+        await lists.getByRole('link', { name: 'Duplicate strings' }).click();
+        heap = await answered(page, 'Heap', 'strings');
+        await expect(heap.locator('p.verdict-line')).toContainText(plural(strings.strings?.objects ?? 0, 'string'));
+        await expect(heap.locator('table.strings tbody td:last-child')).toHaveText((strings.values?.items ?? []).map((v) => v.example));
+        await expect(heap.locator('.sos code')).toHaveText(['dumpheap -strings -live']);
+        await expectReadsWell(page, 'the duplicate strings in the expert view');
+
+        await lists.getByRole('link', { name: 'Sync blocks' }).click();
+        heap = await answered(page, 'Heap', 'sync-blocks');
+        await expect(heap.locator('p.verdict-line')).toContainText(
+            `${plural(syncBlocks.total, 'entry', 'entries')}, ${count(syncBlocks.free)} of them free; threads hold ${plural(syncBlocks.held, 'monitor')} of them.`,
+        );
+        await expect(heap.locator('table.sync-blocks tbody th')).toHaveText((syncBlocks.entries?.items ?? []).map((e) => String(e.index)));
+        await expect(heap.locator('table.sync-blocks tbody td:nth-child(7)')).toHaveText(
+            (syncBlocks.entries?.items ?? []).map((e) => (e.monitorHeld === null ? 'not read' : count(e.monitorHeld))),
+        );
+        await expect(heap.locator('.sos code')).toHaveText(['syncblk -all']);
+        await heap.getByText('Only the monitors that a thread holds').click();
+        await expect(heap.locator('table.sync-blocks tbody th')).toHaveText((held.entries?.items ?? []).map((e) => String(e.index)));
+        await expect(heap.locator('.sos code')).toHaveText(['syncblk']);
+        await expectReadsWell(page, 'the sync block table in the expert view');
+
+        await lists.getByRole('link', { name: 'Heap check' }).click();
+        heap = await answered(page, 'Heap', 'heap-check');
+        expect(check.corruptions?.total).toBe(0);
+        await expect(heap.locator('p.verdict-line')).toHaveText(
+            `No corruption found in ${plural(check.objects, 'object')}, free space included, in ${plural(check.segments, 'segment or region', 'segments or regions')}, and ${plural(check.syncBlocks, 'sync block entry', 'sync block entries')}.`,
+        );
+        await expect(heap.locator('.sos code')).toHaveText(['verifyheap']);
+        await expectAccessible(page);
+
+        // The locks' raw state, with the sync block of each as SOS's syncblk shows it.
+        await page.getByRole('tab', { name: 'Threads' }).click();
+        const threads = await answered(page, 'Threads', 'threads');
+        const lockSection = threads.locator('section[aria-labelledby="locks"]');
+        await choose(lockSection, 'Table');
+        const rows = lockSection.locator('table.locks tbody tr');
+        await expect(rows.locator('th > :first-child')).toHaveText(locks.locks.map((l) => l.lockObject.address));
+        await expect(rows.locator('td:nth-child(6)')).toHaveText(
+            locks.locks.map((l) => (l.state?.monitorHeld == null ? 'not read' : count(l.state.monitorHeld))),
+        );
+        await expect(rows.locator('td:nth-child(9)')).toHaveText(locks.locks.map((l) => l.state?.ownerThreadObject ?? 'none'));
+        const indexes = locks.locks.map((l) => l.state?.syncBlockIndex).filter((index) => index != null);
+        await expect(lockSection.locator('.sos code')).toHaveText([...new Set(indexes)].sort((a, b) => a - b).map((index) => `syncblk ${String(index)}`));
+        await expectReadsWell(page, "the locks' raw state in the expert view");
+    });
+
+    test('loh-fragmentation-oom.net11.0: the allocation that failed for lack of memory reads as the command-line tool reads it', async ({ page }) => {
+        const dump = corpusDump('loh-fragmentation-oom.net11.0');
+        const [oom] = await Promise.all([cliJson<CliOutOfMemory>('out-of-memory', dump), analyze(page, dump)]);
+        await page.getByRole('tab', { name: 'Heap' }).click();
+        await answered(page, 'Heap', 'types');
+        await page.getByRole('navigation', { name: "The heap's lists" }).getByRole('link', { name: 'Out of memory' }).click();
+        const heap = await answered(page, 'Heap', 'out-of-memory');
+        expect(oom.records.length).toBeGreaterThan(0);
+        await expect(heap.locator('table.out-of-memory tbody th')).toHaveText(oom.records.map((r) => String(r.heap)));
+        await expect(heap.locator('table.out-of-memory tbody td:nth-child(2)')).toHaveText(oom.records.map((r) => count(r.allocationBytes)));
+        await expect(heap.locator('table.out-of-memory tbody td:nth-child(3)')).toHaveText(
+            oom.records.map((r) => (r.largeObjectHeap ? 'large object heap' : 'small object heap')),
+        );
+        await expect(heap.locator('.sos')).toHaveCount(0);
+        await expectReadsWell(page, 'an allocation that failed for lack of memory');
+    });
+
+    test('sync-over-async.net10.0: the thread pool, the timers and the async calls show what the command-line tool reports, and SOS commands in the expert view', async ({
+        page,
+    }) => {
+        const dump = corpusDump('sync-over-async.net10.0');
+        const [pool, timers, chains] = await Promise.all([
+            cliJson<CliThreadPool>('threadpool', dump, '--top', '100'),
+            cliJson<CliTimers>('timers', dump, '--top', '100'),
+            cliJson<CliAsync>('async', dump, '--top', '100'),
+            analyze(page, dump),
+        ]);
+        const palette = page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' });
+        await page.keyboard.press('Control+k');
+        await palette.fill('Thread pool');
+        await page.getByRole('menuitem', { name: /^Thread pool/ }).click();
+        await expect(selectedTab(page)).toHaveText('Threads');
+        let panel = await answered(page, 'Threads', 'pool');
+        await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+        const queued = pool.queuedWorkItems ?? 0;
+        await expect(panel.locator('p.verdict-line')).toContainText(`${plural(queued, 'work item')} ${queued === 1 ? 'waits' : 'wait'} in the queues`);
+        if (pool.counters !== null) {
+            await expect(panel.locator('p.verdict-line')).toContainText(
+                `${count(pool.counters.workersRunning)} of ${plural(pool.counters.workersTotal, 'worker')}`,
+            );
+        }
+
+        await expect(panel.locator('table.pool-callbacks tbody tr')).toHaveCount(pool.callbacks.length);
+        await expect(panel.locator('table.pool-items tbody tr')).toHaveCount(firstPage(pool.workItems?.total ?? 0));
+        await expectReadsWell(page, 'the thread pool');
+        await expectKeyboardReachesEverything(page);
+
+        // The expert view lists every item by its address, which opens the object, and gives the SOS command.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await expect(panel.locator('dl.pool-counters')).toContainText('Workers Total');
+        await expect(panel.locator('.sos code')).toHaveText(['threadpool -wi']);
+        const item = pool.workItems?.items[0]?.address ?? null;
+        if (item !== null) {
+            await expect(panel.locator('table.pool-items tbody tr').first().getByRole('link', { name: item, exact: true })).toBeVisible();
+        }
+
+        await expectReadsWell(page, 'the thread pool in the expert view', ['light']);
+
+        const lists = page.getByRole('navigation', { name: 'Threads, thread pool, timers and async calls' });
+        await lists.getByRole('link', { name: 'Timers' }).click();
+        panel = await answered(page, 'Threads', 'timers');
+        await expect(panel.locator('table.timer-callbacks tbody tr')).toHaveCount(timers.callbacks.length);
+        await expect(panel.locator('table.timers tbody tr')).toHaveCount(firstPage(timers.timers?.total ?? 0));
+        await expect(panel.locator('.sos code')).toHaveText(['timerinfo']);
+
+        await lists.getByRole('link', { name: 'Async calls' }).click();
+        panel = await answered(page, 'Threads', 'async');
+        await expect(panel.locator('table.async-methods tbody tr')).toHaveCount(chains.methods.length);
+        await expect(panel.locator('table.async-chain-table')).toHaveCount(firstPage(chains.chains?.total ?? 0));
+        await expect(panel.locator('.sos code')).toHaveText(['dumpasync', 'dumpasync --stats']);
+        const first = chains.chains?.items[0];
+        if (first !== undefined) {
+            await expect(panel.locator(`table[data-chain="${String(first.number)}"] tbody tr`)).toHaveCount(first.frames.length);
+        }
+
+        await expectReadsWell(page, 'the async calls in the expert view', ['light']);
+
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await expect(panel.locator('p.verdict-line')).toContainText(`in ${plural(chains.counts.chains, 'chain')} of awaits`);
+        const waiting = chains.chains?.items.flatMap((c) => c.frames).find((f) => f.waitingThread !== null)?.waitingThread?.managedThreadId;
+        if (waiting !== undefined) {
+            await panel
+                .locator('.async-chains')
+                .getByRole('link', { name: String(waiting), exact: true })
+                .first()
+                .click();
+            await expect(page.locator('.thread-group.focused .here')).toHaveText(String(waiting));
+            await page.keyboard.press(backKey);
+            await expect(page.getByRole('tabpanel', { name: 'Threads' }).getByRole('heading', { level: 2 })).toHaveText('Async calls');
+        }
+
+        await expectReadsWell(page, 'the async calls');
+        await expectKeyboardReachesEverything(page);
+    });
+
+    test('async-waits.net11.0: the timers by what they call, and the async calls a page at a time, as the command-line tool lists them', async ({ page }) => {
+        const dump = corpusDump('async-waits.net11.0');
+        const [pool, timers, chains, next] = await Promise.all([
+            cliJson<CliThreadPool>('threadpool', dump),
+            cliJson<CliTimers>('timers', dump, '--top', '100'),
+            cliJson<CliAsync>('async', dump, '--top', '100'),
+            cliJson<CliAsync>('async', dump, '--top', '100', '--skip', '100'),
+            analyze(page, dump),
+        ]);
+        await page.getByRole('tab', { name: 'Threads' }).click();
+        const lists = page.getByRole('navigation', { name: 'Threads, thread pool, timers and async calls' });
+        await lists.getByRole('link', { name: 'Thread pool' }).click();
+        let panel = await answered(page, 'Threads', 'pool');
+        await expect(panel.locator('table.pool-items tbody tr')).toHaveCount(firstPage(pool.workItems?.total ?? 0));
+
+        await lists.getByRole('link', { name: 'Timers' }).click();
+        panel = await answered(page, 'Threads', 'timers');
+        await expect(panel.locator('p.verdict-line')).toContainText(`${plural(timers.count, 'timer')} ${timers.count === 1 ? 'is' : 'are'} set`);
+        await expect(panel.locator('table.timer-callbacks tbody tr')).toHaveCount(timers.callbacks.length);
+        await expect(panel.locator('table.timers tbody tr')).toHaveCount(firstPage(timers.timers?.total ?? 0));
+        const timer = timers.timers?.items[0]?.address ?? '';
+        await expectReadsWell(page, 'the timers');
+        await panel.locator('table.timers tbody tr').first().getByRole('link').first().click();
+        await expect(selectedTab(page)).toHaveText('Heap');
+        await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText(timer);
+        await page.keyboard.press(backKey);
+
+        await lists.getByRole('link', { name: 'Async calls' }).click();
+        panel = await answered(page, 'Threads', 'async');
+        await expect(panel.locator('table.async-methods tbody tr')).toHaveCount(chains.methods.length);
+        const shown = async () =>
+            (await panel.locator('.async-chain').evaluateAll((items) => items.map((i) => i.getAttribute('data-chains') ?? '')))
+                .join(' ')
+                .split(' ')
+                .map(Number);
+        expect((await shown()).sort((a, b) => a - b)).toEqual((chains.chains?.items ?? []).map((c) => c.number).sort((a, b) => a - b));
+        await expectReadsWell(page, 'the async calls');
+        if ((chains.chains?.total ?? 0) > 100) {
+            await panel.getByRole('button', { name: /^Next/ }).click();
+            await expect(panel.locator('.pager [role="status"]')).toContainText('Chains 101 to');
+            await expect.poll(async () => (await shown()).sort((a, b) => a - b)).toEqual((next.chains?.items ?? []).map((c) => c.number).sort((a, b) => a - b));
+        }
+
+        // Chains of tasks alone come in too, from the first page again.
+        await choose(panel.getByRole('radiogroup', { name: 'Chains to list' }), 'Also tasks alone');
+        await expect(panel.locator('p.verdict-line')).toBeVisible();
+        if ((chains.chains?.total ?? 0) > 100) {
+            await expect(panel.locator('.pager [role="status"]')).toContainText('Chains 1 to');
+        }
+
+        await expectKeyboardReachesEverything(page);
     });
 
     test('deadlock.net11.0: saves the files of the modules a filter shows into a new folder', async ({ page }) => {
@@ -773,7 +1206,9 @@ test.describe('the explorer', () => {
         }
 
         const frames = own.locator('ol.stack-frames > li');
-        expect(await own.locator('ol.stack-frames > li > :first-child').allTextContents()).toEqual(stack.frames.items.map((f) => f.name));
+        expect(await own.locator('ol.stack-frames > li > :first-child').allTextContents()).toEqual(
+            stack.frames.items.map((f) => (f.kind === 'managed' ? methodTitle(f.name, f.method?.signature ?? null, false) : f.name)),
+        );
         for (const [i, frame] of stack.frames.items.entries()) {
             if (frame.ilOffset !== null) {
                 await expect(frames.nth(i)).toContainText(`At IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
@@ -839,6 +1274,87 @@ test.describe('the explorer', () => {
         await expect(selectedTab(page)).toHaveText('Code');
     });
 
+    test('deadlock.net11.0: the expert view lists every thread as clrthreads does, heads a stack with its thread, and lists the stack slots that keep a lock alive', async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const [threads, locks] = await Promise.all([cliJson<CliThreadTable>('threads', dump), cliJson<CliLocks>('locks', dump), analyze(page, dump)]);
+        const list = threads.threadList;
+        const others = list.filter((t) => t.managedThreadId === null).length;
+
+        // The plain view names each thread's role and says how many threads never ran .NET code.
+        await page.getByRole('tab', { name: 'Threads' }).click();
+        const panel = await answered(page, 'Threads', 'threads');
+        // The main thread has a group of its own, so the group is tagged; the finalizer shares one, so its ID is.
+        const roles = list.filter((t) => t.isAlive).flatMap((t) => t.roles);
+        expect(roles).toEqual(expect.arrayContaining(['main', 'finalizer']));
+        await expect(panel.locator('.thread-group .tag.role')).toHaveText(['main thread']);
+        await expect(panel.locator('.thread-group').filter({ hasText: /\b\d+ · finalizer\b/ })).toHaveCount(1);
+        for (const named of list.filter((t) => t.isAlive && t.name !== null)) {
+            await expect(panel.locator('.thread-group').filter({ hasText: `“${named.name ?? ''}”` })).toHaveCount(1);
+        }
+        if (others > 0) {
+            await expect(panel).toContainText(`The process had ${String(others)} other thread`);
+        }
+        await expect(panel.getByRole('region', { name: 'Every thread, as clrthreads lists them' })).toHaveCount(0);
+
+        // The expert view adds the table: a row for each thread the command-line tool lists, in its order.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        const table = panel.getByRole('region', { name: 'Every thread, as clrthreads lists them' });
+        const ids = (rows: typeof list) => rows.map((t) => (t.managedThreadId === null ? 'none' : String(t.managedThreadId)));
+        await expect(table.locator('tbody tr')).toHaveCount(list.length);
+        expect(await table.locator('tbody th').allTextContents()).toEqual(ids(list));
+        expect(await table.locator('tbody td:nth-child(3)').allTextContents()).toEqual(
+            list.map((t) => (t.osThreadId === 0 ? 'none' : `0x${t.osThreadId.toString(16)}`)),
+        );
+        await expect(panel.locator('section.thread-table .sos code')).toHaveText(['clrthreads', 'threads']);
+
+        // A header sorts by its column, and pressed again the other way.
+        const header = table.getByRole('columnheader', { name: 'OS ID' });
+        const byOsId = [...list].sort((a, b) => (a.osThreadId || Number.MAX_SAFE_INTEGER) - (b.osThreadId || Number.MAX_SAFE_INTEGER));
+        await header.getByRole('button').click();
+        await expect(header).toHaveAttribute('aria-sort', 'ascending');
+        expect(await table.locator('tbody th').allTextContents()).toEqual(ids(byOsId));
+        await header.getByRole('button').click();
+        await expect(header).toHaveAttribute('aria-sort', 'descending');
+        expect(await table.locator('tbody th').allTextContents()).toEqual(ids([...byOsId].reverse()));
+        await expectReadsWell(page, 'the thread table in the expert view', ['light']);
+
+        // A thread's stack is headed by its row of the table.
+        const finalizer = list.find((t) => t.isAlive && t.roles.includes('finalizer'));
+        const id = finalizer?.managedThreadId ?? 0;
+        await table.getByRole('link', { name: String(id), exact: true }).click();
+        const own = page.locator('.thread-group.focused .thread-stack');
+        await expect(own.locator('.answer-wait')).toHaveCount(0, { timeout: 150_000 });
+        await expect(own).toContainText(`OS thread 0x${(finalizer?.osThreadId ?? 0).toString(16)}`);
+        await expect(own.locator('dl.thread-facts')).toContainText(finalizer?.address ?? '');
+        // A dump of Linux records no stack bounds, and the facts then leave them out.
+        const bounds = own.locator('dl.thread-facts dt').filter({ hasText: /^Stack$/ });
+        if (finalizer?.stackBase == null && finalizer?.stackLimit == null) {
+            await expect(bounds).toHaveCount(0);
+        } else {
+            await expect(own.locator('dl.thread-facts')).toContainText(
+                `base ${finalizer.stackBase ?? 'not recorded'}, limit ${finalizer.stackLimit ?? 'not recorded'}`,
+            );
+        }
+        await expectAccessible(page);
+
+        // A stack that keeps a lock's object alive is one root, with the slots of its frames that hold it listed under it.
+        const lock = locks.locks[0]?.lockObject.address ?? '';
+        const roots = await cliJson<CliStackRoots>('roots', dump, lock);
+        const stackRoots = (roots.roots?.items ?? []).filter((r) => r.stackSlots !== null);
+        expect(stackRoots.length).toBeGreaterThan(0);
+        await page.locator('section[aria-labelledby="locks"]').getByRole('link', { name: lock, exact: true }).first().click();
+        const heap = await answered(page, 'Heap', 'object');
+        await heap.getByRole('button', { name: 'Find what keeps it alive' }).click();
+        await answered(page, 'Heap', 'object');
+        await expect(heap.locator('li.root-path')).toHaveCount(roots.roots?.items.length ?? 0);
+        await expect(heap.locator('.stack-slots')).toHaveCount(stackRoots.length);
+        await expect(heap.locator('.stack-slots li')).toHaveCount(stackRoots.reduce((sum, r) => sum + (r.stackSlots?.length ?? 0), 0));
+        await expect(heap.locator('.stack-slots').first()).toContainText('each a root to gcroot');
+        await expectReadsWell(page, 'the stack slots that keep an object alive, in the expert view', ['light']);
+    });
+
     test('deadlock.net11.0: Ctrl K opens a thread, says what an address or a token is and goes there, and opens a module', async ({ page }) => {
         const dump = corpusDump('deadlock.net11.0');
         const [cli, locks, threads] = await Promise.all([
@@ -872,6 +1388,10 @@ test.describe('the explorer', () => {
         await go(methodDesc, `${methodDesc}: The method descriptor of ${method.method?.signature ?? ''}`);
         await expect(selectedTab(page)).toHaveText('Code');
         await expect((await answered(page, 'Code', 'code')).getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+
+        // Any address also reads the memory there.
+        await go(methodDesc, `Read the memory at ${methodDesc}`);
+        await expect((await answered(page, 'Heap', 'memory')).getByRole('heading', { level: 2 })).toHaveText(`Memory at ${methodDesc}`);
 
         // A bare token is looked up in every module, the program's own first.
         const token = method.method?.metadataToken ?? '';
@@ -941,6 +1461,8 @@ test.describe('the explorer', () => {
                 // A lock reads by the first text its object holds, such as an account's name, once the object is read.
                 const boxes = section.locator(`.graph .node[data-threads="${String(owner)}"]`);
                 for (const address of addresses) {
+                    // The box and the label name the lock from the same read of its object, so the label is read after the box:
+                    // a box that names the lock by its text has a label that does too.
                     const label = section.locator(`.graph .edge-label[data-lock="${address}"]`).first();
                     const waited = id.startsWith('deadlock') ? await label.locator('.lock-name').textContent({ timeout: 15_000 }) : null;
                     const text = (await boxes.allTextContents()).join(' ');
@@ -1109,6 +1631,9 @@ test.describe('the explorer', () => {
         const leads = page.getByRole('region', { name: 'Look for yourself' });
         await expect(leads.getByRole('link')).toHaveText([
             "Every thread's stack",
+            'The async calls in progress',
+            'the work that waits for the thread pool',
+            'the timers',
             'The objects on the heap',
             'Where the memory goes',
             'The loaded modules',

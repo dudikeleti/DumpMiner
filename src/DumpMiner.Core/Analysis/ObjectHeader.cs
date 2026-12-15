@@ -90,8 +90,6 @@ internal static class ObjectHeaders
     private const uint RecursionMask = 0x003F0000;
     private const int RecursionShift = 16;
 
-    private const string LockTypeName = "System.Threading.Lock";
-
     /// <summary>The header of <paramref name="obj"/>; null when the dump lacks the memory in front of it.</summary>
     public static ObjectHeader? Read(ClrRuntime runtime, ClrObject obj)
     {
@@ -174,22 +172,10 @@ internal static class ObjectHeaders
     /// The monitor a <c>System.Threading.Lock</c> implements, read as the runtime reads it: held while bit 0 of
     /// <c>_state</c> is set, by the managed thread in <c>_owningThreadId</c>, entered <c>_recursionCount</c> extra times.
     /// </summary>
-    private static ObjectMonitor? LockMonitor(ClrRuntime runtime, ulong address)
-    {
-        ClrObject lockObject = runtime.Heap.GetObject(address);
-        if (lockObject.Type is not { Name: LockTypeName } type ||
-            type.GetFieldByName("_state") is not { } state ||
-            type.GetFieldByName("_owningThreadId") is not { ElementType: ClrElementType.Int32 } owner ||
-            type.GetFieldByName("_recursionCount") is not { } recursion ||
-            (state.Read<uint>(address, interior: false) & 1) == 0)
-        {
-            return null;
-        }
-
-        int threadId = owner.Read<int>(address, interior: false);
-        int acquisitions = (int)Math.Min(recursion.Read<uint>(address, interior: false) + 1L, int.MaxValue);
-        return new ObjectMonitor(threadId, ThreadOf(runtime, threadId), acquisitions, Hex.Address(address));
-    }
+    private static ObjectMonitor? LockMonitor(ClrRuntime runtime, ulong address) =>
+        ThreadingLockState.Read(runtime.Heap, address) is { Held: true, OwnerIsManagedId: true } state
+            ? new ObjectMonitor((int)state.OwnerId, ThreadOf(runtime, (int)state.OwnerId), state.Recursion, Hex.Address(address))
+            : null;
 
     private static ThreadRef? ThreadOf(ClrRuntime runtime, int managedThreadId) =>
         runtime.Threads.FirstOrDefault(t => t.ManagedThreadId == managedThreadId) is { } thread ? ClrMapping.Thread(thread) : null;

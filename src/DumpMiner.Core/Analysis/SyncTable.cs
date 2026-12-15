@@ -6,8 +6,11 @@ using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
 
-/// <summary>An object with a sync block, and the <c>System.Threading.Lock</c> behind its monitor (0 when it has none).</summary>
-internal readonly record struct SyncTableEntry(ulong Object, ulong LockObject);
+/// <summary>
+/// An object with a sync block, the index of its entry in the table, and the <c>System.Threading.Lock</c> behind its
+/// monitor (0 when it has none).
+/// </summary>
+internal readonly record struct SyncTableEntry(ulong Object, ulong LockObject, uint Index = 0);
 
 /// <summary>
 /// What one sync block holds. <see cref="ThinLock"/> is a monitor held without a <c>System.Threading.Lock</c>, in the
@@ -42,7 +45,7 @@ internal static class SyncTable
         {
             if (layout.Entry(index) is { } entry)
             {
-                entries.Add(new SyncTableEntry(entry.Object, entry.LockObject));
+                entries.Add(new SyncTableEntry(entry.Object, entry.LockObject, index));
             }
         }
 
