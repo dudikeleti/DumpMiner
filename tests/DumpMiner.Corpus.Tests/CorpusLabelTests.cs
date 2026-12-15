@@ -548,6 +548,22 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "finalizer-touched-cache":
+                {
+                    ClrObject records = dump.StaticObject(facts["retainedBy"]!.GetValue<string>());
+                    Assert.Equal(facts["minimumCount"]!.GetValue<int>(), records.ReadField<int>("_size"));
+                    Assert.Equal(facts["minimumCount"]!.GetValue<int>(), records.ReadField<int>("_version"));
+                    Assert.Equal(facts["minimumCount"]!.GetValue<int>(), dump.Objects(facts["entryType"]!.GetValue<string>()).Count());
+
+                    // The address the finalizer thread's native storage keeps is the list's array, which nothing else references.
+                    JsonNode staleWord = facts["staleWord"]!;
+                    ClrObject items = records.ReadObjectField("_items");
+                    Assert.Equal(staleWord["address"]!.GetValue<ulong>(), items.Address);
+                    Assert.Equal(staleWord["type"]!.GetValue<string>(), items.Type?.Name);
+                    Assert.True(dump.Thread(staleWord["managedThreadId"]!.GetValue<int>()).IsFinalizer);
+                    break;
+                }
+
             case "large-object-cache":
                 {
                     var arrays = LargeArrays(dump, facts);

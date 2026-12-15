@@ -65,6 +65,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `parked-threads` | a thread for each of 100 idle clients: 100 connection threads, each with its own 512 KiB stack, wait on an event with one stack; their stacks account for the memory | live |
 | `dedicated-workers` | trap: a fixed pool of 40 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 40 threads outside the pool share a stack | live |
 | `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
+| `finalizer-touched-cache` | Linux only: the static list `ShipmentLog.Records` holds 120,000 shipment records, about 27 MB, that nothing ever trims, and the idle finalizer thread's stack holds the address of the list's array: a finalizer handed it to native code, which keeps it in the thread's native thread-local storage, at the top of its stack. The thread then waits in the runtime with no managed frame, so the garbage collector finds no references on its stack, and the word must not make the array look shared | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
@@ -134,12 +135,13 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 86 heap dumps, about 11.1 GB on Linux, a minidump of about 8 MB for
-each of the 80 live cases, and 38 series dumps (19 for each .NET build), about
-3.6 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
-MB (the two deadlocks, the two large object heap cases and the eight UI cases)
-and sixteen UI cases of about 13 MB from the Windows builds, each with its
-minidump.
+full run writes 88 heap dumps, about 11.3 GB on Linux, a minidump of about 8 MB for
+each of the 82 live cases, and 38 series dumps (19 for each .NET build), about
+3.6 GB; `finalizer-touched-cache` calls the GNU C library, so a build that runs
+without it, on Windows or macOS, writes two heap dumps fewer. On Windows it also
+writes twelve .NET Framework full dumps of 110 to 150 MB (the two deadlocks, the
+two large object heap cases and the eight UI cases) and sixteen UI cases of
+about 13 MB from the Windows builds, each with its minidump.
 
 ### Large dumps
 
