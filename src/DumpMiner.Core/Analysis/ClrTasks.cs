@@ -115,7 +115,7 @@ internal static partial class ClrTasks
         }
 
         return task.TryReadObjectField("m_action", out ClrObject action) && action.IsValid && action.IsDelegate &&
-            action.AsDelegate().GetDelegateTarget()?.Method is { } method
+            ClrDelegates.Method(action) is { } method
             ? ClrMapping.MethodName(method)
             : null;
     }

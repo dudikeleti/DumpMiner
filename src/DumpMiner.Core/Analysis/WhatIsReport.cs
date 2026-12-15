@@ -177,7 +177,7 @@ public sealed record WhatIsReport
             };
         }
 
-        if (runtime.GetMethodByInstructionPointer(address) is { } running)
+        if (ClrCode.MethodAt(runtime, address) is { } running)
         {
             MethodRef method = ClrMapping.Method(running);
             HotColdRegions code = running.HotColdInfo;

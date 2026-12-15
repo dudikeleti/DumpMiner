@@ -154,7 +154,7 @@ public sealed record MethodReport
         }
 
         (ClrMethod method, MethodFoundBy foundBy) = runtime.GetMethodByHandle(address) is { } byHandle ? (byHandle, MethodFoundBy.MethodDesc)
-            : runtime.GetMethodByInstructionPointer(address) is { } byCode ? (byCode, MethodFoundBy.InstructionPointer)
+            : ClrCode.MethodAt(runtime, address) is { } byCode ? (byCode, MethodFoundBy.InstructionPointer)
             : throw new UnknownMethodException(address);
         (MethodIL? il, string? ilNote) = MethodBodyReader.Read(session, method);
         HotColdRegions regions = method.HotColdInfo;
