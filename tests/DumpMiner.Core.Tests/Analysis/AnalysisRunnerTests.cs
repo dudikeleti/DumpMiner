@@ -323,6 +323,11 @@ public sealed class AnalysisRunnerTests
         var report = Completed(runner.Execute(dump, new AnalysisState(dump, null!, default), new AnalysisOptions(), TimeProvider.System.GetTimestamp(), 0, TestContext.Current.CancellationToken));
 
         Assert.Equal((AnalysisStatus.Partial, RuleOutcome.RuledOut), (report.Status, Assert.Single(report.Rules).Outcome));
+        Assert.Equal(
+            "No known problem was found. Ruled out 1 of 1 problems. Only the problems the rules look for were checked, so this does not show that the process is healthy. "
+            + "The rules checked only .NET 11.0.0. The process also loaded .NET (version unknown), which DumpMiner could not read, because neither this machine nor "
+            + "the symbol servers have its DAC, the file DumpMiner reads it with.",
+            report.Verdict.Text);
     }
 
     [Fact]

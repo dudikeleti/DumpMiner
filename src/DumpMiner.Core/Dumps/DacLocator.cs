@@ -119,6 +119,12 @@ public enum RuntimeOpenError
 
     /// <summary>A DAC was found but the runtime could not be opened with it.</summary>
     DacLoadFailed,
+
+    /// <summary>
+    /// The DAC opened the runtime but found no managed heap in it: the runtime had not started, or not finished starting,
+    /// when the dump was written, or the dump lacks or damages the runtime's memory. The DAC answers both alike.
+    /// </summary>
+    NoManagedHeap,
 }
 
 /// <summary>Describes the runtime in a dump that needs a DAC.</summary>

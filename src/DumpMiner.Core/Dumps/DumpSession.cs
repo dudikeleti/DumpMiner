@@ -378,16 +378,29 @@ public sealed partial class DumpSession : IDisposable
             // ClrMD's version check is skipped: it compares against the runtime version, which ClrMD 4.2 reads as 0.0
             // from Linux dumps. Dac.Verification says how the DAC was matched instead, or that it was not (--dac).
             runtime = clr.CreateRuntime(found.Path, ignoreMismatch: true);
+            ClrHeap gcHeap;
+            try
+            {
+                gcHeap = runtime.Heap;
+            }
+            catch (InvalidDataException)
+            {
+                // ClrMD's answer when the DAC has no GC heap data or no System.Object type for the runtime: the DAC was
+                // loaded and works, so the runtime, not the DAC, is what has no heap.
+                return Failed(
+                    RuntimeOpenError.NoManagedHeap,
+                    "The DAC opened the runtime but found no managed heap in it: either the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages the runtime's memory.");
+            }
 
             ulong heapBytes = 0;
-            foreach (var segment in runtime.Heap.Segments)
+            foreach (var segment in gcHeap.Segments)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 heapBytes += segment.Length;
             }
 
-            HeapCoverageResult heap = HeapCoverage.Measure(target.DataReader, runtime.Heap, fileRanges, cancellationToken);
-            var summary = new RuntimeSummary(kind, version, fileVersion, modulePath, found, lookup.Notes, runtime.Threads.Length, heapBytes, heap.Coverage, heap.Walkable, runtime.Heap.IsServer, Error: null, ErrorCode: null);
+            HeapCoverageResult heap = HeapCoverage.Measure(target.DataReader, gcHeap, fileRanges, cancellationToken);
+            var summary = new RuntimeSummary(kind, version, fileVersion, modulePath, found, lookup.Notes, runtime.Threads.Length, heapBytes, heap.Coverage, heap.Walkable, gcHeap.IsServer, Error: null, ErrorCode: null);
             ClrRuntime opened = runtime;
             runtime = null;
             return (summary, opened);

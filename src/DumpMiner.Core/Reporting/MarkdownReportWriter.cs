@@ -36,11 +36,10 @@ public static class MarkdownReportWriter
 
         foreach (RuntimeSummary runtime in report.Dump.Runtimes)
         {
-            string name = runtime.Kind == RuntimeKind.Framework ? ".NET Framework" : ".NET";
             string state = runtime.Error is null
                 ? string.Create(Invariant, $"opened; managed heap {runtime.ManagedHeapBytes:N0} bytes, {HeapState.Of(runtime)}")
                 : $"not opened: {Escape(runtime.Error)}";
-            writer.WriteLine($"- Runtime: {name} {VersionText(runtime)}, {state}");
+            writer.WriteLine($"- Runtime: {RuntimeName(runtime)}, {state}");
         }
 
         writer.WriteLine($"- Status: {Words(report.Status)}");
@@ -53,6 +52,10 @@ public static class MarkdownReportWriter
     /// <summary>How a runtime's version reads to a person: the product version, else the file version.</summary>
     public static string VersionText(RuntimeSummary runtime) =>
         runtime.Version ?? (runtime.FileVersion is { } file ? $"(file version {file})" : "(version unknown)");
+
+    /// <summary>How a runtime reads to a person: its kind and version, such as <c>.NET 10.0.15</c>.</summary>
+    public static string RuntimeName(RuntimeSummary runtime) =>
+        $"{(runtime.Kind == RuntimeKind.Framework ? ".NET Framework" : ".NET")} {VersionText(runtime)}";
 
     private static void WriteFindings(AnalysisReport report, TextWriter writer)
     {

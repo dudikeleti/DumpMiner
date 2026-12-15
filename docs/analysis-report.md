@@ -68,7 +68,8 @@ steps.
 - Paths in `dump` are absolute paths on the machine that ran the analysis, which
   can include a user name. Review a report before you share it.
 - A process can contain more than one .NET runtime. The rules analyse the first
-  one, in the order of `dump.runtimes`, that could be opened.
+  one, in the order of `dump.runtimes`, that could be opened, and the verdict
+  then says so (see [Verdict](#verdict)).
 
 ## Structure
 
@@ -272,6 +273,17 @@ The verdict is built from the findings by fixed templates, never by a model.
 | `no-findings` | No rule found its problem, and every rule that ran decided: none was `inconclusive`, `failed` or `cancelled`. Rules that are `skipped` or `not-applicable` still allow it. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
+When the process loaded more than one .NET runtime, the text of every verdict
+but `not-analyzed` ends with the runtime the rules checked, and, for each other
+runtime, that the rules do not check it or, when it could not be opened, why,
+as its `errorCode` says. A runtime that could not be opened makes `status`
+`partial`, but does not change the verdict's `kind`: the rules decided what they
+checked. For example, a dump of IIS Express hosting an ASP.NET Core app in
+process ends with: "The rules checked only .NET 8.0.34. The process also loaded
+.NET Framework (file version 4.8.10008.0), which has no managed heap that
+DumpMiner could read: either it was loaded but not started, or not finished
+starting, when the dump was written, or the dump lacks or damages its memory."
+
 ## Other JSON documents
 
 Other documents share the report's `schemaVersion` and conventions:
@@ -369,6 +381,8 @@ installed version. In .NET, `PublishedSchema` opens them.
   file name of the program the runtime was started with, or of the one assembly
   with a managed entry point, which names the app also when the process is
   `dotnet`.
+- A runtime's `errorCode` can be `no-managed-heap`: the DAC opened the runtime
+  but found no managed heap in it. Such a runtime used to be `dac-load-failed`.
 - Each runtime in `dump` gives `managedHeapCoverage`, `managedHeapWalkable` and
   `errorCode`. `dump` gives `symbolNotes`, and `dac` gives where the DAC came from
   (`source`) and how it was checked (`verification`). See

@@ -835,6 +835,7 @@ internal sealed partial class CliApp
         RuntimeOpenError.DacFetchFailed => "The notes below say which server failed, which file was rejected or which cached copy could not be used. Check the network or proxy, or pass the matching DAC with --dac.",
         RuntimeOpenError.DacSignatureRejected => "If the DAC comes from a trusted source, run again with --no-verify-dac-signature.",
         RuntimeOpenError.DacNotFound => "Pass the DAC of this exact runtime build with --dac, or add the symbol server that publishes it with --symbol-server.",
+        RuntimeOpenError.NoManagedHeap => "A runtime the process loaded but had not started has no heap; if this one was already running .NET code, the dump lacks or damages its memory: capture it again.",
         _ => null,
     };
 

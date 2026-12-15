@@ -251,11 +251,24 @@ function PartialBanner({ report }: { report: AnalysisReport }) {
     }
 
     const undecided = report.rules.filter((r) => UNDECIDED.includes(r.outcome));
+    // A runtime that could not be read makes a report partial even when every check decided; the verdict names it.
+    const unread = report.dump.runtimes.filter((runtime) => runtime.error !== null).length;
     return (
         <div className="banner" role="note">
             <p>
-                <b>{report.status === 'partial' ? 'Partial' : 'Failed'}</b>: {count(undecided.length)} of the {plural(report.rules.length, 'check')} could not
-                finish or decide. We do not know whether their problems are there.
+                <b>{report.status === 'partial' ? 'Partial' : 'Failed'}</b>:{' '}
+                {(undecided.length > 0 || unread === 0) && (
+                    <>
+                        {count(undecided.length)} of the {plural(report.rules.length, 'check')} could not finish or decide. We do not know whether their
+                        problems are there.{' '}
+                    </>
+                )}
+                {unread > 0 && (
+                    <>
+                        the checks cover only one of the {count(report.dump.runtimes.length)} .NET runtimes in the process: DumpMiner could not read{' '}
+                        {unread === 1 ? 'another one' : count(unread)}, as the verdict says.
+                    </>
+                )}
             </p>
             <p className="small">What was found is real; what was not found is not ruled out.</p>
         </div>
