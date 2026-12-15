@@ -74,14 +74,20 @@ internal sealed partial class CliApp
     private FormattedCommand CreateSegments(Argument<FileInfo> dump, Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
     {
         var (format, json, output) = ReportOptions("segment-report");
+        var top = NonNegative("--top", "List at most this many segments; 0 lists all.", 0);
+        var skip = NonNegative("--skip", "Leave out this many segments first.", 0);
         var command = new Command("segments", "Show the segments of a dump's managed heap: what each holds, where its objects are, and the memory it has committed and reserved.")
         {
-            dump, format, json, output,
+            dump, format, json, output, top, skip,
         };
         AddAll(command, dumpOptions);
-        command.SetAction(parse => ReadDump(
-            parse.GetRequiredValue(dump), IsJson(parse, json, format), parse.GetValue(output), openOptions(parse),
-            SegmentReport.Read, Json.SegmentReport, MarkdownSegmentWriter.Write, report => report.Status, "the segments were being read"));
+        command.SetAction(parse =>
+        {
+            var options = new SegmentOptions { Top = parse.GetValue(top), Skip = parse.GetValue(skip) };
+            return ReadDump(
+                parse.GetRequiredValue(dump), IsJson(parse, json, format), parse.GetValue(output), openOptions(parse),
+                session => SegmentReport.Read(session, options), Json.SegmentReport, MarkdownSegmentWriter.Write, report => report.Status, "the segments were being read");
+        });
         return new FormattedCommand(command, json, format);
     }
 

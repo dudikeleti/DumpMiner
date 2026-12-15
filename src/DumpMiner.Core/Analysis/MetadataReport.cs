@@ -59,7 +59,7 @@ public sealed record MetadataReport
     /// <summary>The module's types the request asked for, in metadata order; null for a type.</summary>
     public required MetadataTypeList? Types { get; init; }
 
-    /// <summary>The type with its members; null for a module.</summary>
+    /// <summary>The type with the members the request asked for; null for a module.</summary>
     public required MetadataType? Type { get; init; }
 
     /// <summary>String constants and string arguments of attributes replaced by <c>"&lt;withheld&gt;"</c>; 0 when they are shown.</summary>
@@ -74,7 +74,7 @@ public sealed record MetadataReport
     /// <summary>Reads the metadata of <paramref name="target"/> in an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="target">A module's file name, or a type as <see cref="DecompileReport.Read"/> takes it.</param>
-    /// <param name="options">Which types of a module to list, and whether to withhold strings.</param>
+    /// <param name="options">Which types of a module, or members of a type, to list, and whether to withhold strings.</param>
     /// <param name="cancellationToken">Stops the reading between types.</param>
     /// <exception cref="UnknownTypeException">No module of the dump has that name, or defines a type of that name.</exception>
     /// <exception cref="ArgumentException">The target is a method, malformed or ambiguous, or an option is negative.</exception>
@@ -83,7 +83,7 @@ public sealed record MetadataReport
         ArgumentNullException.ThrowIfNull(session);
         ArgumentException.ThrowIfNullOrWhiteSpace(target);
         options ??= new MetadataOptions();
-        if (options.Skip < 0 || options.Top < 0)
+        if (options.Skip < 0 || options.Top < 0 || options.MemberSkip < 0 || options.MemberTop < 0)
         {
             throw new ArgumentException("skip and top must be 0 or more.", nameof(options));
         }
@@ -143,7 +143,7 @@ public sealed record MetadataReport
             };
             report = found.Item.Kind == CodeItemKind.Module
                 ? report with { References = reader.References(), Types = reader.Types(options) }
-                : report with { Type = reader.Type((TypeDefinitionHandle)found.Handle!.Value) };
+                : report with { Type = reader.Type((TypeDefinitionHandle)found.Handle!.Value, options.MemberSkip, options.MemberTop) };
             return report with { WithheldStrings = reader.Withheld, Notes = references.Notes() };
         }
     }
@@ -224,16 +224,26 @@ public sealed record MetadataReport
                 });
             }
 
-            return new MetadataTypeList(total, items);
+            int skip = Math.Min(options.Skip, total);
+            return new MetadataTypeList(total, skip, skip + items.Count < total, items);
         }
 
-        public MetadataType Type(TypeDefinitionHandle handle)
+        // The members from skip on, at most top of them (0 for all), in the order fields, methods, properties, events
+        // and nested types; only those listed are read.
+        public MetadataType Type(TypeDefinitionHandle handle, int skip, int top)
         {
             TypeDefinition definition = metadata.GetTypeDefinition(handle);
             ITypeDefinition? type = typeSystem.GetDefinition(handle);
             string name = CodeTarget.FullName(metadata, handle);
             ClrType? loaded = MethodTableOf(handle) is { } methodTable ? runtime.GetTypeByMethodTable(Address(methodTable)) : null;
             TypeLayout layout = definition.GetLayout();
+            FieldDefinitionHandle[] fields = [.. definition.GetFields()];
+            MethodDefinitionHandle[] methods = [.. definition.GetMethods()];
+            PropertyDefinitionHandle[] properties = [.. definition.GetProperties()];
+            EventDefinitionHandle[] events = [.. definition.GetEvents()];
+            ImmutableArray<TypeDefinitionHandle> nested = definition.GetNestedTypes();
+            int total = fields.Length + methods.Length + properties.Length + events.Length + nested.Length;
+            var page = new MemberPage(skip, top);
             return new MetadataType
             {
                 Token = ILNames.Token(MetadataTokens.GetToken(handle)),
@@ -253,12 +263,29 @@ public sealed record MetadataReport
                     layout.PackingSize,
                     layout.Size),
                 MethodTable = MethodTableOf(handle),
-                Fields = [.. definition.GetFields().Select(Field)],
-                Methods = [.. definition.GetMethods().Select(h => Method(h, loaded))],
-                Properties = [.. definition.GetProperties().Select(Property)],
-                Events = [.. definition.GetEvents().Select(Event)],
-                NestedTypes = [.. definition.GetNestedTypes().Select(n => new MetadataNestedType(ILNames.Token(MetadataTokens.GetToken(n)), CodeTarget.FullName(metadata, n)))],
+                Members = ListPage.Of(total, skip, top),
+                Fields = [.. page.Take(fields).Select(Field)],
+                Methods = [.. page.Take(methods).Select(h => Method(h, loaded))],
+                Properties = [.. page.Take(properties).Select(Property)],
+                Events = [.. page.Take(events).Select(Event)],
+                NestedTypes = [.. page.Take(nested).Select(n => new MetadataNestedType(ILNames.Token(MetadataTokens.GetToken(n)), CodeTarget.FullName(metadata, n)))],
             };
+        }
+
+        // One page of a type's members, taken from each kind of member in turn: the members it has still to skip and the
+        // room it has left carry over from one kind to the next.
+        private sealed class MemberPage(int skip, int top)
+        {
+            private int _start = skip;
+            private int _left = top == 0 ? int.MaxValue : top;
+
+            public T[] Take<T>(IReadOnlyList<T> members)
+            {
+                T[] taken = [.. members.Skip(_start).Take(_left)];
+                _start = Math.Max(0, _start - members.Count);
+                _left -= taken.Length;
+                return taken;
+            }
         }
 
         private MetadataField Field(FieldDefinitionHandle handle)
@@ -395,7 +422,7 @@ public sealed record MetadataReport
     }
 }
 
-/// <summary>Which types of a module <see cref="MetadataReport.Read"/> lists, and what it withholds.</summary>
+/// <summary>Which types of a module, or members of a type, <see cref="MetadataReport.Read"/> lists, and what it withholds.</summary>
 public sealed record MetadataOptions
 {
     /// <summary>Only types whose full name contains this text, ignoring case; null for all.</summary>
@@ -406,6 +433,15 @@ public sealed record MetadataOptions
 
     /// <summary>Most types listed; 0 for all.</summary>
     public int Top { get; init; } = MetadataReport.DefaultTop;
+
+    /// <summary>
+    /// Members of a type to leave out before the first one listed, counted as one list of its fields, methods,
+    /// properties, events and nested types, in that order.
+    /// </summary>
+    public int MemberSkip { get; init; }
+
+    /// <summary>Most members of a type listed, from that list; 0 for all.</summary>
+    public int MemberTop { get; init; }
 
     /// <summary>Whether to replace string constants and string arguments of attributes, which are the program's data, by a placeholder.</summary>
     public bool WithholdStrings { get; init; }
@@ -444,8 +480,13 @@ public sealed record MetadataAssemblyReference(string Token, string Name, string
 
 /// <summary>Types of a module.</summary>
 /// <param name="Total">How many types match the request, listed or not.</param>
+/// <param name="Skip">How many of the matching types, in metadata order, come before the first one listed; at most <see cref="Total"/>.</param>
+/// <param name="Truncated">
+/// Whether matching types follow those listed: <see cref="Skip"/> and the number of <see cref="Items"/> add up to less
+/// than <see cref="Total"/>.
+/// </param>
 /// <param name="Items">The types listed.</param>
-public sealed record MetadataTypeList(int Total, IReadOnlyList<MetadataTypeEntry> Items);
+public sealed record MetadataTypeList(int Total, int Skip, bool Truncated, IReadOnlyList<MetadataTypeEntry> Items);
 
 /// <summary>A type of a module, with how many members of each kind it defines.</summary>
 public sealed record MetadataTypeEntry
@@ -484,7 +525,10 @@ public sealed record MetadataTypeEntry
     public required int NestedTypes { get; init; }
 }
 
-/// <summary>A type with its members, in metadata order.</summary>
+/// <summary>
+/// A type with its members, in metadata order: all of them, or the page the request asked for, which takes the fields,
+/// then the methods, properties, events and nested types, as one list.
+/// </summary>
 public sealed record MetadataType
 {
     /// <summary>Its metadata token (<c>0x02…</c>).</summary>
@@ -514,19 +558,26 @@ public sealed record MetadataType
     /// <summary>The runtime's method table of the type; null when the runtime never loaded it.</summary>
     public required string? MethodTable { get; init; }
 
-    /// <summary>Its fields.</summary>
+    /// <summary>
+    /// Where the members listed are among all of them, counted as one list of its fields, methods, properties, events and
+    /// nested types, in that order: <c>total</c> counts them all, <c>skip</c> those before the first one listed, and
+    /// <c>truncated</c> says whether members follow those listed.
+    /// </summary>
+    public required ListPage Members { get; init; }
+
+    /// <summary>Its fields, those of the page listed.</summary>
     public required IReadOnlyList<MetadataField> Fields { get; init; }
 
-    /// <summary>Its methods, accessors and constructors included.</summary>
+    /// <summary>Its methods, accessors and constructors included, those of the page listed.</summary>
     public required IReadOnlyList<MetadataMethod> Methods { get; init; }
 
-    /// <summary>Its properties.</summary>
+    /// <summary>Its properties, those of the page listed.</summary>
     public required IReadOnlyList<MetadataProperty> Properties { get; init; }
 
-    /// <summary>Its events.</summary>
+    /// <summary>Its events, those of the page listed.</summary>
     public required IReadOnlyList<MetadataEvent> Events { get; init; }
 
-    /// <summary>The types nested in it.</summary>
+    /// <summary>The types nested in it, those of the page listed.</summary>
     public required IReadOnlyList<MetadataNestedType> NestedTypes { get; init; }
 }
 

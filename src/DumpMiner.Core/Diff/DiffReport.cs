@@ -161,13 +161,19 @@ public enum NotComparedReason
     HeapWalkFailed,
 }
 
-/// <summary>A list of type changes that may be cut to the largest ones.</summary>
+/// <summary>A list of type changes that may be cut to a page of them, the largest ones by default.</summary>
 public sealed record TypeChanges
 {
     /// <summary>Number of types whose live count or bytes changed between the compared dumps.</summary>
     public required int Total { get; init; }
 
-    /// <summary>Whether <c>items</c> holds fewer than <c>total</c> types.</summary>
+    /// <summary>Number of those types, in the order of <c>items</c>, before the first one listed; at most <c>total</c>.</summary>
+    public required int Skip { get; init; }
+
+    /// <summary>
+    /// Whether changed types follow those listed: <c>skip</c> and the number of <c>items</c> add up to less than
+    /// <c>total</c>.
+    /// </summary>
     public required bool Truncated { get; init; }
 
     /// <summary>
@@ -208,7 +214,7 @@ public sealed record TypeChange
     public required bool Growing { get; init; }
 }
 
-/// <summary>A list of owner changes that may be cut to the largest ones.</summary>
+/// <summary>A list of owner changes that may be cut to a page of them, the largest ones by default.</summary>
 public sealed record OwnerChanges
 {
     /// <summary>
@@ -220,7 +226,13 @@ public sealed record OwnerChanges
     /// <summary>Number of owners whose retained count or bytes changed between the compared dumps.</summary>
     public required int Total { get; init; }
 
-    /// <summary>Whether <c>items</c> holds fewer than <c>total</c> owners.</summary>
+    /// <summary>Number of those owners, in the order of <c>items</c>, before the first one listed; at most <c>total</c>.</summary>
+    public required int Skip { get; init; }
+
+    /// <summary>
+    /// Whether changed owners follow those listed: <c>skip</c> and the number of <c>items</c> add up to less than
+    /// <c>total</c>.
+    /// </summary>
     public required bool Truncated { get; init; }
 
     /// <summary>
@@ -245,7 +257,7 @@ public sealed record OwnerChange
 
     /// <summary>
     /// The signature of the owner one step up; null for an owner a root holds directly. The parent is not listed when it
-    /// did not change or the list was cut.
+    /// did not change, or when it is on another page of the list or past its end; its signature names it on every page.
     /// </summary>
     public required string? Parent { get; init; }
 
