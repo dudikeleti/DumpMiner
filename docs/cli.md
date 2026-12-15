@@ -432,7 +432,9 @@ lists it, such as `System.Byte[]`; objects of that name in several application
 domains or load contexts are listed together, and `(unknown type)` lists the
 objects whose type has no name. The objects of a type are the live objects
 `types` counts, so they add up to the type's count and bytes there. A name no
-live object has lists none. `--min-bytes 85000` lists the objects of the large
+live object has lists none. The report also gives the type's method tables, one
+for each module or load context that defines a type of that name, as SOS's
+`dumpheap -mt` takes them. `--min-bytes 85000` lists the objects of the large
 object heap and any other object of that size.
 
 | Option | Meaning |

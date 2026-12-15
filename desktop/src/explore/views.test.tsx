@@ -457,6 +457,19 @@ describe('HeapView', () => {
         expect(textOf(markup)).toContain('Objects 1 to 3 of 96');
     });
 
+    it('gives SOS commands that run and count what the view counts, in the expert view', async () => {
+        const { render } = await explorer([ask.types(100, ''), ask.objects('Shop.CacheEntry', 0)]);
+        expect(textOf(render(<HeapView place={{ kind: 'types' }} />))).not.toContain('dumpheap');
+        setExpert(true);
+        const types = textOf(render(<HeapView place={{ kind: 'types' }} />));
+        expect(types).toContain('dumpheap -stat -live');
+        expect(types).toContain('SOS’s -live does not follow thread-static fields');
+        // By method table: a name with spaces, as a generic one has, would split into several arguments.
+        const objects = textOf(render(<HeapView place={{ kind: 'objects', type: 'Shop.CacheEntry', skip: 0 }} />));
+        expect(objects).toContain('dumpheap -mt 0x7f3a1d4c8a10 -live');
+        expect(objects).not.toContain('dumpheap -type');
+    });
+
     it("shows an object's fields, each reference a link, and waits to be asked before it searches for roots", async () => {
         const { render } = await explorer([ask.object('0x7f3a29c0b088')]);
         const markup = render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />);
