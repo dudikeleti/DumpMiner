@@ -3,24 +3,35 @@ import type {
     DecompileReport,
     ExceptionListReport,
     FinalizerQueueReport,
+    Generation,
     HandleReport,
+    HeapVerificationReport,
+    Liveness,
     LockReport,
+    MemoryReadReport,
+    MemoryUnit,
     MetadataReport,
     MethodReport,
     ModuleReport,
     ObjectComparison,
     ObjectListReport,
     ObjectReport,
+    OutOfMemoryReport,
     ReferrerReport,
     ReproduceReport,
     RootPathReport,
     RuntimeReport,
     SegmentReport,
     StackReport,
+    StringReport,
+    SyncBlockReport,
     ThreadReport,
     TypeReport,
     WhatIfReport,
     WhatIsReport,
+    ThreadPoolReport,
+    TimerReport,
+    AsyncReport,
 } from '../host/protocol';
 
 /**
@@ -32,8 +43,22 @@ export type Query =
     | { readonly method: 'locks' }
     | { readonly method: 'stack'; readonly thread: number; readonly top: number }
     | { readonly method: 'modules' }
-    | { readonly method: 'types'; readonly top: number; readonly nameContains: string }
-    | { readonly method: 'objects'; readonly type: string; readonly skip: number }
+    | {
+          readonly method: 'types';
+          readonly top: number;
+          readonly nameContains: string;
+          readonly liveness: Liveness;
+          readonly generation: Generation | null;
+          readonly byMethodTable: boolean;
+      }
+    | {
+          readonly method: 'objects';
+          readonly type: string;
+          readonly skip: number;
+          readonly liveness: Liveness;
+          readonly generation: Generation | null;
+          readonly methodTable: string | null;
+      }
     | { readonly method: 'object'; readonly address: string; readonly elementOffset: number; readonly maxTextLength: number; readonly retained: boolean }
     | { readonly method: 'compare'; readonly left: string; readonly right: string; readonly elementOffset: number }
     | { readonly method: 'roots'; readonly address: string; readonly maxPaths: number }
@@ -46,8 +71,16 @@ export type Query =
     | { readonly method: 'finalizer'; readonly skip: number }
     | { readonly method: 'handles'; readonly skip: number }
     | { readonly method: 'segments' }
+    | { readonly method: 'strings'; readonly liveness: Liveness; readonly skip: number }
+    | { readonly method: 'syncBlocks'; readonly heldOnly: boolean; readonly skip: number }
+    | { readonly method: 'verifyHeap'; readonly skip: number }
+    | { readonly method: 'outOfMemory' }
     | { readonly method: 'runtime'; readonly type: string | null }
-    | { readonly method: 'whatis'; readonly value: string };
+    | { readonly method: 'whatis'; readonly value: string }
+    | { readonly method: 'read-memory'; readonly address: string; readonly length: number; readonly unit: MemoryUnit }
+    | { readonly method: 'threadpool'; readonly skip: number }
+    | { readonly method: 'timers'; readonly skip: number }
+    | { readonly method: 'async'; readonly skip: number; readonly tasks: boolean };
 
 interface Results {
     threads: ThreadReport;
@@ -68,13 +101,21 @@ interface Results {
     finalizer: FinalizerQueueReport;
     handles: HandleReport;
     segments: SegmentReport;
+    strings: StringReport;
+    syncBlocks: SyncBlockReport;
+    verifyHeap: HeapVerificationReport;
+    outOfMemory: OutOfMemoryReport;
     runtime: RuntimeReport;
     whatis: WhatIsReport;
+    'read-memory': MemoryReadReport;
+    threadpool: ThreadPoolReport;
+    timers: TimerReport;
+    async: AsyncReport;
 }
 
 export type ResultOf<Q extends Query> = Results[Q['method']];
 
-/** How many objects of a type, and elements of an array, one page lists. */
+/** How many objects of a type, elements of an array, and entries of the heap's other lists one page lists. */
 export const PAGE = 100;
 
 /** How many characters of a string the object view reads before the user asks for all of it. */
@@ -91,13 +132,37 @@ export const GRAPH_STEP = 20;
 
 type QueryOf<M extends Query['method']> = Extract<Query, { method: M }>;
 
+/** Which of the heap's objects a list counts: the live ones, the dead ones or all, of the whole heap or one part of it. */
+export interface HeapFilter {
+    readonly liveness: Liveness;
+    readonly generation: Generation | null;
+}
+
+/** The live objects of the whole heap, which the heap's lists count unless the user picks others. */
+export const LIVE: HeapFilter = { liveness: 'live', generation: null };
+
 export const ask = {
     threads: (): QueryOf<'threads'> => ({ method: 'threads' }),
     locks: (): QueryOf<'locks'> => ({ method: 'locks' }),
     stack: (thread: number, top = STACK_PREVIEW): QueryOf<'stack'> => ({ method: 'stack', thread, top }),
     modules: (): QueryOf<'modules'> => ({ method: 'modules' }),
-    types: (top: number, nameContains: string): QueryOf<'types'> => ({ method: 'types', top, nameContains: nameContains.trim() }),
-    objects: (type: string, skip: number): QueryOf<'objects'> => ({ method: 'objects', type, skip }),
+    types: (top: number, nameContains: string, filter: HeapFilter = LIVE, byMethodTable = false): QueryOf<'types'> => ({
+        method: 'types',
+        top,
+        nameContains: nameContains.trim(),
+        liveness: filter.liveness,
+        generation: filter.generation,
+        byMethodTable,
+    }),
+    /** The objects of a type, or with `methodTable` of that one method table of the type. */
+    objects: (type: string, skip: number, filter: HeapFilter = LIVE, methodTable: string | null = null): QueryOf<'objects'> => ({
+        method: 'objects',
+        type,
+        skip,
+        liveness: filter.liveness,
+        generation: filter.generation,
+        methodTable: methodTable === null ? null : methodTable.toLowerCase(),
+    }),
     object: (address: string, elementOffset = 0, maxTextLength = TEXT_PREVIEW, retained = false): QueryOf<'object'> => ({
         method: 'object',
         address,
@@ -121,10 +186,27 @@ export const ask = {
     finalizer: (skip: number): QueryOf<'finalizer'> => ({ method: 'finalizer', skip }),
     handles: (skip: number): QueryOf<'handles'> => ({ method: 'handles', skip }),
     segments: (): QueryOf<'segments'> => ({ method: 'segments' }),
+    strings: (liveness: Liveness, skip: number): QueryOf<'strings'> => ({ method: 'strings', liveness, skip }),
+    syncBlocks: (heldOnly: boolean, skip: number): QueryOf<'syncBlocks'> => ({ method: 'syncBlocks', heldOnly, skip }),
+    verifyHeap: (skip: number): QueryOf<'verifyHeap'> => ({ method: 'verifyHeap', skip }),
+    outOfMemory: (): QueryOf<'outOfMemory'> => ({ method: 'outOfMemory' }),
     /** The domains and their loader heaps, or with a method table what the runtime keeps of that type. */
     runtime: (type: string | null = null): QueryOf<'runtime'> => ({ method: 'runtime', type: type === null ? null : type.toLowerCase() }),
     /** What an address or a metadata token is, as typed: `0x…`, or a module's file name, `!` and a token. */
     whatis: (value: string): QueryOf<'whatis'> => ({ method: 'whatis', value: value.trim() }),
+    /** A range of memory, as bytes, words, double or quad words, or pointers with what each points to. */
+    'read-memory': (address: string, length: number, unit: MemoryUnit): QueryOf<'read-memory'> => ({
+        method: 'read-memory',
+        address: address.toLowerCase(),
+        length,
+        unit,
+    }),
+    /** The thread pool's counters and threads, and a page of its queued work items. */
+    threadpool: (skip = 0): QueryOf<'threadpool'> => ({ method: 'threadpool', skip }),
+    /** A page of the timers in the timer queues. */
+    timers: (skip = 0): QueryOf<'timers'> => ({ method: 'timers', skip }),
+    /** A page of the chains of async calls; `tasks` adds the chains with no async method, as `dumpasync --tasks` does. */
+    async: (skip = 0, tasks = false): QueryOf<'async'> => ({ method: 'async', skip, tasks }),
 } as const satisfies { [M in Query['method']]: (...args: never[]) => QueryOf<M> };
 
 /** The answer to a query, a new object on every change. */
@@ -135,6 +217,12 @@ export type Answer<T> =
     | { readonly status: 'stopped' };
 
 const key = (query: Query): string => JSON.stringify(query);
+
+/** A filter as the engine takes it: what is the default left out. */
+const filterParams = ({ liveness, generation }: HeapFilter): { liveness?: Liveness; generation?: Generation } => ({
+    ...(liveness === 'live' ? {} : { liveness }),
+    ...(generation === null ? {} : { generation }),
+});
 
 /**
  * The explorer's requests on one open dump. Each query is asked once and its answer kept, since the dump does not
@@ -287,9 +375,27 @@ export class ExploreSession {
             case 'modules':
                 return this.#client.modules({ handle }, signal);
             case 'types':
-                return this.#client.types({ handle, top: query.top, ...(query.nameContains === '' ? {} : { nameContains: query.nameContains }) }, signal);
+                return this.#client.types(
+                    {
+                        handle,
+                        top: query.top,
+                        ...(query.nameContains === '' ? {} : { nameContains: query.nameContains }),
+                        ...filterParams(query),
+                        ...(query.byMethodTable ? { byMethodTable: true } : {}),
+                    },
+                    signal,
+                );
             case 'objects':
-                return this.#client.objects({ handle, type: query.type, skip: query.skip, top: PAGE }, signal);
+                return this.#client.objects(
+                    {
+                        handle,
+                        ...(query.methodTable === null ? { type: query.type } : { methodTable: query.methodTable }),
+                        ...filterParams(query),
+                        skip: query.skip,
+                        top: PAGE,
+                    },
+                    signal,
+                );
             case 'object':
                 return this.#client.object(
                     {
@@ -331,16 +437,40 @@ export class ExploreSession {
                 return this.#client.handles({ handle, skip: query.skip, top: PAGE }, signal);
             case 'segments':
                 return this.#client.segments({ handle }, signal);
+            case 'strings':
+                return this.#client.strings(
+                    { handle, ...(query.liveness === 'live' ? {} : { liveness: query.liveness }), skip: query.skip, top: PAGE },
+                    signal,
+                );
+            case 'syncBlocks':
+                return this.#client.syncBlocks({ handle, ...(query.heldOnly ? { heldOnly: true } : {}), skip: query.skip, top: PAGE }, signal);
+            case 'verifyHeap':
+                return this.#client.verifyHeap({ handle, skip: query.skip, top: PAGE }, signal);
+            case 'outOfMemory':
+                return this.#client.outOfMemory({ handle }, signal);
             case 'runtime':
                 return this.#client.runtime({ handle, ...(query.type === null ? {} : { type: query.type }) }, signal);
             case 'whatis':
                 return this.#client.whatis({ handle, value: query.value }, signal);
+            case 'read-memory':
+                return this.#client.readMemory({ handle, address: query.address, length: query.length, unit: query.unit }, signal);
+            case 'threadpool':
+                return this.#client.threadPool({ handle, skip: query.skip, top: PAGE }, signal);
+            case 'timers':
+                return this.#client.timers({ handle, skip: query.skip, top: PAGE }, signal);
+            case 'async':
+                return this.#client.asyncCalls({ handle, skip: query.skip, top: PAGE, ...(query.tasks ? { includeTaskOnlyChains: true } : {}) }, signal);
         }
     }
 
     /** Writes one object into a new file in a folder for the dump inside `folder`. Not kept: each call writes a file. */
     saveObject(address: string, folder: string, raw: boolean): Promise<ObjectReport> {
         return this.#client.saveObject({ handle: this.#handle, address, folder, ...(raw ? { raw } : {}) });
+    }
+
+    /** Writes a range of memory into a new file in a folder the user chose; with `fillUnreadable`, zeros where the dump holds nothing. */
+    saveMemory(address: string, length: number, folder: string, fillUnreadable: boolean): Promise<MemoryReadReport> {
+        return this.#client.saveMemory({ handle: this.#handle, address, length, folder, ...(fillUnreadable ? { fillUnreadable } : {}) });
     }
 
     /** Runs thread `thread`'s frames of its exception again in a sandbox. Not kept: each call runs the program's code again. */

@@ -2,9 +2,10 @@ name: Publish the .NET tool
 
 # Pushes the .NET tool of a published release to nuget.org, so that `dotnet tool install --global dumpminer` installs
 # it. Nothing is built here: the packages are the release's own files, which the release workflow built, tested and
-# attested, checked against the release's SHA256SUMS and attestations. Each system's package goes first and the package
-# that lists them last, so that the tool is not offered before its packages are there. A package already on nuget.org is
-# skipped, so a run can be repeated: from the Actions tab, with the release's tag.
+# attested, checked against the release's SHA256SUMS and attestations. Each system's package goes first, and the package
+# that lists them only once nuget.org serves them, after it validated and indexed them, so that the tool is not offered
+# before its packages can be installed. A package already on nuget.org is skipped, so a run can be repeated: from the
+# Actions tab, with the release's tag.
 #
 # nuget.org accepts either of:
 # - trusted publishing: a trusted publishing policy on nuget.org for this repository and the workflow file
@@ -33,7 +34,8 @@ jobs:
   publish:
     name: Push to nuget.org
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # nuget.org usually serves a package minutes after the push, but it can take an hour.
+    timeout-minutes: 120
     permissions:
       contents: read
       attestations: read
@@ -108,14 +110,48 @@ jobs:
         with:
           user: ${{ vars.NUGET_USER }}
 
-      - name: Push the packages
+      - name: Push each system's package
         working-directory: packages
         env:
           TRUSTED_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
           SECRET_API_KEY: ${{ secrets.NUGET_API_KEY }}
         run: |
           api_key=${TRUSTED_API_KEY:-$SECRET_API_KEY}
-          for package in "dumpminer.win-x64.$VERSION.nupkg" "dumpminer.linux-x64.$VERSION.nupkg" "dumpminer.osx-arm64.$VERSION.nupkg" "dumpminer.$VERSION.nupkg"; do
-            dotnet nuget push "$package" --api-key "$api_key" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          for rid in win-x64 linux-x64 osx-arm64; do
+            dotnet nuget push "dumpminer.$rid.$VERSION.nupkg" --api-key "$api_key" --source https://api.nuget.org/v3/index.json --skip-duplicate
           done
-          echo "nuget.org has dumpminer $VERSION once it has validated and indexed the packages: https://www.nuget.org/packages/dumpminer/$VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+      # The same address the .NET SDK downloads a package from when it installs the tool.
+      - name: Wait until nuget.org serves them
+        run: |
+          lower=${VERSION,,}
+          deadline=$((SECONDS + 100 * 60))
+          for rid in win-x64 linux-x64 osx-arm64; do
+            url="https://api.nuget.org/v3-flatcontainer/dumpminer.$rid/$lower/dumpminer.$rid.$lower.nupkg"
+            until curl --silent --fail --head --output /dev/null "$url"; do
+              if (( SECONDS > deadline )); then
+                echo "::error::nuget.org does not serve dumpminer.$rid $VERSION after 100 minutes, so the package that lists the systems was not pushed. Run this workflow again from the Actions tab with the tag $TAG once https://www.nuget.org/packages/dumpminer.$rid/$VERSION shows it."
+                exit 1
+              fi
+              sleep 30
+            done
+            echo "nuget.org serves dumpminer.$rid $VERSION."
+          done
+
+      # Again: a key from trusted publishing lasts an hour, which the wait may have used up.
+      - name: Log in to nuget.org again
+        id: login-again
+        if: vars.NUGET_USER != ''
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Push the package that lists the systems
+        working-directory: packages
+        env:
+          TRUSTED_API_KEY: ${{ steps.login-again.outputs.NUGET_API_KEY }}
+          SECRET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          api_key=${TRUSTED_API_KEY:-$SECRET_API_KEY}
+          dotnet nuget push "dumpminer.$VERSION.nupkg" --api-key "$api_key" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          echo "nuget.org has dumpminer $VERSION once it has validated and indexed it, usually within minutes: https://www.nuget.org/packages/dumpminer/$VERSION" >> "$GITHUB_STEP_SUMMARY"

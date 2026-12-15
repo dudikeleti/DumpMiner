@@ -180,7 +180,8 @@ public sealed partial class SosAgreementTests
             {
                 uint osThreadId = uint.Parse(block.AsSpan(0, block.IndexOf('\n', StringComparison.Ordinal)).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
                 ClrThread thread = Assert.Single(session.Runtime!.Threads, t => t.IsAlive && t.OSThreadId == osThreadId);
-                ThreadFrame[] frames = [.. StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items];
+                // clrstack lists no native frames.
+                ThreadFrame[] frames = [.. StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items.Where(f => f.Kind != FrameKind.Native)];
                 Match[] rows = StackRow().Matches(block).ToArray();
                 Assert.True(rows.Length == frames.Length, $"Thread {thread.ManagedThreadId}: SOS printed {rows.Length} frames, DumpMiner read {frames.Length}:\n{block}");
                 foreach ((Match row, ThreadFrame frame) in rows.Zip(frames))

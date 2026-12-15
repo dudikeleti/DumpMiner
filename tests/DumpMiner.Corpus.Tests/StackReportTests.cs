@@ -39,7 +39,10 @@ public sealed class StackReportTests
             // as for a thread that runs no managed code: that is no frame.
             ClrStackFrame[] frames = [.. thread.EnumerateStackTrace().Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Kind == ClrStackFrameKind.ManagedMethod
                 && (f.Method is not null || session.Dac is not null && f.InstructionPointer != 0 && !modules.Any(m => f.InstructionPointer - m.ImageBase < (ulong)m.ImageSize)))];
-            ThreadFrame[] items = [.. report.Frames!.Items];
+            // The frames .NET walks, in its order; native frames stand between them, and hold no references.
+            ThreadFrame[] all = [.. report.Frames!.Items];
+            ThreadFrame[] items = [.. all.Where(f => f.Kind != FrameKind.Native)];
+            Assert.All(all.Where(f => f.Kind == FrameKind.Native), f => Assert.Equal((null, report.RootsNote is null), (f.Method, f.Roots is [])));
 
             // A stack is walked from the registers the dump saved for the thread; a thread without them is not walked.
             if (ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is null)
@@ -52,7 +55,7 @@ public sealed class StackReportTests
             Assert.NotEqual(StackRootsNote.NoThreadContext, report.RootsNote);
 
             Assert.Equal((thread.OSThreadId, Hex.Address(thread.Address)), (report.Thread!.OSThreadId, report.Thread.Address));
-            Assert.Equal((frames.Length, 0, false), (report.Frames.Total, report.Frames.Skip, report.Frames.Truncated));
+            Assert.Equal((all.Length, frames.Length, 0, false), (report.Frames.Total, items.Length, report.Frames.Skip, report.Frames.Truncated));
             Assert.Equal(
                 frames.Select(f => (Hex.Address(f.StackPointer), Hex.Address(f.InstructionPointer), f.Method is { } m ? ClrMapping.Method(m) : null)),
                 items.Zip(frames).Select(p => (p.First.StackPointer, p.First.InstructionPointer, IsDynamic(p.Second) ? null : p.First.Method)));
@@ -147,8 +150,9 @@ public sealed class StackReportTests
             }
 
             // An IL offset lies in the method's IL, and the runtime's own frames have neither offset nor line.
-            Assert.All(items, frame =>
+            Assert.All(items.Index(), pair =>
             {
+                (int walked, ThreadFrame frame) = pair;
                 if (frame.Kind == FrameKind.Runtime)
                 {
                     Assert.Equal((null, null, null, null), (frame.IlOffset, frame.IlOffsetNote, frame.Source, frame.SourceNote));
@@ -157,12 +161,12 @@ public sealed class StackReportTests
 
                 Assert.True(frame.IlOffset is null != frame.IlOffsetNote is null, $"Frame {frame.Index} has both or neither an IL offset and a note.");
                 Assert.True(frame.Source is null != frame.SourceNote is null, $"Frame {frame.Index} has both or neither a line and a note.");
-                if (frames[frame.Index].Method is not { } method)
+                if (frames[walked].Method is not { } method)
                 {
                     return;
                 }
 
-                ulong at = Address(frame.InstructionPointer) - (frame.Index == 0 ? 0UL : 1UL);
+                ulong at = Address(frame.InstructionPointer) - (walked == 0 ? 0UL : 1UL);
                 // Where ClrMD's map of the method's current native code holds the instruction, it gives the same offset.
                 if (method.ILOffsetMap.FirstOrDefault(e => e.StartAddress <= at && at < e.EndAddress) is { StartAddress: not 0 } entry)
                 {
@@ -204,10 +208,10 @@ public sealed class StackReportTests
         {
             StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
             ThreadFrame[] items = [.. report.Frames!.Items];
-            Assert.True(read || items.Length == 0 ? report.VariablesNote is null : report.VariablesNote is not null, report.VariablesNote);
+            Assert.True(read || !items.Any(f => f.Kind != FrameKind.Native) ? report.VariablesNote is null : report.VariablesNote is not null, report.VariablesNote);
             foreach (ThreadFrame frame in items)
             {
-                if (!read || frame.Kind == FrameKind.Runtime)
+                if (!read || frame.Kind is FrameKind.Runtime or FrameKind.Native)
                 {
                     Assert.Equal((null, null, null), (frame.Arguments, frame.Locals, frame.VariablesNote));
                     continue;

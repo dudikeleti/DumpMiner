@@ -418,6 +418,23 @@ jobs:
         if: runner.os != 'macOS'
         run: dotnet tool install dotnet-dump --version 10.0.750501 --tool-path "${{ runner.temp }}/tools"
 
+      # The platform's native debugger is the reference for native frames: gdb on Linux, cdb on Windows.
+      - name: Find the native debugger
+        if: runner.os != 'macOS'
+        shell: pwsh
+        run: |
+          if ($IsLinux) {
+            if (-not (Get-Command gdb -ErrorAction SilentlyContinue)) {
+              sudo apt-get update
+              sudo apt-get install -y gdb
+            }
+            $debugger = (Get-Command gdb).Source
+          } else {
+            $debugger = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Debuggers\x64\cdb.exe'
+            if (-not (Test-Path $debugger)) { throw "cdb is not at $debugger." }
+          }
+          "DUMPMINER_NATIVE_DEBUGGER=$debugger" >> $env:GITHUB_ENV
+
       - name: Test the command-line tool on the corpus
         run: dotnet test --project tests/DumpMiner.Cli.Tests --no-build --configuration Release
         env:
@@ -726,16 +743,22 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
+      # The first feature band of .NET 10, the oldest SDK that installs a tool built for one system.
+      - name: Set up the oldest .NET 10 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.1xx
+
       # Outside the repository, whose global.json chooses .NET 11.
       - name: Install the tool with the .NET 10 SDK
         working-directory: ${{ runner.temp }}
         run: |
           mkdir sdk10
           cd sdk10
-          echo '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }' > global.json
+          echo '{ "sdk": { "version": "10.0.100", "rollForward": "latestPatch" } }' > global.json
           sdk=$(dotnet --version)
-          if [[ "$sdk" != 10.* ]]; then
-            echo "::error::The .NET 10 SDK was expected, not $sdk."
+          if [[ "$sdk" != 10.0.1* ]]; then
+            echo "::error::An SDK of .NET 10's first feature band, 10.0.1xx, was expected, not $sdk."
             exit 1
           fi
           dotnet tool install dumpminer --version "$VERSION" --source "$RUNNER_TEMP/packages" --tool-path "$RUNNER_TEMP/tool"

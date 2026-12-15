@@ -38,6 +38,12 @@ internal enum InstanceKind
 
     /// <summary>A <c>System.Threading.SemaphoreSlim</c>: a gate that async calls wait for with <c>WaitAsync</c>.</summary>
     SemaphoreSlim,
+
+    /// <summary>
+    /// A continuation of a call that .NET 11's runtime async runs: a <c>System.Runtime.CompilerServices.Continuation</c>,
+    /// which keeps the locals of one method of the call until it resumes.
+    /// </summary>
+    AsyncContinuation,
 }
 
 /// <summary>
@@ -95,6 +101,7 @@ internal sealed class HeapInstances
         SemaphoreWaiters.SemaphoreType => InstanceKind.SemaphoreSlim,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
         _ when type.IsException => InstanceKind.Exception,
+        _ when ClrTasks.IsRuntimeAsyncContinuation(type) => InstanceKind.AsyncContinuation,
         _ => null,
     };
 }
