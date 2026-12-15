@@ -4,7 +4,7 @@ import { useExpert } from '../app/expert';
 import type { LockReport, StackFrame, StackReport, StackRoot } from '../host/protocol';
 import { isUserFrame, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
-import { ilLabel } from './CodeView';
+import { ilLabel } from './il';
 import { useAnswer, useExplorer } from './context';
 import { ask, STACK_PREVIEW } from './explore-session';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
@@ -62,7 +62,7 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             <p className="small">
-                {threadWords(thread)}
+                {threadWords(thread, expert)}
                 {thread.currentException !== null && (
                     <>
                         {' '}
@@ -124,11 +124,12 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
     );
 }
 
-function threadWords(thread: NonNullable<StackReport['thread']>): string {
-    const os = thread.osThreadId === 0 ? 'no OS thread' : `OS thread 0x${thread.osThreadId.toString(16)}`;
+/** The thread, and in the expert view the OS thread a debugger names it by; a thread with no OS thread says so in both. */
+function threadWords(thread: NonNullable<StackReport['thread']>, expert: boolean): string {
+    const os = thread.osThreadId === 0 ? ' (no OS thread)' : expert ? ` (OS thread 0x${thread.osThreadId.toString(16)})` : '';
     const role = thread.isFinalizer ? ', the thread that runs finalizers' : thread.isGc ? ', a thread of the garbage collector' : '';
     const ended = thread.isAlive ? '' : ' It had ended when the dump was written; its ID was not yet reused.';
-    return `Thread ${String(thread.managedThreadId)} (${os})${role}.${ended}`;
+    return `Thread ${String(thread.managedThreadId)}${os}${role}.${ended}`;
 }
 
 /** A run of frames outside the user's code, folded: how many, and how many objects they keep alive. */

@@ -72,10 +72,11 @@ public static class DumpMinerMcpServer
         {
             Title = tool.Title,
             // Downloads into the symbol cache are a cache, not a change the user sees; extract_modules writes new files
-            // into a new folder and replaces none.
-            ReadOnlyHint = !tool.WritesFiles,
+            // into a new folder and replaces none. Running the dumped program's code is never read-only, whatever the
+            // sandbox keeps it from doing, so that a client asks before it lets an agent do it.
+            ReadOnlyHint = !tool.WritesFiles && !tool.RunsDumpCode,
             DestructiveHint = false,
-            IdempotentHint = !tool.WritesFiles,
+            IdempotentHint = !tool.WritesFiles && !tool.RunsDumpCode,
             OpenWorldHint = tool.OpenWorld,
         },
     };

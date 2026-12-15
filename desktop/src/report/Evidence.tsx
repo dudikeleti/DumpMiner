@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Breakable } from './Breakable';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding } from '../host/protocol';
 import { useExpert } from '../app/expert';
@@ -53,17 +54,7 @@ export function whereItStopped(frames: readonly Frame[], title: string): string 
 }
 
 /** The evidence drawer: a dialog over the report that keeps the claim it came from in place for when it closes. */
-export function EvidenceDrawer({
-    report,
-    open,
-    onOpen,
-    onClose,
-}: {
-    report: AnalysisReport;
-    open: OpenEvidence | null;
-    onOpen: (open: OpenEvidence) => void;
-    onClose: () => void;
-}) {
+export function EvidenceDrawer({ report, open, onClose }: { report: AnalysisReport; open: OpenEvidence | null; onClose: () => void }) {
     const evidence = open === null ? undefined : report.evidence[open.evidenceId];
     const finding = open?.findingId == null ? undefined : report.findings.find((f) => f.id === open.findingId);
     return (
@@ -91,7 +82,7 @@ export function EvidenceDrawer({
                                 </Button>
                             </div>
                             <EvidenceBody evidence={evidence} />
-                            {finding !== undefined && <MoreEvidence report={report} finding={finding} current={open.evidenceId} onOpen={onOpen} />}
+                            {finding !== undefined && <RestOfFinding report={report} finding={finding} current={open.evidenceId} />}
                         </>
                     )}
                 </Dialog>
@@ -102,39 +93,45 @@ export function EvidenceDrawer({
 
 const ruleTitle = (report: AnalysisReport, finding: Finding): string => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
 
-function MoreEvidence({
-    report,
-    finding,
-    current,
-    onOpen,
-}: {
-    report: AnalysisReport;
-    finding: Finding;
-    current: string;
-    onOpen: (open: OpenEvidence) => void;
-}) {
-    const others = finding.evidenceIds.filter((id) => id !== current && id in report.evidence);
+/**
+ * The finding's other evidence, below the one opened, so that nothing sends the reader from one drawer to the next: what
+ * the rule counted as one line each, and every other piece folded under its title, to open in place.
+ */
+export function RestOfFinding({ report, finding, current }: { report: AnalysisReport; finding: Finding; current: string }) {
+    const others = finding.evidenceIds.flatMap((id) => {
+        const evidence = id === current ? undefined : report.evidence[id];
+        return evidence === undefined ? [] : [{ id, evidence }];
+    });
     if (others.length === 0) {
         return null;
     }
 
     return (
-        <section aria-labelledby="more-evidence">
-            <h3 id="more-evidence">More evidence for this finding</h3>
-            <ul className="plain chips">
-                {others.map((id) => {
-                    const evidence = report.evidence[id];
-                    return (
-                        <li key={id}>
-                            <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: id, findingId: finding.id })}>
-                                {evidence === undefined ? id : evidenceTitle(evidence)}
-                            </Button>
-                        </li>
-                    );
-                })}
-            </ul>
+        <section aria-labelledby="rest-of-finding" className="rest-of-finding">
+            <h3 id="rest-of-finding">The rest of this finding's evidence</h3>
+            {others.some(({ evidence }) => evidence.kind === 'counter') && (
+                <ul>{others.map(({ id, evidence }) => evidence.kind === 'counter' && <li key={id}>{counterFact(evidence)}</li>)}</ul>
+            )}
+            {others.map(
+                ({ id, evidence }) =>
+                    evidence.kind !== 'counter' && (
+                        <details key={id} className="more-evidence">
+                            <summary>{evidenceTitle(evidence)}</summary>
+                            <EvidenceBody evidence={evidence} />
+                        </details>
+                    ),
+            )}
         </section>
     );
+}
+
+/** Whether a piece of evidence has more to show than its title: a counter whose title states its value has not. */
+export const hasBody = (evidence: Evidence): boolean => evidence.kind !== 'counter' || !evidence.title.includes(counterValue(evidence));
+
+/** A counter as one line: its title, which states the value, or else the title and the value. */
+function counterFact(evidence: Of<'counter'>): string {
+    const value = counterValue(evidence);
+    return evidence.title.includes(value) ? `${evidence.title}.` : `${evidence.title}: ${value}.`;
 }
 
 // The OS thread ID is what a debugger names a thread by; the managed ID is what the program's logs do.
@@ -154,8 +151,6 @@ function ThreadList({ threads, expert }: { threads: readonly ThreadRef[]; expert
     ));
 }
 
-/** The same view in SOS, for those who know dotnet-dump or WinDbg. */
-/** The SOS commands that show the same, where: such as "on each dump", when the view puts several dumps side by side. */
 /** A stack's signature, and what it is for: the CLI's and MCP's `stackSignature`. */
 export function StackSignature({ signature }: { signature: string }) {
     return (
@@ -176,15 +171,30 @@ export function PathSignature({ signature }: { signature: string }) {
     );
 }
 
-export function Sos({ commands, where }: { commands: readonly string[]; where?: string }) {
+/**
+ * The SOS commands that show the same, for those who know dotnet-dump or WinDbg; `where` says where to run them, such as
+ * "on each dump" when the view puts several dumps side by side, and `note` how their numbers can differ from the view's.
+ */
+export function Sos({ commands, where, note }: { commands: readonly string[]; where?: string; note?: string }) {
     return (
         <div className="sos small">
             <p className="mute">The same in SOS (dotnet-dump analyze, or WinDbg with !){where === undefined ? '' : `, ${where}`}:</p>
             {commands.map((command) => (
                 <code key={command}>{command}</code>
             ))}
+            {note !== undefined && <p className="mute">{note}</p>}
         </div>
     );
+}
+
+/**
+ * The SOS commands that say who holds each lock. A lock statement's object keeps its owner in its sync block, which
+ * syncblk lists with the owner's OS thread, also on .NET 11, where a System.Threading.Lock is behind it; dumpobj shows no
+ * owner there. A System.Threading.Lock used directly has no sync block: its own fields hold the owner.
+ */
+export function lockSos(locks: readonly { readonly lockObject: { readonly address: string; readonly type: string } }[]): string[] {
+    const direct = locks.filter((lock) => lock.lockObject.type === 'System.Threading.Lock').map((lock) => `dumpobj ${lock.lockObject.address}`);
+    return locks.length > direct.length ? ['syncblk', ...direct] : direct;
 }
 
 export function EvidenceBody({ evidence }: { evidence: Evidence }) {
@@ -230,15 +240,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
             return (
                 <>
                     <Locks evidence={evidence} />
-                    {expert && (
-                        <Sos
-                            commands={
-                                evidence.locks.some((lock) => lock.kind === 'sync-block')
-                                    ? ['syncblk']
-                                    : evidence.locks.map((lock) => `dumpobj ${lock.lockObject.address}`)
-                            }
-                        />
-                    )}
+                    {expert && <Sos commands={lockSos(evidence.locks)} />}
                 </>
             );
         case 'object-path':
@@ -276,12 +278,9 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                 </>
             );
         case 'counter':
-            return (
-                <p className="figure">
-                    {counterValue(evidence)}
-                    {expert && <span className="small mute mono"> {evidence.name}</span>}
-                </p>
-            );
+            return hasBody(evidence) ? <p className="figure">{counterValue(evidence)}</p> : null;
+        case 'async-calls':
+            return <AsyncCalls evidence={evidence} />;
         case 'gc-state':
             return (
                 <>
@@ -345,6 +344,93 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
         default:
             return <p className="mute">This version of DumpMiner has no view for this kind of evidence; its title is above.</p>;
     }
+}
+
+type Awaited = Of<'async-calls'>['calls'][number]['awaits'];
+
+/**
+ * The calls of an async method that wait, each of which opens the object that holds it: its state machine, with the
+ * locals it keeps and where it awaits. Calls that all await one task say so once.
+ */
+function AsyncCalls({ evidence }: { evidence: Of<'async-calls'> }) {
+    const tasks = new Map<string, { task: Awaited; calls: string[] }>();
+    for (const { call, awaits } of evidence.calls) {
+        const group = tasks.get(awaits.address) ?? { task: awaits, calls: [] };
+        group.calls.push(call.address);
+        tasks.set(awaits.address, group);
+    }
+
+    const listed = evidence.calls.length;
+    const only = tasks.size === 1 ? [...tasks.values()][0] : undefined;
+    const which =
+        listed === evidence.count
+            ? listed === 1
+                ? 'The call'
+                : `All ${count(listed)} calls`
+            : `The first ${count(listed)} of the ${count(evidence.count)} calls, by address,`;
+    return (
+        <>
+            <p>
+                {which} of{' '}
+                <span className="mono">
+                    <Breakable text={shortName(evidence.method)} />
+                </span>
+                {only === undefined ? (
+                    ', each with the task it awaits.'
+                ) : (
+                    <>
+                        {listed === 1 ? ', which awaits ' : ', which all await '}
+                        <AwaitedTask task={only.task} />.
+                    </>
+                )}{' '}
+                Each call opens its state machine: the locals it keeps and where it awaits.
+            </p>
+            {only === undefined ? (
+                <div className="table-wrap">
+                    <table className="explore-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Call</th>
+                                <th scope="col">Awaits</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {evidence.calls.map(({ call, awaits }) => (
+                                <tr key={call.address}>
+                                    <th scope="row">
+                                        <ObjectLink address={call.address} />
+                                    </th>
+                                    <td>
+                                        <AwaitedTask task={awaits} />
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            ) : (
+                <ul className="plain value-grid">
+                    {only.calls.map((address) => (
+                        <li key={address}>
+                            <ObjectLink address={address} />
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </>
+    );
+}
+
+/** A task that calls await: its type, which opens it, and its address. */
+function AwaitedTask({ task }: { task: Awaited }) {
+    return (
+        <>
+            <span title={task.type}>
+                <ObjectLink address={task.address}>{shortName(task.type)}</ObjectLink>
+            </span>{' '}
+            <span className="small mute mono">{task.address}</span>
+        </>
+    );
 }
 
 function counterValue(evidence: Of<'counter'>): string {
