@@ -1158,6 +1158,10 @@ would, and its findings are compared with the case's labels:
   (and ruled out wrongly if the rule ruled its problem out). Recall per problem
   and for all rules counts expected labels only, so a problem that is only ever
   tolerated has no recall there.
+- Several rules can look for different causes of one problem: `memory-growth`
+  is a collection that only grows, a memory cache without a size limit or a
+  database context that lives as long as the app. A label that one of them found
+  is not a miss of the others, in their recall or as ruled out wrongly.
 - A rule that does not repeat what an earlier rule's finding already reports
   cites that finding in its `findingIds`. A label of the rule's problem whose
   subjects the cited finding names counts as found by the rule.
