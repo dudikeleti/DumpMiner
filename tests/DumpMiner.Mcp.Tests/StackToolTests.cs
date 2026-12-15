@@ -112,7 +112,7 @@ public sealed class StackToolTests
         Assert.Contains(report.ThreadList, t => t.Name is not null);
 
         // A thread of the runtime by its OS thread ID is the same stack as by its managed ID; a thread the runtime
-        // does not know has its row and no frames.
+        // does not know has its row and only native frames, on platforms where those are read.
         ThreadDetails known = report.ThreadList.First(t => t is { ManagedThreadId: not null, IsAlive: true });
         JsonElement byOSThread = await server.CallOkAsync("get_stack", new { handle, osThread = $"0x{known.OSThreadId:x}", maxItems = 100 });
         JsonElement byId = await server.CallOkAsync("get_stack", new { handle, thread = known.ManagedThreadId, maxItems = 100 });
@@ -121,7 +121,10 @@ public sealed class StackToolTests
 
         ThreadDetails other = report.ThreadList.First(t => t.ManagedThreadId is null);
         JsonElement unknown = await server.CallOkAsync("get_stack", new { handle, osThread = other.OSThreadId.ToString(CultureInfo.InvariantCulture) });
-        Assert.Equal((JsonValueKind.Null, "no-runtime-thread", 0), (unknown.GetProperty("thread").ValueKind, unknown.GetProperty("threadNote").GetString(), unknown.GetProperty("frames").GetArrayLength()));
+        Assert.Equal((JsonValueKind.Null, "no-runtime-thread"), (unknown.GetProperty("thread").ValueKind, unknown.GetProperty("threadNote").GetString()));
+        JsonElement[] frames = [.. unknown.GetProperty("frames").EnumerateArray()];
+        Assert.All(frames, f => Assert.Equal("native", f.GetProperty("kind").GetString()));
+        Assert.Equal(unknown.GetProperty("nativeFramesNote").ValueKind == JsonValueKind.Null, frames.Length > 0);
         Assert.Equal(other.OSThreadId, unknown.GetProperty("threadDetails").GetProperty("osThreadId").GetUInt32());
 
         CallToolResult both = await server.CallAsync("get_stack", new { handle, thread = 1, osThread = "0x1" });

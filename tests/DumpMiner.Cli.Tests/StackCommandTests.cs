@@ -71,7 +71,7 @@ public sealed class StackCommandTests
     }
 
     [Fact]
-    public void An_os_thread_the_runtime_does_not_know_gives_its_row_and_why_it_has_no_frames()
+    public void An_os_thread_the_runtime_does_not_know_gives_its_row_and_its_native_frames()
     {
         string dump = CorpusDump("deadlock.net11.0");
         ThreadDetails row = ThreadList(dump).First(t => t.ManagedThreadId is null);
@@ -80,11 +80,13 @@ public sealed class StackCommandTests
         var (exitCode, markdown, _) = Run("stack", dump, "--os-thread", $"0x{row.OSThreadId:x}", "--offline");
 
         Assert.Equal((AnalysisStatus.Complete, null, null, StackThreadNote.NoRuntimeThread), (report.Status, report.Thread, report.RootsNote, report.ThreadNote));
-        Assert.Equal((0, 0, false), (report.Frames!.Total, report.Frames.Items.Count, report.Frames.Truncated));
+        Assert.All(report.Frames!.Items, f => Assert.Equal(FrameKind.Native, f.Kind));
+        Assert.Equal(report.NativeFramesNote is null, report.Frames.Total > 0);
         Assert.Equal(Serialize(row), Serialize(report.ThreadDetails!));
         Assert.Equal(CliApp.Success, exitCode);
         Assert.StartsWith($"# Stack of OS thread 0x{row.OSThreadId:x}", markdown, StringComparison.Ordinal);
         Assert.Contains("The runtime has no record of this thread", markdown, StringComparison.Ordinal);
+        Assert.Contains("its frames are all native", markdown, StringComparison.Ordinal);
     }
 
     [Fact]
