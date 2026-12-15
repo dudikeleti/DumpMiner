@@ -51,6 +51,41 @@ public sealed class LocksCommandTests
     }
 
     [Fact]
+    public void The_locks_come_a_page_at_a_time_and_the_waiting_threads_are_counted_on_each()
+    {
+        string dump = CorpusDump("deadlock-three-way.net11.0");
+        LockReport all = Locks(dump);
+
+        LockReport first = Locks(dump, "--top", "2");
+        LockReport rest = Locks(dump, "--skip", "2");
+        LockReport past = Locks(dump, "--skip", "3", "--top", "2");
+
+        Assert.Equal(new ListPage(3, 0, false), all.Page);
+        Assert.Equal((new ListPage(3, 0, true), new ListPage(3, 2, false), new ListPage(3, 3, false)), (first.Page, rest.Page, past.Page));
+        Assert.Equal(all.Locks.Select(Serialize), [.. first.Locks.Select(Serialize), .. rest.Locks.Select(Serialize)]);
+        Assert.Empty(past.Locks);
+        Assert.All([first, rest, past], page => Assert.Equal((all.Waiting, all.UnknownWaiters.Count), (page.Waiting, page.UnknownWaiters.Count)));
+
+        var (exitCode, markdown, _) = Run("locks", dump, "--skip", "2");
+        Assert.Equal(CliApp.Success, exitCode);
+        Assert.Contains($"- Threads waiting for a lock: {all.Waiting}, for 3 locks", markdown, StringComparison.Ordinal);
+        Assert.Contains("Locks 3 to 3 of 3.", markdown, StringComparison.Ordinal);
+        Assert.Contains($"| {all.Locks[2].LockObject.Type} at {all.Locks[2].LockObject.Address} |", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain($" at {all.Locks[0].LockObject.Address} |", markdown, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--top")]
+    [InlineData("--skip")]
+    public void A_negative_limit_is_a_usage_error(string option)
+    {
+        var (exitCode, json, _) = Run("locks", "missing.dmp", option, "-1", "--json");
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        Assert.Equal(ErrorCode.InvalidArguments, JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
+    }
+
+    [Fact]
     public void Threads_that_wait_for_no_lock_list_none()
     {
         LockReport report = Locks(CorpusDump("idle.net11.0"));
@@ -92,9 +127,9 @@ public sealed class LocksCommandTests
         Assert.Contains($"| {busiest.LockObject.Type} at {busiest.LockObject.Address} |", markdown, StringComparison.Ordinal);
     }
 
-    private static LockReport Locks(string dump)
+    private static LockReport Locks(string dump, params string[] options)
     {
-        var (exitCode, json, error) = Run("locks", dump, "--json");
+        var (exitCode, json, error) = Run(["locks", dump, "--json", .. options]);
         Assert.True(exitCode == CliApp.Success, error);
         return JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.LockReport)!;
     }

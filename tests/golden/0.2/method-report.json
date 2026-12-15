@@ -62,247 +62,293 @@
     "maxStack": 3,
     "initLocals": true,
     "localSignature": "0x110000d1",
+    "localSignatureBytes": "07041283540212835402",
+    "header": {
+      "format": "fat",
+      "bytes": "1b30030061000000d1000011",
+      "flags": 27
+    },
     "metadataSource": "dump",
     "instructions": [
       {
         "offset": 0,
         "opCode": "ldarg.0",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "02"
       },
       {
         "offset": 1,
         "opCode": "stloc.0",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "0a"
       },
       {
         "offset": 2,
         "opCode": "ldc.i4.0",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "16"
       },
       {
         "offset": 3,
         "opCode": "stloc.1",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "0b"
       },
       {
         "offset": 4,
         "opCode": "ldloc.0",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "06"
       },
       {
         "offset": 5,
         "opCode": "ldloca.s",
         "operand": "V_1",
-        "token": null
+        "token": null,
+        "bytes": "1201"
       },
       {
         "offset": 7,
         "opCode": "call",
         "operand": "void [System.Threading]System.Threading.Monitor::Enter(object, bool\u0026)",
-        "token": "0x0a00021d"
+        "token": "0x0a00021d",
+        "bytes": "281d02000a"
       },
       {
         "offset": 12,
         "opCode": "ldarg.2",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "04"
       },
       {
         "offset": 13,
         "opCode": "callvirt",
         "operand": "instance void [System.Threading]System.Threading.Barrier::SignalAndWait()",
-        "token": "0x0a000369"
+        "token": "0x0a000369",
+        "bytes": "6f6903000a"
       },
       {
         "offset": 18,
         "opCode": "ldarg.1",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "03"
       },
       {
         "offset": 19,
         "opCode": "stloc.2",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "0c"
       },
       {
         "offset": 20,
         "opCode": "ldc.i4.0",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "16"
       },
       {
         "offset": 21,
         "opCode": "stloc.3",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "0d"
       },
       {
         "offset": 22,
         "opCode": "ldloc.2",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "08"
       },
       {
         "offset": 23,
         "opCode": "ldloca.s",
         "operand": "V_3",
-        "token": null
+        "token": null,
+        "bytes": "1203"
       },
       {
         "offset": 25,
         "opCode": "call",
         "operand": "void [System.Threading]System.Threading.Monitor::Enter(object, bool\u0026)",
-        "token": "0x0a00021d"
+        "token": "0x0a00021d",
+        "bytes": "281d02000a"
       },
       {
         "offset": 30,
         "opCode": "ldarg.0",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "02"
       },
       {
         "offset": 31,
         "opCode": "dup",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "25"
       },
       {
         "offset": 32,
         "opCode": "callvirt",
         "operand": "instance valuetype [System.Runtime]System.Decimal DumpMiner.Corpus.Scenarios.Banking.Account::get_Balance()",
-        "token": "0x060004c9"
+        "token": "0x060004c9",
+        "bytes": "6fc9040006"
       },
       {
         "offset": 37,
         "opCode": "ldsfld",
         "operand": "valuetype [System.Runtime]System.Decimal [System.Runtime]System.Decimal::One",
-        "token": "0x0a00036a"
+        "token": "0x0a00036a",
+        "bytes": "7e6a03000a"
       },
       {
         "offset": 42,
         "opCode": "call",
         "operand": "valuetype [System.Runtime]System.Decimal [System.Runtime]System.Decimal::op_Subtraction(valuetype [System.Runtime]System.Decimal, valuetype [System.Runtime]System.Decimal)",
-        "token": "0x0a000338"
+        "token": "0x0a000338",
+        "bytes": "283803000a"
       },
       {
         "offset": 47,
         "opCode": "callvirt",
         "operand": "instance void DumpMiner.Corpus.Scenarios.Banking.Account::set_Balance(valuetype [System.Runtime]System.Decimal)",
-        "token": "0x060004ca"
+        "token": "0x060004ca",
+        "bytes": "6fca040006"
       },
       {
         "offset": 52,
         "opCode": "ldarg.1",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "03"
       },
       {
         "offset": 53,
         "opCode": "dup",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "25"
       },
       {
         "offset": 54,
         "opCode": "callvirt",
         "operand": "instance valuetype [System.Runtime]System.Decimal DumpMiner.Corpus.Scenarios.Banking.Account::get_Balance()",
-        "token": "0x060004c9"
+        "token": "0x060004c9",
+        "bytes": "6fc9040006"
       },
       {
         "offset": 59,
         "opCode": "ldsfld",
         "operand": "valuetype [System.Runtime]System.Decimal [System.Runtime]System.Decimal::One",
-        "token": "0x0a00036a"
+        "token": "0x0a00036a",
+        "bytes": "7e6a03000a"
       },
       {
         "offset": 64,
         "opCode": "call",
         "operand": "valuetype [System.Runtime]System.Decimal [System.Runtime]System.Decimal::op_Addition(valuetype [System.Runtime]System.Decimal, valuetype [System.Runtime]System.Decimal)",
-        "token": "0x0a0002f3"
+        "token": "0x0a0002f3",
+        "bytes": "28f302000a"
       },
       {
         "offset": 69,
         "opCode": "callvirt",
         "operand": "instance void DumpMiner.Corpus.Scenarios.Banking.Account::set_Balance(valuetype [System.Runtime]System.Decimal)",
-        "token": "0x060004ca"
+        "token": "0x060004ca",
+        "bytes": "6fca040006"
       },
       {
         "offset": 74,
         "opCode": "leave.s",
         "operand": "IL_0060",
-        "token": null
+        "token": null,
+        "bytes": "de14"
       },
       {
         "offset": 76,
         "opCode": "ldloc.3",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "09"
       },
       {
         "offset": 77,
         "opCode": "brfalse.s",
         "operand": "IL_0055",
-        "token": null
+        "token": null,
+        "bytes": "2c06"
       },
       {
         "offset": 79,
         "opCode": "ldloc.2",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "08"
       },
       {
         "offset": 80,
         "opCode": "call",
         "operand": "void [System.Threading]System.Threading.Monitor::Exit(object)",
-        "token": "0x0a00021e"
+        "token": "0x0a00021e",
+        "bytes": "281e02000a"
       },
       {
         "offset": 85,
         "opCode": "endfinally",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "dc"
       },
       {
         "offset": 86,
         "opCode": "ldloc.1",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "07"
       },
       {
         "offset": 87,
         "opCode": "brfalse.s",
         "operand": "IL_005f",
-        "token": null
+        "token": null,
+        "bytes": "2c06"
       },
       {
         "offset": 89,
         "opCode": "ldloc.0",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "06"
       },
       {
         "offset": 90,
         "opCode": "call",
         "operand": "void [System.Threading]System.Threading.Monitor::Exit(object)",
-        "token": "0x0a00021e"
+        "token": "0x0a00021e",
+        "bytes": "281e02000a"
       },
       {
         "offset": 95,
         "opCode": "endfinally",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "dc"
       },
       {
         "offset": 96,
         "opCode": "ret",
         "operand": null,
-        "token": null
+        "token": null,
+        "bytes": "2a"
       }
     ],
     "exceptionClauses": [
@@ -313,7 +359,11 @@
         "handlerOffset": 76,
         "handlerLength": 10,
         "catchType": null,
-        "filterOffset": null
+        "filterOffset": null,
+        "flags": 2,
+        "classToken": null,
+        "fat": false,
+        "bytes": "02001600364c000a00000000"
       },
       {
         "kind": "finally",
@@ -322,7 +372,11 @@
         "handlerOffset": 86,
         "handlerLength": 10,
         "catchType": null,
-        "filterOffset": null
+        "filterOffset": null,
+        "flags": 2,
+        "classToken": null,
+        "fat": false,
+        "bytes": "020004005256000a00000000"
       }
     ],
     "locals": [
@@ -330,25 +384,29 @@
         "index": 0,
         "type": "class DumpMiner.Corpus.Scenarios.Banking.Account",
         "pinned": false,
-        "byRef": false
+        "byRef": false,
+        "bytes": "128354"
       },
       {
         "index": 1,
         "type": "bool",
         "pinned": false,
-        "byRef": false
+        "byRef": false,
+        "bytes": "02"
       },
       {
         "index": 2,
         "type": "class DumpMiner.Corpus.Scenarios.Banking.Account",
         "pinned": false,
-        "byRef": false
+        "byRef": false,
+        "bytes": "128354"
       },
       {
         "index": 3,
         "type": "bool",
         "pinned": false,
-        "byRef": false
+        "byRef": false,
+        "bytes": "02"
       }
     ]
   },
@@ -1296,7 +1354,8 @@
       "filterStart": null,
       "catchType": null,
       "catchesAll": false,
-      "duplicate": false
+      "duplicate": false,
+      "ilClause": 0
     },
     {
       "kind": "finally",
@@ -1307,7 +1366,8 @@
       "filterStart": null,
       "catchType": null,
       "catchesAll": false,
-      "duplicate": false
+      "duplicate": false,
+      "ilClause": 1
     }
   ],
   "nativeExceptionClausesNote": null
