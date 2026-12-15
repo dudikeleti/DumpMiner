@@ -9,11 +9,12 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// The measurements of one open dump's heap for a host that answers many requests on it, sharing walks of the heap
-/// where the results are the same: every walk here counts the live objects by type, and the first count serves the type
-/// report and the census without owners; the retained measurement serves every retained report with a minimum at least
-/// its own and, measured with no minimum, the owners of a census. Once an object's retained size is asked for, the
-/// heap's dominator tree is kept until disposal, for the objects and retained reports that follow. Not thread-safe: a
-/// host serves one request at a time.
+/// where the results are the same. The marked heap, its reference graph, their dominators and the index of who
+/// references whom are built once, by the first request that needs them (an analysis included), and kept until
+/// disposal: types, retained reports, objects' retained sizes, roots, referrers and what-ifs read them instead of
+/// walking the heap again. Every walk here counts the live objects by type, and the first count serves the type report
+/// and the census without owners; the retained measurement serves every retained report with a minimum at least its own
+/// and, measured with no minimum, the owners of a census. Not thread-safe: a host serves one request at a time.
 /// </summary>
 /// <param name="session">The open dump; the measurements hold for as long as it stays open.</param>
 internal sealed class HeapMeasurements(DumpSession session) : IDisposable
@@ -24,14 +25,24 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
     private RetainedReport? _retained;
     private HeapCensus? _census;
     private HeapCensus? _ownedCensus;
-    private (HeapDominators Tree, double GraphMs)? _dominators;
+    private (HeapGraph Heap, double Ms)? _marked;
+    private (ReferenceGraph Graph, double Ms)? _references;
+    private (HeapDominators Tree, double Ms)? _dominators;
+    private RootIndex? _roots;
 
     /// <summary>Number of completed walks of the heap; for tests.</summary>
     public int Walks { get; private set; }
 
     /// <summary>The type report with <paramref name="options"/>.</summary>
-    public TypeReport Types(TypeOptions options, CancellationToken cancellationToken) =>
-        (_types ??= _live is { } live ? TypeCensus.Of(live) : TypeCensus.Take(session, Counted, cancellationToken)).Report(options);
+    public TypeReport Types(TypeOptions options, CancellationToken cancellationToken)
+    {
+        if (_types is null && _live is null && RetainedAnalysis.Shortfall(session) is null)
+        {
+            Heap(cancellationToken);
+        }
+
+        return (_types ??= _live is { } live ? TypeCensus.Of(live) : TypeCensus.Take(session, Counted, cancellationToken)).Report(options);
+    }
 
     /// <summary>
     /// The objects of one type, or of every type from a size on, with <paramref name="options"/>. A host pages through
@@ -61,8 +72,8 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
         if (_retained is not { } measured || measured.Thresholds.MinBytes > options.MinBytes)
         {
             var all = new RetainedOptions { Top = 0, MinBytes = options.MinBytes };
-            _retained = measured = _dominators is var (tree, graphMs)
-                ? RetainedAnalysis.Measure(Summary(), tree, graphMs, all, cancellationToken)
+            _retained = measured = RetainedAnalysis.Shortfall(session) is null
+                ? RetainedAnalysis.Measure(Summary(), Dominators(cancellationToken), GraphMs, _dominators!.Value.Ms, all, cancellationToken)
                 : RetainedAnalysis.Measure(session, all, Counted, cancellationToken);
         }
 
@@ -77,15 +88,57 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
     {
         if (owners)
         {
-            return _ownedCensus ??= _live is { } live && _retained is { Thresholds: { Top: 0, MinBytes: 0 }, Owners: { } all } measured
-                ? HeapCensus.Of(session, live, OwnerCensus.Of(all), ownersMissing: null, (long)measured.Timing.TotalMs)
-                : HeapCensus.Take(session, owners: true, Counted, Keep, cancellationToken);
+            if (_ownedCensus is { } kept)
+            {
+                return kept;
+            }
+
+            if (_live is { } live && _retained is { Thresholds: { Top: 0, MinBytes: 0 }, Owners: { } all } measured)
+            {
+                return _ownedCensus = HeapCensus.Of(session, live, OwnerCensus.Of(all), ownersMissing: null, (long)measured.Timing.TotalMs);
+            }
+
+            if (RetainedAnalysis.Shortfall(session) is null)
+            {
+                try
+                {
+                    HeapDominators tree = Dominators(cancellationToken);
+                    RetainedReport every = RetainedAnalysis.Measure(Summary(), tree, GraphMs, _dominators!.Value.Ms, AllOwners, cancellationToken);
+                    Keep(every);
+                    return _ownedCensus = HeapCensus.Of(session, _live!, OwnerCensus.Of(every.Owners!), ownersMissing: null, (long)every.Timing.TotalMs);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // The census's own walk says what could not be measured, as a census without this dump's owners.
+                }
+            }
+
+            return _ownedCensus = HeapCensus.Take(session, owners: true, Counted, Keep, cancellationToken);
         }
 
         // A census with owners that could not count the heap says why, and counting again would fail again.
         return _census ??= _live is { } counted ? HeapCensus.Of(session, counted, owners: null, ownersMissing: null, (long)counted.TotalMs)
             : _ownedCensus is { Heap: null } notCounted ? notCounted
             : HeapCensus.Take(session, owners: false, Counted, measured: null, cancellationToken);
+    }
+
+    /// <summary>
+    /// The heap marked from its roots, with the live objects counted by type: the first call walks the heap, and the
+    /// graph is kept until disposal, checking <paramref name="cancellationToken"/> in the queries that follow. The heap
+    /// must be measurable (<see cref="RetainedAnalysis.Shortfall"/> is null).
+    /// </summary>
+    public HeapGraph Heap(CancellationToken cancellationToken)
+    {
+        if (_marked is not var (heap, _))
+        {
+            long start = Stopwatch.GetTimestamp();
+            heap = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true);
+            Counted(LiveCount.Of(Summary(), heap, start));
+            _marked = (heap, RetainedAnalysis.Elapsed(start));
+        }
+
+        heap.CancelQueriesWith(cancellationToken);
+        return heap;
     }
 
     /// <summary>
@@ -96,27 +149,74 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
     {
         if (_dominators is not var (tree, _))
         {
+            ReferenceGraph graph = References(cancellationToken);
             long start = Stopwatch.GetTimestamp();
-            var heap = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true);
-            Counted(LiveCount.Of(Summary(), heap, start));
-            tree = HeapDominators.Compute(heap, cancellationToken);
+            tree = HeapDominators.Over(graph, cancellationToken);
             _dominators = (tree, RetainedAnalysis.Elapsed(start));
         }
 
+        tree.Graph.Heap.CancelQueriesWith(cancellationToken);
         return tree;
     }
 
-    /// <summary>Releases the memory-mapped arrays of the dominator tree and of the last object list.</summary>
+    /// <summary>
+    /// The index of who references each live object, for roots and referrers, built on the first call and kept until
+    /// disposal. The heap must be measurable (<see cref="RetainedAnalysis.Shortfall"/> is null).
+    /// </summary>
+    public RootIndex Roots(CancellationToken cancellationToken)
+    {
+        ReferenceGraph graph = References(cancellationToken);
+        return _roots ??= RootIndex.Build(session, graph, cancellationToken);
+    }
+
+    /// <summary>The what-if report of <paramref name="cuts"/>, cut from the kept dominators. The heap must be measurable.</summary>
+    /// <exception cref="UnmatchedCutException">A cut matches no reference.</exception>
+    public WhatIfReport WhatIf(IReadOnlyList<HeapCut> cuts, RetainedOptions options, CancellationToken cancellationToken)
+    {
+        WhatIfAnalysis.Validate(cuts, options);
+        HeapDominators before = Dominators(cancellationToken);
+        return WhatIfAnalysis.Measure(Summary(), before, GraphMs + _dominators!.Value.Ms, cuts, options, cancellationToken);
+    }
+
+    /// <summary>Releases the memory-mapped arrays of the graphs, the dominator tree, the index and the last object list.</summary>
     public void Dispose()
     {
         _objects?.Dispose();
         _objects = null;
+        _roots?.Dispose();
+        _roots = null;
         if (_dominators is var (tree, _))
         {
             tree.Dispose();
             _dominators = null;
         }
+
+        if (_references is var (graph, _))
+        {
+            graph.Dispose();
+            _references = null;
+        }
+
+        _marked = null;
     }
+
+    // Time spent marking the heap and building its reference graph.
+    private double GraphMs => (_marked?.Ms ?? 0) + (_references?.Ms ?? 0);
+
+    private ReferenceGraph References(CancellationToken cancellationToken)
+    {
+        HeapGraph heap = Heap(cancellationToken);
+        if (_references is not var (graph, _))
+        {
+            long start = Stopwatch.GetTimestamp();
+            graph = ReferenceGraph.Build(heap, cancellationToken);
+            _references = (graph, RetainedAnalysis.Elapsed(start));
+        }
+
+        return graph;
+    }
+
+    private static readonly RetainedOptions AllOwners = new() { Top = 0, MinBytes = 0 };
 
     private DumpSummary Summary() => session.Summary with { SymbolNotes = session.SymbolNotes };
 
