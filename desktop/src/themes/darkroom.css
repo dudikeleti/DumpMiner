@@ -34,12 +34,12 @@
     --tone-claim-wash: oklch(0.26 0.035 248);
     --tone-selection: oklch(0.34 0.055 248);
     --tone-cause: oklch(0.68 0.16 34);
-    --tone-cause-wash: oklch(0.245 0.055 34);
-    --tone-mark: oklch(0.3 0.05 88);
+    --tone-cause-wash: oklch(0.24 0.055 30);
+    --tone-mark: oklch(0.305 0.05 100);
     --tone-mark-line: oklch(0.79 0.13 90);
     --tone-ok: oklch(0.76 0.11 150);
     --tone-warn: oklch(0.77 0.11 68);
-    --tone-warn-wash: oklch(0.25 0.04 70);
+    --tone-warn-wash: oklch(0.28 0.065 58);
     --tone-code-string: oklch(0.74 0.11 150);
     --tone-code-number: oklch(0.74 0.12 330);
     --tone-code-def: oklch(0.85 0.09 180);

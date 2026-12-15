@@ -43,10 +43,10 @@
     --tone-cause: oklch(0.51 0.19 32);
     --tone-cause-wash: oklch(0.94 0.028 32);
     --tone-mark: oklch(0.93 0.13 103);
-    --tone-mark-line: oklch(0.8 0.16 100);
+    --tone-mark-line: oklch(0.61 0.125 100);
     --tone-ok: oklch(0.47 0.11 155);
     --tone-warn: oklch(0.49 0.11 65);
-    --tone-warn-wash: oklch(0.945 0.045 80);
+    --tone-warn-wash: oklch(0.89 0.085 72);
     --tone-code-string: oklch(0.47 0.12 145);
     --tone-code-number: oklch(0.47 0.17 330);
     --tone-code-def: oklch(0.42 0.07 215);

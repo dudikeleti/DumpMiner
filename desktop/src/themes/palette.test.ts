@@ -55,8 +55,11 @@ const TEXT: [string[], string[]][] = [
     [['--text'], ['--viz-other']],
 ];
 
-/** The edges of controls and the focus ring, at 3:1 (WCAG 1.4.11), on every surface. */
-const EDGES = ['--edge', '--focus-ring'];
+/** The edges of controls, the focus ring and the line under what the AI cited, at 3:1 (WCAG 1.4.11), on every surface. */
+const EDGES = ['--edge', '--focus-ring', '--ai-mark-edge'];
+
+/** The washes that say something: the cause's, a warning's (a likely cause, a partial analysis) and what the AI cited. */
+const WASHES = ['--cause-wash', '--warn-wash', '--ai-mark'];
 
 describe.each(themes)("$file's palette", ({ css }) => {
     const { tones, tone, color } = palette(css);
@@ -72,6 +75,19 @@ describe.each(themes)("$file's palette", ({ css }) => {
 
     it.each(EDGES.flatMap((edge) => SURFACES.map((surface) => [edge, surface])))('draws %s on %s at 3:1', (edge, surface) => {
         expect(contrast(color(edge), color(surface))).toBeGreaterThanOrEqual(3);
+    });
+
+    // 2 apart in OKLab is about the least difference one sees side by side, and 5 is plain to see: a card that warns,
+    // or a name the AI cited, must not look like any other panel, and a likely cause must not look like the cause.
+    it.each(['--warn-wash', '--ai-mark'].flatMap((wash) => SURFACES.map((surface) => [wash, surface])))(
+        'keeps %s 5 apart in OKLab from %s',
+        (wash, surface) => {
+            expect(distance(color(wash), color(surface))).toBeGreaterThanOrEqual(5);
+        },
+    );
+
+    it.each(WASHES.flatMap((one, index) => WASHES.slice(index + 1).map((other) => [one, other])))('tells %s from %s, 5 apart in OKLab', (one, other) => {
+        expect(distance(color(one), color(other))).toBeGreaterThanOrEqual(5);
     });
 
     it("draws DumpMiner's own errors apart from the cause's colors", () => {
@@ -150,9 +166,11 @@ describe('the dark themes', () => {
     });
 
     // Near black the eye sees little color, and a laptop's panel shows less: 2 apart in OKLab is about the least
-    // difference one sees side by side, so each theme's surfaces and links keep 5 from every other theme's, enough to
-    // know a theme by itself.
-    it.each(pairs.flatMap(([one, other]) => [...SURFACES, '--claim'].map((token) => [one.file, other.file, token, one, other] as const)))(
+    // difference one sees side by side, so each theme's surfaces, links, text and its largest colored block, the cause's
+    // card, keep 5 from every other theme's, enough to know a theme by itself. A warning's and the AI's colors keep
+    // their meaning in every theme instead.
+    const OWN = [...SURFACES, '--claim', '--claim-wash', '--cause-wash', '--text', '--text-quiet'];
+    it.each(pairs.flatMap(([one, other]) => OWN.map((token) => [one.file, other.file, token, one, other] as const)))(
         'keep %s and %s 5 apart in OKLab on %s',
         (_one, _other, token, one, other) => {
             expect(distance(one.color(token), other.color(token))).toBeGreaterThanOrEqual(5);
