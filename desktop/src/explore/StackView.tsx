@@ -1,17 +1,19 @@
 import { useState } from 'react';
 import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { LockReport, StackFrame, StackReport, StackRoot } from '../host/protocol';
+import type { LockReport, StackFrame, StackReport, StackRoot, ThreadDetails } from '../host/protocol';
 import { isUserFrame, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
-import { ilLabel } from './CodeView';
+import { ilLabel } from './il';
 import { useAnswer, useExplorer } from './context';
 import { ask, STACK_PREVIEW } from './explore-session';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
+import { Sos } from '../report/Evidence';
 import { Quoted } from './ObjectView';
 import { FrameVariables } from './FrameVariables';
 import { codePlace } from './places';
 import { RunAgain } from './ReproduceView';
+import { methodTitle, roleWords, rootsNoteWords } from './threads';
 
 type HeldLock = LockReport['locks'][number];
 
@@ -41,9 +43,13 @@ export function ThreadStack({ thread, locks = NO_LOCKS }: { thread: number; lock
 
 export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport; locks?: ThreadLocks; onAll: () => void }) {
     const expert = useExpert();
-    const [expanded, setExpanded] = useState(expert);
     const { thread, frames } = report;
-    if (thread === null || frames === null) {
+    const exception = thread?.currentException ?? null;
+    // A thread of native code only has nothing but the frames to show.
+    const [expanded, setExpanded] = useState(expert || thread === null);
+    // A thread the runtime has no record of has only native frames, and what the operating system records of it.
+    const intro = thread !== null ? threadWords(thread, report.threadDetails) : report.threadDetails !== null ? osThreadWords(report.threadDetails) : null;
+    if (intro === null || frames === null) {
         return <Incomplete status={report.status} reasonCode={report.reasonCode} />;
     }
 
@@ -62,11 +68,11 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             <p className="small">
-                {threadWords(thread)}
-                {thread.currentException !== null && (
+                {intro}
+                {exception !== null && (
                     <>
                         {' '}
-                        It is throwing or handling <TypeLink type={thread.currentException.type} /> <ObjectLink address={thread.currentException.address} />.
+                        It is throwing or handling <TypeLink type={exception.type} /> <ObjectLink address={exception.address} />.
                     </>
                 )}
                 {frames.items.some((f) => f.kind !== 'native') && (
@@ -81,7 +87,8 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                     <> A native frame names its module and, where the module exports it, its function; names from debug symbols are not read.</>
                 )}
             </p>
-            {thread.currentException !== null && thread.managedThreadId !== null && <RunAgain thread={thread.managedThreadId} />}
+            {expert && report.threadDetails !== null && <ThreadFacts details={report.threadDetails} />}
+            {thread !== null && exception !== null && <RunAgain thread={thread.managedThreadId} />}
             {report.nativeFramesNote !== null && <p className="small">{nativeFramesNoteWords(report.nativeFramesNote)}</p>}
             {report.rootsNote !== null && <p className="banner">{rootsNoteWords(report.rootsNote)}</p>}
             {report.variablesNote !== null && frames.total > 0 && <p className="small">{report.variablesNote}</p>}
@@ -128,15 +135,92 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
     );
 }
 
-export function threadWords(thread: NonNullable<StackReport['thread']>): string {
-    if (thread.managedThreadId === null) {
-        return `OS thread 0x${thread.osThreadId.toString(16)}, unknown to .NET: the runtime keeps no record of it, as of a thread native code started that never ran managed code, so all its frames are native.`;
-    }
-
+function threadWords(thread: NonNullable<StackReport['thread']>, details: ThreadDetails | null): string {
     const os = thread.osThreadId === 0 ? 'no OS thread' : `OS thread 0x${thread.osThreadId.toString(16)}`;
-    const role = thread.isFinalizer ? ', the thread that runs finalizers' : thread.isGc ? ', a thread of the garbage collector' : '';
+    const named = details?.name ?? null;
+    const name = named === null ? '' : `, named “${named}”`;
+    const roles = details === null ? [] : details.roles.flatMap((r) => roleWords(r) ?? []);
+    const role =
+        details !== null
+            ? roles.length === 0
+                ? ''
+                : ` · ${roles.join(', ')}`
+            : thread.isFinalizer
+              ? ', the thread that runs finalizers'
+              : thread.isGc
+                ? ', a thread of the garbage collector'
+                : '';
     const ended = thread.isAlive ? '' : ' It had ended when the dump was written; its ID was not yet reused.';
-    return `Thread ${String(thread.managedThreadId)} (${os})${role}.${ended}`;
+    return `Thread ${String(thread.managedThreadId)} (${os}${name})${role}.${ended}`;
+}
+
+function osThreadWords(details: ThreadDetails): string {
+    return `OS thread 0x${details.osThreadId.toString(16)}. The runtime has no record of this thread, so it never ran .NET code and has no .NET stack: it is a thread of native code, such as one the runtime or a native library started.`;
+}
+
+const GC_MODE: Record<NonNullable<ThreadDetails['gcMode']>, string> = {
+    cooperative: 'cooperative: it runs .NET code, which a garbage collection waits for',
+    preemptive: 'preemptive: it runs native code or waits, beside which a garbage collection can run',
+};
+
+/** What the runtime records of a thread, as SOS's clrthreads lists it, for the expert view. */
+function ThreadFacts({ details: t }: { details: ThreadDetails }) {
+    return (
+        <>
+            <dl className="facts small thread-facts">
+                {t.debuggerIndex !== null && (
+                    <>
+                        <dt>DBG</dt>
+                        <dd className="mono">{t.debuggerIndex}</dd>
+                    </>
+                )}
+                {t.address !== null && (
+                    <>
+                        <dt>ThreadOBJ</dt>
+                        <dd className="mono">{t.address}</dd>
+                    </>
+                )}
+                {t.state !== null && (
+                    <>
+                        <dt>State</dt>
+                        <dd>
+                            <span className="mono">{t.state}</span>
+                            {t.stateFlags !== null && t.stateFlags.length > 0 && <span className="mute"> {t.stateFlags.join(', ')}</span>}
+                        </dd>
+                    </>
+                )}
+                {t.gcMode !== null && (
+                    <>
+                        <dt>GC mode</dt>
+                        <dd>{GC_MODE[t.gcMode]}</dd>
+                    </>
+                )}
+                {t.lockCount !== null && (
+                    <>
+                        <dt>Lock count</dt>
+                        <dd>{t.lockCount < 0 ? `−${String(-t.lockCount)}, not counted by the runtime` : t.lockCount}</dd>
+                    </>
+                )}
+                {t.allocationContext !== null && (
+                    <>
+                        <dt>GC alloc context</dt>
+                        <dd className="mono">
+                            {t.allocationContext.start}:{t.allocationContext.end}
+                        </dd>
+                    </>
+                )}
+                {(t.stackBase !== null || t.stackLimit !== null) && (
+                    <>
+                        <dt>Stack</dt>
+                        <dd className="mono">
+                            base {t.stackBase ?? 'not recorded'}, limit {t.stackLimit ?? 'not recorded'}
+                        </dd>
+                    </>
+                )}
+            </dl>
+            <Sos commands={['clrthreads', ...(t.state === null ? [] : [`threadstate ${t.state}`])]} />
+        </>
+    );
 }
 
 /** A run of frames outside the user's code, folded: how many, and how many objects they keep alive. */
@@ -154,11 +238,12 @@ export const calleeOf = (frames: readonly StackFrame[], frame: StackFrame): Stac
 function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: StackFrame | null; user: boolean; locks: ThreadLocks }) {
     const expert = useExpert();
     const where = whereWords(frame, callee);
+    const methodDesc = frame.method?.methodDesc ?? null;
     return (
         <li className={user ? 'user' : undefined}>
             {frame.kind === 'managed' ? (
                 <PlaceLink to={codePlace(frame.instructionPointer)} mono>
-                    {frame.name}
+                    {frameTitle(frame, expert)}
                 </PlaceLink>
             ) : (
                 <span className="mono">{frame.name}</span>
@@ -170,6 +255,12 @@ function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: Stac
                 <span className="small mute mono">
                     {' '}
                     ip {frame.instructionPointer} sp {frame.stackPointer}
+                    {methodDesc !== null && (
+                        <>
+                            {' '}
+                            MethodDesc <PlaceLink to={codePlace(methodDesc)}>{methodDesc}</PlaceLink>
+                        </>
+                    )}
                 </span>
             )}
             {expert && frame.foundBy !== null && <span className="small mute">, {foundByWords(frame.foundBy)}</span>}
@@ -180,6 +271,12 @@ function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: Stac
         </li>
     );
 }
+
+/**
+ * A managed frame's method: in the expert view its whole signature, otherwise its name with the types of its parameters
+ * without their namespaces, enough to tell overloads apart: `Shop.Ledger.Transfer(Account, Account)`.
+ */
+export const frameTitle = (frame: StackFrame, expert: boolean): string => methodTitle(frame.name, frame.method?.signature ?? null, expert);
 
 /** Where a frame is in its method's IL and source, and the call it is in, in words; empty for a runtime frame, which runs no IL. */
 export function whereWords(frame: StackFrame, callee: StackFrame | null = null): string {
@@ -263,17 +360,7 @@ export function nativeFramesNoteWords(note: string): string {
     return Object.hasOwn(NATIVE_FRAMES_NOTES, note) ? NATIVE_FRAMES_NOTES[note as keyof typeof NATIVE_FRAMES_NOTES] : 'Native frames are not shown.';
 }
 
-const ROOTS_NOTES: Record<NonNullable<StackReport['rootsNote']>, string> = {
-    'exception-dispatch':
-        'The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier, and reading them there crashes the runtime’s reader, as it crashes SOS’s gcroot. .NET 11 reads them.',
-    'no-thread-context':
-        'This thread’s stack cannot be read: a stack is walked from the registers the dump saved for the thread, and the dump holds none for this one.',
-};
-
-/** Why the frames' roots, or the frames themselves, were not read; a note from a newer engine gets a plain sentence. */
-export function rootsNoteWords(note: string): string {
-    return Object.hasOwn(ROOTS_NOTES, note) ? ROOTS_NOTES[note as keyof typeof ROOTS_NOTES] : 'The objects the frames keep alive are not read.';
-}
+export { rootsNoteWords } from './threads';
 
 /** Why frames have no IL offset when no map of their native code to IL could be used, once for the stack, not on every frame. */
 export function mapNotes(frames: readonly StackFrame[]): string[] {
@@ -414,7 +501,10 @@ function Threads({ threads }: { threads: readonly { managedThreadId: number }[] 
  * registers that hold it. Empty when there is nothing to say.
  */
 export function heldWords(held: readonly StackRoot[], expert: boolean): string {
-    const places = held.map((r) => (r.slot === null ? `register ${r.register ?? 'not named'}` : (r.register ?? `slot ${r.slot}`)));
+    // A slot is named by the register and offset it is addressed from, with its address: rbp-0x30 (0x7f55e13fec60).
+    const places = held.map((r) =>
+        r.slot === null ? `register ${r.register ?? 'not named'}` : r.register === null ? `slot ${r.slot}` : `${r.register} (${r.slot})`,
+    );
     return [
         ...(expert ? [`in ${[...new Set(places)].join(' and ')}`] : []),
         ...(held.some((r) => r.interior) ? ['pointing inside it, as a ref or a span does'] : []),

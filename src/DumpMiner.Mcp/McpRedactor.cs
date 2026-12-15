@@ -39,6 +39,21 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     }
 
     /// <summary>
+    /// A thread's name withheld, unless object contents are included: the program can name a thread after the data it
+    /// works on. Its roles stay.
+    /// </summary>
+    public ThreadDetails? Thread(ThreadDetails? thread)
+    {
+        if (thread is not { Name.Length: > 0 } || includeObjectContents)
+        {
+            return thread;
+        }
+
+        _objectContents++;
+        return thread with { Name = null };
+    }
+
+    /// <summary>
     /// The elements of an array of numbers, characters or Booleans withheld, unless object contents are included: such
     /// arrays hold text, keys, big integers and buffers. The length stays. Arrays of references, enums and structs are
     /// sent.
@@ -72,6 +87,29 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
 
         // System.Byte[] and System.Int32[,] hold System.Byte and System.Int32.
         static string ElementTypeOf(string arrayType) => arrayType.LastIndexOf('[') is > 0 and var bracket ? arrayType[..bracket] : arrayType;
+    }
+
+    /// <summary>
+    /// The text of string literals that metadata tokens name withheld, unless object contents are included, as the string
+    /// literals of IL instructions are. The token and the length in the description stay.
+    /// </summary>
+    public IReadOnlyList<WhatIsMeaning> Meanings(IReadOnlyList<WhatIsMeaning> meanings)
+    {
+        if (includeObjectContents)
+        {
+            return meanings;
+        }
+
+        return [.. meanings.Select(m =>
+        {
+            if (m.Text is not { Length: > 0 })
+            {
+                return m;
+            }
+
+            _objectContents++;
+            return m with { Text = null };
+        })];
     }
 
     /// <summary>

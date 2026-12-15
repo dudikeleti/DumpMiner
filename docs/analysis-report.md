@@ -196,6 +196,7 @@ the title.
 | `lock-table` | Locks, their owners and their waiters. `sync-block` is a monitor on .NET 10 and earlier; `threading-lock` is a `System.Threading.Lock`, which also backs `Monitor` from .NET 11. |
 | `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps: the root's kind and name (not the thread, for a stack) and the steps' types, computed as an [owner signature](retained-report.md#signatures). |
 | `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). |
+| `async-calls` | Calls of an async method that wait for a task: the `method`, how many calls wait (`count`), and up to the first 100 of them by address (`calls`), each by the object that holds the call (the box of its state machine) and the task it `awaits`. |
 | `gc-state` | Server or workstation GC, the number of heaps, and the size of each generation. |
 | `activity` | The `System.Diagnostics.Activity` current on a thread: `traceId`, `spanId`, `parentSpanId` (null when not known, as for an activity that starts its trace), `operationName` (as the program set it, so untrusted, at most 256 characters; for an ASP.NET Core request it is `Microsoft.AspNetCore.Hosting.HttpRequestIn`), `startTime` (when the activity started, in UTC, with offset `+00:00`; null when not known), and the `thread`. |
 | `crash` | What the dump records about the crash it was written for: the OS thread, the signal of an ELF core or the exception code of a minidump, and `unhandled`, whether the runtime marked the thread's exception unhandled (from .NET 11). |
@@ -373,6 +374,8 @@ installed version. In .NET, `PublishedSchema` opens them.
   (`source`) and how it was checked (`verification`). See
   [dump access](dump-access.md).
 - Evidence kind `crash`.
+- Evidence kind `async-calls`, which DM0010 cites for the calls it reports, in
+  place of a `counter`.
 - Subject kind `trace` and evidence kind `activity`: the distributed traces a
   finding's threads were working for.
 - Each finding gives `notChecked`: the problems it could also be that its rule

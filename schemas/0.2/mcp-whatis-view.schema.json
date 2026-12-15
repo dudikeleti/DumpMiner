@@ -409,7 +409,7 @@
             ]
           },
           "member": {
-            "description": "What the token names.",
+            "description": "What the token names: the table it is of.",
             "oneOf": [
               {
                 "const": "type",
@@ -424,17 +424,202 @@
                 "description": "A method definition (0x06…)."
               },
               {
+                "const": "type-reference",
+                "description": "A reference to a type of another assembly or module (0x01…)."
+              },
+              {
+                "const": "type-specification",
+                "description": "A type made of others, such as a generic instantiation or an array (0x1b…)."
+              },
+              {
+                "const": "member-reference",
+                "description": "A reference to a method or field of another type, assembly or instantiation (0x0a…)."
+              },
+              {
+                "const": "method-specification",
+                "description": "An instantiation of a generic method (0x2b…)."
+              },
+              {
+                "const": "standalone-signature",
+                "description": "A signature of local variables or of a call site (0x11…)."
+              },
+              {
+                "const": "user-string",
+                "description": "A string literal, as ldstr loads it (0x70…)."
+              },
+              {
+                "const": "parameter",
+                "description": "A method's parameter or return value (0x08…)."
+              },
+              {
+                "const": "property",
+                "description": "A property (0x17…)."
+              },
+              {
+                "const": "event",
+                "description": "An event (0x14…)."
+              },
+              {
+                "const": "module-reference",
+                "description": "A reference to another module, as P/Invoke names a native library (0x1a…)."
+              },
+              {
+                "const": "assembly-reference",
+                "description": "A reference to another assembly (0x23…)."
+              },
+              {
+                "const": "exported-type",
+                "description": "A type the assembly exports from another file or forwards to another assembly (0x27…)."
+              },
+              {
                 "type": "null"
               }
             ],
             "x-dumpminer-open": true
           },
           "name": {
-            "description": "The full name of what the token names: Namespace.Type, or Namespace.Type.Member.",
+            "description": "The full name of what the token names: Namespace.Type, or Namespace.Type.Member; for a signature, a type specification or a method instantiation, as IL assembly writes it; for an assembly reference, the assembly's full name; for a string literal, the token.",
             "type": [
               "string",
               "null"
             ]
+          },
+          "signature": {
+            "description": "The signature as IL assembly writes it: of a method, field, member reference, method instantiation or property; the type of a type specification, parameter or event's handlers; the local variables (.locals (…)) or the call site a standalone signature declares.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blob": {
+            "description": "The signature's bytes as the metadata stores them, in hexadecimal.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locals": {
+            "description": "The local variables a standalone signature declares, each with its part of the signature's bytes.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "A local variable of a method.",
+              "type": "object",
+              "properties": {
+                "index": {
+                  "description": "Its index, as ldloc takes it.",
+                  "type": "integer"
+                },
+                "type": {
+                  "description": "Its type, as IL assembly writes it; the signature's bytes in hexadecimal when it could not be read.",
+                  "type": "string"
+                },
+                "pinned": {
+                  "description": "Whether it pins what it references.",
+                  "type": "boolean"
+                },
+                "byRef": {
+                  "description": "Whether it is a managed reference (ref).",
+                  "type": "boolean"
+                },
+                "bytes": {
+                  "description": "Its part of the local variables' signature, in hexadecimal, as the metadata stores it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "type",
+                "pinned",
+                "byRef",
+                "bytes"
+              ]
+            }
+          },
+          "text": {
+            "description": "The text of a string literal (0x70…), its first 10,000 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "links": {
+            "description": "What else of the metadata the token leads to, each a value whatis takes: the definition a reference names in the module that defines it, the assemblies that forward it there, the type a member is declared in, a property's accessors. Set for metadata tokens only.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "Something a metadata token leads to.",
+              "type": "object",
+              "properties": {
+                "role": {
+                  "description": "How the token leads to it.",
+                  "oneOf": [
+                    {
+                      "const": "definition",
+                      "description": "The definition a reference, an instantiation or a forwarded type names, in the module that defines it."
+                    },
+                    {
+                      "const": "forwarded-by",
+                      "description": "A forwarder on the way to the definition: an assembly's exported type that sends the type to another assembly."
+                    },
+                    {
+                      "const": "scope",
+                      "description": "Where a reference points in its own module: the assembly or module reference a type reference names, the type reference a nested one is inside, the type or module a member reference belongs to, a generic type instantiated."
+                    },
+                    {
+                      "const": "declaring-type",
+                      "description": "The type a member, a nested type, a property or an event is declared in."
+                    },
+                    {
+                      "const": "method",
+                      "description": "The method a parameter belongs to, or the generic method an instantiation instantiates."
+                    },
+                    {
+                      "const": "type",
+                      "description": "The type of an event's handlers."
+                    },
+                    {
+                      "const": "getter",
+                      "description": "A property's get accessor."
+                    },
+                    {
+                      "const": "setter",
+                      "description": "A property's set accessor."
+                    },
+                    {
+                      "const": "adder",
+                      "description": "An event's add accessor."
+                    },
+                    {
+                      "const": "remover",
+                      "description": "An event's remove accessor."
+                    },
+                    {
+                      "const": "raiser",
+                      "description": "An event's raise method."
+                    }
+                  ],
+                  "x-dumpminer-open": true
+                },
+                "value": {
+                  "description": "It, as whatis takes it: a module's file name, ! and a token.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name: a type's or member's full name, IL assembly's text, or an assembly's name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "role",
+                "value",
+                "name"
+              ]
+            }
           }
         },
         "required": [
@@ -455,7 +640,12 @@
           "loaderHeap",
           "token",
           "member",
-          "name"
+          "name",
+          "signature",
+          "blob",
+          "locals",
+          "text",
+          "links"
         ]
       }
     },

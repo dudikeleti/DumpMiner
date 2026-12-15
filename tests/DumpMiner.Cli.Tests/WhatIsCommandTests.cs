@@ -40,6 +40,53 @@ public sealed class WhatIsCommandTests
     }
 
     [Fact]
+    public void Every_token_of_a_methods_IL_names_what_the_IL_shows()
+    {
+        string dump = CorpusDump(Case);
+        Frame frame = Read(AnalysisJsonContext.Default.ThreadReport, "threads", dump).Groups.SelectMany(g => g.Frames).First(f => f.Name.EndsWith(".Ledger.Transfer", StringComparison.Ordinal));
+        MethodIL il = Read(AnalysisJsonContext.Default.MethodReport, "method", dump, frame.InstructionPointer).IL!;
+
+        // The local signature, with the locals the method's body declares and their bytes.
+        WhatIsMeaning locals = First(dump, $"DumpMiner.Corpus.dll!{il.LocalSignature}");
+        Assert.Equal((WhatIsMember.StandaloneSignature, il.LocalSignatureBytes), (locals.Member, locals.Blob));
+        Assert.Equal(il.Locals, locals.Locals);
+        Assert.StartsWith(".locals (", locals.Signature, StringComparison.Ordinal);
+
+        // Each operand token names what IL assembly writes for the operand; a reference leads to its definition.
+        List<WhatIsLink> definitions = [];
+        foreach (ILInstruction instruction in il.Instructions.Where(static i => i.Token is not null && i.OpCode != "ldstr").DistinctBy(static i => i.Token))
+        {
+            WhatIsMeaning meaning = First(dump, $"DumpMiner.Corpus.dll!{instruction.Token}");
+            Assert.Equal((WhatIsKind.MetadataToken, instruction.Token), (meaning.Kind, meaning.Token));
+            Assert.Equal(instruction.Operand, meaning.Signature ?? meaning.Name);
+            definitions.AddRange(meaning.Links!.Where(static l => l.Role == WhatIsLinkRole.Definition));
+        }
+
+        // A method of the runtime's library, which the program names through System.Runtime, which forwards its type.
+        WhatIsLink library = Assert.Single(definitions.Where(static l => l.Value.StartsWith("System.Private.CoreLib.dll!0x06", StringComparison.Ordinal)).Take(1));
+        WhatIsMeaning method = First(dump, library.Value);
+        Assert.Equal((WhatIsMember.Method, library.Name), (method.Member, method.Name));
+    }
+
+    [Fact]
+    public void A_string_literal_and_a_reference_through_a_forwarder_are_named()
+    {
+        string dump = CorpusDump(Case);
+        WhatIsMeaning text = First(dump, "DumpMiner.Corpus.dll!0x70000001");
+        Assert.Equal((WhatIsMember.UserString, false), (text.Member, string.IsNullOrEmpty(text.Text)));
+
+        // A string token whose number is inside another string names nothing.
+        WhatIsReport inside = Read(AnalysisJsonContext.Default.WhatIsReport, "whatis", dump, "DumpMiner.Corpus.dll!0x70000002");
+        Assert.Empty(inside.Meanings);
+        Assert.Contains(inside.Notes, n => n.StartsWith("DumpMiner.Corpus.dll has no 0x70000002", StringComparison.Ordinal));
+
+        WhatIsMeaning reference = First(dump, "DumpMiner.Corpus.dll!0x23000001");
+        Assert.Equal(WhatIsMember.AssemblyReference, reference.Member);
+        Assert.StartsWith("System.Runtime, Version=", reference.Name, StringComparison.Ordinal);
+        Assert.Contains("the process loaded System.Runtime.dll", reference.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_object_and_a_field_inside_it_name_the_object()
     {
         string dump = CorpusDump(Case);

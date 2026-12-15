@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Breakable } from '../report/Breakable';
 import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { ObjectListReport, TypeReport } from '../host/protocol';
@@ -158,7 +159,10 @@ function Objects({ type, skip }: { type: string; skip: number }) {
         <section aria-labelledby="objects">
             <Crumbs place={{ kind: 'objects', type, skip }} type={type} />
             <h2 id="objects" tabIndex={-1}>
-                <span className="mono">{shortName(type)}</span> objects
+                <span className="mono">
+                    <Breakable text={shortName(type)} />
+                </span>{' '}
+                objects
             </h2>
             <TypeFacts type={type} />
             <Answered answer={answer} query={query} doing={`Finding the ${shortName(type)} objects: this walks the heap`}>
@@ -211,7 +215,12 @@ function ObjectTable({ type, report }: { type: string; report: ObjectListReport 
                                         <tr key={item.address}>
                                             <th scope="row">
                                                 <ObjectLink address={item.address} />
-                                                {item.type !== type && <span className="small mute mono"> {shortName(item.type)}</span>}
+                                                {item.type !== type && (
+                                                    <span className="small mute mono">
+                                                        {' '}
+                                                        <Breakable text={shortName(item.type)} />
+                                                    </span>
+                                                )}
                                             </th>
                                             <td className="num">{bytes(item.size)}</td>
                                             <td>{generationText(item.generation)}</td>

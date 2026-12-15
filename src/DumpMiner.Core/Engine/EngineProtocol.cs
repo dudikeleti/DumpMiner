@@ -97,8 +97,8 @@ public static class EngineProtocol
     public const string CompareObjects = "compare-objects";
 
     /// <summary>
-    /// Reads one thread's stack: <see cref="StackRequest"/> in, <see cref="StackReport"/> out. A thread ID the dump does
-    /// not have fails with <see cref="ErrorCode.UnknownThread"/>.
+    /// Reads one thread's stack, by its managed or operating system ID: <see cref="StackRequest"/> in,
+    /// <see cref="StackReport"/> out. A thread the dump does not have fails with <see cref="ErrorCode.UnknownThread"/>.
     /// </summary>
     public const string Stack = "stack";
 
@@ -476,10 +476,7 @@ public sealed record StackRequest
     /// <summary>The thread's managed ID; null when <see cref="OSThread"/> names the thread.</summary>
     public int? Thread { get; init; }
 
-    /// <summary>
-    /// The thread's operating system ID, for any thread of the dump, also one the runtime does not know; null when
-    /// <see cref="Thread"/> names the thread.
-    /// </summary>
+    /// <summary>Instead of <see cref="Thread"/>, the thread's operating system ID.</summary>
     public uint? OSThread { get; init; }
 
     /// <summary>Number of frames to leave out first, from the innermost.</summary>

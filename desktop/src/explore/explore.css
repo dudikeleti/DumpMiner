@@ -55,14 +55,9 @@
     order: 3;
 }
 
-/* Long .NET names wrap anywhere rather than widening the table past the window. */
+/* Long .NET names break at their dots (Breakable) rather than widening the table past the window. */
 table.explore-table {
     table-layout: auto;
-}
-
-table.explore-table th,
-table.explore-table td {
-    overflow-wrap: anywhere;
 }
 
 table.explore-table tbody th {
@@ -315,11 +310,6 @@ table.explore-table tr.part > th {
     font-weight: var(--weight-strong);
 }
 
-table.il td,
-table.native td {
-    overflow-wrap: anywhere;
-}
-
 .clauses li + li,
 .locals li + li {
     margin-block-start: 0.25rem;
@@ -327,6 +317,68 @@ table.native td {
 
 table.il td.small {
     white-space: nowrap;
+}
+
+/*
+ * The IL listing nests the lines of a protected block, filter or handler a level deeper, as IL assembly does, with a
+ * guide down each level so that a block's lines read as one; the lines that open and close a block are quieter.
+ */
+table.il .il-line {
+    display: block;
+    padding-inline-start: calc(var(--depth, 0) * 2ch);
+    background-image: repeating-linear-gradient(to right, transparent 0 0.5ch, var(--rule) 0.5ch calc(0.5ch + 1px), transparent calc(0.5ch + 1px) 2ch);
+    background-repeat: no-repeat;
+    background-size: calc(var(--depth, 0) * 2ch) 100%;
+}
+
+table.il tr.il-block > td {
+    padding-block: 0;
+}
+
+/*
+ * The clause the user marked: in the list, the wash of a followed claim; in the listing, a bar in the claim's color down
+ * the gutter of its blocks and their offsets in that color, so that the code keeps the colors it reads in. The frame's
+ * line keeps its own mark.
+ */
+.clauses li.marked {
+    background: var(--claim-wash);
+}
+
+table.explore-table tr.marked > :first-child {
+    border-inline-start: 3px solid var(--claim);
+}
+
+table.explore-table tr.marked > th .code-punct {
+    color: var(--claim);
+}
+
+table.explore-table tr.here.marked > th {
+    border-inline-start-color: var(--cause);
+}
+
+.locals-signature ul.locals {
+    margin: 0;
+    padding-inline-start: 2ch;
+}
+
+.locals-signature .locals li + li {
+    margin-block-start: 0;
+}
+
+table.stored-clauses thead th {
+    white-space: nowrap;
+}
+
+.token-meaning + .token-meaning {
+    margin-block-start: 1.5rem;
+}
+
+.token-meaning .signature,
+.token-meaning .string-literal {
+    margin-inline: 0;
+    padding: 0.5rem 0.75rem;
+    border-inline-start: 2px solid var(--rule);
+    white-space: pre-wrap;
 }
 
 .heap-nav ul {
@@ -437,8 +489,27 @@ table.frame-variable-table thead th {
 @media (forced-colors: active) {
     .thread-group .here,
     table.explore-table tr.here > :is(th, td),
+    .clauses li.marked,
     table.explore-table tr.differs > :is(th, td) {
         outline: 1px solid CanvasText;
         outline-offset: -1px;
     }
+}
+
+/* What a thread is for: a quiet tag beside a group's headline, not a cause. */
+.tag.role {
+    color: var(--text);
+    background: var(--surface-sunken);
+    font-weight: var(--weight-medium);
+}
+
+/* The state word's bits under it, one per line where the column is narrow. */
+.thread-rows .state-flags {
+    display: block;
+    min-inline-size: 12rem;
+}
+
+.thread-rows th .sort {
+    font-weight: inherit;
+    white-space: nowrap;
 }

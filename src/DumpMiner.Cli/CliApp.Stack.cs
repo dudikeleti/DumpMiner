@@ -2,17 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.CommandLine;
-using System.Globalization;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Reporting;
 
 namespace DumpMiner.Cli;
 
-/// <summary>The <c>stack</c> command: one thread's frames with their IL offsets, source lines and stack roots, and its native frames.</summary>
+/// <summary>The <c>stack</c> command: one thread's frames with their IL offsets, source lines and stack roots.</summary>
 internal sealed partial class CliApp
 {
-    private const string StackThreadHint = "Use a managed thread ID as `dumpminer threads` lists them, or an operating system thread ID with --os-thread.";
+    private const string StackThreadHint = "Use a managed thread ID (--thread) or an OS thread ID (--os-thread) as `dumpminer threads` lists them.";
 
     private FormattedCommand CreateStack(Argument<FileInfo> dump, Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
     {
@@ -20,16 +19,16 @@ internal sealed partial class CliApp
         var thread = new Option<int?>("--thread", "-t") { Description = "The thread's managed ID, as `threads` and findings give it." };
         var osThread = new Option<uint?>("--os-thread")
         {
-            Description = "Instead of --thread, the thread's operating system ID, in decimal or as 0x and hexadecimal digits: any thread of the dump, also one .NET does not know, whose frames are then all native.",
+            Description = "Instead of --thread, the thread's operating system ID, as `threads`, native debuggers and crash reports give it, such as 0x1e58 or 7768.",
             CustomParser = result =>
             {
                 string text = result.Tokens is [var token] ? token.Value : "";
-                if (ParseThreadId(text) is { } id)
+                if (StackReport.TryParseOSThreadId(text, out uint id))
                 {
                     return id;
                 }
 
-                result.AddError($"--os-thread must be a thread ID in decimal or as 0x and hexadecimal digits, not '{text}'.");
+                result.AddError($"The OS thread ID must be {StackReport.OSThreadIdFormat}, not '{text}'.");
                 return null;
             },
         };
@@ -38,7 +37,7 @@ internal sealed partial class CliApp
 
         var command = new Command(
             "stack",
-            "Show one thread's stack, innermost first: each managed frame's method, stack pointer, IL offset and source line, and the objects it keeps alive; on x64 Windows and Linux dumps also the native frames between them, by module and exported function.")
+            "Show one thread's stack, by its managed or OS thread ID, innermost first: each managed frame's method, stack pointer, IL offset and source line, and the objects it keeps alive; on x64 Windows and Linux dumps also the native frames between them, by module and exported function.")
         {
             dump,
             format,
@@ -52,7 +51,8 @@ internal sealed partial class CliApp
         AddAll(command, dumpOptions);
         command.Validators.Add(result =>
         {
-            if ((result.GetValue(thread) is null) == (result.GetValue(osThread) is null))
+            // Whether each was given: the value of one that does not parse is not read here, its own error says why.
+            if ((result.GetResult(thread) is null) == (result.GetResult(osThread) is null))
             {
                 result.AddError("Give either --thread or --os-thread.");
             }
@@ -72,9 +72,4 @@ internal sealed partial class CliApp
         });
         return new FormattedCommand(command, json, format);
     }
-
-    private static uint? ParseThreadId(string text) =>
-        text.AsSpan() is ['0', 'x' or 'X', .. var digits]
-            ? uint.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint hex) ? hex : null
-            : uint.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out uint value) ? value : null;
 }

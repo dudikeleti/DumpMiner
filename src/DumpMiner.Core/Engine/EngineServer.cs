@@ -541,15 +541,17 @@ public sealed class EngineServer : IDisposable
             throw new JsonRpcParamsException("skip and top must be 0 or more.");
         }
 
-        var options = new StackOptions { Skip = request.Skip, Top = request.Top };
+        if ((request.Thread is null) == (request.OSThread is null))
+        {
+            throw new JsonRpcParamsException("Give either thread or osThread.");
+        }
+
         try
         {
-            return (request.Thread, request.OSThread) switch
-            {
-                ({ } thread, null) => StackReport.Read(SessionOrFail(), thread, options, cancellationToken),
-                (null, { } osThread) => StackReport.ReadOSThread(SessionOrFail(), osThread, options, cancellationToken),
-                _ => throw new JsonRpcParamsException("Give either thread or osThread."),
-            };
+            var options = new StackOptions { Skip = request.Skip, Top = request.Top };
+            return request.Thread is { } managed
+                ? StackReport.Read(SessionOrFail(), managed, options, cancellationToken)
+                : StackReport.ReadOSThread(SessionOrFail(), request.OSThread!.Value, options, cancellationToken);
         }
         catch (UnknownThreadException ex)
         {

@@ -23,6 +23,7 @@ import {
     host,
     openPage,
     test,
+    WIDTHS,
 } from './support';
 
 interface CliReport {
@@ -193,8 +194,8 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
 }
 
 /**
- * Checks the report in both color schemes at every width, and each piece of evidence it cites in the drawer, which
- * must give focus back when it closes.
+ * Checks the report in both color schemes at every width, and each piece of evidence it cites in the drawer, with the
+ * rest of the finding's evidence opened in place, which must give focus back when it closes.
  */
 async function expectEveryState(page: Page): Promise<void> {
     // With every rule's advice and limits open, which are the longest texts of the report.
@@ -211,12 +212,15 @@ async function expectEveryState(page: Page): Promise<void> {
         await expect(drawer).toBeVisible();
         await expectAccessible(page);
         await expectNoOverflow(page, `evidence ${(await show.textContent()) ?? ''}`);
-        for (const more of await drawer.getByRole('region', { name: 'More evidence for this finding' }).getByRole('button').all()) {
-            const name = (await more.textContent()) ?? '';
+        const name = (await show.textContent()) ?? '';
+        for (const more of await drawer.getByRole('region', { name: "The rest of this finding's evidence" }).locator('details > summary').all()) {
             await more.click();
-            await expect(drawer).toHaveAccessibleName(name);
-            await expectAccessible(page);
-            await expectNoOverflow(page, `evidence ${name}`);
+        }
+
+        await expectAccessible(page);
+        for (const width of WIDTHS) {
+            await page.setViewportSize({ width, height: 900 });
+            await expectNoOverflow(page, `evidence ${name} with the rest of its finding open, ${String(width)} px`);
         }
 
         await page.keyboard.press('Escape');

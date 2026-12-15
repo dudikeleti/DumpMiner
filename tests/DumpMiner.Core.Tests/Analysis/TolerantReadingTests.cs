@@ -19,10 +19,10 @@ public sealed class TolerantReadingTests
     [
         nameof(CausalRelation), nameof(CodeItemKind), nameof(CodeLinkKind), nameof(CodeRegionKind), nameof(CodeTier), nameof(ComparedContent), nameof(CounterUnit), nameof(DacSource), nameof(DacVerification), nameof(DowngradeCode), nameof(DumpOS),
         nameof(ErrorCode), nameof(ExceptionClauseKind), nameof(ExplanationStatus), nameof(FrameKind), nameof(FrameVariablesNote), nameof(GCHandleKind), nameof(HeaderContent), nameof(ILToNativeKind), nameof(IlOffsetNote), nameof(InvestigationStatus), nameof(LoaderHeapKind), nameof(LocalAssemblyFolder), nameof(LockKind),
-        nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(MetadataTypeKind), nameof(MethodCompilation), nameof(MethodFoundBy), nameof(ModelProvider),
+        nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(MetadataTypeKind), nameof(MethodBodyFormat), nameof(MethodCompilation), nameof(MethodFoundBy), nameof(ModelProvider),
         nameof(DumpMiner.Modules.ModuleFileSource), nameof(NativeCodeMaker), nameof(NativeFrameSource), nameof(NativeFramesNote), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason),
         nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OutcomeReason), nameof(PlaceKind), nameof(ProgramAssemblySource), nameof(ReferenceKind), nameof(RejectionCode), nameof(RerunOutcome), nameof(RootKind), nameof(RuntimeDomainKind), nameof(RuntimeKind),
-        nameof(RuntimeOpenError), nameof(SandboxKind), nameof(SavedContent), nameof(SegmentKind), nameof(SlotCode), nameof(SourceNote), nameof(StackRootsNote), nameof(SubjectKind), nameof(DumpMiner.Diff.Trend), nameof(UnwindNote), nameof(WhatIsKind), nameof(WhatIsMember),
+        nameof(RuntimeOpenError), nameof(SandboxKind), nameof(SavedContent), nameof(SegmentKind), nameof(SlotCode), nameof(SourceNote), nameof(StackRootsNote), nameof(StackThreadNote), nameof(SubjectKind), nameof(ThreadApartment), nameof(ThreadGcMode), nameof(ThreadRole), nameof(ThreadStateBit), nameof(DumpMiner.Diff.Trend), nameof(UnwindNote), nameof(WhatIsKind), nameof(WhatIsLinkRole), nameof(WhatIsMember),
     ];
 
     private static IEnumerable<Type> ContractEnums => typeof(AnalysisReport).Assembly.GetTypes()

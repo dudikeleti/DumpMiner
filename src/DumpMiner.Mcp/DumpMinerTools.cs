@@ -89,7 +89,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                     McpArgumentsContext.Default.SaveObjectArguments, McpSchemas.SavedObjectView, openWorld: online, SaveObjectAsync) with { WritesFiles = true },
             ]),
             Define("list_threads", "List threads",
-                "List the live managed threads of an open dump, grouped by identical stack, most threads first, with each group's stack innermost first. Shows what every thread was doing, also where no rule found a problem. Paged.",
+                "List the threads of an open dump. By default the live managed threads grouped by identical stack, most threads first, with each group's stack innermost first: what every thread was doing, also where no rule found a problem. With view=table, every thread in a row, as SOS's clrthreads lists them: the threads the runtime knows, also those that ended, then the OS threads it does not know, each with its managed and OS thread ID, what it is for (main, finalizer, thread-pool worker or gate, timer...), state word and its bits, GC mode, lock count, apartment, allocation context, current exception and the stack signature of its group. Paged.",
                 McpArgumentsContext.Default.ListThreadsArguments, McpSchemas.ThreadList, openWorld: online, ListThreadsAsync),
             Define("list_locks", "List the locks threads wait for",
                 "List the locks that threads of an open dump wait for: each lock's object and kind, the thread that holds it, and the threads blocked acquiring it; and the threads blocked on a lock their stack does not identify. Covers monitors (the C# lock statement) and System.Threading.Lock; events, semaphores, tasks and reader-writer locks record no owner and are not listed. A thread's ID here is its managed thread ID, as list_threads gives it. Paged.",
@@ -131,7 +131,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "Compare two objects of an open dump's heap by address: two objects' fields matched by name, side by side with whether each holds the same bytes (a reference is equal when it is to the same object); two arrays of one type, or of references, element by element, with one page of the elements that differ; or two strings' lengths and the index where they first differ, never their text. Every field, element and character is compared; differences and notCompared count them. Objects of kinds that do not compare (a string and an array, say) give compared: none. Use it to see what sets two instances of a leaking type apart, or whether two buffers or caches hold the same data. The values of differing elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents; their indexes and counts stay.",
                 McpArgumentsContext.Default.CompareObjectsArguments, McpSchemas.ObjectComparisonView, openWorld: online, CompareObjectsAsync),
             Define("get_stack", "Show a thread's stack",
-                "Show one thread's stack by its managed thread ID, or by its operating system ID for any thread of the dump, innermost frame first: each frame's method (name, signature, module, metadata token, method descriptor), stack pointer, IL offset and source line, and the objects the frame keeps alive with the stack slot or register that holds each. On x64 Windows and Linux dumps also the native frames between them, each by module, offset and the exported function that holds it, with how it was found and why unwinding stopped where it did. Source lines come from the modules' portable PDBs, where the dump's modules were built, next to them, embedded, or in the symbol cache; a frame without one says why. Thread IDs come from list_threads, list_locks and findings. Source files are reduced to their names unless the user started the server with --include-paths. Paged.",
+                "Show one thread's stack by its managed thread ID or its OS thread ID, innermost frame first, with the thread's row of the thread table: each frame's method (name, signature, module, metadata token, method descriptor), stack pointer, IL offset and source line, and the objects the frame keeps alive with the stack slot or register that holds each. On x64 Windows and Linux dumps also the native frames between them, each by module, offset and the exported function that holds it, with how it was found and why unwinding stopped where it did. Source lines come from the modules' portable PDBs, where the dump's modules were built, next to them, embedded, or in the symbol cache; a frame without one says why. Thread IDs come from list_threads, list_locks and findings; OS thread IDs also from native debuggers and crash reports, and an OS thread the runtime does not know has only native frames, on platforms where those are read. Source files are reduced to their names unless the user started the server with --include-paths. Paged.",
                 McpArgumentsContext.Default.GetStackArguments, McpSchemas.StackView, openWorld: online, GetStackAsync),
             Define("get_method", "Show a method's IL and native code",
                 "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked; with list=native, its x64 or x86 instructions instead of the IL, each call or jump out of the method with the method or JIT helper it reaches, also through a precode or call counting stub. Instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
@@ -143,7 +143,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "Show the metadata of a module of an open dump, by its file name: its assembly name, version, MVID and attributes, the assemblies it references and whether the process loaded them, and its types in metadata order, each with its token, C# declaration, base type, member counts and the runtime's method table when the runtime loaded it; or of one type, by its full name or token: its declaration, base type, interfaces, attributes and layout, and its fields (with constants and explicit offsets), methods (with RVA, method descriptor for get_method and decompile, and whether the JIT compiled them), properties, events and nested types, each with its token. Types and members are paged. String constants and string arguments of attributes are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.GetMetadataArguments, McpSchemas.MetadataView, openWorld: online, GetMetadataAsync),
             Define("find_roots", "Find what keeps an object alive",
-                "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
+                "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. A thread's stack counts as one root, with each stack slot or register of its frames that holds a reference leading to the object (frame, method, stack pointer, slot as rbp-0x30), as SOS's gcroot lists them. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.FindRootsArguments, McpSchemas.RootPathView, openWorld: online, FindRootsAsync),
             Define("find_referrers", "Find what references an object",
                 "Find what references one object of an open dump, by address: the roots that reference it directly (a static or thread-static field, a GC handle, a thread's stack, the finalization queue), and the live objects that reference it, counted by type, each with the field or array element that holds it. With type, list only the referrers of that type, as byType names it. Only references between live objects are indexed, so an object that no root reaches has no referrers listed. It shares the walk of find_roots: the first of either walks the whole heap, which takes a while on a large dump. Paged.",
@@ -486,15 +486,18 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     {
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
         int maxFrames = InRange(arguments.MaxFrames, 1, Limits.MaxFrames, "maxFrames");
-        string query = $"list_threads\n{arguments.Handle}";
+        bool table = arguments.View == ThreadsView.Table;
+        string view = table ? "table" : "groups";
+        string query = table ? $"list_threads\n{arguments.Handle}\ntable" : $"list_threads\n{arguments.Handle}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         ThreadReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Threads, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.ThreadReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
         var redactor = Redactor();
-        ThreadGroupEvidence[] page = [.. report.Groups.Skip(offset).Take(maxItems).Select(g => (ThreadGroupEvidence)redactor.Evidence(g, maxFrames))];
-        Page position = Paging.PageOf(report.Groups.Count, offset, page.Length, query);
+        ThreadGroupEvidence[] page = table ? [] : [.. report.Groups.Skip(offset).Take(maxItems).Select(g => (ThreadGroupEvidence)redactor.Evidence(g, maxFrames))];
+        ThreadDetails[]? rows = table ? [.. report.ThreadList.Skip(offset).Take(maxItems).Select(t => redactor.Thread(t)!)] : null;
+        Page position = table ? Paging.PageOf(report.ThreadList.Count, offset, rows!.Length, query) : Paging.PageOf(report.Groups.Count, offset, page.Length, query);
         var document = new ThreadList
         {
             SchemaVersion = report.SchemaVersion,
@@ -502,16 +505,26 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Status = report.Status,
             ReasonCode = report.ReasonCode,
             Threads = report.Threads,
+            View = view,
             Page = position,
             Groups = page,
+            Rows = rows,
             Redactions = redactor.Redactions,
             Next =
             [
                 .. position.NextCursor is { } cursor
-                    ? [Next("list_threads", arguments.Handle, "More groups of threads follow.", ("cursor", cursor), ("maxItems", maxItems), ("maxFrames", maxFrames))]
+                    ? [table
+                        ? Next("list_threads", arguments.Handle, "More rows of the thread table follow.", ("view", view), ("cursor", cursor), ("maxItems", maxItems))
+                        : Next("list_threads", arguments.Handle, "More groups of threads follow.", ("cursor", cursor), ("maxItems", maxItems), ("maxFrames", maxFrames))]
                     : Array.Empty<NextCall>(),
-                .. report.Groups.Skip(offset).Take(page.Length).FirstOrDefault(g => g.Frames.Any(f => f.Kind == FrameKind.Managed)) is { Threads: [var first, ..] }
+                .. !table && report.Groups.Skip(offset).Take(page.Length).FirstOrDefault(g => g.Frames.Any(f => f.Kind == FrameKind.Managed)) is { Threads: [var first, ..] }
                     ? [Next("get_stack", arguments.Handle, "See a thread of the largest group that runs managed code frame by frame, with source lines and the objects each frame keeps alive.", ("thread", first.ManagedThreadId))]
+                    : Array.Empty<NextCall>(),
+                .. !table && offset == 0 && report.ThreadList.Count > 0
+                    ? [Next("list_threads", arguments.Handle, "See every thread in a table, as SOS's clrthreads lists them: OS ID, what each thread is for (finalizer, thread pool, timer...), state, GC mode and current exception, also for threads that ended and OS threads the runtime does not know.", ("view", "table"))]
+                    : Array.Empty<NextCall>(),
+                .. rows?.FirstOrDefault(r => r.CurrentException is not null) is { CurrentException: { } exception }
+                    ? [Next("get_object", arguments.Handle, "See the exception a thread on this page is throwing or handling.", ("address", exception.Address))]
                     : Array.Empty<NextCall>(),
             ],
         };
@@ -729,7 +742,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Status = report.Status,
             ReasonCode = report.ReasonCode,
             Value = report.Value,
-            Meanings = report.Meanings,
+            Meanings = redactor.Meanings(report.Meanings),
             Notes = report.Notes,
             Redactions = redactor.Redactions,
             Next = [.. report.Meanings.Select(m => NextOf(m, arguments.Handle)).OfType<NextCall>().DistinctBy(static n => $"{n.Tool} {n.Arguments.ToJsonString()}").Take(3)],
@@ -752,6 +765,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next("decompile", handle, "The method's C#.", ("target", $"{module}!{token}")),
         { Kind: WhatIsKind.MetadataToken, Member: WhatIsMember.Type, Module: { } module, Token: { } token } =>
             Next("get_metadata", handle, "The type's declaration and members.", ("target", $"{module}!{token}")),
+        { Kind: WhatIsKind.MetadataToken, Links: { } links } when links.FirstOrDefault(static l => l.Role == WhatIsLinkRole.Definition) is { } definition =>
+            definition.Value.Contains("!0x06", StringComparison.Ordinal) ? Next("decompile", handle, "The C# of the method the reference names.", ("target", definition.Value))
+            : definition.Value.Contains("!0x02", StringComparison.Ordinal) ? Next("get_metadata", handle, "The declaration and members of the type the reference names.", ("target", definition.Value))
+            : Next("what_is", handle, "What the reference names, in the module that defines it.", ("value", definition.Value)),
         _ => null,
     };
 
@@ -977,20 +994,27 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private async Task<ToolResult> GetStackAsync(GetStackArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        if ((arguments.Thread is null) == (arguments.OsThread is null))
+        uint? osThread = null;
+        if (arguments.OsThread is { } text)
         {
-            throw new ArgumentException("Give either thread or osThread.");
+            osThread = StackReport.TryParseOSThreadId(text, out uint id) ? id : throw new ArgumentException($"osThread must be {StackReport.OSThreadIdFormat}, not '{text}'.");
         }
 
-        string query = string.Create(CultureInfo.InvariantCulture, $"get_stack\n{arguments.Handle}\n{arguments.Thread}\n{arguments.OsThread}");
+        if ((arguments.Thread is null) == (osThread is null))
+        {
+            throw new ArgumentException("Give either thread, a managed thread ID, or osThread, an OS thread ID.");
+        }
+
+        string query = string.Create(CultureInfo.InvariantCulture, $"get_stack\n{arguments.Handle}\n{arguments.Thread}\n{osThread}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new StackRequest { Thread = arguments.Thread, OSThread = arguments.OsThread, Skip = offset, Top = maxItems };
+        var request = new StackRequest { Thread = arguments.Thread, OSThread = osThread, Skip = offset, Top = maxItems };
         StackReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Stack, request, EngineJsonContext.Default.StackRequest, AnalysisJsonContext.Default.StackReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
         var redactor = Redactor();
         Page? position = report.Frames is { } frames ? Paging.PageOf(frames.Total, offset, frames.Items.Count, query) : null;
+        (string Name, object? Value) which = arguments.Thread is { } managed ? ("thread", managed) : ("osThread", arguments.OsThread);
         var document = new StackView
         {
             SchemaVersion = report.SchemaVersion,
@@ -998,6 +1022,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Status = report.Status,
             ReasonCode = report.ReasonCode,
             Thread = report.Thread,
+            ThreadDetails = redactor.Thread(report.ThreadDetails),
+            ThreadNote = report.ThreadNote,
             Page = position,
             Frames = report.Frames is { } read ? [.. read.Items.Select(redactor.Frame)] : null,
             RootsNote = report.RootsNote,
@@ -1007,7 +1033,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position?.NextCursor is { } cursor
-                    ? [Next("get_stack", arguments.Handle, "More frames follow, toward the thread's start.", ("thread", arguments.Thread), ("osThread", (long?)arguments.OsThread), ("cursor", cursor), ("maxItems", maxItems))]
+                    ? [Next("get_stack", arguments.Handle, "More frames follow, toward the thread's start.", which, ("cursor", cursor), ("maxItems", maxItems))]
                     : Array.Empty<NextCall>(),
                 .. report.Thread?.CurrentException is { } exception
                     ? [Next("get_object", arguments.Handle, "See the exception the thread is throwing or handling.", ("address", exception.Address))]
@@ -1696,7 +1722,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         {
             ErrorCode.UnknownRule => error with { Hint = "Call list_rules to list the rules." },
             ErrorCode.UnknownMethod => error with { Hint = MethodReport.AddressHint },
-            ErrorCode.UnknownThread => error with { Hint = "Use a managed thread ID as list_threads, list_locks and findings give it." },
+            ErrorCode.UnknownThread => error with { Hint = "Use a managed thread ID as list_threads, list_locks and findings give it, or an OS thread ID as list_threads with view table gives it." },
             ErrorCode.EngineCrashed => error with { Hint = $"{error.Hint} Other calls still work, and the next call on this dump starts a new engine." },
             // The message quotes an exception, whose text can come from the dump; the server's log has it.
             ErrorCode.InternalError when !_settings.IncludeExceptionMessages => Logged(error) with { Message = "DumpMiner failed unexpectedly; the server's log on standard error has the details." },

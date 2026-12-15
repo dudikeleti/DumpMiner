@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport } from '../host/protocol';
+import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport, StackRootSlot } from '../host/protocol';
 import { Frames, PathSignature, Sos } from '../report/Evidence';
 import { bytes, count, hresult, plural, rootKind, rootName, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
@@ -16,6 +16,8 @@ import { ReferenceGraph } from './graphs/ReferenceGraph';
 import { ViewSwitch } from './graphs/ViewSwitch';
 import { codePlace, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
+import { Breakable } from '../report/Breakable';
+import { methodTitle, rootsNoteWords } from './threads';
 
 /** The most characters of a string the view asks for at once. */
 const TEXT_LIMIT = 1_048_576;
@@ -33,7 +35,14 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
         <section aria-labelledby="object">
             <Crumbs place={{ kind: 'object', address, elementOffset }} type={type} />
             <h2 id="object" tabIndex={-1}>
-                {type === null ? 'Object' : <span className="mono">{shortName(type)}</span>} at <span className="mono">{address}</span>
+                {type === null ? (
+                    'Object'
+                ) : (
+                    <span className="mono">
+                        <Breakable text={shortName(type)} />
+                    </span>
+                )}{' '}
+                at <span className="mono">{address}</span>
             </h2>
             {explorer !== null && (
                 <ViewSwitch
@@ -145,7 +154,12 @@ export function Value({ item, quote = false }: { item: Held; quote?: boolean }) 
             ) : (
                 <>
                     <ObjectLink address={item.address} />
-                    {item.objectType !== null && <span className="small mute mono"> {shortName(item.objectType)}</span>}
+                    {item.objectType !== null && (
+                        <span className="small mute mono">
+                            {' '}
+                            <Breakable text={shortName(item.objectType)} />
+                        </span>
+                    )}
                     {quote && item.objectType === 'System.String' && <Quoted address={item.address} />}
                 </>
             );
@@ -173,7 +187,12 @@ export function Quoted({ address }: { address: string }) {
         return null;
     }
 
-    return <span className="mono quoted"> “{text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text}”</span>;
+    return (
+        <span className="mono quoted">
+            {' '}
+            “<Breakable text={text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text} />”
+        </span>
+    );
 }
 
 function Fields({ fields }: { fields: readonly ObjectField[] }) {
@@ -207,11 +226,20 @@ function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
                     {fields.map((field, i) => (
                         <tr key={`${field.declaringType ?? ''}.${field.name}.${String(i)}`}>
                             <th scope="row" className="mono">
-                                {field.name}
-                                {field.declaringType !== null && <span className="small mute"> of {shortName(field.declaringType)}</span>}
+                                <span>
+                                    <Breakable text={field.name} />
+                                </span>
+                                {field.declaringType !== null && (
+                                    <span className="small mute">
+                                        {' '}
+                                        of <Breakable text={shortName(field.declaringType)} />
+                                    </span>
+                                )}
                             </th>
                             {expert && <td className="num mono small">0x{field.offset.toString(16)}</td>}
-                            <td className="mono small">{field.type === null ? <span className="mute">reference</span> : shortName(field.type)}</td>
+                            <td className="mono small">
+                                {field.type === null ? <span className="mute">reference</span> : <Breakable text={shortName(field.type)} />}
+                            </td>
                             <td>
                                 <Value item={field} quote />
                             </td>
@@ -485,6 +513,8 @@ function Liveness({ report }: { report: RootPathReport }) {
                     {report.roots.total === 1 ? 'One root reaches it' : `${count(report.roots.total)} roots reach it`}: a root is where the garbage collector
                     starts, such as a static field, a thread’s local variable or a GC handle, and what it references stays alive. For each, the shortest chain
                     of references from the root to it:
+                    {report.roots.items.some((p) => p.root.kind === 'stack') &&
+                        ' a thread’s stack counts as one root, with the slots of its frames that lead to it listed under it, where SOS’s gcroot counts each slot as a root.'}
                 </p>
             ) : (
                 <p>
@@ -516,11 +546,21 @@ function RootChain({ path }: { path: RootPath }) {
     return (
         <li className="root-path">
             <p>
-                <span className="small mute">{rootKind(path.root.kind)}</span>
-                {rootName(path.root) !== null && (
+                {path.thread !== null ? (
                     <>
-                        {' '}
-                        <span className="mono">{rootName(path.root)}</span>
+                        <span className="small mute">the local variables of</span>{' '}
+                        <ThreadLink id={path.thread.managedThreadId}>thread {path.thread.managedThreadId}</ThreadLink>
+                        {expert && <span className="small mute mono"> (OS 0x{path.thread.osThreadId.toString(16)})</span>}
+                    </>
+                ) : (
+                    <>
+                        <span className="small mute">{rootKind(path.root.kind)}</span>
+                        {rootName(path.root) !== null && (
+                            <>
+                                {' '}
+                                <span className="mono">{rootName(path.root)}</span>
+                            </>
+                        )}
                     </>
                 )}
                 {ROOT_LIFE[path.root.kind] !== undefined && <span className="small mute">, which {ROOT_LIFE[path.root.kind]}</span>}
@@ -540,6 +580,7 @@ function RootChain({ path }: { path: RootPath }) {
                     );
                 })}
             </ol>
+            {path.thread !== null && <StackSlots path={path} />}
             {expert && <PathSignature signature={path.signature} />}
             {cuts.length > 0 && (
                 <details className="what-if" open>
@@ -556,6 +597,62 @@ function RootChain({ path }: { path: RootPath }) {
         </li>
     );
 }
+
+/**
+ * The slots and registers of a stack root's frames that hold the object or one that leads to it, as SOS's gcroot lists
+ * them: the frame and its method, and how far from the object what the slot holds is.
+ */
+function StackSlots({ path }: { path: RootPath }) {
+    const expert = useExpert();
+    const slots = path.stackSlots;
+    if (slots === null) {
+        return path.stackSlotsNote === null ? null : <p className="small mute">{rootsNoteWords(path.stackSlotsNote)}</p>;
+    }
+
+    if (slots.length === 0) {
+        return (
+            <p className="small mute">
+                No reference a frame reports leads to it: the stack holds it through a word no frame accounts for, such as one left from an earlier call.
+            </p>
+        );
+    }
+
+    return (
+        <div className="small stack-slots">
+            <p>
+                {expert
+                    ? `${plural(slots.length, 'slot or register')} of its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it, each a root to gcroot:`
+                    : `${plural(slots.length, 'reference')} in its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it:`}
+            </p>
+            <ul className="plain">
+                {slots.map((slot) => (
+                    <li key={`${slot.stackPointer}-${slot.root.register ?? ''}-${slot.root.slot ?? ''}`}>
+                        Frame {slot.frameIndex}, <span className="mono">{methodTitle(slot.frame, slot.method?.signature ?? null, expert)}</span>
+                        {expert && (
+                            <span className="mute mono">
+                                {' '}
+                                sp {slot.stackPointer}, {slotPlace(slot)}
+                            </span>
+                        )}
+                        : {slotWords(slot)}
+                        {slot.length > 1 && slot.root.target !== null && (
+                            <>
+                                , <ObjectLink address={slot.root.target.address}>{shortName(slot.root.target.type)}</ObjectLink>
+                            </>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+}
+
+/** Where a slot is: the register and offset it is addressed from, with its address, or the register that holds the reference. */
+const slotPlace = ({ root }: StackRootSlot): string =>
+    root.slot === null ? `register ${root.register ?? 'not named'}` : root.register === null ? `slot ${root.slot}` : `${root.register} (${root.slot})`;
+
+/** What a slot holds, as far as the object goes. */
+const slotWords = (slot: StackRootSlot): string => (slot.length === 1 ? 'the object itself' : `an object ${plural(slot.length - 1, 'reference')} away from it`);
 
 type ObjectException = NonNullable<ObjectReport['exception']>;
 

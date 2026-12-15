@@ -1,19 +1,19 @@
 import { Fragment, useMemo, useState } from 'react';
 import { Button, Form, Input, Label, Tab, TabList, TabPanel, Tabs, TextField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { DecompileReport, ExceptionClause, ILInstruction, ILToNative, MethodRef, MethodReport, NativeInstruction } from '../host/protocol';
+import type { DecompileReport, ILInstruction, ILToNative, MethodRef, MethodReport, NativeInstruction } from '../host/protocol';
 import { Sos } from '../report/Evidence';
 import { count, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
+import { ilLabel, SHOWN, sourceOf } from './il';
+import { IL, type ILMark } from './ILView';
 import { JitView } from './JitView';
 import { useAnswer, useExplorer, useKept } from './context';
 import { lexCSharp, type CSharpKind } from './csharp';
 import { ask } from './explore-session';
 import { PlaceLink } from './links';
 import { codePlace, isAddress } from './places';
-
-/** How many instructions a listing shows before the user asks for the rest. */
-const SHOWN = 1000;
+import { Breakable } from '../report/Breakable';
 
 /** A method's C#, IL and native code, or a type's C#, read from the dump. */
 export function CodeView({ target }: { target: string | null }) {
@@ -117,7 +117,7 @@ function MethodCode({ address }: { address: string }) {
     const answer = useAnswer(explorer?.session ?? null, query);
     return (
         <Answered answer={answer} query={query} doing="Reading the method">
-            {(report) => <Method report={report} address={address} />}
+            {(report) => <Method key={address} report={report} address={address} />}
         </Answered>
     );
 }
@@ -127,18 +127,6 @@ const COMPILED: Record<NonNullable<MethodReport['compilation']>, string> = {
     'ahead-of-time': 'ahead of time, before the process ran (ReadyToRun, or NGen on .NET Framework)',
     'not-compiled': 'not compiled: the method had not run, or its code is not in the dump',
 };
-
-const SOURCE: Record<string, string> = {
-    dump: "the dump's memory",
-    'local-file': "the module's file on this machine, the same build",
-    'symbol-cache': "the module's file in the symbol cache, the same build",
-    'symbol-server': "the module's file from a symbol server, the same build",
-};
-
-const sourceOf = (source: string): string => SOURCE[source] ?? source;
-
-/** IL offsets as IL assembly writes them. */
-export const ilLabel = (offset: number): string => `IL_${offset.toString(16).padStart(4, '0')}`;
 
 const toBig = (address: string): bigint => BigInt(address);
 
@@ -172,6 +160,7 @@ export function ilCallIn(il: readonly ILInstruction[], map: readonly ILToNative[
 function Method({ report, address }: { report: MethodReport; address: string }) {
     const expert = useExpert();
     const [chosen, setShow] = useKept<string | null>('code.show', null);
+    const [mark, setMark] = useState<ILMark | null>(null);
     // Until the user picks a tab, the method opens on its C#, or on its IL when there is no C# to read.
     const decompiled = useAnswer(useExplorer()?.session ?? null, ask.decompile(report.method?.methodDesc ?? address));
     const show = chosen ?? (decompiled.status === 'done' && decompiled.result.code === null ? 'il' : 'csharp');
@@ -229,7 +218,10 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                     {callee !== null && (
                                         <>
                                             {' '}
-                                            to <span className="mono">{shortName(callee)}</span>
+                                            to{' '}
+                                            <span className="mono">
+                                                <Breakable text={shortName(callee)} />
+                                            </span>
                                         </>
                                     )}
                                     {ilCall !== undefined ? ` at ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}, at{' '}
@@ -261,13 +253,23 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     <CSharp target={method.methodDesc ?? address} method />
                 </TabPanel>
                 <TabPanel id="il">
-                    <IL report={report} here={ilCall?.offset ?? (at?.kind === 'il' ? at.ilOffset : null)} />
+                    <IL report={report} here={ilCall?.offset ?? (at?.kind === 'il' ? at.ilOffset : null)} mark={mark} onMark={setMark} />
                 </TabPanel>
                 <TabPanel id="native">
                     <Native report={report} here={fromFrame ? where : null} />
                 </TabPanel>
                 <TabPanel id="jit">
-                    <JitView report={report} here={fromFrame ? where : null} />
+                    <JitView
+                        report={report}
+                        here={fromFrame ? where : null}
+                        onILClause={(clause) => {
+                            const offset = report.il?.exceptionClauses[clause]?.tryOffset;
+                            if (offset !== undefined) {
+                                setMark({ clause, at: offset });
+                                setShow('il');
+                            }
+                        }}
+                    />
                 </TabPanel>
             </Tabs>
             {expert && (
@@ -306,243 +308,17 @@ function CallTarget({ target }: { target: NonNullable<NativeInstruction['target'
 
 export function MethodLink({ method }: { method: MethodRef }) {
     if (method.methodDesc === null) {
-        return <span className="mono">{shortName(method.name)}</span>;
+        return (
+            <span className="mono">
+                <Breakable text={shortName(method.name)} />
+            </span>
+        );
     }
 
     return (
         <PlaceLink to={codePlace(method.methodDesc)} mono>
-            {shortName(method.name)}
+            <Breakable text={shortName(method.name)} />
         </PlaceLink>
-    );
-}
-
-const CLAUSE: Record<ExceptionClause['kind'], string> = {
-    catch: 'catch',
-    filter: 'filter',
-    finally: 'finally',
-    fault: 'fault',
-};
-
-/** Which protected blocks and handlers an IL offset is in, as "try 1, finally 2". */
-export function blocksAt(clauses: readonly ExceptionClause[], offset: number): string {
-    const parts: string[] = [];
-    clauses.forEach((clause, i) => {
-        const n = String(i + 1);
-        if (offset >= clause.tryOffset && offset < clause.tryOffset + clause.tryLength) {
-            parts.push(`try ${n}`);
-        }
-
-        if (offset >= clause.handlerOffset && offset < clause.handlerOffset + clause.handlerLength) {
-            parts.push(`${CLAUSE[clause.kind]} ${n}`);
-        }
-    });
-    return parts.join(', ');
-}
-
-function IL({ report, here }: { report: MethodReport; here: number | null }) {
-    const [all, setAll] = useState(false);
-    const il = report.il;
-    if (il === null) {
-        return <p className="mute">{report.ilNote ?? 'The dump does not hold the method’s IL.'}</p>;
-    }
-
-    const shown = all ? il.instructions : il.instructions.slice(0, SHOWN);
-    return (
-        <>
-            <p>
-                IL is what the C# compiler made of the method; .NET compiles it to native code as the program runs. {plural(il.sizeBytes, 'byte')} of IL, read
-                from {sourceOf(il.source)}. At most {plural(il.maxStack, 'value')} on the evaluation stack;
-                {il.initLocals ? ' local variables start at zero.' : ' local variables are not cleared first.'}
-            </p>
-            {report.ilNote !== null && <p className="small mute">{report.ilNote}</p>}
-            <h4>Exception handlers</h4>
-            {il.exceptionClauses.length > 1 && <p className="small mute">Numbered as the compiler lists them: innermost first.</p>}
-            {il.exceptionClauses.length === 0 ? (
-                <p className="small mute">None: the method has no try block.</p>
-            ) : (
-                <>
-                    <ol className="clauses">
-                        {il.exceptionClauses.map((clause, i) => (
-                            <Clause key={i} clause={clause} number={i + 1} il={il} />
-                        ))}
-                    </ol>
-                    {here !== null && locksAt(il, here) !== null && <p className="small">{locksAt(il, here)}</p>}
-                </>
-            )}
-            <h4>Local variables</h4>
-            {il.locals.length === 0 ? (
-                <p className="small mute">None.</p>
-            ) : (
-                <>
-                    {il.localSignature !== null && <p className="small mute">Their signature&apos;s token is {il.localSignature}.</p>}
-                    <ul className="plain locals">
-                        {il.locals.map((local) => (
-                            <li key={local.index} className="mono">
-                                V_{local.index} {local.type}
-                                {local.byRef && ' (by reference)'}
-                                {local.pinned && ' (pinned)'}
-                            </li>
-                        ))}
-                    </ul>
-                </>
-            )}
-            <h4>Instructions</h4>
-            <div className="table-wrap">
-                <table className="changes explore-table il">
-                    <thead>
-                        <tr>
-                            <th scope="col">Offset</th>
-                            <th scope="col">Instruction</th>
-                            <th scope="col">Block</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {shown.map((instruction) => (
-                            <ILRow key={instruction.offset} instruction={instruction} clauses={il.exceptionClauses} here={instruction.offset === here} />
-                        ))}
-                    </tbody>
-                </table>
-            </div>
-            {shown.length < il.instructions.length && (
-                <Button className="react-aria-Button link" onPress={() => setAll(true)}>
-                    Show all {count(il.instructions.length)} instructions
-                </Button>
-            )}
-        </>
-    );
-}
-
-type MethodIL = NonNullable<MethodReport['il']>;
-
-/** The local variable an instruction stores to, as the listing names it: stloc.2 or stloc.s V_2 store to V_2. */
-const storedTo = (i: ILInstruction): string | undefined =>
-    /^stloc\.\d$/.test(i.opCode) ? `V_${i.opCode.slice(6)}` : /^stloc(\.s)?$/.test(i.opCode) ? (i.operand ?? undefined) : undefined;
-
-/** The argument an instruction loads, by its number or name in the listing: ldarg.1 loads argument 1. */
-const argumentOf = (i: ILInstruction | undefined): string | undefined =>
-    i === undefined ? undefined : /^ldarg\.\d$/.test(i.opCode) ? i.opCode.slice(6) : /^ldarg(\.s)?$/.test(i.opCode) ? (i.operand ?? undefined) : undefined;
-
-/**
- * A local variable by its name in the listing, with its type when the method's locals give it, and the argument it
- * copies when the method stores one argument in it and nothing else: V_2 (Banking.Account, a copy of argument 1).
- */
-function localName(il: MethodIL, local: string): string {
-    const type = il.locals.find((l) => `V_${l.index}` === local)?.type.replace(/^(class|valuetype) /, '');
-    const stores = il.instructions.flatMap((i, k) => (storedTo(i) === local ? [k] : []));
-    const argument = stores.length === 1 ? argumentOf(il.instructions[(stores[0] ?? 0) - 1]) : undefined;
-    const about = [...(type === undefined ? [] : [shortName(type)]), ...(argument === undefined ? [] : [`a copy of argument ${argument}`])];
-    return about.length === 0 ? local : `${local} (${about.join(', ')})`;
-}
-
-/** The number of the innermost other try block that holds a clause's try block, counted from 1; undefined at the top. */
-function outerOf(clauses: readonly ExceptionClause[], clause: ExceptionClause): number | undefined {
-    const end = clause.tryOffset + clause.tryLength;
-    const holders = clauses
-        .map((c, i) => ({ c, number: i + 1 }))
-        .filter(({ c }) => c !== clause && c.tryOffset <= clause.tryOffset && end <= c.tryOffset + c.tryLength && c.tryLength > clause.tryLength);
-    return holders.sort((a, b) => a.c.tryLength - b.c.tryLength)[0]?.number;
-}
-
-function Clause({ clause, number, il }: { clause: ExceptionClause; number: number; il: MethodIL }) {
-    const lock = lockOf(il.instructions, clause);
-    const outer = outerOf(il.exceptionClauses, clause);
-    return (
-        <li>
-            <b>
-                {CLAUSE[clause.kind]} {number}
-            </b>
-            {clause.catchType !== null && (
-                <>
-                    {' '}
-                    of <span className="mono">{clause.catchType}</span>
-                </>
-            )}
-            : the try block {span(il.instructions, clause.tryOffset, clause.tryLength)}
-            {outer !== undefined && `, inside try ${String(outer)}`}; the {clause.kind === 'filter' ? 'catch' : CLAUSE[clause.kind]} block{' '}
-            {span(il.instructions, clause.handlerOffset, clause.handlerLength)}
-            {clause.filterOffset !== null && <>, filtered from {ilLabel(clause.filterOffset)}</>}.
-            {lock !== undefined && ` A lock statement: it releases the lock on ${localName(il, lock.local)}, taken at ${ilLabel(lock.enter)}.`}
-        </li>
-    );
-}
-
-/** A range of IL from its first instruction to its last, as the listing shows them. */
-function span(il: readonly ILInstruction[], offset: number, length: number): string {
-    const last = il.findLast((i) => i.offset >= offset && i.offset < offset + length)?.offset ?? offset + length - 1;
-    return `${ilLabel(offset)} to ${ilLabel(last)}`;
-}
-
-/** The local variable an instruction loads, as the listing names it: ldloc.2 or ldloc.s V_2 load V_2. */
-const localOf = (i: ILInstruction | undefined): string | undefined =>
-    i === undefined
-        ? undefined
-        : /^ldloc\.\d$/.test(i.opCode)
-          ? `V_${i.opCode.slice(6)}`
-          : /^ldloc(\.s)?$/.test(i.opCode)
-            ? (i.operand ?? undefined)
-            : undefined;
-
-/**
- * The lock a finally releases when it is a lock statement's: the local whose object it passes to Monitor.Exit, and the
- * Monitor.Enter that takes it, in the try or just before it. Undefined for any other finally.
- */
-export function lockOf(il: readonly ILInstruction[], clause: ExceptionClause): { local: string; enter: number } | undefined {
-    if (clause.kind !== 'finally') {
-        return undefined;
-    }
-
-    const end = clause.handlerOffset + clause.handlerLength;
-    const handler = il.filter((i) => i.offset >= clause.handlerOffset && i.offset < end);
-    const exit = handler.findIndex((i) => i.opCode === 'call' && (i.operand ?? '').endsWith('.Monitor::Exit(object)'));
-    const local = localOf(handler[exit - 1]);
-    const enter = il.find(
-        (i) =>
-            i.offset >= clause.tryOffset - 8 &&
-            i.offset < clause.tryOffset + clause.tryLength &&
-            i.opCode === 'call' &&
-            (i.operand ?? '').includes('.Monitor::Enter('),
-    );
-    return local === undefined || enter === undefined ? undefined : { local, enter: enter.offset };
-}
-
-/** What the locks of a method's lock statements are at an IL offset: the ones it holds there, and the one it is taking. */
-function locksAt(il: MethodIL, here: number): string | null {
-    const locks = il.exceptionClauses
-        .flatMap((c) => (c.tryOffset <= here && here < c.tryOffset + c.tryLength ? [lockOf(il.instructions, c)] : []))
-        .filter((l) => l !== undefined);
-    const held = locks.filter((l) => l.enter < here).map((l) => `the lock on ${localName(il, l.local)}, taken at ${ilLabel(l.enter)},`);
-    const taking = locks.filter((l) => l.enter === here).map((l) => `the lock on ${localName(il, l.local)}`);
-    const parts = [...(held.length > 0 ? [`holds ${held.join(' and ')}`] : []), ...(taking.length > 0 ? [`is taking ${taking.join(' and ')}`] : [])];
-    return parts.length === 0 ? null : `At the frame, the method ${parts.join(' and ')}`.replace(/,$/, '') + '.';
-}
-
-/**
- * The class that colors an IL instruction's operand by what the engine says it is: a quoted string or a number; a branch
- * target, a local and what a token names keep the color of text.
- */
-export function ilOperandClass(instruction: ILInstruction): string | null {
-    const operand = instruction.operand ?? '';
-    return operand.startsWith('"') ? 'code-string' : instruction.token === null && /^-?\d/.test(operand) ? 'code-number' : null;
-}
-
-function ILRow({ instruction, clauses, here }: { instruction: ILInstruction; clauses: readonly ExceptionClause[]; here: boolean }) {
-    return (
-        <tr className={here ? 'here' : undefined}>
-            <th scope="row" className="mono">
-                <span className="code-punct">{ilLabel(instruction.offset)}</span>
-                {here && <span className="tag">The frame</span>}
-            </th>
-            <td className="mono">
-                {instruction.opCode}
-                {instruction.operand !== null && (
-                    <>
-                        {' '}
-                        <span className={ilOperandClass(instruction) ?? undefined}>{instruction.operand}</span>
-                    </>
-                )}
-            </td>
-            <td className="small">{blocksAt(clauses, instruction.offset)}</td>
-        </tr>
     );
 }
 
@@ -617,7 +393,9 @@ function NativeRow({ instruction, expert, here }: { instruction: NativeInstructi
                 {at && <span className="tag">The frame</span>}
             </th>
             {expert && <td className="mono small code-punct">{instruction.bytes}</td>}
-            <td className="mono">{instruction.text}</td>
+            <td className="mono">
+                <Breakable text={instruction.text} />
+            </td>
             <td>{instruction.target !== null && <CallTarget target={instruction.target} />}</td>
         </tr>
     );
@@ -717,20 +495,24 @@ function ReadOnThisMachine({ assemblies }: { assemblies: readonly LocalAssembly[
                     {ordered.map((assembly) => (
                         <tr key={assembly.name}>
                             <th scope="row" className="mono">
-                                {assembly.name}
+                                <Breakable text={assembly.name} />
                             </th>
                             <td>
-                                <span className="mono">{assembly.version ?? 'unknown'}</span>
+                                <span className="mono nowrap">{assembly.version ?? 'unknown'}</span>
                                 {assembly.requestedVersion !== null && assembly.version !== null && assembly.requestedVersion !== assembly.version && (
                                     <span className="small mute"> {requested(assembly.requestedVersion, assembly.version)}</span>
                                 )}
                             </td>
-                            <td>{why(assembly)}</td>
+                            <td>
+                                <Breakable text={why(assembly)} />
+                            </td>
                             <td>
                                 <Forwards assembly={assembly} />
                             </td>
                             <td>
-                                <span className="mono small">{assembly.path}</span>
+                                <span className="mono small">
+                                    <Breakable text={assembly.path} />
+                                </span>
                                 <span className="small mute">
                                     {' '}
                                     {assembly.folder === 'runtime'
@@ -788,14 +570,23 @@ function Forwards({ assembly }: { assembly: LocalAssembly }) {
     const to = assembly.forwardsTo.join(', ');
     return (
         <>
-            {plural(assembly.forwardedTypes, 'type')}, to <span className="mono">{to}</span>
+            {plural(assembly.forwardedTypes, 'type')}, to{' '}
+            <span className="mono">
+                <Breakable text={to} />
+            </span>
             {assembly.forwardedTypesUsed.length > 0 && (
                 <details>
                     <summary>{count(assembly.forwardedTypesUsed.length)} of them the module names</summary>
                     <ul className="small">
                         {assembly.forwardedTypesUsed.map((type) => (
                             <li key={type.type}>
-                                <span className="mono">{type.type}</span> lives in <span className="mono">{type.to}</span>
+                                <span className="mono">
+                                    <Breakable text={type.type} />
+                                </span>{' '}
+                                lives in{' '}
+                                <span className="mono">
+                                    <Breakable text={type.to} />
+                                </span>
                             </li>
                         ))}
                     </ul>

@@ -5,12 +5,13 @@ import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/prot
 import { useExpert, useShowCheckIds } from '../app/expert';
 import { kindLabel, roleLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
-import { EvidenceDrawer, evidenceTitle, type OpenEvidence } from './Evidence';
+import { EvidenceDrawer, evidenceTitle, hasBody, type OpenEvidence } from './Evidence';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help } from './Help';
 import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText } from './reasons';
+import { Breakable } from './Breakable';
 
 type Open = (open: OpenEvidence) => void;
 
@@ -48,7 +49,7 @@ export function Report({
                 <h2 id="verdict">Verdict</h2>
                 {!sentenceSaysKind(report.verdict.kind) && <p className={`kind ${report.verdict.kind}`}>{verdictKind(report)}</p>}
                 <Headline report={report} lead={lead} onOpen={setOpen} />
-                {lead?.message.arguments.some((a) => a.evidenceId !== null) === true && (
+                {lead?.message.arguments.some((a) => a.evidenceId !== null && opens(report, a.evidenceId)) === true && (
                     <p className="small mute">Underlined words open the evidence from the dump.</p>
                 )}
                 <CompareLead ruleId={lead?.ruleId} />
@@ -67,7 +68,8 @@ export function Report({
                     <ul className="plain">
                         {separate.map((finding) => (
                             <li key={finding.id}>
-                                <span className={`role ${finding.role}`}>{roleLabel(finding.role)}</span> <Message finding={finding} onOpen={setOpen} />{' '}
+                                <span className={`role ${finding.role}`}>{roleLabel(finding.role)}</span>{' '}
+                                <Message report={report} finding={finding} onOpen={setOpen} />{' '}
                                 <AskButton place={{ kind: 'finding', value: finding.id }} question={EXPLAIN_FINDING}>
                                     Explain this finding
                                 </AskButton>
@@ -83,7 +85,7 @@ export function Report({
                     <RuledOut report={report} catalog={catalog} />
                 </div>
             )}
-            <EvidenceDrawer report={report} open={open} onOpen={setOpen} onClose={() => setOpen(null)} />
+            <EvidenceDrawer report={report} open={open} onClose={() => setOpen(null)} />
         </>
     );
 }
@@ -147,19 +149,29 @@ function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Find
     return (
         <p className="sentence">
             {text.slice(0, at)}
-            <Message finding={lead} onOpen={onOpen} />
+            <Message report={report} finding={lead} onOpen={onOpen} />
             <span className="tail">{text.slice(at + lead.message.text.length)}</span>
         </p>
     );
 }
 
-/** A finding's sentence, in which each argument that cites evidence opens it. */
-export function Message({ finding, onOpen }: { finding: Finding; onOpen: Open }) {
+/** A finding's sentence, in which each argument that cites evidence with more to show opens it. */
+export function Message({ report, finding, onOpen }: { report: AnalysisReport; finding: Finding; onOpen: Open }) {
     return messageSegments(finding).map((segment, i) => {
         const evidenceId = segment.argument?.evidenceId;
-        return evidenceId == null ? segment.text : <Claim key={i} text={segment.text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />;
+        return evidenceId == null || !opens(report, evidenceId) ? (
+            segment.text
+        ) : (
+            <Claim key={i} text={segment.text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />
+        );
     });
 }
+
+/** Whether a claim's evidence has more to show than the claim: a count that the sentence already states has not. */
+const opens = (report: AnalysisReport, evidenceId: string): boolean => {
+    const evidence = report.evidence[evidenceId];
+    return evidence !== undefined && hasBody(evidence);
+};
 
 /**
  * A claim that opens its evidence. A span rather than a button, so that a long claim wraps with the sentence instead
@@ -256,7 +268,8 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                 {stations.map(({ finding, via, twins }, station) => {
                     // An unproven lead must not look like a proven cause.
                     const unproven = finding.id === lead && report.verdict.kind === 'inconclusive';
-                    const first = finding.evidenceIds.find((id) => id in report.evidence);
+                    // The first piece with more to show than its title, else the first.
+                    const first = finding.evidenceIds.find((id) => opens(report, id)) ?? finding.evidenceIds.find((id) => id in report.evidence);
                     const evidence = first === undefined ? undefined : report.evidence[first];
                     const rule = catalog.rules.find((r) => r.id === finding.ruleId);
                     const gloss = rule === undefined ? null : ruleGloss(rule.description);
@@ -295,7 +308,7 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                             )}
                             {first !== undefined && evidence !== undefined && (
                                 <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: first, findingId: finding.id })}>
-                                    Show the evidence: {evidenceTitle(evidence)}
+                                    Show the evidence: <Breakable text={evidenceTitle(evidence)} />
                                 </Button>
                             )}{' '}
                             <AskButton place={{ kind: 'finding', value: finding.id }} question={EXPLAIN_FINDING}>

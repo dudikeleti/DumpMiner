@@ -4,6 +4,7 @@ import { useExpert } from '../app/expert';
 import type { FrameVariable, StackFrame } from '../host/protocol';
 import { plural, shortName } from '../report/format';
 import { Value } from './ObjectView';
+import { Breakable } from '../report/Breakable';
 
 const FRAME_NOTES: Record<NonNullable<StackFrame['variablesNote']>, string> = {
     'not-walked': 'Its arguments and locals are not read: the runtime’s data access library, which reads them, walked no frame here.',
@@ -125,7 +126,9 @@ function VariableTable({ frame, args, locals }: { frame: StackFrame; args: reado
                                 <th scope="row" className="mono">
                                     {variable.name ?? <span className="mute">{group.unnamed(variable)}</span>}
                                 </th>
-                                <td className="mono">{variable.type === null ? <span className="mute">not known</span> : shortName(variable.type)}</td>
+                                <td className="mono">
+                                    {variable.type === null ? <span className="mute">not known</span> : <Breakable text={shortName(variable.type)} />}
+                                </td>
                                 <td>
                                     <VariableValue variable={variable} />
                                 </td>

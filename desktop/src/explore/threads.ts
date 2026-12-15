@@ -1,4 +1,4 @@
-import type { HeldLock, ThreadGroup } from '../host/protocol';
+import type { HeldLock, StackReport, ThreadDetails, ThreadGroup, ThreadReport, ThreadRole } from '../host/protocol';
 import { isUserFrame, shortName } from '../report/format';
 
 /**
@@ -39,10 +39,11 @@ export function lockCycles(locks: readonly HeldLock[]): { threads: ReadonlySet<n
 }
 
 /**
- * Whether a group of threads matches what the user typed: one of its threads' ID, or text in its title or in a frame's
- * method or module, ignoring case. Empty text matches every group.
+ * Whether a group of threads matches what the user typed: one of its threads' ID or OS thread ID (`0x1e58`), text in a
+ * thread's name or role, or text in its title or in a frame's method or module, ignoring case. Empty text matches every
+ * group.
  */
-export function groupMatches(group: ThreadGroup, text: string): boolean {
+export function groupMatches(group: ThreadGroup, text: string, details: ReadonlyMap<number, ThreadDetails> = new Map()): boolean {
     const wanted = text.trim().toLowerCase();
     if (wanted === '') {
         return true;
@@ -52,10 +53,69 @@ export function groupMatches(group: ThreadGroup, text: string): boolean {
         return true;
     }
 
+    if (/^0x[0-9a-f]+$/.test(wanted) && group.threads.some((t) => t.osThreadId === Number.parseInt(wanted, 16))) {
+        return true;
+    }
+
+    const said = group.threads.flatMap((t) => {
+        const row = details.get(t.managedThreadId);
+        return row === undefined ? [] : [...(row.name === null ? [] : [row.name]), ...row.roles.flatMap((r) => roleWords(r) ?? [])];
+    });
     return (
+        said.some((words) => words.toLowerCase().includes(wanted)) ||
         group.title.toLowerCase().includes(wanted) ||
         group.frames.some((frame) => frame.name.toLowerCase().includes(wanted) || (frame.module?.toLowerCase().includes(wanted) ?? false))
     );
+}
+
+const ROLE_WORDS: Record<ThreadRole, string> = {
+    main: 'main thread',
+    finalizer: 'finalizer',
+    gc: 'garbage collector',
+    'thread-pool-worker': 'thread-pool worker',
+    'thread-pool-io': 'thread-pool I/O',
+    'thread-pool-gate': 'thread-pool gate',
+    'thread-pool-wait': 'thread-pool wait',
+    'thread-pool-io-poller': 'I/O poller',
+    timer: 'timer thread',
+    'socket-engine': 'socket engine',
+};
+
+/** What a thread is for, in a few words; null for a role of a newer engine, which the report says to treat as none. */
+export const roleWords = (role: string): string | null => (Object.hasOwn(ROLE_WORDS, role) ? ROLE_WORDS[role as ThreadRole] : null);
+
+/** The rows of the thread table for the threads that run, by managed ID: the rows the groups' threads have. */
+export function runningThreads(report: ThreadReport): ReadonlyMap<number, ThreadDetails> {
+    return new Map(report.threadList.flatMap((t) => (t.managedThreadId !== null && t.isAlive ? [[t.managedThreadId, t] as const] : [])));
+}
+
+/** What the threads of a group are, said once for the group: the roles and name all of them share, and each one's own besides. */
+export interface GroupRoles {
+    /** The roles every thread of the group has, in words. */
+    readonly shared: readonly string[];
+    /** The name every thread of the group has; null when they have different names or none. */
+    readonly name: string | null;
+    /** For each thread with more to say: its name when the group shares none, and the roles only it has. */
+    readonly own: ReadonlyMap<number, readonly string[]>;
+}
+
+export function groupRoles(threads: ThreadGroup['threads'], details: ReadonlyMap<number, ThreadDetails>): GroupRoles {
+    const rows = threads.map((t) => details.get(t.managedThreadId));
+    const words = (row: ThreadDetails | undefined): string[] => (row?.roles ?? []).flatMap((r) => roleWords(r) ?? []);
+    const [first, ...rest] = rows;
+    const shared = words(first).filter((w) => rest.every((row) => words(row).includes(w)));
+    const names = new Set(rows.map((row) => row?.name ?? null));
+    const name = names.size === 1 && threads.length > 1 ? (first?.name ?? null) : null;
+    const own = new Map<number, string[]>();
+    threads.forEach((t, i) => {
+        const row = rows[i];
+        const ownName = name === null ? (row?.name ?? null) : null;
+        const said = [...(ownName === null ? [] : [`“${ownName}”`]), ...words(row).filter((w) => !shared.includes(w))];
+        if (said.length > 0) {
+            own.set(t.managedThreadId, said);
+        }
+    });
+    return { shared, name, own };
 }
 
 /**
@@ -79,4 +139,28 @@ export function groupHeadline(group: ThreadGroup): { headline: string; top: stri
     return called === undefined
         ? { headline: `${threads} in ${method}`, top: null }
         : { headline: `${threads} in ${method}, in a call to ${shortName(called.name)}`, top };
+}
+
+/**
+ * A method by its name and signature: in the expert view the whole signature, otherwise the name with the types of its
+ * parameters without their namespaces, enough to tell overloads apart: `Shop.Ledger.Transfer(Account, Account)`.
+ */
+export function methodTitle(name: string, signature: string | null, expert: boolean): string {
+    if (!signature?.startsWith(name)) {
+        return name;
+    }
+
+    return expert ? signature : name + signature.slice(name.length).replace(/\b(?:[A-Za-z_]\w*\.)+(?=[A-Za-z_])/g, '');
+}
+
+const ROOTS_NOTES: Record<NonNullable<StackReport['rootsNote']>, string> = {
+    'exception-dispatch':
+        'The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier, and reading them there crashes the runtime’s reader, as it crashes SOS’s gcroot. .NET 11 reads them.',
+    'no-thread-context':
+        'This thread’s stack cannot be read: a stack is walked from the registers the dump saved for the thread, and the dump holds none for this one.',
+};
+
+/** Why the frames' roots, or the frames themselves, were not read; a note from a newer engine gets a plain sentence. */
+export function rootsNoteWords(note: string): string {
+    return Object.hasOwn(ROOTS_NOTES, note) ? ROOTS_NOTES[note as keyof typeof ROOTS_NOTES] : 'The objects the frames keep alive are not read.';
 }

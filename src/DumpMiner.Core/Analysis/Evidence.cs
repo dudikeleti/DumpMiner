@@ -19,6 +19,7 @@ namespace DumpMiner.Analysis;
 [JsonDerivedType(typeof(GcStateEvidence), "gc-state")]
 [JsonDerivedType(typeof(CrashEvidence), "crash")]
 [JsonDerivedType(typeof(ActivityEvidence), "activity")]
+[JsonDerivedType(typeof(AsyncCallsEvidence), "async-calls")]
 public abstract record Evidence
 {
     /// <summary>One line that describes the evidence, such as "2 threads blocked in Monitor.Enter".</summary>
@@ -340,6 +341,32 @@ public sealed record ActivityEvidence : Evidence
 
     /// <summary>The thread the activity was current on.</summary>
     public required ThreadRef Thread { get; init; }
+}
+
+/// <summary>Calls of an async method that wait for a task, each named by the object that holds it and the task it awaits.</summary>
+public sealed record AsyncCallsEvidence : Evidence
+{
+    /// <summary>The most calls listed; <see cref="Count"/> counts them all.</summary>
+    public const int MaxCalls = 100;
+
+    /// <summary><c>Namespace.Type.Method</c> of the async method, the same name frames use.</summary>
+    public required string Method { get; init; }
+
+    /// <summary>How many calls wait, which can be more than the calls listed.</summary>
+    public required int Count { get; init; }
+
+    /// <summary>The calls by address, at most the first 100.</summary>
+    public required IReadOnlyList<AsyncCall> Calls { get; init; }
+}
+
+/// <summary>One call of an async method that waits for a task.</summary>
+public sealed record AsyncCall
+{
+    /// <summary>The object that holds the call: the runtime's box of its state machine, or the state machine itself.</summary>
+    public required ObjectRef Call { get; init; }
+
+    /// <summary>The task the call awaits.</summary>
+    public required ObjectRef Awaits { get; init; }
 }
 
 /// <summary>A reference to a managed thread.</summary>

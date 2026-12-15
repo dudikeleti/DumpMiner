@@ -299,6 +299,49 @@
             "null"
           ]
         },
+        "localSignatureBytes": {
+          "description": "The bytes of the signature of the local variables as the metadata stores them, in hexadecimal; null when the method has none or the metadata could not be read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "header": {
+          "description": "The method body's header as the module stores it: tiny or fat, and its bytes.",
+          "type": "object",
+          "properties": {
+            "format": {
+              "description": "Tiny, one byte, or fat, twelve.",
+              "oneOf": [
+                {
+                  "const": "tiny",
+                  "description": "One byte: code of at most 63 bytes, at most 8 stack values, no local variables, no exception clauses."
+                },
+                {
+                  "const": "fat",
+                  "description": "Twelve bytes: flags, the most stack values, the code's size and the local variables' signature."
+                }
+              ],
+              "x-dumpminer-open": true
+            },
+            "bytes": {
+              "description": "The header's bytes in hexadecimal, as the module stores them.",
+              "type": "string"
+            },
+            "flags": {
+              "description": "The fat header's flags, its first 12 bits: the format (0x3), whether exception sections follow the code (MoreSects, 0x8) and whether local variables start zeroed (InitLocals, 0x10); null for a tiny header.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "format",
+            "bytes",
+            "flags"
+          ]
+        },
         "metadataSource": {
           "description": "Where the names in operands, clauses and locals came from; null when the module's metadata could not be read, and they are tokens.",
           "oneOf": [
@@ -352,13 +395,18 @@
                   "string",
                   "null"
                 ]
+              },
+              "bytes": {
+                "description": "Its bytes in hexadecimal, opcode then operand, as the method body stores them.",
+                "type": "string"
               }
             },
             "required": [
               "offset",
               "opCode",
               "operand",
-              "token"
+              "token",
+              "bytes"
             ]
           }
         },
@@ -420,6 +468,25 @@
                   "integer",
                   "null"
                 ]
+              },
+              "flags": {
+                "description": "The clause's flags as stored: 0 for a catch, 1 for a filter (COR_ILEXCEPTION_CLAUSE_FILTER), 2 for a finally, 4 for a fault.",
+                "type": "integer"
+              },
+              "classToken": {
+                "description": "The metadata token of the type a catch clause handles, as stored; null for other clauses.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fat": {
+                "description": "Whether the clause is stored in the fat form, 24 bytes, rather than the small one, 12.",
+                "type": "boolean"
+              },
+              "bytes": {
+                "description": "The clause's bytes in hexadecimal, as the method body stores them.",
+                "type": "string"
               }
             },
             "required": [
@@ -429,7 +496,11 @@
               "handlerOffset",
               "handlerLength",
               "catchType",
-              "filterOffset"
+              "filterOffset",
+              "flags",
+              "classToken",
+              "fat",
+              "bytes"
             ]
           }
         },
@@ -455,13 +526,18 @@
               "byRef": {
                 "description": "Whether it is a managed reference (ref).",
                 "type": "boolean"
+              },
+              "bytes": {
+                "description": "Its part of the local variables' signature, in hexadecimal, as the metadata stores it.",
+                "type": "string"
               }
             },
             "required": [
               "index",
               "type",
               "pinned",
-              "byRef"
+              "byRef",
+              "bytes"
             ]
           }
         }
@@ -473,6 +549,8 @@
         "maxStack",
         "initLocals",
         "localSignature",
+        "localSignatureBytes",
+        "header",
         "metadataSource",
         "instructions",
         "exceptionClauses",
@@ -925,6 +1003,14 @@
           "duplicate": {
             "description": "Whether the runtime lists the clause again for code compiled apart: for a handler that is a funclet, as runtimes before .NET 9 do, or for a finally the JIT compiler also copied into the protected code, whose own protected code is then empty and starts where its handler does.",
             "type": "boolean"
+          },
+          "ilClause": {
+            "description": "The IL clause it was compiled from, by its index in ExceptionClauses: the clause of that kind whose blocks hold the IL offsets the native blocks start at, the innermost when several do. Null when the IL was not read, the runtime kept no map from IL to native code, or no clause matches, as for a clause of an inlined method.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [
@@ -936,7 +1022,8 @@
           "filterStart",
           "catchType",
           "catchesAll",
-          "duplicate"
+          "duplicate",
+          "ilClause"
         ]
       }
     },

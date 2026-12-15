@@ -19,6 +19,7 @@ import {
     expectThreads,
 } from './explorer';
 import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
+import { methodTitle } from '../src/explore/threads';
 import type { ReproduceReport } from '../src/host/protocol';
 import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
@@ -84,7 +85,12 @@ const tempFolder = async (): Promise<string> => realpath(await mkdtemp(join(tmpd
 interface CliMethod {
     status: string;
     method: { name: string; signature: string; methodDesc: string | null } | null;
-    il: { instructions: unknown[]; exceptionClauses: unknown[]; locals: unknown[] } | null;
+    il: {
+        instructions: { offset: number }[];
+        exceptionClauses: { kind: string; tryOffset: number; tryLength: number; handlerOffset: number; handlerLength: number; filterOffset: number | null }[];
+        locals: unknown[];
+        localSignature: string | null;
+    } | null;
     disassembly: { instructions: { target: { method: { name: string; signature: string } | null } | null }[] } | null;
     ilToNative: { kind: string }[];
     codeHeader: { gcInfo: string } | null;
@@ -96,6 +102,7 @@ interface CliDecompile {
     status: string;
     code: string | null;
     links: { start: number; length: number; kind: string; target: string }[];
+    readOnThisMachine: { name: string }[];
 }
 
 interface CliMetadata {
@@ -127,12 +134,31 @@ interface CliStack {
     frames: {
         items: {
             name: string;
+            kind: string;
+            method: { signature: string | null } | null;
             ilOffset: number | null;
             roots: { target: { address: string } | null }[] | null;
             arguments: CliVariable[] | null;
             locals: CliVariable[] | null;
         }[];
     };
+}
+
+interface CliThreadTable {
+    threadList: {
+        managedThreadId: number | null;
+        osThreadId: number;
+        address: string | null;
+        isAlive: boolean;
+        name: string | null;
+        roles: string[];
+        stackBase: string | null;
+        stackLimit: string | null;
+    }[];
+}
+
+interface CliStackRoots {
+    roots: { items: { stackSlots: { frameIndex: number }[] | null }[] } | null;
 }
 
 interface CliDelegate {
@@ -267,6 +293,11 @@ test.describe('the explorer', () => {
         } else {
             await expect(panel.locator('pre.code')).toHaveText(csharp.code);
             await expect(panel.locator('pre.code .code-def')).toHaveText(['Transfer']);
+            // The assemblies read on this machine, open, so that their table's columns are checked at every width and theme.
+            if (csharp.readOnThisMachine.length > 0) {
+                await panel.locator('details.read-here > summary').click();
+                await expect(panel.locator('table.read-here tbody tr')).toHaveCount(csharp.readOnThisMachine.length);
+            }
         }
         await expectReadsWell(page, 'the C# of a method');
         await expectReadsWellInChosenThemes(page, 'the C# of a method');
@@ -287,9 +318,33 @@ test.describe('the explorer', () => {
         }
 
         await panel.getByRole('tab', { name: 'IL' }).click();
-        await expect(panel.locator('table.il tbody tr')).toHaveCount(method.il?.instructions.length ?? 0);
-        await expect(panel.locator('ol.clauses > li')).toHaveCount(method.il?.exceptionClauses.length ?? 0);
+        const ilClauses = method.il?.exceptionClauses ?? [];
+        await expect(panel.locator('table.il tbody tr[data-offset]')).toHaveCount(method.il?.instructions.length ?? 0);
+        await expect(panel.locator('ol.clauses > li')).toHaveCount(ilClauses.length);
         await expect(panel.locator('ul.locals > li')).toHaveCount(method.il?.locals.length ?? 0);
+        // Each protected block, filter and handler opens and closes in the listing; a try two clauses share, once.
+        const blocks = new Set(
+            ilClauses.flatMap((c) => [
+                `try ${c.tryOffset}+${c.tryLength}`,
+                `handler ${c.handlerOffset}`,
+                ...(c.filterOffset === null ? [] : [`filter ${c.filterOffset}`]),
+            ]),
+        );
+        await expect(panel.locator('table.il tr.il-block')).toHaveCount(blocks.size * 2);
+        // A clause's range marks its blocks in the listing and brings them into view.
+        const first = ilClauses[0];
+        if (first !== undefined) {
+            const inFirst = (method.il?.instructions ?? []).filter(
+                ({ offset }) =>
+                    (offset >= first.tryOffset && offset < first.tryOffset + first.tryLength) ||
+                    (offset >= first.handlerOffset && offset < first.handlerOffset + first.handlerLength) ||
+                    (first.filterOffset !== null && offset >= first.filterOffset && offset < first.handlerOffset),
+            );
+            await panel.locator('ol.clauses > li').first().getByRole('button').last().click();
+            await expect(panel.locator('ol.clauses > li.marked')).toHaveCount(1);
+            await expect(panel.locator('table.il tr.marked[data-offset]')).toHaveCount(inFirst.length);
+            await expect(panel.locator(`table.il tr[data-offset="${String(first.handlerOffset)}"]`)).toBeInViewport();
+        }
         // The frame's line: the cause's wash, and a mark in the gutter in the cause's color.
         const frameLine = panel.locator('table.il tr.here > th');
         await expect(frameLine).toHaveCount(1);
@@ -300,6 +355,26 @@ test.describe('the explorer', () => {
         expect(mark).toBe(cause);
         await expectReadsWell(page, 'the IL of a method');
         await expectReadsWellInChosenThemes(page, 'the IL of a method');
+
+        // The expert view adds the method body and its clauses as stored, and each token, which says what it names.
+        const expertView = page.getByRole('button', { name: 'Expert view' });
+        await expertView.click();
+        await expect(panel.getByRole('heading', { name: 'Method body header' })).toBeVisible();
+        await expect(panel.locator('table.stored-clauses tbody tr')).toHaveCount(ilClauses.length);
+        await expect(panel.locator('table.il thead th')).toHaveText(['Offset', 'Bytes', 'Instruction', 'Token']);
+        await expectReadsWell(page, 'the IL of a method in the expert view', ['light']);
+        const signature = method.il?.localSignature ?? null;
+        if (signature !== null) {
+            await panel.locator('dl.body-header').getByRole('link', { name: signature }).click();
+            const modules = await answered(page, 'Modules', 'token');
+            await expect(modules.getByRole('heading', { level: 3 })).toHaveText('A standalone signature');
+            await expect(modules.locator('.locals-signature li')).toHaveCount(method.il?.locals.length ?? 0);
+            await expect(modules).toContainText('The signature as the metadata stores it:');
+            await expectReadsWell(page, 'a metadata token', ['light']);
+            await page.keyboard.press(backKey);
+            await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+        }
+        await expertView.click();
 
         await panel.getByRole('tab', { name: 'Native code' }).click();
         const native = panel.locator('table.native tbody tr:not(.part)');
@@ -329,6 +404,13 @@ test.describe('the explorer', () => {
             await expect(panel).toContainText(`The GC information is at ${method.codeHeader.gcInfo}`);
         }
         await expectReadsWell(page, 'the JIT records of a method');
+        // A handler as compiled leads to the IL clause it was compiled from, marked.
+        const compiledFrom = panel.locator('ol.clauses > li').getByRole('button');
+        if ((await compiledFrom.count()) > 0) {
+            await compiledFrom.first().click();
+            await expect(panel.getByRole('tab', { name: 'IL' })).toHaveAttribute('aria-selected', 'true');
+            await expect(panel.locator('ol.clauses > li.marked')).toHaveCount(1);
+        }
 
         await page.keyboard.press(backKey);
         await expect(selectedTab(page)).toHaveText('Threads');
@@ -709,7 +791,9 @@ test.describe('the explorer', () => {
         }
 
         const frames = own.locator('ol.stack-frames > li');
-        expect(await own.locator('ol.stack-frames > li > :first-child').allTextContents()).toEqual(stack.frames.items.map((f) => f.name));
+        expect(await own.locator('ol.stack-frames > li > :first-child').allTextContents()).toEqual(
+            stack.frames.items.map((f) => (f.kind === 'managed' ? methodTitle(f.name, f.method?.signature ?? null, false) : f.name)),
+        );
         for (const [i, frame] of stack.frames.items.entries()) {
             if (frame.ilOffset !== null) {
                 await expect(frames.nth(i)).toContainText(`At IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
@@ -773,6 +857,87 @@ test.describe('the explorer', () => {
         await expectAccessible(page);
         await calls.locator('li').first().getByRole('link').first().click();
         await expect(selectedTab(page)).toHaveText('Code');
+    });
+
+    test('deadlock.net11.0: the expert view lists every thread as clrthreads does, heads a stack with its thread, and lists the stack slots that keep a lock alive', async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const [threads, locks] = await Promise.all([cliJson<CliThreadTable>('threads', dump), cliJson<CliLocks>('locks', dump), analyze(page, dump)]);
+        const list = threads.threadList;
+        const others = list.filter((t) => t.managedThreadId === null).length;
+
+        // The plain view names each thread's role and says how many threads never ran .NET code.
+        await page.getByRole('tab', { name: 'Threads' }).click();
+        const panel = await answered(page, 'Threads', 'threads');
+        // The main thread has a group of its own, so the group is tagged; the finalizer shares one, so its ID is.
+        const roles = list.filter((t) => t.isAlive).flatMap((t) => t.roles);
+        expect(roles).toEqual(expect.arrayContaining(['main', 'finalizer']));
+        await expect(panel.locator('.thread-group .tag.role')).toHaveText(['main thread']);
+        await expect(panel.locator('.thread-group').filter({ hasText: /\b\d+ · finalizer\b/ })).toHaveCount(1);
+        for (const named of list.filter((t) => t.isAlive && t.name !== null)) {
+            await expect(panel.locator('.thread-group').filter({ hasText: `“${named.name ?? ''}”` })).toHaveCount(1);
+        }
+        if (others > 0) {
+            await expect(panel).toContainText(`The process had ${String(others)} other thread`);
+        }
+        await expect(panel.getByRole('region', { name: 'Every thread, as clrthreads lists them' })).toHaveCount(0);
+
+        // The expert view adds the table: a row for each thread the command-line tool lists, in its order.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        const table = panel.getByRole('region', { name: 'Every thread, as clrthreads lists them' });
+        const ids = (rows: typeof list) => rows.map((t) => (t.managedThreadId === null ? 'none' : String(t.managedThreadId)));
+        await expect(table.locator('tbody tr')).toHaveCount(list.length);
+        expect(await table.locator('tbody th').allTextContents()).toEqual(ids(list));
+        expect(await table.locator('tbody td:nth-child(3)').allTextContents()).toEqual(
+            list.map((t) => (t.osThreadId === 0 ? 'none' : `0x${t.osThreadId.toString(16)}`)),
+        );
+        await expect(panel.locator('section.thread-table .sos code')).toHaveText(['clrthreads', 'threads']);
+
+        // A header sorts by its column, and pressed again the other way.
+        const header = table.getByRole('columnheader', { name: 'OS ID' });
+        const byOsId = [...list].sort((a, b) => (a.osThreadId || Number.MAX_SAFE_INTEGER) - (b.osThreadId || Number.MAX_SAFE_INTEGER));
+        await header.getByRole('button').click();
+        await expect(header).toHaveAttribute('aria-sort', 'ascending');
+        expect(await table.locator('tbody th').allTextContents()).toEqual(ids(byOsId));
+        await header.getByRole('button').click();
+        await expect(header).toHaveAttribute('aria-sort', 'descending');
+        expect(await table.locator('tbody th').allTextContents()).toEqual(ids([...byOsId].reverse()));
+        await expectReadsWell(page, 'the thread table in the expert view', ['light']);
+
+        // A thread's stack is headed by its row of the table.
+        const finalizer = list.find((t) => t.isAlive && t.roles.includes('finalizer'));
+        const id = finalizer?.managedThreadId ?? 0;
+        await table.getByRole('link', { name: String(id), exact: true }).click();
+        const own = page.locator('.thread-group.focused .thread-stack');
+        await expect(own.locator('.answer-wait')).toHaveCount(0, { timeout: 150_000 });
+        await expect(own).toContainText(`OS thread 0x${(finalizer?.osThreadId ?? 0).toString(16)}`);
+        await expect(own.locator('dl.thread-facts')).toContainText(finalizer?.address ?? '');
+        // A dump of Linux records no stack bounds, and the facts then leave them out.
+        const bounds = own.locator('dl.thread-facts dt').filter({ hasText: /^Stack$/ });
+        if (finalizer?.stackBase == null && finalizer?.stackLimit == null) {
+            await expect(bounds).toHaveCount(0);
+        } else {
+            await expect(own.locator('dl.thread-facts')).toContainText(
+                `base ${finalizer.stackBase ?? 'not recorded'}, limit ${finalizer.stackLimit ?? 'not recorded'}`,
+            );
+        }
+        await expectAccessible(page);
+
+        // A stack that keeps a lock's object alive is one root, with the slots of its frames that hold it listed under it.
+        const lock = locks.locks[0]?.lockObject.address ?? '';
+        const roots = await cliJson<CliStackRoots>('roots', dump, lock);
+        const stackRoots = (roots.roots?.items ?? []).filter((r) => r.stackSlots !== null);
+        expect(stackRoots.length).toBeGreaterThan(0);
+        await page.locator('section[aria-labelledby="locks"]').getByRole('link', { name: lock, exact: true }).first().click();
+        const heap = await answered(page, 'Heap', 'object');
+        await heap.getByRole('button', { name: 'Find what keeps it alive' }).click();
+        await answered(page, 'Heap', 'object');
+        await expect(heap.locator('li.root-path')).toHaveCount(roots.roots?.items.length ?? 0);
+        await expect(heap.locator('.stack-slots')).toHaveCount(stackRoots.length);
+        await expect(heap.locator('.stack-slots li')).toHaveCount(stackRoots.reduce((sum, r) => sum + (r.stackSlots?.length ?? 0), 0));
+        await expect(heap.locator('.stack-slots').first()).toContainText('each a root to gcroot');
+        await expectReadsWell(page, 'the stack slots that keep an object alive, in the expert view', ['light']);
     });
 
     test('deadlock.net11.0: Ctrl K opens a thread, says what an address or a token is and goes there, and opens a module', async ({ page }) => {

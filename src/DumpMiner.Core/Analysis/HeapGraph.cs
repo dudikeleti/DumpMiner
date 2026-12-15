@@ -64,6 +64,7 @@ internal sealed class HeapGraph
     private readonly HashSet<ulong> _staticStorage = [];
     private readonly HashSet<ulong> _threadStaticSlots = [];
     private readonly List<ClrThread> _unscannedThreads = [];
+    private readonly Dictionary<string, ClrThread> _stackThreads = new(StringComparer.Ordinal);
     private readonly Dictionary<ulong, Shape> _shapes = [];
     private readonly List<ClrType> _instantiations = [];
     private readonly Dictionary<ulong, HeapRetention> _retained = [];
@@ -159,6 +160,9 @@ internal sealed class HeapGraph
     /// </summary>
     internal IReadOnlyList<ClrThread> UnscannedThreads => _unscannedThreads;
 
+    /// <summary>The thread of each stack root scanned, by the root's name.</summary>
+    internal IReadOnlyDictionary<string, ClrThread> StackThreads => _stackThreads;
+
     /// <summary>Threads the runtime still lists as live that had exited when the dump was written.</summary>
     internal int ExitedThreads { get; private set; }
 
@@ -195,6 +199,9 @@ internal sealed class HeapGraph
 
     /// <summary>True when the object is live: a root references it, directly or through other live objects.</summary>
     internal bool IsLive(ulong address) => _marks.IsReached(address);
+
+    /// <summary>The name of the type of the object at <paramref name="address"/>, or <see cref="UnknownType"/>.</summary>
+    internal string TypeOf(ulong address) => _heap.GetObjectType(address)?.Name ?? UnknownType;
 
     /// <summary>The root through which the marking first reached a live object of the large object heap; null for any other object.</summary>
     internal HeapRoot? LargeObjectOwner(ulong address) => _largeObjectOwners.GetValueOrDefault(address);
@@ -1032,6 +1039,7 @@ internal sealed class HeapGraph
             foreach ((ClrThread thread, ulong stackPointer, ulong[] registers) in stacks)
             {
                 string rootName = StackRootName(thread.ManagedThreadId);
+                _stackThreads.TryAdd(rootName, thread);
                 referenced.Clear();
                 foreach (ulong register in registers)
                 {

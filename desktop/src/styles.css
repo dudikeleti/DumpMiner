@@ -51,6 +51,26 @@ body {
     overflow-wrap: anywhere;
 }
 
+/*
+ * Where the layout sizes a box by what it holds (a button, a tab, a table cell), a word that may break anywhere lets
+ * the box shrink to one letter, and splits even "Close" or "Version". There words stay whole: a long name breaks where
+ * Breakable lets it, after a dot or a path separator, and a word longer than the window still breaks rather than
+ * overflow.
+ */
+.react-aria-Button,
+.react-aria-ToggleButton,
+.react-aria-Tab,
+th,
+td {
+    overflow-wrap: break-word;
+}
+
+/* A number, a size, an address or a version is one value: it never wraps. */
+.num,
+.nowrap {
+    white-space: nowrap;
+}
+
 b,
 strong,
 th {
@@ -754,6 +774,22 @@ ul.parts ul.parts {
 /* The verdict's first sentence is its headline; the rest names the types and the chain. */
 .diff-verdict .lead {
     font-weight: var(--weight-strong);
+}
+
+/* The rest of a finding's evidence, in the drawer: counts as lines, every other piece folded under its title. */
+.rest-of-finding details {
+    border-top: 1px solid var(--rule);
+    padding-block: 0.4rem;
+}
+
+.rest-of-finding details > summary {
+    cursor: pointer;
+    color: var(--claim);
+    font-weight: var(--weight-medium);
+}
+
+.rest-of-finding details[open] > summary {
+    margin-block-end: 0.5rem;
 }
 
 details.others > summary {

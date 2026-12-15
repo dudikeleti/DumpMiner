@@ -257,12 +257,55 @@ It takes the same DAC and symbol options as `analyze`, and exits like
 
 ### `threads <dump>`
 
-Shows what every live managed thread was doing, also where no rule found a
-problem: the threads grouped by identical stack, most threads first, each group
-with its stack, innermost frame first. A group is the `thread-group` evidence
-that rules cite in the [analysis report](analysis-report.md#evidence), with the
-same `stackSignature`, which is the same for the same stack in another dump of
-the same code.
+Shows every thread of the dump and what every live managed thread was doing,
+also where no rule found a problem.
+
+First a table of the threads, as SOS's `clrthreads` lists them (`threadList` in
+JSON): one row for each thread the runtime knows, also those that ended and wait
+for their `Thread` object to be collected, in the runtime's order, then one row
+for each operating system thread of the dump that the runtime has no record of,
+in the dump's order, such as the threads of native libraries. A row has:
+
+- `debuggerIndex`, the thread's number in the dump, which SOS's `threads` and
+  the `DBG` column of `clrthreads` show (`XXXX` there, null here, for a thread
+  that ended); `managedThreadId`, null for an OS thread the runtime does not
+  know; `osThreadId`; and `address`, the runtime's own thread object (SOS's
+  `ThreadOBJ`).
+- `name`, the `Name` the program or the runtime gave the thread, such as
+  `.NET TP Worker`.
+- `roles`, what the thread is for, from a closed list: `main` (the thread that
+  ran `Main`), `finalizer`, `gc` (a background GC thread), `thread-pool-worker`,
+  `thread-pool-io` (an I/O completion thread), `thread-pool-gate`,
+  `thread-pool-wait`, `thread-pool-io-poller`, `timer` and `socket-engine`. They
+  come from the runtime's flags (the finalizer, the GC's threads, and the thread
+  pool's worker and completion port flags, which `clrthreads` tags as
+  `(Finalizer)`, `(GC)`, `(Threadpool Worker)` and
+  `(Threadpool Completion Port)`), from the names the runtime gives its threads
+  (`.NET TP Gate`, `.NET Timer`, `.NET Sockets`), and from the method a thread's
+  stack starts in, such as `TimerQueue.TimerThread`. The gate thread carries the
+  worker flag; it is `thread-pool-gate` only. On Linux the main thread is the
+  one whose ID is the process's. A thread none of these name has no role.
+- `state`, the runtime's state word as `clrthreads` prints it, and `stateFlags`,
+  its bits by name as SOS's `threadstate` lists them; `gcMode` (`cooperative`
+  while the thread runs managed code, `preemptive` otherwise); `lockCount`, the
+  monitors the thread holds as the runtime counts them, `-1` where it does not
+  count them, as .NET 10 and 11 do not even for a thread that holds monitors
+  ([`locks`](#locks-dump) lists who holds what); `apartment`; `isBackground`; `isAlive`.
+- `currentException`, the exception the thread is throwing or handling;
+  `stackBase` and `stackLimit` where the dump records them; `allocationContext`,
+  the range the thread allocates small objects into, null when it has none;
+  `domain`; and `stackSignature`, the signature of the thread's group.
+
+Then the live managed threads grouped by identical stack, most threads first,
+each group with its stack, innermost frame first. A group is the `thread-group`
+evidence that rules cite in the [analysis report](analysis-report.md#evidence),
+with the same `stackSignature`, which is the same for the same stack in another
+dump of the same code.
+
+The corpus tests check the table against SOS `clrthreads`, `threads` and
+`threadstate` on every corpus dump: the counts above the table, and for each
+thread its index, IDs, thread object, state word and its bit names, GC mode,
+allocation context, domain, lock count, apartment, exception and tags.
 
 | Option | Meaning |
 |---|---|
@@ -277,13 +320,17 @@ read but another runtime in the dump could not be opened.
 
 ### `stack <dump> --thread <id>`
 
-Shows one thread's stack, innermost frame first: for each frame its method, the
-module, the stack pointer and instruction pointer, where the frame stands in its
-method's IL and source, its arguments and local variables with their values
-there, and the objects the frame keeps alive; on x64 Windows and Linux dumps also
-the native frames between and around them. Take the thread's managed ID from
-`threads`, `locks` or a finding, or give `--os-thread` the operating system's
-thread ID instead, for any thread of the dump, also one .NET does not know.
+Shows one thread's stack, innermost frame first: for each frame its method with
+its signature and method descriptor, the module, the stack pointer and
+instruction pointer, where the frame stands in its method's IL and source, its
+arguments and local variables with their values there, and the objects the frame
+keeps alive; on x64 Windows and Linux dumps also the native frames between and
+around them. Take the thread's managed ID from `threads`, `locks` or a finding,
+or name the thread by its operating system ID with `--os-thread`, as `threads`,
+native debuggers and crash reports give it. The report starts with the thread's
+row of the thread table (`threadDetails`), as [`threads`](#threads-dump) lists
+it. An OS thread the runtime has no record of never ran .NET code: the report has
+its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
 
 - The IL offset is the runtime's own map from native code to IL, asked of the
   runtime's data access library for the frame's instruction, as SOS and debuggers
@@ -397,7 +444,7 @@ note, and none fails.
 
 ```sh
 dumpminer stack app.dmp --thread 7
-dumpminer stack app.dmp --os-thread 0x9c5
+dumpminer stack app.dmp --os-thread 0x1e58
 ```
 
 The corpus tests check every thread of every corpus dump against SOS
@@ -413,8 +460,8 @@ value.
 
 | Option | Meaning |
 |---|---|
-| `--thread`, `-t <id>` | The thread's managed ID. Give this or `--os-thread`. |
-| `--os-thread <id>` | Instead of `--thread`, the thread's operating system ID, in decimal or as `0x` and hexadecimal digits: any thread of the dump, also one .NET does not know, whose frames are then all native, and whose `managedThreadId` and `address` are null. |
+| `--thread`, `-t <id>` | The thread's managed ID. Give it or `--os-thread`. |
+| `--os-thread <id>` | Instead of `--thread`, the thread's operating system ID: `0x` and hexadecimal digits, or decimal digits. Any thread of the dump, also one the runtime has no record of, whose frames are then all native. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`stack-report.schema.json`](../schemas/0.2/stack-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -648,12 +695,27 @@ sentence (`description`) and what the other commands take to read more of it:
 | `handle` | A GC handle, with the object it holds. |
 | `loader-heap` | A loader heap of the runtime, where it keeps its data of the types and methods it loaded. |
 
-A value of the form of a metadata token, `0x02…` for a type, `0x04…` for a
-field or `0x06…` for a method, is also looked up as a token (`metadata-token`)
-in every module whose metadata defines it, the program's own modules first and
-at most 50, with the type, field or method it names and its method table or
-method descriptor when the runtime loaded it. `App.dll!0x06000002` looks it up
-in that module only.
+A value of the form of a metadata token is also looked up as a token
+(`metadata-token`) in every module whose metadata has a row at it, the
+program's own modules first and at most 50; `App.dll!0x06000002` looks it up in
+that module only. `member` says which table the token is in, and the meaning
+gives what that row holds:
+
+| Token | `member` | What the meaning gives |
+|---|---|---|
+| `0x02…`, `0x04…`, `0x06…` | `type`, `field`, `method` | The definition, with its method table or method descriptor when the runtime loaded it. |
+| `0x01…` | `type-reference` | The type, its resolution scope, and in `links` its definition in the module that defines it, through each type forwarder on the way. |
+| `0x1b…` | `type-specification` | The type its signature builds, such as a generic instantiation, and the generic type's definition. |
+| `0x0a…` | `member-reference` | The field or method as the IL names it, and its definition. |
+| `0x2b…` | `method-specification` | The generic method's instantiation, and the method's definition. |
+| `0x11…` | `standalone-signature` | A local variables' signature decoded (`locals`, as IL assembly declares them), or a call site's. |
+| `0x70…` | `user-string` | The string literal (`text`), which `ldstr` loads; only at the start of a string. |
+| `0x08…`, `0x17…`, `0x14…` | `parameter`, `property`, `event` | The parameter, property or event, and the methods and types it links. |
+| `0x1a…`, `0x23…`, `0x27…` | `module-reference`, `assembly-reference`, `exported-type` | The module a P/Invoke imports from, the assembly referenced and whether the dump loaded it, or the type an assembly forwards. |
+
+A signature also comes as its bytes as the metadata stores them (`blob`, in
+hexadecimal), and `links` lead to what the row names, each as a value
+`whatis` takes. A token no row is at says so in `notes`.
 
 | Option | Meaning |
 |---|---|
@@ -958,6 +1020,12 @@ Shows one managed method of the dump:
   and strings its instructions use, the maximum stack depth, whether locals start
   zeroed, the local variables with their types, and the exception handling
   clauses (catch, filter, finally, fault) with their protected and handler ranges;
+  in Markdown, the listing opens and closes each protected block, filter and
+  handler (`.try {`, `}  // end .try`) as `ildasm` does;
+- the method body as the module stores it: the header (`header`: tiny or fat,
+  its bytes and flags), each instruction's bytes, each clause's bytes, small or
+  fat, with its flags and class token, and the bytes of the local variables'
+  signature and of each local in it;
 - which native code each IL offset became, with the prolog, the epilogs and
   code for no IL offset marked, from the runtime's debug information;
 - its native code as x64 or x86 instructions in MASM syntax, each call or jump
@@ -974,7 +1042,9 @@ Shows one managed method of the dump:
   code (`nativeExceptionClauses`). These clauses include those of methods the
   compiler inlined, which the method's own IL lacks, and copies of clauses for
   code compiled apart (`duplicate`): a handler compiled as a funclet, or a
-  `finally` copied into the protected code.
+  `finally` copied into the protected code. `ilClause` names the IL clause a
+  native clause was compiled from, by its index, when the IL-to-native map shows
+  it.
 
 The address is the method descriptor (`methodDesc` of a method reference) or any
 address in the method's native code, such as a frame's `instructionPointer` in
@@ -1133,6 +1203,29 @@ and the chain's `signature` is computed the same way, so a finding's path to the
 object and the chain from the same root have the same signature when they take
 the same types. A thread's stack and the finalization queue count as one root
 each.
+
+A thread's stack names its `thread` and lists, in `stackSlots`, each stack slot
+or register of the thread's frames that holds the object or an object that leads
+to it, as SOS's `gcroot` lists them, each of which `gcroot` counts as a root: the
+frame's index on the thread's [stack](#stack-dump---thread-id), its method with
+its signature, its stack pointer, the slot with the register and offset it is
+addressed from (`rbp-0x30`) or the register, the object it holds, and `length`,
+the objects on a shortest chain from that object to this one, both counted. The
+stack's own chain is the shortest of them. The slots are the references the
+runtime reports for the frames. The heap walk scans every word of a stack, so it
+can find that a stack reaches the object only through a word no frame reports,
+such as a stale one; that stack then lists no slots. When the
+frames' references were not read, `stackSlotsNote` says why, as `rootsNote` of
+`stack` does.
+
+The corpus tests check the slots against SOS `gcroot` for objects the frames of
+each corpus dump hold: every slot `gcroot` lists is listed, with a chain no
+longer, and the slots that hold the object itself are the same. `gcroot` does
+not walk again what an earlier root's walk went through, so it can leave out a
+slot whose chain joins one it listed, and it shows the first chain it finds. Two
+kinds of slot it lists are not compared: a chain through the runtime's array of
+static fields, which here is the static field's root, and a ref into an object
+or onto the stack, which the heap walk does not take for a reference.
 
 The address is where the object starts, as for [`object`](#object-dump-address).
 An object that no root reaches is not live (`live` false): it is garbage, which
