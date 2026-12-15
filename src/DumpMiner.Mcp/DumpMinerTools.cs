@@ -729,7 +729,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Status = report.Status,
             ReasonCode = report.ReasonCode,
             Value = report.Value,
-            Meanings = report.Meanings,
+            Meanings = redactor.Meanings(report.Meanings),
             Notes = report.Notes,
             Redactions = redactor.Redactions,
             Next = [.. report.Meanings.Select(m => NextOf(m, arguments.Handle)).OfType<NextCall>().DistinctBy(static n => $"{n.Tool} {n.Arguments.ToJsonString()}").Take(3)],
@@ -752,6 +752,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next("decompile", handle, "The method's C#.", ("target", $"{module}!{token}")),
         { Kind: WhatIsKind.MetadataToken, Member: WhatIsMember.Type, Module: { } module, Token: { } token } =>
             Next("get_metadata", handle, "The type's declaration and members.", ("target", $"{module}!{token}")),
+        { Kind: WhatIsKind.MetadataToken, Links: { } links } when links.FirstOrDefault(static l => l.Role == WhatIsLinkRole.Definition) is { } definition =>
+            definition.Value.Contains("!0x06", StringComparison.Ordinal) ? Next("decompile", handle, "The C# of the method the reference names.", ("target", definition.Value))
+            : definition.Value.Contains("!0x02", StringComparison.Ordinal) ? Next("get_metadata", handle, "The declaration and members of the type the reference names.", ("target", definition.Value))
+            : Next("what_is", handle, "What the reference names, in the module that defines it.", ("value", definition.Value)),
         _ => null,
     };
 

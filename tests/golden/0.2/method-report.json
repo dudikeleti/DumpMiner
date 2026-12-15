@@ -62,6 +62,12 @@
     "maxStack": 3,
     "initLocals": true,
     "localSignature": "0x110000d1",
+    "localSignatureBytes": "07041283540212835402",
+    "header": {
+      "format": "fat",
+      "bytes": "1b30030061000000d1000011",
+      "flags": 27
+    },
     "metadataSource": "dump",
     "instructions": [
       {
@@ -313,7 +319,11 @@
         "handlerOffset": 76,
         "handlerLength": 10,
         "catchType": null,
-        "filterOffset": null
+        "filterOffset": null,
+        "flags": 2,
+        "classToken": null,
+        "fat": false,
+        "bytes": "02001600364c000a00000000"
       },
       {
         "kind": "finally",
@@ -322,7 +332,11 @@
         "handlerOffset": 86,
         "handlerLength": 10,
         "catchType": null,
-        "filterOffset": null
+        "filterOffset": null,
+        "flags": 2,
+        "classToken": null,
+        "fat": false,
+        "bytes": "020004005256000a00000000"
       }
     ],
     "locals": [
@@ -330,25 +344,29 @@
         "index": 0,
         "type": "class DumpMiner.Corpus.Scenarios.Banking.Account",
         "pinned": false,
-        "byRef": false
+        "byRef": false,
+        "bytes": "128354"
       },
       {
         "index": 1,
         "type": "bool",
         "pinned": false,
-        "byRef": false
+        "byRef": false,
+        "bytes": "02"
       },
       {
         "index": 2,
         "type": "class DumpMiner.Corpus.Scenarios.Banking.Account",
         "pinned": false,
-        "byRef": false
+        "byRef": false,
+        "bytes": "128354"
       },
       {
         "index": 3,
         "type": "bool",
         "pinned": false,
-        "byRef": false
+        "byRef": false,
+        "bytes": "02"
       }
     ]
   },
@@ -1296,7 +1314,8 @@
       "filterStart": null,
       "catchType": null,
       "catchesAll": false,
-      "duplicate": false
+      "duplicate": false,
+      "ilClause": 0
     },
     {
       "kind": "finally",
@@ -1307,7 +1326,8 @@
       "filterStart": null,
       "catchType": null,
       "catchesAll": false,
-      "duplicate": false
+      "duplicate": false,
+      "ilClause": 1
     }
   ],
   "nativeExceptionClausesNote": null

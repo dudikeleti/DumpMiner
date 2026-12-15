@@ -33,6 +33,12 @@
     "maxStack": 2,
     "initLocals": true,
     "localSignature": "0x11000007",
+    "localSignatureBytes": "07011208",
+    "header": {
+      "format": "fat",
+      "bytes": "1b3002001500000007000011",
+      "flags": 27
+    },
     "metadataSource": "dump",
     "instructions": [
       {
@@ -68,7 +74,11 @@
         "handlerOffset": 13,
         "handlerLength": 7,
         "catchType": "[System.Runtime]System.IO.IOException",
-        "filterOffset": null
+        "filterOffset": null,
+        "flags": 0,
+        "classToken": "0x01000015",
+        "fat": false,
+        "bytes": "000000000d0d000715000001"
       }
     ],
     "locals": [
@@ -76,7 +86,8 @@
         "index": 0,
         "type": "class Shop.CacheEntry",
         "pinned": false,
-        "byRef": false
+        "byRef": false,
+        "bytes": "1208"
       }
     ]
   },
@@ -131,7 +142,8 @@
       "filterStart": null,
       "catchType": "System.IO.IOException",
       "catchesAll": false,
-      "duplicate": false
+      "duplicate": false,
+      "ilClause": 0
     }
   ],
   "nativeExceptionClausesNote": null,

@@ -5,7 +5,7 @@ import { HostError } from '../host/client';
 import type { ReproducedFrame, ReproduceReport } from '../host/protocol';
 import { plural, shortName } from '../report/format';
 import { Incomplete } from './Answered';
-import { ilLabel } from './CodeView';
+import { ilLabel } from './il';
 import { useExplorer, useKept } from './context';
 import { ObjectLink, PlaceLink, TypeLink } from './links';
 import { codePlace } from './places';

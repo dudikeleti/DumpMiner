@@ -4,7 +4,7 @@ import { useExpert } from '../app/expert';
 import type { LockReport, StackFrame, StackReport, StackRoot } from '../host/protocol';
 import { isUserFrame, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
-import { ilLabel } from './CodeView';
+import { ilLabel } from './il';
 import { useAnswer, useExplorer } from './context';
 import { ask, STACK_PREVIEW } from './explore-session';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';

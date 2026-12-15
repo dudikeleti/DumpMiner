@@ -127,8 +127,12 @@ EvidenceList.handle                      generated
 EvidenceList.schemaVersion               generated
 EvidenceSummary.kind                     generated
 EvidenceSummary.title                    generated-text
+ExceptionClause.bytes                    dump-name
 ExceptionClause.catchType                dump-name
+ExceptionClause.classToken               dump-name
+ExceptionClause.fat                      dump-name
 ExceptionClause.filterOffset             dump-name
+ExceptionClause.flags                    dump-name
 ExceptionClause.handlerLength            dump-name
 ExceptionClause.handlerOffset            dump-name
 ExceptionClause.kind                     generated
@@ -276,6 +280,7 @@ LocalAssembly.referencedBy               dump-name
 LocalAssembly.requestedVersion           dump-name
 LocalAssembly.version                    dump-name        # the version in the file read on this machine
 LocalVariable.byRef                      dump-name
+LocalVariable.bytes                      dump-name
 LocalVariable.index                      generated
 LocalVariable.pinned                     dump-name
 LocalVariable.type                       dump-name
@@ -360,11 +365,15 @@ MetadataView.schemaVersion               generated
 MetadataView.source                      generated
 MetadataView.status                      generated
 MetadataView.target                      generated        # the target the caller gave
+MethodBodyHeader.bytes                   dump-name
+MethodBodyHeader.flags                   dump-name
+MethodBodyHeader.format                  generated
 MethodDisassembly.architecture           generated
 MethodDisassembly.source                 generated
 MethodIL.address                         dump-name
 MethodIL.initLocals                      dump-name
 MethodIL.localSignature                  dump-name
+MethodIL.localSignatureBytes             dump-name
 MethodIL.maxStack                        dump-name
 MethodIL.metadataSource                  generated
 MethodIL.sizeBytes                       dump-name
@@ -414,6 +423,7 @@ NativeExceptionClause.duplicate          dump-name
 NativeExceptionClause.filterStart        dump-name
 NativeExceptionClause.handlerEnd         dump-name
 NativeExceptionClause.handlerStart       dump-name
+NativeExceptionClause.ilClause           generated
 NativeExceptionClause.kind               generated
 NativeExceptionClause.tryEnd             dump-name
 NativeExceptionClause.tryStart           dump-name
@@ -760,6 +770,10 @@ WhatIfView.handle                        generated
 WhatIfView.reasonCode                    generated
 WhatIfView.schemaVersion                 generated
 WhatIfView.status                        generated
+WhatIsLink.name                          dump-name
+WhatIsLink.role                          generated
+WhatIsLink.value                         dump-name        # a module's file name, "!" and a token, never a path
+WhatIsMeaning.blob                       dump-name
 WhatIsMeaning.description                generated-text
 WhatIsMeaning.field                      dump-name
 WhatIsMeaning.handle                     generated
@@ -773,7 +787,9 @@ WhatIsMeaning.name                       dump-name
 WhatIsMeaning.objectAddress              dump-name
 WhatIsMeaning.offset                     dump-name
 WhatIsMeaning.osThreadId                 dump-name
+WhatIsMeaning.signature                  dump-name
 WhatIsMeaning.start                      dump-name
+WhatIsMeaning.text                       dump-contents    # a string literal of the program's code, withheld like ldstr operands
 WhatIsMeaning.thread                     dump-name
 WhatIsMeaning.token                      dump-name
 WhatIsMeaning.type                       dump-name

@@ -351,7 +351,12 @@ export function AnalysisScreen({
                                 <TabPanel id="heap">{place.tab === 'heap' && <HeapView place={place.heap} />}</TabPanel>
                                 <TabPanel id="modules">
                                     {place.tab === 'modules' && (
-                                        <ModulesView module={place.module} metadata={place.metadata ?? null} runtime={place.runtime ?? null} />
+                                        <ModulesView
+                                            module={place.module}
+                                            metadata={place.metadata ?? null}
+                                            runtime={place.runtime ?? null}
+                                            token={place.token ?? null}
+                                        />
                                     )}
                                 </TabPanel>
                                 <TabPanel id="code">{place.tab === 'code' && <CodeView target={place.target} />}</TabPanel>

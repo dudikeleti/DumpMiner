@@ -9,6 +9,7 @@ import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { PlaceLink } from './links';
 import { MetadataView } from './MetadataView';
+import { TokenView } from './TokenView';
 import { metadataPlace } from './places';
 import { Domains, RuntimeTypeView } from './RuntimeView';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
@@ -21,10 +22,28 @@ export const moduleMatches = (module: LoadedModule, text: string): boolean => {
 };
 
 /** The modules loaded in the dumped process: .NET assemblies and native libraries. */
-export function ModulesView({ module, metadata = null, runtime = null }: { module: string | null; metadata?: string | null; runtime?: string | null }) {
+export function ModulesView({
+    module,
+    metadata = null,
+    runtime = null,
+    token = null,
+}: {
+    module: string | null;
+    metadata?: string | null;
+    runtime?: string | null;
+    token?: string | null;
+}) {
     const explorer = useExplorer();
     const query = ask.modules();
     const answer = useAnswer(explorer?.session ?? null, query);
+    if (token !== null) {
+        return (
+            <div className="explore modules-view">
+                <TokenView value={token} />
+            </div>
+        );
+    }
+
     if (runtime !== null) {
         return (
             <div className="explore modules-view">
