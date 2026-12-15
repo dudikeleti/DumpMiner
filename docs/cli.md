@@ -356,7 +356,10 @@ The corpus tests check every thread of every corpus dump against SOS
 `clrstack -all`, with no symbol server: the same frames, stack pointers,
 instruction pointers, methods and source lines. The class of the runtime's IL
 stubs, which SOS calls `ILStubClass`, is `(dynamicClass)` here, as ClrMD names
-it. They also check
+it. A frame of a dynamic method, such as the code of a compiled regular
+expression, has the runtime's name, `DynamicClass.Regex1_Scan` as SOS prints
+it, and the method's descriptor; no module defines such a method, so the frame
+has no module or source line, and `method` reads no code of it. They also check
 that each root is one the runtime reports for the thread, that its slot holds
 the object's address, and that each ref to the stack the report leaves out is
 listed by the frame that owns the location. They check the arguments and locals of every frame

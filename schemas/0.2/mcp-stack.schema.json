@@ -225,7 +225,7 @@
             "type": "string"
           },
           "module": {
-            "description": "File name of the module that contains the method; null for runtime frames.",
+            "description": "File name of the module that contains the method; null for runtime frames and dynamic methods, which no module defines.",
             "type": [
               "string",
               "null"
