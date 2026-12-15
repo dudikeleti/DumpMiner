@@ -130,8 +130,9 @@ function Summary({ report }: { report: AnalysisReport }) {
 
 /**
  * The verdict sentence, with the lead finding's words that open evidence. The text is the report's, unchanged. A
- * verdict without a lead, such as one that says why the dump was not analysed and what would let it be, can run to
- * several sentences: its first one is the headline and the rest follows in smaller type.
+ * verdict can run to several sentences, such as what one dump cannot show or why the dump was not analysed: the
+ * sentence that holds the lead's words, or else the first one, is the headline, and the rest follows below it in
+ * smaller type, never inside the headline's line.
  */
 function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Finding | undefined; onOpen: Open }) {
     const text = report.verdict.text;
@@ -146,12 +147,18 @@ function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Find
         );
     }
 
+    // What follows the lead's words: the end of their sentence, if they do not end it, then the sentences after it.
+    const after = text.slice(at + lead.message.text.length);
+    const [end, rest] = /^\s/.test(after) ? ['', after.trim()] : firstSentence(after);
     return (
-        <p className="sentence">
-            {text.slice(0, at)}
-            <Message report={report} finding={lead} onOpen={onOpen} />
-            <span className="tail">{text.slice(at + lead.message.text.length)}</span>
-        </p>
+        <>
+            <p className="sentence">
+                {text.slice(0, at)}
+                <Message report={report} finding={lead} onOpen={onOpen} />
+                {end}
+            </p>
+            {rest !== '' && <p className="detail">{rest}</p>}
+        </>
     );
 }
 

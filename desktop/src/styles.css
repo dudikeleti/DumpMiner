@@ -486,11 +486,6 @@ ol.plain li {
     outline-offset: 2px;
 }
 
-.verdict .tail {
-    color: var(--text-quiet);
-    font-size: var(--fs-3);
-}
-
 .react-aria-Button.link {
     color: var(--claim);
     background: transparent;

@@ -170,7 +170,7 @@ async function startModelServer(
 /** Checks that the page shows the report's verdict and each check with the report's outcome. */
 async function expectReport(page: Page, expected: CliReport): Promise<void> {
     const verdict = page.getByRole('region', { name: 'Verdict' });
-    // A verdict without a lead shows its first sentence as the headline and the rest below it.
+    // A verdict shows the sentence with its lead, or its first one, as the headline and the rest below it.
     const sentence = (await verdict.locator('.sentence, .detail').allTextContents()).join(' ');
     expect(sentence.replace(/\s+/g, ' ')).toBe(expected.verdict.text.replace(/\s+/g, ' '));
     // A dump that was not analysed says why instead; any other report that is not complete says what it may miss.

@@ -64,6 +64,29 @@ describe('Report', () => {
         expect(textOf(sentence)).toBe(report.verdict.text);
     });
 
+    it("sets the sentences after the lead's below the headline, never inside its line", () => {
+        const report = sample();
+        const lead = report.findings.find((finding) => finding.id === report.verdict.findingIds[0]);
+        const split = (text: string) => {
+            Object.assign(report.verdict, { text });
+            const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+            return [textOf(/<p class="sentence">([\s\S]*?)<\/p>/.exec(markup)?.[1] ?? ''), textOf(/<p class="detail">([\s\S]*?)<\/p>/.exec(markup)?.[1] ?? '')];
+        };
+        const words = lead?.message.text ?? '';
+        expect(words.endsWith('.')).toBe(true);
+        expect(split(`Likely cause, not proven: ${words} One dump shows one moment. Take another.`)).toEqual([
+            `Likely cause, not proven: ${words}`,
+            'One dump shows one moment. Take another.',
+        ]);
+
+        // Words that do not end their sentence keep its end in the headline.
+        Object.assign(lead?.message ?? {}, { text: words.slice(0, -1) });
+        expect(split(`${words.slice(0, -1)}, which keeps 80 MiB alive. One dump shows one moment.`)).toEqual([
+            `${words.slice(0, -1)}, which keeps 80 MiB alive.`,
+            'One dump shows one moment.',
+        ]);
+    });
+
     it('names the app and says when the dump was written, where the dump records them', () => {
         const summary = (report: AnalysisReport): string =>
             textOf(/<p class="summary[^"]*">(.*?)<\/p>/.exec(renderToStaticMarkup(<Report report={report} catalog={catalog} />))?.[1] ?? '');
