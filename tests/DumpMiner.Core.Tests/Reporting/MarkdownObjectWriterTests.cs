@@ -15,16 +15,39 @@ public sealed class MarkdownObjectWriterTests
     {
         ArrayElement[] items =
         [
-            new() { Index = 1, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null, Fields = [Field("key", ObjectValueKind.Reference, address: "0x10", objectType: "System.String"), Field("value", ObjectValueKind.Value, value: "42")] },
-            new() { Index = 2, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = null, ObjectType = null, Fields = null },
+            new() { Index = 1, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null, Fields = [Field("key", ObjectValueKind.Reference, address: "0x10", objectType: "System.String"), Field("value", ObjectValueKind.Value, value: "42")], StructNote = null },
+            new() { Index = 2, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = null, ObjectType = null, Fields = null, StructNote = null },
+            new() { Index = 3, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null, Fields = [], StructNote = StructNote.NoFields },
         ];
 
         string markdown = Write(Report(new HeapObject("0x20", "Entry[]", 4096, ObjectGeneration.Large)) with { Elements = new ArrayElements(4, "Entry", Truncated: true, items) });
 
         Assert.Contains("- Size: 4.0 KiB (4,096 bytes), in the large object heap", markdown, StringComparison.Ordinal);
-        Assert.Contains("4 elements of Entry, 1 to 2 shown.", markdown, StringComparison.Ordinal);
+        Assert.Contains("4 elements of Entry, 1 to 3 shown.", markdown, StringComparison.Ordinal);
         Assert.Contains("| 1 | key = 0x10 (System.String); value = 42 |", markdown, StringComparison.Ordinal);
         Assert.Contains("| 2 | null |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 3 | (struct with no fields) |", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_struct_field_whose_fields_are_not_listed_says_why()
+    {
+        ObjectField[] fields =
+        [
+            Field("m_result", ObjectValueKind.Struct, structNote: StructNote.NoFields) with { Type = "System.Threading.Tasks.VoidTaskResult" },
+            Field("_state.Bitmap._lower._lower", ObjectValueKind.Struct, structNote: StructNote.TooDeep) with { Type = "System.Runtime.Intrinsics.Vector64<System.Byte>" },
+            Field("_pair", ObjectValueKind.Struct, structNote: StructNote.TypeNotDescribed),
+        ];
+
+        string markdown = Write(Report(new HeapObject("0x20", "Shop.Holder", 64, ObjectGeneration.Gen0)) with { Fields = fields });
+
+        Assert.Contains("| m\\_result | System.Threading.Tasks.VoidTaskResult | (struct with no fields) |", markdown, StringComparison.Ordinal);
+        Assert.Contains(
+            "| \\_state.Bitmap.\\_lower.\\_lower | System.Runtime.Intrinsics.Vector64\\<System.Byte\\> | (struct nested 4 levels deep: the fields of structs are listed 3 levels deep) |",
+            markdown,
+            StringComparison.Ordinal);
+        Assert.Contains("| \\_pair | ? | (struct of a type the dump does not describe: its fields are not listed) |", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("| (struct) |", markdown, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -109,17 +132,31 @@ public sealed class MarkdownObjectWriterTests
     public void A_delegate_lists_each_method_it_calls_and_the_object_it_calls_it_on()
     {
         var handler = new MethodRef { Name = "Shop.Widget.OnPriceChanged", Signature = null, Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f40" };
+        var take = new MethodRef { Name = "System.Linq.Enumerable.Take", Signature = null, Module = "System.Linq.dll", MetadataToken = "0x06000125", MethodDesc = "0x7f80" };
         var calls = new DelegateCalls(20_000, true,
         [
-            new DelegateInvocation(0, "0x100", handler, new ObjectRef { Address = "0x200", Type = "Shop.Widget" }),
-            new DelegateInvocation(1, "0x140", null, null),
+            new DelegateInvocation(0, "0x100", handler, IsStatic: false, new ObjectRef { Address = "0x200", Type = "Shop.Widget" }, MethodNote: null, DynamicMethod: null, NativeFunction: null),
+            new DelegateInvocation(1, "0x140", take, IsStatic: true, new ObjectRef { Address = "0x240", Type = "System.Linq.Enumerable+RangeIterator" }, MethodNote: null, DynamicMethod: null, NativeFunction: null),
+            new DelegateInvocation(2, "0x180", handler, IsStatic: false, Target: null, MethodNote: null, DynamicMethod: null, NativeFunction: null),
+            new DelegateInvocation(3, "0x1c0", null, IsStatic: true, new ObjectRef { Address = "0x2c0", Type = "System.Runtime.CompilerServices.Closure" }, DelegateMethodNote.DynamicMethod, new DynamicMethodRef("0x300", "System.Reflection.Emit.DynamicMethod", "lambda_method1"), NativeFunction: null),
+            new DelegateInvocation(4, "0x200", null, IsStatic: null, Target: null, DelegateMethodNote.NativeFunction, DynamicMethod: null, NativeFunction: "0x7f1b766d9d10"),
+            new DelegateInvocation(5, "0x240", null, IsStatic: null, Target: null, DelegateMethodNote.NotNamed, DynamicMethod: null, NativeFunction: null),
         ]);
 
         string markdown = Write(Report(new HeapObject("0x20", "System.EventHandler<System.Decimal>", 56, ObjectGeneration.Gen2)) with { Delegate = calls });
 
-        Assert.Contains("Calls 20,000 methods, in this order, 0 to 1 shown.", markdown, StringComparison.Ordinal);
+        Assert.Contains("Calls 20,000 methods, in this order, 0 to 5 shown.", markdown, StringComparison.Ordinal);
+        Assert.Contains("| # | Method | Target |", markdown, StringComparison.Ordinal);
         Assert.Contains("| 0 | Shop.Widget.OnPriceChanged (Shop.dll) | 0x200 (Shop.Widget) |", markdown, StringComparison.Ordinal);
-        Assert.Contains("| 1 | not named by the runtime (a dynamic method or a stub) | no object (static) |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 1 | System.Linq.Enumerable.Take (System.Linq.dll), static | 0x240 (System.Linq.Enumerable+RangeIterator), bound as the static method's first argument |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 2 | Shop.Widget.OnPriceChanged (Shop.dll) | none: each call passes the object first |", markdown, StringComparison.Ordinal);
+        Assert.Contains(
+            "| 3 | lambda\\_method1, emitted at run time by the DynamicMethod 0x300; the runtime names no method at its code | 0x2c0 (System.Runtime.CompilerServices.Closure), bound as the static method's first argument |",
+            markdown,
+            StringComparison.Ordinal);
+        Assert.Contains("| 4 | the native function at 0x7f1b766d9d10, called through a stub the runtime made | none |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 5 | not named: the runtime names no method at the code its `_methodPtr` and `_methodPtrAux` fields point to", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("static) |", markdown, StringComparison.Ordinal);
     }
 
     // Lone surrogates cannot be attribute arguments, so the cases are built here.
@@ -135,8 +172,8 @@ public sealed class MarkdownObjectWriterTests
         Assert.Equal($"end{Replacement}", ObjectReader.Sanitize($"end{High}"));
     }
 
-    private static ObjectField Field(string name, ObjectValueKind kind, string? value = null, string? address = null, string? objectType = null) =>
-        new() { Name = name, DeclaringType = null, Type = null, Offset = 8, Token = null, Kind = kind, Value = value, EnumMember = null, Address = address, ObjectType = objectType };
+    private static ObjectField Field(string name, ObjectValueKind kind, string? value = null, string? address = null, string? objectType = null, StructNote? structNote = null) =>
+        new() { Name = name, DeclaringType = null, Type = null, Offset = 8, Token = null, Kind = kind, StructNote = structNote, Value = value, EnumMember = null, Address = address, ObjectType = objectType };
 
     private static ObjectReport Report(HeapObject target) => new()
     {

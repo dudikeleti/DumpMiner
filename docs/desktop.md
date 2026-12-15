@@ -111,8 +111,10 @@ no sandbox can be made, that no frame ran and why. A rerun shows that it runs
 and can be stopped. Heap lists the live objects by type;
 a type lists its objects, a page at a time; an object shows its type's module,
 the exception it is with the stack it was thrown through, which thread holds
-its lock and its hash code, the methods a delegate calls and the objects it
-calls them on, its fields, its array elements or its text, and on
+its lock and its hash code, the methods a delegate calls, each with the object
+it calls the method on or binds a static method to, or why it is not named, its
+fields, with why a struct's fields are not listed, its array elements or its
+text, and on
 request the roots that keep it alive, each with the chain of references from
 the root, and what it keeps alive: the bytes and objects that freeing it would
 free, and the object or root that alone holds it; and from a chain, what a fix

@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -62,9 +63,52 @@ internal static class ClrDelegates
         }
     }
 
-    /// <summary>The object an instance method delegate calls its method on; null for a static method.</summary>
+    /// <summary>
+    /// The object the delegate holds in <c>_target</c>: the object an instance method is called on, or the first argument
+    /// a static method is bound to; null when it holds none, or itself, as an open delegate does.
+    /// </summary>
     public static ClrObject? Target(ClrObject @delegate) =>
         @delegate.TryReadObjectField("_target", out ClrObject target) && target.IsValid && target.Address != @delegate.Address ? target : null;
+
+    /// <summary>
+    /// The address of the native function a delegate made for a function pointer calls, which <c>_methodPtrAux</c> holds;
+    /// null for any other delegate. The runtime marks such a delegate with -1 where a multicast delegate keeps its count.
+    /// </summary>
+    public static ulong? NativeFunction(ClrObject @delegate, DelegateLayout layout) =>
+        List(@delegate, layout) is null && Count(@delegate, layout) == NativeMarker(layout) && ReadPointer(@delegate, "_methodPtrAux") is { } function
+            ? function
+            : null;
+
+    /// <summary>
+    /// The method whose descriptor the delegate records where a multicast delegate keeps its count, as an open virtual
+    /// delegate does, and on .NET 11 any delegate whose method the runtime looked up; null when it records none or the
+    /// runtime names none there.
+    /// </summary>
+    public static ClrMethod? RecordedMethod(ClrObject @delegate, DelegateLayout layout) =>
+        List(@delegate, layout) is null && Count(@delegate, layout) is var recorded && recorded != 0 && recorded != NativeMarker(layout)
+            ? layout.Count.ContainingType.Heap.Runtime.GetMethodByHandle(recorded)
+            : null;
+
+    /// <summary>
+    /// The <c>System.Reflection.Emit.DynamicMethod</c> the delegate records, which it calls; its name, at most
+    /// <see cref="MaxDynamicMethodName"/> characters; and whether it is static, as its attributes say. Nulls for a
+    /// delegate that records none. The field that records it is <c>_methodBase</c> up to .NET 10, and
+    /// <c>_helperObject</c> from .NET 11.
+    /// </summary>
+    public static (ClrObject? Method, string? Name, bool? IsStatic) DynamicMethodOf(ClrObject @delegate)
+    {
+        if ((@delegate.TryReadObjectField("_methodBase", out ClrObject recorded) || @delegate.TryReadObjectField("_helperObject", out recorded))
+            && recorded is { IsValid: true, Type.Name: DynamicMethodType })
+        {
+            bool? isStatic = recorded.TryReadField("_attributes", out int attributes) ? ((MethodAttributes)attributes & MethodAttributes.Static) != 0 : null;
+            return (recorded, recorded.ReadStringField("_name", MaxDynamicMethodName), isStatic);
+        }
+
+        return (null, null, null);
+    }
+
+    private const int MaxDynamicMethodName = 256;
+    private const string DynamicMethodType = "System.Reflection.Emit.DynamicMethod";
 
     private static (ClrObject Array, int Count)? List(ClrObject @delegate, DelegateLayout layout)
     {
@@ -74,11 +118,24 @@ internal static class ClrDelegates
             return null;
         }
 
-        // The count is a native integer: its size is the dump's pointer size, not this process's.
-        long count = (long)layout.Count.ContainingType.Heap.Runtime.DataTarget.DataReader.ReadPointer(layout.Count.GetAddress(@delegate.Address));
+        long count = (long)Count(@delegate, layout);
         int length = list.AsArray().Length;
         return count > 0 && count <= length ? (list, (int)count) : null;
     }
+
+    // The count is a native integer: its size is the dump's pointer size, not this process's.
+    private static ulong Count(ClrObject @delegate, DelegateLayout layout) =>
+        layout.Count.ContainingType.Heap.Runtime.DataTarget.DataReader.ReadPointer(layout.Count.GetAddress(@delegate.Address));
+
+    // -1 as a native integer of the dump.
+    private static ulong NativeMarker(DelegateLayout layout) =>
+        layout.Count.ContainingType.Heap.Runtime.DataTarget.DataReader.PointerSize == sizeof(uint) ? uint.MaxValue : ulong.MaxValue;
+
+    private static ulong? ReadPointer(ClrObject @delegate, string field) =>
+        @delegate.Type is { } type && type.GetFieldByName(field) is { } pointer
+        && type.Heap.Runtime.DataTarget.DataReader.ReadPointer(pointer.GetAddress(@delegate.Address)) is var value and not 0
+            ? value
+            : null;
 }
 
 /// <summary>The fields of a delegate type that hold its invocation list and the list's length.</summary>

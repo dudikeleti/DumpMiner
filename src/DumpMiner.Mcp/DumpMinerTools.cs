@@ -919,8 +919,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 .. position?.NextCursor is { } cursor
                     ? [Next("get_object", arguments.Handle, report.Delegate is null ? "More elements follow." : "More methods follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))]
                     : Array.Empty<NextCall>(),
-                .. (report.Delegate?.Invocations ?? []).Select(i => i.Target).OfType<ObjectRef>().Take(1)
-                    .Select(t => Next("get_object", arguments.Handle, "See the object the delegate calls its first method on.", ("address", t.Address))),
+                .. (report.Delegate?.Invocations ?? []).Where(i => i.Target is not null).Take(1)
+                    .Select(i => Next("get_object", arguments.Handle, TargetReason(i), ("address", i.Target!.Address))),
                 .. report.Retained?.Dominator is { } dominator
                     ? [Next("get_object", arguments.Handle, "See the object that keeps this one alive, and what keeps it alive.", ("address", dominator.Address), ("retained", true))]
                     : Array.Empty<NextCall>(),
@@ -928,6 +928,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         };
         return Success(document, McpJsonContext.Default.ObjectView, redactor);
     }
+
+    private static string TargetReason(DelegateInvocation invocation) => invocation.IsStatic switch
+    {
+        true => "See the object the delegate binds its first static method to, as the method's first argument.",
+        false => "See the object the delegate calls its first method on.",
+        null => "See the object the delegate holds as the target of its first method.",
+    };
 
     private async Task<ToolResult> CompareObjectsAsync(CompareObjectsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {

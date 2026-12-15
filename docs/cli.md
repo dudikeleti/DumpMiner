@@ -766,23 +766,44 @@ metadata token (`0x02...`; none for an array), its header, and
   its metadata token (`0x04...`): a number, Boolean, character, enum or pointer
   as its value (an enum also by its member's name), a reference as the address
   and type of the object it references, and a struct held inline as its own
-  fields, `field.inner`;
-- for an array, its elements, in storage order;
+  fields, `field.inner`, through three structs held in one another. A struct
+  that is not listed as its fields is listed whole, `kind: struct`, with a
+  `structNote` that says why: `no-fields` (its type has none, as the
+  `VoidTaskResult` of a `Task` that returns nothing), `too-deep` (it lies inside
+  three other structs, `a.b.c.d`), or `type-not-described` (the dump does not
+  describe its type);
+- for an array, its elements, in storage order; an element of an array of
+  structs as its fields, none for a struct with no fields, or with a
+  `structNote` that says why they were not read: `type-not-described`, or
+  `not-located` when the runtime does not say where the elements start;
 - for a string, its text;
 - for an exception, also its type, message, HRESULT, the stack it was thrown
   through and its inner exceptions. An exception that was never thrown, such as
   the three the runtime preallocates, has no stack;
 - for a delegate, also the methods it calls, in the order it calls them (a
   multicast delegate, such as an event with several subscribers, calls one per
-  entry of its invocation list), each with the object it calls the method on:
-  `invocationCount`, then for each `index`, the `delegate` that holds the
-  method (the delegate itself, or the entry of the list), the `method` (name,
-  signature, module, metadata token and method descriptor) and the `target`.
-  A static method has no target, unless the delegate binds it to its first
-  argument. A method the runtime does not name, such as a dynamic method
-  (`System.Reflection.Emit.DynamicMethod`, see the delegate's `_methodBase`
-  field) or a stub, has `method: null`; the delegate's `_methodPtr` and
-  `_methodPtrAux` fields still say where its code is.
+  entry of its invocation list): `invocationCount`, then for each `index`, the
+  `delegate` that holds the method (the delegate itself, or the entry of the
+  list), the `method` (name, signature, module, metadata token and method
+  descriptor), `isStatic`, and the `target`, the object the delegate holds in
+  its `_target` field. An instance method is called on its target, or, with no
+  target, on the object each call passes first. A static method with a target is
+  bound to it as its first argument, as the extension method `Enumerable.Take`
+  is bound to the sequence it extends. `isStatic` is null when the dump does not
+  say, as for a method that is not named and for one the runtime made, which has
+  no metadata. A method that is not named has `method: null` and a `methodNote`
+  that says why: `dynamic-method`, a method emitted at run time, as by
+  `Expression.Compile`, with the `dynamicMethod` the delegate records (its
+  address, its type and the name the program gave it, such as
+  `lambda_method1`); `native-function`, a delegate made for a function pointer,
+  as by `Marshal.GetDelegateForFunctionPointer`, which calls the native function
+  at `nativeFunction` through a stub the runtime made; `not-named`, when the
+  runtime names no method at the code the delegate's `_methodPtr` and
+  `_methodPtrAux` fields point to, as for a stub a heap dump lacks, and the
+  delegate records no method; or `entry-not-read`, an entry of the invocation
+  list that the dump does not hold. The Markdown report gives each method's
+  name and module, `static` for a static one, and its target: the object it is
+  called on, or the object a static method is bound to as its first argument.
 
 The header is the 32-bit word the runtime keeps in front of the object, as
 `0x` and 8 digits, decoded:

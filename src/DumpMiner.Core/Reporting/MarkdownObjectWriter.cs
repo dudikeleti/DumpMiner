@@ -79,15 +79,11 @@ public static class MarkdownObjectWriter
             if (calls.Invocations.Count > 0)
             {
                 writer.WriteLine();
-                writer.WriteLine("| # | Method | On |");
+                writer.WriteLine("| # | Method | Target |");
                 writer.WriteLine("| ---: | --- | --- |");
                 foreach (DelegateInvocation invocation in calls.Invocations)
                 {
-                    string method = invocation.Method is { } called
-                        ? $"{Escape(called.Name)}{(called.Module is { } module ? $" ({Escape(module)})" : string.Empty)}"
-                        : "not named by the runtime (a dynamic method or a stub)";
-                    string calledOn = invocation.Target is { } on ? $"{on.Address} ({Escape(on.Type)})" : "no object (static)";
-                    writer.WriteLine(string.Create(Invariant, $"| {invocation.Index:N0} | {method} | {calledOn} |"));
+                    writer.WriteLine(string.Create(Invariant, $"| {invocation.Index:N0} | {MethodText(invocation)} | {TargetText(invocation)} |"));
                 }
             }
         }
@@ -114,10 +110,7 @@ public static class MarkdownObjectWriter
                 writer.WriteLine("| ---: | --- |");
                 foreach (ArrayElement element in elements.Items)
                 {
-                    string value = element.Kind == ObjectValueKind.Struct && element.Fields is { } inner
-                        ? string.Join("; ", inner.Select(f => $"{Escape(f.Name)} = {Value(f.Kind, f.Value, f.EnumMember, f.Address, f.ObjectType)}"))
-                        : Value(element.Kind, element.Value, element.EnumMember, element.Address, element.ObjectType);
-                    writer.WriteLine(string.Create(Invariant, $"| {element.Index:N0} | {value} |"));
+                    writer.WriteLine(string.Create(Invariant, $"| {element.Index:N0} | {Value(element)} |"));
                 }
             }
         }
@@ -142,6 +135,30 @@ public static class MarkdownObjectWriter
         writer.WriteLine($"{report.Tool.Name} {report.Tool.Version}, report format {report.SchemaVersion}.");
     }
 
+    // "App.Rules.Apply (App.dll)", "System.Linq.Enumerable.Take (System.Linq.dll), static",
+    // "lambda_method1, emitted at run time by the DynamicMethod 0x7f12; the runtime names no method at its code".
+    private static string MethodText(DelegateInvocation invocation) => invocation switch
+    {
+        { Method: { } method } => $"{Escape(method.Name)}{(method.Module is { } module ? $" ({Escape(module)})" : string.Empty)}{(invocation.IsStatic == true ? ", static" : string.Empty)}",
+        { MethodNote: DelegateMethodNote.EntryNotRead } => "not read: the dump does not hold this entry of the invocation list",
+        { MethodNote: DelegateMethodNote.DynamicMethod, DynamicMethod: { } dynamic } =>
+            $"{(dynamic.Name is { } name ? Escape(name) : "a method")}, emitted at run time by the DynamicMethod {dynamic.Address}; the runtime names no method at its code",
+        { MethodNote: DelegateMethodNote.NativeFunction, NativeFunction: { } function } => $"the native function at {function}, called through a stub the runtime made",
+        { MethodNote: DelegateMethodNote.NotNamed } =>
+            "not named: the runtime names no method at the code its `_methodPtr` and `_methodPtrAux` fields point to, and the delegate records no method descriptor or DynamicMethod",
+        _ => "not named",
+    };
+
+    // "0x7f12 (App.Cart)", "0x7f12 (App.Range), bound as the static method's first argument", "none: a static method".
+    private static string TargetText(DelegateInvocation invocation) => invocation switch
+    {
+        { Target: { } target, IsStatic: true } => $"{target.Address} ({Escape(target.Type)}), bound as the static method's first argument",
+        { Target: { } target } => $"{target.Address} ({Escape(target.Type)})",
+        { IsStatic: true } => "none: a static method",
+        { IsStatic: false } => "none: each call passes the object first",
+        _ => "none",
+    };
+
     private static void WriteFields(IReadOnlyList<ObjectField> fields, TextWriter writer)
     {
         if (fields.Count == 0)
@@ -156,7 +173,7 @@ public static class MarkdownObjectWriter
         {
             string name = field.DeclaringType is { } declaring ? $"{field.Name} (of {declaring})" : field.Name;
             string type = field.Type ?? (field.Kind == ObjectValueKind.Reference ? string.Empty : "?");
-            writer.WriteLine(string.Create(Invariant, $"| 0x{field.Offset:x} | {Escape(name)} | {Escape(type)} | {Value(field.Kind, field.Value, field.EnumMember, field.Address, field.ObjectType)} |"));
+            writer.WriteLine(string.Create(Invariant, $"| 0x{field.Offset:x} | {Escape(name)} | {Escape(type)} | {Value(field)} |"));
         }
     }
 
@@ -219,13 +236,30 @@ public static class MarkdownObjectWriter
         _ => $"{Size(saved.Bytes)} of its memory as the heap stores it, header word first",
     };
 
-    // "0x7f12 (System.String)", "null", "2 (Running)", "42", "(struct)".
-    internal static string Value(ObjectValueKind kind, string? value, string? enumMember, string? address, string? objectType) => kind switch
+    /// <summary>What a field holds: "0x7f12 (System.String)", "null", "2 (Running)", "42", "(struct with no fields)".</summary>
+    internal static string Value(ObjectField field) => Value(field.Kind, field.Value, field.EnumMember, field.Address, field.ObjectType, field.StructNote);
+
+    /// <summary>What an array element holds, as a field does; a struct as its fields, "key = 0x7f12 (System.String); value = 3".</summary>
+    internal static string Value(ArrayElement element) => element is { Kind: ObjectValueKind.Struct, Fields: [_, ..] inner }
+        ? string.Join("; ", inner.Select(f => $"{Escape(f.Name)} = {Value(f)}"))
+        : Value(element.Kind, element.Value, element.EnumMember, element.Address, element.ObjectType, element.StructNote);
+
+    private static string Value(ObjectValueKind kind, string? value, string? enumMember, string? address, string? objectType, StructNote? structNote) => kind switch
     {
         ObjectValueKind.Reference => address is null ? "null" : $"{address} ({Escape(objectType ?? HeapGraph.UnknownType)})",
-        ObjectValueKind.Struct => "(struct)",
+        ObjectValueKind.Struct => StructText(structNote),
         _ when value is null => "(unreadable)",
         _ when enumMember is not null => $"{Escape(value)} ({Escape(enumMember)})",
         _ => Escape(value),
+    };
+
+    /// <summary>A struct whose fields are not listed, and why: "(struct with no fields)".</summary>
+    internal static string StructText(StructNote? note) => note switch
+    {
+        StructNote.NoFields => "(struct with no fields)",
+        StructNote.TooDeep => string.Create(Invariant, $"(struct nested {ObjectReader.MaxStructDepth + 1} levels deep: the fields of structs are listed {ObjectReader.MaxStructDepth} levels deep)"),
+        StructNote.TypeNotDescribed => "(struct of a type the dump does not describe: its fields are not listed)",
+        StructNote.NotLocated => "(struct: the runtime does not say where the elements are, so its fields were not read)",
+        _ => "(struct: its fields are not listed)",
     };
 }

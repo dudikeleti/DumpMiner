@@ -25,6 +25,7 @@ ArrayElement.enumMember                  dump-name
 ArrayElement.index                       generated
 ArrayElement.kind                        generated
 ArrayElement.objectType                  dump-name
+ArrayElement.structNote                  generated
 ArrayElement.value                       dump-name        # the elements of arrays of numbers, characters and Booleans are withheld like dump-contents
 ArrayElements.elementType                dump-name
 ArrayElements.length                     dump-name
@@ -84,6 +85,9 @@ DelegateCalls.invocationCount            dump-name
 DelegateCalls.truncated                  generated
 DelegateInvocation.delegate              dump-name
 DelegateInvocation.index                 generated
+DelegateInvocation.isStatic              generated
+DelegateInvocation.methodNote            generated
+DelegateInvocation.nativeFunction        dump-name
 DiffDumpView.compared                    generated
 DiffDumpView.handle                      generated
 DiffDumpView.liveBytes                   generated
@@ -112,6 +116,9 @@ DumpSummary.entryAssembly                dump-name        # an assembly's file n
 DumpSummary.os                           generated
 DumpSummary.path                         path
 DumpSummary.symbolNotes                  generated-text
+DynamicMethodRef.address                 dump-name
+DynamicMethodRef.name                    dump-name        # the name the program gave a method it emitted at run time, capped at 256 characters
+DynamicMethodRef.type                    dump-name
 ElementComparison.leftLength             dump-name
 ElementComparison.nextElement            generated
 ElementComparison.rightLength            dump-name
@@ -452,6 +459,7 @@ ObjectField.kind                         generated
 ObjectField.name                         dump-name
 ObjectField.objectType                   dump-name
 ObjectField.offset                       dump-name
+ObjectField.structNote                   generated
 ObjectField.token                        dump-name
 ObjectField.type                         dump-name
 ObjectField.value                        dump-name

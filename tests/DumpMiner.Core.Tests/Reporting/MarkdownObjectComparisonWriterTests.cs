@@ -25,7 +25,8 @@ public sealed class MarkdownObjectComparisonWriterTests
         Assert.Contains("- Result: 2 differences (same type), 1 not compared because the dump lacks their memory or the fields of a struct are not listed", markdown, StringComparison.Ordinal);
         Assert.Contains("| \\_buffer | 0x10 (System.Byte\\[\\]) | 0x20 (System.Byte\\[\\]) | no |", markdown, StringComparison.Ordinal);
         Assert.Contains("| \\_count | 3 | (none) | no |", markdown, StringComparison.Ordinal);
-        Assert.Contains("| \\_inner (of Shop.Base) | (struct) | (struct) | unknown |", markdown, StringComparison.Ordinal);
+        const string Deep = "(struct nested 4 levels deep: the fields of structs are listed 3 levels deep)";
+        Assert.Contains($"| \\_inner (of Shop.Base) | {Deep} | {Deep} | unknown |", markdown, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -89,6 +90,7 @@ public sealed class MarkdownObjectComparisonWriterTests
         Offset = 8,
         Token = null,
         Kind = kind ?? (address is null ? ObjectValueKind.Value : ObjectValueKind.Reference),
+        StructNote = kind == ObjectValueKind.Struct ? StructNote.TooDeep : null,
         Value = value,
         EnumMember = null,
         Address = address,
@@ -96,7 +98,7 @@ public sealed class MarkdownObjectComparisonWriterTests
     };
 
     private static ArrayElement Element(int index, string value) =>
-        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null };
+        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null, StructNote = null };
 
     private static string Write(ObjectComparison comparison)
     {
