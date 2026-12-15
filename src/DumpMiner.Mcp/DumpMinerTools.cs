@@ -68,7 +68,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "Open a .NET memory dump and get a handle for the other tools, with the OS, architecture and .NET runtimes in the dump. Call this first; the same path returns the same handle.",
                 McpArgumentsContext.Default.OpenDumpArguments, McpSchemas.OpenedDump, openWorld: online, OpenDumpAsync),
             Define("analyze_dump", "Analyse a dump",
-                "Run DumpMiner's deterministic rules on an open dump: the verdict, the findings with their severity and confidence, cause-and-effect links, and what each rule ruled out or could not check. Evidence is listed by ID; read it with get_finding or get_evidence.",
+                "Run DumpMiner's deterministic rules on an open dump: the verdict, the findings with their severity and confidence, cause-and-effect links, and what each rule ruled out or could not check. Evidence is listed by ID; read it with get_finding or get_evidence. The rules that read thread stacks finish in seconds; the rules that walk the heap take longer as the heap holds more objects, minutes on a heap of tens of GB. With a progress token, a notification follows each rule (progress out of total rules) and the one that completes the stack rules adds their verdict, before the heap rules run.",
                 McpArgumentsContext.Default.AnalyzeDumpArguments, McpSchemas.AnalysisOverview, openWorld: online, AnalyzeDumpAsync),
             Define("get_finding", "Show a finding",
                 "Show one finding of the latest analyze_dump result with the rule that reported it, all the evidence it cites (stacks, locks, exceptions, object paths) and its links. Runs the analysis first if the dump was not analysed yet.",
@@ -136,8 +136,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             .. (settings.Rerun is null ? (ToolDefinition[])[] :
             [
                 Define("reproduce_exception", "Run an exception's frames again",
-                    "Run the program's own frames of an exception of an open dump again, each with the arguments, objects and static fields the dump holds, and tell whether a rerun throws the dump's exception again: the same class and message, from the same frames, at the same IL offset where the frame's code is unoptimized. Frames run innermost first until one throws it again; with fixed, every frame runs, and each that throws it again also runs with the fixed build, to tell whether the fix stops it. Unoptimized code (tier 0, or a module built for debugging) keeps every argument; optimized code keeps one only while the method needs it, so an argument of a class it lost is guessed from objects of that class near the frame (guessed, with the object's address, which may be wrong) and a frame that lost an argument of a struct or primitive type, or a method inlined into its caller, does not run. Each frame shows its code tier and why it did not run. The code runs in a sandbox: on Linux, with no network, no file writes outside an empty temporary folder and no other processes, with the real clock; elsewhere nothing runs and the result says why. Each rerun runs up to timeLimitSeconds, and a frame up to 32 guesses, so a call can take minutes. Exception messages are withheld unless the user started the server with --include-exception-messages. Offered only when the user started the server with --allow-reproduce.",
-                    McpArgumentsContext.Default.ReproduceExceptionArguments, McpSchemas.ReproductionView, openWorld: false, ReproduceExceptionAsync),
+                    "Run the program's own frames of an exception of an open dump again, each with the arguments, objects and static fields the dump holds, and tell whether a rerun throws the dump's exception again: the same class and message, from the same frames, at the same IL offset where the frame's code is unoptimized. Frames run innermost first until one throws it again; with fixed, every frame runs, and each that throws it again also runs with the fixed build, to tell whether the fix stops it. Unoptimized code (tier 0, or a module built for debugging) keeps every argument; optimized code keeps one only while the method needs it, so an argument of a class it lost is guessed from objects of that class near the frame (guessed, with the object's address, which may be wrong) and a frame that lost an argument of a struct or primitive type, or a method inlined into its caller, does not run. Each frame shows its code tier and why it did not run. The code runs in a sandbox, on Linux and Windows only: no network, no file writes outside an empty temporary folder and no other processes, with the real clock; elsewhere, or where the system allows no sandbox, nothing runs and the result says why. Each rerun runs up to timeLimitSeconds, and a frame up to 32 guesses, so a call can take minutes. Exception messages are withheld unless the user started the server with --include-exception-messages. Offered only when the user started the server with --allow-reproduce.",
+                    McpArgumentsContext.Default.ReproduceExceptionArguments, McpSchemas.ReproductionView, openWorld: true, ReproduceExceptionAsync) with { RunsDumpCode = true },
             ]),
             Define("get_object", "Show an object",
                 "Show one object of an open dump's heap by address: its type, size and generation, its method table, module and type token, its header (hash code, sync block, whether its finalizer is suppressed, and the thread that holds its monitor), and its fields with their offsets, values and the objects they reference, or one page of an array's elements, or a string's length. An exception object also shows its type, HRESULT, stack and inner exceptions. With retained, it also measures what the object keeps alive and the object or root that keeps it alive; the first such call walks the whole heap, which takes a while on a large dump. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings, the elements of arrays of numbers, characters and Booleans, and exception messages are withheld unless the user started the server with --include-object-contents and --include-exception-messages.",
@@ -152,7 +152,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked; with list=native, its x64 or x86 instructions instead of the IL, each call or jump out of the method with the method or JIT helper it reaches, also through a precode or call counting stub. Instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.GetMethodArguments, McpSchemas.MethodView, openWorld: online, GetMethodAsync),
             Define("decompile", "Decompile a method or type into C#",
-                "Decompile one method or type of an open dump into C#, from the module's image in the dump, or the module's file on this machine when the dump lacks it: a method by its descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer; a type by its full name, optionally after its module's file name and !. Use it to read what the code at a frame does. The result says where the image came from, which decompiler made the code, and which referenced assemblies were missing, which can make the code read less well. Decompiling a whole module into a project is a command of the dumpminer CLI, not of this server. Lines are paged. String literals are withheld unless the user started the server with --include-object-contents.",
+                "Decompile one method or type of an open dump into C#, from the module's image in the dump, or the module's file on this machine when the dump lacks it: a method by its descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer; a type by its full name, optionally after its module's file name and !; a method or a type by its metadata token after its module's file name and !, such as App.dll!0x06000123. Use it to read what the code at a frame does. The result says where the image came from, which decompiler made the code, and which referenced assemblies were missing, which can make the code read less well. Decompiling a whole module into a project is a command of the dumpminer CLI, not of this server. Lines are paged. String literals are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.DecompileArguments, McpSchemas.DecompileView, openWorld: online, DecompileAsync),
             Define("get_metadata", "Show a module's or a type's metadata",
                 "Show the metadata of a module of an open dump, by its file name: its assembly name, version, MVID and attributes, the assemblies it references and whether the process loaded them, and its types in metadata order, each with its token, C# declaration, base type, member counts and the runtime's method table when the runtime loaded it; or of one type, by its full name or token: its declaration, base type, interfaces, attributes and layout, and its fields (with constants and explicit offsets), methods (with RVA, method descriptor for get_method and decompile, and whether the JIT compiled them), properties, events and nested types, each with its token. Types and members are paged. String constants and string arguments of attributes are withheld unless the user started the server with --include-object-contents.",
@@ -172,9 +172,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("what_if", "Measure what removing references would free",
                 "Measure an open dump's heap as if some references were gone: owner:<signature> (an owner from get_retained), root:<name> (every root of that name) or field:<Type>.<field> (that field of every object of the type; from an owner's chain, a step's field with the type of the step before it). It returns the live heap before and after, the objects and bytes the garbage collector would then free, with the types that free the most, and the owners that would keep the rest alive. Use it to check that a fix would free the memory a finding blames before suggesting the fix. A cut that matches no reference is an error. Each call walks the whole heap.",
                 McpArgumentsContext.Default.WhatIfArguments, McpSchemas.WhatIfView, openWorld: online, WhatIfAsync),
-            Define("diff_dumps", "Compare dumps to find what grew",
-                $"Compare 2 to {Limits.MaxDiffDumps} open dumps of one process, in the order they were written, to find memory that grows: the types whose live objects grew in every interval by the thresholds, and the owners, roots and chains of types, that keep the growth alive. It returns a verdict, each dump's live heap, and one page of the types, or with list=owners the owners, whose objects changed, growing ones first, with their counts and bytes in every dump. A growing owner's signature names it in each dump: what_if on the last dump with owner:<signature> measures what letting go of it would free. A dump that holds no whole heap, such as a minidump, is not compared and the result says why. On each dump, the first call without owners walks the heap unless an earlier list_types, list_objects, get_retained or diff_dumps call walked it, and the first call with owners walks the heap and measures who keeps what alive unless an earlier get_retained with minBytes 0 did; either takes a while on a large dump, and later calls reuse it. This server keeps at most {settings.MaxOpenDumps} dumps open, so a call compares at most that many; opening another closes the one used least recently. Paged.",
-                McpArgumentsContext.Default.DiffDumpsArguments, McpSchemas.DiffView, openWorld: online, DiffDumpsAsync),
+            WithMostItems(Define("diff_dumps", "Compare dumps to find what grew",
+                $"Compare 2 to {MostDiffed(settings)} open dumps of one process, in the order they were written, to find memory that grows: the types whose live objects grew in every interval by the thresholds, and the owners, roots and chains of types, that keep the growth alive. It returns a verdict, each dump's live heap, and one page of the types, or with list=owners the owners, whose objects changed, growing ones first, with their counts and bytes in every dump. A growing owner's signature names it in each dump: what_if on the last dump with owner:<signature> measures what letting go of it would free. A dump that holds no whole heap, such as a minidump, is not compared and the result says why. On each dump, the first call without owners walks the heap unless an earlier list_types, list_objects, get_retained or diff_dumps call walked it, and the first call with owners walks the heap and measures who keeps what alive unless an earlier get_retained with minBytes 0 did; either takes a while on a large dump, and later calls reuse it. This server keeps at most {settings.MaxOpenDumps} dumps open; opening another closes the one used least recently. Paged.",
+                McpArgumentsContext.Default.DiffDumpsArguments, McpSchemas.DiffView, openWorld: online, DiffDumpsAsync), "handles", MostDiffed(settings)),
             Define("list_rules", "List the rules",
                 "List DumpMiner's analysis rules: ID, the problem each one finds, its cost and how it decides. No dump needed.",
                 McpArgumentsContext.Default.NoArguments, PublishedSchema.RuleCatalog, openWorld: false, ListRulesAsync),
@@ -301,7 +301,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> GetFindingAsync(GetFindingArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxFrames = InRange(arguments.MaxFrames, 1, Limits.MaxFrames, "maxFrames");
+        int maxFrames = arguments.MaxFrames;
         AnalysisReport report = await LatestReportAsync(arguments.Handle, call, cancellationToken).ConfigureAwait(false);
         Finding finding = report.Findings.FirstOrDefault(f => string.Equals(f.Id, arguments.FindingId, StringComparison.OrdinalIgnoreCase))
             ?? throw Unknown("finding", arguments.FindingId, report.Findings.Select(f => f.Id));
@@ -325,8 +325,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> GetEvidenceAsync(GetEvidenceArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxFrames = InRange(arguments.MaxFrames, 1, Limits.MaxFrames, "maxFrames");
-        InRange(arguments.EvidenceIds.Count, 1, Limits.MaxEvidenceIds, "the number of evidenceIds");
+        int maxFrames = arguments.MaxFrames;
         if (arguments.EvidenceIds.Any(string.IsNullOrWhiteSpace))
         {
             throw new ArgumentException("evidenceIds holds an empty ID.");
@@ -353,7 +352,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> ListModulesAsync(ListModulesArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxItems = arguments.MaxItems;
         string query = $"list_modules\n{arguments.Handle}\n{arguments.NameContains}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new ModulesRequest { Names = arguments.NameContains is { Length: > 0 } name ? [name] : [] };
@@ -373,7 +372,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             ModulesWithoutImage = report.ModulesWithoutImage,
             Redactions = redactor.Redactions,
             Next = position.NextCursor is { } cursor
-                ? [Next("list_modules", arguments.Handle, "More modules follow.", ("cursor", cursor), ("maxItems", maxItems), ("nameContains", arguments.NameContains))]
+                ? [Next("list_modules", arguments.Handle, "More modules follow.", ("cursor", cursor), ("maxItems", arguments.MaxItems), ("nameContains", arguments.NameContains))]
                 : [],
         };
         return Success(document, McpJsonContext.Default.ModuleList, redactor);
@@ -382,13 +381,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private async Task<ToolResult> ExtractModulesAsync(ExtractModulesArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         string root = _settings.WriteFilesTo ?? throw new InvalidOperationException("extract_modules is only offered with --write-files-to.");
-        InRange(arguments.Names.Count, 1, Limits.MaxExtractNames, "the number of names");
         if (arguments.Names.Any(string.IsNullOrWhiteSpace))
         {
             throw new ArgumentException("names holds an empty text, which would match every module.");
         }
 
-        int maxModules = InRange(arguments.MaxModules, 1, Limits.MaxItems, "maxModules");
+        int maxModules = arguments.MaxModules;
         (string folder, ModuleReport report) = await _dumps.UseAsync(
             arguments.Handle,
             async (dump, engine, budget) =>
@@ -500,8 +498,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> ListThreadsAsync(ListThreadsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        int maxFrames = InRange(arguments.MaxFrames, 1, Limits.MaxFrames, "maxFrames");
+        int maxItems = arguments.MaxItems;
+        int maxFrames = arguments.MaxFrames;
         bool table = arguments.View == ThreadsView.Table;
         string view = table ? "table" : "groups";
         string query = table ? $"list_threads\n{arguments.Handle}\ntable" : $"list_threads\n{arguments.Handle}";
@@ -530,8 +528,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             [
                 .. position.NextCursor is { } cursor
                     ? [table
-                        ? Next("list_threads", arguments.Handle, "More rows of the thread table follow.", ("view", view), ("cursor", cursor), ("maxItems", maxItems))
-                        : Next("list_threads", arguments.Handle, "More groups of threads follow.", ("cursor", cursor), ("maxItems", maxItems), ("maxFrames", maxFrames))]
+                        ? Next("list_threads", arguments.Handle, "More rows of the thread table follow.", ("view", view), ("cursor", cursor), ("maxItems", arguments.MaxItems))
+                        : Next("list_threads", arguments.Handle, "More groups of threads follow.", ("cursor", cursor), ("maxItems", arguments.MaxItems), ("maxFrames", arguments.MaxFrames))]
                     : Array.Empty<NextCall>(),
                 .. !table && report.Groups.Skip(offset).Take(page.Length).FirstOrDefault(g => g.Frames.Any(f => f.Kind == FrameKind.Managed)) is { Threads: [var first, ..] }
                     ? [Next("get_stack", arguments.Handle, "See a thread of the largest group that runs managed code frame by frame, with source lines and the objects each frame keeps alive.", ("thread", first.ManagedThreadId))]
@@ -549,15 +547,16 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> ListLocksAsync(ListLocksArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxItems = arguments.MaxItems;
         string query = $"list_locks\n{arguments.Handle}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new LockOptions { Skip = offset, Top = arguments.MaxItems };
         LockReport report = await _dumps.UseAsync(
             arguments.Handle,
-            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Locks, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.LockReport, null, budget.Token),
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Locks, request, EngineJsonContext.Default.LockOptions, AnalysisJsonContext.Default.LockReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        LockEntry[] page = [.. report.Locks.Skip(offset).Take(maxItems)];
-        Page position = Paging.PageOf(report.Locks.Count, offset, page.Length, query);
+        IReadOnlyList<LockEntry> page = report.Locks;
+        Page position = Paging.PageOf(report.Page.Total, offset, page.Count, query);
         var redactor = Redactor();
         var document = new LockList
         {
@@ -571,7 +570,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             UnknownWaiters = report.UnknownWaiters,
             Redactions = redactor.Redactions,
             Next = position.NextCursor is { } cursor
-                ? [Next("list_locks", arguments.Handle, "More locks follow.", ("cursor", cursor), ("maxItems", maxItems))]
+                ? [Next("list_locks", arguments.Handle, "More locks follow.", ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                 : page.MaxBy(l => l.Waiters.Count) is { } busiest
                     ? [Next("get_object", arguments.Handle, "See the object whose lock the most threads on this page wait for.", ("address", busiest.LockObject.Address))]
                     : [],
@@ -581,18 +580,17 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> ListTypesAsync(ListTypesArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        long minBytes = NotNegative(arguments.MinBytes, "minBytes");
+        int maxItems = arguments.MaxItems;
+        long minBytes = arguments.MinBytes;
         string query = string.Create(CultureInfo.InvariantCulture, $"list_types\n{arguments.Handle}\n{arguments.NameContains}\n{minBytes}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        // The engine lists the types up to the end of this page, and counts all that pass the filters.
-        var request = new TypeOptions { Top = (int)Math.Min((long)offset + maxItems, int.MaxValue), MinBytes = minBytes, NameContains = arguments.NameContains };
+        var request = new TypeOptions { Skip = offset, Top = maxItems, MinBytes = minBytes, NameContains = arguments.NameContains };
         TypeReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Types, request, EngineJsonContext.Default.TypeOptions, AnalysisJsonContext.Default.TypeReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        LiveType[] page = [.. (report.Types?.Items ?? []).Skip(offset)];
-        Page position = Paging.PageOf(report.Types?.Total ?? 0, offset, page.Length, query);
+        IReadOnlyList<LiveType> page = report.Types?.Items ?? [];
+        Page position = Paging.PageOf(report.Types?.Total ?? 0, offset, page.Count, query);
         var redactor = Redactor();
         var document = new TypeList
         {
@@ -606,7 +604,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Redactions = redactor.Redactions,
             Next =
             [
-                .. position.NextCursor is { } cursor ? [Next("list_types", arguments.Handle, "More types follow.", ("cursor", cursor), ("maxItems", maxItems), ("nameContains", arguments.NameContains), ("minBytes", minBytes))] : Array.Empty<NextCall>(),
+                .. position.NextCursor is { } cursor ? [Next("list_types", arguments.Handle, "More types follow.", ("cursor", cursor), ("maxItems", arguments.MaxItems), ("nameContains", arguments.NameContains), ("minBytes", minBytes))] : Array.Empty<NextCall>(),
                 .. page is [var largest, ..] ? [Next("list_objects", arguments.Handle, "List the objects of the type with the most bytes on this page.", ("type", largest.Type))] : Array.Empty<NextCall>(),
             ],
         };
@@ -620,11 +618,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             throw new ArgumentException("type must name a type, exactly as list_types gives it, or minBytes must be above 0 to list the largest objects of every type.");
         }
 
-        long minBytes = NotNegative(arguments.MinBytes, "minBytes");
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        long minBytes = arguments.MinBytes;
+        int maxItems = arguments.MaxItems;
         string query = string.Create(CultureInfo.InvariantCulture, $"list_objects\n{arguments.Handle}\n{arguments.Type}\n{minBytes}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new ObjectListOptions { Type = arguments.Type, MinBytes = minBytes, Skip = offset, Top = maxItems };
+        var request = new ObjectListOptions { Type = arguments.Type, MinBytes = minBytes, Skip = offset, Top = arguments.MaxItems };
         ObjectListReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Objects, request, EngineJsonContext.Default.ObjectListOptions, AnalysisJsonContext.Default.ObjectListReport, null, budget.Token),
@@ -647,7 +645,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Redactions = redactor.Redactions,
             Next =
             [
-                .. position.NextCursor is { } cursor ? [Next("list_objects", arguments.Handle, "More objects follow.", ("type", report.Type), ("minBytes", minBytes), ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
+                .. position.NextCursor is { } cursor ? [Next("list_objects", arguments.Handle, "More objects follow.", ("type", report.Type), ("minBytes", minBytes), ("cursor", cursor), ("maxItems", arguments.MaxItems))] : Array.Empty<NextCall>(),
                 .. page is [var largest, ..] ? [Next("find_roots", arguments.Handle, "Find what keeps the largest object on this page alive.", ("address", largest.Address))] : Array.Empty<NextCall>(),
                 .. report.Objects is { Total: 0 } && report.Type is { } type ? [Next("list_types", arguments.Handle, "No live object has this exact type name; find the name as list_types gives it.", ("nameContains", ShortName(type)))] : Array.Empty<NextCall>(),
             ],
@@ -662,11 +660,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             throw new ArgumentException($"kinds must name kinds of handles: {string.Join(", ", Enum.GetValues<GCHandleKind>().Where(k => k != GCHandleKind.Unknown).Select(AnalysisJsonContext.Wire))}.");
         }
 
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxItems = arguments.MaxItems;
         GCHandleKind[] kinds = [.. (arguments.Kinds ?? []).Distinct().Order()];
         string query = $"list_handles\n{arguments.Handle}\n{string.Join(',', kinds)}\n{arguments.Type}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new HandleOptions { Kinds = kinds, Type = arguments.Type, Skip = offset, Top = maxItems };
+        var request = new HandleOptions { Kinds = kinds, Type = arguments.Type, Skip = offset, Top = arguments.MaxItems };
         HandleReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Handles, request, EngineJsonContext.Default.HandleOptions, AnalysisJsonContext.Default.HandleReport, null, budget.Token),
@@ -686,7 +684,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Redactions = redactor.Redactions,
             Next =
             [
-                .. position.NextCursor is { } cursor ? [Next("list_handles", arguments.Handle, "More handles follow.", ("kinds", kinds.Length > 0 ? kinds.Select(AnalysisJsonContext.Wire).ToArray() : null), ("type", arguments.Type), ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
+                .. position.NextCursor is { } cursor ? [Next("list_handles", arguments.Handle, "More handles follow.", ("kinds", kinds.Length > 0 ? kinds.Select(AnalysisJsonContext.Wire).ToArray() : null), ("type", arguments.Type), ("cursor", cursor), ("maxItems", arguments.MaxItems))] : Array.Empty<NextCall>(),
                 .. page.FirstOrDefault(h => h.Target is not null) is { Target: { } target } ? [Next("get_object", arguments.Handle, "See the object of the first handle on this page.", ("address", target.Address))] : Array.Empty<NextCall>(),
             ],
         };
@@ -700,7 +698,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             throw new ArgumentException("type filters the objects: pass list=objects with it.");
         }
 
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxItems = arguments.MaxItems;
         bool objects = arguments.List == FinalizerList.Objects;
         string query = $"get_finalizer_queue\n{arguments.Handle}\n{arguments.List}\n{arguments.ReadyOnly}\n{arguments.Type}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
@@ -733,7 +731,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position.NextCursor is { } cursor
-                    ? [Next("get_finalizer_queue", arguments.Handle, objects ? "More objects follow." : "More types follow.", ("list", objects ? "objects" : "types"), ("readyOnly", arguments.ReadyOnly), ("type", arguments.Type), ("cursor", cursor), ("maxItems", maxItems))]
+                    ? [Next("get_finalizer_queue", arguments.Handle, objects ? "More objects follow." : "More types follow.", ("list", objects ? "objects" : "types"), ("readyOnly", arguments.ReadyOnly), ("type", arguments.Type), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                     : Array.Empty<NextCall>(),
                 .. typePage is [var most, ..] ? [Next("get_finalizer_queue", arguments.Handle, "List the objects of the type with the most objects on this page.", ("list", "objects"), ("readyOnly", arguments.ReadyOnly), ("type", most.Type))] : Array.Empty<NextCall>(),
                 .. objectPage is [var first, ..] ? [Next("find_roots", arguments.Handle, "Find what keeps the first object on this page alive; a queued object is kept by the finalization queue.", ("address", first.Address))] : Array.Empty<NextCall>(),
@@ -769,8 +767,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private async Task<ToolResult> ReadMemoryAsync(ReadMemoryArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         string address = AddressOf(arguments.Address);
-        int length = InRange(arguments.Length, 1, MemoryReadReport.MaxLength, "length");
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int length = arguments.Length;
+        int maxItems = arguments.MaxItems;
         if (arguments.Unit == MemoryUnit.Unknown)
         {
             throw new ArgumentException("unit must be bytes, words, dwords, qwords or pointers.");
@@ -828,7 +826,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     {
         string root = _settings.WriteFilesTo ?? throw new InvalidOperationException("save_memory is only offered with --write-files-to.");
         string address = AddressOf(arguments.Address);
-        int length = InRange(arguments.Length, 1, MemoryReadReport.MaxLength, "length");
+        int length = arguments.Length;
         if (!_settings.IncludeObjectContents)
         {
             throw new EngineException(new ErrorDetail
@@ -898,7 +896,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> GetRuntimeAsync(GetRuntimeArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxItems = arguments.MaxItems;
         string query = $"get_runtime\n{arguments.Handle}\n{arguments.Type}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         RuntimeReport report = await _dumps.UseAsync(
@@ -923,7 +921,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next = report.Type is null
                 ? [Next("list_types", arguments.Handle, "Find a type's method table, to see what the runtime keeps of it with get_runtime.")]
                 : position?.NextCursor is { } cursor
-                    ? [Next("get_runtime", arguments.Handle, "More slots follow.", ("type", arguments.Type), ("cursor", cursor), ("maxItems", maxItems))]
+                    ? [Next("get_runtime", arguments.Handle, "More slots follow.", ("type", arguments.Type), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                     : [Next("list_objects", arguments.Handle, "List the type's objects.", ("type", report.Type.Name))],
         };
         return Success(document, McpJsonContext.Default.RuntimeView, redactor);
@@ -931,15 +929,16 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> ListSegmentsAsync(ListSegmentsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxItems = arguments.MaxItems;
         string query = $"list_segments\n{arguments.Handle}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new SegmentOptions { Skip = offset, Top = arguments.MaxItems };
         SegmentReport report = await _dumps.UseAsync(
             arguments.Handle,
-            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Segments, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.SegmentReport, null, budget.Token),
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Segments, request, EngineJsonContext.Default.SegmentOptions, AnalysisJsonContext.Default.SegmentReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        HeapSegment[] page = [.. report.Segments.Skip(offset).Take(maxItems)];
-        Page position = Paging.PageOf(report.Segments.Count, offset, page.Length, query);
+        IReadOnlyList<HeapSegment> page = report.Segments;
+        Page position = Paging.PageOf(report.Page.Total, offset, page.Count, query);
         var redactor = Redactor();
         var document = new SegmentListView
         {
@@ -955,7 +954,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Segments = page,
             Redactions = redactor.Redactions,
             Next = position.NextCursor is { } cursor
-                ? [Next("list_segments", arguments.Handle, "More segments follow.", ("cursor", cursor), ("maxItems", maxItems))]
+                ? [Next("list_segments", arguments.Handle, "More segments follow.", ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                 : [Next("get_memory", arguments.Handle, "See how the managed heap compares with the rest of the process's memory.")],
         };
         return Success(document, McpJsonContext.Default.SegmentListView, redactor);
@@ -963,10 +962,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> ListExceptionsAsync(ListExceptionsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxItems = arguments.MaxItems;
         string query = $"list_exceptions\n{arguments.Handle}\n{arguments.Type}\n{arguments.LiveOnly}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new ExceptionListOptions { Type = arguments.Type, LiveOnly = arguments.LiveOnly, Skip = offset, Top = maxItems };
+        var request = new ExceptionListOptions { Type = arguments.Type, LiveOnly = arguments.LiveOnly, Skip = offset, Top = arguments.MaxItems };
         ExceptionListReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Exceptions, request, EngineJsonContext.Default.ExceptionListOptions, AnalysisJsonContext.Default.ExceptionListReport, null, budget.Token),
@@ -986,7 +985,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Redactions = redactor.Redactions,
             Next =
             [
-                .. position.NextCursor is { } cursor ? [Next("list_exceptions", arguments.Handle, "More exceptions follow.", ("type", arguments.Type), ("liveOnly", arguments.LiveOnly), ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
+                .. position.NextCursor is { } cursor ? [Next("list_exceptions", arguments.Handle, "More exceptions follow.", ("type", arguments.Type), ("liveOnly", arguments.LiveOnly), ("cursor", cursor), ("maxItems", arguments.MaxItems))] : Array.Empty<NextCall>(),
                 .. page is [var first, ..] ? [Next("get_object", arguments.Handle, "See the first exception on this page whole, with its fields.", ("address", first.Address))] : Array.Empty<NextCall>(),
             ],
         };
@@ -995,7 +994,6 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> GetThreadPoolAsync(GetThreadPoolArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
         if (arguments.Queue == WorkQueueKind.Unknown)
         {
             throw new ArgumentException($"queue must name a queue: {string.Join(", ", Enum.GetValues<WorkQueueKind>().Where(k => k != WorkQueueKind.Unknown).Select(AnalysisJsonContext.Wire))}.");
@@ -1003,7 +1001,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
         string query = $"get_threadpool\n{arguments.Handle}\n{arguments.Queue}\n{arguments.Callback}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new ThreadPoolOptions { Queue = arguments.Queue, Callback = arguments.Callback, Skip = offset, Top = maxItems };
+        var request = new ThreadPoolOptions { Queue = arguments.Queue, Callback = arguments.Callback, Skip = offset, Top = arguments.MaxItems };
         ThreadPoolReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.ThreadPool, request, EngineJsonContext.Default.ThreadPoolOptions, AnalysisJsonContext.Default.ThreadPoolReport, null, budget.Token),
@@ -1029,7 +1027,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position.NextCursor is { } cursor
-                    ? [Next("get_threadpool", arguments.Handle, "More work items follow.", ("queue", arguments.Queue is { } queue ? AnalysisJsonContext.Wire(queue) : null), ("callback", arguments.Callback), ("cursor", cursor), ("maxItems", maxItems))]
+                    ? [Next("get_threadpool", arguments.Handle, "More work items follow.", ("queue", arguments.Queue is { } queue ? AnalysisJsonContext.Wire(queue) : null), ("callback", arguments.Callback), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                     : Array.Empty<NextCall>(),
                 .. report.Counters is { WorkersRunning: > 0 } ? [Next("list_threads", arguments.Handle, "See what the running workers are doing.")] : Array.Empty<NextCall>(),
             ],
@@ -1039,7 +1037,6 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> ListTimersAsync(ListTimersArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
         if (arguments.Kind == TimerKind.Unknown)
         {
             throw new ArgumentException($"kind must name a kind of timer: {string.Join(", ", Enum.GetValues<TimerKind>().Where(k => k != TimerKind.Unknown).Select(AnalysisJsonContext.Wire))}.");
@@ -1047,7 +1044,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
         string query = $"list_timers\n{arguments.Handle}\n{arguments.Kind}\n{arguments.Callback}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new TimerOptions { Kind = arguments.Kind, Callback = arguments.Callback, Skip = offset, Top = maxItems };
+        var request = new TimerOptions { Kind = arguments.Kind, Callback = arguments.Callback, Skip = offset, Top = arguments.MaxItems };
         TimerReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Timers, request, EngineJsonContext.Default.TimerOptions, AnalysisJsonContext.Default.TimerReport, null, budget.Token),
@@ -1072,7 +1069,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position.NextCursor is { } cursor
-                    ? [Next("list_timers", arguments.Handle, "More timers follow.", ("kind", arguments.Kind is { } kind ? AnalysisJsonContext.Wire(kind) : null), ("callback", arguments.Callback), ("cursor", cursor), ("maxItems", maxItems))]
+                    ? [Next("list_timers", arguments.Handle, "More timers follow.", ("kind", arguments.Kind is { } kind ? AnalysisJsonContext.Wire(kind) : null), ("callback", arguments.Callback), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                     : Array.Empty<NextCall>(),
                 .. page is [{ Target: { } target }, ..] ? [Next("get_object", arguments.Handle, "See the object the first timer's callback runs on.", ("address", target.Address))] : Array.Empty<NextCall>(),
             ],
@@ -1082,8 +1079,6 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> ListAsyncAsync(ListAsyncArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        int maxFrames = InRange(arguments.MaxFrames, 1, Limits.MaxFrames, "maxFrames");
         if (arguments.Address is { } address && !ObjectReport.TryParseAddress(address, out _))
         {
             throw new ArgumentException($"address must be {ObjectReport.AddressFormat}.");
@@ -1098,8 +1093,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             IncludeTaskOnlyChains = arguments.IncludeTaskOnlyChains,
             GarbageOnly = arguments.GarbageOnly,
             Skip = offset,
-            Top = maxItems,
-            MaxFrames = maxFrames,
+            Top = arguments.MaxItems,
+            MaxFrames = arguments.MaxFrames,
         };
         AsyncReport report = await _dumps.UseAsync(
             arguments.Handle,
@@ -1123,7 +1118,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position.NextCursor is { } cursor
-                    ? [Next("list_async", arguments.Handle, "More chains follow.", ("method", arguments.Method), ("address", arguments.Address), ("includeTaskOnlyChains", arguments.IncludeTaskOnlyChains), ("garbageOnly", arguments.GarbageOnly), ("cursor", cursor), ("maxItems", maxItems), ("maxFrames", maxFrames))]
+                    ? [Next("list_async", arguments.Handle, "More chains follow.", ("method", arguments.Method), ("address", arguments.Address), ("includeTaskOnlyChains", arguments.IncludeTaskOnlyChains), ("garbageOnly", arguments.GarbageOnly), ("cursor", cursor), ("maxItems", arguments.MaxItems), ("maxFrames", arguments.MaxFrames))]
                     : Array.Empty<NextCall>(),
                 .. page is [{ Frames: [var first, ..] }, ..] ? [Next("find_roots", arguments.Handle, "See what keeps the first chain's first task alive.", ("address", first.Address))] : Array.Empty<NextCall>(),
             ],
@@ -1146,9 +1141,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private async Task<ToolResult> GetObjectAsync(GetObjectArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         string address = AddressOf(arguments.Address);
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        int maxTextLength = InRange(arguments.MaxTextLength, 1, Limits.MaxTextLength, "maxTextLength");
-        int maxFrames = InRange(arguments.MaxFrames, 1, Limits.MaxFrames, "maxFrames");
+        int maxItems = arguments.MaxItems;
+        int maxTextLength = arguments.MaxTextLength;
+        int maxFrames = arguments.MaxFrames;
         string query = $"get_object\n{arguments.Handle}\n{address}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new ObjectRequest { Address = address, ElementOffset = offset, MaxElements = maxItems, MaxTextLength = maxTextLength, Retained = arguments.Retained };
@@ -1192,7 +1187,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position?.NextCursor is { } cursor
-                    ? [Next("get_object", arguments.Handle, report.Delegate is null ? "More elements follow." : "More methods follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))]
+                    ? [Next("get_object", arguments.Handle, report.Delegate is null ? "More elements follow." : "More methods follow.", ("address", address), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                     : Array.Empty<NextCall>(),
                 .. (report.Delegate?.Invocations ?? []).Select(i => i.Target).OfType<ObjectRef>().Take(1)
                     .Select(t => Next("get_object", arguments.Handle, "See the object the delegate calls its first method on.", ("address", t.Address))),
@@ -1208,7 +1203,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     {
         string left = AddressOf(arguments.Left);
         string right = AddressOf(arguments.Right);
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxItems = arguments.MaxItems;
         string query = $"compare_objects\n{arguments.Handle}\n{left}\n{right}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new CompareObjectsRequest { Left = left, Right = right, ElementOffset = offset, MaxElements = maxItems };
@@ -1241,7 +1236,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position?.NextCursor is { } cursor
-                    ? [Next("compare_objects", arguments.Handle, "More differing elements follow.", ("left", left), ("right", right), ("cursor", cursor), ("maxItems", maxItems))]
+                    ? [Next("compare_objects", arguments.Handle, "More differing elements follow.", ("left", left), ("right", right), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                     : Array.Empty<NextCall>(),
                 // Two references to different objects of one type: what sets those apart is often the reason.
                 .. (comparison.Fields ?? [])
@@ -1255,7 +1250,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> GetStackAsync(GetStackArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxItems = arguments.MaxItems;
         uint? osThread = null;
         if (arguments.OsThread is { } text)
         {
@@ -1269,7 +1264,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
         string query = string.Create(CultureInfo.InvariantCulture, $"get_stack\n{arguments.Handle}\n{arguments.Thread}\n{osThread}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new StackRequest { Thread = arguments.Thread, OSThread = osThread, Skip = offset, Top = maxItems };
+        var request = new StackRequest { Thread = arguments.Thread, OSThread = osThread, Skip = offset, Top = arguments.MaxItems };
         StackReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Stack, request, EngineJsonContext.Default.StackRequest, AnalysisJsonContext.Default.StackReport, null, budget.Token),
@@ -1294,7 +1289,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position?.NextCursor is { } cursor
-                    ? [Next("get_stack", arguments.Handle, "More frames follow, toward the thread's start.", which, ("cursor", cursor), ("maxItems", maxItems))]
+                    ? [Next("get_stack", arguments.Handle, "More frames follow, toward the thread's start.", which, ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                     : Array.Empty<NextCall>(),
                 .. report.Thread?.CurrentException is { } exception
                     ? [Next("get_object", arguments.Handle, "See the exception the thread is throwing or handling.", ("address", exception.Address))]
@@ -1307,7 +1302,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private async Task<ToolResult> GetMethodAsync(GetMethodArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         string address = AddressOf(arguments.Address);
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxInstructions, "maxItems");
+        int maxItems = arguments.MaxItems;
         bool native = arguments.List == MethodList.Native;
         string query = $"get_method\n{arguments.Handle}\n{address}\n{(native ? "native" : "il")}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
@@ -1364,8 +1359,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             NativeExceptionClausesNote = report.NativeExceptionClausesNote,
             Redactions = redactor.Redactions,
             Next = position?.NextCursor is not { } cursor ? []
-                : native ? [Next("get_method", arguments.Handle, "More native instructions follow.", ("address", address), ("list", "native"), ("cursor", cursor), ("maxItems", maxItems))]
-                : [Next("get_method", arguments.Handle, "More IL instructions follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))],
+                : native ? [Next("get_method", arguments.Handle, "More native instructions follow.", ("address", address), ("list", "native"), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
+                : [Next("get_method", arguments.Handle, "More IL instructions follow.", ("address", address), ("cursor", cursor), ("maxItems", arguments.MaxItems))],
         };
         return Success(document, McpJsonContext.Default.MethodView, redactor);
     }
@@ -1378,7 +1373,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             throw new ArgumentException($"{target} is a module: a module decompiles into a project of files, which this server does not write. Run dumpminer decompile <dump> {target} --project <folder>, or decompile one of its types.");
         }
 
-        int maxLines = InRange(arguments.MaxLines, 1, Limits.MaxLines, "maxLines");
+        int maxLines = arguments.MaxLines;
         bool withhold = !_settings.IncludeObjectContents;
         string query = $"decompile\n{arguments.Handle}\n{target}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
@@ -1445,7 +1440,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private async Task<ToolResult> GetMetadataAsync(GetMetadataArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         string target = arguments.Target?.Trim() is { Length: > 0 } text ? text : throw new ArgumentException("target is empty.");
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxItems = arguments.MaxItems;
         bool module = DecompileReport.IsModuleTarget(target);
         string query = $"get_metadata\n{arguments.Handle}\n{target}\n{(module ? arguments.Name : null)}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
@@ -1455,6 +1450,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Name = module ? arguments.Name : null,
             Skip = module ? offset : 0,
             Top = module ? maxItems : 0,
+            MemberSkip = module ? 0 : offset,
+            MemberTop = module ? 0 : maxItems,
             WithholdStrings = !_settings.IncludeObjectContents,
         };
         MetadataReport report = await _dumps.UseAsync(
@@ -1464,34 +1461,23 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         var redactor = Redactor();
         redactor.WithheldStrings(report.WithheldStrings);
         Page? position = null;
-        MetadataType? type = null;
         if (report.Types is { } types)
         {
             position = Paging.PageOf(types.Total, offset, types.Items.Count, query);
         }
-        else if (report.Type is { } whole)
+        else if (report.Type is { } type)
         {
-            // One page of the members, in the order the type lists them: fields, methods, properties, events, nested types.
-            int total = whole.Fields.Count + whole.Methods.Count + whole.Properties.Count + whole.Events.Count + whole.NestedTypes.Count;
-            int start = offset;
-            int left = maxItems;
-            type = whole with
-            {
-                Fields = Slice(whole.Fields, ref start, ref left),
-                Methods = Slice(whole.Methods, ref start, ref left),
-                Properties = Slice(whole.Properties, ref start, ref left),
-                Events = Slice(whole.Events, ref start, ref left),
-                NestedTypes = Slice(whole.NestedTypes, ref start, ref left),
-            };
-            position = Paging.PageOf(total, offset, maxItems - left, query);
+            // One page of the members, as the engine lists them: fields, methods, properties, events, nested types.
+            int listed = type.Fields.Count + type.Methods.Count + type.Properties.Count + type.Events.Count + type.NestedTypes.Count;
+            position = Paging.PageOf(type.Members.Total, offset, listed, query);
         }
 
         List<NextCall> next = [];
         if (position?.NextCursor is { } cursor)
         {
             next.Add(module
-                ? Next("get_metadata", arguments.Handle, "More types follow.", ("target", target), ("name", arguments.Name), ("cursor", cursor), ("maxItems", maxItems))
-                : Next("get_metadata", arguments.Handle, "More members follow.", ("target", target), ("cursor", cursor), ("maxItems", maxItems)));
+                ? Next("get_metadata", arguments.Handle, "More types follow.", ("target", target), ("name", arguments.Name), ("cursor", cursor), ("maxItems", arguments.MaxItems))
+                : Next("get_metadata", arguments.Handle, "More members follow.", ("target", target), ("cursor", cursor), ("maxItems", arguments.MaxItems)));
         }
 
         if (report.Type is not null && report.Item is { } item)
@@ -1512,7 +1498,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             References = report.References,
             Page = position,
             Types = report.Types?.Items,
-            Type = type,
+            Type = report.Type,
             Notes = report.Notes,
             Redactions = redactor.Redactions,
             Next = next,
@@ -1520,20 +1506,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         return Success(document, McpJsonContext.Default.MetadataView, redactor);
     }
 
-    // The items of list from start on, at most left of them; start and left then count what remains for the next list.
-    private static T[] Slice<T>(IReadOnlyList<T> list, ref int start, ref int left)
-    {
-        T[] taken = [.. list.Skip(start).Take(left)];
-        start = Math.Max(0, start - list.Count);
-        left -= taken.Length;
-        return taken;
-    }
-
     private async Task<ToolResult> FindRootsAsync(FindRootsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         string address = AddressOf(arguments.Address);
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        int maxSteps = InRange(arguments.MaxSteps, 1, Limits.MaxSteps, "maxSteps");
+        int maxItems = arguments.MaxItems;
+        int maxSteps = arguments.MaxSteps;
         string query = string.Create(CultureInfo.InvariantCulture, $"find_roots\n{arguments.Handle}\n{address}\n{maxSteps}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         // The engine lists the roots up to the end of this page, and counts all of them.
@@ -1558,7 +1535,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Roots = page,
             Redactions = redactor.Redactions,
             Next = position?.NextCursor is { } cursor
-                ? [Next("find_roots", arguments.Handle, "More roots follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems), ("maxSteps", maxSteps))]
+                ? [Next("find_roots", arguments.Handle, "More roots follow.", ("address", address), ("cursor", cursor), ("maxItems", arguments.MaxItems), ("maxSteps", maxSteps))]
                 : [],
         };
         return Success(document, McpJsonContext.Default.RootPathView, redactor);
@@ -1567,10 +1544,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private async Task<ToolResult> FindReferrersAsync(FindReferrersArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         string address = AddressOf(arguments.Address);
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxItems = arguments.MaxItems;
         string query = string.Create(CultureInfo.InvariantCulture, $"find_referrers\n{arguments.Handle}\n{address}\n{arguments.Type}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new ReferrersRequest { Address = address, Type = arguments.Type, Skip = offset, Top = maxItems };
+        var request = new ReferrersRequest { Address = address, Type = arguments.Type, Skip = offset, Top = arguments.MaxItems };
         ReferrerReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Referrers, request, EngineJsonContext.Default.ReferrersRequest, AnalysisJsonContext.Default.ReferrerReport, null, budget.Token),
@@ -1594,7 +1571,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Referrers = report.Referrers?.Items ?? [],
             Redactions = redactor.Redactions,
             Next = position?.NextCursor is { } cursor
-                ? [Next("find_referrers", arguments.Handle, "More referrers follow.", ("address", address), ("type", arguments.Type), ("cursor", cursor), ("maxItems", maxItems))]
+                ? [Next("find_referrers", arguments.Handle, "More referrers follow.", ("address", address), ("type", arguments.Type), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                 : [],
         };
         return Success(document, McpJsonContext.Default.ReferrerView, redactor);
@@ -1607,10 +1584,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         {
             Worker = worker,
             Thread = arguments.Thread,
-            Frame = arguments.Frame is { } frame ? (int)NotNegative(frame, "frame") : null,
+            Frame = arguments.Frame,
             Program = arguments.Program,
             Fixed = arguments.Fixed,
-            TimeLimitSeconds = InRange(arguments.TimeLimitSeconds, 1, MaxRerunSeconds, "timeLimitSeconds"),
+            TimeLimitSeconds = arguments.TimeLimitSeconds,
         };
         ReproduceReport report = await _dumps.UseAsync(
             arguments.Handle,
@@ -1693,8 +1670,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> GetRetainedAsync(GetRetainedArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        long minBytes = NotNegative(arguments.MinBytes, "minBytes");
+        int maxItems = arguments.MaxItems;
+        long minBytes = arguments.MinBytes;
         bool roots = arguments.List == RetainedList.Roots;
         string list = roots ? "roots" : "owners";
         string query = string.Create(CultureInfo.InvariantCulture, $"get_retained\n{arguments.Handle}\n{list}\n{minBytes}");
@@ -1712,7 +1689,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         List<NextCall> next = [];
         if (position?.NextCursor is { } cursor)
         {
-            next.Add(Next("get_retained", arguments.Handle, $"More {list} follow.", ("list", list), ("cursor", cursor), ("maxItems", maxItems), ("minBytes", minBytes)));
+            next.Add(Next("get_retained", arguments.Handle, $"More {list} follow.", ("list", list), ("cursor", cursor), ("maxItems", arguments.MaxItems), ("minBytes", minBytes)));
         }
 
         if (owners is [var largest, ..])
@@ -1726,7 +1703,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         }
         else if (position is { Total: 0 } && minBytes > 0)
         {
-            next.Add(Next("get_retained", arguments.Handle, $"No {list[..^1]} retains the minimum; a smaller minimum lists more, and measures the heap again.", ("list", list), ("maxItems", maxItems), ("minBytes", minBytes / 16)));
+            next.Add(Next("get_retained", arguments.Handle, $"No {list[..^1]} retains the minimum; a smaller minimum lists more, and measures the heap again.", ("list", list), ("maxItems", arguments.MaxItems), ("minBytes", minBytes / 16)));
         }
 
         var redactor = Redactor();
@@ -1749,9 +1726,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> WhatIfAsync(WhatIfArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        long minBytes = NotNegative(arguments.MinBytes, "minBytes");
-        InRange(arguments.Cuts.Count, 1, Limits.MaxCuts, "the number of cuts");
+        int maxItems = arguments.MaxItems;
+        long minBytes = arguments.MinBytes;
         foreach (string? text in arguments.Cuts)
         {
             if (string.IsNullOrWhiteSpace(text))
@@ -1790,21 +1766,20 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> DiffDumpsAsync(DiffDumpsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        InRange(arguments.Handles.Count, 2, Limits.MaxDiffDumps, "the number of handles");
         if (arguments.Handles.Any(string.IsNullOrWhiteSpace))
         {
             throw new ArgumentException("handles holds an empty handle.");
         }
 
         // More dumps than the server keeps open cannot all be open: opening the last closed the first.
-        if (arguments.Handles.Distinct(StringComparer.Ordinal).Count() is var distinct && distinct > _settings.MaxOpenDumps)
+        if (arguments.Handles.Count > MostDiffed(_settings))
         {
-            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"handles names {distinct} dumps, but this server keeps at most {_settings.MaxOpenDumps} open; ask the user to start it with a larger --max-open-dumps."));
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"handles names {arguments.Handles.Count} dumps, but this server keeps at most {_settings.MaxOpenDumps} open; ask the user to start it with a larger --max-open-dumps."));
         }
 
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        long minBytes = NotNegative(arguments.MinBytes, "minBytes");
-        long minCount = NotNegative(arguments.MinCount, "minCount");
+        int maxItems = arguments.MaxItems;
+        long minBytes = arguments.MinBytes;
+        long minCount = arguments.MinCount;
         bool listOwners = arguments.List == DiffList.Owners;
         if (listOwners && !arguments.Owners)
         {
@@ -1845,7 +1820,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         Page? position = total is { } count ? Paging.PageOf(count, offset, types?.Length ?? owners?.Length ?? 0, query) : null;
 
         List<NextCall> next = [];
-        (string Name, object? Value)[] same = [("handles", (string[])[.. arguments.Handles]), ("owners", arguments.Owners), ("minBytes", minBytes), ("minCount", minCount), ("maxItems", maxItems)];
+        (string Name, object? Value)[] same = [("handles", (string[])[.. arguments.Handles]), ("owners", arguments.Owners), ("minBytes", minBytes), ("minCount", minCount), ("maxItems", arguments.MaxItems)];
         if (position?.NextCursor is { } cursor)
         {
             next.Add(Next("diff_dumps", null, $"More {list} follow.", [("list", list), ("cursor", cursor), .. same]));
@@ -1926,9 +1901,17 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             MaxCost = request.MaxCost,
             TimeLimit = budget.Remaining,
         };
+        // One notification per rule, out of every rule the analysis reports on; the one that completes the rules of a
+        // cost adds the verdict so far, since the stack rules end in seconds and the heap rules can take minutes.
         int completed = 0;
-        Action<RuleCompleted>? onRule = call.Progress is { } progress
-            ? rule => progress(++completed, null, $"{rule.Run.RuleId} {AnalysisJsonContext.Wire(rule.Run.Outcome)}")
+        int total = options.RuleIds?.Count ?? _runner.Rules.Count();
+        Action<RuleCompleted, StageCompleted?>? onRule = call.Progress is { } progress
+            ? (rule, stage) => progress(
+                ++completed,
+                total,
+                stage is null
+                    ? $"{rule.Run.RuleId} {AnalysisJsonContext.Wire(rule.Run.Outcome)}"
+                    : $"{rule.Run.RuleId} {AnalysisJsonContext.Wire(rule.Run.Outcome)}. Verdict after the {AnalysisJsonContext.Wire(stage.Cost)} rules: {stage.Verdict.Text}")
             : null;
         AnalysisReport report;
         try
@@ -2012,15 +1995,6 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private static bool IsDrivePath(string path) => path is [var drive, ':', '\\' or '/', ..] && char.IsAsciiLetter(drive);
 
-    // Each rerun of reproduce_exception may run this long; a frame runs up to 32 of them.
-    private const int MaxRerunSeconds = 300;
-
-    private static int InRange(int value, int min, int max, string name) =>
-        value >= min && value <= max ? value : throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{name} must be from {min} to {max}; it is {value}."));
-
-    private static long NotNegative(long value, string name) =>
-        value >= 0 ? value : throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{name} must be 0 or more; it is {value}."));
-
     // A null handle leaves it out, for a tool that takes several.
     private static NextCall Next(string tool, string? handle, string reason, params (string Name, object? Value)[] arguments)
     {
@@ -2075,6 +2049,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 throw new ArgumentException($"The arguments do not match the tool's input schema: {ex.Message}");
             }
 
+            ArgumentBounds.Check(value, arguments);
             return invoke(value, call, cancellationToken);
         });
 
@@ -2093,17 +2068,25 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                         schema.Insert(0, "description", description.Description);
                     }
 
+                    ArgumentBounds.Describe(context, schema);
+
                     if (context.TypeInfo.Type == typeof(RuleCost))
                     {
                         schema["type"] = "string";
                         schema["enum"] = new JsonArray([.. Enum.GetValues<RuleCost>().Select(c => JsonValue.Create(AnalysisJsonContext.Wire(c)))]);
                     }
-                    else if (OpenEnums.IsOpen(context.TypeInfo.Type) && schema["enum"] is JsonArray values)
+                    else if ((Nullable.GetUnderlyingType(context.TypeInfo.Type) ?? context.TypeInfo.Type) is var type && OpenEnums.IsOpen(type) && schema["enum"] is JsonArray values)
                     {
                         // A caller names a known value: the one for a value of a later version is never an argument.
                         foreach (JsonNode? unknown in values.Where(v => v?.GetValue<string>() == "unknown").ToList())
                         {
                             values.Remove(unknown);
+                        }
+
+                        // An argument that can be left out lists null among its values; its type says so too.
+                        if (type != context.TypeInfo.Type)
+                        {
+                            schema["type"] = new JsonArray("string", "null");
                         }
                     }
                 }
@@ -2117,11 +2100,17 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         return JsonElement.Parse(root.ToJsonString());
     }
 
-    private static JsonElement OutputSchema(PublishedSchema schema)
+    private static JsonElement OutputSchema(PublishedSchema schema) => ListedSchema.Of(schema);
+
+    // A server compares no more dumps at once than it keeps open.
+    private static int MostDiffed(McpServerSettings settings) => Math.Min(Limits.MaxDiffDumps, settings.MaxOpenDumps);
+
+    // The tool with a lower maxItems for one of its list arguments than the argument's own.
+    private static ToolDefinition WithMostItems(ToolDefinition tool, string property, int most)
     {
-        using Stream stream = schema.Open();
-        using var document = JsonDocument.Parse(stream);
-        return document.RootElement.Clone();
+        JsonObject schema = JsonNode.Parse(tool.InputSchema.GetRawText())!.AsObject();
+        schema["properties"]![property]!["maxItems"] = most;
+        return tool with { InputSchema = JsonElement.Parse(schema.ToJsonString()) };
     }
 
     private sealed record Decompilation(string Query, bool Withheld, DecompileReport Report);
@@ -2139,6 +2128,9 @@ internal sealed record ToolDefinition(
 {
     /// <summary>Whether the tool writes files the user sees, so that calling it twice writes twice.</summary>
     public bool WritesFiles { get; init; }
+
+    /// <summary>Whether the tool runs code of the dumped program, which DumpMiner did not write and cannot vouch for.</summary>
+    public bool RunsDumpCode { get; init; }
 }
 
 /// <summary>What a tool call can report back while it runs.</summary>

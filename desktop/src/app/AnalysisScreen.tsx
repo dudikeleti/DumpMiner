@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs, ToggleButton, Tooltip, TooltipTrigger, type Key } from 'react-aria-components';
+import { useAiState } from '../ai/model-check';
 import { settingsProblem, showAiSettings, useAiSettings } from '../ai/settings';
 import type { InvestigationPlace, RuleCatalog, Verdict } from '../host/protocol';
 import { askWith, AskPanel } from '../ask/AskPanel';
@@ -20,14 +21,16 @@ import { ThreadsLists, ThreadsNav } from '../explore/AsyncViews';
 import '../explore/explore.css';
 import { evidenceTitle, hasBody, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
+import { Breakable } from '../report/Breakable';
 import { Report } from '../report/Report';
 import { choiceName, setThemeChoice, THEME_CHOICES, useThemeChoice } from '../themes/theme';
 import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
-import { setExpert, useExpert, useShowCheckIds } from './expert';
+import { setExpert, useCheckIds, useExpert } from './expert';
 import { showSettings } from './SettingsDialog';
 import { Palette, type PaletteItem } from './Palette';
 import { checkLabel, checkSentences, fileName, kindLabel, sentenceSaysKind, verdictStatus } from './labels';
+import { elapsed } from '../report/format';
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator.userAgent);
 
@@ -162,6 +165,7 @@ export function AnalysisScreen({
     );
     const report = state.report;
     const ai = useAiSettings();
+    const aiNow = useAiState(ai);
     // Ask AI: questions about the dump or what the views show, once the analysis has ended.
     const ask = useMemo(() => (report === null ? null : session.ask()), [session, report]);
     const [askOpen, setAskOpen] = useState(false);
@@ -240,7 +244,7 @@ export function AnalysisScreen({
             group: 'Setting',
             run: () => setThemeChoice(choice),
         })),
-        { id: 'ai-settings', label: `AI help settings (${ai.on ? 'on' : 'off'})`, group: 'Setting', run: () => showAiSettings(true) },
+        { id: 'ai-settings', label: `AI help settings (${aiNow.label})`, group: 'Setting', run: () => showAiSettings(true) },
         ...(running ? [] : [{ id: 'open', label: 'Open another dump', group: 'Dump', run: onDone }]),
     ];
 
@@ -264,11 +268,13 @@ export function AnalysisScreen({
     return (
         <main className={askOpen && state.report !== null ? 'screen analysis with-ask' : 'screen analysis'}>
             <header className="title">
-                <div>
+                <div className="title-name">
                     <h1 ref={heading} tabIndex={-1}>
                         {fileName(state.path)}
                     </h1>
-                    <p className="mute small path-text">{state.path}</p>
+                    <p className="mute small path-text">
+                        <Breakable text={state.path} />
+                    </p>
                 </div>
                 <div className="title-actions">
                     {state.report !== null && (
@@ -306,6 +312,7 @@ export function AnalysisScreen({
             <p className="status" role="status">
                 {statusText(state)}
             </p>
+            {running && <Elapsed state={state} catalog={catalog} />}
             {state.error !== null && (
                 <div className="banner error" role="alert">
                     <p>{state.error.message}</p>
@@ -455,9 +462,58 @@ function VerdictText({ verdict }: { verdict: Verdict }) {
     );
 }
 
-function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
+/**
+ * The check that runs now: the engine runs the checks one at a time, those that read the stacks before those that walk
+ * the heap and each group in the order of their IDs, so it is the first of them without a result. Null when none runs.
+ */
+export function runningCheck(state: AnalysisState, catalog: RuleCatalog): RuleCatalog['rules'][number] | null {
+    if (state.phase !== 'analyzing' || state.stopping) {
+        return null;
+    }
+
+    const order = (cost: string) => (cost === 'stacks' ? 0 : 1);
+    const ordered = [...catalog.rules].sort((a, b) => order(a.cost) - order(b.cost) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return ordered.find((rule) => !state.runs.has(rule.id)) ?? null;
+}
+
+/** Now, again every second while on. */
+function useNow(on: boolean): number {
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        if (!on) {
+            return;
+        }
+
+        const timer = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, [on]);
+    return now;
+}
+
+/**
+ * How long the dump has been opening or checked, and for how long the check that runs now has run, so that slow reads
+ * apart from stuck. Not a live region: the status above it announces the changes that matter, once each.
+ */
+export function Elapsed({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
+    const now = useNow(true);
+    const check = runningCheck(state, catalog);
+    return (
+        <p className="small mute elapsed">
+            {state.phase === 'opening' ? 'Opening' : 'Running'} for {elapsed(now - state.started)}.
+            {check !== null && state.checkStarted !== null && (
+                <>
+                    {' '}
+                    Now: {check.title}, for {elapsed(now - state.checkStarted)}.
+                </>
+            )}
+        </p>
+    );
+}
+
+export function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
     const titleOf = (ruleId: string) => catalog.rules.find((rule) => rule.id === ruleId)?.title;
-    const checkIds = useShowCheckIds();
+    const checkIds = useCheckIds();
+    const running = runningCheck(state, catalog);
     const groups = [
         { cost: 'stacks', title: 'Thread checks', note: 'run first, so a first verdict comes early' },
         { cost: 'heap', title: 'Heap checks', note: 'walk every object' },
@@ -477,9 +533,19 @@ function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog
                                 const run = state.report?.rules.find((r) => r.ruleId === rule.id) ?? state.runs.get(rule.id);
                                 const findings = (state.report?.findings ?? state.findings).filter((f) => run?.findingIds.includes(f.id) === true);
                                 return (
-                                    <li key={rule.id} className={run === undefined ? 'pending' : run.outcome} data-rule={rule.id}>
+                                    <li
+                                        key={rule.id}
+                                        className={run !== undefined ? run.outcome : rule.id === running?.id ? 'pending running' : 'pending'}
+                                        data-rule={rule.id}
+                                    >
                                         <span className="out">
-                                            {run === undefined ? (state.phase === 'analyzing' ? 'Waiting' : 'Not run') : checkLabel(run.outcome, findings)}
+                                            {run !== undefined
+                                                ? checkLabel(run.outcome, findings)
+                                                : rule.id === running?.id
+                                                  ? 'Running'
+                                                  : state.phase === 'analyzing'
+                                                    ? 'Waiting'
+                                                    : 'Not run'}
                                         </span>
                                         <span>
                                             {rule.title}

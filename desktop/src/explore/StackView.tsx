@@ -76,7 +76,7 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             <p className="small">
-                {threadWords(thread, report.threadDetails)}
+                {threadWords(thread, report.threadDetails, expert)}
                 {thread.currentException !== null && (
                     <>
                         {' '}
@@ -139,10 +139,11 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
     );
 }
 
-function threadWords(thread: NonNullable<StackReport['thread']>, details: ThreadDetails | null): string {
-    const os = thread.osThreadId === 0 ? 'no OS thread' : `OS thread 0x${thread.osThreadId.toString(16)}`;
+/** The thread, its name and roles, and in the expert view the OS thread a debugger names it by; a thread with no OS thread says so in both. */
+function threadWords(thread: NonNullable<StackReport['thread']>, details: ThreadDetails | null, expert: boolean): string {
+    const os = thread.osThreadId === 0 ? 'no OS thread' : expert ? `OS thread 0x${thread.osThreadId.toString(16)}` : null;
     const named = details?.name ?? null;
-    const name = named === null ? '' : `, named “${named}”`;
+    const facts = [os, named === null ? null : `named “${named}”`].filter((f) => f !== null);
     const roles = details === null ? [] : details.roles.flatMap((r) => roleWords(r) ?? []);
     const role =
         details !== null
@@ -155,7 +156,7 @@ function threadWords(thread: NonNullable<StackReport['thread']>, details: Thread
                 ? ', a thread of the garbage collector'
                 : '';
     const ended = thread.isAlive ? '' : ' It had ended when the dump was written; its ID was not yet reused.';
-    return `Thread ${String(thread.managedThreadId)} (${os}${name})${role}.${ended}`;
+    return `Thread ${String(thread.managedThreadId)}${facts.length === 0 ? '' : ` (${facts.join(', ')})`}${role}.${ended}`;
 }
 
 const GC_MODE: Record<NonNullable<ThreadDetails['gcMode']>, string> = {

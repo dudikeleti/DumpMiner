@@ -1,8 +1,10 @@
 name: Release
 
-# Builds the desktop app's installers on each system, checks their size, installs each one and opens a dump with it.
-# A tag vX.Y.Z[-pre] then publishes them as a draft release, with checksums and build provenance, for a maintainer to
-# review and publish.
+# Builds the desktop app's installers on each system, checks their size, installs each one and opens a dump with it;
+# and the command-line tool without the app, as an archive and as a .NET tool package, each run as a person would.
+# A tag vX.Y.Z[-pre] then publishes them as a draft release, with checksums, build provenance and the version's notes
+# from CHANGELOG.md, for a maintainer to review and publish. Publishing it pushes the .NET tool to nuget.org
+# (publish-tool.yml).
 
 on:
   push:
@@ -14,10 +16,15 @@ on:
     paths:
       - desktop/**
       - src/**/*.csproj
+      - src/DumpMiner.Cli/PACKAGE.md
       - src/Directory.Build.props
       - Directory.Build.props
       - Directory.Packages.props
       - global.json
+      - LICENSE
+      - NOTICE
+      - .github/scripts/mcp_handshake.py
+      - .github/scripts/gatekeeper.sh
       - .github/workflows/release.yml
   workflow_dispatch:
 
@@ -37,17 +44,25 @@ jobs:
     name: Package (${{ matrix.os }})
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         # Linux packages are built on the oldest supported Ubuntu, so they run on the systems with a newer C library.
-        os: [windows-latest, macos-latest, ubuntu-22.04]
+        include:
+          - os: windows-latest
+            rid: win-x64
+          - os: macos-latest
+            rid: osx-arm64
+          - os: ubuntu-22.04
+            rid: linux-x64
     defaults:
       run:
         shell: bash
     outputs:
       version: ${{ steps.version.outputs.version }}
+    env:
+      RID: ${{ matrix.rid }}
 
     steps:
       - name: Check out
@@ -132,6 +147,47 @@ jobs:
           for sig in src-tauri/target/release/bundle/*/*.sig; do cp "${sig%.sig}" "$RUNNER_TEMP/updates/"; done
           node scripts/latest-json.mjs "$RUNNER_TEMP/updates" --version "$VERSION" --url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" --out "$RUNNER_TEMP/latest.json" "${pubkey[@]}"
 
+      # The host the installers ship, published above, is also the command-line tool's archive for this system: one
+      # folder, with DumpMiner's license and the notices of the runtime and packages it ships.
+      - name: Make the command-line tool's archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          name="dumpminer-$VERSION-$RID"
+          mkdir -p "$RUNNER_TEMP/archive/$name" "$RUNNER_TEMP/cli"
+          cp -R desktop/src-tauri/host/. "$RUNNER_TEMP/archive/$name/"
+          cp LICENSE "$RUNNER_TEMP/archive/$name/LICENSE.txt"
+          cp NOTICE "$RUNNER_TEMP/archive/$name/NOTICE.txt"
+          node desktop/scripts/notices.mjs --host-only desktop/src-tauri/host "$RUNNER_TEMP/archive/$name/THIRD-PARTY-NOTICES.txt"
+          cd "$RUNNER_TEMP/archive"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z a -tzip -mx=9 "$RUNNER_TEMP/cli/$name.zip" "$name" > /dev/null
+          else
+            # tar keeps the executable bits; COPYFILE_DISABLE leaves out macOS's extended attributes, as ._ files.
+            COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/cli/$name.tar.gz" "$name"
+          fi
+          ls -l "$RUNNER_TEMP/cli"
+
+      # Each system packs its own package of the .NET tool, the same build as the archive, and the package that lists
+      # the systems, which the release takes from Linux.
+      - name: Pack the .NET tool
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dotnet pack src/DumpMiner.Cli --configuration Release "-p:Version=$VERSION" "-p:ToolRuntimeIdentifiersToPack=$RID" --output "$RUNNER_TEMP/packages"
+          ls -l "$RUNNER_TEMP/packages"
+          cp "$RUNNER_TEMP/packages/dumpminer.$RID.$VERSION.nupkg" "$RUNNER_TEMP/cli/"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cp "$RUNNER_TEMP/packages/dumpminer.$VERSION.nupkg" "$RUNNER_TEMP/cli/"
+          fi
+          # nuget.org takes packages of up to 250 MB.
+          size=$(wc -c < "$RUNNER_TEMP/packages/dumpminer.$RID.$VERSION.nupkg")
+          echo "dumpminer.$RID.$VERSION.nupkg: $((size / 1024 / 1024)) MiB"
+          if (( size > 250 * 1000 * 1000 )); then
+            echo "::error::dumpminer.$RID.$VERSION.nupkg is larger than nuget.org accepts."
+            exit 1
+          fi
+
       - name: Generate a dump to open with the installed app
         run: |
           dotnet build --configuration Release --framework net11.0 corpus/DumpMiner.Corpus
@@ -155,6 +211,74 @@ jobs:
           docker run --rm -v "$PWD/$(dirname "$rpm"):/packages:ro" -v "$RUNNER_TEMP/corpus/deadlock.net11.0:/dump:ro" fedora:latest \
             bash -c "dnf install -y /packages/$(basename "$rpm") && { /usr/lib/DumpMiner/host/dumpminer analyze /dump/dump.dmp --json --offline > /tmp/report.json || [ \$? -le 1 ]; } && grep -q '\"verdict\"' /tmp/report.json"
 
+      # Extracted as a person would, the archive's dumpminer analyses the dump and serves it over MCP.
+      - name: Run the command-line tool from its archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DUMP: ${{ runner.temp }}/corpus/deadlock.net11.0/dump.dmp
+        run: |
+          name="dumpminer-$VERSION-$RID"
+          mkdir "$RUNNER_TEMP/extracted"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z x "-o$RUNNER_TEMP/extracted" "$RUNNER_TEMP/cli/$name.zip" > /dev/null
+            exe=dumpminer.exe python=python
+          else
+            tar -xzf "$RUNNER_TEMP/cli/$name.tar.gz" -C "$RUNNER_TEMP/extracted"
+            exe=dumpminer python=python3
+          fi
+          if [[ "$(ls "$RUNNER_TEMP/extracted")" != "$name" ]]; then
+            echo "::error::The archive does not hold one folder named $name."
+            exit 1
+          fi
+          folder="$RUNNER_TEMP/extracted/$name"
+          for file in "$exe" LICENSE.txt NOTICE.txt THIRD-PARTY-NOTICES.txt; do
+            if [[ ! -f "$folder/$file" ]]; then
+              echo "::error::The archive has no $file."
+              exit 1
+            fi
+          done
+          if [[ "$RUNNER_OS" != Windows && ! -x "$folder/$exe" ]]; then
+            echo "::error::The archive's dumpminer is not executable."
+            exit 1
+          fi
+          installed=$("$folder/$exe" --version | tr -d '\r')
+          echo "dumpminer $installed"
+          if [[ "$installed" != "$VERSION" && "$installed" != "$VERSION"+* ]]; then
+            echo "::error::The archive's dumpminer is version $installed, not $VERSION."
+            exit 1
+          fi
+          # Exit code 1: the analysis found a problem, or did not finish every rule; the report is still on its output.
+          "$folder/$exe" analyze "$DUMP" --json --offline > "$RUNNER_TEMP/archive-report.json" || [ $? -le 1 ]
+          "$python" -c 'import json, sys; report = json.load(open(sys.argv[1], encoding="utf-8")); print("verdict:", report["verdict"]["kind"], report["verdict"]["text"]); assert report["rules"], "no rules ran"' "$RUNNER_TEMP/archive-report.json"
+          "$python" .github/scripts/mcp_handshake.py "$folder/$exe" "$DUMP"
+
+      # As `dotnet tool install` installs it from nuget.org, from this system's package and the one that lists them.
+      - name: Install the .NET tool and serve the dump over MCP with it
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DUMP: ${{ runner.temp }}/corpus/deadlock.net11.0/dump.dmp
+        run: |
+          # nuget.org stays a source: on macOS the SDK also fetches an app host package from it, which a folder of
+          # DumpMiner's packages alone does not have.
+          dotnet tool install dumpminer --version "$VERSION" --add-source "$RUNNER_TEMP/packages" --tool-path "$RUNNER_TEMP/tool"
+          # On Windows the SDK starts a self-contained tool through a batch file, dumpminer.cmd.
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=dumpminer.cmd python=python; else exe=dumpminer python=python3; fi
+          installed=$("$RUNNER_TEMP/tool/$exe" --version | tr -d '\r')
+          echo "dumpminer $installed"
+          if [[ "$installed" != "$VERSION" && "$installed" != "$VERSION"+* ]]; then
+            echo "::error::The installed tool is version $installed, not $VERSION."
+            exit 1
+          fi
+          "$python" .github/scripts/mcp_handshake.py "$RUNNER_TEMP/tool/$exe" "$DUMP"
+
+      # The app and the tool are signed ad hoc and not notarized. What Gatekeeper does with a downloaded copy goes to
+      # the job's summary; the step fails only when they do not run once the quarantine attribute is removed.
+      - name: Open the app and the command-line tool as downloaded (macOS)
+        if: runner.os == 'macOS'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash .github/scripts/gatekeeper.sh desktop/src-tauri/target/release/bundle/dmg/*.dmg "$RUNNER_TEMP/cli/dumpminer-$VERSION-$RID.tar.gz" "$RUNNER_TEMP/tool/dumpminer"
+
       # Without the bundle's folders, so that the release has every system's files side by side.
       - name: Gather the installers
         working-directory: desktop/src-tauri/target/release/bundle
@@ -168,6 +292,7 @@ jobs:
             fi
             cp "$file" "$RUNNER_TEMP/installers/"
           done
+          cp "$RUNNER_TEMP"/cli/* "$RUNNER_TEMP/installers/"
           ls -l "$RUNNER_TEMP/installers"
 
       - name: Upload the installers
@@ -228,8 +353,10 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check that every system's installers are here
+      - name: Check that every system's installers, archives and packages are here
         working-directory: installers
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
         run: |
           ls -l
           if [[ -n "$(find . -mindepth 1 -type d)" ]]; then
@@ -244,6 +371,19 @@ jobs:
               exit 1
             fi
           done
+          # The command-line tool: an archive and a .NET tool package for each system, and the package that lists them.
+          for file in "dumpminer-$VERSION-win-x64.zip" "dumpminer-$VERSION-linux-x64.tar.gz" "dumpminer-$VERSION-osx-arm64.tar.gz" \
+            "dumpminer.$VERSION.nupkg" "dumpminer.win-x64.$VERSION.nupkg" "dumpminer.linux-x64.$VERSION.nupkg" "dumpminer.osx-arm64.$VERSION.nupkg"; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error::The release has no $file."
+              exit 1
+            fi
+          done
+          found=(dumpminer*.zip dumpminer*.tar.gz dumpminer*.nupkg)
+          if [[ ${#found[@]} -ne 7 ]]; then
+            echo "::error::Expected 3 archives and 4 packages of the command-line tool, found ${found[*]}."
+            exit 1
+          fi
 
       # The apps' updater reads latest.json from the latest published release; each signature is checked against the
       # public key the apps trust before it is listed. Outside a release, against the throwaway keys the systems used.
@@ -294,11 +434,27 @@ jobs:
           name: release
           path: installers
 
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          sparse-checkout: |
+            /CHANGELOG.md
+            /.github/scripts/
+          sparse-checkout-cone-mode: false
+
+      # Before anything is published: a release whose version has no notes in CHANGELOG.md stops here.
+      - name: Take the release notes from the changelog
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 source/.github/scripts/release_notes.py "$TAG" --changelog source/CHANGELOG.md > changes.md
+
       - name: Attest where the installers were built
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: installers/SHA256SUMS
 
+      # The version's notes from the changelog, then what to download.
       - name: Create a draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -306,12 +462,25 @@ jobs:
         run: |
           prerelease=()
           if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
-          cat > notes.md <<EOF
-          Installers of the DumpMiner desktop app ${TAG}, built by this repository's release workflow.
+          version=${TAG#v}
+          cp changes.md notes.md
+          cat >> notes.md <<EOF
+
+          ## Downloads
+
+          Built by this repository's release workflow from ${TAG}.
+          Step by step, with what each system asks the first time: [Installing DumpMiner](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/install.md).
+
+          The desktop app:
 
           - **Windows** (x64): the \`.exe\` installs for the current user, without administrator rights. It is not code signed yet, so SmartScreen may ask you to confirm.
           - **macOS** (Apple silicon): open the \`.dmg\` and drag DumpMiner to Applications. The app is not notarized: on first open, confirm it in System Settings > Privacy & Security > Open Anyway.
           - **Linux** (x64): the \`.deb\` (Debian, Ubuntu) and \`.rpm\` (Fedora) packages.
+
+          The command-line tool and MCP server, \`dumpminer\`, without the app; it brings its own .NET runtime:
+
+          - **.NET tool**, from nuget.org: \`dotnet tool install --global dumpminer --version ${version}\`, with the .NET 10 SDK or later. The \`.nupkg\` files here are its packages.
+          - **Archives**: \`dumpminer-${version}-win-x64.zip\`, \`dumpminer-${version}-linux-x64.tar.gz\` and \`dumpminer-${version}-osx-arm64.tar.gz\` each hold one folder; run \`dumpminer\` from it. On macOS, if the system refuses to run it, remove the quarantine attribute: \`xattr -dr com.apple.quarantine dumpminer-${version}-osx-arm64\`.
 
           Check a download with \`SHA256SUMS\`, or check where it was built with \`gh attestation verify <file> --repo ${GITHUB_REPOSITORY}\`.
           EOF

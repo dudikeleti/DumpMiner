@@ -597,6 +597,15 @@ public enum StackRootsNote
     /// roots.
     /// </summary>
     NoThreadContext,
+
+    /// <summary>
+    /// The thread runs no managed code: it is in preemptive mode, its stack has no managed frame and no runtime frame that
+    /// reports references, and, where the runtime publishes them (.NET 11), its native code protects no object for the
+    /// thread, as for the garbage collector's background thread or an idle finalizer thread. The garbage collector finds
+    /// no references on such a stack, so a word there that holds an object's address is left from earlier work, and
+    /// DumpMiner does not count it as a reference to the object.
+    /// </summary>
+    NoManagedCode,
 }
 
 /// <summary>Why a stack report found a thread but lists no frames of it. New values may be added; treat an unknown one as "no frames".</summary>
@@ -632,6 +641,7 @@ internal sealed record StackWalk(ClrStackFrame[] Frames, StackRootsNote? RootsNo
         ClrStackFrame[] frames = hasRegisters ? [.. thread.EnumerateStackTrace().Where(f => ClrMapping.Frame(f) is not null)] : [];
         StackRootsNote? rootsNote = !hasRegisters ? StackRootsNote.NoThreadContext
             : StackReport.DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch
+            : HeapGraph.HoldsNoReferences(thread, frames, HeapGraph.ProtectedObjectsOffset(runtime)) ? StackRootsNote.NoManagedCode
             : null;
         ILookup<(ulong, ulong), ClrStackRoot>? roots = rootsNote is null
             ? thread.EnumerateStackRoots()

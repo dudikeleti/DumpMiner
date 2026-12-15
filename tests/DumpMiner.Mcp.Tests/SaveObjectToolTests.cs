@@ -29,8 +29,7 @@ public sealed class SaveObjectToolTests : IDisposable
         IList<McpClientTool> withheld = await without.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
         McpClientTool tool = offered.Single(t => t.Name == "save_object");
-        using var published = JsonDocument.Parse(McpSchemas.SavedObjectView.Open());
-        Assert.True(JsonElement.DeepEquals(published.RootElement, tool.ProtocolTool.OutputSchema!.Value));
+        ListedSchemaAssert.Equivalent(McpSchemas.SavedObjectView, tool.ProtocolTool.OutputSchema!.Value);
         Assert.True(tool.ProtocolTool.Annotations is { ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true });
         Assert.DoesNotContain(withheld, t => t.Name is "save_object" or "extract_modules");
     }

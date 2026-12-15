@@ -96,6 +96,7 @@ public static class MarkdownStackWriter
             {
                 StackRootsNote.ExceptionDispatch => "The objects the frames keep alive were not read: the thread is throwing an exception, and this runtime's data access library crashes the process that reads them for such a thread.",
                 StackRootsNote.NoThreadContext => "The stack was not walked: the dump holds no registers for this thread.",
+                StackRootsNote.NoManagedCode => "The thread runs no managed code, so the garbage collector finds no references on its stack. A word there that holds an object's address is left from earlier work, and DumpMiner does not count it as a reference to the object.",
                 _ => $"The objects the frames keep alive were not read: {Words(note)}.",
             });
         }

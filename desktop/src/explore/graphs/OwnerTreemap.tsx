@@ -3,13 +3,12 @@ import type { RetainedReport } from '../../host/protocol';
 import { bytes, count, plural, rootKind, rootName, share, shortName } from '../../report/format';
 import { PlaceLink } from '../links';
 import { typePlace } from '../places';
-import { HEADER, ownerTiles, type Tile } from './treemap';
+import { HEADER, LINE, ownerTiles, treemapHeight, type Tile } from './treemap';
 import './graphs.css';
 
 /** Width of a character of a tile's label, a little more than the font's average, so that a label said to fit does. */
 const CHAR = 7.6;
 const PAD = 6;
-const LINE = 24;
 const fits = (text: string, width: number): boolean => text.length * CHAR + 2 * PAD <= width;
 const percent = (part: number, whole: number): string => `${String((part / whole) * 100)}%`;
 /** How many owners too small for their names the line under the drawing names; the list view has them all. */
@@ -30,7 +29,7 @@ export function OwnerTreemap({ report }: { report: RetainedReport }) {
         setWidth(element.clientWidth);
         return () => observer.disconnect();
     }, []);
-    const height = Math.round(Math.min(440, Math.max(260, width * 0.45)));
+    const height = treemapHeight(report, width);
     const tiles = ownerTiles(report, width, height);
     return (
         <figure className="graph treemap-figure" data-graph="owners">

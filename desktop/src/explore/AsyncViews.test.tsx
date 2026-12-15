@@ -168,7 +168,7 @@ describe('the async calls', () => {
             'Chain 1 (3 frames)a Task<Decimal> that its owner completes, such as a TaskCompletionSourceawaited by QuoteClient.GetQuoteAsync, suspended at an awaitwaited for by thread 4, which blocks until it completes: sync over async',
         );
         expect(shown).toContain('Still referenced, by Shop.Quotes.QuoteClient.Pending.');
-        expect(markup).toContain('aria-label="Chains to list"');
+        expect(markup).toMatch(/role="radiogroup"[^>]*><span class="view-switch-label" id="[^"]+">Chains to list<\/span>/);
         expect(shown).not.toContain('dumpasync');
     });
 
