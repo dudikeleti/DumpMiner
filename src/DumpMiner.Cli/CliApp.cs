@@ -828,7 +828,7 @@ internal sealed partial class CliApp
     private static string? Hint(RuntimeOpenError? error) => error switch
     {
         RuntimeOpenError.CrossPlatform => "A DAC only runs on the operating system it was built for; open the dump on a machine, VM or container with that OS.",
-        RuntimeOpenError.CrossArchitecture => "Run a DumpMiner built for the dumped process's architecture, on a machine that can run it.",
+        RuntimeOpenError.CrossArchitecture => "DumpMiner is published for x64 on Windows and Linux and for Arm64 on macOS, and reads the dumps of its own architecture; for an x86 dump, use dotnet-dump for x86 or a 32-bit debugger with SOS.",
         RuntimeOpenError.DacUnavailableOffline => "Run without --offline, or copy the DAC to the symbol cache path named below.",
         RuntimeOpenError.DacFetchFailed => "The notes below say which server failed, which file was rejected or which cached copy could not be used. Check the network or proxy, or pass the matching DAC with --dac.",
         RuntimeOpenError.DacSignatureRejected => "If the DAC comes from a trusted source, run again with --no-verify-dac-signature.",
