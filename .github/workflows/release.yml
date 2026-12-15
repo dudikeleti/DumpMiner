@@ -258,8 +258,11 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           DUMP: ${{ runner.temp }}/corpus/deadlock.net11.0/dump.dmp
         run: |
-          dotnet tool install dumpminer --version "$VERSION" --source "$RUNNER_TEMP/packages" --tool-path "$RUNNER_TEMP/tool"
-          if [[ "$RUNNER_OS" == Windows ]]; then exe=dumpminer.exe python=python; else exe=dumpminer python=python3; fi
+          # nuget.org stays a source: on macOS the SDK also fetches an app host package from it, which a folder of
+          # DumpMiner's packages alone does not have.
+          dotnet tool install dumpminer --version "$VERSION" --add-source "$RUNNER_TEMP/packages" --tool-path "$RUNNER_TEMP/tool"
+          # On Windows the SDK starts a self-contained tool through a batch file, dumpminer.cmd.
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=dumpminer.cmd python=python; else exe=dumpminer python=python3; fi
           installed=$("$RUNNER_TEMP/tool/$exe" --version | tr -d '\r')
           echo "dumpminer $installed"
           if [[ "$installed" != "$VERSION" && "$installed" != "$VERSION"+* ]]; then

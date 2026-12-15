@@ -34,6 +34,9 @@ In Claude Code:
 claude mcp add --transport stdio dumpminer -- dumpminer mcp
 ```
 
+On Windows the tool's command is a batch file, `dumpminer.cmd`, which clients
+start through `cmd`: `claude mcp add --transport stdio dumpminer -- cmd /c dumpminer mcp`.
+
 ## Documentation
 
 - [DumpMiner on GitHub](https://github.com/dudikeleti/DumpMiner)

@@ -375,7 +375,8 @@ dotnet tool install --global dumpminer --version 2.0.0-rc.1  # one version
 ```
 
 The command lands in `~/.dotnet/tools` on Linux and macOS, and in
-`%USERPROFILE%\.dotnet\tools` on Windows. The SDK adds that folder to `PATH`
+`%USERPROFILE%\.dotnet\tools` on Windows, where it is a batch file,
+`dumpminer.cmd`, that starts the tool's `dumpminer.exe`. The SDK adds that folder to `PATH`
 when it first runs, so open a new terminal and run `dumpminer --version`. If the
 terminal does not find `dumpminer`, add the folder to `PATH` yourself, as for the
 [command-line archives](#the-command-line-archives).

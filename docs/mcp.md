@@ -18,7 +18,7 @@ command with the argument `mcp`, followed by any of the server's
 
 | Installed as | Command |
 |---|---|
-| The .NET tool | `dumpminer` |
+| The .NET tool | `dumpminer`; on Windows, `cmd` with `/c dumpminer` before the server's arguments (see below) |
 | A command-line archive | `dumpminer` once its folder is on `PATH`; otherwise the full path of `dumpminer` (`dumpminer.exe` on Windows) in the extracted folder |
 | The desktop app, on Windows | `%LOCALAPPDATA%\DumpMiner\host\dumpminer.exe` |
 | The desktop app, on macOS | `/Applications/DumpMiner.app/Contents/Resources/host/dumpminer` |
@@ -30,7 +30,13 @@ The examples below use `dumpminer`; put your command in its place.
   If it cannot start `dumpminer`, give it the full path. The .NET tool's is
   `/Users/<you>/.dotnet/tools/dumpminer` on macOS,
   `/home/<you>/.dotnet/tools/dumpminer` on Linux, and
-  `C:\Users\<you>\.dotnet\tools\dumpminer.exe` on Windows.
+  `C:\Users\<you>\.dotnet\tools\dumpminer.cmd` on Windows.
+- On Windows, the .NET tool's `dumpminer` is a batch file, `dumpminer.cmd`, and
+  a client that starts a server without a shell cannot start a batch file
+  itself. Give such a client the command `cmd` with the arguments
+  `/c dumpminer mcp`, as in
+  `claude mcp add --transport stdio dumpminer -- cmd /c dumpminer mcp`. The
+  archive's and the app's `dumpminer.exe` need no `cmd`.
 - In a JSON file, write a Windows path in full, with each backslash doubled:
   `"C:\\Users\\<you>\\AppData\\Local\\DumpMiner\\host\\dumpminer.exe"`.
 - The desktop app's `dumpminer` is updated with the app. On macOS, open the app
@@ -171,10 +177,10 @@ Cursor, now named Grok Build, reads `~/.cursor/mcp.json` for every project and
 
 Calls that walk the heap of a large dump, such as the first `analyze_dump`,
 `get_retained` or `diff_dumps` on it, can take many minutes. The server stops a
-call after `--call-time-limit` seconds, 600 by default: an analysis then returns
-the rules that finished, and any other call fails with `time-limit`
-([Options](#options)). To give calls more time, raise the limit in the server's
-arguments, such as `dumpminer mcp --call-time-limit 1800`.
+call after `--call-time-limit` seconds ([Options](#options) gives the default):
+an analysis then returns the rules that finished, and any other call fails with
+`time-limit`. To give calls more time, raise the limit in the server's
+arguments, such as `dumpminer mcp --call-time-limit 3600`.
 
 A client has limits of its own:
 
