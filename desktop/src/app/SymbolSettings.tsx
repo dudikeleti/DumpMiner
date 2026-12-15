@@ -83,15 +83,22 @@ export function SymbolSettings() {
                     }}
                 >
                     <TextField className="field" name="server" value={draft} onChange={setDraft} validate={serverProblem}>
-                        <Label>Your organization&apos;s symbol server</Label>
-                        <div className="row">
-                            <Input spellCheck={false} autoComplete="off" placeholder="https://symbols.example.com/" />
-                            <Button type="submit">Use this server</Button>
-                        </div>
-                        <Text slot="description" className="small mute">
-                            An https:// address; plain http:// only for a server on this machine.
-                        </Text>
-                        <FieldError className="field-error" />
+                        {({ isInvalid }) => (
+                            <>
+                                <Label>Your organization&apos;s symbol server</Label>
+                                <div className="row">
+                                    <Input spellCheck={false} autoComplete="off" placeholder="https://symbols.example.com/" />
+                                    <Button type="submit">Use this server</Button>
+                                </div>
+                                {/* The error says what the address lacks; the rule above it would say it twice. */}
+                                {!isInvalid && (
+                                    <Text slot="description" className="small mute">
+                                        An https:// address; plain http:// only for a server on this machine.
+                                    </Text>
+                                )}
+                                <FieldError className="field-error" />
+                            </>
+                        )}
                     </TextField>
                 </Form>
             )}

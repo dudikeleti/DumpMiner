@@ -696,9 +696,11 @@ test.describe('on the corpus', () => {
         await servers.getByText("Only my organization's server", { exact: true }).click();
         await expect(status).toHaveText("In use now: Microsoft's public symbol server. Your choice needs the server's address first.");
         const address = settings.getByRole('textbox', { name: "Your organization's symbol server" });
+        await expect(address).toHaveAccessibleDescription('An https:// address; plain http:// only for a server on this machine.');
         await address.fill('http://symbols.example.com/');
         await settings.getByRole('button', { name: 'Use this server' }).click();
-        await expect(settings.getByText('Use https://: plain http:// is taken only for a server on this machine.')).toBeVisible();
+        // The error takes the rule's place, which would say it twice.
+        await expect(address).toHaveAccessibleDescription('Use https://: plain http:// is taken only for a server on this machine.');
         await expectAccessible(page);
         expect((await relay()).started).toBe(first.started);
 
