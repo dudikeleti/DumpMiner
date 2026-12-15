@@ -1049,7 +1049,8 @@ decompiler library (ICSharpCode.Decompiler):
 - a whole module, by its file name, such as `App.dll`, written as a C# project
   into the folder given with `--project`: a project file, a C# file per type, and
   a `references` folder with the assemblies it builds against that are not part of
-  the .NET runtime.
+  the .NET runtime. The project runs no source generators: the code already holds
+  what they wrote when the module was built.
 
 The image is the module as the dump holds it. When the dump lacks pages of it,
 as a heap dump lacks the pages of module images, the same build of the module
