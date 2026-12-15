@@ -73,7 +73,7 @@ internal sealed class HeapGraph
     private readonly Func<ClrType, bool>? _collect;
     private readonly ulong _collectMinSize;
     private readonly Dictionary<ulong, bool>? _collectedTypes;
-    private readonly List<(ulong Address, ulong Size)>? _collected;
+    private readonly ObjectCollector? _collected;
     private readonly HashSet<ulong> _walkedSegments = [];
     private readonly CancellationToken _cancellationToken;
     private readonly ThreadStaticDefinitions? _threadStatics;
@@ -90,15 +90,21 @@ internal sealed class HeapGraph
     /// <param name="runtime">The runtime whose heap to follow.</param>
     /// <param name="cancellationToken">Cancels the walk and later queries.</param>
     /// <param name="takeCensus">Whether to count the live objects of each type, for <see cref="Census"/>.</param>
-    /// <param name="collect">Which types' live objects to keep, for <see cref="Collected"/>; null for none.</param>
+    /// <param name="collect">Which types' live objects to hand to <paramref name="collector"/>; null for none.</param>
     /// <param name="collectMinSize">The size from which <paramref name="collect"/> keeps an object, in bytes.</param>
-    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken, bool takeCensus = false, Func<ClrType, bool>? collect = null, ulong collectMinSize = 0)
+    /// <param name="collector">Receives the live objects <paramref name="collect"/> picks; needed with it.</param>
+    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken, bool takeCensus = false, Func<ClrType, bool>? collect = null, ulong collectMinSize = 0, ObjectCollector? collector = null)
     {
+        if ((collect is null) != (collector is null))
+        {
+            throw new ArgumentException("A heap graph that collects objects needs both what to collect and a collector.", nameof(collector));
+        }
+
         _collectMinSize = collectMinSize;
         _heap = runtime.Heap;
         _census = takeCensus ? [] : null;
         _collect = collect;
-        (_collectedTypes, _collected) = collect is null ? (null, null) : (new Dictionary<ulong, bool>(), new List<(ulong, ulong)>());
+        (_collectedTypes, _collected) = collect is null ? (null, null) : (new Dictionary<ulong, bool>(), collector);
         _reader = runtime.DataTarget.DataReader;
         _pointerSize = _reader.PointerSize;
         _cancellationToken = cancellationToken;
@@ -132,9 +138,6 @@ internal sealed class HeapGraph
 
     /// <summary>The number and bytes of the live objects of each type; null unless the graph was built to take a census.</summary>
     internal IEnumerable<TypeTally>? Census => _census?.Values;
-
-    /// <summary>The live objects of the types the graph was built to collect, in the order it reached them; null when it collects none.</summary>
-    internal List<(ulong Address, ulong Size)>? Collected => _collected;
 
     /// <summary>
     /// <see cref="Census"/> by full type name: types of the same name, such as one per application domain or load
@@ -784,7 +787,7 @@ internal sealed class HeapGraph
 
                 if (_collected is not null && size >= _collectMinSize && Collects(type))
                 {
-                    _collected.Add((address, size));
+                    _collected.Add(address, size);
                 }
 
                 Record(obj, size, type, root, frame.Referrer);

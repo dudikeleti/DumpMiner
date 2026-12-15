@@ -445,8 +445,10 @@ object heap and any other object of that size.
 | `--top <n>` | List at most this many objects; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many of the largest objects first. Default: 0. |
 
-It takes the same DAC and symbol options as `analyze`, and exits like
-`retained`.
+The command keeps only the objects up to the end of the page, `--skip` plus
+`--top`, however many the type has; `--top 0` keeps every one, in memory or,
+when many, in a temporary file as `retained` keeps its arrays. It takes the same
+DAC and symbol options as `analyze`, and exits like `retained`.
 
 ### `handles <dump>`
 

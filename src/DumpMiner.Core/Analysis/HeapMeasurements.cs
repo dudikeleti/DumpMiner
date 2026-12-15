@@ -43,8 +43,9 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
         {
             // Let the last type's list go before the walk, which may take a while and allocate much; a cancelled walk
             // keeps none.
+            _objects?.Dispose();
             _objects = null;
-            _objects = ObjectList.Take(session, options.Type, options.MinBytes, Counted, cancellationToken);
+            _objects = ObjectList.Take(session, options.Type, options.MinBytes, keep: null, Counted, cancellationToken);
         }
 
         return _objects.Report(options);
@@ -105,9 +106,11 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
         return tree;
     }
 
-    /// <summary>Releases the dominator tree's memory-mapped arrays.</summary>
+    /// <summary>Releases the memory-mapped arrays of the dominator tree and of the last object list.</summary>
     public void Dispose()
     {
+        _objects?.Dispose();
+        _objects = null;
         if (_dominators is var (tree, _))
         {
             tree.Dispose();

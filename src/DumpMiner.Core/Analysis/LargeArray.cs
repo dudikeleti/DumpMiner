@@ -8,10 +8,11 @@ using System.Runtime.CompilerServices;
 namespace DumpMiner.Analysis;
 
 /// <summary>
-/// A fixed-length array of unmanaged values. A large one lives in a temporary memory-mapped file instead of the
-/// process's memory, so the operating system can page it out: the reference graph of a dump of tens of gigabytes can
-/// then be built on a machine with less free memory than it needs. The file is deleted when the array is disposed, or
-/// at once where the OS allows deleting an open file.
+/// A fixed-length array of unmanaged values. A large one that the free memory cannot comfortably hold lives in a
+/// temporary memory-mapped file instead of the process's memory, so the operating system can page it out: the reference
+/// graph and dominator tree of a dump of tens of gigabytes can then be built on a machine with less free memory than
+/// they need (<see cref="LargeArrays.Maps"/>). The file is deleted when the array is disposed, or at once where the OS
+/// allows deleting an open file.
 /// </summary>
 internal sealed unsafe class LargeArray<T> : MemoryManager<T>
     where T : unmanaged
@@ -22,10 +23,15 @@ internal sealed unsafe class LargeArray<T> : MemoryManager<T>
     private readonly int _length;
     private byte* _pointer;
 
-    private LargeArray(T[] array)
+    // Bytes counted in LargeArrays.Held until disposed.
+    private long _held;
+
+    private LargeArray(T[] array, long held)
     {
         _array = array;
         _length = array.Length;
+        _held = held;
+        LargeArrays.Hold(held);
     }
 
     private LargeArray(MemoryMappedFile file, MemoryMappedViewAccessor view, int length)
@@ -50,9 +56,9 @@ internal sealed unsafe class LargeArray<T> : MemoryManager<T>
     {
         ArgumentOutOfRangeException.ThrowIfNegative(length);
         long bytes = (long)length * Unsafe.SizeOf<T>();
-        if (bytes == 0 || bytes < LargeArrays.MappedBytes)
+        if (!LargeArrays.Maps(bytes))
         {
-            return new LargeArray<T>(new T[length]);
+            return new LargeArray<T>(new T[length], held: bytes >= LargeArrays.LargeBytes ? bytes : 0);
         }
 
         string path = Path.Combine(Path.GetTempPath(), $"dumpminer-{Environment.ProcessId}-{Guid.NewGuid():N}.tmp");
@@ -130,6 +136,7 @@ internal sealed unsafe class LargeArray<T> : MemoryManager<T>
 
     protected override void Dispose(bool disposing)
     {
+        LargeArrays.Hold(-Interlocked.Exchange(ref _held, 0));
         if (_view is not null && _pointer is not null)
         {
             _view.SafeMemoryMappedViewHandle.ReleasePointer();
@@ -141,15 +148,95 @@ internal sealed unsafe class LargeArray<T> : MemoryManager<T>
     }
 }
 
-/// <summary>Settings of <see cref="LargeArray{T}"/>.</summary>
+/// <summary>
+/// A list of unmanaged values that grows by doubling a <see cref="LargeArray{T}"/>, so that once large it is memory-mapped
+/// as the array is: a search path that follows a linked list of millions of objects, or the objects of a common type,
+/// can then be paged out instead of taking the process's memory.
+/// </summary>
+internal sealed class LargeList<T> : IDisposable
+    where T : unmanaged
+{
+    private const int InitialCapacity = 256;
+
+    private LargeArray<T> _items = LargeArray<T>.Create(InitialCapacity);
+
+    public int Count { get; private set; }
+
+    /// <summary>The values, in the order they were added.</summary>
+    public Span<T> Span => _items.Span[..Count];
+
+    /// <summary>The value at <paramref name="index"/>, which must be below <see cref="Count"/>.</summary>
+    public ref T this[int index]
+    {
+        get
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)Count, nameof(index));
+            return ref _items.Span[index];
+        }
+    }
+
+    public void Add(T value)
+    {
+        if (Count == _items.Length)
+        {
+            if (Count == Array.MaxLength)
+            {
+                throw new NotSupportedException($"A list can hold at most {Array.MaxLength:N0} values.");
+            }
+
+            _items = _items.Resize((int)Math.Min(Array.MaxLength, 2L * Count));
+        }
+
+        _items.Span[Count++] = value;
+    }
+
+    /// <summary>Removes the last value.</summary>
+    public void RemoveLast()
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(Count);
+        Count--;
+    }
+
+    /// <summary>Removes every value, keeping the storage for the next ones.</summary>
+    public void Clear() => Count = 0;
+
+    /// <summary>Hands the storage over, holding the values at the start, and leaves the list empty and unusable.</summary>
+    public LargeArray<T> Detach()
+    {
+        LargeArray<T> items = _items;
+        _items = LargeArray<T>.Create(0);
+        Count = 0;
+        return items;
+    }
+
+    public void Dispose() => ((IDisposable)_items).Dispose();
+}
+
+/// <summary>Where <see cref="LargeArray{T}"/> keeps its values.</summary>
 internal static class LargeArrays
 {
-    private const long DefaultMappedBytes = 64L << 20;
+    /// <summary>Arrays below this many bytes always live in the process's memory.</summary>
+    internal const long LargeBytes = 64L << 20;
 
     private static readonly AsyncLocal<long?> MappedBytesOverride = new();
 
-    /// <summary>Arrays of at least this many bytes are memory-mapped.</summary>
-    public static long MappedBytes => MappedBytesOverride.Value ?? DefaultMappedBytes;
+    // Bytes of the large arrays that live in the process's memory now.
+    private static long s_held;
+
+    /// <summary>
+    /// Whether an array of <paramref name="bytes"/> goes to a memory-mapped file: when it is large and would take more
+    /// than half of the free memory, the large arrays already held counted as taken even where the operating system
+    /// does not count them yet. While there is room an array stays in memory, which is faster: the pages of a mapped
+    /// file are written to disk as they fill, gigabytes for the dominator tree of a heap of shared objects. Where there
+    /// is not, the operating system can page the file out instead of the analysis running out of memory.
+    /// </summary>
+    internal static bool Maps(long bytes) =>
+        MappedBytesOverride.Value is { } from
+            ? bytes > 0 && bytes >= from
+            : bytes >= LargeBytes && bytes > (FreeMemory.Bytes() - Volatile.Read(ref s_held)) / 2;
+
+    /// <summary>Counts <paramref name="bytes"/> more (or, negative, fewer) bytes of large arrays held in memory.</summary>
+    internal static void Hold(long bytes) => Interlocked.Add(ref s_held, bytes);
 
     /// <summary>Maps arrays from <paramref name="bytes"/> bytes in the calling flow until the result is disposed; for tests.</summary>
     public static IDisposable MapFrom(long bytes)

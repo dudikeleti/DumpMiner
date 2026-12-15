@@ -44,5 +44,32 @@ public sealed class LargeArrayTests
         Assert.Equal(before, TemporaryFiles());
     }
 
+    [Fact]
+    public void A_list_grows_past_its_first_storage_into_a_mapped_array()
+    {
+        using (LargeArrays.MapFrom(4096))
+        {
+            using LargeList<long> list = new();
+            for (long i = 0; i < 10_000; i++)
+            {
+                list.Add(i * 7);
+            }
+
+            Assert.Equal(10_000, list.Count);
+            Assert.Equal(9_999 * 7L, list[9_999]);
+            list[5] = -1;
+            list.RemoveLast();
+            Assert.Equal(9_999, list.Span.Length);
+            Assert.Equal(-1, list.Span[5]);
+            Assert.Throws<ArgumentOutOfRangeException>(() => list[9_999]);
+
+            LargeArray<long> detached = list.Detach();
+            using IDisposable owner = detached;
+            Assert.True(detached.IsMapped);
+            Assert.Equal(9_998 * 7L, detached.Span[9_998]);
+            Assert.Equal(0, list.Count);
+        }
+    }
+
     private static string[] TemporaryFiles() => [.. Directory.GetFiles(Path.GetTempPath(), $"dumpminer-{Environment.ProcessId}-*.tmp").Order()];
 }

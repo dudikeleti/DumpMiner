@@ -123,7 +123,11 @@ public static class WhatIfAnalysis
             MatchFields(graph, cuts, removed, matched, cancellationToken);
             MatchRoots(graph, cuts, removed, matched);
             MatchOwners(before, cuts, removed, matched, cancellationToken);
-            return new Cutting(graph, live, new HeapTotals(liveObjects, before.LiveBytes), removed, matched, graphMs);
+            var cutting = new Cutting(graph, live, new HeapTotals(liveObjects, before.LiveBytes), removed, matched, graphMs);
+
+            // The graph goes on; the dominators of the heap as it is are not needed again.
+            before.Index.Dispose();
+            return cutting;
         }
         catch
         {
