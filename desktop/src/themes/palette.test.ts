@@ -43,7 +43,7 @@ const SURFACES = ['--surface-page', '--surface-raised', '--surface-sunken'];
 
 /** Text, at 4.5:1 (WCAG 1.4.3), on what it is drawn on. */
 const TEXT: [string[], string[]][] = [
-    [['--text', '--text-quiet', '--claim', '--cause', '--ok', '--warn', '--placeholder'], SURFACES],
+    [['--text', '--text-quiet', '--claim', '--cause', '--ok', '--warn', '--error', '--placeholder'], SURFACES],
     [['--text-on-claim'], ['--claim', '--claim-hover', '--claim-pressed']],
     [
         ['--text', '--claim'],
@@ -51,6 +51,7 @@ const TEXT: [string[], string[]][] = [
     ],
     [['--text', '--text-quiet', '--cause'], ['--cause-wash']],
     [['--text', '--text-quiet', '--warn'], ['--warn-wash']],
+    [['--text', '--text-quiet', '--error'], ['--error-wash']],
     [['--text'], ['--viz-other']],
 ];
 
@@ -71,6 +72,11 @@ describe.each(themes)("$file's palette", ({ css }) => {
 
     it.each(EDGES.flatMap((edge) => SURFACES.map((surface) => [edge, surface])))('draws %s on %s at 3:1', (edge, surface) => {
         expect(contrast(color(edge), color(surface))).toBeGreaterThanOrEqual(3);
+    });
+
+    it("draws DumpMiner's own errors apart from the cause's colors", () => {
+        expect(distance(color('--error'), color('--cause'))).toBeGreaterThanOrEqual(20);
+        expect(tone('--error-wash')).not.toBe(tone('--cause-wash'));
     });
 
     it("marks what the AI cited apart from a warning's colors", () => {

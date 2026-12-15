@@ -279,11 +279,12 @@ h1:focus {
 }
 
 .react-aria-Input[data-invalid] {
-    border-color: var(--cause);
+    border-color: var(--error);
+    box-shadow: inset 0 0 0 1px var(--error);
 }
 
 .react-aria-FieldError {
-    color: var(--cause);
+    color: var(--error);
     font-size: var(--fs-2);
 }
 
@@ -338,9 +339,44 @@ ol.plain li {
     margin: 0.75rem 0;
 }
 
+/*
+ * DumpMiner's own failures (a request that failed, a folder it could not write) are told apart from what a dump shows:
+ * the cause's vermilion means the root cause, so an error is drawn in ink, with a mark that says so before any word.
+ */
 .banner.error {
-    background: var(--cause-wash);
-    border-color: var(--cause);
+    position: relative;
+    background: var(--error-wash);
+    border-color: var(--error);
+    padding-inline-start: 2.25rem;
+}
+
+.banner.error::before,
+.field-error::before,
+.react-aria-FieldError::before {
+    content: '!';
+    content: '!' / '';
+    display: inline-grid;
+    place-items: center;
+    inline-size: 1.2em;
+    block-size: 1.2em;
+    border-radius: 50%;
+    background: var(--error);
+    color: var(--surface-page);
+    font-weight: var(--weight-strong);
+    font-size: 0.85em;
+    line-height: 1;
+}
+
+.banner.error::before {
+    position: absolute;
+    inset-inline-start: 0.7rem;
+    inset-block-start: 0.85rem;
+}
+
+.field-error::before,
+.react-aria-FieldError::before {
+    margin-inline-end: 0.4em;
+    vertical-align: 0.1em;
 }
 
 .banner p {
@@ -852,6 +888,12 @@ table.changes tr.growing > th {
     background: var(--cause-wash);
 }
 
+/* A tag that asks for care, not one that points at the cause. */
+.tag.caution {
+    color: var(--warn);
+    background: var(--warn-wash);
+}
+
 /* The expert view: the switch in the header, and what only it shows. */
 .expert-toggle {
     font: inherit;
@@ -1052,7 +1094,7 @@ pre.sent:focus-visible {
 }
 
 .field-error {
-    color: var(--cause);
+    color: var(--error);
 }
 
 .choices,
@@ -1334,7 +1376,10 @@ pre.sent:focus-visible {
     .meter,
     .download-bar .track,
     .switch .track,
-    .tag {
+    .tag,
+    .banner.error::before,
+    .field-error::before,
+    .react-aria-FieldError::before {
         border: 1px solid CanvasText;
     }
 

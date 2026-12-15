@@ -17,7 +17,7 @@ export function Experimental() {
     return (
         <Disclosure className="experimental">
             <Button slot="trigger" className="react-aria-Button link small">
-                <span className="tag">Experimental</span> How often it is right
+                <span className="tag caution">Experimental</span> How often it is right
             </Button>
             <DisclosurePanel>
                 <p className="small">

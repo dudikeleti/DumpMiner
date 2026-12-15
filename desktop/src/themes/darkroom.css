@@ -76,6 +76,8 @@
     --ok: var(--tone-ok);
     --warn: var(--tone-warn);
     --warn-wash: var(--tone-warn-wash);
+    --error: var(--tone-ink);
+    --error-wash: var(--tone-sunken);
 
     --focus-ring: var(--tone-claim);
     --selection-bg: var(--tone-selection);
