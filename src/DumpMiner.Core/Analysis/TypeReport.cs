@@ -95,9 +95,13 @@ public sealed record LiveHeapTotals(long LiveObjects, long LiveBytes, int TypeCo
 
 /// <summary>Types, most bytes first, then by name.</summary>
 /// <param name="Total">Number of types that pass <see cref="TypeThresholds.MinBytes"/> and <see cref="TypeThresholds.NameContains"/>.</param>
-/// <param name="Truncated">Whether <see cref="Items"/> holds fewer than <see cref="Total"/>.</param>
+/// <param name="Skip">Number of those types before the first of <see cref="Items"/>, in this order; at most <see cref="Total"/>.</param>
+/// <param name="Truncated">
+/// Whether types follow <see cref="Items"/>: <see cref="Skip"/> and the number of <see cref="Items"/> add up to less than
+/// <see cref="Total"/>.
+/// </param>
 /// <param name="Items">The types.</param>
-public sealed record LiveTypes(int Total, bool Truncated, IReadOnlyList<LiveType> Items);
+public sealed record LiveTypes(int Total, int Skip, bool Truncated, IReadOnlyList<LiveType> Items);
 
 /// <summary>The objects of one type that a <see cref="TypeReport"/> counts: the live ones unless it says otherwise.</summary>
 /// <param name="Type">
@@ -134,6 +138,9 @@ public sealed record TypeOptions
     /// <summary>Default <see cref="Top"/>.</summary>
     public const int DefaultTop = 50;
 
+    /// <summary>Number of the types that pass the filters to leave out first, most bytes first.</summary>
+    public int Skip { get; init; }
+
     /// <summary>Most types listed; 0 for all.</summary>
     public int Top { get; init; } = DefaultTop;
 
@@ -161,6 +168,7 @@ public sealed record TypeOptions
     internal static void Validate(TypeOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Skip);
         ArgumentOutOfRangeException.ThrowIfNegative(options.Top);
         ArgumentOutOfRangeException.ThrowIfNegative(options.MinBytes);
         if (!Enum.IsDefined(options.Liveness) || options.Generation is ObjectGeneration.Unknown)
@@ -259,7 +267,7 @@ public sealed class TypeCensus
         string? contains = string.IsNullOrEmpty(options.NameContains) ? null : options.NameContains;
         (LiveType[] all, HeapTally? tally) = Heap is null ? ([], null) : options.NeedsWalk ? Walked(_table!, options) : (_types, null);
         LiveType[] matching = [.. all.Where(t => t.Bytes >= options.MinBytes && (contains is null || t.Type.Contains(contains, StringComparison.OrdinalIgnoreCase)))];
-        LiveType[] listed = options.Top == 0 ? matching : [.. matching.Take(options.Top)];
+        List<LiveType> listed = ListPage.Take(matching, options.Skip, options.Top, out ListPage page);
         return new TypeReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -274,7 +282,7 @@ public sealed class TypeCensus
                 ByMethodTable = options.ByMethodTable,
             },
             Heap = Heap,
-            Types = Heap is null ? null : new LiveTypes(matching.Length, listed.Length < matching.Length, listed),
+            Types = Heap is null ? null : new LiveTypes(page.Total, page.Skip, page.Truncated, listed),
             AllObjects = tally,
             Timing = new TypeTiming(TotalMs),
         };

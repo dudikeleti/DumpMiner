@@ -1,8 +1,8 @@
-import { RadioButton, RadioField, RadioGroup } from 'react-aria-components';
+import { Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 
 /**
  * One choice of a few, as joined buttons: a group of radio buttons, so that Tab reaches the one chosen and the arrows
- * the others.
+ * the others. Its label is shown before the buttons, so that no one has to guess what the choice changes.
  */
 export function Segmented<K extends string>({
     label,
@@ -16,12 +16,15 @@ export function Segmented<K extends string>({
     onChange: (value: K) => void;
 }) {
     return (
-        <RadioGroup className="view-switch" aria-label={label} orientation="horizontal" value={value} onChange={(chosen) => onChange(chosen as K)}>
-            {options.map(([key, text]) => (
-                <RadioField key={key} value={key}>
-                    <RadioButton>{text}</RadioButton>
-                </RadioField>
-            ))}
+        <RadioGroup className="view-switch" orientation="horizontal" value={value} onChange={(chosen) => onChange(chosen as K)}>
+            <Label className="view-switch-label">{label}</Label>
+            <span className="view-switch-options">
+                {options.map(([key, text]) => (
+                    <RadioField key={key} value={key}>
+                        <RadioButton>{text}</RadioButton>
+                    </RadioField>
+                ))}
+            </span>
         </RadioGroup>
     );
 }

@@ -129,7 +129,8 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {heap !== null && (
                 <p>
-                    The heap holds <b>{bytes(heap.liveBytes)}</b> in {plural(heap.liveObjects, 'live object')} of {plural(heap.typeCount, 'type')}.
+                    The heap holds <b>{bytes(heap.liveBytes)}</b> in {plural(heap.liveObjects, 'live object')} of {plural(heap.typeCount, 'type')}: the objects
+                    the program can still reach, without dead ones and free space.
                 </p>
             )}
             {heap !== null && heap.unscannedThreadStacks > 0 && (
@@ -231,11 +232,24 @@ function Objects({ place }: { place: Extract<HeapPlace, { kind: 'objects' }> }) 
             )}
             <HeapFilterFields filter={filter} onChange={choose} noun="objects" />
             <Answered answer={answer} query={query} doing={`Finding the ${shortName(type)} objects: this walks the heap`}>
-                {(report) => <ObjectTable place={place} report={report} />}
+                {(report) => (
+                    <>
+                        <ObjectTable place={place} report={report} />
+                        <SosHeap commands={objectCommands(type, methodTable, report, filter)} liveness={filter.liveness} />
+                    </>
+                )}
             </Answered>
-            <SosHeap commands={[`dumpheap ${methodTable === null ? `-type ${type}` : `-mt ${methodTable}`}${sosFilter(filter)}`]} liveness={filter.liveness} />
         </section>
     );
+}
+
+/**
+ * The SOS commands that list a type's objects, by method table: -type matches part of a name, and a generic name's spaces
+ * split it into several arguments.
+ */
+function objectCommands(type: string, methodTable: string | null, report: ObjectListReport, filter: HeapFilter): string[] {
+    const tables = methodTable === null ? (report.objects?.methodTables ?? []) : [methodTable];
+    return tables.length > 0 ? tables.map((mt) => `dumpheap -mt ${mt}${sosFilter(filter)}`) : [`dumpheap -type ${type}${sosFilter(filter)}`];
 }
 
 /** A type's full name, when it is longer than the short one, and the way to its C#. */

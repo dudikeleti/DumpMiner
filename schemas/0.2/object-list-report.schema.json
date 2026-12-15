@@ -567,6 +567,13 @@
               "live"
             ]
           }
+        },
+        "methodTables": {
+          "description": "The method tables of the listed objects, as SOS's dumpheap -mt takes them, lowest first: for a type, one for each module or load context that defines a type of that name and has objects in the list. Empty when every type is listed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -574,7 +581,8 @@
         "bytes",
         "skip",
         "truncated",
-        "items"
+        "items",
+        "methodTables"
       ]
     },
     "timing": {

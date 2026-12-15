@@ -42,17 +42,42 @@ public sealed record LockReport
     /// </summary>
     public required int Waiting { get; init; }
 
-    /// <summary>The locks that at least one thread waits for, by the lowest waiting managed thread ID; empty when there are none or they were not read.</summary>
+    /// <summary>
+    /// Where <see cref="Locks"/> are among all the locks that threads wait for: <c>total</c> counts them all, <c>skip</c>
+    /// those before the first one listed, and <c>truncated</c> says whether locks follow those listed. All 0 and false
+    /// when the locks were not read.
+    /// </summary>
+    public required ListPage Page { get; init; }
+
+    /// <summary>
+    /// The locks that at least one thread waits for, by the lowest waiting managed thread ID, those of the page asked for;
+    /// empty when there are none or they were not read.
+    /// </summary>
     public required IReadOnlyList<LockEntry> Locks { get; init; }
 
-    /// <summary>Threads blocked acquiring a lock that could not be identified from their stack.</summary>
+    /// <summary>Threads blocked acquiring a lock that could not be identified from their stack, all of them on every page.</summary>
     public required IReadOnlyList<ThreadRef> UnknownWaiters { get; init; }
 
-    /// <summary>Reads which lock each blocked thread of an open dump waits for, and who holds it.</summary>
+    /// <summary>Reads which lock each blocked thread of an open dump waits for, and who holds it, and lists every lock.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="cancellationToken">Cancels reading the stacks and locks.</param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    public static LockReport Read(DumpSession session, CancellationToken cancellationToken = default)
+    public static LockReport Read(DumpSession session, CancellationToken cancellationToken = default) => Read(session, new LockOptions(), cancellationToken);
+
+    /// <summary>Reads which lock each blocked thread of an open dump waits for, and who holds it.</summary>
+    /// <param name="session">The open dump; it stays open.</param>
+    /// <param name="options">Which locks to list.</param>
+    /// <param name="cancellationToken">Cancels reading the stacks and locks.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public static LockReport Read(DumpSession session, LockOptions options, CancellationToken cancellationToken = default)
+    {
+        LockOptions.Validate(options);
+        return ReadAll(session, cancellationToken).PageOf(options);
+    }
+
+    /// <summary>Reads every lock of an open dump; <see cref="PageOf(LockOptions)"/> then lists them a page at a time.</summary>
+    internal static LockReport ReadAll(DumpSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
@@ -71,9 +96,36 @@ public sealed record LockReport
             Status = RetainedAnalysis.StatusOf(dump, measured: table is not null),
             ReasonCode = shortfall,
             Waiting = locks.Sum(l => l.Waiters.Count) + unknown.Length,
+            Page = new ListPage(locks.Length, 0, false),
             Locks = locks,
             UnknownWaiters = unknown,
         };
+    }
+
+    /// <summary>The page of this report's locks that <paramref name="options"/> select; this report must list every lock.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
+    internal LockReport PageOf(LockOptions options)
+    {
+        LockOptions.Validate(options);
+        List<LockEntry> locks = ListPage.Take(Locks, options.Skip, options.Top, out ListPage page);
+        return this with { Page = page, Locks = locks };
+    }
+}
+
+/// <summary>Which locks a <see cref="LockReport"/> lists.</summary>
+public sealed record LockOptions
+{
+    /// <summary>Number of locks to leave out first, in the report's order.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most locks listed; 0 for all.</summary>
+    public int Top { get; init; }
+
+    internal static void Validate(LockOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Skip);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Top);
     }
 }
 

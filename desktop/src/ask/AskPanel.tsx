@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import {
     Button,
     CheckboxButton,
@@ -18,6 +18,8 @@ import {
     TextArea,
     TextField,
 } from 'react-aria-components';
+import { Experimental } from '../ai/measured';
+import { checkModelsAgain, useAiState, type AiState } from '../ai/model-check';
 import { DEFAULT_OLLAMA_MODEL, modelChoice, settingsProblem, showAiSettings, useAiSettings, type AiSettings } from '../ai/settings';
 import { useExpert } from '../app/expert';
 import { useCurrentPlace, useExplorer } from '../explore/context';
@@ -77,6 +79,15 @@ export function AskPanel({
     const state = useSyncExternalStore(session?.subscribe ?? nothing, session?.getSnapshot ?? (() => NO_STATE), session?.getSnapshot ?? (() => NO_STATE));
     const settings = useAiSettings();
     const problem = settings.on ? settingsProblem(settings) : 'Turn on AI help and choose a model first.';
+    const reach = useAiState(settings);
+    // A model that did not answer may have been started since: the panel asks again when it opens.
+    useEffect(() => {
+        if (UNANSWERED.includes(reach.label)) {
+            checkModelsAgain();
+        }
+        // Once, when the panel opens.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
     const words = (place: InvestigationPlace | null) => placeWords(place, (id) => findingTitle(report, id));
     // What the next question is about: the place on screen, a place an answer named, or the whole dump.
     const [about, setAbout] = useState<About>({ choice: 'here', named: null });
@@ -106,6 +117,7 @@ export function AskPanel({
                     Close
                 </Button>
             </div>
+            <Experimental />
             {session === null ? (
                 <p className="mute">The host stopped, so the dump cannot be asked about. Open the dump again.</p>
             ) : (
@@ -121,6 +133,7 @@ export function AskPanel({
                             follow={problem === null && follows && exchange === last ? { busy, onAbout: askAbout, onWhy: askWhy, onAsk: askNext } : null}
                         />
                     ))}
+                    {problem === null && <Reach state={reach} />}
                     {problem === null ? (
                         <Composer session={session} state={state} settings={settings} about={about} onAbout={setAbout} input={input} words={words} />
                     ) : (
@@ -155,6 +168,34 @@ export function askWith(session: AskSession, settings: AiSettings, question: str
 function findingTitle(report: AnalysisReport | null, findingId: string): string | undefined {
     const finding = report?.findings.find((f) => f.id === findingId);
     return finding === undefined ? undefined : (report?.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? undefined);
+}
+
+/** What the check found when the place did not answer or lacked what it needs, which may have changed since. */
+const UNANSWERED: readonly string[] = ['not answering', 'no key', 'no model'];
+
+/** Says, before a question is asked, when the model cannot answer it: what is wrong and how to fix it. */
+function Reach({ state }: { state: AiState }) {
+    if (state.ready || state.problem === null) {
+        return state.label === 'checking…' ? (
+            <p className="small mute" role="status">
+                Checking that the model answers…
+            </p>
+        ) : null;
+    }
+
+    return (
+        <div className="banner error" role="status">
+            <p>{state.problem} Until then, questions fail.</p>
+            <div className="setup-actions">
+                <Button className="react-aria-Button quiet" onPress={checkModelsAgain}>
+                    Check again
+                </Button>
+                <Button className="react-aria-Button quiet" onPress={() => showAiSettings(true)}>
+                    AI help settings
+                </Button>
+            </div>
+        </div>
+    );
 }
 
 /** Where the question goes, in words, before it is asked. */
@@ -214,12 +255,12 @@ function Composer({
         <section className="ask-compose" aria-label="Ask a question">
             {current === null && named === null ? (
                 <p className="small">
-                    About <b>the whole dump</b>. To ask about an object, a type&apos;s objects, a thread or a module, open it in a view, or choose one an answer
-                    names.
+                    Your next question is about <b>the whole dump</b>. To ask about an object, a type&apos;s objects, a thread or a module, open it in a view,
+                    or choose one an answer names.
                 </p>
             ) : (
                 <RadioGroup className="about" value={choice} onChange={(value) => onAbout({ choice: value as About['choice'], named: about.named })}>
-                    <Label>About</Label>
+                    <Label>Your next question is about</Label>
                     {current !== null && (
                         <RadioField value="here" className="place">
                             <RadioButton>
@@ -362,10 +403,10 @@ function ExchangeView({
                 exchange.steps.length > 0 && (
                     <Disclosure className="read">
                         <Button slot="trigger" className="react-aria-Button link">
-                            What the model read: {plural(exchange.steps.length, 'result')}
+                            {readWords(exchange)}
                         </Button>
                         <DisclosurePanel>
-                            <Steps steps={exchange.steps} />
+                            <Steps steps={exchange.steps} label={exchange.reached === exchange.steps.length ? 'What the model read' : 'What DumpMiner read'} />
                         </DisclosurePanel>
                     </Disclosure>
                 )
@@ -376,6 +417,14 @@ function ExchangeView({
                 <div className="banner error" role="alert">
                     <p>{exchange.error.message}</p>
                     {exchange.error.hint !== null && <p className="small">{exchange.error.hint}</p>}
+                    <div className="setup-actions">
+                        <Button className="react-aria-Button quiet" onPress={checkModelsAgain}>
+                            Check the model again
+                        </Button>
+                        <Button className="react-aria-Button quiet" onPress={() => showAiSettings(true)}>
+                            AI help settings
+                        </Button>
+                    </div>
                 </div>
             )}
             {answer != null && investigation !== null && (
@@ -389,9 +438,12 @@ function ExchangeView({
                     <Button className="react-aria-Button link" onPress={() => setShowSent(true)}>
                         What was sent
                     </Button>
-                    {expert && investigation.usage !== null && (
-                        <span className="small mute mono">
-                            {investigation.usage.inputTokens ?? '?'} tokens in, {investigation.usage.outputTokens ?? '?'} out
+                    {(expert || !investigation.model.isLocal) && investigation.usage !== null && (
+                        <span className="small mute">
+                            <span className="mono">
+                                {investigation.usage.inputTokens ?? '?'} tokens in, {investigation.usage.outputTokens ?? '?'} out
+                            </span>
+                            {!investigation.model.isLocal && ', which the service charges for'}
                         </span>
                     )}
                 </div>
@@ -401,9 +453,24 @@ function ExchangeView({
     );
 }
 
-function Steps({ steps }: { steps: readonly LiveStep[] }) {
+/**
+ * What was read for a question. DumpMiner runs the calls; only the results of a request the model answered are known to
+ * have reached it, so a failed or stopped question says how many did.
+ */
+function readWords(exchange: Exchange): string {
+    const all = exchange.steps.length;
+    if (exchange.reached === all) {
+        return `What the model read: ${plural(all, 'result')}`;
+    }
+
+    return exchange.reached === 0
+        ? `What DumpMiner read: ${plural(all, 'result')}, none of which reached the model`
+        : `What DumpMiner read: ${plural(all, 'result')}, ${count(exchange.reached)} of which reached the model`;
+}
+
+function Steps({ steps, label = 'What the model read' }: { steps: readonly LiveStep[]; label?: string }) {
     return (
-        <ol className="plain steps" aria-label="What the model read">
+        <ol className="plain steps" aria-label={label}>
             {steps.map((step) => (
                 <li key={step.observationId} className={step.result === null ? 'running' : step.result.error === null ? 'read' : 'failed'}>
                     <span className="step-mark" aria-hidden="true">

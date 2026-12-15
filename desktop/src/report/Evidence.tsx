@@ -159,8 +159,6 @@ function ThreadList({ threads, expert }: { threads: readonly ThreadRef[]; expert
     ));
 }
 
-/** The same view in SOS, for those who know dotnet-dump or WinDbg. */
-/** The SOS commands that show the same, where: such as "on each dump", when the view puts several dumps side by side. */
 /** A stack's signature, and what it is for: the CLI's and MCP's `stackSignature`. */
 export function StackSignature({ signature }: { signature: string }) {
     return (
@@ -181,15 +179,30 @@ export function PathSignature({ signature }: { signature: string }) {
     );
 }
 
-export function Sos({ commands, where }: { commands: readonly string[]; where?: string }) {
+/**
+ * The SOS commands that show the same, for those who know dotnet-dump or WinDbg; `where` says where to run them, such as
+ * "on each dump" when the view puts several dumps side by side, and `note` how their numbers can differ from the view's.
+ */
+export function Sos({ commands, where, note }: { commands: readonly string[]; where?: string; note?: string }) {
     return (
         <div className="sos small">
             <p className="mute">The same in SOS (dotnet-dump analyze, or WinDbg with !){where === undefined ? '' : `, ${where}`}:</p>
             {commands.map((command) => (
                 <code key={command}>{command}</code>
             ))}
+            {note !== undefined && <p className="mute">{note}</p>}
         </div>
     );
+}
+
+/**
+ * The SOS commands that say who holds each lock. A lock statement's object keeps its owner in its sync block, which
+ * syncblk lists with the owner's OS thread, also on .NET 11, where a System.Threading.Lock is behind it; dumpobj shows no
+ * owner there. A System.Threading.Lock used directly has no sync block: its own fields hold the owner.
+ */
+export function lockSos(locks: readonly { readonly lockObject: { readonly address: string; readonly type: string } }[]): string[] {
+    const direct = locks.filter((lock) => lock.lockObject.type === 'System.Threading.Lock').map((lock) => `dumpobj ${lock.lockObject.address}`);
+    return locks.length > direct.length ? ['syncblk', ...direct] : direct;
 }
 
 export function EvidenceBody({ evidence }: { evidence: Evidence }) {
@@ -235,15 +248,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
             return (
                 <>
                     <Locks evidence={evidence} />
-                    {expert && (
-                        <Sos
-                            commands={
-                                evidence.locks.some((lock) => lock.kind === 'sync-block')
-                                    ? ['syncblk']
-                                    : evidence.locks.map((lock) => `dumpobj ${lock.lockObject.address}`)
-                            }
-                        />
-                    )}
+                    {expert && <Sos commands={lockSos(evidence.locks)} />}
                 </>
             );
         case 'object-path':

@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, readdirSync, statSync, truncateSync } from 'n
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, join } from 'node:path';
-import { crashAfterRule, hangTimeLimitSeconds } from '../playwright.config';
+import { crashAfterRule, hangTimeLimitSeconds, hostArgs } from '../playwright.config';
 import { expectExplorer, expectGraphTextFits, exploreWithCli } from './explorer';
 import {
     analyze,
@@ -170,7 +170,7 @@ async function startModelServer(
 /** Checks that the page shows the report's verdict and each check with the report's outcome. */
 async function expectReport(page: Page, expected: CliReport): Promise<void> {
     const verdict = page.getByRole('region', { name: 'Verdict' });
-    // A verdict without a lead shows its first sentence as the headline and the rest below it.
+    // A verdict shows the sentence with its lead, or its first one, as the headline and the rest below it.
     const sentence = (await verdict.locator('.sentence, .detail').allTextContents()).join(' ');
     expect(sentence.replace(/\s+/g, ' ')).toBe(expected.verdict.text.replace(/\s+/g, ' '));
     // A dump that was not analysed says why instead; any other report that is not complete says what it may miss.
@@ -243,7 +243,11 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
     const measured = memory.categories.filter((c): c is { category: string; bytes: number } => c.bytes !== null && c.bytes > 0);
     const sum = measured.reduce((total, c) => total + c.bytes, 0);
     const committed = memory.totals.committedBytes ?? sum;
-    const known = PARTS.flatMap((part) => measured.filter((c) => c.category === part).map((c) => `${part} ${String(c.bytes)}`));
+    // Largest first, as the list under the bar; parts of the same size in the order of their colors.
+    const known = measured
+        .filter((c) => PARTS.includes(c.category))
+        .sort((a, b) => b.bytes - a.bytes || PARTS.indexOf(a.category) - PARTS.indexOf(b.category))
+        .map((c) => `${c.category} ${String(c.bytes)}`);
     const others = measured.filter((c) => !PARTS.includes(c.category)).reduce((total, c) => total + c.bytes, 0);
     const blocks = page.locator('[data-graph="composition"] .segment');
     expect(
@@ -669,6 +673,73 @@ test('a dump that does not exist shows the host error, and the user can go back'
 test.describe('on the corpus', () => {
     test.skip(!corpus, 'Set DUMPMINER_CORPUS to a generated corpus to run these tests.');
 
+    test('deadlock.net11.0: Settings choose the symbol server from a closed list, and the host starts again with it once no dump is open', async ({ page }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        const extra = hostArgs.split(' ').filter(Boolean);
+        const offline = ['host', ...(extra.includes('--offline') ? [] : ['--offline']), ...extra];
+        const relay = () => page.evaluate(async () => (await (await fetch('/__dumpminer/args')).json()) as { args: string[]; started: number });
+        await openPage(page);
+        const first = await relay();
+        expect(first.args).toEqual(['host', ...extra]);
+
+        await page.getByRole('button', { name: 'Settings' }).click();
+        const settings = page.getByRole('dialog', { name: 'Settings' });
+        const servers = settings.getByRole('radiogroup', { name: 'Symbol server' });
+        const status = settings.getByRole('status');
+        await expect(servers.getByRole('radio')).toHaveCount(4);
+        await expect(servers.getByRole('radio', { name: "Microsoft's public symbol server" })).toBeChecked();
+        await expect(servers).toHaveAccessibleDescription(/Your application's own files are never asked for\.$/);
+        await expect(status).toHaveText("In use now: Microsoft's public symbol server.");
+        await expectAccessible(page);
+
+        // An address the host would refuse is refused here, and the host that runs stays.
+        await servers.getByText("Only my organization's server", { exact: true }).click();
+        await expect(status).toHaveText("In use now: Microsoft's public symbol server. Your choice needs the server's address first.");
+        const address = settings.getByRole('textbox', { name: "Your organization's symbol server" });
+        await expect(address).toHaveAccessibleDescription('An https:// address; plain http:// only for a server on this machine.');
+        await address.fill('http://symbols.example.com/');
+        await settings.getByRole('button', { name: 'Use this server' }).click();
+        // The error takes the rule's place, which would say it twice.
+        await expect(address).toHaveAccessibleDescription('Use https://: plain http:// is taken only for a server on this machine.');
+        await expectAccessible(page);
+        expect((await relay()).started).toBe(first.started);
+
+        // With no dump open, the host starts again at once, with the server.
+        await address.fill('https://symbols.example.com/');
+        await settings.getByRole('button', { name: 'Use this server' }).click();
+        await expect(status).toHaveText('In use now: https://symbols.example.com/.');
+        expect(await relay()).toEqual({ args: ['host', '--symbol-server', 'https://symbols.example.com/', ...extra], started: first.started + 1 });
+        await settings.getByRole('button', { name: 'Done' }).click();
+
+        await page.getByLabel('Full path of a dump on this machine').fill(dump);
+        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
+        await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+
+        // With a dump open, another choice waits: the dump keeps the host it opened with.
+        await page.getByRole('button', { name: 'Settings' }).click();
+        await servers.getByText('Nothing from the network (offline)', { exact: true }).click();
+        await expect(status).toHaveText(
+            'In use now: https://symbols.example.com/. Your choice takes over once no dump is open: DumpMiner starts again for it, and a dump open now keeps what it opened with.',
+        );
+        await settings.getByRole('button', { name: 'Done' }).click();
+        await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeVisible();
+        await expect(page.getByRole('status')).toContainText('Done');
+        expect((await relay()).started).toBe(first.started + 1);
+
+        await page.getByRole('button', { name: 'Open another dump' }).click();
+        await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible({ timeout: 60_000 });
+        expect(await relay()).toEqual({ args: offline, started: first.started + 2 });
+        await page.getByRole('button', { name: 'Settings' }).click();
+        await expect(status).toHaveText('In use now: this machine and the symbol cache only, offline.');
+
+        // The next start keeps the choice.
+        await openPage(page);
+        expect((await relay()).args).toEqual(offline);
+        await page.getByRole('button', { name: 'Settings' }).click();
+        await expect(servers.getByRole('radio', { name: 'Nothing from the network (offline)' })).toBeChecked();
+    });
+
     test('when the host ends during an analysis, the page says so, and starting again opens dumps again', async ({ page }) => {
         const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
         await openPage(page);
@@ -756,7 +827,9 @@ test.describe('on the corpus', () => {
         await expect(show).toBeFocused();
     });
 
-    test('deadlock.net11.0: the expert view adds addresses and SOS, and stays on after a restart', async ({ page }) => {
+    test('deadlock.net11.0: the expert view adds addresses, SOS, check and finding IDs and the finding as stored, and stays on after a restart', async ({
+        page,
+    }) => {
         const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
         await analyze(page, dump);
         const toggle = page.getByRole('button', { name: 'Expert view' });
@@ -766,7 +839,13 @@ test.describe('on the corpus', () => {
 
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-        await expect(page.locator('.checks li .mono')).toHaveCount(0);
+        // The expert view shows each check's ID whatever the setting, and each finding's.
+        await expect(page.locator('.checks li .mono').first()).toHaveText(/^ DM\d{4}$/);
+        const station = page.locator('ol.chain > li').first();
+        await expect(station).toContainText(/ · finding F\d+/);
+        await station.getByText('The finding as the report stores it').click();
+        const stored = JSON.parse((await station.locator('pre.stored-json').textContent()) ?? '') as { finding: { id: string; ruleId: string } };
+        await expect(station).toContainText(` · ${stored.finding.ruleId} · finding ${stored.finding.id}`);
         await page
             .getByRole('button', { name: /^Show the evidence/ })
             .first()
@@ -780,6 +859,27 @@ test.describe('on the corpus', () => {
         await page.reload();
         await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
         await expect(page.getByRole('button', { name: 'Expert view' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    test('deadlock.net11.0: the report copies as the JSON the command-line tool writes, and gives the command that writes it', async ({ page, context }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        const expected = analyzeWithCli(dump);
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        await analyze(page, dump);
+        const section = page.getByRole('region', { name: 'Use the report elsewhere' });
+        await expect(section.locator('code.command')).toHaveText(`dumpminer analyze ${dump} --json`);
+
+        await section.getByRole('button', { name: 'Copy the report as JSON' }).click();
+        await expect(section.getByRole('status')).toHaveText('Copied the report as JSON.');
+        const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText())) as CliReport;
+        expect(copied.verdict).toEqual(expected.verdict);
+        expect(copied.findings.map((f) => [f.id, f.ruleId, f.message.text])).toEqual(expected.findings.map((f) => [f.id, f.ruleId, f.message.text]));
+        expect(copied.rules.map((r) => [r.ruleId, r.outcome, r.findingIds])).toEqual(expected.rules.map((r) => [r.ruleId, r.outcome, r.findingIds]));
+
+        await section.getByRole('button', { name: 'Copy the command' }).click();
+        await expect(section.getByRole('status')).toHaveText('Copied the command.');
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`dumpminer analyze ${dump} --json`);
+        await expectAccessible(page);
     });
 
     test('deadlock.net11.0: the check IDs show only when Settings says so, which says what they are for, and stay after a restart', async ({ page }) => {
@@ -945,6 +1045,11 @@ test.describe('on the corpus', () => {
         await expect(settings.getByRole('status')).toContainText('Ollama does not answer at http://127.0.0.1:9/.');
         await expect(settings.getByRole('status')).toContainText('Install Ollama from ollama.com and start it, then check again.');
         await expect(settings.getByRole('button', { name: 'Check again' })).toBeVisible();
+        // The model that would answer is named while Ollama cannot list it, and the header does not say on.
+        await expect(settings.getByRole('status')).toContainText('Model: qwen3.5:9b, the one DumpMiner uses unless you choose another.');
+        await expect(settings).toContainText('Where the model runs');
+        await expect(settings).toContainText('Experimental');
+        await expect(page.getByRole('button', { name: 'AI help: not answering', includeHidden: true })).toBeAttached();
         await expectAccessible(page);
 
         // The host's OPENAI_API_KEY is empty (playwright.config.ts), and the key window is the app's: a page in a browser
@@ -953,6 +1058,7 @@ test.describe('on the corpus', () => {
         await expect(settings.getByRole('status')).toContainText("OPENAI_API_KEY is not set in DumpMiner's environment.");
         await expect(settings.getByRole('status')).toContainText('Then set OPENAI_API_KEY to it.');
         await expect(settings.locator('code').first()).toContainText('OPENAI_API_KEY');
+        await expect(page.getByRole('button', { name: 'AI help: no key', includeHidden: true })).toBeAttached();
         await expectAccessible(page);
     });
 
@@ -1240,13 +1346,29 @@ test.describe('on the corpus', () => {
     test.describe('with an engine that hangs', () => {
         test.use({ baseURL: 'http://127.0.0.1:4175' });
 
-        test('the page shows the partial report within the time limit and the grace period to stop', async ({ page }) => {
+        test('the page names the check it waits for and counts the seconds, then shows the partial report within the time limit and the grace period to stop', async ({
+            page,
+        }) => {
             const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
             const expected = analyzeWithCli(dump, { DUMPMINER_ENGINE_HANG_ON: crashAfterRule }, ['--time-limit', String(hangTimeLimitSeconds)]);
             expect(expected.status).toBe('partial');
 
             const started = Date.now();
-            await analyze(page, dump);
+            await openPage(page);
+            await page.getByLabel('Full path of a dump on this machine').fill(dump);
+            await page.getByRole('button', { name: 'Open', exact: true }).click();
+            // The engine hangs once the last check of the stacks completes: the first heap check is the one that runs.
+            const running = page.locator('.checks li.running');
+            await expect(running).toHaveCount(1);
+            const firstHeapCheck = await page.locator('ul.checks').nth(1).locator('li').first().getAttribute('data-rule');
+            await expect(running).toHaveAttribute('data-rule', firstHeapCheck ?? '');
+            await expect(running.locator('.out')).toHaveText('Running');
+            const title = (await running.locator('span').nth(1).textContent()) ?? '';
+            await expect(page.locator('p.elapsed')).toHaveText(
+                new RegExp(`^Running for \\d+ s\\. Now: ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, for [2-9] s\\.$`),
+            );
+            await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+            await expect(page.locator('p.elapsed')).toHaveCount(0);
             // The time limit, then up to 10 seconds for the engine to stop before the host ends it, and some slack for
             // opening the dump and a busy machine.
             expect(Date.now() - started).toBeLessThan((hangTimeLimitSeconds + 10 + 15) * 1000);

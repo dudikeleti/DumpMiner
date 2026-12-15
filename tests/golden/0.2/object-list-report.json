@@ -76,6 +76,9 @@
         "generation": "gen0",
         "live": true
       }
+    ],
+    "methodTables": [
+      "0x7f3a1d4c8a10"
     ]
   },
   "timing": {

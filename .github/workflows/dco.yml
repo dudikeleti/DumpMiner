@@ -9,8 +9,9 @@ permissions:
 jobs:
   sign-off:
     name: Check sign-off
-    # The maintainer's own pull requests are exempt (see CONTRIBUTING.md).
-    if: github.event.pull_request.user.login != github.repository_owner
+    # The maintainer's own pull requests and Dependabot's dependency updates are exempt (see CONTRIBUTING.md):
+    # a bot cannot certify the origin of a change, and its commits only change versions.
+    if: github.event.pull_request.user.login != github.repository_owner && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
 

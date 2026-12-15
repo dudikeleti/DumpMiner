@@ -279,11 +279,12 @@ h1:focus {
 }
 
 .react-aria-Input[data-invalid] {
-    border-color: var(--cause);
+    border-color: var(--error);
+    box-shadow: inset 0 0 0 1px var(--error);
 }
 
 .react-aria-FieldError {
-    color: var(--cause);
+    color: var(--error);
     font-size: var(--fs-2);
 }
 
@@ -315,16 +316,37 @@ ol.plain li {
     padding: 0.25rem 0;
 }
 
+/*
+ * The dump's name and path, then the actions, which go to a row of their own before they squeeze the name: a path breaks
+ * only after a separator or a dot (Breakable), and a word only when it is wider than the whole row.
+ */
 .title {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 1rem;
+    gap: 0.5rem 1rem;
+}
+
+.title-name {
+    flex: 1 1 20rem;
+    min-inline-size: 0;
+}
+
+.title-name h1,
+.path-text,
+code.command {
+    overflow-wrap: anywhere;
+}
+
+/* A path is no table cell: a piece of it too long for the line, such as a folder named with hyphens, may break too. */
+.path-text .nowrap,
+code.command .nowrap {
+    white-space: normal;
 }
 
 .path-text {
     margin: 0;
-    word-break: break-all;
 }
 
 .status {
@@ -338,9 +360,44 @@ ol.plain li {
     margin: 0.75rem 0;
 }
 
+/*
+ * DumpMiner's own failures (a request that failed, a folder it could not write) are told apart from what a dump shows:
+ * the cause's vermilion means the root cause, so an error is drawn in ink, with a mark that says so before any word.
+ */
 .banner.error {
-    background: var(--cause-wash);
-    border-color: var(--cause);
+    position: relative;
+    background: var(--error-wash);
+    border-color: var(--error);
+    padding-inline-start: 2.25rem;
+}
+
+.banner.error::before,
+.field-error::before,
+.react-aria-FieldError::before {
+    content: '!';
+    content: '!' / '';
+    display: inline-grid;
+    place-items: center;
+    inline-size: 1.2em;
+    block-size: 1.2em;
+    border-radius: 50%;
+    background: var(--error);
+    color: var(--surface-page);
+    font-weight: var(--weight-strong);
+    font-size: 0.85em;
+    line-height: 1;
+}
+
+.banner.error::before {
+    position: absolute;
+    inset-inline-start: 0.7rem;
+    inset-block-start: 0.85rem;
+}
+
+.field-error::before,
+.react-aria-FieldError::before {
+    margin-inline-end: 0.4em;
+    vertical-align: 0.1em;
 }
 
 .banner p {
@@ -421,6 +478,19 @@ ol.plain li {
     color: var(--text-quiet);
 }
 
+/* The check that runs now reads as text, apart from those still waiting. */
+.checks .pending.running {
+    color: var(--text);
+}
+
+.checks .running .out {
+    font-weight: var(--weight-strong);
+}
+
+p.elapsed {
+    font-variant-numeric: tabular-nums;
+}
+
 @media (prefers-reduced-motion: no-preference) {
     .checks li {
         transition: color 0.2s;
@@ -448,11 +518,6 @@ ol.plain li {
 .claim:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
-}
-
-.verdict .tail {
-    color: var(--text-quiet);
-    font-size: var(--fs-3);
 }
 
 .react-aria-Button.link {
@@ -576,7 +641,7 @@ ol.plain li {
 
 .frames li.user {
     background: var(--surface-raised);
-    border-left: 3px solid var(--claim);
+    border-left: 3px solid var(--text);
     margin-left: -2px;
     font-weight: var(--weight-strong);
 }
@@ -696,16 +761,12 @@ ul.chips {
     margin: 0.2rem 0 0.4rem;
 }
 
+/* Data, not something to press: a part's bar takes the part's color, an owner's the ink of the axes. */
 .meter > span {
     display: block;
     block-size: 100%;
-    background: var(--claim);
+    background: var(--part, var(--viz-axis));
     border-radius: 3px;
-}
-
-.part.native-unclaimed > .part-row .meter > span,
-.part.native-unclaimed > details > summary .meter > span {
-    background: var(--warn);
 }
 
 ul.parts ul.parts {
@@ -850,6 +911,12 @@ table.changes tr.growing > th {
     font-weight: var(--weight-strong);
     color: var(--cause);
     background: var(--cause-wash);
+}
+
+/* A tag that asks for care, not one that points at the cause. */
+.tag.caution {
+    color: var(--warn);
+    background: var(--warn-wash);
 }
 
 /* The expert view: the switch in the header, and what only it shows. */
@@ -1025,6 +1092,22 @@ pre.sent:focus-visible {
     inline-size: 100%;
 }
 
+/* What a group of choices is for, under its label and above the choices. */
+.places > [slot='description'] {
+    display: block;
+    margin-block-end: 0.5rem;
+}
+
+.field .row {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.field .row .react-aria-Input {
+    inline-size: auto;
+    min-inline-size: 0;
+}
+
 .react-aria-TextArea {
     font: inherit;
     color: var(--text);
@@ -1052,7 +1135,7 @@ pre.sent:focus-visible {
 }
 
 .field-error {
-    color: var(--cause);
+    color: var(--error);
 }
 
 .choices,
@@ -1134,6 +1217,13 @@ pre.sent:focus-visible {
     margin: 1rem 0;
 }
 
+/* What a switch does, as a block of its own under its label, lined up with the label's text past the track. */
+.switch [slot='description'] {
+    display: block;
+    margin-block-start: 0.25rem;
+    margin-inline-start: 2.7rem;
+}
+
 .switch .track {
     position: relative;
     inline-size: 2.1rem;
@@ -1207,6 +1297,35 @@ pre.sent:focus-visible {
 
 .station details.help ul {
     padding-inline-start: 1.25rem;
+}
+
+/* The way to the same report outside the app. */
+.hand-on p[role='status']:empty {
+    display: none;
+}
+
+/* The expert view's finding as the report stores it: the JSON the command-line tool writes, scrolled in its box. */
+.station details.stored {
+    margin-top: 0.6rem;
+}
+
+.station details.stored > summary {
+    cursor: pointer;
+    color: var(--claim);
+    inline-size: fit-content;
+}
+
+pre.stored-json {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-block-size: 24rem;
+    overflow-y: auto;
+    margin: 0.4rem 0 0;
+    padding: 0.5rem 0.75rem;
+    background: var(--surface-raised);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    font-family: var(--font-mono);
 }
 
 /* The state of the chosen model place, its models, and the default model's download. */
@@ -1334,13 +1453,14 @@ pre.sent:focus-visible {
     .meter,
     .download-bar .track,
     .switch .track,
-    .tag {
+    .tag,
+    .banner.error::before,
+    .field-error::before,
+    .react-aria-FieldError::before {
         border: 1px solid CanvasText;
     }
 
     .meter > span,
-    .part.native-unclaimed > .part-row .meter > span,
-    .part.native-unclaimed > details > summary .meter > span,
     .download-bar .fill,
     .switch .track::after {
         forced-color-adjust: none;
