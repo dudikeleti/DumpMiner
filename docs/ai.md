@@ -5,7 +5,10 @@ words: what happened, why it matters and what to check next. The rules still
 decide. The model only explains their report, and DumpMiner checks every
 statement it makes against the report's evidence before showing it.
 
-AI is optional. Every other command works without it.
+AI is optional. Every other command works without it. Explanations are
+checked against the report they explain; letting a model investigate on its
+own, with [`investigate`](investigate.md) or Ask AI in the desktop app, is
+experimental, with [measured results](investigate.md#measured-results).
 
 ```shell
 dumpminer explain crash.dmp                       # a model on this machine, through Ollama

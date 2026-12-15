@@ -55,6 +55,7 @@ internal sealed partial class CliApp
             var settings = new HostSettings
             {
                 ShellToken = shellToken,
+                LogFile = _environment(HostProtocol.ShellLogVariable) is { Length: > 0 } logFile ? logFile : null,
                 Engine = CurrentEngine(),
                 Rerun = Self(RerunCommand),
                 Log = log.WriteLine,

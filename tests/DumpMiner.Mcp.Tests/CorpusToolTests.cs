@@ -585,7 +585,7 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
 
         var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
         Assert.Equal(redactor.Finish(JsonSerializer.SerializeToNode(report.Locks, McpJsonContext.Default.IReadOnlyListLockEntry)!).ToJsonString(), locks.ToJsonString());
-        Assert.Equal(JsonSerializer.Serialize(report.UnknownWaiters, McpJsonContext.Default.IReadOnlyListThreadRef), lastPage.GetProperty("unknownWaiters").GetRawText());
+        Assert.Equal(JsonSerializer.SerializeToNode(report.UnknownWaiters, McpJsonContext.Default.IReadOnlyListThreadRef)!.ToJsonString(), JsonNode.Parse(lastPage.GetProperty("unknownWaiters").GetRawText())!.ToJsonString());
         Assert.Equal((report.Waiting, report.Locks.Count), (lastPage.GetProperty("waiting").GetInt32(), lastPage.GetProperty("page").GetProperty("total").GetInt32()));
         Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("status").GetRawText());
     }
