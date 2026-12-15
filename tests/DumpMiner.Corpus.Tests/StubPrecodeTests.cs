@@ -30,14 +30,19 @@ public sealed class StubPrecodeTests
         ClrRuntime runtime = dump.Runtime;
         IDataReader reader = runtime.DataTarget.DataReader;
 
-        int compared = 0;
+        int compared = 0, readable = 0;
         byte[] code = new byte[7];
         foreach (MemoryRange heap in StubHeaps(runtime))
         {
             for (ulong address = heap.Start; address + (ulong)code.Length <= heap.End; address += 4)
             {
-                if (reader.Read(address, code) != code.Length
-                    || ClrCode.DataSlot(reader.Architecture, address, code) is not { } slot
+                if (reader.Read(address, code) != code.Length)
+                {
+                    continue;
+                }
+
+                readable++;
+                if (ClrCode.DataSlot(reader.Architecture, address, code) is not { } slot
                     || runtime.GetMethodByHandle(reader.ReadPointer(slot)) is not { } method)
                 {
                     continue;
@@ -50,6 +55,8 @@ public sealed class StubPrecodeTests
         }
 
         // A dump can leave out the code of stubs: a Windows heap dump of .NET 10 keeps the code of far fewer than Linux.
+        // The stubs are found by their code only, as asking ClrMD about any other address could end the test process.
+        Assert.SkipWhen(readable == 0, $"{id} keeps the code of no stub.");
         Assert.True(compared > 0, "No stub names a method.");
     }
 
@@ -71,24 +78,36 @@ public sealed class StubPrecodeTests
 
         ClrObject[] executors = [.. dump.Objects("Microsoft.Extensions.Internal.ObjectMethodExecutor+MethodExecutorAsync")];
         Assert.NotEmpty(executors);
+        IDataReader reader = runtime.DataTarget.DataReader;
+        List<string> unread = [];
         foreach (ClrObject executor in executors)
         {
             ulong code = executor.ReadField<ulong>("_methodPtr");
-            Assert.Contains(stubHeaps, h => h.Contains(code));
             ClrObject dynamicMethod = executor.ReadObjectField(dump.RuntimeMajorVersion >= 11 ? "_helperObject" : "_methodBase");
             Assert.Equal("System.Reflection.Emit.DynamicMethod", dynamicMethod.Type?.Name);
             ulong methodDesc = dynamicMethod.ReadObjectField("_methodHandle").ReadField<ulong>("m_value");
 
-            IDataReader reader = runtime.DataTarget.DataReader;
-            ulong? kept = ClrCode.StubMethodDesc(reader, reader.Architecture, code);
-            Assert.True(
-                kept == methodDesc,
-                $"The stub at {code:X} keeps {kept:X}, not {methodDesc:X}; its code {InDump(reader, code)}, its data {InDump(reader, code + 0x4000)}.");
-            Assert.Equal(runtime.GetMethodByHandle(methodDesc)?.MethodDesc, ClrDelegates.Method(executor)?.MethodDesc);
+            // Whatever the dump keeps, the delegate names the dynamic method or none.
+            ClrMethod? named = ClrDelegates.Method(executor);
+            Assert.True(named is null || named.MethodDesc == methodDesc, $"The delegate at {executor.Address:X} names {named?.Signature}.");
+
+            // A heap dump can leave out both the stub's code and its data; of a macOS dump, ClrMD lists no stub heap that
+            // holds the stub.
+            bool listed = stubHeaps.Any(h => h.Contains(code));
+            if (!listed || !(InDump(reader, code) || InDump(reader, code + 0x4000)))
+            {
+                unread.Add($"{code:X}: in a listed stub heap {(listed ? "yes" : "no")}, code {(InDump(reader, code) ? "in the dump" : "not")}, data {(InDump(reader, code + 0x4000) ? "in the dump" : "not")}");
+                continue;
+            }
+
+            Assert.Equal(methodDesc, ClrCode.StubMethodDesc(reader, reader.Architecture, code));
+            Assert.Equal(runtime.GetMethodByHandle(methodDesc)?.MethodDesc, named?.MethodDesc);
         }
+
+        Assert.SkipWhen(unread.Count == executors.Length, $"{id} keeps no stub of the executors to read: {string.Join("; ", unread)}.");
     }
 
-    private static string InDump(IDataReader reader, ulong address) => reader.Read(address, new byte[8]) == 8 ? "is in the dump" : "is not";
+    private static bool InDump(IDataReader reader, ulong address) => reader.Read(address, new byte[8]) == 8;
 
     private static IEnumerable<MemoryRange> StubHeaps(ClrRuntime runtime) =>
         runtime.EnumerateClrNativeHeaps().Where(h => h.Kind == NativeHeapKind.NewStubPrecodeHeap).Select(h => h.MemoryRange).Distinct();
