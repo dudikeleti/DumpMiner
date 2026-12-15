@@ -63,6 +63,28 @@ public static class EngineProtocol
     public const string Objects = "objects";
 
     /// <summary>
+    /// Counts the strings of the open dump by value: <see cref="StringOptions"/> in, <see cref="StringReport"/> out. The
+    /// heap is walked once per liveness; later requests list the same count with their own options.
+    /// </summary>
+    public const string Strings = "strings";
+
+    /// <summary>
+    /// Reads the open dump's sync block table: <see cref="SyncBlockOptions"/> in, <see cref="SyncBlockReport"/> out. The
+    /// table is read once per open dump.
+    /// </summary>
+    public const string SyncBlocks = "sync-blocks";
+
+    /// <summary>
+    /// Checks the open dump's heap for corruption: <see cref="HeapVerificationOptions"/> in,
+    /// <see cref="HeapVerificationReport"/> out. The heap is checked once per open dump; later requests page through the
+    /// same corruptions.
+    /// </summary>
+    public const string VerifyHeap = "verify-heap";
+
+    /// <summary>Reads the out-of-memory failures the open dump's GC heaps recorded: no parameters, <see cref="OutOfMemoryReport"/> out.</summary>
+    public const string OutOfMemory = "out-of-memory";
+
+    /// <summary>
     /// Lists the open dump's GC handles: <see cref="HandleOptions"/> in, <see cref="HandleReport"/> out. The handle table
     /// is read once per open dump; later requests list it with their own options.
     /// </summary>
@@ -90,6 +112,23 @@ public static class EngineProtocol
     public const string Exceptions = "exceptions";
 
     /// <summary>
+    /// Reads the open dump's thread pool: its counters, threads and the work items in its queues:
+    /// <see cref="ThreadPoolOptions"/> in, <see cref="ThreadPoolReport"/> out.
+    /// </summary>
+    public const string ThreadPool = "threadpool";
+
+    /// <summary>
+    /// Lists the timers in the open dump's timer queues: <see cref="TimerOptions"/> in, <see cref="TimerReport"/> out.
+    /// </summary>
+    public const string Timers = "timers";
+
+    /// <summary>
+    /// Lists the chains of async calls on the open dump's heap: <see cref="AsyncOptions"/> in, <see cref="AsyncReport"/>
+    /// out. An address that is not 0x and hexadecimal digits fails with invalid parameters.
+    /// </summary>
+    public const string Async = "async";
+
+    /// <summary>
     /// Reads one object of the open dump's heap: <see cref="ObjectRequest"/> in, <see cref="ObjectReport"/> out. An
     /// address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
     /// </summary>
@@ -102,8 +141,8 @@ public static class EngineProtocol
     public const string CompareObjects = "compare-objects";
 
     /// <summary>
-    /// Reads one thread's stack: <see cref="StackRequest"/> in, <see cref="StackReport"/> out. A managed thread ID the
-    /// dump does not have fails with <see cref="ErrorCode.UnknownThread"/>.
+    /// Reads one thread's stack, by its managed or operating system ID: <see cref="StackRequest"/> in,
+    /// <see cref="StackReport"/> out. A thread the dump does not have fails with <see cref="ErrorCode.UnknownThread"/>.
     /// </summary>
     public const string Stack = "stack";
 
@@ -181,6 +220,15 @@ public static class EngineProtocol
     public const string WhatIs = "whatis";
 
     /// <summary>
+    /// Reads a range of the open dump's memory, as a debugger's db, dw, dd, dq and dps print it: <see cref="MemoryReadRequest"/>
+    /// in, <see cref="MemoryReadReport"/> out. A length out of range fails with invalid parameters. With
+    /// <see cref="MemoryReadRequest.Save"/>, a range the dump does not hold whole fails with
+    /// <see cref="ErrorCode.InvalidArguments"/> unless filling is asked for, and a file that exists or cannot be written
+    /// with <see cref="ErrorCode.OutputNotWritable"/>; nothing is written then.
+    /// </summary>
+    public const string ReadMemory = "read-memory";
+
+    /// <summary>
     /// Counts the open dump's live objects by type, and by owner, for a host to compare with other dumps:
     /// <see cref="CensusRequest"/> in, <see cref="HeapCensus"/> out. Its JSON passes only between processes of one build.
     /// The first request walks the heap, and so does the first one with owners after one without; every other request
@@ -216,7 +264,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Reproduce, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Strings, SyncBlocks, VerifyHeap, OutOfMemory, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Reproduce, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -412,6 +460,22 @@ public sealed record WhatIsRequest
     public required string Value { get; init; }
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.ReadMemory"/>.</summary>
+public sealed record MemoryReadRequest
+{
+    /// <summary>The first address to read: <c>0x</c> and up to 16 hexadecimal digits.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Bytes to read, from 1 to <see cref="MemoryReadReport.MaxLength"/>; rounded up to whole values of <see cref="Unit"/>.</summary>
+    public int Length { get; init; } = MemoryReadReport.DefaultLength;
+
+    /// <summary>How to show the bytes.</summary>
+    public MemoryUnit Unit { get; init; } = MemoryUnit.Bytes;
+
+    /// <summary>Where to save the bytes read, a full path to a file that does not exist; null to save nothing.</summary>
+    public MemorySave? Save { get; init; }
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.Metadata"/>.</summary>
 public sealed record MetadataRequest
 {
@@ -484,8 +548,11 @@ public sealed record CompareObjectsRequest
 /// <summary>Parameters of <see cref="EngineProtocol.Stack"/>.</summary>
 public sealed record StackRequest
 {
-    /// <summary>The thread's managed ID.</summary>
-    public required int Thread { get; init; }
+    /// <summary>The thread's managed ID; null when <see cref="OSThread"/> names the thread.</summary>
+    public int? Thread { get; init; }
+
+    /// <summary>Instead of <see cref="Thread"/>, the thread's operating system ID.</summary>
+    public uint? OSThread { get; init; }
 
     /// <summary>Number of frames to leave out first, from the innermost.</summary>
     public int Skip { get; init; }
@@ -547,9 +614,15 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(TypeOptions))]
 [JsonSerializable(typeof(ObjectListOptions))]
 [JsonSerializable(typeof(HandleOptions))]
+[JsonSerializable(typeof(StringOptions))]
+[JsonSerializable(typeof(SyncBlockOptions))]
+[JsonSerializable(typeof(HeapVerificationOptions))]
 [JsonSerializable(typeof(FinalizerQueueOptions))]
 [JsonSerializable(typeof(SegmentOptions))]
 [JsonSerializable(typeof(ExceptionListOptions))]
+[JsonSerializable(typeof(ThreadPoolOptions))]
+[JsonSerializable(typeof(TimerOptions))]
+[JsonSerializable(typeof(AsyncOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
 [JsonSerializable(typeof(CompareObjectsRequest))]
 [JsonSerializable(typeof(StackRequest))]
@@ -558,6 +631,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(MetadataRequest))]
 [JsonSerializable(typeof(RuntimeRequest))]
 [JsonSerializable(typeof(WhatIsRequest))]
+[JsonSerializable(typeof(MemoryReadRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(ReferrersRequest))]
 [JsonSerializable(typeof(RetainedOptions))]

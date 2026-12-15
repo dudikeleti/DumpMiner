@@ -1,0 +1,182 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "address": "0x7ffd5e3a1f80",
+  "length": 32,
+  "unit": "pointers",
+  "unitSize": 8,
+  "heldBytes": 24,
+  "meanings": [
+    {
+      "kind": "stack",
+      "description": "On the stack of thread 1 (OS thread 0x5c1), among its frames.",
+      "objectAddress": null,
+      "type": null,
+      "methodTable": null,
+      "method": null,
+      "module": null,
+      "start": "0x7ffd5e3a1e00",
+      "offset": 384,
+      "field": null,
+      "index": null,
+      "thread": 1,
+      "osThreadId": 1473,
+      "handle": null,
+      "loaderHeap": null,
+      "token": null,
+      "member": null,
+      "name": null,
+      "signature": null,
+      "blob": null,
+      "locals": null,
+      "text": null,
+      "links": null
+    }
+  ],
+  "rows": [
+    {
+      "address": "0x7ffd5e3a1f80",
+      "values": [
+        "00007f49ac7f7960"
+      ],
+      "text": "\u0060y..I..."
+    },
+    {
+      "address": "0x7ffd5e3a1f88",
+      "values": [
+        "00007f3a2c4e1000"
+      ],
+      "text": "..N,:..."
+    },
+    {
+      "address": "0x7ffd5e3a1f90",
+      "values": [
+        "0000000000000000"
+      ],
+      "text": "........"
+    },
+    {
+      "address": "0x7ffd5e3a1f98",
+      "values": [
+        null
+      ],
+      "text": "????????"
+    }
+  ],
+  "unreadable": [
+    {
+      "start": "0x7ffd5e3a1f98",
+      "length": 8,
+      "reason": "not-described",
+      "description": "The dump holds no bytes here and describes no memory of the process here: the process may have had none, or the dump left it out."
+    }
+  ],
+  "symbols": [
+    {
+      "value": "0x7f3a2c4e1000",
+      "label": "System.Byte[]",
+      "meanings": [
+        {
+          "kind": "object-start",
+          "description": "An object of the type System.Byte[], 65,560 bytes.",
+          "objectAddress": "0x7f3a2c4e1000",
+          "type": "System.Byte[]",
+          "methodTable": "0x7f3a80a1d000",
+          "method": null,
+          "module": null,
+          "start": null,
+          "offset": null,
+          "field": null,
+          "index": null,
+          "thread": null,
+          "osThreadId": null,
+          "handle": null,
+          "loaderHeap": null,
+          "token": null,
+          "member": null,
+          "name": null,
+          "signature": null,
+          "blob": null,
+          "locals": null,
+          "text": null,
+          "links": null
+        }
+      ]
+    },
+    {
+      "value": "0x7f49ac7f7960",
+      "label": "method descriptor of DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(Account, Account, Barrier)",
+      "meanings": [
+        {
+          "kind": "method-desc",
+          "description": "The method descriptor of DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(Account, Account, Barrier): the runtime\u0027s record of the method.",
+          "objectAddress": null,
+          "type": null,
+          "methodTable": null,
+          "method": {
+            "name": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer",
+            "signature": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(Account, Account, Barrier)",
+            "module": "DumpMiner.Corpus.dll",
+            "metadataToken": "0x06000035",
+            "methodDesc": "0x7f49ac7f7960"
+          },
+          "module": "DumpMiner.Corpus.dll",
+          "start": null,
+          "offset": null,
+          "field": null,
+          "index": null,
+          "thread": null,
+          "osThreadId": null,
+          "handle": null,
+          "loaderHeap": null,
+          "token": null,
+          "member": null,
+          "name": null,
+          "signature": null,
+          "blob": null,
+          "locals": null,
+          "text": null,
+          "links": null
+        }
+      ]
+    }
+  ],
+  "saved": null,
+  "notes": []
+}

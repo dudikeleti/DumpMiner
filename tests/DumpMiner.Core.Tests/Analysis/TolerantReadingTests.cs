@@ -17,12 +17,13 @@ public sealed class TolerantReadingTests
     // Reviewed list: an enum is open when a later minor version may add values to it (docs/analysis-report.md#versioning).
     private static readonly string[] Open =
     [
-        nameof(CausalRelation), nameof(CodeItemKind), nameof(CodeLinkKind), nameof(CodeRegionKind), nameof(CodeTier), nameof(ComparedContent), nameof(CounterUnit), nameof(DacSource), nameof(DacVerification), nameof(DowngradeCode), nameof(DumpOS),
-        nameof(ErrorCode), nameof(ExceptionClauseKind), nameof(ExplanationStatus), nameof(FrameKind), nameof(FrameVariablesNote), nameof(GCHandleKind), nameof(HeaderContent), nameof(ILToNativeKind), nameof(IlOffsetNote), nameof(InvestigationStatus), nameof(LoaderHeapKind), nameof(LocalAssemblyFolder), nameof(LockKind),
-        nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(MetadataTypeKind), nameof(MethodBodyFormat), nameof(MethodCompilation), nameof(MethodFoundBy), nameof(ModelProvider),
-        nameof(DumpMiner.Modules.ModuleFileSource), nameof(NativeCodeMaker), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason),
-        nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OutcomeReason), nameof(PlaceKind), nameof(ProgramAssemblySource), nameof(ReferenceKind), nameof(RejectionCode), nameof(RerunOutcome), nameof(RootKind), nameof(RuntimeDomainKind), nameof(RuntimeKind),
-        nameof(RuntimeOpenError), nameof(SandboxKind), nameof(SavedContent), nameof(SegmentKind), nameof(SlotCode), nameof(SourceNote), nameof(StackRootsNote), nameof(SubjectKind), nameof(DumpMiner.Diff.Trend), nameof(WhatIsKind), nameof(WhatIsLinkRole), nameof(WhatIsMember),
+        nameof(AsyncFrameKind), nameof(AsyncTaskStatus), nameof(CausalRelation), nameof(CodeItemKind), nameof(CodeLinkKind), nameof(CodeRegionKind), nameof(CodeTier), nameof(ComparedContent), nameof(CounterUnit),
+        nameof(DacSource), nameof(DacVerification), nameof(DowngradeCode), nameof(DumpOS), nameof(ErrorCode), nameof(ExceptionClauseKind), nameof(ExplanationStatus), nameof(FrameKind), nameof(FrameVariablesNote),
+        nameof(GCHandleKind), nameof(HeaderContent), nameof(HeapCorruptionKind), nameof(ILToNativeKind), nameof(IlOffsetNote), nameof(InvestigationStatus), nameof(LoaderHeapKind), nameof(LocalAssemblyFolder), nameof(LockKind), nameof(LockStorage),
+        nameof(DumpMiner.Memory.MemoryCategory), nameof(MemoryGapReason), nameof(DumpMiner.Memory.MemoryMapKind), nameof(MemoryUnit), nameof(MetadataTypeKind), nameof(MethodBodyFormat), nameof(MethodCompilation), nameof(MethodFoundBy), nameof(ModelProvider),
+        nameof(DumpMiner.Modules.ModuleFileSource), nameof(NativeCodeMaker), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason), nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OomFailure), nameof(OomReason), nameof(OutcomeReason),
+        nameof(PlaceKind), nameof(ProgramAssemblySource), nameof(ReferenceKind), nameof(RejectionCode), nameof(RerunOutcome), nameof(RootKind), nameof(RuntimeDomainKind), nameof(RuntimeKind), nameof(RuntimeOpenError),
+        nameof(SandboxKind), nameof(SavedContent), nameof(SegmentKind), nameof(SlotCode), nameof(SourceNote), nameof(StackRootsNote), nameof(StackThreadNote), nameof(SubjectKind), nameof(SyncBlockSource), nameof(TaskStateBit), nameof(ThreadApartment), nameof(ThreadGcMode), nameof(ThreadPoolKind), nameof(ThreadPoolThreadRole), nameof(ThreadRole), nameof(ThreadStateBit), nameof(TimerKind), nameof(TimerListKind), nameof(DumpMiner.Diff.Trend), nameof(WhatIsKind), nameof(WhatIsLinkRole), nameof(WhatIsMember), nameof(WorkItemKind), nameof(WorkQueueKind),
     ];
 
     private static IEnumerable<Type> ContractEnums => typeof(AnalysisReport).Assembly.GetTypes()

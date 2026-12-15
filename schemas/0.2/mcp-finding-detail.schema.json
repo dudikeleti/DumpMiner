@@ -769,13 +769,97 @@
                         "description": "A reference to a managed thread.",
                         "$ref": "#/properties/evidence/additionalProperties/anyOf/0/properties/threads/items"
                       }
+                    },
+                    "state": {
+                      "description": "Where and how the runtime keeps the lock's state, as SOS's syncblk shows it; read by the lock report, null in an analysis report's evidence and when the dump does not say.",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "storage": {
+                          "description": "Where the state is kept.",
+                          "oneOf": [
+                            {
+                              "const": "thin-lock",
+                              "description": "The object's header, which holds the holder's managed thread ID and recursion while no thread waits (a thin lock, which SOS's dumpheap -thinlock lists)."
+                            },
+                            {
+                              "const": "sync-block",
+                              "description": "The object's sync block, which SOS's syncblk lists, and from .NET 11 the System.Threading.Lock it points to."
+                            },
+                            {
+                              "const": "lock-object",
+                              "description": "A System.Threading.Lock used directly, which keeps its own state and has no sync block."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        },
+                        "syncBlockIndex": {
+                          "description": "The index of the object's entry in the sync block table, for SOS's syncblk <index>; null without one.",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "syncBlock": {
+                          "description": "The address of the runtime's SyncBlock; null without one, or when the data access library could not read it.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "monitorHeld": {
+                          "description": "MonitorHeld as SOS prints it: 1 while a thread holds the monitor, plus 2 for each waiting thread up to .NET 10; from .NET 11, where a System.Threading.Lock keeps the waiters, 1 or 0. Null without a sync block read through the data access library.",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "recursion": {
+                          "description": "How many times the holder entered the lock without leaving it, as SOS prints Recursion: 1 when entered once; 0 when free.",
+                          "type": "integer"
+                        },
+                        "waiting": {
+                          "description": "Number of threads waiting to take the lock as the runtime counts them, from MonitorHeld up to .NET 10 and from the System.Threading.Lock's state after; null when it does not say. It can differ from the waiters found on stacks, which wait in a frame the runtime names.",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "ownerThreadObject": {
+                          "description": "The runtime's native Thread object of the holder, as SOS prints it in Owning Thread Info; null when free or unknown.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lock": {
+                          "description": "The System.Threading.Lock behind a monitor (.NET 11, once the monitor needed more than the header); null when there is none, and for a lock that is itself a System.Threading.Lock.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "storage",
+                        "syncBlockIndex",
+                        "syncBlock",
+                        "monitorHeld",
+                        "recursion",
+                        "waiting",
+                        "ownerThreadObject",
+                        "lock"
+                      ]
                     }
                   },
                   "required": [
                     "lockObject",
                     "kind",
                     "owner",
-                    "waiters"
+                    "waiters",
+                    "state"
                   ]
                 }
               }
@@ -926,6 +1010,31 @@
                   }
                 ],
                 "x-dumpminer-open": true
+              },
+              "objects": {
+                "description": "The objects the counter counts, the first 20 by address; null when it counts no objects or the rule keeps none.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "description": "A reference to a heap object.",
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "description": "The object's address.",
+                      "type": "string"
+                    },
+                    "type": {
+                      "description": "Full name of the object's type.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "type"
+                  ]
+                }
               }
             },
             "required": [
@@ -933,7 +1042,8 @@
               "title",
               "name",
               "value",
-              "unit"
+              "unit",
+              "objects"
             ]
           },
           {

@@ -69,6 +69,7 @@ internal sealed class HeapGraph
     private readonly HashSet<ulong> _staticStorage = [];
     private readonly HashSet<ulong> _threadStaticSlots = [];
     private readonly List<ClrThread> _unscannedThreads = [];
+    private readonly Dictionary<string, ClrThread> _stackThreads = new(StringComparer.Ordinal);
     private readonly Dictionary<ulong, Shape> _shapes = [];
     private readonly List<ClrType> _instantiations = [];
     private readonly Dictionary<ulong, HeapRetention> _retained = [];
@@ -79,6 +80,7 @@ internal sealed class HeapGraph
     private readonly ulong _collectMinSize;
     private readonly Dictionary<ulong, bool>? _collectedTypes;
     private readonly List<(ulong Address, ulong Size)>? _collected;
+    private readonly List<HeapRoot>? _collectedRoots;
     private readonly HashSet<ulong> _walkedSegments = [];
     private readonly CancellationToken _cancellationToken;
     private readonly ThreadStaticDefinitions? _threadStatics;
@@ -103,7 +105,7 @@ internal sealed class HeapGraph
         _heap = runtime.Heap;
         _census = takeCensus ? [] : null;
         _collect = collect;
-        (_collectedTypes, _collected) = collect is null ? (null, null) : (new Dictionary<ulong, bool>(), new List<(ulong, ulong)>());
+        (_collectedTypes, _collected, _collectedRoots) = collect is null ? (null, null, null) : (new Dictionary<ulong, bool>(), new List<(ulong, ulong)>(), new List<HeapRoot>());
         _reader = runtime.DataTarget.DataReader;
         _pointerSize = _reader.PointerSize;
         _cancellationToken = cancellationToken;
@@ -141,6 +143,9 @@ internal sealed class HeapGraph
     /// <summary>The live objects of the types the graph was built to collect, in the order it reached them; null when it collects none.</summary>
     internal List<(ulong Address, ulong Size)>? Collected => _collected;
 
+    /// <summary>For each object of <see cref="Collected"/>, at the same position, the root that first reached it.</summary>
+    internal IReadOnlyList<HeapRoot>? CollectedRoots => _collectedRoots;
+
     /// <summary>The method tables of the collected types that the graph reached an object of; empty when it collects none.</summary>
     internal IEnumerable<ulong> CollectedMethodTables => _collectedTypes?.Where(static t => t.Value).Select(static t => t.Key) ?? [];
 
@@ -166,6 +171,9 @@ internal sealed class HeapGraph
     /// they hold is missed, and an object they share can look owned by its other referrer.
     /// </summary>
     internal IReadOnlyList<ClrThread> UnscannedThreads => _unscannedThreads;
+
+    /// <summary>The thread of each stack root scanned, by the root's name.</summary>
+    internal IReadOnlyDictionary<string, ClrThread> StackThreads => _stackThreads;
 
     /// <summary>Threads the runtime still lists as live that had exited when the dump was written.</summary>
     internal int ExitedThreads { get; private set; }
@@ -796,6 +804,7 @@ internal sealed class HeapGraph
                 if (_collected is not null && size >= _collectMinSize && Collects(type))
                 {
                     _collected.Add((address, size));
+                    _collectedRoots!.Add(root);
                 }
 
                 Record(obj, size, type, root, frame.Referrer);
@@ -1051,6 +1060,7 @@ internal sealed class HeapGraph
                 }
 
                 string rootName = StackRootName(thread.ManagedThreadId);
+                _stackThreads.TryAdd(rootName, thread);
                 referenced.Clear();
                 foreach (ulong register in registers)
                 {
