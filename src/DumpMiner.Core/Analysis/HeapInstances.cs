@@ -33,6 +33,18 @@ internal enum InstanceKind
     /// </summary>
     HttpConnectionHandler,
 
+    /// <summary>A <c>Microsoft.Extensions.Caching.Memory.MemoryCache</c>, the <c>IMemoryCache</c> that <c>AddMemoryCache</c> registers, or a type derived from it.</summary>
+    MemoryCache,
+
+    /// <summary>A <c>StateManager</c>: the change tracker of an Entity Framework Core <c>DbContext</c>.</summary>
+    ChangeTracker,
+
+    /// <summary>A <c>ServiceProviderEngineScope</c>: a scope of a service provider of <c>Microsoft.Extensions.DependencyInjection</c>, its root scope included.</summary>
+    ServiceScope,
+
+    /// <summary>A <c>ServiceCallSite</c> of <c>Microsoft.Extensions.DependencyInjection</c>: how a provider makes a service, which keeps the singleton it made.</summary>
+    ServiceCallSite,
+
     /// <summary>A <c>System.Exception</c> of any type, thrown or not.</summary>
     Exception,
 
@@ -98,9 +110,13 @@ internal sealed class HeapInstances
         "System.Net.Http.HttpConnectionPool" => InstanceKind.HttpConnectionPool,
         "Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry" => InstanceKind.ExpiredHttpClientFactoryHandler,
         ClrHttp.ConnectionHandlerType or ClrHttp.AuthenticatedConnectionHandlerType => InstanceKind.HttpConnectionHandler,
+        ClrChangeTrackers.StateManagerType => InstanceKind.ChangeTracker,
+        ClrServiceScopes.ScopeType => InstanceKind.ServiceScope,
         SemaphoreWaiters.SemaphoreType => InstanceKind.SemaphoreSlim,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
         _ when type.IsException => InstanceKind.Exception,
+        _ when ClrMapping.IsOrDerivesFrom(type, ClrMemoryCaches.MemoryCacheType) => InstanceKind.MemoryCache,
+        _ when ClrMapping.IsOrDerivesFrom(type, ClrServiceScopes.CallSiteType) => InstanceKind.ServiceCallSite,
         _ when ClrTasks.IsRuntimeAsyncContinuation(type) => InstanceKind.AsyncContinuation,
         _ => null,
     };

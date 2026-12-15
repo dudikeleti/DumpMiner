@@ -90,7 +90,10 @@ public sealed class InvestigationToolHostTests
             analysis["verdict"]!["text"]!.GetValue<string>());
         Assert.True(full.ContainsKey("rules"));
         int rules = full["rules"]!.AsArray().Count;
-        Assert.Contains($"Ruled out {rules} of {rules} problems.", full["verdict"]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Contains(
+            string.Create(CultureInfo.InvariantCulture, $"Ruled out {rules} of {rules} problems."),
+            full["verdict"]!["text"]!.GetValue<string>(),
+            StringComparison.Ordinal);
     }
 
     [Fact]

@@ -217,7 +217,10 @@ public sealed class ThreadRuleTests
         Assert.Contains(new CausalLink { From = blocking.Id, To = starvation.Id, Relation = CausalRelation.Causes }, report.Links);
         var queued = Assert.IsType<CounterEvidence>(report.Evidence[starvation.EvidenceIds[0]]);
         Assert.Equal("queued-work-items", queued.Name);
-        Assert.InRange(queued.Value, 1, corpusCase.Facts["queuedWorkItems"]!.GetValue<int>());
+
+        // A scenario that queues work items of its own knows how many it queued; a web app's queues hold its requests'
+        // work, which the app does not count.
+        Assert.InRange(queued.Value, 1, corpusCase.Facts["queuedWorkItems"]?.GetValue<int>() ?? int.MaxValue);
 
         // A task wait tells the pool that its thread blocks, and the pool's log shows that it added threads for it.
         Assert.True(Counters(report, starvation).GetValueOrDefault("thread-pool-blocking-adjustments") >= 1, "The finding cites no thread the pool added for blocked tasks.");
@@ -287,7 +290,9 @@ public sealed class ThreadRuleTests
         AnalysisReport report = Analyze(corpusCase);
 
         RuleRun run = report.Rules.Single(r => r.RuleId == "DM0007");
-        int held = corpusCase.Facts["consumers"]!.GetValue<int>() + 1;
+        // The consumers each hold a pool thread, and one more thread waits for them; the web app's trap awaits its calls
+        // and holds none.
+        int held = corpusCase.Facts["consumers"] is { } consumers ? consumers.GetValue<int>() + 1 : 0;
         Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
         Assert.Matches(
             string.Create(CultureInfo.InvariantCulture, $@"^No work item waits in the thread pool's queues\. Queued work items: 0; thread-pool threads: \d+, blocked: {held}, running: 0, idle: [1-9]\d*\.$"),

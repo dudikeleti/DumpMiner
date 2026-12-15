@@ -346,6 +346,14 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
     // MethodByDescriptor checks one.
     private ClrMethod? MethodByInstruction(ulong address)
     {
+        // A stub's descriptor is read from the stub's own data: asked for that of a return buffer stub, the data access
+        // library crashes (see ClrCode.MethodAt).
+        if (ClrCode.InStubHeap(runtime, address))
+        {
+            IDataReader reader = runtime.DataTarget.DataReader;
+            return ClrCode.StubMethodDesc(reader, reader.Architecture, address) is { } stubDescriptor ? MethodByDescriptor(stubDescriptor) : null;
+        }
+
         if (dac is null)
         {
             return runtime.GetMethodByInstructionPointer(address);

@@ -44,7 +44,7 @@ export function ExploreLeads() {
 }
 
 /** Checks that find memory held on to, which one dump shows at one moment: whether it grows takes later dumps. */
-const GROWTH_RULES = new Set(['DM0100', 'DM0101', 'DM0102', 'DM0105']);
+const GROWTH_RULES = new Set(['DM0100', 'DM0101', 'DM0102', 'DM0105', 'DM0107', 'DM0108']);
 
 /** Under a verdict on memory held on to, where to see whether it grows; nothing outside the views of a dump. */
 export function CompareLead({ ruleId }: { ruleId: string | undefined }) {
