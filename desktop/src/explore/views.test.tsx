@@ -407,7 +407,7 @@ describe('ThreadsView', () => {
         setExpert(true);
         const shown = text(<ThreadsView thread={null} />);
         expect(shown).toContain('(OS 0x');
-        expect(shown).toContain('Stack signature');
+        expect(shown).toMatch(/Stack signature \w+: an ID made from the names of this stack's methods, not from addresses\./);
         expect(shown).toContain('clrstack -all');
         expect(shown).toContain('syncblk');
         // The boxes of the wait-for graph name each thread's OS thread too, as syncblk does.

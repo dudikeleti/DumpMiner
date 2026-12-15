@@ -156,6 +156,26 @@ function ThreadList({ threads, expert }: { threads: readonly ThreadRef[]; expert
 
 /** The same view in SOS, for those who know dotnet-dump or WinDbg. */
 /** The SOS commands that show the same, where: such as "on each dump", when the view puts several dumps side by side. */
+/** A stack's signature, and what it is for: the CLI's and MCP's `stackSignature`. */
+export function StackSignature({ signature }: { signature: string }) {
+    return (
+        <p className="small mute">
+            Stack signature <code>{signature}</code>: an ID made from the names of this stack's methods, not from addresses. Another dump of the same program
+            gives the same stack the same ID, so you can look for this stack in that dump's report.
+        </p>
+    );
+}
+
+/** A path's signature, and what it is for: comparing two dumps matches paths by it. */
+export function PathSignature({ signature }: { signature: string }) {
+    return (
+        <p className="small mute">
+            Path signature <code>{signature}</code>: an ID made from the path's root and the types on it, not from addresses. Another dump of the same program
+            gives the same path the same ID, which is how comparing two dumps matches what keeps objects alive.
+        </p>
+    );
+}
+
 export function Sos({ commands, where }: { commands: readonly string[]; where?: string }) {
     return (
         <div className="sos small">
@@ -186,10 +206,10 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                                 .slice(0, 40)
                                 .map((t) => `0x${t.osThreadId.toString(16)}`)
                                 .join(', ')}
-                            {evidence.threads.length > 40 && ', …'}. Stack signature <code>{evidence.stackSignature}</code>, the same for this stack in another
-                            dump of the same code.
+                            {evidence.threads.length > 40 && ', …'}.
                         </p>
                     )}
+                    {expert && <StackSignature signature={evidence.stackSignature} />}
                     <Frames frames={evidence.frames} total={evidence.frameCount} lowerBound={evidence.frameCountIsLowerBound} />
                     {expert && <Sos commands={['clrstack -all']} />}
                 </>
@@ -249,9 +269,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     </ol>
                     {expert && (
                         <>
-                            <p className="small mute">
-                                Path signature <code>{evidence.signature}</code>, the same for this path in another dump of the same code.
-                            </p>
+                            <PathSignature signature={evidence.signature} />
                             {evidence.steps.at(-1) !== undefined && <Sos commands={[`gcroot ${evidence.steps.at(-1)?.address ?? ''}`]} />}
                         </>
                     )}

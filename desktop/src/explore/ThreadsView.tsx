@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { HeldLock, LockReport, ThreadGroup, ThreadReport } from '../host/protocol';
-import { Frames, Sos } from '../report/Evidence';
+import { Frames, Sos, StackSignature } from '../report/Evidence';
 import { count, plural } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useCurrentPlace, useExplorer, useKept } from './context';
@@ -278,11 +278,7 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                             )}
                         </p>
                         <ThreadLocks threads={group.threads} locks={locks} />
-                        {expert && (
-                            <p className="small mute">
-                                Stack signature <code>{group.stackSignature}</code>, the same for this stack in another dump of the same code.
-                            </p>
-                        )}
+                        {expert && <StackSignature signature={group.stackSignature} />}
                         {focus === null ? (
                             <Frames frames={group.frames} total={group.frameCount} lowerBound={group.frameCountIsLowerBound} />
                         ) : (
