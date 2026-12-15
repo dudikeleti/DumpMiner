@@ -48,6 +48,43 @@ public sealed class AnalysisRunnerTests
     }
 
     [Fact]
+    public void A_rule_that_runs_out_of_memory_failed_on_a_resource_limit_and_the_verdict_says_so()
+    {
+        var after = FakeRule.RulingOut("DM0002");
+
+        var report = Analyze([new FakeRule("DM0001", RuleCost.Stacks, (_, _) => throw new InsufficientMemoryException("No room.")), after]);
+
+        RuleRun failed = report.Rules[0];
+        Assert.Equal((RuleOutcome.Failed, OutcomeReason.ResourceLimit), (failed.Outcome, failed.ReasonCode));
+        Assert.Equal("DumpMiner ran out of memory while it ran this rule.", failed.Message);
+        Assert.Equal(1, after.Calls);
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 1 of 2 problems were not checked, because DumpMiner ran out of memory while it checked them. "
+            + "Ruled out 1 of 2 problems; 1 not checked. This is a limit, not a bug: analysing the dump on a machine with more memory can check them.",
+            report.Verdict.Text);
+        Assert.DoesNotContain("failed", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_rule_that_runs_out_of_stack_space_failed_on_a_resource_limit()
+    {
+        var report = Analyze([new FakeRule("DM0001", RuleCost.Stacks, (_, _) => throw new InsufficientExecutionStackException())]);
+
+        Assert.Equal((OutcomeReason.ResourceLimit, "DumpMiner ran out of stack space while it ran this rule."), (report.Rules[0].ReasonCode, report.Rules[0].Message));
+        Assert.Contains("because DumpMiner ran out of stack space while it checked them", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_read_past_the_end_of_a_cut_short_dump_is_no_resource_limit()
+    {
+        // ClrMD's memory-mapped reader reports such a read as running out of memory, with the read's error inside.
+        var report = Analyze([new FakeRule("DM0001", RuleCost.Stacks, (_, _) => throw new InsufficientMemoryException("Read failed.", new IOException("Past the end.")))]);
+
+        Assert.Equal((RuleOutcome.Failed, null), (report.Rules[0].Outcome, report.Rules[0].ReasonCode));
+        Assert.Contains("because rule DM0001 failed", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Rules_above_the_cost_limit_are_skipped_and_unselected_rules_are_left_out()
     {
         var heap = FakeRule.RulingOut("DM0002", RuleCost.Heap);
@@ -301,7 +338,7 @@ public sealed class AnalysisRunnerTests
         Assert.Equal(
             "The dump was not analysed: neither this machine nor the symbol servers have the DAC for the .NET build in the dump, the file DumpMiner reads "
             + "that runtime with. That happens with a .NET build that Microsoft did not publish, such as one built from source, and then a machine with the "
-            + "same build can analyse the dump; it also happens with a dump that was cut short or damaged, so check that the dump is complete.",
+            + "same build can analyse the dump; it also happens with a damaged dump.",
             report.Verdict.Text);
         RuleRun run = Assert.Single(report.Rules);
         Assert.Equal((RuleOutcome.Skipped, OutcomeReason.NoRuntime), (run.Outcome, run.ReasonCode));

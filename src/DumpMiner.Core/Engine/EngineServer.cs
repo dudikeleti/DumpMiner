@@ -235,6 +235,11 @@ public sealed class EngineServer : IDisposable
 
         try
         {
+            if (_environment(EngineProtocol.OutOfMemoryOnVariable) == method)
+            {
+                throw new InsufficientMemoryException($"{EngineProtocol.OutOfMemoryOnVariable} asked the engine to run out of memory on {method}.");
+            }
+
             switch (method)
             {
                 case EngineProtocol.Initialize:
@@ -346,6 +351,10 @@ public sealed class EngineServer : IDisposable
         {
             await Fail(id, ErrorCode.DumpNotFound, $"Dump not found: {ex.FileName ?? ex.Message}").ConfigureAwait(false);
         }
+        catch (DumpFileException ex) when (method == EngineProtocol.Open)
+        {
+            await Fail(id, ex.Code, ex.Message, ex.Hint).ConfigureAwait(false);
+        }
         catch (Exception ex) when (method == EngineProtocol.Open && DumpSession.IsUnreadable(ex))
         {
             await Fail(id, ErrorCode.DumpUnreadable, $"Cannot read the dump: {ex.Message}").ConfigureAwait(false);
@@ -354,6 +363,11 @@ public sealed class EngineServer : IDisposable
         {
             // A damaged part of an open dump, found while it is read; before the next catch, to keep ClrMD's message.
             await Fail(id, ErrorCode.DumpUnreadable, $"Cannot read the dump: {ex.Message}").ConfigureAwait(false);
+        }
+        catch (Exception ex) when (OutOfResources.Error(ex, $"it worked on the {method} request") is { } limit)
+        {
+            _log.WriteLine($"The {method} request ran out of resources: {ex}");
+            await Fail(id, limit.Code, limit.Message, limit.Hint).ConfigureAwait(false);
         }
         catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
         {

@@ -210,6 +210,14 @@ public static class EngineProtocol
     /// </summary>
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
+    /// <summary>
+    /// Environment variable that names a method on which the engine throws <see cref="InsufficientMemoryException"/>, a
+    /// kind of <see cref="OutOfMemoryException"/>, when it starts to serve it; a command that the command-line tool runs in
+    /// its own process, such as <c>retained</c>, does the same. Tests use it to check that running out of memory is
+    /// reported as a resource limit, not as a bug.
+    /// </summary>
+    public const string OutOfMemoryOnVariable = "DUMPMINER_OUT_OF_MEMORY_ON";
+
     /// <summary>The request methods an engine of this version serves.</summary>
     public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Reproduce, Census, Close];
 }

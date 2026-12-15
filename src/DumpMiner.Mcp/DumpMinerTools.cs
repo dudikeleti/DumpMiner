@@ -199,6 +199,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         {
             return Failure(new ErrorDetail { Code = ErrorCode.Cancelled, Message = $"{name} was cancelled." });
         }
+        catch (Exception ex) when (OutOfResources.Error(ex, $"it ran {name}") is { } limit)
+        {
+            _settings.Log($"{name} ran out of resources: {ex}");
+            return Failure(limit);
+        }
         catch (Exception ex)
         {
             _settings.Log($"{name} failed: {ex}");

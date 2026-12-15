@@ -1,0 +1,136 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using DumpMiner.Analysis;
+using DumpMiner.Cli;
+using DumpMiner.Dumps;
+using DumpMiner.Engine;
+
+namespace DumpMiner.Tests.Cli;
+
+/// <summary>
+/// A file that is not a dump, a dump cut short, and DumpMiner running out of memory each say what happened and what
+/// helps, and none of them reads as a bug. The cut copies of corpus dumps need the corpus; the rest run without it.
+/// </summary>
+public sealed class DamagedDumpCommandTests : IDisposable
+{
+    private readonly string _folder = Directory.CreateTempSubdirectory("dumpminer-damaged-").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    [Fact]
+    public void An_empty_file_is_named_as_such()
+    {
+        string file = Write("empty.dmp", []);
+
+        var (exitCode, error) = EngineHooks.Fail(["info", file, "--json"]);
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        Assert.Equal((ErrorCode.DumpUnreadable, $"Cannot read {file}. This file is empty."), (error.Code, error.Message));
+        Assert.Equal("The dump was not written, or its copy did not finish. Copy it again, or take a new dump.", error.Hint);
+    }
+
+    [Theory]
+    [InlineData("info")]
+    [InlineData("analyze")]
+    public void A_file_that_is_not_a_dump_says_so_and_names_the_dumps_DumpMiner_reads(string command)
+    {
+        string file = Write("report.dmp", Encoding.UTF8.GetBytes("{\"schemaVersion\":\"0.2\"}"));
+
+        var (exitCode, error) = EngineHooks.Fail([command, file, "--json"]);
+
+        Assert.Equal((CliApp.UsageError, ErrorCode.DumpUnreadable), (exitCode, error.Code));
+        Assert.EndsWith("This file is not a memory dump: it does not start with a minidump, ELF core or Mach-O core header.", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("stream", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Windows minidumps", error.Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Running_out_of_memory_in_a_command_is_a_resource_limit_not_a_bug()
+    {
+        string file = Write("report.dmp", Encoding.UTF8.GetBytes("{}"));
+
+        var (exitCode, error) = EngineHooks.Fail(["info", file, "--json"], (EngineProtocol.OutOfMemoryOnVariable, "info"));
+
+        Assert.Equal((CliApp.UsageError, ErrorCode.ResourceLimit), (exitCode, error.Code));
+        Assert.Equal("DumpMiner ran out of memory while it ran the info command.", error.Message);
+        Assert.StartsWith("This is a limit of the machine, not a bug:", error.Hint, StringComparison.Ordinal);
+        Assert.Contains("command-line tool (dumpminer) on a machine with more memory", error.Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Running_out_of_memory_in_the_engine_is_a_resource_limit_not_a_bug()
+    {
+        string file = Write("report.dmp", Encoding.UTF8.GetBytes("{}"));
+
+        var (exitCode, error) = EngineHooks.Fail(["analyze", file, "--json"], (EngineProtocol.OutOfMemoryOnVariable, EngineProtocol.Open));
+
+        Assert.Equal((CliApp.UsageError, ErrorCode.ResourceLimit), (exitCode, error.Code));
+        Assert.Equal("DumpMiner ran out of memory while it worked on the open request.", error.Message);
+        Assert.StartsWith("This is a limit of the machine, not a bug:", error.Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Running_out_of_memory_while_the_heap_is_measured_is_a_resource_limit_not_a_bug()
+    {
+        var (exitCode, error) = EngineHooks.Fail(["retained", EngineHooks.Dump("deadlock.net11.0"), "--json"], (EngineProtocol.OutOfMemoryOnVariable, "retained"));
+
+        Assert.Equal((CliApp.UsageError, ErrorCode.ResourceLimit), (exitCode, error.Code));
+        Assert.Equal("DumpMiner ran out of memory while the heap was being measured.", error.Message);
+    }
+
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(0.99)]
+    [InlineData(1.0)]
+    public void A_dump_cut_short_is_reported_as_incomplete_and_not_as_a_missing_dac(double share)
+    {
+        string source = EngineHooks.Dump("deadlock.net11.0");
+        long length = new FileInfo(source).Length;
+        long kept = share == 1.0 ? length - 1 : (long)(length * share);
+        string cut = Cut(source, kept);
+
+        var (infoExit, info) = EngineHooks.Run(["info", cut, "--json", "--offline"], TextWriter.Null, TestContext.Current.CancellationToken);
+        var (analyzeExit, report) = EngineHooks.Analyze(cut, ["--offline"]);
+
+        Assert.Equal((CliApp.Incomplete, CliApp.Incomplete), (infoExit, analyzeExit));
+        RuntimeSummary runtime = Assert.Single(JsonSerializer.Deserialize(info, AnalysisJsonContext.Default.DumpInfo)!.Dump.Runtimes);
+        Assert.Equal(RuntimeOpenError.DumpTruncated, runtime.ErrorCode);
+        Assert.Equal(string.Create(CultureInfo.InvariantCulture, $"This dump file is incomplete: it has {kept:N0} of the {length:N0} bytes its headers describe."), runtime.Error);
+        Assert.Empty(runtime.DacNotes);
+        Assert.Equal(VerdictKind.NotAnalyzed, report.Verdict.Kind);
+        Assert.StartsWith("The dump was not analysed: the dump file is incomplete", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("DAC", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_dump_cut_inside_its_headers_is_an_incomplete_file_error()
+    {
+        string cut = Cut(EngineHooks.Dump("deadlock.net11.0"), 4096);
+
+        var (exitCode, error) = EngineHooks.Fail(["analyze", cut, "--json", "--offline"]);
+
+        Assert.Equal((CliApp.UsageError, ErrorCode.DumpTruncated), (exitCode, error.Code));
+        Assert.StartsWith("This dump file is incomplete: it has 4,096 bytes, but its headers describe at least ", error.Message, StringComparison.Ordinal);
+        Assert.Equal("Copy it again, or take a new dump.", error.Hint);
+    }
+
+    private string Write(string name, byte[] content)
+    {
+        string path = Path.Combine(_folder, name);
+        File.WriteAllBytes(path, content);
+        return path;
+    }
+
+    private string Cut(string source, long length)
+    {
+        string path = Path.Combine(_folder, "cut.dmp");
+        File.Copy(source, path);
+        using FileStream stream = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
+        stream.SetLength(length);
+        return path;
+    }
+}

@@ -102,7 +102,7 @@ public enum RuntimeOpenError
     /// <summary>The dumped process has another architecture, and no DAC for it runs in this process.</summary>
     CrossArchitecture,
 
-    /// <summary>No DAC for the runtime build exists on this machine or on the symbol servers.</summary>
+    /// <summary>No DAC for the runtime build exists on this machine, and the symbol servers that were asked do not have it.</summary>
     DacNotFound,
 
     /// <summary>The DAC is not on this machine or in the symbol cache, and symbol servers may not be used.</summary>
@@ -119,6 +119,19 @@ public enum RuntimeOpenError
 
     /// <summary>A DAC was found but the runtime could not be opened with it.</summary>
     DacLoadFailed,
+
+    /// <summary>
+    /// The dump file is shorter than its own headers describe, as when a copy or download stopped early, so the memory
+    /// the runtime is read from may be missing. The runtime is not opened, and no DAC is looked for.
+    /// </summary>
+    DumpTruncated,
+
+    /// <summary>
+    /// The dump does not record which build of the runtime it holds: no build identity that a runtime on this machine
+    /// matches, and no key to ask the symbol servers for its DAC, so the symbol servers were not asked. A damaged dump
+    /// is the usual cause.
+    /// </summary>
+    RuntimeNotIdentified,
 }
 
 /// <summary>Describes the runtime in a dump that needs a DAC.</summary>
@@ -302,10 +315,16 @@ public sealed class DacLocator
 
     private DacLookup LocateOnSymbolServers(DacRequest request, List<string> notes, CancellationToken cancellationToken)
     {
-        if (_symbols is null || request.SymbolIndexes.Count == 0)
+        if (_symbols is null)
         {
-            notes.Add(_symbols is null ? "Symbol servers are not used." : "The dump records no symbol server key for this runtime's DAC.");
-            return DacLookup.Failed(RuntimeOpenError.DacNotFound, notes);
+            notes.Add("Symbol servers are not used.");
+            return DacLookup.Failed(RuntimeOpenError.DacUnavailableOffline, notes);
+        }
+
+        if (request.SymbolIndexes.Count == 0)
+        {
+            notes.Add("The dump records no symbol server key for this runtime's DAC, so the symbol servers were not asked.");
+            return DacLookup.Failed(RuntimeOpenError.RuntimeNotIdentified, notes);
         }
 
         ModuleFormat format = _hostOS.NativeModuleFormat;

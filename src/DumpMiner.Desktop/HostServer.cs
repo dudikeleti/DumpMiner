@@ -292,6 +292,11 @@ public sealed class HostServer : IAsyncDisposable
         {
             return Failure(id, ErrorCode.Cancelled, $"The {method} request was cancelled.");
         }
+        catch (Exception ex) when (OutOfResources.Error(ex, $"it worked on the {method} request") is { } limit)
+        {
+            _settings.Log($"The {method} request ran out of resources: {ex}");
+            return Failure(id, limit.Code, limit.Message, limit.Hint);
+        }
         catch (Exception ex) when (ex is not (IOException or ObjectDisposedException))
         {
             _settings.Log($"The {method} request failed: {ex}");
