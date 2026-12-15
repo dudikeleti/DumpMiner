@@ -12,6 +12,7 @@ import goldenWhatIf from '../../../tests/golden/0.2/whatif-report.json';
 import goldenAnalysis from '../../../tests/golden/0.2/analysis-report.json';
 import goldenMethod from '../../../tests/golden/0.2/method-report.json';
 import goldenDecompile from '../../../tests/golden/0.2/decompile-report.json';
+import goldenWhatIs from '../../../tests/golden/0.2/whatis-report.json';
 import goldenMetadata from '../../../tests/golden/0.2/metadata-report.json';
 import goldenExceptions from '../../../tests/golden/0.2/exception-list-report.json';
 import goldenFinalizer from '../../../tests/golden/0.2/finalizer-queue-report.json';
@@ -52,11 +53,12 @@ import { ModulesView } from './ModulesView';
 import { Domains, RuntimeTypeView } from './RuntimeView';
 import { CallsSummary, Value } from './ObjectView';
 import { chainCuts } from './chains';
-import { exploreItems, queryItems } from './palette';
+import { exploreItems, lookUpQuery, queryItems, whatIsItems, whatIsValue } from './palette';
 import {
     codePlace,
     comparePlace,
     describePlace,
+    heapListPlace,
     metadataPlace,
     moduleOf,
     objectPlace,
@@ -108,6 +110,7 @@ const GOLDEN: Record<string, unknown> = {
     compareObjects: goldenComparison,
     stack: goldenStack,
     runtime: goldenRuntime,
+    whatis: goldenWhatIs,
 };
 
 /** An explorer whose session already holds the answers to the queries given, as a view finds them after its first render. */
@@ -407,7 +410,7 @@ describe('ThreadsView', () => {
         setExpert(true);
         const shown = text(<ThreadsView thread={null} />);
         expect(shown).toContain('(OS 0x');
-        expect(shown).toContain('Stack signature');
+        expect(shown).toMatch(/Stack signature \w+: an ID made from the names of this stack's methods, not from addresses\./);
         expect(shown).toContain('clrstack -all');
         expect(shown).toContain('syncblk');
         // The boxes of the wait-for graph name each thread's OS thread too, as syncblk does.
@@ -955,6 +958,80 @@ describe('the palette', () => {
         const read = await explorer([ask.threads()]);
         expect(queryItems(read.session, '12', go).map((i) => i.label)).not.toContain('Thread 12');
     });
+
+    it('looks up what an address or a metadata token is, and goes to the view of each thing it is', async () => {
+        expect(['0x7F49AC7F7960', ' 0x06000002 ', 'App.dll!0x06000002', 'My App.exe!0x0600000A', '0x12', 'App.dll', 'x0x1234'].map(whatIsValue)).toEqual([
+            '0x7f49ac7f7960',
+            '0x06000002',
+            'App.dll!0x06000002',
+            null,
+            null,
+            null,
+            null,
+        ]);
+        const go = vi.fn<(place: Place) => void>();
+        const { session } = await explorer([]);
+        // Until the lookup answers: what an address usually is, and that it is being looked up.
+        expect(queryItems(session, '0x7f49ac7f7960', go).map((i) => i.label)).toEqual([
+            'Open the object at 0x7f49ac7f7960',
+            'Open the method whose code is at 0x7f49ac7f7960',
+            'Finding what 0x7f49ac7f7960 is…',
+        ]);
+        expect(queryItems(session, 'App.dll!0x06000002', go).map((i) => i.label)).toEqual([
+            'Open the method or type App.dll!0x06000002',
+            'Finding what App.dll!0x06000002 is…',
+        ]);
+        lookUpQuery(session, '0x7F49AC7F7960');
+        lookUpQuery(session, 'Shop');
+        await tick();
+        expect(session.answer(ask.whatis('0x7f49ac7f7960'))?.status).toBe('done');
+        expect(session.answer(ask.whatis('Shop'))).toBeUndefined();
+
+        const items = queryItems(session, ' 0x7F49AC7F7960 ', go);
+        expect(items.map((i) => [i.label, i.group])).toEqual([
+            [
+                "0x7f49ac7f7960: The method descriptor of DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(Account, Account, Barrier): the runtime's record of the method.",
+                'Code',
+            ],
+            [
+                '0x7f49ac7f7960: In a high frequency loader heap of the application domain 1 (clrhost), where the runtime keeps its data of the types and methods it loaded.',
+                'Runtime',
+            ],
+        ]);
+        items.forEach((item) => item.run());
+        expect(go.mock.calls.map(([place]) => place)).toEqual([codePlace('0x7f49ac7f7960'), { tab: 'modules', module: null }]);
+
+        // Each kind goes to its view; a value nothing of the dump is at says so.
+        const meaning = goldenWhatIs.meanings[0];
+        const report = (meanings: Record<string, unknown>[]) =>
+            ({ ...structuredClone(goldenWhatIs), value: '0x10', meanings: meanings.map((m) => ({ ...meaning, ...m })) }) as never;
+        go.mockClear();
+        whatIsItems(
+            report([
+                { kind: 'inside-object', objectAddress: '0x7f00' },
+                { kind: 'method-table', methodTable: '0x7f10' },
+                { kind: 'metadata-token', member: 'type', module: 'Shop.dll', token: '0x02000004' },
+                { kind: 'metadata-token', member: 'field', module: 'Shop.dll', token: '0x04000001', type: 'Shop.Cache' },
+                { kind: 'module-image', module: 'libc.so.6' },
+                { kind: 'stack', thread: 7 },
+                { kind: 'free' },
+            ]),
+            go,
+        ).forEach((item) => item.run());
+        expect(go.mock.calls.map(([place]) => place)).toEqual([
+            objectPlace('0x7f00'),
+            runtimeTypePlace('0x7f10'),
+            metadataPlace('Shop.dll!0x02000004'),
+            metadataPlace('Shop.dll!Shop.Cache'),
+            { tab: 'modules', module: 'libc.so.6' },
+            threadPlace(7),
+            heapListPlace('segments'),
+        ]);
+        const nothing = whatIsItems({ ...structuredClone(goldenWhatIs), value: '0x10', meanings: [] } as never, go);
+        expect(nothing.map((i) => i.label)).toEqual([
+            'Nothing of the dump is at 0x10: no object, method table, method, code, module, stack, GC handle or loader heap is at it.',
+        ]);
+    });
 });
 
 describe('useCurrentPlace', () => {
@@ -1014,6 +1091,32 @@ describe('CodeView', () => {
         expect(named).toEqual(['MethodImpl', 'MethodImplOptions', 'Account', 'Account', 'Barrier', 'SignalAndWait']);
         expect(textOf(code)).toBe(goldenDecompile.code);
         expect(code).toContain('<span class="code-def">Transfer</span>');
+    });
+
+    it('lists the assemblies read on this machine: their version, why the module needs each and the types each forwards', async () => {
+        const facade = {
+            ...goldenDecompile.readOnThisMachine[0],
+            name: 'System.Runtime',
+            requestedVersion: '11.0.0.0',
+            direct: false,
+            referencedBy: ['A', 'B', 'C', 'D', 'E'],
+            path: '/app/System.Runtime.dll',
+            folder: 'module',
+        };
+        const report = { ...structuredClone(goldenDecompile), readOnThisMachine: [...goldenDecompile.readOnThisMachine, facade] };
+        const { text } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')], { ...GOLDEN, decompile: report });
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain('The 3 assemblies read on this machine: where each came from and why the module needs it');
+        expect(shown).toContain('11.0.0.0 (the reference asks for 8.0.0.0; the runtime takes this later version for it)');
+        expect(shown).toContain('The module references it.');
+        expect(shown).toContain('Referenced by A, B, C and 2 others.');
+        expect(shown).toContain('11 types, to System.Private.CoreLib');
+        expect(shown).toContain('System.Reflection.Emit.AssemblyBuilder lives in System.Private.CoreLib');
+        expect(shown).toContain("/app/System.Runtime.dll (the folder of the module's file)");
+        // A module the process had loaded needs nothing from this machine, and the list is left out.
+        const none = { ...structuredClone(goldenDecompile), readOnThisMachine: [] };
+        const { text: again } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')], { ...GOLDEN, decompile: none });
+        expect(again(<CodeView target={frame} />)).not.toContain('where each came from');
     });
 
     it('cuts the C# at its links, and leaves out a link that does not fit the code', () => {

@@ -225,6 +225,10 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     public ProgramAssembly Assembly(ProgramAssembly assembly) =>
         includePaths || assembly.Path is not { } path ? assembly : assembly with { Path = Redaction.FileNameOf(path) };
 
+    /// <summary>The assembly read on this machine with its path reduced to the file name, unless paths are included.</summary>
+    public LocalAssembly Assembly(LocalAssembly assembly) =>
+        includePaths ? assembly : assembly with { Path = Redaction.FileNameOf(assembly.Path) };
+
     private RerunThrow? Thrown(RerunThrow? thrown)
     {
         if (thrown?.Message is null)

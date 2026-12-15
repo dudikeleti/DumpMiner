@@ -112,6 +112,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("get_runtime", "Show what the runtime keeps of loaded code",
                 "Show what an open dump's runtime keeps of the code it loaded: without a type, its application domains, each with its loader allocator and the loader heaps that hold the runtime's data of the types and methods it loaded (method tables, EEClasses, precode and virtual stub dispatch stubs), and the JIT compiler's code heaps, with each heap's kind, start, size and the bytes the dump holds, as SOS's eeheap -loader lists them; with a type, by its method table or full name, what its method table holds, as SOS's dumpmt -md and dumpclass print it: the parent, module and token, base and element sizes, method and field counts, the EEClass (before .NET 9) or canonical method table, the runtime's interface map, its static fields with their values in each domain and its thread-static fields with their values on each thread, and its slots paged, each with its entry point, method descriptor, method and whether the JIT compiled it or it was precompiled.",
                 McpArgumentsContext.Default.GetRuntimeArguments, McpSchemas.RuntimeView, openWorld: online, GetRuntimeAsync),
+            Define("what_is", "Find what an address or a metadata token is",
+                "Find what an address or a metadata token is in an open dump, such as an address from a log, a native debugger or a crash report: the object at it or the object, field or array element it is inside, free space of the heap, a method table, a method descriptor, a method's native code with the offset into it, a module's image with the offset into it, the runtime's record of a module, domain or thread, a thread's stack, a GC handle, or a loader heap; one value can be several of these, the most specific first. A metadata token (0x02... type, 0x04... field, 0x06... method) is looked up in every module that defines it, the program's own first, or in the one module given as App.dll!0x06000002, with the type, field or method it names and its method table or method descriptor when the runtime loaded it.",
+                McpArgumentsContext.Default.WhatIsArguments, McpSchemas.WhatIsView, openWorld: online, WhatIsAsync),
             Define("list_exceptions", "List the exceptions on the heap",
                 "List the exception objects on an open dump's heap, also those no rule reported: those threads are throwing first, then live ones, then garbage, each with its type, HRESULT, throw site, the number of frames it was thrown through and its inner exception, with every exception counted by type. Messages are withheld unless the user started the server with --include-exception-messages. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListExceptionsArguments, McpSchemas.ExceptionListView, openWorld: online, ListExceptionsAsync),
@@ -711,6 +714,47 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         return Success(document, McpJsonContext.Default.FinalizerQueueView, redactor);
     }
 
+    private async Task<ToolResult> WhatIsAsync(WhatIsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string value = arguments.Value?.Trim() is { Length: > 0 } text ? text : throw new ArgumentException("value is empty.");
+        WhatIsReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.WhatIs, new WhatIsRequest { Value = value }, EngineJsonContext.Default.WhatIsRequest, AnalysisJsonContext.Default.WhatIsReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        var document = new WhatIsView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Value = report.Value,
+            Meanings = report.Meanings,
+            Notes = report.Notes,
+            Redactions = redactor.Redactions,
+            Next = [.. report.Meanings.Select(m => NextOf(m, arguments.Handle)).OfType<NextCall>().DistinctBy(static n => $"{n.Tool} {n.Arguments.ToJsonString()}").Take(3)],
+        };
+        return Success(document, McpJsonContext.Default.WhatIsView, redactor);
+    }
+
+    // The call that reads more of what a value is.
+    private static NextCall? NextOf(WhatIsMeaning meaning, string handle) => meaning switch
+    {
+        { Kind: WhatIsKind.ObjectStart or WhatIsKind.InsideObject or WhatIsKind.Handle, ObjectAddress: { } address } =>
+            Next("get_object", handle, "Read the object's fields.", ("address", address)),
+        { Kind: WhatIsKind.MethodTable, MethodTable: { } table } =>
+            Next("get_runtime", handle, "See what the runtime keeps of the type.", ("type", table)),
+        { Kind: WhatIsKind.MethodDesc or WhatIsKind.NativeCode, Method.MethodDesc: { } methodDesc } =>
+            Next("get_method", handle, "The method's IL, exception clauses and native code.", ("address", methodDesc)),
+        { Kind: WhatIsKind.Stack or WhatIsKind.Thread, Thread: { } thread } =>
+            Next("get_stack", handle, "The thread's stack.", ("thread", thread)),
+        { Kind: WhatIsKind.MetadataToken, Member: WhatIsMember.Method, Module: { } module, Token: { } token } =>
+            Next("decompile", handle, "The method's C#.", ("target", $"{module}!{token}")),
+        { Kind: WhatIsKind.MetadataToken, Member: WhatIsMember.Type, Module: { } module, Token: { } token } =>
+            Next("get_metadata", handle, "The type's declaration and members.", ("target", $"{module}!{token}")),
+        _ => null,
+    };
+
     private async Task<ToolResult> GetRuntimeAsync(GetRuntimeArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
@@ -1098,6 +1142,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             Code = code,
             Notes = report.Notes,
+            ReadOnThisMachine = [.. report.ReadOnThisMachine.Select(redactor.Assembly)],
             Redactions = redactor.Redactions,
             Next = next,
         };

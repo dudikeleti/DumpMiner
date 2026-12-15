@@ -524,6 +524,37 @@ public sealed record RuntimeView
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>Result of <c>what_is</c>: what an address or a metadata token is in the dump.</summary>
+public sealed record WhatIsView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when no runtime could be.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why nothing was looked up, <c>no-runtime</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The value asked about, as given.</summary>
+    public required string Value { get; init; }
+
+    /// <summary>What the value is in the dump, the most specific first; empty when nothing of the dump is at it.</summary>
+    public required IReadOnlyList<WhatIsMeaning> Meanings { get; init; }
+
+    /// <summary>What the lookup did not cover and why.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Result of <c>list_exceptions</c>: the exception objects on the heap counted by type, and one page of them.</summary>
 public sealed record ExceptionListView
 {
@@ -682,6 +713,12 @@ public sealed record DecompileView
 
     /// <summary>What the code may lack and why, such as referenced assemblies that neither the dump nor this machine holds.</summary>
     public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>
+    /// Assemblies the decompiler needed that the process had not loaded, read on this machine: each one's version, file,
+    /// why the module needs it, and the types it forwards to other assemblies.
+    /// </summary>
+    public required IReadOnlyList<LocalAssembly> ReadOnThisMachine { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }

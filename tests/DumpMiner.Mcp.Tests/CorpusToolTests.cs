@@ -301,6 +301,14 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             AssertSameJson(typeReport.Type?.Slots ?? [], McpJsonContext.Default.IReadOnlyListRuntimeSlot, slots);
         }
 
+        // A method table found as the CLI finds it, with the call that shows what the runtime keeps of it.
+        string stringTable = typeReport.Type!.MethodTable;
+        JsonElement whatIs = await Call("what_is", McpSchemas.WhatIsView.Name, new { handle, value = stringTable });
+        WhatIsReport whatIsReport = Cli(["whatis", dump, stringTable, "--json"], AnalysisJsonContext.Default.WhatIsReport);
+        AssertSameJson(whatIsReport.Meanings, McpJsonContext.Default.IReadOnlyListWhatIsMeaning, whatIs.GetProperty("meanings"));
+        Assert.Equal("method-table", whatIs.GetProperty("meanings")[0].GetProperty("kind").GetString());
+        Assert.Equal("get_runtime", whatIs.GetProperty("next")[0].GetProperty("tool").GetString());
+
         var (exceptions, _) = await PageAll("list_exceptions", McpSchemas.ExceptionListView.Name, "exceptions", new JsonObject { ["handle"] = handle, ["maxItems"] = 3 });
         ExceptionListReport exceptionReport = Cli(["exceptions", dump, "--json", "--top", "0"], AnalysisJsonContext.Default.ExceptionListReport);
         var exceptionRedactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);

@@ -28,9 +28,10 @@ import type { StackReport } from '../generated/stack-report';
 import type { ThreadReport } from '../generated/thread-report';
 import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
+import type { WhatIsReport } from '../generated/whatis-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '13';
+export const PROTOCOL_VERSION = '14';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -47,7 +48,7 @@ export type {
     SegmentReport,
     StackReport,
 };
-export type { MetadataReport, ReproduceReport };
+export type { MetadataReport, ReproduceReport, WhatIsReport };
 export type ReproducedFrame = ReproduceReport['frames'][number];
 export type MetadataTypeEntry = NonNullable<MetadataReport['types']>['items'][number];
 export type MetadataType = NonNullable<MetadataReport['type']>;
@@ -217,6 +218,13 @@ export interface RuntimeParams {
     handle: string;
     /** A type's method table (`0x…`), or a loaded type's full name; left out for the domains and their loader heaps. */
     type?: string;
+}
+
+/** Parameters of the engine's `whatis` method on an open dump. */
+export interface WhatIsParams {
+    handle: string;
+    /** An address or a metadata token (`0x…`), or a module's file name, `!` and a token. */
+    value: string;
 }
 
 /** Parameters of the engine's `handles` method on an open dump. */
@@ -507,6 +515,7 @@ export const Methods = {
     decompile: 'decompile',
     metadata: 'metadata',
     runtime: 'runtime',
+    whatis: 'whatis',
     roots: 'roots',
     referrers: 'referrers',
     whatif: 'whatif',

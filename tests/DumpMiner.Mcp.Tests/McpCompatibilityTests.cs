@@ -303,6 +303,20 @@ public sealed class McpCompatibilityTests
                     Next = [Next("get_runtime", "More slots follow.", ("type", "0x7f29a5ed3650"), ("cursor", "c2"), ("maxItems", 2))],
                 },
                 McpJsonContext.Default.RuntimeView),
+            "mcp-whatis-view" => Serialize(
+                new WhatIsView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Value = CliGolden<WhatIsReport>("whatis-report").Value,
+                    Meanings = CliGolden<WhatIsReport>("whatis-report").Meanings,
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("get_method", "The method's IL, exception clauses and native code.", ("address", "0x7f49ac7f7960"))],
+                },
+                McpJsonContext.Default.WhatIsView),
             "mcp-exception-list" => Serialize(
                 new ExceptionListView
                 {
@@ -542,6 +556,20 @@ public sealed class McpCompatibilityTests
                     Page = new Page { Total = 14, Truncated = true, NextCursor = "c5" },
                     Code = "public void Refresh(int attempts)\n{\n\ttry\n\t{\n\t\tConsole.WriteLine(\"<withheld>\");",
                     Notes = ["Neither the dump nor this machine holds the assembly Shop.Pricing, which the module needs, so its types are known only by the names the module gives them, and declarations and code that use them may read less well."],
+                    ReadOnThisMachine =
+                    [
+                        new LocalAssembly(
+                            "System.Collections.Concurrent",
+                            "11.0.0.0",
+                            "10.0.0.0",
+                            "System.Collections.Concurrent.dll",
+                            LocalAssemblyFolder.Runtime,
+                            Direct: true,
+                            ReferencedBy: [],
+                            ForwardedTypes: 0,
+                            ForwardsTo: [],
+                            ForwardedTypesUsed: []),
+                    ],
                     Redactions = redactor.Redactions with { ObjectContents = 1 },
                     Next =
                     [

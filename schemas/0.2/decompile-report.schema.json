@@ -602,6 +602,108 @@
           "target"
         ]
       }
+    },
+    "readOnThisMachine": {
+      "description": "The assemblies the decompiler needed that the process had not loaded, read on this machine instead: where each was read, why the module needs it, and the types it forwards. Empty when every assembly came from the dump.",
+      "type": "array",
+      "items": {
+        "description": "An assembly the decompiler needed that the process had not loaded, read on this machine.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "The assembly's name.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version of the file read; null when the file is a module and not an assembly.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestedVersion": {
+            "description": "The version the reference that led to it asks for; null when it names none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "The file read.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "Where it was found: the folder of the decompiled module's file, or the folder of the runtime, which this machine has in the same build as the dump's.",
+            "oneOf": [
+              {
+                "const": "module",
+                "description": "The folder of the decompiled module's file."
+              },
+              {
+                "const": "runtime",
+                "description": "The runtime's folder, the same build as the dump's runtime."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "direct": {
+            "description": "Whether the decompiled module references it itself, and not only through other assemblies.",
+            "type": "boolean"
+          },
+          "referencedBy": {
+            "description": "The other assemblies the decompiler read that reference it, not the decompiled module.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "forwardedTypes": {
+            "description": "How many types it forwards to other assemblies: a facade forwards all of its types.",
+            "type": "integer"
+          },
+          "forwardsTo": {
+            "description": "The assemblies it forwards types to, those it forwards most to first.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "forwardedTypesUsed": {
+            "description": "The types the decompiled module names in it that it forwards, each with the assembly that defines it.",
+            "type": "array",
+            "items": {
+              "description": "A type an assembly forwards to the assembly that defines it.",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "description": "The type's full name.",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "The assembly that defines it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "to"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "requestedVersion",
+          "path",
+          "folder",
+          "direct",
+          "referencedBy",
+          "forwardedTypes",
+          "forwardsTo",
+          "forwardedTypesUsed"
+        ]
+      }
     }
   },
   "required": [
@@ -618,6 +720,7 @@
     "project",
     "withheldStrings",
     "notes",
-    "links"
+    "links",
+    "readOnThisMachine"
   ]
 }

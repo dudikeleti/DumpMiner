@@ -1,8 +1,21 @@
 import type { PaletteItem } from '../app/Palette';
+import type { WhatIsReport } from '../host/protocol';
 import { shortName } from '../report/format';
 import { ask, type ExploreSession } from './explore-session';
 import { groupHeadline } from './threads';
-import { codePlace, comparePlace, heapListPlace, objectPlace, tabStart, threadPlace, typePlace, whatIfPlace, type Place } from './places';
+import {
+    codePlace,
+    comparePlace,
+    heapListPlace,
+    metadataPlace,
+    objectPlace,
+    runtimeTypePlace,
+    tabStart,
+    threadPlace,
+    typePlace,
+    whatIfPlace,
+    type Place,
+} from './places';
 
 /** The explorer's views in the Ctrl K palette. */
 export function exploreItems(session: ExploreSession | null, go: (place: Place) => void): PaletteItem[] {
@@ -62,9 +75,26 @@ function namedItems(session: ExploreSession, go: (place: Place) => void): Palett
 }
 
 /**
- * Entries made from what the user typed: an address opens the object or the method there, two addresses compare their
- * objects, a number shows that thread, and any text looks among the heap's lists and the threads, types and modules
- * read so far. Those wait for a letter, so that the palette opens short.
+ * The value the palette looks up with `whatis`: an address or a metadata token (`0x` and at least 4 hexadecimal digits),
+ * or a token after a module's file name (`App.dll!0x06000002`); null for other text.
+ */
+export function whatIsValue(query: string): string | null {
+    const text = query.trim();
+    return /^(?:[^\s!]+\.(?:dll|exe)!)?0x[0-9a-f]{4,16}$/i.test(text) ? text.replace(/0x[0-9a-f]+$/i, (hex) => hex.toLowerCase()) : null;
+}
+
+/** Looks up what the typed value is, once the user stops typing; the palette shows the answer when it comes. */
+export function lookUpQuery(session: ExploreSession | null, query: string): void {
+    const value = whatIsValue(query);
+    if (session !== null && value !== null) {
+        session.ask(ask.whatis(value));
+    }
+}
+
+/**
+ * Entries made from what the user typed: an address or a metadata token says what it is in the dump and goes there, two
+ * addresses compare their objects, a number shows that thread, and any text looks among the heap's lists and the
+ * threads, types and modules read so far. Those wait for a letter, so that the palette opens short.
  */
 export function queryItems(session: ExploreSession | null, query: string, go: (place: Place) => void): PaletteItem[] {
     const text = query.trim();
@@ -76,23 +106,118 @@ export function queryItems(session: ExploreSession | null, query: string, go: (p
     if (pair?.[1] !== undefined && pair[2] !== undefined) {
         const [left, right] = [pair[1].toLowerCase(), pair[2].toLowerCase()];
         return [
-            { id: `compare-${left}-${right}`, label: `Compare the objects at ${left} and ${right}`, group: 'Object', run: () => go(comparePlace(left, right)) },
+            {
+                id: `compare-${left}-${right}`,
+                label: `Compare the objects at ${left} and ${right}`,
+                group: 'Object',
+                made: true,
+                run: () => go(comparePlace(left, right)),
+            },
         ];
     }
 
-    if (/^0x[0-9a-f]+$/i.test(text)) {
+    const value = whatIsValue(text);
+    const answer = value === null ? undefined : session.answer(ask.whatis(value));
+    if (value !== null && answer?.status === 'done') {
+        return whatIsItems(answer.result, go);
+    }
+
+    if (/^0x[0-9a-f]+$/i.test(text) || value !== null) {
         const address = text.toLowerCase();
-        return [
-            { id: `object-${address}`, label: `Open the object at ${address}`, group: 'Object', run: () => go(objectPlace(address)) },
-            { id: `code-${address}`, label: `Open the method whose code is at ${address}`, group: 'Code', run: () => go(codePlace(address)) },
-        ];
+        // Until the lookup answers, or when it fails: what an address usually is.
+        const guesses: PaletteItem[] = value?.includes('!')
+            ? [{ id: `code-${value}`, label: `Open the method or type ${value}`, group: 'Code', made: true, run: () => go(codePlace(value)) }]
+            : [
+                  { id: `object-${address}`, label: `Open the object at ${address}`, group: 'Object', made: true, run: () => go(objectPlace(address)) },
+                  { id: `code-${address}`, label: `Open the method whose code is at ${address}`, group: 'Code', made: true, run: () => go(codePlace(address)) },
+              ];
+        const looking =
+            answer?.status === 'running' || (value !== null && answer === undefined)
+                ? [{ id: `whatis-${value ?? address}`, label: `Finding what ${value ?? address} is…`, group: 'Looking up', made: true, run: () => undefined }]
+                : answer?.status === 'failed'
+                  ? [
+                        {
+                            id: `whatis-${value ?? address}`,
+                            label: `Could not find what ${value ?? address} is: ${answer.message}`,
+                            group: 'Looking up',
+                            made: true,
+                            run: () => undefined,
+                        },
+                    ]
+                  : [];
+        return [...guesses, ...looking];
     }
 
     const named = [...heapListItems(go), ...namedItems(session, go)];
     if (/^\d+$/.test(text) && session.answer(ask.threads())?.status !== 'done') {
         const id = Number(text);
-        return [{ id: `thread-${text}`, label: `Thread ${text}`, group: 'Thread', run: () => go(threadPlace(id)) }, ...named];
+        return [{ id: `thread-${text}`, label: `Thread ${text}`, group: 'Thread', made: true, run: () => go(threadPlace(id)) }, ...named];
     }
 
     return named;
+}
+
+/** What the dump says a value is, each meaning going to the view that shows it; a meaning no view shows says so and stays. */
+export function whatIsItems(report: WhatIsReport, go: (place: Place) => void): PaletteItem[] {
+    if (report.meanings.length === 0) {
+        const nothing = report.notes[0] ?? 'no object, method table, method, code, module, stack, GC handle or loader heap is at it.';
+        return [
+            {
+                id: `whatis-${report.value}`,
+                label: `Nothing of the dump is at ${report.value}: ${nothing}`,
+                group: 'Looking up',
+                made: true,
+                run: () => undefined,
+            },
+        ];
+    }
+
+    return report.meanings.map((meaning, index) => {
+        const [group, place] = meaningPlace(meaning);
+        return {
+            id: `whatis-${report.value}-${String(index)}`,
+            label: `${report.value}: ${meaning.description}`,
+            group,
+            made: true,
+            run: () => (place === null ? undefined : go(place)),
+        };
+    });
+}
+
+type Meaning = WhatIsReport['meanings'][number];
+
+function meaningPlace(meaning: Meaning): [string, Place | null] {
+    switch (meaning.kind) {
+        case 'object-start':
+        case 'inside-object':
+        case 'handle':
+            return ['Object', meaning.objectAddress === null ? null : objectPlace(meaning.objectAddress)];
+        case 'method-table':
+            return ['Runtime', meaning.methodTable === null ? null : runtimeTypePlace(meaning.methodTable)];
+        case 'method-desc':
+        case 'native-code':
+            return ['Code', meaning.method?.methodDesc == null ? null : codePlace(meaning.method.methodDesc)];
+        case 'metadata-token':
+            return meaning.module === null || meaning.token === null
+                ? ['Metadata', null]
+                : meaning.member === 'method'
+                  ? ['Code', codePlace(`${meaning.module}!${meaning.token}`)]
+                  : meaning.member === 'field' && meaning.type !== null
+                    ? ['Metadata', metadataPlace(`${meaning.module}!${meaning.type}`)]
+                    : ['Metadata', metadataPlace(`${meaning.module}!${meaning.token}`)];
+        case 'module-image':
+        case 'runtime-module':
+            return ['Module', { tab: 'modules', module: meaning.module }];
+        case 'thread':
+        case 'stack':
+            return ['Thread', meaning.thread === null ? null : threadPlace(meaning.thread)];
+        case 'free':
+        case 'heap-segment':
+            return ['Heap', heapListPlace('segments')];
+        case 'domain':
+        case 'loader-heap':
+            return ['Runtime', { tab: 'modules', module: null }];
+        default:
+            return ['Looking up', null];
+    }
 }

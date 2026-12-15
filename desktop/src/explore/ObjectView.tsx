@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport } from '../host/protocol';
-import { Frames, Sos } from '../report/Evidence';
+import { Frames, PathSignature, Sos } from '../report/Evidence';
 import { bytes, count, hresult, plural, rootKind, rootName, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
@@ -540,11 +540,7 @@ function RootChain({ path }: { path: RootPath }) {
                     );
                 })}
             </ol>
-            {expert && (
-                <p className="small mute">
-                    Path signature <code>{path.signature}</code>, the same for this path in another dump of the same code.
-                </p>
-            )}
+            {expert && <PathSignature signature={path.signature} />}
             {cuts.length > 0 && (
                 <details className="what-if" open>
                     <summary>What would a fix free?</summary>

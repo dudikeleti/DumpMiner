@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.CompilerServices;
+
 namespace DumpMiner.Corpus.Scenarios.Gateways;
 
 /// <summary>
@@ -42,6 +44,28 @@ internal static class OrderGateway
         };
         thread.Start();
         return thread;
+    }
+
+    /// <summary>
+    /// Starts a thread that holds the completion source itself, as a host that would open the database does, and then
+    /// sleeps for good, so it can never complete the source.
+    /// </summary>
+    public static Thread HoldWhileAsleep()
+    {
+        var thread = new Thread(() => SleepHolding(Opened))
+        {
+            IsBackground = true,
+            Name = "Database host",
+        };
+        thread.Start();
+        return thread;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void SleepHolding(TaskCompletionSource<int> opened)
+    {
+        Thread.Sleep(Timeout.InfiniteTimeSpan);
+        GC.KeepAlive(opened);
     }
 
     private static async Task<int> HandleRequestAsync(int order) => await LoadOrderAsync(order).ConfigureAwait(false) + 1;

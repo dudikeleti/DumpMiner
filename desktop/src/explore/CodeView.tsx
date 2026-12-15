@@ -685,6 +685,122 @@ function Decompiled({ report, method }: { report: DecompileReport; method: boole
                     ))}
                 </ul>
             )}
+            {report.code !== null && report.readOnThisMachine.length > 0 && <ReadOnThisMachine assemblies={report.readOnThisMachine} />}
+        </>
+    );
+}
+
+type LocalAssembly = DecompileReport['readOnThisMachine'][number];
+
+const REFERRERS_SHOWN = 3;
+
+/** The assemblies the decompiler read on this machine: where each came from, why the module needs it, and what it forwards. */
+function ReadOnThisMachine({ assemblies }: { assemblies: readonly LocalAssembly[] }) {
+    const ordered = [...assemblies].sort((a, b) => Number(b.direct) - Number(a.direct) || a.name.localeCompare(b.name));
+    return (
+        <details className="read-here">
+            <summary>
+                {assemblies.length === 1 ? 'The assembly' : `The ${count(assemblies.length)} assemblies`} read on this machine: where each came from and why the
+                module needs it
+            </summary>
+            <table className="changes explore-table read-here">
+                <thead>
+                    <tr>
+                        <th scope="col">Assembly</th>
+                        <th scope="col">Version</th>
+                        <th scope="col">Why the module needs it</th>
+                        <th scope="col">Types it forwards</th>
+                        <th scope="col">Read from</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {ordered.map((assembly) => (
+                        <tr key={assembly.name}>
+                            <th scope="row" className="mono">
+                                {assembly.name}
+                            </th>
+                            <td>
+                                <span className="mono">{assembly.version ?? 'unknown'}</span>
+                                {assembly.requestedVersion !== null && assembly.version !== null && assembly.requestedVersion !== assembly.version && (
+                                    <span className="small mute"> {requested(assembly.requestedVersion, assembly.version)}</span>
+                                )}
+                            </td>
+                            <td>{why(assembly)}</td>
+                            <td>
+                                <Forwards assembly={assembly} />
+                            </td>
+                            <td>
+                                <span className="mono small">{assembly.path}</span>
+                                <span className="small mute">
+                                    {' '}
+                                    {assembly.folder === 'runtime'
+                                        ? "(the runtime's folder, the same build as the dump's runtime)"
+                                        : "(the folder of the module's file)"}
+                                </span>
+                            </td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </details>
+    );
+}
+
+/** The version a reference asks for, next to the version read: the runtime takes a later version for an earlier one. */
+function requested(asked: string, read: string): string {
+    const order = compareVersions(read, asked);
+    return order > 0
+        ? `(the reference asks for ${asked}; the runtime takes this later version for it)`
+        : `(the reference asks for ${asked}, which is later than this file)`;
+}
+
+function compareVersions(a: string, b: string): number {
+    const [x, y] = [a.split('.').map(Number), b.split('.').map(Number)];
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+        const d = (x[i] ?? 0) - (y[i] ?? 0);
+        if (d !== 0) {
+            return d;
+        }
+    }
+
+    return 0;
+}
+
+function why(assembly: LocalAssembly): string {
+    const others = assembly.referencedBy;
+    if (assembly.direct) {
+        return 'The module references it.';
+    }
+
+    if (others.length === 0) {
+        return 'The decompiler followed a reference to it from another assembly it read.';
+    }
+
+    const shown = others.slice(0, REFERRERS_SHOWN).join(', ');
+    return others.length > REFERRERS_SHOWN ? `Referenced by ${shown} and ${plural(others.length - REFERRERS_SHOWN, 'other')}.` : `Referenced by ${shown}.`;
+}
+
+function Forwards({ assembly }: { assembly: LocalAssembly }) {
+    if (assembly.forwardedTypes === 0) {
+        return <span className="mute">None</span>;
+    }
+
+    const to = assembly.forwardsTo.join(', ');
+    return (
+        <>
+            {plural(assembly.forwardedTypes, 'type')}, to <span className="mono">{to}</span>
+            {assembly.forwardedTypesUsed.length > 0 && (
+                <details>
+                    <summary>{count(assembly.forwardedTypesUsed.length)} of them the module names</summary>
+                    <ul className="small">
+                        {assembly.forwardedTypesUsed.map((type) => (
+                            <li key={type.type}>
+                                <span className="mono">{type.type}</span> lives in <span className="mono">{type.to}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </details>
+            )}
         </>
     );
 }

@@ -36,6 +36,7 @@ const documents = {
     'handle-report': 'HandleReport',
     'finalizer-queue-report': 'FinalizerQueueReport',
     'runtime-report': 'RuntimeReport',
+    'whatis-report': 'WhatIsReport',
     'segment-report': 'SegmentReport',
     'exception-list-report': 'ExceptionListReport',
     'object-comparison': 'ObjectComparison',

@@ -170,6 +170,12 @@ public static class EngineProtocol
     public const string Runtime = "runtime";
 
     /// <summary>
+    /// Looks up what an address or a metadata token is in the open dump: <see cref="WhatIsRequest"/> in,
+    /// <see cref="WhatIsReport"/> out. A value that is neither fails with invalid parameters.
+    /// </summary>
+    public const string WhatIs = "whatis";
+
+    /// <summary>
     /// Counts the open dump's live objects by type, and by owner, for a host to compare with other dumps:
     /// <see cref="CensusRequest"/> in, <see cref="HeapCensus"/> out. Its JSON passes only between processes of one build.
     /// The first request walks the heap, and so does the first one with owners after one without; every other request
@@ -394,6 +400,13 @@ public sealed record RuntimeRequest
     public string? Type { get; init; }
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.WhatIs"/>.</summary>
+public sealed record WhatIsRequest
+{
+    /// <summary>An address or a metadata token as <c>0x…</c>, or a module's file name, <c>!</c> and a token.</summary>
+    public required string Value { get; init; }
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.Metadata"/>.</summary>
 public sealed record MetadataRequest
 {
@@ -531,6 +544,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(DecompileRequest))]
 [JsonSerializable(typeof(MetadataRequest))]
 [JsonSerializable(typeof(RuntimeRequest))]
+[JsonSerializable(typeof(WhatIsRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(ReferrersRequest))]
 [JsonSerializable(typeof(RetainedOptions))]

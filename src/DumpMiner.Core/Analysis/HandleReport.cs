@@ -221,7 +221,7 @@ public sealed class HandleTable
         };
     }
 
-    private static GCHandleKind KindOf(ClrHandleKind kind) => kind switch
+    internal static GCHandleKind KindOf(ClrHandleKind kind) => kind switch
     {
         ClrHandleKind.Strong => GCHandleKind.Strong,
         ClrHandleKind.Pinned => GCHandleKind.Pinned,

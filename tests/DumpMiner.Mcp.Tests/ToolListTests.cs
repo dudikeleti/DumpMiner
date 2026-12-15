@@ -26,6 +26,7 @@ public sealed class ToolListTests
         ["get_finalizer_queue"] = McpSchemas.FinalizerQueueView,
         ["list_segments"] = McpSchemas.SegmentListView,
         ["get_runtime"] = McpSchemas.RuntimeView,
+        ["what_is"] = McpSchemas.WhatIsView,
         ["list_exceptions"] = McpSchemas.ExceptionListView,
         ["get_object"] = McpSchemas.ObjectView,
         ["compare_objects"] = McpSchemas.ObjectComparisonView,

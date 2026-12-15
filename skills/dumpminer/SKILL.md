@@ -109,7 +109,10 @@ without claiming more than the evidence shows.
    method table or a loaded type's full name shows what the runtime keeps of
    the type: its method table, interface map, slots, and static fields with
    their values, a thread-static one on each thread; without `type`, the
-   application domains with their loader heaps.
+   application domains with their loader heaps. `what_is(handle, value)` says
+   what an address from a log or a native debugger is (an object or a field
+   inside one, a method table, a method descriptor, native code, a module, a
+   stack, a GC handle), or what a metadata token names in each module.
    `compare_objects(handle, left, right)` says what sets two objects apart:
    two instances of a leaking type field by field, two arrays element by
    element, or two strings by length and first difference. Its `next` calls

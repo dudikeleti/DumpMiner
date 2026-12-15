@@ -198,6 +198,9 @@ public sealed record RuntimeReport
         };
     }
 
+    /// <summary>The kind of a loader heap, as the report names it.</summary>
+    internal static LoaderHeapKind HeapKind(NativeHeapKind kind) => HeapReader.Kind(kind);
+
     private static RuntimeReport Empty(DumpSession session, string? target) => new()
     {
         SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -424,7 +427,7 @@ public sealed record RuntimeReport
             }
         }
 
-        private static LoaderHeapKind Kind(NativeHeapKind kind) => kind switch
+        public static LoaderHeapKind Kind(NativeHeapKind kind) => kind switch
         {
             NativeHeapKind.LowFrequencyHeap => LoaderHeapKind.LowFrequency,
             NativeHeapKind.HighFrequencyHeap => LoaderHeapKind.HighFrequency,
