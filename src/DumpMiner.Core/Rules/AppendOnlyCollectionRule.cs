@@ -52,38 +52,14 @@ internal sealed class AppendOnlyCollectionRule : IRule
 
         HeapGraph heap = context.Heap;
         long threshold = SignificantBytes(heap.LiveBytes);
-        List<Growth> growing = [];
-        List<HeapCollection> held = [];
-        int appendOnly = 0;
-        foreach (HeapCollection collection in heap.Collections)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!collection.History.NothingRemoved || collection.Root.Kind == RootKind.Stack)
-            {
-                continue;
-            }
-
-            appendOnly++;
-            if (heap.RetainedBytes(collection.Address) is var bytes && bytes >= threshold)
-            {
-                growing.Add(new Growth(collection, bytes, []));
-            }
-            else
-            {
-                held.Add(collection);
-            }
-        }
-
-        if (held.Count > 0)
-        {
-            growing.AddRange(HeldWithOthers(context, heap, held, threshold, cancellationToken));
-        }
+        List<HeapCollection> appendOnly = [.. heap.Collections.Where(static c => c.History.NothingRemoved && c.Root.Kind != RootKind.Stack)];
+        List<Growth> growing = appendOnly.Count == 0 ? [] : [.. Growing(context, heap, appendOnly, threshold, cancellationToken)];
 
         if (growing.Count == 0)
         {
-            return new RuledOut(appendOnly == 0
+            return new RuledOut(appendOnly.Count == 0
                 ? string.Create(CultureInfo.InvariantCulture, $"Every collection with {HeapGraph.MinContainerItems} or more items has a modification counter different from its item count.")
-                : string.Create(CultureInfo.InvariantCulture, $"{Count(appendOnly)} {(appendOnly == 1 ? "collection" : "collections")} never had an item removed, but none keeps {Bytes(threshold)} alive, alone or with the other collections that hold its items ({SignificantBytesReason(heap.LiveBytes)})."));
+                : string.Create(CultureInfo.InvariantCulture, $"{Count(appendOnly.Count)} {(appendOnly.Count == 1 ? "collection" : "collections")} never had an item removed, but none keeps {Bytes(threshold)} alive, alone or with the other collections that hold its items ({SignificantBytesReason(heap.LiveBytes)})."));
         }
 
         // A collection that a larger finding names as holding the same items is not reported again.
@@ -103,11 +79,10 @@ internal sealed class AppendOnlyCollectionRule : IRule
         return new Detected([.. reported.Select(g => Report(context, heap, g))]);
     }
 
-    // The collections whose items are also held by other collections, or shared among objects they alone keep alive,
-    // so that a walk of the objects with a single referrer counts less than they keep alive. What each keeps alive
-    // alone comes from the dominator tree; what it keeps alive with others, from a walk that does not enter any
-    // collection a thread's stack does not hold.
-    private static IEnumerable<Growth> HeldWithOthers(RuleContext context, HeapGraph heap, List<HeapCollection> candidates, long threshold, CancellationToken cancellationToken)
+    // What each collection keeps alive by itself comes from the dominator tree, which DM0102 shares; for one that keeps
+    // too little alive alone, what it keeps alive with the other collections that hold its items comes from a walk that
+    // does not enter any collection a thread's stack does not hold.
+    private static IEnumerable<Growth> Growing(RuleContext context, HeapGraph heap, List<HeapCollection> candidates, long threshold, CancellationToken cancellationToken)
     {
         HeapDominators dominators = context.Dominators;
         ReferenceGraph graph = dominators.Graph;
@@ -123,6 +98,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
         JointRetention? joint = null;
         foreach (HeapCollection candidate in candidates)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (graph.NodeOf(candidate.Address) is not (>= 0 and var node))
             {
                 continue;

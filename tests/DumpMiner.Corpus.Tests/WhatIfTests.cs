@@ -96,8 +96,9 @@ public sealed class WhatIfTests
     }
 
     /// <summary>
-    /// Removing the collections a growth finding names frees at least what it says they keep alive. When it names other
-    /// collections that hold the items too, removing the collection alone frees less.
+    /// Removing the collections a growth finding names frees at least what it says they keep alive, and exactly that when
+    /// it names one collection that a root holds. When it names other collections that hold the items too, removing the
+    /// collection alone frees less.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
@@ -120,6 +121,7 @@ public sealed class WhatIfTests
             Assert.True(freed >= claimed, $"Cutting {string.Join(", ", fields)} frees {freed:N0} bytes, less than the {claimed:N0} that {growth.Id} claims.");
             if (!HoldsWithOthers(growth))
             {
+                Assert.True(!roots.Contains(fields[0]) || freed == claimed, $"Cutting {fields[0]} frees {freed:N0} bytes, more than the {claimed:N0} that {growth.Id} claims.");
                 continue;
             }
 
