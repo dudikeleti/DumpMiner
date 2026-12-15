@@ -20,12 +20,17 @@ internal static partial class ClrTasks
     private const string RuntimeAsyncValueTaskContinuation = "System.Runtime.CompilerServices.AsyncHelpers+ValueTaskSourceContinuation";
     private const string RuntimeAsyncContinuation = "System.Runtime.CompilerServices.Continuation";
 
+    // How a runtime-async call awaits a task: the task's continuation, which resumes the call's continuations.
+    public const string RuntimeAsyncTaskContinuation = "System.Runtime.CompilerServices.RuntimeAsyncTaskContinuation";
+
     // A task that runs no code of its own and completes when its owner says so, as a TaskCompletionSource's does.
     public const int Promise = 0x400;
 
     public const int Started = 0x10000;
+    private const int DelegateInvoked = 0x20000;
     public const int Faulted = 0x200000;
     public const int Canceled = 0x400000;
+    private const int WaitingOnChildren = 0x800000;
     public const int RanToCompletion = 0x1000000;
     public const int Completed = RanToCompletion | Faulted | Canceled;
 
@@ -45,6 +50,10 @@ internal static partial class ClrTasks
     public static bool IsRuntimeAsync(ClrType type) =>
         type.Name?.StartsWith(RuntimeAsyncTask, StringComparison.Ordinal) == true || type.Name == RuntimeAsyncValueTaskContinuation ||
         ClrMapping.DerivesFrom(type, RuntimeAsyncContinuation);
+
+    /// <summary>Whether a type is a continuation of a runtime-async call, which keeps the locals of one of its methods.</summary>
+    public static bool IsRuntimeAsyncContinuation(ClrType type) =>
+        type.Name is RuntimeAsyncContinuation or RuntimeAsyncValueTaskContinuation || ClrMapping.DerivesFrom(type, RuntimeAsyncContinuation);
 
     /// <summary>
     /// The tasks <paramref name="obj"/> stands for: itself when it is a task, else the tasks in it when it is an array of
@@ -129,6 +138,160 @@ internal static partial class ClrTasks
         BoxedStateMachine().Match(boxTypeName) is { Success: true } match
             ? Subject.Method($"{match.Groups["stateMachine"].Value}.MoveNext").Id
             : null;
+
+    /// <summary>
+    /// Full name of the state machine type a state machine box type runs, such as <c>App.Client+&lt;GetAsync&gt;d__5</c>, as
+    /// SOS's <c>dumpasync</c> prints it; null for any other type.
+    /// </summary>
+    public static string? StateMachineType(string boxTypeName) =>
+        BoxedStateMachine().Match(boxTypeName) is { Success: true } match ? match.Groups["stateMachine"].Value : null;
+
+    /// <summary>
+    /// The state of the state machine in a box (<c>&lt;&gt;1__state</c>): 0 or more while it awaits the await of that
+    /// number, -1 before it starts or while it runs, -2 once it finished; null when it cannot be read.
+    /// </summary>
+    public static int? StateMachineState(ClrObject box) =>
+        StateMachineOf(box) is { } machine && machine.Type.GetFieldByName("<>1__state") is { ElementType: ClrElementType.Int32 } field
+            ? field.Read<int>(machine.Address, machine.Interior)
+            : null;
+
+    /// <summary>
+    /// The awaiter of the await that the state machine in a box is suspended at: the <c>&lt;&gt;u__N</c> field that holds
+    /// a task or value task source, which the compiler clears when the method resumes, so at most one holds one; null
+    /// when none does, as while it awaits <c>Task.Yield</c>.
+    /// </summary>
+    public static Awaiter? CurrentAwaiter(ClrObject box)
+    {
+        if (StateMachineOf(box) is not { } machine)
+        {
+            return null;
+        }
+
+        foreach (ClrInstanceField field in machine.Type.Fields)
+        {
+            if (field.Name?.StartsWith("<>u__", StringComparison.Ordinal) != true || field.Type is not { } type)
+            {
+                continue;
+            }
+
+            if (field.IsObjectReference)
+            {
+                if (field.ReadObject(machine.Address, machine.Interior) is { IsValid: true, IsNull: false, Type: { } objectType } awaiter)
+                {
+                    return new Awaiter(field.Name, awaiter.Address, objectType, AwaitedBy(objectType, awaiter.Address, interior: false));
+                }
+
+                continue;
+            }
+
+            ulong address = field.GetAddress(machine.Address, machine.Interior);
+            if (type.IsValueType && AwaitedBy(type, address, interior: true) is { IsValid: true, IsNull: false } awaited)
+            {
+                return new Awaiter(field.Name, address, type, awaited);
+            }
+        }
+
+        return null;
+    }
+
+    // TaskAwaiter and ConfiguredTaskAwaiter hold their task in m_task; ValueTaskAwaiter and ConfiguredValueTaskAwaiter hold
+    // a ValueTask, whose _obj is its task or IValueTaskSource.
+    private static ClrObject AwaitedBy(ClrType awaiter, ulong address, bool interior)
+    {
+        if (awaiter.GetFieldByName("m_task") is { IsObjectReference: true } task)
+        {
+            return task.ReadObject(address, interior);
+        }
+
+        return awaiter.GetFieldByName("_value") is { Type: { IsValueType: true } valueTask } value &&
+            valueTask.GetFieldByName("_obj") is { IsObjectReference: true } obj
+            ? obj.ReadObject(value.GetAddress(address, interior), interior: true)
+            : default;
+    }
+
+    // A box's StateMachine field holds the state machine: a struct in a release build, an object in a debug one.
+    private static StateMachine? StateMachineOf(ClrObject box)
+    {
+        if (box.Type?.GetFieldByName("StateMachine") is not { } field)
+        {
+            return null;
+        }
+
+        if (field.IsObjectReference)
+        {
+            return field.ReadObject(box.Address, interior: false) is { IsValid: true, IsNull: false, Type: { } type } machine
+                ? new StateMachine(type, machine.Address, Interior: false)
+                : null;
+        }
+
+        return field.Type is { IsValueType: true } structType ? new StateMachine(structType, field.GetAddress(box.Address), Interior: true) : null;
+    }
+
+    /// <summary>The status of a task, as <c>Task.Status</c> derives it from its state flags.</summary>
+    public static AsyncTaskStatus Status(int flags) =>
+        (flags & Faulted) != 0 ? AsyncTaskStatus.Faulted :
+        (flags & Canceled) != 0 ? AsyncTaskStatus.Canceled :
+        (flags & RanToCompletion) != 0 ? AsyncTaskStatus.RanToCompletion :
+        (flags & WaitingOnChildren) != 0 ? AsyncTaskStatus.WaitingForChildrenToComplete :
+        (flags & DelegateInvoked) != 0 ? AsyncTaskStatus.Running :
+        (flags & Started) != 0 ? AsyncTaskStatus.WaitingToRun :
+        (flags & WaitingForActivation) != 0 ? AsyncTaskStatus.WaitingForActivation :
+        AsyncTaskStatus.Created;
+
+    /// <summary>The flags set in a task's state flags, lowest bit first; <paramref name="other"/> gets the bits no flag names.</summary>
+    public static IReadOnlyList<TaskStateBit> Flags(int flags, out int other)
+    {
+        List<TaskStateBit> set = [];
+        other = flags;
+        foreach ((int bit, TaskStateBit flag) in FlagBits)
+        {
+            if ((flags & bit) != 0)
+            {
+                set.Add(flag);
+                other &= ~bit;
+            }
+        }
+
+        return set;
+    }
+
+    private static readonly (int Bit, TaskStateBit Flag)[] FlagBits =
+    [
+        (0x1, TaskStateBit.PreferFairness),
+        (0x2, TaskStateBit.LongRunning),
+        (0x4, TaskStateBit.AttachedToParent),
+        (0x8, TaskStateBit.DenyChildAttach),
+        (0x10, TaskStateBit.HideScheduler),
+        (0x40, TaskStateBit.RunContinuationsAsynchronously),
+        (0x200, TaskStateBit.ContinuationTask),
+        (Promise, TaskStateBit.PromiseTask),
+        (0x1000, TaskStateBit.LazyCancellation),
+        (0x2000, TaskStateBit.QueuedByRuntime),
+        (0x4000, TaskStateBit.DoNotDispose),
+        (Started, TaskStateBit.Started),
+        (DelegateInvoked, TaskStateBit.DelegateInvoked),
+        (0x40000, TaskStateBit.Disposed),
+        (0x80000, TaskStateBit.ExceptionObservedByParent),
+        (0x100000, TaskStateBit.CancellationAcknowledged),
+        (Faulted, TaskStateBit.Faulted),
+        (Canceled, TaskStateBit.Canceled),
+        (WaitingOnChildren, TaskStateBit.WaitingOnChildren),
+        (RanToCompletion, TaskStateBit.RanToCompletion),
+        (WaitingForActivation, TaskStateBit.WaitingForActivation),
+        (0x4000000, TaskStateBit.CompletionReserved),
+        (0x10000000, TaskStateBit.WaitCompletionNotification),
+        (0x20000000, TaskStateBit.ExecutionContextIsNull),
+        (0x40000000, TaskStateBit.TaskScheduledWasFired),
+    ];
+
+    private readonly record struct StateMachine(ClrType Type, ulong Address, bool Interior);
+
+    /// <summary>The awaiter a state machine is suspended at.</summary>
+    /// <param name="Field">The state machine's field that holds it, such as <c>&lt;&gt;u__1</c>.</param>
+    /// <param name="Address">Where it is: inside the box for a struct, as SOS's <c>dumpasync</c> prints it, else the object.</param>
+    /// <param name="Type">Its type.</param>
+    /// <param name="Awaited">The task or value task source it holds.</param>
+    internal readonly record struct Awaiter(string Field, ulong Address, ClrType Type, ClrObject Awaited);
 
     [GeneratedRegex(@"\+(?:DebugFinalizable)?AsyncStateMachineBox<(?<stateMachine>.+)>$", RegexOptions.ExplicitCapture)]
     private static partial Regex BoxedStateMachine();

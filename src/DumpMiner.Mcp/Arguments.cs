@@ -97,14 +97,28 @@ internal sealed record ListThreadsArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("Most groups of threads to return (1-200, default 20).")]
+    [Description("groups, the default, lists the live managed threads grouped by identical stack; table lists every thread in a row, as SOS's clrthreads does: running and ended threads the runtime knows, then OS threads it does not, with OS ID, roles, state, GC mode and current exception.")]
+    public ThreadsView View { get; init; } = ThreadsView.Groups;
+
+    [Description("Most groups of threads, or rows of the table, to return (1-200, default 20).")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
-    [Description("Most stack frames to return per group, innermost first (1-200, default 30).")]
+    [Description("Most stack frames to return per group, innermost first (1-200, default 30); the table lists no frames.")]
     public int MaxFrames { get; init; } = Limits.DefaultFrames;
 
     [Description("nextCursor of the previous page, to get the next one.")]
     public string? Cursor { get; init; }
+}
+
+/// <summary>What <c>list_threads</c> returns.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<ThreadsView>))]
+internal enum ThreadsView
+{
+    /// <summary>The live managed threads grouped by identical stack.</summary>
+    Groups,
+
+    /// <summary>Every thread in a row of a table.</summary>
+    Table,
 }
 
 /// <summary>Arguments of <c>list_locks</c>.</summary>
@@ -306,6 +320,72 @@ internal sealed record ListExceptionsArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>get_threadpool</c>.</summary>
+internal sealed record GetThreadPoolArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only the work items of this queue: high-priority, global, low-priority, assignable or local; omit for every queue.")]
+    public WorkQueueKind? Queue { get; init; }
+
+    [Description("Only the work items that will run this method, as Namespace.Type.Method, as callbacks names it.")]
+    public string? Callback { get; init; }
+
+    [Description("Most work items to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>list_timers</c>.</summary>
+internal sealed record ListTimersArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only timers of this kind: timer, timers-timer, periodic-timer, task-delay or cancel-after; omit for every kind.")]
+    public TimerKind? Kind { get; init; }
+
+    [Description("Only the timers that call this method, as Namespace.Type.Method, as callbacks names it.")]
+    public string? Callback { get; init; }
+
+    [Description("Most timers to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>list_async</c>.</summary>
+internal sealed record ListAsyncArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only chains with a call of this async method, as Namespace.Type.Method, as methods names it.")]
+    public string? Method { get; init; }
+
+    [Description("Only the chain with the task or state machine box at this address (0x...).")]
+    public string? Address { get; init; }
+
+    [Description("Also chains of tasks with no async method call, as SOS's dumpasync --tasks lists them.")]
+    public bool IncludeTaskOnlyChains { get; init; }
+
+    [Description("Only chains that no root reaches, which nothing can resume.")]
+    public bool GarbageOnly { get; init; }
+
+    [Description("Most chains to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("Most frames of each chain (1-200, default 30); frameCount says how many it has.")]
+    public int MaxFrames { get; init; } = Limits.DefaultFrames;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>get_object</c>.</summary>
 internal sealed record GetObjectArguments
 {
@@ -369,8 +449,11 @@ internal sealed record GetStackArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("The thread's managed ID, as list_threads, list_locks and findings give it.")]
-    public required int Thread { get; init; }
+    [Description("The thread's managed ID, as list_threads, list_locks and findings give it. Give it or osThread.")]
+    public int? Thread { get; init; }
+
+    [Description("Instead of thread, the thread's operating system ID: 0x followed by hexadecimal digits, as native debuggers and crash reports print it, or decimal digits, as osThreadId in list_threads. An OS thread the runtime has no record of returns its row and no frames.")]
+    public string? OsThread { get; init; }
 
     [Description("Most frames to return, innermost first (1-200, default 20).")]
     public int MaxItems { get; init; } = Limits.DefaultItems;

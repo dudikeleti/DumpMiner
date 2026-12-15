@@ -23,6 +23,9 @@ import type {
     TypeReport,
     WhatIfReport,
     WhatIsReport,
+    ThreadPoolReport,
+    TimerReport,
+    AsyncReport,
 } from '../host/protocol';
 
 /**
@@ -50,7 +53,10 @@ export type Query =
     | { readonly method: 'segments' }
     | { readonly method: 'runtime'; readonly type: string | null }
     | { readonly method: 'whatis'; readonly value: string }
-    | { readonly method: 'read-memory'; readonly address: string; readonly length: number; readonly unit: MemoryUnit };
+    | { readonly method: 'read-memory'; readonly address: string; readonly length: number; readonly unit: MemoryUnit }
+    | { readonly method: 'threadpool'; readonly skip: number }
+    | { readonly method: 'timers'; readonly skip: number }
+    | { readonly method: 'async'; readonly skip: number; readonly tasks: boolean };
 
 interface Results {
     threads: ThreadReport;
@@ -74,6 +80,9 @@ interface Results {
     runtime: RuntimeReport;
     whatis: WhatIsReport;
     'read-memory': MemoryReadReport;
+    threadpool: ThreadPoolReport;
+    timers: TimerReport;
+    async: AsyncReport;
 }
 
 export type ResultOf<Q extends Query> = Results[Q['method']];
@@ -136,6 +145,12 @@ export const ask = {
         length,
         unit,
     }),
+    /** The thread pool's counters and threads, and a page of its queued work items. */
+    threadpool: (skip = 0): QueryOf<'threadpool'> => ({ method: 'threadpool', skip }),
+    /** A page of the timers in the timer queues. */
+    timers: (skip = 0): QueryOf<'timers'> => ({ method: 'timers', skip }),
+    /** A page of the chains of async calls; `tasks` adds the chains with no async method, as `dumpasync --tasks` does. */
+    async: (skip = 0, tasks = false): QueryOf<'async'> => ({ method: 'async', skip, tasks }),
 } as const satisfies { [M in Query['method']]: (...args: never[]) => QueryOf<M> };
 
 /** The answer to a query, a new object on every change. */
@@ -348,6 +363,12 @@ export class ExploreSession {
                 return this.#client.whatis({ handle, value: query.value }, signal);
             case 'read-memory':
                 return this.#client.readMemory({ handle, address: query.address, length: query.length, unit: query.unit }, signal);
+            case 'threadpool':
+                return this.#client.threadPool({ handle, skip: query.skip, top: PAGE }, signal);
+            case 'timers':
+                return this.#client.timers({ handle, skip: query.skip, top: PAGE }, signal);
+            case 'async':
+                return this.#client.asyncCalls({ handle, skip: query.skip, top: PAGE, ...(query.tasks ? { includeTaskOnlyChains: true } : {}) }, signal);
         }
     }
 

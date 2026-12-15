@@ -4,6 +4,7 @@
   "status": "partial",
   "reasonCode": null,
   "threads": 3,
+  "view": "groups",
   "page": {
     "total": 2,
     "truncated": true,
@@ -41,6 +42,7 @@
       "frameCountIsLowerBound": true
     }
   ],
+  "threadList": null,
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,

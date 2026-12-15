@@ -30,9 +30,12 @@ import type { ThreadReport } from '../generated/thread-report';
 import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 import type { WhatIsReport } from '../generated/whatis-report';
+import type { ThreadPoolReport } from '../generated/threadpool-report';
+import type { TimerReport } from '../generated/timer-report';
+import type { AsyncReport } from '../generated/async-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '15';
+export const PROTOCOL_VERSION = '17';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -51,6 +54,11 @@ export type {
 };
 export type { MemoryReadReport, MetadataReport, ReproduceReport, WhatIsReport };
 export type MemoryUnit = MemoryReadReport['unit'];
+export type { AsyncReport, ThreadPoolReport, TimerReport };
+export type QueuedWorkItem = NonNullable<ThreadPoolReport['workItems']>['items'][number];
+export type QueuedTimer = NonNullable<TimerReport['timers']>['items'][number];
+export type AsyncChain = NonNullable<AsyncReport['chains']>['items'][number];
+export type AsyncFrame = AsyncChain['frames'][number];
 export type ReproducedFrame = ReproduceReport['frames'][number];
 export type MetadataTypeEntry = NonNullable<MetadataReport['types']>['items'][number];
 export type MetadataType = NonNullable<MetadataReport['type']>;
@@ -69,6 +77,8 @@ export type GCHandle = NonNullable<HandleReport['handles']>['items'][number];
 export type Finalizable = NonNullable<FinalizerQueueReport['objects']>['items'][number];
 export type HeapSegment = SegmentReport['segments'][number];
 export type ThreadGroup = ThreadReport['groups'][number];
+export type ThreadDetails = ThreadReport['threadList'][number];
+export type ThreadRole = ThreadDetails['roles'][number];
 export type ThreadFrame = ThreadGroup['frames'][number];
 export type StackFrame = NonNullable<StackReport['frames']>['items'][number];
 export type StackRoot = NonNullable<StackFrame['roots']>[number];
@@ -78,6 +88,7 @@ export type HeldLock = LockReport['locks'][number];
 export type ObjectField = NonNullable<ObjectReport['fields']>[number];
 export type ArrayElement = NonNullable<ObjectReport['elements']>['items'][number];
 export type RootPath = NonNullable<RootPathReport['roots']>['items'][number];
+export type StackRootSlot = NonNullable<RootPath['stackSlots']>[number];
 export type LoadedModule = ModuleReport['modules'][number];
 export type Statement = Explanation['statements'][number];
 export type TypeChange = DiffReport['types']['items'][number];
@@ -191,8 +202,10 @@ export interface MethodParams {
 /** Parameters of the engine's `stack` method on an open dump. */
 export interface StackParams {
     handle: string;
-    /** The thread's managed ID. */
-    thread: number;
+    /** The thread's managed ID; give it or `osThread`. */
+    thread?: number;
+    /** Instead of `thread`, the thread's operating system ID. */
+    osThread?: number;
     skip?: number;
     /** How many frames to list after `skip`; 0 for all. */
     top?: number;
@@ -276,6 +289,34 @@ export interface ExceptionsParams {
     skip?: number;
     /** How many exceptions to list after `skip`; 0 for all. */
     top?: number;
+}
+
+/** Parameters of the engine's `threadpool` method on an open dump. */
+export interface ThreadPoolParams {
+    handle: string;
+    skip?: number;
+    /** How many queued work items to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `timers` method on an open dump. */
+export interface TimersParams {
+    handle: string;
+    skip?: number;
+    /** How many timers to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `async` method on an open dump. */
+export interface AsyncParams {
+    handle: string;
+    /** Also chains with no state machine, as SOS's `dumpasync --tasks` lists them. */
+    includeTaskOnlyChains?: boolean;
+    skip?: number;
+    /** How many chains to list after `skip`; 0 for all. */
+    top?: number;
+    /** How many frames of each chain to list; 0 for all. */
+    maxFrames?: number;
 }
 
 /** Parameters of the host's `saveModules` method. */
@@ -537,6 +578,9 @@ export const Methods = {
     finalizer: 'finalizer',
     segments: 'segments',
     exceptions: 'exceptions',
+    threadPool: 'threadpool',
+    timers: 'timers',
+    async: 'async',
     object: 'object',
     compareObjects: 'compare-objects',
     stack: 'stack',

@@ -85,6 +85,23 @@ public static class EngineProtocol
     public const string Exceptions = "exceptions";
 
     /// <summary>
+    /// Reads the open dump's thread pool: its counters, threads and the work items in its queues:
+    /// <see cref="ThreadPoolOptions"/> in, <see cref="ThreadPoolReport"/> out.
+    /// </summary>
+    public const string ThreadPool = "threadpool";
+
+    /// <summary>
+    /// Lists the timers in the open dump's timer queues: <see cref="TimerOptions"/> in, <see cref="TimerReport"/> out.
+    /// </summary>
+    public const string Timers = "timers";
+
+    /// <summary>
+    /// Lists the chains of async calls on the open dump's heap: <see cref="AsyncOptions"/> in, <see cref="AsyncReport"/>
+    /// out. An address that is not 0x and hexadecimal digits fails with invalid parameters.
+    /// </summary>
+    public const string Async = "async";
+
+    /// <summary>
     /// Reads one object of the open dump's heap: <see cref="ObjectRequest"/> in, <see cref="ObjectReport"/> out. An
     /// address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
     /// </summary>
@@ -97,8 +114,8 @@ public static class EngineProtocol
     public const string CompareObjects = "compare-objects";
 
     /// <summary>
-    /// Reads one thread's stack: <see cref="StackRequest"/> in, <see cref="StackReport"/> out. A managed thread ID the
-    /// dump does not have fails with <see cref="ErrorCode.UnknownThread"/>.
+    /// Reads one thread's stack, by its managed or operating system ID: <see cref="StackRequest"/> in,
+    /// <see cref="StackReport"/> out. A thread the dump does not have fails with <see cref="ErrorCode.UnknownThread"/>.
     /// </summary>
     public const string Stack = "stack";
 
@@ -498,8 +515,11 @@ public sealed record CompareObjectsRequest
 /// <summary>Parameters of <see cref="EngineProtocol.Stack"/>.</summary>
 public sealed record StackRequest
 {
-    /// <summary>The thread's managed ID.</summary>
-    public required int Thread { get; init; }
+    /// <summary>The thread's managed ID; null when <see cref="OSThread"/> names the thread.</summary>
+    public int? Thread { get; init; }
+
+    /// <summary>Instead of <see cref="Thread"/>, the thread's operating system ID.</summary>
+    public uint? OSThread { get; init; }
 
     /// <summary>Number of frames to leave out first, from the innermost.</summary>
     public int Skip { get; init; }
@@ -562,6 +582,9 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(HandleOptions))]
 [JsonSerializable(typeof(FinalizerQueueOptions))]
 [JsonSerializable(typeof(ExceptionListOptions))]
+[JsonSerializable(typeof(ThreadPoolOptions))]
+[JsonSerializable(typeof(TimerOptions))]
+[JsonSerializable(typeof(AsyncOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
 [JsonSerializable(typeof(CompareObjectsRequest))]
 [JsonSerializable(typeof(StackRequest))]

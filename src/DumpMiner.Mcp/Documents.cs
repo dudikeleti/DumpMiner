@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
@@ -246,11 +247,25 @@ public sealed record ThreadList
     /// <summary>Number of live managed threads in all groups.</summary>
     public required int Threads { get; init; }
 
-    /// <summary>Where this page is in the whole list of groups.</summary>
+    /// <summary>What this result lists: <c>groups</c> or <c>table</c>, as asked.</summary>
+    public required string View { get; init; }
+
+    /// <summary>Where this page is in the whole list of groups, or of the table's rows.</summary>
     public required Page Page { get; init; }
 
-    /// <summary>The groups on this page, most threads first. A group's stack signature is also in the evidence of <c>analyze_dump</c>.</summary>
+    /// <summary>
+    /// The groups on this page, most threads first; empty in the table view. A group's stack signature is also in the
+    /// evidence of <c>analyze_dump</c>.
+    /// </summary>
     public required IReadOnlyList<ThreadGroupEvidence> Groups { get; init; }
+
+    /// <summary>
+    /// The rows of the thread table on this page, as SOS's <c>clrthreads</c> lists threads: those the runtime knows,
+    /// running or ended, then the OS threads it does not; null in the groups view. A thread's name is withheld unless
+    /// the user started the server with --include-object-contents.
+    /// </summary>
+    [JsonPropertyName("threadList")]
+    public required IReadOnlyList<ThreadDetails>? Rows { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
@@ -683,6 +698,138 @@ public sealed record ExceptionListView
 }
 
 /// <summary>
+/// Result of <c>get_threadpool</c>: the thread pool's counters and threads, its queues, what the queued work items run,
+/// and one page of them.
+/// </summary>
+public sealed record ThreadPoolView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete; partial when the queues were not read, or another runtime in the dump could not be opened; failed when no runtime could be opened.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the queues, or nothing, were read, such as <c>heap-not-in-dump</c>; null when all was read.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The runtime's counters of the pool's workers, as SOS's <c>threadpool</c> prints them; null when the runtime shows none.</summary>
+    public required ThreadPoolCountersView? Counters { get; init; }
+
+    /// <summary>The pool's threads that are alive.</summary>
+    public required IReadOnlyList<ThreadPoolThreadView> Threads { get; init; }
+
+    /// <summary>The pool's queues, the global ones first, then each worker's local queue; null when they were not read.</summary>
+    public required IReadOnlyList<WorkQueueView>? Queues { get; init; }
+
+    /// <summary>The work items in all queues; null when the queues were not read.</summary>
+    public required long? QueuedWorkItems { get; init; }
+
+    /// <summary>All queued work items grouped by what they will run, most first.</summary>
+    public required IReadOnlyList<WorkItemGroup> Callbacks { get; init; }
+
+    /// <summary>Where this page is in the list of the work items that pass the filters; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The work items on this page, in queue order.</summary>
+    public required IReadOnlyList<QueuedWorkItemView> WorkItems { get; init; }
+
+    /// <summary>What the result lacks and why.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>list_timers</c>: the timers in the runtime's timer queues, grouped by what they call, and one page of them.</summary>
+public sealed record TimerListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete; partial when a list of timers was damaged or another runtime could not be opened; failed when the queues were not read.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the queues were not read, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The timers that have not been disposed.</summary>
+    public required int Count { get; init; }
+
+    /// <summary>Those of them that fire again after they fire.</summary>
+    public required int Periodic { get; init; }
+
+    /// <summary>The timer queues that hold timers, with how many timers each list holds.</summary>
+    public required IReadOnlyList<TimerQueueView> Queues { get; init; }
+
+    /// <summary>All timers grouped by what they are and what they call, most first.</summary>
+    public required IReadOnlyList<TimerGroup> Callbacks { get; init; }
+
+    /// <summary>Where this page is in the list of the timers that pass the filters; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The timers on this page, as SOS's <c>timerinfo</c> lists them.</summary>
+    public required IReadOnlyList<TimerView> Timers { get; init; }
+
+    /// <summary>What the result lacks and why.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// Result of <c>list_async</c>: the async methods with calls in progress, and one page of the chains of async calls, as
+/// SOS's <c>dumpasync</c> prints them.
+/// </summary>
+public sealed record AsyncListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not read.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not read, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The tasks on the heap that have not completed, by kind.</summary>
+    public required AsyncCounts Counts { get; init; }
+
+    /// <summary>The async methods with calls that have not completed, most calls first.</summary>
+    public required IReadOnlyList<AsyncMethodGroup> Methods { get; init; }
+
+    /// <summary>Where this page is in the list of the chains that pass the filters, the longest first; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The chains on this page, each with its first maxFrames frames.</summary>
+    public required IReadOnlyList<AsyncChain> Chains { get; init; }
+
+    /// <summary>What the result lacks and why.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
 /// Result of <c>get_method</c>: one method of the dump, with how it was compiled, where its native code is, which native
 /// code each IL offset became, and one page of either its IL, with its exception clauses and locals, or its native
 /// instructions.
@@ -948,8 +1095,17 @@ public sealed record StackView
     /// <summary>Why the stack was not read; null when it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
-    /// <summary>The thread; null when the stack was not read.</summary>
+    /// <summary>The thread; null when the stack was not read, and for an OS thread the runtime has no record of (<c>threadNote</c>).</summary>
     public required StackThread? Thread { get; init; }
+
+    /// <summary>
+    /// The thread's row of the thread table, as <c>list_threads</c> with view table gives it; null when the stack was not
+    /// read. Its name is withheld unless the user started the server with --include-object-contents.
+    /// </summary>
+    public required ThreadDetails? ThreadDetails { get; init; }
+
+    /// <summary>Why a thread was found but no frames are listed: <c>no-runtime-thread</c>, an OS thread the runtime has no record of; null otherwise.</summary>
+    public required StackThreadNote? ThreadNote { get; init; }
 
     /// <summary>Where this page is in the thread's frames; null when the stack was not read.</summary>
     public required Page? Page { get; init; }

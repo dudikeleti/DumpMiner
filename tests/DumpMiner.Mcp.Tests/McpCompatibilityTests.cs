@@ -198,8 +198,10 @@ public sealed class McpCompatibilityTests
                     Status = report.Status,
                     ReasonCode = null,
                     Threads = 3,
+                    View = "groups",
                     Page = new Page { Total = 2, Truncated = true, NextCursor = "c1" },
                     Groups = [(ThreadGroupEvidence)redactor.Evidence(report.Evidence["E1"], maxFrames: 2)],
+                    Rows = null,
                     Redactions = redactor.Redactions,
                     Next = [Next("list_threads", "More groups of threads follow.", ("cursor", "c1"), ("maxItems", 1), ("maxFrames", 2))],
                 },
@@ -370,6 +372,67 @@ public sealed class McpCompatibilityTests
                     ],
                 },
                 McpJsonContext.Default.ExceptionListView),
+            "mcp-threadpool-view" => Serialize(
+                new ThreadPoolView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Counters = CliGolden<ThreadPoolReport>("threadpool-report").Counters,
+                    Threads = CliGolden<ThreadPoolReport>("threadpool-report").Threads,
+                    Queues = CliGolden<ThreadPoolReport>("threadpool-report").Queues,
+                    QueuedWorkItems = 3,
+                    Callbacks = CliGolden<ThreadPoolReport>("threadpool-report").Callbacks,
+                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    WorkItems = [.. CliGolden<ThreadPoolReport>("threadpool-report").WorkItems!.Items.Take(2)],
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("get_threadpool", "More work items follow.", ("cursor", "c2"), ("maxItems", 2)),
+                        Next("list_threads", "See what the running workers are doing."),
+                    ],
+                },
+                McpJsonContext.Default.ThreadPoolView),
+            "mcp-timer-list" => Serialize(
+                new TimerListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Count = 2,
+                    Periodic = 2,
+                    Queues = CliGolden<TimerReport>("timer-report").Queues,
+                    Callbacks = CliGolden<TimerReport>("timer-report").Callbacks,
+                    Page = new Page { Total = 2, Truncated = true, NextCursor = "c1" },
+                    Timers = [.. CliGolden<TimerReport>("timer-report").Timers!.Items.Take(1)],
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_timers", "More timers follow.", ("cursor", "c1"), ("maxItems", 1)),
+                        Next("get_object", "See the object the first timer's callback runs on.", ("address", "0x7fe131c48fa0")),
+                    ],
+                },
+                McpJsonContext.Default.TimerListView),
+            "mcp-async-list" => Serialize(
+                new AsyncListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Counts = CliGolden<AsyncReport>("async-report").Counts,
+                    Methods = CliGolden<AsyncReport>("async-report").Methods,
+                    Page = new Page { Total = 1, Truncated = false, NextCursor = null },
+                    Chains = CliGolden<AsyncReport>("async-report").Chains!.Items,
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("find_roots", "See what keeps the first chain's first task alive.", ("address", "0x7f16a9c108b0"))],
+                },
+                McpJsonContext.Default.AsyncListView),
             "mcp-object-view" => Serialize(
                 new ObjectView
                 {
@@ -446,6 +509,29 @@ public sealed class McpCompatibilityTests
                         StackLimit = null,
                         CurrentException = null,
                     },
+                    ThreadDetails = redactor.Thread(new ThreadDetails
+                    {
+                        ManagedThreadId = 7,
+                        OSThreadId = 1_526,
+                        DebuggerIndex = 9,
+                        Address = "0x55c41f503050",
+                        Name = ".NET TP Worker",
+                        Roles = [ThreadRole.ThreadPoolWorker],
+                        IsAlive = true,
+                        State = "0x3021220",
+                        StateFlags = [ThreadStateBit.LegalToJoin, ThreadStateBit.Background, ThreadStateBit.ClrOwns, ThreadStateBit.FullyInitialized, ThreadStateBit.ThreadPoolWorker, ThreadStateBit.Interruptible],
+                        GcMode = ThreadGcMode.Preemptive,
+                        LockCount = -1,
+                        Apartment = ThreadApartment.None,
+                        IsBackground = true,
+                        CurrentException = null,
+                        StackBase = null,
+                        StackLimit = null,
+                        AllocationContext = new ThreadAllocationContext("0x7f16a9c174f0", "0x7f16a9c19050"),
+                        Domain = "0x55dd81f5a5b0",
+                        StackSignature = "0f1e2d3c4b5a6978",
+                    }),
+                    ThreadNote = null,
                     Page = new Page { Total = 14, Truncated = true, NextCursor = "c1" },
                     Frames =
                     [
@@ -712,6 +798,32 @@ public sealed class McpCompatibilityTests
                             ],
                             OmittedAfter = null,
                             Signature = "05a8be1074ad9528",
+                            Thread = null,
+                            StackSlots = null,
+                            StackSlotsNote = null,
+                        },
+                        new RootPath
+                        {
+                            Root = new PathRoot { Kind = RootKind.Stack, Name = "stack of thread 4" },
+                            Length = 1,
+                            Steps = [new PathStep { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry", Field = null }],
+                            OmittedAfter = null,
+                            Signature = "9c696bb08c07918e",
+                            Thread = new ThreadRef { ManagedThreadId = 4, OSThreadId = 0x6d5 },
+                            StackSlots =
+                            [
+                                new StackRootSlot
+                                {
+                                    FrameIndex = 4,
+                                    Frame = "Shop.Ledger.Transfer",
+                                    Method = new MethodRef { Name = "Shop.Ledger.Transfer", Signature = "Shop.Ledger.Transfer(Shop.Account, Shop.Account)", Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f2baa738bd0" },
+                                    StackPointer = "0x7f1eee119b10",
+                                    InstructionPointer = "0x7f2baa0b4492",
+                                    Root = new StackRoot("0x7f1eee119b80", "rbp-0x30", new ObjectRef { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false),
+                                    Length = 1,
+                                },
+                            ],
+                            StackSlotsNote = null,
                         },
                     ],
                     Redactions = redactor.Redactions,
