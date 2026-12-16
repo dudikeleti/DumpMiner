@@ -247,7 +247,12 @@ See [Retained size and owners](retained-report.md).
 | `--json` | Same as `--format json` ([`retained-report.schema.json`](../schemas/0.2/retained-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many roots and owners; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many of the largest roots, and as many of the largest owners, first. Default: 0. |
 | `--min-bytes <n>` | List only roots and owners that retain at least this many bytes. Default: 1048576. |
+
+`roots` and `owners` are [pages](#pages-of-a-list) of every root and owner that
+retains `--min-bytes`, largest first. An owner names its parent by signature;
+the parent is on the same page or an earlier one.
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
 `failed` report that has no heap, when no runtime could be opened or the dump
@@ -268,7 +273,11 @@ what would keep the rest alive. See [What if](whatif-report.md).
 | `--json` | Same as `--format json` ([`whatif-report.schema.json`](../schemas/0.2/whatif-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many freed types and owners; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many of the freed types, and as many of the owners, that free or retain the most first. Default: 0. |
 | `--min-bytes <n>` | List only freed types and owners of at least this many bytes. Default: 1048576. |
+
+`freed.types` and `owners` are [pages](#pages-of-a-list) of every freed type and
+owner of at least `--min-bytes`, largest first.
 
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`. A cut that matches no reference in the dump fails with
@@ -1262,8 +1271,9 @@ metadata token (`0x02...`; none for an array), its header, and
   `VoidTaskResult` of a `Task` that returns nothing), `too-deep` (it lies inside
   three other structs, `a.b.c.d`), or `type-not-described` (the dump does not
   describe its type);
-- for an array, its elements, in storage order; an element of an array of
-  structs as its fields, none for a struct with no fields, or with a
+- for an array, its elements, in storage order, as a
+  [list](#pages-of-a-list) whose `total` is the array's length; an element of
+  an array of structs as its fields, none for a struct with no fields, or with a
   `structNote` that says why they were not read: `type-not-described`, or
   `not-located` when the runtime does not say where the elements start;
 - for a string, its text;
@@ -1272,7 +1282,8 @@ metadata token (`0x02...`; none for an array), its header, and
   the three the runtime preallocates, has no stack;
 - for a delegate, also the methods it calls, in the order it calls them (a
   multicast delegate, such as an event with several subscribers, calls one per
-  entry of its invocation list): `invocationCount`, then for each `index`, the
+  entry of its invocation list): `invocations`, a [list](#pages-of-a-list)
+  whose `total` is the number of methods it calls, with for each `index` the
   `delegate` that holds the method (the delegate itself, or the entry of the
   list), the `method` (name, signature, module, metadata token and method
   descriptor), `isStatic`, and the `target`, the object the delegate holds in
@@ -1393,7 +1404,8 @@ bits.
 - Two arrays of one type, or two arrays of references, compare element by
   element, every element of both. The report lists the elements that differ, and
   each index only one array has, from `--element-offset` on, at most
-  `--max-elements` of them; `nextElement` is where the next ones start.
+  `--max-elements` of them: `elements` is a [page](#pages-of-a-list) of them
+  all, and `nextElement` the index where the next ones start.
 - Two strings compare by their characters. The report gives their lengths and
   the index where they first differ, never their text.
 - Objects of other kinds, such as a string and an array, are not compared:
@@ -1664,13 +1676,15 @@ a collection of its generation frees, after running its finalizer if it has
 one. Objects in frozen segments, such as string literals, are the exception: the
 garbage collector never frees them. An object held only by the locals of a
 thread whose stack could not be read also reads as not live;
-`unscannedThreadStacks` counts such threads.
+`unscannedThreadStacks` counts such threads. `roots` is a
+[page](#pages-of-a-list) of every root that reaches the object, nearest first.
 
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`root-path-report.schema.json`](../schemas/0.2/root-path-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--skip <n>` | Leave out this many of the nearest roots first. Default: 0. |
 | `--max-paths <n>` | Show at most this many roots; 0 shows all. Default: 10. |
 | `--max-steps <n>` | Show at most this many steps of each chain, a third of them (rounded down) nearest the root and the rest nearest the object; 0 shows all. `omittedAfter` says where steps were left out. Default: 30. |
 
@@ -1702,7 +1716,7 @@ that no root reaches are not listed (`live` false, `roots` and `referrers` null)
 | `--json` | Same as `--format json` ([`referrer-report.schema.json`](../schemas/0.2/referrer-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--type <name>` | List only the referrers of this type, by its full name as `byType` gives it. Every referrer is still counted by type. |
-| `--skip <n>` | Skip this many referrers, to list the next page. Default: 0. |
+| `--skip <n>` | Leave out this many referrers first. Default: 0. |
 | `--top <n>` | List at most this many referrers; 0 lists all. Default: 50. |
 
 It builds the heap's reference graph as `roots` does, takes the same DAC and
@@ -1856,14 +1870,18 @@ is installed. The name is one of:
 
 ## Pages of a list
 
-A list that `--skip` and `--top` can shorten is an object in a JSON report:
-`items` is the page, `total` the number of items in the whole list, after any
-filter such as `--name`, `skip` the number left out before the page (`--skip`,
-or `total` when `--skip` is past the end), and `truncated` whether items follow
-the page. A type's members, in `metadata`, keep their kinds apart: the object
-holds `fields`, `methods`, `properties`, `events` and `nestedTypes` in place of
-`items`, paged as one list in that order. A list no option shortens is a plain
-array.
+A list that options page through is an object in a JSON report: `items` is
+the page, `total` the number of items in the whole list, after any filter such
+as `--name` or `--min-bytes`, `skip` the number left out before the page
+(`--skip`, or `--element-offset` for the elements of an array and the methods
+of a delegate in `object`; in `compare-objects`, the elements that differ
+before the index `--element-offset` gives; `total` when it is past the end),
+and `truncated` whether items follow the page. A type's members, in
+`metadata`, keep their kinds apart: the object holds `fields`, `methods`,
+`properties`, `events` and `nestedTypes` in place of `items`, paged as one list
+in that order. A list no option pages through is a plain array; the steps of a
+chain in `roots`, which `--max-steps` shortens in the middle, say where with
+`omittedAfter`.
 
 ## Exit codes
 

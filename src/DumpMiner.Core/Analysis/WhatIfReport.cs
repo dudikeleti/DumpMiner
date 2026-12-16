@@ -76,9 +76,10 @@ public sealed record FreedObjects(long Objects, long Bytes, FreedTypes Types);
 
 /// <summary>Freed types, most bytes first, then by name.</summary>
 /// <param name="Total">Number of types with at least the minimum of freed bytes.</param>
-/// <param name="Truncated">Whether <see cref="Items"/> holds fewer than <see cref="Total"/>.</param>
-/// <param name="Items">The types.</param>
-public sealed record FreedTypes(int Total, bool Truncated, IReadOnlyList<FreedType> Items);
+/// <param name="Skip">Number of types before the first of <see cref="Items"/>; at most <see cref="Total"/>.</param>
+/// <param name="Truncated">Whether types follow the last of <see cref="Items"/>.</param>
+/// <param name="Items">The types listed.</param>
+public sealed record FreedTypes(int Total, int Skip, bool Truncated, IReadOnlyList<FreedType> Items);
 
 /// <summary>The freed objects of one type.</summary>
 /// <param name="Type">The type, as the dump names it.</param>

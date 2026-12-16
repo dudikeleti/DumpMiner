@@ -130,23 +130,22 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         int length = array.Length;
         ClrType? elementType = arrayType.ComponentType;
         ClrElementType kind = elementType?.ElementType ?? UnknownElementKind(arrayType);
-        int first = Math.Min(options.ElementOffset, length);
-        int end = options.MaxElements == 0 ? length : (int)Math.Min(length, (long)first + options.MaxElements);
+        ListPage page = ListPage.Of(length, options.ElementOffset, options.MaxElements);
 
         // When the runtime cannot say where the elements start, every element reads as unreadable.
         ulong start = FirstElement(obj, arrayType, length);
         ulong componentSize = (ulong)arrayType.ComponentSize;
         bool located = start != 0;
 
-        List<ArrayElement> items = new(Math.Min(end - first, MaxInitialElements));
-        for (int index = first; index < end; index++)
+        List<ArrayElement> items = new(Math.Min(page.Count, MaxInitialElements));
+        for (int index = page.Skip; index < page.Skip + page.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             ulong address = located ? start + (componentSize * (ulong)index) : 0;
             items.Add(Element(kind, elementType, index, address, checkTarget: elementType is null));
         }
 
-        return new ArrayElements(length, elementType?.Name, end < length, items);
+        return new ArrayElements(elementType?.Name, length, page.Skip, page.Truncated, items);
     }
 
     /// <summary>

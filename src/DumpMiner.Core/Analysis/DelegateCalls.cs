@@ -9,10 +9,15 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Analysis;
 
 /// <summary>What a delegate calls: one method, or the invocation list of a multicast delegate.</summary>
-/// <param name="InvocationCount">Number of methods the delegate calls; 1 when it is not multicast.</param>
-/// <param name="Truncated">Whether the invocation list goes on past <see cref="Invocations"/>.</param>
-/// <param name="Invocations">The methods it calls, in the order it calls them, from the requested position.</param>
-public sealed record DelegateCalls(long InvocationCount, bool Truncated, IReadOnlyList<DelegateInvocation> Invocations);
+/// <param name="Invocations">The methods it calls, in the order it calls them.</param>
+public sealed record DelegateCalls(DelegateInvocations Invocations);
+
+/// <summary>The methods a delegate calls, in the order it calls them, from the requested position.</summary>
+/// <param name="Total">Number of methods the delegate calls; 1 when it is not multicast.</param>
+/// <param name="Skip">Number of methods before the first of <see cref="Items"/>; at most <see cref="Total"/>.</param>
+/// <param name="Truncated">Whether the invocation list goes on past <see cref="Items"/>.</param>
+/// <param name="Items">The methods listed.</param>
+public sealed record DelegateInvocations(long Total, int Skip, bool Truncated, IReadOnlyList<DelegateInvocation> Items);
 
 /// <summary>One method a delegate calls.</summary>
 /// <param name="Index">Position in the invocation list, from 0.</param>
@@ -101,9 +106,10 @@ internal static class DelegateCallReader
         }
 
         long count = ClrDelegates.InvocationCount(obj, layout);
-        IEnumerable<(int Index, ClrObject Delegate)> entries = ClrDelegates.Entries(obj, layout, options.ElementOffset);
+        int skip = (int)Math.Min(options.ElementOffset, count);
+        IEnumerable<(int Index, ClrObject Delegate)> entries = ClrDelegates.Entries(obj, layout, skip);
         DelegateInvocation[] invocations = [.. (options.MaxElements == 0 ? entries : entries.Take(options.MaxElements)).Select(e => Invocation(e.Index, e.Delegate, layout))];
-        return new DelegateCalls(count, options.ElementOffset + invocations.Length < count, invocations);
+        return new DelegateCalls(new DelegateInvocations(count, skip, skip + invocations.Length < count, invocations));
     }
 
     private static DelegateInvocation Invocation(int index, ClrObject entry, DelegateLayout layout)

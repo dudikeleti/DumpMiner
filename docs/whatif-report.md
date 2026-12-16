@@ -59,7 +59,7 @@ handlers of the open tiles, which the fix keeps.
 | `thresholds` | `top` and `minBytes` of the freed types and owners listed. |
 | `cuts` | Each cut as given, with `matchedReferences`: the references it names, the roots of that name for a root cut (null when the heap was not measured). |
 | `before`, `after` | `liveObjects` and `liveBytes` of the heap as the dump has it, and without the cut references. |
-| `freed` | `objects` and `bytes` freed, and `types`: the types with the most freed bytes (`type`, `objects`, `bytes`), with `total`, `truncated` and `items`. |
+| `freed` | `objects` and `bytes` freed, and `types`: the types with the most freed bytes (`type`, `objects`, `bytes`), a [page](cli.md#pages-of-a-list) of them with `total`, `skip`, `truncated` and `items`. |
 | `owners` | The owners of the heap without the cut references, in the shape of a retained report's `owners`. |
 | `timing` | `graphMs` (heap walk, reference graph and its dominators), `whatIfMs` (matching the cuts and computing the heap without them), `totalMs`; the first two are null when the heap was not measured. Not deterministic. |
 

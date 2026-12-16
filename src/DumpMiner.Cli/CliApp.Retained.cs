@@ -25,6 +25,7 @@ internal sealed partial class CliApp
         format.AcceptOnlyFromAmong(Markdown, JsonFormat);
         var json = new Option<bool>("--json") { Description = "Same as --format json." };
         var output = new Option<FileInfo?>("--output", "-o") { Description = "Write the report to this file instead of standard output." };
+        var skip = NonNegative("--skip", "Leave out this many of the largest roots and owners first.", 0);
         var top = NonNegative("--top", "List at most this many roots and owners; 0 lists all.", RetainedOptions.DefaultTop);
         var minBytes = NonNegative("--min-bytes", "List only roots and owners that retain at least this many bytes.", RetainedOptions.DefaultMinBytes);
 
@@ -34,6 +35,7 @@ internal sealed partial class CliApp
             format,
             json,
             output,
+            skip,
             top,
             minBytes,
         };
@@ -46,7 +48,7 @@ internal sealed partial class CliApp
             parse.GetRequiredValue(dump),
             parse.GetValue(json) || parse.GetRequiredValue(format) == JsonFormat,
             parse.GetValue(output),
-            new RetainedOptions { Top = parse.GetValue(top), MinBytes = parse.GetValue(minBytes) },
+            new RetainedOptions { Skip = parse.GetValue(skip), Top = parse.GetValue(top), MinBytes = parse.GetValue(minBytes) },
             openOptions(parse)));
         return new FormattedCommand(command, json, format);
     }
