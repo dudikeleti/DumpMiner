@@ -48,6 +48,7 @@
   "typeModule": "Shop.Pricing.dll",
   "typeToken": "0x02000014",
   "header": {
+    "address": "0x7f3a29c0b080",
     "value": "0x08000003",
     "content": "sync-block",
     "hashCode": null,

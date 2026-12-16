@@ -104,6 +104,25 @@ public sealed class WhatIsCommandTests
     }
 
     [Fact]
+    public void The_header_word_in_front_of_an_object_is_the_objects_not_the_one_before()
+    {
+        string dump = CorpusDump(Case);
+        ObjectListReport objects = Read(AnalysisJsonContext.Default.ObjectListReport, "objects", dump, "--type", "System.Threading.Lock");
+        string address = objects.Objects!.Items[0].Address;
+        ObjectReport report = Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, address, "--offline");
+        Assert.Equal(Hex(Address(address) - 8), report.Header!.Address);
+
+        foreach (ulong before in (ulong[])[8, 4, 1])
+        {
+            WhatIsMeaning header = First(dump, Hex(Address(address) - before));
+            Assert.Equal((WhatIsKind.InsideObject, address, -(long)before, null), (header.Kind, header.ObjectAddress, header.Offset, header.Field));
+            Assert.StartsWith($"In the header word of the System.Threading.Lock at {address}", header.Description, StringComparison.Ordinal);
+        }
+
+        Assert.NotEqual(address, First(dump, Hex(Address(address) - 9)).ObjectAddress);
+    }
+
+    [Fact]
     public void A_module_base_and_a_threads_record_are_found()
     {
         string dump = CorpusDump(Case);

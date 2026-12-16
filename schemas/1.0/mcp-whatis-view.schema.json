@@ -112,7 +112,7 @@
               },
               {
                 "const": "inside-object",
-                "description": "A place inside an object, past its start."
+                "description": "A place inside an object: past its start, or in the header word in front of it, which the object's size counts, at a negative offset."
               },
               {
                 "const": "free",
@@ -257,7 +257,7 @@
             ]
           },
           "offset": {
-            "description": "How many bytes the value is past Start, or past the start of the object it is inside.",
+            "description": "How many bytes the value is past Start, or past the start of the object it is inside; negative in the header word in front of an object.",
             "type": [
               "integer",
               "null"

@@ -24,7 +24,7 @@ import { MethodLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links
 import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { ReferenceGraph } from './graphs/ReferenceGraph';
 import { ViewSwitch } from './graphs/ViewSwitch';
-import { codePlace, memoryPlace, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
+import { codePlace, memoryPlace, type Place, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 import { Breakable } from '../report/Breakable';
 import { methodTitle, rootsNoteWords } from './threads';
@@ -32,6 +32,15 @@ import { fieldRows, holders, knownElement, tokenModule, type FieldRow, type Know
 
 /** The most characters of a string the view asks for at once. */
 const TEXT_LIMIT = 1_048_576;
+
+/**
+ * The object's raw bytes: from its header word in front of it, with its bytes marked, or from its address when the dump
+ * lacks the header.
+ */
+export const rawBytesPlace = (report: ObjectReport, address: string): Place =>
+    report.header === null || report.target === null
+        ? memoryPlace(address)
+        : memoryPlace(report.header.address, 'bytes', { object: report.target.address, start: report.header.address, length: report.target.size });
 
 /** One object: what it is, its fields, elements or text, and what keeps it alive; or the objects around it as a graph. */
 export function ObjectView({ address, elementOffset, graph = false }: { address: string; elementOffset: number; graph?: boolean }) {
@@ -104,7 +113,7 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                         {expert && (
                                             <>
                                                 {' · '}
-                                                <PlaceLink to={memoryPlace(address)}>Raw bytes</PlaceLink>
+                                                <PlaceLink to={rawBytesPlace(report, address)}>Raw bytes</PlaceLink>
                                             </>
                                         )}
                                     </dd>

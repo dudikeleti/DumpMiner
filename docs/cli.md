@@ -951,7 +951,7 @@ sentence (`description`) and what the other commands take to read more of it:
 | `kind` | What the address is |
 |---|---|
 | `object-start` | The start of an object: its type and method table. |
-| `inside-object` | A place inside an object: the object, its type, the offset, and the field or array element there. |
+| `inside-object` | A place inside an object: the object, its type, the offset, and the field or array element there; or the header word in front of the object, which its size counts, at a negative offset. |
 | `free`, `heap-segment` | Free space of the GC heap, or a heap segment outside every object. |
 | `method-table` | A type's method table, which `runtime --type` reads. |
 | `method-desc` | A method's descriptor, which `method` and `decompile` take. |
