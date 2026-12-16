@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { Breakable } from './Breakable';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
-import type { AnalysisReport, Finding } from '../host/protocol';
+import type { AnalysisReport, Finding, StackFrame } from '../host/protocol';
 import { useExpert } from '../app/expert';
 import { bytes, count, duration, hresult, isUserFrame, plural, rootKind, rootName, shortName } from './format';
 import { stepGloss } from '../explore/chains';
 import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
 import { codePlace, threadsListPlace } from '../explore/places';
+import { useAnswer, useExplorer } from '../explore/context';
+import { ask } from '../explore/explore-session';
 import { CountedObjects, counterSos, leadOf } from './counted';
 
 export type Evidence = AnalysisReport['evidence'][string];
@@ -52,6 +54,59 @@ export function whereItStopped(frames: readonly Frame[], title: string): string 
     const called = frames.slice(0, user).findLast((frame) => frame.kind === 'managed');
     const method = shortName(frames[user]?.name ?? '');
     return called === undefined ? `Your code at the top of the stack: ${method}.` : `Your code: ${method}, in a call to ${shortName(called.name)}.`;
+}
+
+/**
+ * The program's own frame a group of threads is in, with its source line as the first thread's stack reads it from the
+ * module's PDB; undefined while the stack is read, outside a dump's explorer, and where the PDB gives no line.
+ */
+export function useYourLine(evidence: Of<'thread-group'> | undefined): { frame: Frame; source: NonNullable<StackFrame['source']> } | undefined {
+    const user = evidence?.frames.find(isUserFrame);
+    const thread = evidence?.threads[0]?.managedThreadId;
+    const explorer = useExplorer();
+    // The same query as the thread's own stack, so that opening the thread asks the engine nothing more.
+    const answer = useAnswer(user === undefined || thread === undefined ? null : (explorer?.session ?? null), ask.stack(thread ?? 0));
+    if (user === undefined || answer.status !== 'done') {
+        return undefined;
+    }
+
+    const source = answer.result.frames?.items.find((f) => f.instructionPointer === user.instructionPointer && f.name === user.name)?.source;
+    return source == null ? undefined : { frame: user, source };
+}
+
+/** A source file by its name, or in the expert view by the path the PDB records. */
+export function sourceFile(file: string, expert: boolean): string {
+    return expert ? file : (file.split(/[\\/]/).at(-1) ?? file);
+}
+
+/** Where a group of threads is in the program's source, with the way to its C#, which marks the line; nothing when not known. */
+export function YourLine({ evidence, lead = false }: { evidence: Of<'thread-group'>; lead?: boolean }) {
+    const expert = useExpert();
+    const line = useYourLine(evidence);
+    if (line === undefined) {
+        return null;
+    }
+
+    const where = (
+        <>
+            line {String(line.source.line)} of{' '}
+            <span className="mono">
+                <Breakable text={sourceFile(line.source.file, expert)} />
+            </span>
+        </>
+    );
+    return (
+        <p className="small your-line">
+            {lead ? (
+                <>
+                    Where in your code: {shortName(line.frame.name)}, {where}.
+                </>
+            ) : (
+                <>At {where}.</>
+            )}{' '}
+            <PlaceLink to={codePlace(line.frame.instructionPointer)}>Read its C#</PlaceLink>
+        </p>
+    );
 }
 
 /** The evidence drawer: a dialog over the report that keeps the claim it came from in place for when it closes. */
@@ -217,6 +272,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         {evidence.threads.length > 40 && `, and ${count(evidence.threads.length - 40)} more`}.
                     </p>
                     <p className="small mute">{whereItStopped(evidence.frames, evidence.title)}</p>
+                    <YourLine evidence={evidence} />
                     {expert && (
                         <p className="small mute">
                             OS thread IDs:{' '}

@@ -1621,12 +1621,16 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         redactor.WithheldStrings(report.WithheldStrings);
         string? code = null;
         Page? position = null;
+        CodeSequencePoint[] points = [];
         if (report.Code is { } whole)
         {
             string[] lines = whole.TrimEnd('\n').Split('\n');
             string[] page = [.. lines.Skip(offset).Take(maxLines)];
             position = Paging.PageOf(lines.Length, offset, page.Length, query);
             code = string.Join('\n', page);
+            points = [.. report.SequencePoints
+                .Where(p => p.Line > offset && p.Line <= offset + page.Length)
+                .Select(p => p with { Line = p.Line - offset, EndLine = p.EndLine - offset })];
         }
 
         List<NextCall> next = [];
@@ -1652,6 +1656,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Decompiler = report.Decompiler,
             Page = position,
             Code = code,
+            SequencePoints = points,
             Notes = report.Notes,
             ReadOnThisMachine = [.. report.ReadOnThisMachine.Select(redactor.Assembly)],
             Redactions = redactor.Redactions,

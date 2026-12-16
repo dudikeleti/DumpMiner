@@ -300,6 +300,20 @@ table.explore-table tr.here > th {
     border-inline-start: 3px solid var(--cause);
 }
 
+/*
+ * The lines of C# a frame's IL became: the same wash and gutter mark, across the listing's padding and, when a line is
+ * wider than the listing, as far as the line goes.
+ */
+pre.code mark.code-here {
+    display: block;
+    min-inline-size: max-content;
+    margin-inline: -0.75rem;
+    padding-inline: calc(0.75rem - 3px) 0.75rem;
+    border-inline-start: 3px solid var(--cause);
+    color: inherit;
+    background: var(--code-here);
+}
+
 table.explore-table tr.here .tag {
     box-shadow: inset 0 0 0 1px var(--cause);
 }

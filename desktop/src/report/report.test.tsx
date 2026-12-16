@@ -10,19 +10,12 @@ import goldenCatalog from '../../../tests/golden/0.2/rule-catalog.json';
 import { EvidenceBody } from './Evidence';
 import { ruleGloss, when } from './format';
 import { Report } from './Report';
+import { textOf } from '../testing/text';
 
 const catalog = goldenCatalog as unknown as RuleCatalog;
 const sample = () => structuredClone(golden) as unknown as AnalysisReport;
 
 /** The text a page shows for some markup: its tags dropped and its entities read. */
-const textOf = (markup: string): string =>
-    markup
-        .replace(/<[^>]*>/g, '')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&#x27;/g, "'")
-        .replace(/&amp;/g, '&');
 
 // Text from a dump is the program's own text, and may hold anything, markup included.
 const MARKUP = '<img src=x onerror=alert(1)>';

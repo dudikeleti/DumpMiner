@@ -24,19 +24,10 @@ import {
 } from './ask-places';
 import { AskPanel, carriedWords } from './AskPanel';
 import { AskSession, EVERYTHING, MAX_QUESTION, NOTHING_MORE } from './ask-session';
+import { wordsOf } from '../testing/text';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const cancelled = () => new HostError('ask', -32000, 'The ask request was cancelled.', { code: 'cancelled', message: 'cancelled', hint: null });
-
-const textOf = (markup: string): string =>
-    markup
-        .replace(/<[^>]*>/g, ' ')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&#x27;/g, "'")
-        .replace(/&amp;/g, '&')
-        .replace(/\s+/g, ' ');
 
 const OBJECT = '0x7f1000';
 const MARKUP = '<img src=x onerror=alert(1)>';
@@ -374,7 +365,7 @@ describe('The Ask AI panel', () => {
                 </PlaceContext>
             </ExploreContext>,
         );
-        return { markup, text: textOf(markup) };
+        return { markup, text: wordsOf(markup) };
     };
 
     it('asks for a model before anything else, while AI help is off', () => {
@@ -582,7 +573,7 @@ describe('The report with AI help', () => {
 
     const report = () => structuredClone(goldenReport) as unknown as AnalysisReport;
     const render = (ask: boolean) =>
-        textOf(
+        wordsOf(
             renderToStaticMarkup(
                 <AskContext value={ask ? { about: () => undefined } : null}>
                     <Report report={report()} catalog={goldenCatalog as unknown as RuleCatalog} />

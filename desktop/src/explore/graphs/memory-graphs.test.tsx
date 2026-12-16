@@ -6,6 +6,7 @@ import goldenRetained from '../../../../tests/golden/0.2/retained-report.json';
 import { compositionBlocks } from './composition';
 import { OwnerTreemap } from './OwnerTreemap';
 import { HEADER, LINE, ownerTiles, squarify, treemapHeight, type Rect } from './treemap';
+import { textOf } from '../../testing/text';
 
 const memory = () => structuredClone(goldenMemory) as unknown as MemoryReport;
 const retained = () => structuredClone(goldenRetained) as unknown as RetainedReport;
@@ -229,17 +230,12 @@ describe('ownerTiles', () => {
             .split('<div class="tile ')
             .slice(1)
             .map((box) => ({ key: /data-key="([^"]+)"/.exec(box)?.[1] ?? '', named: box.includes('class="tile-label') }));
-        const text = (html: string) =>
-            html
-                .replace(/<[^>]*>/g, '')
-                .replace(/&lt;/g, '<')
-                .replace(/&gt;/g, '>');
         return {
             boxes,
             under: [...under.matchAll(/<span data-key="([^"]+)">/g)].map((m) => m[1]),
             more: Number(/^ data-more="(\d+)"/.exec(under)?.[1] ?? 0),
-            line: text(under.slice(under.indexOf('>') + 1)),
-            titles: [...drawn.matchAll(/title="([^"]+)"/g)].map((m) => text(m[1] ?? '')),
+            line: textOf(under.slice(under.indexOf('>') + 1)),
+            titles: [...drawn.matchAll(/title="([^"]+)"/g)].map((m) => textOf(m[1] ?? '')),
         };
     };
 
