@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
@@ -28,6 +29,7 @@ public sealed class CorpusLabelTests
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
         "native-memory", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang", "excessive-threads",
         "exception-storm",
+        "high-cpu",
     ];
 
     // Task.m_stateFlags: TASK_STATE_STARTED, and RAN_TO_COMPLETION | FAULTED | CANCELED.
@@ -39,6 +41,7 @@ public sealed class CorpusLabelTests
 
     // The namespace of the async-busy-locks program, with its trailing dot.
     private const string Backoffice = "DumpMiner.Corpus.Scenarios.Backoffice.";
+    private const string RegexRunnerType = "System.Text.RegularExpressions.RegexRunner";
 
     /// <summary>The app every corpus dump is of: the corpus program, by its assembly's file name.</summary>
     private const string CorpusProgram = "DumpMiner.Corpus";
@@ -859,6 +862,82 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "hot-loop":
+                {
+                    // Each repricer runs the method that never ends at the top of its stack, in managed code.
+                    string method = facts["hotMethod"]!.GetValue<string>();
+                    ClrThread[] threads = [.. facts["hotThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.Equal(3, threads.Length);
+                    Assert.All(threads, t => Assert.Equal(method, RunningMethod(t)));
+                    Assert.Equal(threads.Length, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Pricing.PriceSolver._running"));
+                    break;
+                }
+
+            case "report-in-progress":
+                {
+                    // Two computations run, each in a method of its own.
+                    JsonArray running = facts["runningMethods"]!.AsArray();
+                    Assert.All(running, r => Assert.Equal(r!["method"]!.GetValue<string>(), RunningMethod(dump.Thread(r["thread"]!.GetValue<int>()))));
+                    Assert.Equal(2, running.Select(static r => r!["method"]!.GetValue<string>()).Distinct().Count());
+                    Assert.Equal(running.Count, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Reporting.QuarterlyReport._running"));
+                    break;
+                }
+
+            case "regex-backtracking" or "regex-backtracking-compiled":
+                {
+                    // The stuck requests take every pool thread, each inside a match of the titles' regular expression, which has
+                    // no timeout; the other requests wait in the pool's queue, and none finished. A thread that calls often can
+                    // be stopped in a stub of the runtime, whose stack ClrMD cannot walk: it shows no method.
+                    ClrThread[] threads = [.. facts["hotThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.Equal(facts["poolThreads"]!.GetValue<int>(), threads.Length);
+                    Assert.All(threads, t => Assert.True((t.State & ClrThreadState.TS_TPWorkerThread) != 0, $"Thread {t.ManagedThreadId} is not a pool thread."));
+                    ClrThread[] walked = [.. threads.Where(static t => OpenDump.Frames(t).Count > 0)];
+                    Assert.InRange(walked.Length, HighCpuRule.MinThreads, threads.Length);
+                    Assert.All(walked, t => AssertInRegexMatch(t, facts["hotMethod"]!.GetValue<string>()));
+
+                    // A runner for each match, all in use, each on one title.
+                    int[] lengths = [.. facts["inputLengths"]!.AsArray().Select(static l => l!.GetValue<int>()).Order()];
+                    ClrObject[] runners = [.. dump.AllObjects().Where(static o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType))];
+                    Assert.Equal(lengths, runners.Select(static r => r.ReadField<int>("runtextend")).Order());
+                    Assert.All(runners, static r => Assert.False(r.ReadField<bool>("_checkTimeout")));
+                    Assert.All(walked, t => Assert.Contains(RegexRunnerOf(t).ReadField<int>("runtextend"), lengths));
+                    AssertRegex(dump.StaticObject("DumpMiner.Corpus.Scenarios.Listings.ListingValidator._titleWords"), facts["pattern"]!.GetValue<string>(), facts["compiled"]!.GetValue<bool>());
+                    Assert.Equal(facts["queuedRequests"]!.GetValue<int>(), ThreadPoolQueue.CountQueuedWorkItems(dump.Runtime));
+                    Assert.Equal(0, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Listings.ListingService._published"));
+                    break;
+                }
+
+            case "regex-scan":
+                {
+                    // One thread runs the program's scan inside a match of the feed, which is as long as the facts say, unless its
+                    // stack stopped in a stub of the runtime.
+                    ClrThread thread = dump.Thread(facts["scanThread"]!.GetValue<int>());
+                    if (OpenDump.Frames(thread).Count > 0)
+                    {
+                        AssertInRegexMatch(thread, facts["scanMethod"]!.GetValue<string>());
+                        Assert.Equal(facts["inputLength"]!.GetValue<int>(), RegexRunnerOf(thread).ReadField<int>("runtextend"));
+                    }
+
+                    Assert.Single(dump.AllObjects(), o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType) && o.ReadField<int>("runtextend") == facts["inputLength"]!.GetValue<int>());
+                    AssertRegex(dump.StaticObject("DumpMiner.Corpus.Scenarios.Listings.FeedImport.Skus"), facts["pattern"]!.GetValue<string>(), compiled: false);
+                    break;
+                }
+
+            case "native-waits":
+                {
+                    // Each acceptor is in the operating system's accept: a runtime frame for the call into native code is innermost.
+                    ClrThread[] threads = [.. facts["waitingThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.Equal(3, threads.Length);
+                    Assert.All(threads, t =>
+                    {
+                        Assert.Equal(ClrStackFrameKind.Runtime, t.EnumerateStackTrace().First().Kind);
+                        Assert.Equal(
+                            ["System.Net.Sockets.Socket.Accept", facts["waitingMethod"]!.GetValue<string>()],
+                            OpenDump.Frames(t).SkipWhile(static f => f != "System.Net.Sockets.Socket.Accept").Take(2));
+                    });
+                    break;
+                }
+
             case "in-flight-work-set":
                 {
                     var run = facts["thread"]!;
@@ -1363,6 +1442,40 @@ public sealed class CorpusLabelTests
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;
         }
+    }
+
+    /// <summary>The method at the top of a thread's stack, which must be managed code with a method the dump names.</summary>
+    private static string RunningMethod(ClrThread thread)
+    {
+        ClrStackFrame top = thread.EnumerateStackTrace().First();
+        Assert.Equal(ClrStackFrameKind.ManagedMethod, top.Kind);
+        return OpenDump.SourceName(Assert.IsType<ClrMethod>(top.Method, exactMatch: false));
+    }
+
+    /// <summary>
+    /// Asserts that a thread runs managed code inside a regular expression match that <paramref name="method"/> called: every
+    /// frame above it is managed, and one is the regular expression engine's.
+    /// </summary>
+    private static void AssertInRegexMatch(ClrThread thread, string method)
+    {
+        ClrStackFrame[] frames = [.. thread.EnumerateStackTrace()];
+        int caller = Array.FindIndex(frames, f => f.Method is { } m && OpenDump.SourceName(m) == method);
+        Assert.True(caller > 0, $"Thread {thread.ManagedThreadId} does not run {method}.");
+        Assert.All(frames[..caller], static f => Assert.Equal(ClrStackFrameKind.ManagedMethod, f.Kind));
+        Assert.Contains(frames[..caller], static f => f.Method?.Type.Name?.StartsWith("System.Text.RegularExpressions.", StringComparison.Ordinal) == true);
+    }
+
+    /// <summary>The regular expression runner that a thread's frames reference: the one that runs its match.</summary>
+    private static ClrObject RegexRunnerOf(ClrThread thread) =>
+        thread.EnumerateStackRoots().Select(static r => r.Object).First(static o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType));
+
+    /// <summary>Asserts a regular expression's pattern, whether it is compiled, and that its matches have no timeout.</summary>
+    private static void AssertRegex(ClrObject regex, string pattern, bool compiled)
+    {
+        const int Compiled = 0x8;
+        Assert.Equal(pattern, regex.ReadStringField("pattern"));
+        Assert.Equal(compiled, (regex.ReadField<int>("roptions") & Compiled) != 0);
+        Assert.Equal(Timeout.InfiniteTimeSpan.Ticks, regex.ReadValueTypeField("internalMatchTimeout").ReadField<long>("_ticks"));
     }
 
     /// <summary>The type names of the objects that reference each object of <paramref name="typeName"/>, one per reference.</summary>

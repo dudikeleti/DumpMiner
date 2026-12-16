@@ -33,10 +33,15 @@ internal enum RegionBacking
 /// <param name="File">The mapped file, when the dump names it.</param>
 internal readonly record struct MapRegion(AddressRange Range, bool Committed, RegionBacking Backing, ulong AllocationBase, string? File);
 
+/// <summary>The CPU time a thread used, as the dump file records it.</summary>
+/// <param name="Used">User and kernel time together.</param>
+/// <param name="Started">When the thread started; null where the format does not record it, as in an ELF core.</param>
+internal readonly record struct ThreadCpuTime(TimeSpan Used, DateTimeOffset? Started);
+
 /// <summary>
-/// The address space of a dumped process as the dump file describes it, read from the file's own index without
-/// reading the memory. ClrMD reads the same structures but does not expose ELF file mappings or the Windows process
-/// counters.
+/// The address space of a dumped process as the dump file describes it, and what the file records of each thread, read
+/// from the file's own index without reading the memory. ClrMD reads the same structures but does not expose ELF file
+/// mappings, the Windows process counters or the threads' CPU times.
 /// </summary>
 internal sealed class DumpMemoryMap
 {
@@ -44,7 +49,20 @@ internal sealed class DumpMemoryMap
     private const uint Memory64ListStream = 9;
     private const uint MemoryInfoListStream = 16;
     private const uint ProcessVmCountersStream = 22;
+    private const uint ThreadInfoListStream = 17;
     private const int MemoryInfoBytes = 48;
+
+    /// <summary>The bytes of a MINIDUMP_THREAD_INFO read: the thread ID, flags, error, exit status, then the creation, exit, kernel and user times.</summary>
+    private const int ThreadInfoBytes = 48;
+
+    /// <summary>MINIDUMP_THREAD_INFO_ERROR_THREAD and MINIDUMP_THREAD_INFO_INVALID_INFO: the writer could not read the thread's times.</summary>
+    private const uint ThreadInfoUnread = 0x1 | 0x8;
+
+    /// <summary>Offset of pr_utime in a 64-bit elf_prstatus; pr_stime follows, each a timeval of 64-bit seconds and microseconds.</summary>
+    private const int StatusUserTime = 48;
+
+    /// <summary>Offset of pr_pid, the process's ID, in a 64-bit elf_prpsinfo.</summary>
+    private const int ProcessInfoId = 24;
     private const uint MemCommit = 0x1000;
     private const uint MemReserve = 0x2000;
     private const uint MemPrivate = 0x2_0000;
@@ -62,6 +80,9 @@ internal sealed class DumpMemoryMap
     private const ulong MachOArm64PageSize = 0x4000;
     private const ulong MaxPageSize = 0x1_0000;
 
+    /// <summary>The latest FILETIME a <see cref="DateTimeOffset"/> holds.</summary>
+    private static readonly long MaxFileTime = DateTimeOffset.MaxValue.ToFileTime();
+
     private DumpMemoryMap(
         MemoryMapKind source,
         List<MapRegion> regions,
@@ -69,7 +90,8 @@ internal sealed class DumpMemoryMap
         ProcessMemoryCounters? counters = null,
         IReadOnlyDictionary<uint, ulong>? threadPointers = null,
         ulong pageSize = DefaultPageSize,
-        IEnumerable<(ulong Start, ulong End)>? held = null)
+        IEnumerable<(ulong Start, ulong End)>? held = null,
+        IReadOnlyDictionary<uint, ThreadCpuTime>? threadTimes = null)
     {
         Source = source;
         Regions = Disjoint(regions);
@@ -78,6 +100,7 @@ internal sealed class DumpMemoryMap
         Counters = counters;
         ThreadPointers = threadPointers ?? ReadOnlyDictionary<uint, ulong>.Empty;
         PageSize = pageSize;
+        ThreadTimes = threadTimes ?? ReadOnlyDictionary<uint, ThreadCpuTime>.Empty;
     }
 
     public MemoryMapKind Source { get; }
@@ -104,6 +127,15 @@ internal sealed class DumpMemoryMap
     /// the stack with the memory above it.
     /// </summary>
     public IReadOnlyDictionary<uint, ulong> ThreadPointers { get; }
+
+    /// <summary>
+    /// The CPU time each thread used, by thread ID: from a minidump's thread information list, with when each thread
+    /// started, or from the status notes of an ELF core, without. Empty when the file records none: createdump, which
+    /// the .NET runtime runs to write a dump on Linux, leaves the times of its notes zero, and a Mach-O core has none.
+    /// An ELF core gives its first thread, the process's main thread, the CPU time of the whole process, so that thread
+    /// is left out.
+    /// </summary>
+    public IReadOnlyDictionary<uint, ThreadCpuTime> ThreadTimes { get; }
 
     /// <summary>
     /// The size of the process's memory pages: what an ELF core's auxiliary vector records, up to 64 KiB, 16 KiB for an
@@ -147,6 +179,7 @@ internal sealed class DumpMemoryMap
         List<MapRegion>? info = null;
         var saved = new List<(ulong Start, ulong End)>();
         ProcessMemoryCounters? counters = null;
+        Dictionary<uint, ThreadCpuTime>? times = null;
         for (int i = 0; i < directory.Length; i += 12)
         {
             ReadOnlySpan<byte> entry = directory.AsSpan(i, 12);
@@ -166,13 +199,54 @@ internal sealed class DumpMemoryMap
                 case ProcessVmCountersStream:
                     counters = VmCounters(file, rva, size);
                     break;
+                case ThreadInfoListStream:
+                    times = ThreadInfo(file, rva, size);
+                    break;
             }
         }
 
         // A damaged memory information list leaves the saved memory, which does not describe the address space.
         return info is not null
-            ? new DumpMemoryMap(MemoryMapKind.MinidumpMemoryInfo, info, saved, counters)
-            : new DumpMemoryMap(MemoryMapKind.MinidumpSavedMemory, [.. saved.Select(static r => new MapRegion(new(r.Start, r.End), Committed: true, RegionBacking.Unknown, r.Start, null))], saved, counters);
+            ? new DumpMemoryMap(MemoryMapKind.MinidumpMemoryInfo, info, saved, counters, threadTimes: times)
+            : new DumpMemoryMap(MemoryMapKind.MinidumpSavedMemory, [.. saved.Select(static r => new MapRegion(new(r.Start, r.End), Committed: true, RegionBacking.Unknown, r.Start, null))], saved, counters, threadTimes: times);
+    }
+
+    /// <summary>
+    /// MINIDUMP_THREAD_INFO_LIST: header size, entry size and count, then MINIDUMP_THREAD_INFO entries, whose times are in
+    /// 100-nanosecond units, the creation time since 1601 as a FILETIME is; null when damaged. A thread whose times the
+    /// writer could not read is left out.
+    /// </summary>
+    private static Dictionary<uint, ThreadCpuTime>? ThreadInfo(SafeFileHandle file, long rva, uint size)
+    {
+        if (size < 12 || size > MaxIndexBytes || rva > RandomAccess.GetLength(file) - size)
+        {
+            return null;
+        }
+
+        byte[] list = ReadBytes(file, rva, size);
+        uint headerBytes = BinaryPrimitives.ReadUInt32LittleEndian(list);
+        uint entryBytes = BinaryPrimitives.ReadUInt32LittleEndian(list.AsSpan(4));
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(list.AsSpan(8));
+        if (headerBytes < 12 || headerBytes > size || entryBytes < ThreadInfoBytes || count > (size - headerBytes) / entryBytes)
+        {
+            return null;
+        }
+
+        var times = new Dictionary<uint, ThreadCpuTime>((int)count);
+        for (long offset = headerBytes; count-- > 0; offset += entryBytes)
+        {
+            ReadOnlySpan<byte> entry = list.AsSpan((int)offset, ThreadInfoBytes);
+            long created = BinaryPrimitives.ReadInt64LittleEndian(entry[16..]);
+            ulong used = BinaryPrimitives.ReadUInt64LittleEndian(entry[32..]) + BinaryPrimitives.ReadUInt64LittleEndian(entry[40..]);
+            if ((BinaryPrimitives.ReadUInt32LittleEndian(entry[4..]) & ThreadInfoUnread) == 0 && used <= long.MaxValue)
+            {
+                times[BinaryPrimitives.ReadUInt32LittleEndian(entry)] = new(
+                    TimeSpan.FromTicks((long)used),
+                    created > 0 && created <= MaxFileTime ? DateTimeOffset.FromFileTime(created) : null);
+            }
+        }
+
+        return times;
     }
 
     /// <summary>MINIDUMP_MEMORY_INFO_LIST: header size, entry size, 64-bit count, then MINIDUMP_MEMORY_INFO entries; null when damaged.</summary>
@@ -287,6 +361,8 @@ internal sealed class DumpMemoryMap
         Dictionary<uint, ulong>? threadPointers = BinaryPrimitives.ReadUInt16LittleEndian(header[18..]) == MachineX64 ? [] : null;
         ulong? pageSize = null;
         var held = new List<(ulong Start, ulong End)>();
+        var used = new Dictionary<uint, TimeSpan>();
+        uint? processId = null;
         for (int offset = 0; offset < table.Length; offset += entryBytes)
         {
             // Elf64_Phdr: p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align.
@@ -302,7 +378,7 @@ internal sealed class DumpMemoryMap
             else if (type == DumpFormat.ElfNote)
             {
                 byte[] notes = ReadBytes(file, Offset(BinaryPrimitives.ReadUInt64LittleEndian(p[8..])), Offset(BinaryPrimitives.ReadUInt64LittleEndian(p[32..])));
-                ulong? recorded = Notes(notes, files, threadPointers);
+                ulong? recorded = Notes(notes, files, threadPointers, used, ref processId);
                 pageSize ??= recorded;
             }
         }
@@ -331,14 +407,24 @@ internal sealed class DumpMemoryMap
             }
         }
 
-        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers, pageSize: pageSize ?? DefaultPageSize, held: held);
+        // A core in which every thread used no CPU at all records no times, as createdump writes them.
+        Dictionary<uint, ThreadCpuTime>? times = null;
+        if (processId is { } leader && used.Values.Any(static t => t > TimeSpan.Zero))
+        {
+            used.Remove(leader);
+            times = used.ToDictionary(static t => t.Key, static t => new ThreadCpuTime(t.Value, Started: null));
+        }
+
+        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers, pageSize: pageSize ?? DefaultPageSize, held: held, threadTimes: times);
     }
 
     /// <summary>
-    /// Reads NT_FILE (count, page size, count × (start, end, page offset), then count NUL-terminated names), for x64
-    /// each thread's NT_PRSTATUS, and returns the page size NT_AUXV records, if a valid one.
+    /// Reads NT_FILE (count, page size, count × (start, end, page offset), then count NUL-terminated names), each
+    /// thread's NT_PRSTATUS, for its CPU time and, on x64, its thread pointer, and NT_PRPSINFO, for the process's ID, and
+    /// returns the page size NT_AUXV records, if a valid one.
     /// </summary>
-    private static ulong? Notes(ReadOnlySpan<byte> notes, List<(AddressRange Range, string Name)> files, Dictionary<uint, ulong>? threadPointers)
+    private static ulong? Notes(
+        ReadOnlySpan<byte> notes, List<(AddressRange Range, string Name)> files, Dictionary<uint, ulong>? threadPointers, Dictionary<uint, TimeSpan> used, ref uint? processId)
     {
         ulong? pageSize = null;
         var reader = new ElfNoteReader(notes);
@@ -356,9 +442,22 @@ internal sealed class DumpMemoryMap
                     }
                 }
             }
-            else if (reader.Type == DumpFormat.NoteProcessStatus && threadPointers is not null && d.Length >= StatusThreadPointer + 8)
+            else if (reader.Type == DumpFormat.NoteProcessStatus && d.Length >= StatusUserTime + 32)
             {
-                threadPointers[BinaryPrimitives.ReadUInt32LittleEndian(d[DumpFormat.StatusThreadId..])] = BinaryPrimitives.ReadUInt64LittleEndian(d[StatusThreadPointer..]);
+                uint thread = BinaryPrimitives.ReadUInt32LittleEndian(d[DumpFormat.StatusThreadId..]);
+                if (Time(d[StatusUserTime..]) is { } user && Time(d[(StatusUserTime + 16)..]) is { } system)
+                {
+                    used[thread] = user + system;
+                }
+
+                if (threadPointers is not null && d.Length >= StatusThreadPointer + 8)
+                {
+                    threadPointers[thread] = BinaryPrimitives.ReadUInt64LittleEndian(d[StatusThreadPointer..]);
+                }
+            }
+            else if (reader.Type == DumpFormat.NoteProcessInfo && d.Length >= ProcessInfoId + 4)
+            {
+                processId = BinaryPrimitives.ReadUInt32LittleEndian(d[ProcessInfoId..]);
             }
             else if (reader.Type == DumpFormat.NoteFile)
             {
@@ -384,6 +483,16 @@ internal sealed class DumpMemoryMap
 
         Require(!reader.Damaged);
         return pageSize;
+
+        // A timeval: 64-bit seconds, then microseconds; null when out of range, which leaves the thread's time unread.
+        static TimeSpan? Time(ReadOnlySpan<byte> timeval)
+        {
+            long seconds = BinaryPrimitives.ReadInt64LittleEndian(timeval);
+            long microseconds = BinaryPrimitives.ReadInt64LittleEndian(timeval[8..]);
+            return seconds is >= 0 and < long.MaxValue / TimeSpan.TicksPerSecond / 2 && microseconds is >= 0 and < 1_000_000
+                ? TimeSpan.FromTicks((seconds * TimeSpan.TicksPerSecond) + (microseconds * TimeSpan.TicksPerMicrosecond))
+                : null;
+        }
     }
 
     private static DumpMemoryMap MachO(SafeFileHandle file, ReadOnlySpan<byte> header)
