@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Analysis;
 using DumpMiner.Memory;
 using DumpMiner.Rules;
 
@@ -11,18 +12,39 @@ public sealed class NativeMemoryRuleTests
     private const ulong MiB = 1024 * 1024;
 
     [Theory]
-    [InlineData(64 * MiB, 100 * MiB, true)]
-    [InlineData((64 * MiB) - 1, 100 * MiB, false)]
+    [InlineData(128 * MiB, 200 * MiB, true)]
+    [InlineData((128 * MiB) - 1, 200 * MiB, false)]
     [InlineData(255 * MiB, 1024 * MiB, false)]
     [InlineData(256 * MiB, 1024 * MiB, true)]
     [InlineData(260 * MiB, 312 * MiB, true)]
     [InlineData(5 * MiB, 64 * MiB, false)]
-    public void A_finding_needs_64_MiB_and_a_quarter_of_the_private_memory(ulong native, ulong privateBytes, bool qualifies) =>
+    public void A_finding_needs_128_MiB_and_a_quarter_of_the_private_memory(ulong native, ulong privateBytes, bool qualifies) =>
         Assert.Equal(qualifies, NativeMemoryRule.Qualifies(native, privateBytes));
+
+    // Committed native memory and private memory, in MiB, of Windows processes with no native leak, as DM0200.md lists them.
+    [Theory]
+    [InlineData(73.6, 94.3)] // IIS Express hosting classic ASP.NET
+    [InlineData(42.2, 89.5)] // IIS Express hosting ASP.NET Core in process
+    [InlineData(15.9, 66.6)] // A Kestrel web app
+    [InlineData(15.1, 15.1)] // The most of the console apps, even if it were all of the private memory
+    public void A_healthy_host_s_native_memory_makes_no_finding(double nativeMiB, double privateMiB) =>
+        Assert.False(NativeMemoryRule.Qualifies((ulong)(nativeMiB * MiB), (ulong)(privateMiB * MiB)));
+
+    [Fact]
+    public void The_corpus_leak_makes_a_finding_of_high_severity()
+    {
+        // native-memory-leak: 64 buffers of 4 MiB, 258 MiB in all with the process's own, 81% of its private memory.
+        const ulong Native = 258 * MiB;
+        const ulong Private = 318 * MiB;
+
+        Assert.True(NativeMemoryRule.Qualifies(Native, Private));
+        Assert.Equal(Severity.High, HeapFindings.SeverityOf((long)Native, (long)Private));
+    }
 
     [Theory]
     [InlineData(300, 0, 1000, true)]
-    [InlineData(60, 10, 100, null)]
+    [InlineData(120, 10, 200, null)]
+    [InlineData(60, 10, 100, false)]
     [InlineData(20, 10, 1000, false)]
     [InlineData(260, 100, 1000, true)]
     [InlineData(100, 200, 1000, null)]
