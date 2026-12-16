@@ -1291,6 +1291,9 @@ public sealed record StackView
     /// </summary>
     public required string? VariablesNote { get; init; }
 
+    /// <summary>Why the frames include no native frames; null when they do, and when the stack was not read.</summary>
+    public required NativeFramesNote? NativeFramesNote { get; init; }
+
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
 

@@ -39,7 +39,7 @@ import type { TimerReport } from '../generated/timer-report';
 import type { AsyncReport } from '../generated/async-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '18';
+export const PROTOCOL_VERSION = '19';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];

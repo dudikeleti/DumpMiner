@@ -326,7 +326,7 @@ public sealed class RootIndex : IDisposable
     private RootPath WithStackSlots(RootPath path, SearchState index, ClrThread thread, int target, ReadOnlySpan<int> toward, CancellationToken cancellationToken)
     {
         path = path with { Thread = ClrMapping.Thread(thread) };
-        StackWalk walk = StackWalk.Read(_session, _session.Runtime!, thread);
+        StackWalk walk = StackWalk.Read(_session, _session.Runtime!, thread, withRegisters: true);
         if (walk.Roots is null)
         {
             return path with { StackSlotsNote = walk.RootsNote };
@@ -360,7 +360,8 @@ public sealed class RootIndex : IDisposable
 
                 slots.Add(new StackRootSlot
                 {
-                    FrameIndex = i,
+                    // Numbered as the stack report numbers it, native frames included.
+                    FrameIndex = walk.PositionOf(i, _session, cancellationToken),
                     Frame = ClrMapping.Frame(frame)!.Name,
                     Method = frame.Method is { } method ? ClrMapping.Method(method) : null,
                     StackPointer = Hex.Address(frame.StackPointer),
