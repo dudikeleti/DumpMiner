@@ -109,13 +109,28 @@ public sealed class DamagedDumpCommandTests : IDisposable
     [Fact]
     public void A_dump_cut_inside_its_headers_is_an_incomplete_file_error()
     {
-        string cut = Cut(EngineHooks.Dump("deadlock.net11.0"), 4096);
+        string dump = EngineHooks.Dump("deadlock.net11.0");
+        // A minidump's stream directory follows its 32-byte header and fits in a page, so a cut inside it keeps one entry
+        // of it; the program headers of an ELF core take more than a page.
+        long at = IsMinidump(dump) ? 32 + 12 + 4 : 4096;
+        string cut = Cut(dump, at);
 
         var (exitCode, error) = EngineHooks.Fail(["analyze", cut, "--json", "--offline"]);
 
         Assert.Equal((CliApp.UsageError, ErrorCode.DumpTruncated), (exitCode, error.Code));
-        Assert.StartsWith("This dump file is incomplete: it has 4,096 bytes, but its headers describe at least ", error.Message, StringComparison.Ordinal);
+        Assert.StartsWith(
+            string.Create(CultureInfo.InvariantCulture, $"This dump file is incomplete: it has {at:N0} bytes, but its headers describe at least "),
+            error.Message,
+            StringComparison.Ordinal);
         Assert.Equal("Copy it again, or take a new dump.", error.Hint);
+    }
+
+    private static bool IsMinidump(string path)
+    {
+        Span<byte> magic = stackalloc byte[4];
+        using FileStream file = File.OpenRead(path);
+        file.ReadExactly(magic);
+        return magic.SequenceEqual("MDMP"u8);
     }
 
     private string Write(string name, byte[] content)
