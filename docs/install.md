@@ -381,6 +381,10 @@ when it first runs, so open a new terminal and run `dumpminer --version`. If the
 terminal does not find `dumpminer`, add the folder to `PATH` yourself, as for the
 [command-line archives](#the-command-line-archives).
 
+On macOS, `dotnet tool install` does not mark the files it downloads as coming
+from the internet, so macOS runs the tool without the step that the
+[archive](#the-archive-on-macos) needs.
+
 To update it, or to remove it:
 
 ```shell
