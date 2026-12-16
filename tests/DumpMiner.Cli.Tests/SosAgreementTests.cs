@@ -573,9 +573,9 @@ public sealed partial class SosAgreementTests
         }
     }
 
-    // Scenarios that hold monitors while the dump is written, so the comparison is not empty there. Others may hold some
-    // too, such as a finalizer waiting for a lock.
-    private static bool HoldsMonitors(string id) => id.Split('.')[0] is "deadlock" or "busy-lock" or "deadlock-three-way";
+    // Scenarios that hold monitors while the dump is written, so the comparison is not empty there: batch-in-progress
+    // holds one that no thread waits for in a sync block. Others may hold some too, such as a finalizer waiting for a lock.
+    private static bool HoldsMonitors(string id) => id.Split('.')[0] is "deadlock" or "busy-lock" or "deadlock-three-way" or "batch-in-progress";
 
     // dumpmt: the type's token and the file of its module.
     private static void AssertSameType(ObjectReport report, string output)
