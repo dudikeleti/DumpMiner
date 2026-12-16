@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using DumpMiner.Corpus.Scenarios.Catalog;
 using DumpMiner.Corpus.Scenarios.Interop;
@@ -9,9 +11,11 @@ using DumpMiner.Corpus.Scenarios.Ledger;
 namespace DumpMiner.Corpus.Scenarios;
 
 /// <summary>The runtime ends the process without an exception that code threw: a stack overflow, a fail-fast, a native crash.</summary>
-internal sealed class FatalErrorScenario : Scenario
+internal sealed partial class FatalErrorScenario : Scenario
 {
     private const string BreadcrumbsType = "DumpMiner.Corpus.Scenarios.Catalog.Breadcrumbs";
+
+    private const uint OverflowRoomBytes = 64 * 1024;
 
     private readonly Variant _variant;
 
@@ -115,6 +119,11 @@ internal sealed class FatalErrorScenario : Scenario
         ScenarioContext.StartThread(threadName, () =>
         {
             threadId = Environment.CurrentManagedThreadId;
+            if (_variant == Variant.StackOverflow)
+            {
+                KeepRoomForTheOverflow();
+            }
+
             started.Set();
             proceed.Wait();
             crash();
@@ -138,6 +147,23 @@ internal sealed class FatalErrorScenario : Scenario
         outdoor.Parent = camping;
         return () => Breadcrumbs.Trail(tents);
     }
+
+    // Windows runs the handler of a stack overflow on what is left of the thread's stack, after writing the exception's
+    // record there, and that record grows with the processor's register state. The runtime asks Windows to keep room for
+    // its handler on its first thread only, so without this the overflow can end the process with an access violation
+    // before the runtime writes the dump.
+    private static void KeepRoomForTheOverflow()
+    {
+        uint bytes = OverflowRoomBytes;
+        if (OperatingSystem.IsWindows() && !SetThreadStackGuarantee(ref bytes))
+        {
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
+        }
+    }
+
+    [LibraryImport("kernel32", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetThreadStackGuarantee(ref uint stackSizeInBytes);
 
     private static Action PostOutOfBalance(out JournalBatch batch)
     {

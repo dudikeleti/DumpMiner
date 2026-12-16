@@ -250,7 +250,7 @@ public sealed class TimerSnapshot
             notes.Add("A list of timers led to something other than a timer, or back to a timer already read, as in a damaged dump; the timers before that point are listed.");
         }
 
-        Func<ClrType, IEnumerable<ClrMethod>> methods = WorkItemCallback.AllMethods(session);
+        Func<ClrType, IEnumerable<TypeMethod>> methods = WorkItemCallback.AllMethods(session);
         List<TimerView> timers = [];
         foreach (ActiveTimer timer in queues.Timers)
         {
@@ -325,7 +325,7 @@ public sealed class TimerSnapshot
             DueTime = timer.DueTime,
             Period = timer.IsPeriodic ? timer.Period : null,
             StartTicks = timer.StartTicks,
-            Callback = callback.Method is { } method ? ClrMapping.Method(method) : null,
+            Callback = callback.Called,
             Delegate = Hex.Address(timer.Callback.Address),
             Target = ClrMapping.Reference(callback.Target),
             State = ClrMapping.Reference(timer.State),

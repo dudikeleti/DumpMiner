@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.Intrinsics.X86;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -134,6 +135,12 @@ internal static class Generator
         return failures == 0 ? 0 : 1;
     }
 
+    // A process that Windows ended exits with the NTSTATUS that ended it. Whether a crash gets as far as writing its dump
+    // can depend on the processor (the stack its exception record needs), so the processor is named too.
+    private static string ExitCode(int code) => OperatingSystem.IsWindows()
+        ? $"code 0x{code:X8} on {Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER")}{(Avx512F.IsSupported ? " with AVX-512" : "")}"
+        : $"code {code}";
+
     private static JsonObject Generate(
         Scenario scenario,
         string framework,
@@ -186,7 +193,7 @@ internal static class Generator
 
                 if (!File.Exists(dumpPath))
                 {
-                    throw new CorpusException($"The process exited with code {process.ExitCode} but wrote no dump. {stderr.Result}");
+                    throw new CorpusException($"The process exited with {ExitCode(process.ExitCode)} but wrote no dump. {stderr.Result}");
                 }
             }
 

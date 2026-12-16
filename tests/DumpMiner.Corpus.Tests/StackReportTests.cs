@@ -17,9 +17,6 @@ public sealed class StackReportTests
 {
     private const string CorpusModule = "DumpMiner.Corpus";
 
-    // The most frames ClrMD's stack walk returns unless asked for more.
-    private const int MaxWalkedFrames = 8096;
-
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     [Theory]
@@ -40,8 +37,11 @@ public sealed class StackReportTests
             StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
             // ClrMD names no dynamic method, whose code the runtime makes outside every module; the runtime's library, when
             // DumpMiner uses it, does. ClrMD can also report a frame of no method at no instruction or one in native code,
-            // as for a thread that runs no managed code: that is no frame.
-            ClrStackFrame[] frames = [.. thread.EnumerateStackTrace().Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Kind == ClrStackFrameKind.ManagedMethod
+            // as for a thread that runs no managed code: that is no frame. The walk stops at a depth, as on a stack that
+            // overflowed, and the report says so.
+            ClrStackFrame[] runtimeWalk = [.. thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1)];
+            bool cut = runtimeWalk.Length > ClrMapping.MaxStackDepth;
+            ClrStackFrame[] frames = [.. runtimeWalk.Take(ClrMapping.MaxStackDepth).Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Kind == ClrStackFrameKind.ManagedMethod
                 && (f.Method is not null || session.Dac is not null && f.InstructionPointer != 0 && !modules.Any(m => f.InstructionPointer - m.ImageBase < (ulong)m.ImageSize)))];
             // The frames .NET walks, in its order; native frames stand between them, and hold no references.
             ThreadFrame[] all = [.. report.Frames!.Items];
@@ -69,7 +69,7 @@ public sealed class StackReportTests
             }
 
             Assert.Equal((thread.OSThreadId, Hex.Address(thread.Address)), (report.Thread!.OSThreadId, report.Thread.Address));
-            Assert.Equal((all.Length, frames.Length, 0, false), (report.Frames.Total, items.Length, report.Frames.Skip, report.Frames.Truncated));
+            Assert.Equal((all.Length, cut, frames.Length, 0, false), (report.Frames.Total, report.Frames.TotalIsLowerBound, items.Length, report.Frames.Skip, report.Frames.Truncated));
             Assert.Equal(
                 frames.Select(f => (Hex.Address(f.StackPointer), Hex.Address(f.InstructionPointer), f.Method is { } m && !IsDynamic(session, f) ? ClrMapping.Method(m) : null)),
                 items.Zip(frames).Select(p => (p.First.StackPointer, p.First.InstructionPointer, IsDynamic(session, p.Second) ? null : p.First.Method)));
@@ -115,6 +115,17 @@ public sealed class StackReportTests
                 continue;
             }
 
+            // A thread that throws runs managed code even where its walk shows no .NET method, as on a stack that overflowed
+            // on Windows, which the runtime walks no further than its handler's transition frame: the report says the walk
+            // found no .NET frame, and reads no roots.
+            if (report.RootsNote == StackRootsNote.NoFrames)
+            {
+                Assert.NotNull(thread.CurrentException);
+                Assert.DoesNotContain(items, f => f.Kind == FrameKind.Managed);
+                Assert.All(items, f => Assert.Null(f.Roots));
+                continue;
+            }
+
             // Reading the roots of a thread that throws from managed code crashes the .NET 10 runtime's data access
             // library, here as in the report: such a thread's roots are said to be not read.
             if (report.RootsNote is not null)
@@ -136,11 +147,10 @@ public sealed class StackReportTests
             // location is a root only when the frame that owns it reports it, as a slot that holds that object. The frame
             // need not, as when the location is a copy that the frame no longer needs while a call it made runs: the
             // calls under Socket.Receive hold refs to such copies of the socket and its handle.
-            // ClrMD walks at most 8,096 frames, as the report does, but reports the roots of the whole stack: on a deeper
-            // stack, such as one that overflowed, only the roots of the frames walked are compared.
-            bool deeper = thread.EnumerateStackTrace().Count() >= MaxWalkedFrames;
+            // The runtime reports the roots of the whole stack: on a stack whose walk stopped, such as one that
+            // overflowed, only the roots of the frames walked are compared.
             HashSet<(ulong, ulong)> walked = [.. frames.Select(f => (f.StackPointer, f.InstructionPointer))];
-            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots().Where(r => !deeper || r.StackFrame is { } f && walked.Contains((f.StackPointer, f.InstructionPointer)))];
+            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots().Where(r => !cut || r.StackFrame is { } f && walked.Contains((f.StackPointer, f.InstructionPointer)))];
             StackRoot[] listed = [.. items.SelectMany(f => f.Roots!)];
             ClrStackRoot[] toStack = [.. roots.Where(r => r.IsInterior && r.Address != 0 && dump.Heap.GetSegmentByAddress(memory.ReadPointer(r.Address)) is null)];
             Assert.True(
