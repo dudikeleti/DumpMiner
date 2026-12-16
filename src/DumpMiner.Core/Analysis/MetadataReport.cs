@@ -224,8 +224,8 @@ public sealed record MetadataReport
                 });
             }
 
-            int skip = Math.Min(options.Skip, total);
-            return new MetadataTypeList(total, skip, skip + items.Count < total, items);
+            ListPage page = ListPage.Of(total, options.Skip, options.Top);
+            return new MetadataTypeList(page.Total, page.Skip, page.Truncated, items);
         }
 
         // The members from skip on, at most top of them (0 for all), in the order fields, methods, properties, events
@@ -242,8 +242,8 @@ public sealed record MetadataReport
             PropertyDefinitionHandle[] properties = [.. definition.GetProperties()];
             EventDefinitionHandle[] events = [.. definition.GetEvents()];
             ImmutableArray<TypeDefinitionHandle> nested = definition.GetNestedTypes();
-            int total = fields.Length + methods.Length + properties.Length + events.Length + nested.Length;
-            var page = new MemberPage(skip, top);
+            ListPage members = ListPage.Of(fields.Length + methods.Length + properties.Length + events.Length + nested.Length, skip, top);
+            var page = new MemberPage(members);
             return new MetadataType
             {
                 Token = ILNames.Token(MetadataTokens.GetToken(handle)),
@@ -263,21 +263,24 @@ public sealed record MetadataReport
                     layout.PackingSize,
                     layout.Size),
                 MethodTable = MethodTableOf(handle),
-                Members = ListPage.Of(total, skip, top),
-                Fields = [.. page.Take(fields).Select(Field)],
-                Methods = [.. page.Take(methods).Select(h => Method(h, loaded))],
-                Properties = [.. page.Take(properties).Select(Property)],
-                Events = [.. page.Take(events).Select(Event)],
-                NestedTypes = [.. page.Take(nested).Select(n => new MetadataNestedType(ILNames.Token(MetadataTokens.GetToken(n)), CodeTarget.FullName(metadata, n)))],
+                Members = new MetadataMembers(
+                    members.Total,
+                    members.Skip,
+                    members.Truncated,
+                    [.. page.Take(fields).Select(Field)],
+                    [.. page.Take(methods).Select(h => Method(h, loaded))],
+                    [.. page.Take(properties).Select(Property)],
+                    [.. page.Take(events).Select(Event)],
+                    [.. page.Take(nested).Select(n => new MetadataNestedType(ILNames.Token(MetadataTokens.GetToken(n)), CodeTarget.FullName(metadata, n)))]),
             };
         }
 
         // One page of a type's members, taken from each kind of member in turn: the members it has still to skip and the
         // room it has left carry over from one kind to the next.
-        private sealed class MemberPage(int skip, int top)
+        private sealed class MemberPage(ListPage page)
         {
-            private int _start = skip;
-            private int _left = top == 0 ? int.MaxValue : top;
+            private int _start = page.Skip;
+            private int _left = page.Count;
 
             public T[] Take<T>(IReadOnlyList<T> members)
             {
@@ -525,10 +528,7 @@ public sealed record MetadataTypeEntry
     public required int NestedTypes { get; init; }
 }
 
-/// <summary>
-/// A type with its members, in metadata order: all of them, or the page the request asked for, which takes the fields,
-/// then the methods, properties, events and nested types, as one list.
-/// </summary>
+/// <summary>A type with its members: all of them, or the page the request asked for.</summary>
 public sealed record MetadataType
 {
     /// <summary>Its metadata token (<c>0x02…</c>).</summary>
@@ -558,28 +558,31 @@ public sealed record MetadataType
     /// <summary>The runtime's method table of the type; null when the runtime never loaded it.</summary>
     public required string? MethodTable { get; init; }
 
-    /// <summary>
-    /// Where the members listed are among all of them, counted as one list of its fields, methods, properties, events and
-    /// nested types, in that order: <c>total</c> counts them all, <c>skip</c> those before the first one listed, and
-    /// <c>truncated</c> says whether members follow those listed.
-    /// </summary>
-    public required ListPage Members { get; init; }
-
-    /// <summary>Its fields, those of the page listed.</summary>
-    public required IReadOnlyList<MetadataField> Fields { get; init; }
-
-    /// <summary>Its methods, accessors and constructors included, those of the page listed.</summary>
-    public required IReadOnlyList<MetadataMethod> Methods { get; init; }
-
-    /// <summary>Its properties, those of the page listed.</summary>
-    public required IReadOnlyList<MetadataProperty> Properties { get; init; }
-
-    /// <summary>Its events, those of the page listed.</summary>
-    public required IReadOnlyList<MetadataEvent> Events { get; init; }
-
-    /// <summary>The types nested in it, those of the page listed.</summary>
-    public required IReadOnlyList<MetadataNestedType> NestedTypes { get; init; }
+    /// <summary>Its members, as one list in metadata order: its fields, then its methods, properties, events and nested types.</summary>
+    public required MetadataMembers Members { get; init; }
 }
+
+/// <summary>
+/// A type's members, as one list in metadata order: its fields, then its methods, properties, events and nested types.
+/// A page of them keeps each kind in its own list.
+/// </summary>
+/// <param name="Total">Number of members of every kind.</param>
+/// <param name="Skip">Number of members before the first one listed; at most <see cref="Total"/>.</param>
+/// <param name="Truncated">Whether members follow those listed.</param>
+/// <param name="Fields">Its fields, those of the page.</param>
+/// <param name="Methods">Its methods, accessors and constructors included, those of the page.</param>
+/// <param name="Properties">Its properties, those of the page.</param>
+/// <param name="Events">Its events, those of the page.</param>
+/// <param name="NestedTypes">The types nested in it, those of the page.</param>
+public sealed record MetadataMembers(
+    int Total,
+    int Skip,
+    bool Truncated,
+    IReadOnlyList<MetadataField> Fields,
+    IReadOnlyList<MetadataMethod> Methods,
+    IReadOnlyList<MetadataProperty> Properties,
+    IReadOnlyList<MetadataEvent> Events,
+    IReadOnlyList<MetadataNestedType> NestedTypes);
 
 /// <summary>How a type's fields are laid out.</summary>
 /// <param name="Kind">Automatic, sequential or explicit.</param>

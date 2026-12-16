@@ -118,7 +118,7 @@ public static class MarkdownSegmentWriter
         string collector = report.Server == true ? string.Create(Invariant, $"server, {report.Heaps:N0} heaps") : "workstation";
         writer.WriteLine($"- Garbage collector: {collector}, {(report.Regions == true ? "regions" : "segments")}");
         string unit = report.Regions == true ? "regions" : "segments";
-        writer.WriteLine(string.Create(Invariant, $"- Committed: {Size(report.Kinds.Sum(k => k.CommittedBytes))} in {report.Page.Total:N0} {unit}"));
+        writer.WriteLine(string.Create(Invariant, $"- Committed: {Size(report.Kinds.Sum(k => k.CommittedBytes))} in {report.Segments.Total:N0} {unit}"));
         writer.WriteLine();
         writer.WriteLine($"| Kind | {char.ToUpperInvariant(unit[0])}{unit[1..]} | Allocated | Committed | Reserved |");
         writer.WriteLine("| --- | --- | --- | --- | --- |");
@@ -128,20 +128,20 @@ public static class MarkdownSegmentWriter
         }
 
         // Only a page that is not the whole list says which part of it it is.
-        ListPage page = report.Page;
-        bool paged = page.Skip > 0 || page.Truncated;
+        HeapSegmentList segments = report.Segments;
+        bool paged = segments.Skip > 0 || segments.Truncated;
         if (paged)
         {
             writer.WriteLine();
-            writer.WriteLine(HeapListHeader.Listed(page.Skip, report.Segments.Count, page.Total, unit, $"No {unit}."));
+            writer.WriteLine(HeapListHeader.Listed(segments.Skip, segments.Items.Count, segments.Total, unit, $"No {unit}."));
         }
 
-        if (!paged || report.Segments.Count > 0)
+        if (!paged || segments.Items.Count > 0)
         {
             writer.WriteLine();
             writer.WriteLine("| Segment | Heap | Kind | Objects | Allocated | Committed | Reserved |");
             writer.WriteLine("| --- | --- | --- | --- | --- | --- | --- |");
-            foreach (HeapSegment segment in report.Segments)
+            foreach (HeapSegment segment in segments.Items)
             {
                 writer.WriteLine(string.Create(Invariant,
                     $"| {segment.Address} | {segment.Heap} | {Words(segment.Kind)} | {segment.Start} to {segment.Allocated} | {Size(segment.AllocatedBytes)} | {Size(segment.CommittedBytes)} | {Size(segment.ReservedBytes)} |"));

@@ -86,7 +86,7 @@ const center = (column: number) => COLUMN / 2 + column * COLUMN;
 export function waitForGraphs(report: Pick<LockReport, 'locks' | 'unknownWaiters'>): WaitGraph[] {
     const waitsFor = new Map<number, HeldLock>();
     const holds = new Map<number, HeldLock[]>();
-    for (const lock of report.locks) {
+    for (const lock of report.locks.items) {
         for (const waiter of lock.waiters) {
             waitsFor.set(waiter.managedThreadId, lock);
         }
@@ -96,7 +96,7 @@ export function waitForGraphs(report: Pick<LockReport, 'locks' | 'unknownWaiters
         }
     }
 
-    const cycle = lockCycles(report.locks).threads;
+    const cycle = lockCycles(report.locks.items).threads;
     const unknown = new Set(report.unknownWaiters.map((t) => t.managedThreadId));
     const cycles: WaitGraph[] = [];
     const placed = new Set<number>();
@@ -127,7 +127,7 @@ export function waitForGraphs(report: Pick<LockReport, 'locks' | 'unknownWaiters
         head.locks.push(lock);
     };
 
-    for (const lock of report.locks) {
+    for (const lock of report.locks.items) {
         if (!lock.waiters.some((w) => !cycle.has(w.managedThreadId))) {
             continue;
         }
