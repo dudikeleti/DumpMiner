@@ -176,6 +176,18 @@ public sealed class MarkdownStackWriterTests
         Assert.Contains("The stack was not walked: the dump holds no registers for this thread.", markdown, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_thread_whose_walk_found_no_frame_says_why_it_has_none()
+    {
+        StackReport report = Golden();
+
+        string markdown = Write(report with { Frames = new StackFrames(0, 0, false, []), RootsNote = StackRootsNote.NoFrames });
+
+        Assert.Contains("0 frames, innermost first.", markdown, StringComparison.Ordinal);
+        Assert.Contains("The runtime's stack walk found no .NET frame: the thread runs no managed code, or it stopped in native code that the walk cannot get past", markdown, StringComparison.Ordinal);
+        Assert.Contains("For a stack overflow, `analyze` reads the methods that recursed from return addresses on the stack (DM0013).", markdown, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(SourceNote.NoPdb, IlOffsetNote.Prolog, "| prolog | no PDB |")]
     [InlineData(SourceNote.PdbNotFound, IlOffsetNote.Epilog, "| epilog | PDB not found |")]

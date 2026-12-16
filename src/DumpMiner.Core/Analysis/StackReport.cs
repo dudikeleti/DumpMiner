@@ -769,6 +769,14 @@ public enum StackRootsNote
     NoThreadContext,
 
     /// <summary>
+    /// The runtime's walk from the registers the dump saved for the thread found no .NET frame, so the report lists no
+    /// .NET frame and no roots: the thread runs no managed code, or it stopped in native code that the walk cannot get
+    /// past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods
+    /// that recursed from return addresses on the stack (DM0013).
+    /// </summary>
+    NoFrames,
+
+    /// <summary>
     /// The thread runs no managed code: it is in preemptive mode, its stack has no managed frame and no runtime frame that
     /// reports references, and, where the runtime publishes them (.NET 11), its native code protects no object for the
     /// thread, as for the garbage collector's background thread or an idle finalizer thread. The garbage collector finds
@@ -821,6 +829,7 @@ internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool 
             ? [.. thread.EnumerateStackTrace(includeContext: withRegisters).Where(f => ClrMapping.Frame(f) is not null || StackReport.DynamicMethodAt(session.Dac, f) is not null)]
             : [];
         StackRootsNote? rootsNote = !hasRegisters ? StackRootsNote.NoThreadContext
+            : frames.Length == 0 ? StackRootsNote.NoFrames
             : StackReport.DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch
             : HeapGraph.HoldsNoReferences(thread, frames, HeapGraph.ProtectedObjectsOffset(runtime)) ? StackRootsNote.NoManagedCode
             : null;

@@ -19,6 +19,7 @@ internal sealed class AnalysisState : IDisposable
     private readonly Lazy<LockTable> _locks;
     private readonly Lazy<CrashRecord> _crash;
     private readonly Lazy<IReadOnlyDictionary<ulong, DispatchedException>?> _dispatched;
+    private readonly Lazy<IReadOnlyList<FatalError>> _fatalErrors;
     private readonly Lazy<HeapGraph> _heap;
     private readonly Lazy<HeapInstances> _instances;
     private readonly Lazy<HeapDominators> _dominators;
@@ -58,6 +59,7 @@ internal sealed class AnalysisState : IDisposable
         _locks = new(() => new LockTable(runtime, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
+        _fatalErrors = new(() => Analysis.FatalErrors.Find(Crash, Stacks, ExceptionOf, cancellationToken), LazyThreadSafetyMode.None);
         _heap = new(() => shared?.Heap(cancellationToken) ?? new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _instances = new(() => new HeapInstances(runtime.Heap, cancellationToken), LazyThreadSafetyMode.None);
         _dominators = new(() => shared?.Dominators(cancellationToken) ?? HeapDominators.Compute(_heap.Value, cancellationToken), LazyThreadSafetyMode.None);
@@ -89,9 +91,13 @@ internal sealed class AnalysisState : IDisposable
 
     public LockTable Locks => _locks.Value;
 
-    public CrashRecord Crash => _crash.Value;
+    /// <summary>What the dump records of a crash: as the dump's file says, or, in a test, as the test says.</summary>
+    public CrashRecord Crash { get => _crash.Value; internal init => _crash = new(value); }
 
     public IReadOnlyDictionary<ulong, DispatchedException>? Dispatched => _dispatched.Value;
+
+    /// <summary>The threads on which the runtime ended the process without an exception that code threw; in a test, as the test says.</summary>
+    public IReadOnlyList<FatalError> FatalErrors { get => _fatalErrors.Value; internal init => _fatalErrors = new(value); }
 
     /// <summary>
     /// The exception a live thread is throwing, as one evidence instance however many rules cite it: the one the runtime

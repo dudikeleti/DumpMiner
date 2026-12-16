@@ -329,13 +329,52 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         return thrown with { Message = null };
     }
 
-    /// <summary>The evidence with exception messages withheld and each stack cut to <paramref name="maxFrames"/> innermost frames.</summary>
+    /// <summary>
+    /// The evidence with exception messages, and the message given to <c>Environment.FailFast</c>, withheld and each
+    /// stack cut to <paramref name="maxFrames"/> innermost frames.
+    /// </summary>
     public Evidence Evidence(Evidence evidence, int maxFrames) => evidence switch
     {
         ThreadGroupEvidence group => group with { Frames = Frames(group.Frames, maxFrames) },
         ExceptionEvidence exception => exception with { Exception = Exception(exception.Exception, maxFrames) },
+        FatalErrorEvidence { Message: not null } fatal when !includeExceptionMessages => Withheld(fatal),
         _ => evidence,
     };
+
+    /// <summary>
+    /// The finding with the message it quotes from the dumped program withheld, such as the message given to
+    /// <c>Environment.FailFast</c>, unless exception messages are included.
+    /// </summary>
+    public Finding Finding(Finding finding, AnalysisReport report)
+    {
+        if (includeExceptionMessages)
+        {
+            return finding;
+        }
+
+        Finding kept = Redaction.WithoutProgramText(finding, report.Evidence, out int withheld);
+        _exceptionMessages += withheld;
+        return kept;
+    }
+
+    /// <summary>The verdict with the messages it quotes from the dumped program withheld, unless exception messages are included.</summary>
+    public Verdict Verdict(AnalysisReport report)
+    {
+        if (includeExceptionMessages)
+        {
+            return report.Verdict;
+        }
+
+        Verdict kept = Redaction.WithoutProgramText(report.Verdict, report.Findings, report.Evidence, out bool withheld);
+        _exceptionMessages += withheld ? 1 : 0;
+        return kept;
+    }
+
+    private FatalErrorEvidence Withheld(FatalErrorEvidence fatal)
+    {
+        _exceptionMessages++;
+        return fatal with { Message = null };
+    }
 
     /// <summary>Removes paths from every string in <paramref name="node"/>, unless paths are included.</summary>
     public JsonNode Finish(JsonNode node)

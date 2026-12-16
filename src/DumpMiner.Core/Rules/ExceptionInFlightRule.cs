@@ -35,6 +35,7 @@ internal sealed class ExceptionInFlightRule : IRule
         // thread whose exception does not show the method that threw it is one by itself.
         OrderedDictionary<(string Type, string? Thrower, ulong Alone), List<(ClrThread Thread, ExceptionEvidence Exception)>> throwing = [];
         int checkedThreads = 0;
+        List<ClrThread> endedByFatalError = [];
         foreach (ClrThread thread in context.Runtime.Threads)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -46,6 +47,13 @@ internal sealed class ExceptionInFlightRule : IRule
             checkedThreads++;
             if (context.ExceptionOf(thread) is not { } exception)
             {
+                continue;
+            }
+
+            // The runtime's own exception for a stack overflow, a fail-fast or a native crash was never thrown: DM0013 reports the error.
+            if (context.EndedByFatalError(thread))
+            {
+                endedByFatalError.Add(thread);
                 continue;
             }
 
@@ -63,6 +71,7 @@ internal sealed class ExceptionInFlightRule : IRule
             ? new Detected([.. throwing.Select(g => g is { Key.Thrower: { } thrower, Value.Count: > 1 }
                 ? ReportThreads(context, Subject.Method(thrower), g.Value)
                 : ReportThread(context, g.Value[0].Thread, g.Value[0].Exception))])
+            : endedByFatalError.Count > 0 ? new RuledOut(string.Create(CultureInfo.InvariantCulture, $"None of the {checkedThreads} live managed threads was throwing an exception that code threw: {RuntimesOwn(endedByFatalError)} the runtime's own, made for the fatal error that ended the process."))
             : new RuledOut(string.Create(CultureInfo.InvariantCulture, $"None of the {checkedThreads} live managed threads was throwing an exception."));
     }
 
@@ -127,4 +136,8 @@ internal sealed class ExceptionInFlightRule : IRule
             messageFormat: SeveralThreads,
             doubt: "One dump cannot show whether the exceptions were about to be caught.");
     }
+
+    private static string RuntimesOwn(List<ClrThread> threads) => threads is [var only]
+        ? $"the exception that thread {RuleSupport.Id(only)} holds is"
+        : $"the exceptions that threads {RuleSupport.List([.. threads.Select(RuleSupport.Id)])} hold are";
 }

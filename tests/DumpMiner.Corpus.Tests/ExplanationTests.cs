@@ -48,12 +48,19 @@ public sealed class ExplanationTests
         Assert.DoesNotContain(JsonEncodedText.Encode(value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString(), sent, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static IEnumerable<string> Messages(AnalysisReport report) =>
-        report.Evidence.Values
-            .OfType<ExceptionEvidence>()
-            .SelectMany(e => Chain(e.Exception))
-            .Select(e => e.Message)
-            .OfType<string>();
+    // Each place that holds text the program wrote: the messages of exceptions, and the message given to
+    // Environment.FailFast in its evidence, in the finding that quotes it and in the verdict when it quotes the finding.
+    private static IEnumerable<string> Messages(AnalysisReport report)
+    {
+        string[] failFast = [.. report.Evidence.Values.OfType<FatalErrorEvidence>().Select(e => e.Message).OfType<string>()];
+        return
+        [
+            .. report.Evidence.Values.OfType<ExceptionEvidence>().SelectMany(e => Chain(e.Exception)).Select(e => e.Message).OfType<string>(),
+            .. failFast,
+            .. report.Findings.SelectMany(f => f.Message.Arguments).Select(a => a.Text).Where(failFast.Contains),
+            .. failFast.Where(m => report.Verdict.Text.Contains(m, StringComparison.Ordinal)),
+        ];
+    }
 
     private static IEnumerable<ExceptionDetail> Chain(ExceptionDetail? exception)
     {

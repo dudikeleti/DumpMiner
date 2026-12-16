@@ -31,7 +31,7 @@ internal sealed class HeapGraph
 
     private const int CancellationInterval = 4096;
     private const int MaxPathSearch = 1_000_000;
-    private const ulong MaxStackBytes = 64 * 1024 * 1024;
+    internal const ulong MaxStackBytes = 64 * 1024 * 1024;
     private const int PageSize = 4096;
 
     // The smallest object of a program on the large object heap: an array of 1,000 doubles on 32-bit .NET Framework.
@@ -1049,7 +1049,7 @@ internal sealed class HeapGraph
             stacks.Add((thread, stackPointer, registers));
         }
 
-        CachedStackBounds? cachedBounds = FindCachedStackBounds(runtime, [.. stacks.Select(static s => (s.Thread.Address, s.StackPointer))]);
+        CachedStackBounds? cachedBounds = FindCachedStackBounds(_reader, runtime, [.. stacks.Select(static s => (s.Thread.Address, s.StackPointer))]);
         int? protectedObjectsOffset = ProtectedObjectsOffset(runtime);
         byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * PageSize);
         HashSet<ulong> referenced = [];
@@ -1172,16 +1172,16 @@ internal sealed class HeapGraph
     /// Where the runtime keeps the stack bounds it cached for each thread in its native thread object: where its data
     /// descriptor says, from .NET 11 on, else where <see cref="ScanCachedStackBounds"/> finds them.
     /// </summary>
-    private CachedStackBounds? FindCachedStackBounds(ClrRuntime runtime, IReadOnlyList<(ulong ThreadAddress, ulong StackPointer)> threads)
+    internal static CachedStackBounds? FindCachedStackBounds(IDataReader reader, ClrRuntime runtime, IReadOnlyList<(ulong ThreadAddress, ulong StackPointer)> threads)
     {
-        if (RuntimeDataDescriptor.TryRead(_reader, runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
+        if (RuntimeDataDescriptor.TryRead(reader, runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
             descriptor.TryGetOffset("Thread", "CachedStackBase", out int baseOffset) && descriptor.TryGetOffset("Thread", "CachedStackLimit", out int limitOffset))
         {
             return new CachedStackBounds(baseOffset, limitOffset);
         }
 
-        return runtime.ClrInfo.Flavor == ClrFlavor.Core && ScanCachedStackBounds(_reader, threads) is { } found
-            ? new CachedStackBounds(found, found + _pointerSize)
+        return runtime.ClrInfo.Flavor == ClrFlavor.Core && ScanCachedStackBounds(reader, threads) is { } found
+            ? new CachedStackBounds(found, found + reader.PointerSize)
             : null;
     }
 
@@ -1376,7 +1376,7 @@ internal sealed class HeapGraph
     private readonly record struct ThreadStorageLayout(int DataOffset, int ArrayOffset);
 
     /// <summary>Offsets of the stack base and limit the runtime caches in its native thread object.</summary>
-    private readonly record struct CachedStackBounds(int BaseOffset, int LimitOffset);
+    internal readonly record struct CachedStackBounds(int BaseOffset, int LimitOffset);
 
     // Next is Unvisited before the object is counted, Done after its last reference, and otherwise the next element
     // of an array of references, or 0 while References has more to yield. OwnedFrame uses the same encoding.
