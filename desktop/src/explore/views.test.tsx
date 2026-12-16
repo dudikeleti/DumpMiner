@@ -47,7 +47,7 @@ import type {
     StackReport,
     StackRoot,
 } from '../host/protocol';
-import { EvidenceBody } from '../report/Evidence';
+import { EvidenceBody, YourLine, type Evidence } from '../report/Evidence';
 import { ExploreContext, PlaceContext, useCurrentPlace, type Explorer } from './context';
 import { ask, ExploreSession, type Query } from './explore-session';
 import { CompareWith } from './CompareView';
@@ -95,7 +95,7 @@ import { lockCommands, ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
 import { programWords, sandboxWords } from './reproduce-words';
 import { cutProblem } from './WhatIfView';
-import { callBefore, CodeView, csharpPieces, ilCallIn, mappingAt, withParts } from './CodeView';
+import { callBefore, CodeView, csharpPieces, cutPieces, ilCallIn, linesSpan, mappingAt, pointAt, withParts } from './CodeView';
 import { clauseFields, headerFields, ilBlocks, ilLabel, ilLines, storedHex } from './il';
 import { ilOperandClass } from './ILView';
 import { partsOf } from './JitView';
@@ -1780,6 +1780,76 @@ describe('CodeView', () => {
         );
         expect(shown).toContain('Made by ICSharpCode.Decompiler 11.3.0.10298');
         expect(shown).toContain('public static');
+    });
+
+    it('marks the C# line of the call the frame waits in, the lock statement for the call that takes its lock', async () => {
+        const { render, text } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')]);
+        const markup = render(<CodeView target={frame} />);
+        expect(textOf(/<mark class="code-here">([\s\S]*?)<\/mark>/.exec(markup)?.[1] ?? '')).toBe('\t\tlock (to)\n');
+        expect(text(<CodeView target={frame} />)).toContain('The marked line makes the call the frame waits in.');
+        setExpert(true);
+        expect(text(<CodeView target={frame} />)).toContain(
+            'The marked line makes the call the frame waits in: the decompiler made it from IL_0019 to the instruction before IL_001e, and the frame is at IL_0019.',
+        );
+        // The code reads the same with its mark.
+        expect(textOf(/<pre[^>]*>([\s\S]*?)<\/pre>/.exec(markup)?.[1] ?? '')).toBe(goldenDecompile.code);
+    });
+
+    it('names the source line of the threads in the verdict and the drawer, with the way to the C# that marks it', async () => {
+        const group = goldenAnalysis.evidence.E1 as Extract<Evidence, { kind: 'thread-group' }>;
+        const transfer = {
+            ...goldenStack.frames.items[0],
+            kind: 'managed',
+            name: 'Shop.Ledger.Transfer',
+            module: 'Shop.dll',
+            instructionPointer: '0x7f00002000',
+            source: { file: '/src/Shop/Ledger.cs', line: 28, column: 13 },
+        };
+        const stack = { ...goldenStack, frames: { ...goldenStack.frames, items: [transfer] } };
+        const { render, text } = await explorer([ask.stack(4)], { ...GOLDEN, stack });
+        expect(text(<EvidenceBody evidence={group} />)).toContain('At line 28 of Ledger.cs. Read its C#');
+        expect(text(<YourLine evidence={group} lead />)).toBe('Where in your code: Ledger.Transfer, line 28 of Ledger.cs. Read its C#');
+        expect(render(<YourLine evidence={group} lead />)).toContain('Read its C#');
+        setExpert(true);
+        expect(text(<YourLine evidence={group} />)).toBe('At line 28 of /src/Shop/Ledger.cs. Read its C#');
+        // Without a line from the PDB, nothing is said here: the stack says why.
+        const { text: without } = await explorer([ask.stack(4)], {
+            ...GOLDEN,
+            stack: { ...stack, frames: { ...stack.frames, items: [{ ...transfer, source: null }] } },
+        });
+        expect(without(<YourLine evidence={group} lead />)).toBe('');
+    });
+
+    it('says why no line is marked when the dump maps the frame to no IL', async () => {
+        const unmapped = { ...structuredClone(goldenMethod), ilToNative: [] } as MethodReport;
+        const { render, text } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')], { ...GOLDEN, method: unmapped });
+        expect(render(<CodeView target={frame} />)).not.toContain('<mark');
+        expect(text(<CodeView target={frame} />)).toContain('No line is marked: the dump keeps no map from the method’s native code to its IL.');
+    });
+
+    it('finds the range of IL that holds an offset, or the nearest before it, and the lines it became', () => {
+        const point = (ilOffset: number, endIlOffset: number, line: number, method = '0x06000001') => ({
+            method,
+            ilOffset,
+            endIlOffset,
+            line,
+            column: 1,
+            endLine: line,
+            endColumn: 2,
+        });
+        const points = [point(0, 4, 1), point(6, 9, 2), point(9, 12, 4), point(0, 20, 9, '0x06000002')];
+        expect(pointAt(points, '0x06000001', 7)?.line).toBe(2);
+        // IL no line holds: the nearest range before it.
+        expect(pointAt(points, '0x06000001', 5)?.line).toBe(1);
+        expect(pointAt(points, '0x06000001', 30)?.line).toBe(4);
+        expect(pointAt(points, '0x06000003', 0)).toBeUndefined();
+        expect(linesSpan('a\nbb\nccc', 2, 2)).toEqual({ start: 2, end: 5 });
+        expect(linesSpan('a\nbb\nccc', 2, 3)).toEqual({ start: 2, end: 8 });
+        expect(linesSpan('a\nbb', 4, 4)).toBeNull();
+        const pieces = csharpPieces('lock (to)\n{', []);
+        const [before, after] = cutPieces(pieces, 6);
+        expect(before.map((piece) => piece.text).join('')).toBe('lock (');
+        expect(after.map((piece) => piece.text).join('')).toBe('to)\n{');
     });
 
     it('colors few things in the C#: the name it defines and its numbers, not its keywords', async () => {

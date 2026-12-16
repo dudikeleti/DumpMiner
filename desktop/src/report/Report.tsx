@@ -5,7 +5,7 @@ import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/prot
 import { useCheckIds, useExpert } from '../app/expert';
 import { byLeadOrder, confidenceWords, findingLabel, findingTone, kindLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
-import { EvidenceDrawer, evidenceTitle, hasBody, type OpenEvidence } from './Evidence';
+import { EvidenceDrawer, evidenceTitle, hasBody, YourLine, type OpenEvidence } from './Evidence';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help } from './Help';
 import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
@@ -57,6 +57,7 @@ export function Report({
                 <h2 id="verdict">Verdict</h2>
                 {!sentenceSaysKind(report.verdict.kind) && <p className={`kind ${report.verdict.kind}`}>{verdictKind(report, options)}</p>}
                 <Headline report={report} lead={lead} onOpen={setOpen} />
+                <LeadLine report={report} lead={lead} />
                 {lead?.message.arguments.some((a) => a.evidenceId !== null && opens(report, a.evidenceId)) === true && (
                     <p className="small mute">Underlined words open the evidence from the dump.</p>
                 )}
@@ -141,6 +142,12 @@ function HandOn({ report }: { report: AnalysisReport }) {
             </p>
         </section>
     );
+}
+
+/** Where in the program's source the lead finding's first group of threads is, when the dump's PDBs say. */
+function LeadLine({ report, lead }: { report: AnalysisReport; lead: Finding | undefined }) {
+    const group = lead?.evidenceIds.map((id) => report.evidence[id]).find((e) => e?.kind === 'thread-group');
+    return group?.kind === 'thread-group' ? <YourLine evidence={group} lead /> : null;
 }
 
 /**

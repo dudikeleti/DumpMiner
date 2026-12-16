@@ -18,12 +18,21 @@ const evidence = (id: string): Evidence => {
     return found;
 };
 
-const textOf = (markup: string): string =>
-    markup
-        .replace(/<[^>]*>/g, '')
+// The text a reader sees: every tag left out, until none is left, then the entities React writes read, &amp; last.
+const textOf = (markup: string): string => {
+    let text = markup;
+    for (let before = ''; before !== text;) {
+        before = text;
+        text = text.replace(/<[^<>]*>/g, '');
+    }
+
+    return text
         .replace(/&#x27;/g, "'")
+        .replace(/&quot;/g, '"')
         .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>');
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&');
+};
 
 const frame = (name: string, module: string | null, kind = 'managed'): Frame => ({ kind, name, module, instructionPointer: '0x1' }) as Frame;
 
