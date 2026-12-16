@@ -368,7 +368,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = $"list_modules\n{arguments.Handle}\n{arguments.NameContains}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new ModulesRequest { Names = arguments.NameContains is { Length: > 0 } name ? [name] : [] };
-        ModuleReport report = await _dumps.UseAsync(
+        ModuleReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Modules, request, EngineJsonContext.Default.ModulesRequest, AnalysisJsonContext.Default.ModuleReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -516,7 +516,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string view = table ? "table" : "groups";
         string query = table ? $"list_threads\n{arguments.Handle}\ntable" : $"list_threads\n{arguments.Handle}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        ThreadReport report = await _dumps.UseAsync(
+        ThreadReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Threads, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.ThreadReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -563,7 +563,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = $"list_locks\n{arguments.Handle}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new LockOptions { Skip = offset, Top = arguments.MaxItems };
-        LockReport report = await _dumps.UseAsync(
+        LockReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Locks, request, EngineJsonContext.Default.LockOptions, AnalysisJsonContext.Default.LockReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -767,7 +767,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = $"list_sync_blocks\n{arguments.Handle}\n{arguments.HeldOnly}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new SyncBlockOptions { HeldOnly = arguments.HeldOnly, Skip = offset, Top = maxItems };
-        SyncBlockReport report = await _dumps.UseAsync(
+        SyncBlockReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.SyncBlocks, request, EngineJsonContext.Default.SyncBlockOptions, AnalysisJsonContext.Default.SyncBlockReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -834,7 +834,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> GetOutOfMemoryAsync(HandleArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        OutOfMemoryReport report = await _dumps.UseAsync(
+        OutOfMemoryReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.OutOfMemory, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.OutOfMemoryReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -871,7 +871,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = $"list_handles\n{arguments.Handle}\n{string.Join(',', kinds)}\n{arguments.Type}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new HandleOptions { Kinds = kinds, Type = arguments.Type, Skip = offset, Top = arguments.MaxItems };
-        HandleReport report = await _dumps.UseAsync(
+        HandleReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Handles, request, EngineJsonContext.Default.HandleOptions, AnalysisJsonContext.Default.HandleReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -910,7 +910,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         // The types come whole with every request; the objects one page at a time.
         var request = new FinalizerQueueOptions { ReadyOnly = arguments.ReadyOnly, Type = arguments.Type, Skip = objects ? offset : 0, Top = objects ? maxItems : 1 };
-        FinalizerQueueReport report = await _dumps.UseAsync(
+        FinalizerQueueReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Finalizer, request, EngineJsonContext.Default.FinalizerQueueOptions, AnalysisJsonContext.Default.FinalizerQueueReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -950,7 +950,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private async Task<ToolResult> WhatIsAsync(WhatIsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         string value = arguments.Value?.Trim() is { Length: > 0 } text ? text : throw new ArgumentException("value is empty.");
-        WhatIsReport report = await _dumps.UseAsync(
+        WhatIsReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.WhatIs, new WhatIsRequest { Value = value }, EngineJsonContext.Default.WhatIsRequest, AnalysisJsonContext.Default.WhatIsReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -983,7 +983,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = $"read_memory\n{arguments.Handle}\n{address}\n{length}\n{AnalysisJsonContext.Wire(arguments.Unit)}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new MemoryReadRequest { Address = address, Length = length, Unit = arguments.Unit };
-        MemoryReadReport report = await _dumps.UseAsync(
+        MemoryReadReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.ReadMemory, request, EngineJsonContext.Default.MemoryReadRequest, AnalysisJsonContext.Default.MemoryReadReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -1105,7 +1105,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         int maxItems = arguments.MaxItems;
         string query = $"get_runtime\n{arguments.Handle}\n{arguments.Type}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        RuntimeReport report = await _dumps.UseAsync(
+        RuntimeReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Runtime, new RuntimeRequest { Type = arguments.Type }, EngineJsonContext.Default.RuntimeRequest, AnalysisJsonContext.Default.RuntimeReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -1139,7 +1139,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = $"list_segments\n{arguments.Handle}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new SegmentOptions { Skip = offset, Top = arguments.MaxItems };
-        SegmentReport report = await _dumps.UseAsync(
+        SegmentReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Segments, request, EngineJsonContext.Default.SegmentOptions, AnalysisJsonContext.Default.SegmentReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -1208,7 +1208,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = $"get_threadpool\n{arguments.Handle}\n{arguments.Queue}\n{arguments.Callback}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new ThreadPoolOptions { Queue = arguments.Queue, Callback = arguments.Callback, Skip = offset, Top = arguments.MaxItems };
-        ThreadPoolReport report = await _dumps.UseAsync(
+        ThreadPoolReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.ThreadPool, request, EngineJsonContext.Default.ThreadPoolOptions, AnalysisJsonContext.Default.ThreadPoolReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -1251,7 +1251,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = $"list_timers\n{arguments.Handle}\n{arguments.Kind}\n{arguments.Callback}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new TimerOptions { Kind = arguments.Kind, Callback = arguments.Callback, Skip = offset, Top = arguments.MaxItems };
-        TimerReport report = await _dumps.UseAsync(
+        TimerReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Timers, request, EngineJsonContext.Default.TimerOptions, AnalysisJsonContext.Default.TimerReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -1353,10 +1353,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = $"get_object\n{arguments.Handle}\n{address}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new ObjectRequest { Address = address, ElementOffset = offset, MaxElements = maxItems, MaxTextLength = maxTextLength, Retained = arguments.Retained };
-        ObjectReport report = await _dumps.UseAsync(
-            arguments.Handle,
-            (_, engine, budget) => engine.RequestAsync(EngineProtocol.ReadObject, request, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, budget.Token),
-            cancellationToken).ConfigureAwait(false);
+        Func<RegisteredDump, EngineClient, CallBudget, Task<ObjectReport>> read =
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.ReadObject, request, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, budget.Token);
+
+        // The retained size needs the heap's dominators, which only the dump's first engine keeps.
+        ObjectReport report = await (arguments.Retained
+            ? _dumps.UseAsync(arguments.Handle, read, cancellationToken)
+            : _dumps.UseAnyAsync(arguments.Handle, read, cancellationToken)).ConfigureAwait(false);
         var redactor = Redactor();
         ArrayElements? elements = redactor.Elements(report.Elements);
         Page? position = elements switch
@@ -1413,7 +1416,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = $"compare_objects\n{arguments.Handle}\n{left}\n{right}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new CompareObjectsRequest { Left = left, Right = right, ElementOffset = offset, MaxElements = maxItems };
-        ObjectComparison comparison = await _dumps.UseAsync(
+        ObjectComparison comparison = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.CompareObjects, request, EngineJsonContext.Default.CompareObjectsRequest, AnalysisJsonContext.Default.ObjectComparison, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -1471,7 +1474,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = string.Create(CultureInfo.InvariantCulture, $"get_stack\n{arguments.Handle}\n{arguments.Thread}\n{osThread}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new StackRequest { Thread = arguments.Thread, OSThread = osThread, Skip = offset, Top = arguments.MaxItems };
-        StackReport report = await _dumps.UseAsync(
+        StackReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Stack, request, EngineJsonContext.Default.StackRequest, AnalysisJsonContext.Default.StackReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -1514,7 +1517,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string query = $"get_method\n{arguments.Handle}\n{address}\n{(native ? "native" : "il")}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new MethodRequest { Address = address };
-        MethodReport report = await _dumps.UseAsync(
+        MethodReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.ReadMethod, request, EngineJsonContext.Default.MethodRequest, AnalysisJsonContext.Default.MethodReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
@@ -1594,7 +1597,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         else
         {
             var request = new DecompileRequest { Target = target, WithholdStrings = withhold };
-            report = await _dumps.UseAsync(
+            report = await _dumps.UseAnyAsync(
                 arguments.Handle,
                 (_, engine, budget) => engine.RequestAsync(EngineProtocol.Decompile, request, EngineJsonContext.Default.DecompileRequest, AnalysisJsonContext.Default.DecompileReport, null, budget.Token),
                 cancellationToken).ConfigureAwait(false);
@@ -1661,7 +1664,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             MemberTop = module ? 0 : maxItems,
             WithholdStrings = !_settings.IncludeObjectContents,
         };
-        MetadataReport report = await _dumps.UseAsync(
+        MetadataReport report = await _dumps.UseAnyAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Metadata, request, EngineJsonContext.Default.MetadataRequest, AnalysisJsonContext.Default.MetadataReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
