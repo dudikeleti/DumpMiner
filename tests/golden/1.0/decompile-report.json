@@ -1,0 +1,230 @@
+{
+  "schemaVersion": "1.0",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 3,
+        "managedHeapBytes": 86373280,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "target": "0x7f49ac7f6e90",
+  "item": {
+    "kind": "method",
+    "name": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer",
+    "module": "DumpMiner.Corpus.dll",
+    "metadataToken": "0x060004cc",
+    "method": {
+      "name": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer",
+      "signature": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(DumpMiner.Corpus.Scenarios.Banking.Account, DumpMiner.Corpus.Scenarios.Banking.Account, System.Threading.Barrier)",
+      "module": "DumpMiner.Corpus.dll",
+      "metadataToken": "0x060004cc",
+      "methodDesc": "0x7f49ac7f6e90"
+    }
+  },
+  "source": "local-file",
+  "decompiler": {
+    "name": "ICSharpCode.Decompiler",
+    "version": "11.3.0.10298"
+  },
+  "code": "using System.Runtime.CompilerServices;\nusing System.Threading;\n\n[MethodImpl(MethodImplOptions.NoInlining)]\npublic static void Transfer(Account from, Account to, Barrier allHoldFirstLock)\n{\n\tlock (from)\n\t{\n\t\tallHoldFirstLock.SignalAndWait();\n\t\tlock (to)\n\t\t{\n\t\t\tfrom.Balance -= 1m;\n\t\t\tto.Balance \u002B= 1m;\n\t\t}\n\t}\n}\n",
+  "project": null,
+  "withheldStrings": 0,
+  "notes": [
+    "The process had not loaded 2 assemblies the module\u0027s code names, directly or through the assemblies it references, so they were read on this machine: the runtime loads an assembly only when code first uses it, while the decompiler reads every assembly the module\u0027s names lead to."
+  ],
+  "links": [
+    {
+      "start": 65,
+      "length": 10,
+      "kind": "type",
+      "target": "System.Private.CoreLib.dll!System.Runtime.CompilerServices.MethodImplAttribute"
+    },
+    {
+      "start": 76,
+      "length": 17,
+      "kind": "type",
+      "target": "System.Private.CoreLib.dll!System.Runtime.CompilerServices.MethodImplOptions"
+    },
+    {
+      "start": 135,
+      "length": 7,
+      "kind": "type",
+      "target": "DumpMiner.Corpus.dll!DumpMiner.Corpus.Scenarios.Banking.Account"
+    },
+    {
+      "start": 149,
+      "length": 7,
+      "kind": "type",
+      "target": "DumpMiner.Corpus.dll!DumpMiner.Corpus.Scenarios.Banking.Account"
+    },
+    {
+      "start": 161,
+      "length": 7,
+      "kind": "type",
+      "target": "System.Threading.dll!System.Threading.Barrier"
+    },
+    {
+      "start": 224,
+      "length": 13,
+      "kind": "method",
+      "target": "0x7f49ac7f7960"
+    }
+  ],
+  "sequencePoints": [
+    {
+      "method": "0x060004cc",
+      "ilOffset": 0,
+      "endIlOffset": 2,
+      "line": 7,
+      "column": 2,
+      "endLine": 7,
+      "endColumn": 13
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 2,
+      "endIlOffset": 7,
+      "line": 8,
+      "column": 2,
+      "endLine": 8,
+      "endColumn": 3
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 7,
+      "endIlOffset": 12,
+      "line": 7,
+      "column": 2,
+      "endLine": 7,
+      "endColumn": 13
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 12,
+      "endIlOffset": 18,
+      "line": 9,
+      "column": 3,
+      "endLine": 9,
+      "endColumn": 36
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 18,
+      "endIlOffset": 20,
+      "line": 10,
+      "column": 3,
+      "endLine": 10,
+      "endColumn": 12
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 20,
+      "endIlOffset": 25,
+      "line": 11,
+      "column": 3,
+      "endLine": 11,
+      "endColumn": 4
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 25,
+      "endIlOffset": 30,
+      "line": 10,
+      "column": 3,
+      "endLine": 10,
+      "endColumn": 12
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 30,
+      "endIlOffset": 47,
+      "line": 12,
+      "column": 4,
+      "endLine": 12,
+      "endColumn": 23
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 47,
+      "endIlOffset": 69,
+      "line": 13,
+      "column": 4,
+      "endLine": 13,
+      "endColumn": 21
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 69,
+      "endIlOffset": 76,
+      "line": 14,
+      "column": 3,
+      "endLine": 14,
+      "endColumn": 4
+    }
+  ],
+  "readOnThisMachine": [
+    {
+      "name": "Microsoft.Extensions.Logging.Abstractions",
+      "version": "11.0.0.0",
+      "requestedVersion": "8.0.0.0",
+      "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/Microsoft.Extensions.Logging.Abstractions.dll",
+      "folder": "runtime",
+      "direct": true,
+      "referencedBy": [],
+      "forwardedTypes": 0,
+      "forwardsTo": [],
+      "forwardedTypesUsed": []
+    },
+    {
+      "name": "System.Reflection.Emit",
+      "version": "11.0.0.0",
+      "requestedVersion": "11.0.0.0",
+      "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/System.Reflection.Emit.dll",
+      "folder": "runtime",
+      "direct": true,
+      "referencedBy": [
+        "Microsoft.Extensions.DependencyInjection"
+      ],
+      "forwardedTypes": 11,
+      "forwardsTo": [
+        "System.Private.CoreLib"
+      ],
+      "forwardedTypesUsed": [
+        {
+          "type": "System.Reflection.Emit.AssemblyBuilder",
+          "to": "System.Private.CoreLib"
+        }
+      ]
+    }
+  ]
+}

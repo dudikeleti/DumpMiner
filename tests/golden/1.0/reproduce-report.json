@@ -1,0 +1,156 @@
+{
+  "schemaVersion": "1.0",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 3,
+        "managedHeapBytes": 82416,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": "Shop"
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "reproduced": true,
+  "fixConfirmed": true,
+  "thread": {
+    "managedThreadId": 3,
+    "osThreadId": 9735
+  },
+  "exception": {
+    "type": "System.DivideByZeroException",
+    "message": "Attempted to divide by zero."
+  },
+  "frames": [
+    {
+      "index": 0,
+      "method": {
+        "name": "Shop.ReportBuilder.AverageLineValue",
+        "signature": "Shop.ReportBuilder.AverageLineValue(Shop.Order)",
+        "module": "Shop.dll",
+        "metadataToken": "0x060000b6",
+        "methodDesc": "0x7f95e23ab998"
+      },
+      "ilOffset": null,
+      "tier": "untiered",
+      "optimized": true,
+      "arguments": [
+        {
+          "name": "this",
+          "available": false,
+          "candidates": 1,
+          "guessed": "0x7f894dc05028"
+        },
+        {
+          "name": "order",
+          "available": false,
+          "candidates": 2,
+          "guessed": "0x7f894dc05098"
+        }
+      ],
+      "outcome": "reproduced",
+      "reason": null,
+      "thrown": {
+        "type": "System.DivideByZeroException",
+        "message": "Attempted to divide by zero.",
+        "frames": [
+          "Shop.ReportBuilder.AverageLineValue"
+        ],
+        "ilOffset": 0
+      },
+      "fixed": {
+        "outcome": "returned",
+        "thrown": null,
+        "reason": "The rerun returned without throwing."
+      },
+      "tried": 1
+    },
+    {
+      "index": 1,
+      "method": {
+        "name": "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_7",
+        "signature": "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_7()",
+        "module": "Shop.dll",
+        "metadataToken": "0x06000109",
+        "methodDesc": "0x7f95e238e090"
+      },
+      "ilOffset": 35,
+      "tier": "untiered",
+      "optimized": true,
+      "arguments": [
+        {
+          "name": "this",
+          "available": false,
+          "candidates": 1,
+          "guessed": "0x7f894dc02d18"
+        }
+      ],
+      "outcome": "reproduced",
+      "reason": null,
+      "thrown": {
+        "type": "System.DivideByZeroException",
+        "message": "Attempted to divide by zero.",
+        "frames": [
+          "Shop.ReportBuilder.AverageLineValue",
+          "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_7"
+        ],
+        "ilOffset": 35
+      },
+      "fixed": {
+        "outcome": "returned",
+        "thrown": null,
+        "reason": "The rerun returned without throwing."
+      },
+      "tried": 1
+    }
+  ],
+  "program": [
+    {
+      "name": "Shop",
+      "source": "file",
+      "path": "/app/Shop.dll"
+    }
+  ],
+  "runtimes": {
+    "dump": "11.0.0",
+    "rerun": "11.0.0"
+  },
+  "sandbox": {
+    "kind": "linux-namespaces",
+    "unavailable": null,
+    "network": false,
+    "fileReads": false,
+    "fileWrites": false,
+    "otherProcesses": false,
+    "realClock": true,
+    "timeLimitSeconds": 20,
+    "heapLimitBytes": 2147483648
+  },
+  "notes": []
+}

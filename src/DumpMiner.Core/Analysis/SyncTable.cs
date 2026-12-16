@@ -7,15 +7,17 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Analysis;
 
 /// <summary>
-/// An object with a sync block, the index of its entry in the table, and the <c>System.Threading.Lock</c> behind its
-/// monitor (0 when it has none).
+/// An object with a sync block, the index of its entry in the table, the <c>System.Threading.Lock</c> behind its
+/// monitor (0 when it has none), and the thin lock the sync block keeps until it has one (see <see cref="SyncBlockState"/>).
 /// </summary>
-internal readonly record struct SyncTableEntry(ulong Object, ulong LockObject, uint Index = 0);
+internal readonly record struct SyncTableEntry(ulong Object, ulong LockObject, uint Index = 0, uint? ThinLock = null);
 
 /// <summary>
 /// What one sync block holds. <see cref="ThinLock"/> is a monitor held without a <c>System.Threading.Lock</c>, in the
-/// header's thin-lock layout; <see cref="HashCode"/> is the object's hash code, 0 when it has none. Either is null when
-/// the runtime does not describe it.
+/// header's thin-lock layout: the runtime moves a thin lock there when it makes a sync block for an object whose monitor
+/// a thread holds (to keep the object's hash code, say), and keeps it there until a thread needs the monitor's Lock.
+/// <see cref="HashCode"/> is the object's hash code, 0 when it has none. Either is null when the runtime does not
+/// describe it.
 /// </summary>
 internal readonly record struct SyncBlockState(ulong Object, ulong LockObject, uint? ThinLock, uint? HashCode);
 
@@ -45,7 +47,7 @@ internal static class SyncTable
         {
             if (layout.Entry(index) is { } entry)
             {
-                entries.Add(new SyncTableEntry(entry.Object, entry.LockObject, index));
+                entries.Add(new SyncTableEntry(entry.Object, entry.LockObject, index, entry.ThinLock));
             }
         }
 

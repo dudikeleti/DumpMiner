@@ -19,7 +19,7 @@ def send(message):
     sys.stdout.flush()
 
 def document(**properties):
-    return {"structuredContent": {"schemaVersion": "0.2", **properties}, "content": [{"type": "text", "text": "data"}]}
+    return {"structuredContent": {"schemaVersion": "1.0", **properties}, "content": [{"type": "text", "text": "data"}]}
 
 for line in sys.stdin:
     message = json.loads(line)
@@ -61,7 +61,7 @@ class HandshakeTests(unittest.TestCase):
         lines = run()
         self.assertEqual(lines[0], f"initialize: fake 1, protocol {mcp_handshake.PROTOCOL_VERSION}")
         self.assertIn(f"tools/list: {len(CORE_TOOLS)} tools", lines)
-        self.assertIn("list_rules: 1 rules, schema 0.2", lines)
+        self.assertIn("list_rules: 1 rules, schema 1.0", lines)
         self.assertFalse(any(line.startswith("open_dump") for line in lines))
         self.assertEqual(lines[-1], "The server exited with 0 once its input closed.")
 

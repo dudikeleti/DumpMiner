@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AnalysisReport, RuleCatalog } from '../host/protocol';
-import golden from '../../../tests/golden/0.2/analysis-report.json';
-import goldenCatalog from '../../../tests/golden/0.2/rule-catalog.json';
+import golden from '../../../tests/golden/1.0/analysis-report.json';
+import goldenCatalog from '../../../tests/golden/1.0/rule-catalog.json';
 import { setExpert, setShowCheckIds } from '../app/expert';
 import { EvidenceBody, type Evidence } from './Evidence';
 import { Report } from './Report';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HeldLock, ThreadGroup, ThreadReport } from '../host/protocol';
-import golden from '../../../tests/golden/0.2/thread-report.json';
+import golden from '../../../tests/golden/1.0/thread-report.json';
 import { groupHeadline, groupMatches, groupRoles, lockCycles, methodTitle, roleWords, runningThreads } from './threads';
 
 const thread = (id: number) => ({ managedThreadId: id, osThreadId: 1000 + id });

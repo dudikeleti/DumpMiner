@@ -39,7 +39,7 @@ public sealed class DamagedDumpCommandTests : IDisposable
     [InlineData("analyze")]
     public void A_file_that_is_not_a_dump_says_so_and_names_the_dumps_DumpMiner_reads(string command)
     {
-        string file = Write("report.dmp", Encoding.UTF8.GetBytes("{\"schemaVersion\":\"0.2\"}"));
+        string file = Write("report.dmp", Encoding.UTF8.GetBytes("{\"schemaVersion\":\"1.0\"}"));
 
         var (exitCode, error) = EngineHooks.Fail([command, file, "--json"]);
 

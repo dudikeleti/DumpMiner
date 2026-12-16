@@ -728,6 +728,12 @@ public sealed class CorpusLabelTests
                     ClrObject open = AssertOnlyStackHolds(dump, $"System.Collections.Generic.List<{previewType}>");
                     Assert.Equal(previews, open.ReadField<int>("_size"));
                     Assert.Contains(dump.ReferrerTypes(previewType), t => !OpenDump.IsDelegate(t));
+
+                    // The printer, whose lock the run holds: in the static set, which made its header a sync block index.
+                    ClrObject printer = Assert.Single(dump.Objects(facts["printerType"]!.GetValue<string>()));
+                    Assert.Equal(1, dump.StaticObject(facts["busyPrinters"]!.GetValue<string>()).ReadField<int>("_count"));
+                    Assert.True(dump.Runtime.DataTarget.DataReader.Read(printer.Address - sizeof(uint), out uint header));
+                    Assert.Equal(0x08000000u, header & 0x0C000000u);
                     break;
                 }
 

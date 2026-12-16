@@ -55,7 +55,11 @@ which `gh attestation verify <file> --repo dudikeleti/DumpMiner` checks.
    of its jobs run (as on every push to `master`).
 3. **Update the changelog.** For a final release, the version's section in
    `CHANGELOG.md` gets the release date instead of `Unreleased`, in a commit of
-   its own; that commit is the one to tag, after steps 1 and 2 on it.
+   its own; that commit is the one to tag, after steps 1 and 2 on it. When the
+   release is the first with a new `schemaVersion`, the same commit freezes its
+   schemas: run `sha256sum <version>/*.schema.json >> SHA256SUMS` in `schemas/`
+   (see [the schemas](schemas/README.md#releases)). From then on a test fails
+   when one of those files changes.
 4. **Tag.** The maintainer creates the tag on that commit and pushes it:
    `v2.0.0` or `v2.0.0-rc.1`.
 5. **Let the workflow build.** On the tag, the release workflow builds the
