@@ -131,11 +131,11 @@ public sealed partial class SosAgreementTests
             return;
         }
 
-        // dumpasync finds the tasks by walking the heap, and the walk of this SOS can end before the end of a region that
-        // DumpMiner's walk reaches: on a heap dump of Windows, the tail of one region held every object it left out. An
-        // object SOS's own dumpheap does not list either is out of its reach, so the chains are compared on the objects
-        // it walks: each it walks is one dumpasync prints, as the same object, and a chain of only such objects is the
-        // stack it prints from the same first object.
+        // dumpasync finds the tasks by walking the heap, and the walk of this SOS can stop in a region before the end
+        // DumpMiner's walk reaches: on dumps of Windows and Linux, every object it left out lay past its last object in
+        // one region. An object SOS's own dumpheap does not list either is out of its reach, so the chains are compared on
+        // the objects it walks: each it walks is one dumpasync prints, as the same object, and a chain of only such
+        // objects is the stack it prints from the same first object.
         HashSet<ulong> walked = listedByDumpheap(unprinted.Select(f => f.MethodTable).Distinct(StringComparer.Ordinal));
         AsyncFrame[] missed = [.. unprinted.Where(f => walked.Contains(Address(f.Address)))];
         Assert.True(
