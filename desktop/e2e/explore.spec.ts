@@ -648,7 +648,8 @@ test.describe('the explorer', () => {
         const folder = await tempFolder();
         try {
             const locks = await cliJson<CliLocks>('locks', dump);
-            const lock = locks.locks.items[0]?.lockObject.address ?? '';
+            const lockObject = locks.locks.items[0]?.lockObject;
+            const lock = lockObject?.address ?? '';
             // The raw bytes start at the object's header word, the 8 bytes in front of it.
             const header = `0x${(BigInt(lock) - 8n).toString(16)}`;
             const [asBytes, asPointers, saved] = await Promise.all([
@@ -672,7 +673,7 @@ test.describe('the explorer', () => {
             let heap = await answered(page, 'Heap', 'memory');
             await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at ${header}`);
             await expect(heap.locator('section[aria-labelledby="memory"] > p').first()).toHaveText(asBytes.meanings[0]?.description ?? '');
-            expect(asBytes.meanings[0]?.description).toContain(`In the header word of the System.Threading.Lock at ${lock}`);
+            expect(asBytes.meanings[0]?.description).toContain(`In the header word of the ${lockObject?.type ?? ''} at ${lock}`);
             const cells = () =>
                 heap.locator('table.memory-grid tbody tr').evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent)));
             const missing = (report: CliMemory) => '??'.repeat(report.unitSize);
