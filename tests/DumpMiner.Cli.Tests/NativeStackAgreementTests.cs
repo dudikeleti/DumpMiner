@@ -66,9 +66,14 @@ public sealed partial class NativeStackAgreementTests
         Assert.SkipUnless(windows ? OperatingSystem.IsWindows() : reader.TargetPlatform == OSPlatform.Linux && OperatingSystem.IsLinux(), $"{id} is read by the native debugger of its own platform.");
 
         ModuleInfo[] modules = [.. target.EnumerateModules().Where(m => m.ImageSize > 0)];
-        // The debugger unwinds code in modules, managed code aside: precompiled managed code is in a module too.
+        // The debugger unwinds code in modules, managed code aside: precompiled managed code is in a module too. A
+        // precode, the runtime's stub that a call to a method goes through, is in no module, and the runtime names the
+        // method at its address as if it were the method's code; it keeps nothing on the stack, so debuggers unwind it.
+        MemoryRange[] precodes = [.. session.Runtime?.EnumerateClrNativeHeaps()
+            .Where(h => h.Kind is NativeHeapKind.FixupPrecodeHeap or NativeHeapKind.NewStubPrecodeHeap).Select(h => h.MemoryRange) ?? []];
         bool IsNative(ulong address) =>
-            modules.Any(m => address >= m.ImageBase && address < m.ImageBase + (ulong)m.ImageSize) && session.Runtime?.GetMethodByInstructionPointer(address) is null;
+            precodes.Any(p => p.Contains(address))
+            || modules.Any(m => address >= m.ImageBase && address < m.ImageBase + (ulong)m.ImageSize) && session.Runtime?.GetMethodByInstructionPointer(address) is null;
         IReadOnlyList<DebuggerThread> threads = windows ? Cdb(debugger, dump) : Gdb(debugger, dump, modules);
         Assert.NotEmpty(threads);
 
@@ -84,10 +89,15 @@ public sealed partial class NativeStackAgreementTests
                 thread.Frames[0] = (MemoryMarshal.Read<AMD64Context>(context).Rip, thread.Frames[0].StackPointer);
             }
 
+            // Where the runtime's walk lists no managed frame, as for a thread whose stack overflowed on Windows or that
+            // stopped in a precode, native unwinding ends at the first managed code: DumpMiner does not unwind code the
+            // runtime compiled, and the runtime gives no registers past it.
+            bool listsManagedCode = frames.Any(f => f.Kind == FrameKind.Managed);
+            bool endsAtManagedCode = !listsManagedCode && frames.Any(f => f.UnwindNote == UnwindNote.ManagedCodeNotListed);
             (ulong, ulong)[] expected;
             (ulong, ulong)[] actual;
             string scope;
-            if (thread.UnwindsManagedCode)
+            if (thread.UnwindsManagedCode && !endsAtManagedCode)
             {
                 // Every native frame up to the managed frame, if any, past which DumpMiner says it finds no caller.
                 ulong end = frames.FirstOrDefault(f => f.UnwindNote == UnwindNote.NoCallerRegisters) is { } last ? Convert.ToUInt64(last.StackPointer, 16) : ulong.MaxValue;
@@ -110,10 +120,9 @@ public sealed partial class NativeStackAgreementTests
             compared += expected.Length;
 
             // Every walk ends where the thread started, at managed code the runtime lists, or at a managed frame native
-            // code called: on the corpus, nothing stops it early. Only where the runtime's walk lists no managed frame,
-            // as for a thread whose stack overflowed on Windows, can unwinding reach managed code the runtime does not
-            // list: there the exception dispatcher's caller is the code that overflowed, and the debugger's is too.
-            bool listsManagedCode = frames.Any(f => f.Kind == FrameKind.Managed);
+            // code called: on the corpus, nothing stops it early. Only where the runtime's walk lists no managed frame
+            // can unwinding reach managed code the runtime does not list: the code that overflowed, the exception
+            // dispatcher's caller, or the code that called a precode. The debugger's next frame is that code too.
             bool CallsManagedCode(ThreadFrame frame) =>
                 thread.Frames.IndexOf((Convert.ToUInt64(frame.InstructionPointer, 16), Convert.ToUInt64(frame.StackPointer, 16))) is var at and >= 0
                 && at + 1 < thread.Frames.Count && session.Runtime?.GetMethodByInstructionPointer(thread.Frames[at + 1].InstructionPointer) is not null;

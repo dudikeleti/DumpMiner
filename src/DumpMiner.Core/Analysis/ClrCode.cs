@@ -26,6 +26,8 @@ internal static class ClrCode
 
     private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> StubHeaps = new();
 
+    private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> PrecodeHeaps = new();
+
     /// <summary>The method whose code or stub is at <paramref name="address"/>; null when the runtime names none.</summary>
     public static ClrMethod? MethodAt(ClrRuntime runtime, ulong address)
     {
@@ -81,10 +83,31 @@ internal static class ClrCode
     };
 
     /// <summary>Whether <paramref name="address"/> is in a heap of stub precodes, whose method ClrMD's lookup can crash on.</summary>
-    public static bool InStubHeap(ClrRuntime runtime, ulong address)
+    public static bool InStubHeap(ClrRuntime runtime, ulong address) => In(StubHeaps.GetValue(runtime, static r => Heaps(r, NativeHeapKind.NewStubPrecodeHeap)), address);
+
+    /// <summary>
+    /// Whether <paramref name="address"/> is in a heap of precodes, stub or fixup: the stubs a call to a method goes
+    /// through, which jump to the method's code, or to the runtime to compile it, and keep nothing on the stack.
+    /// </summary>
+    public static bool InPrecodeHeap(ClrRuntime runtime, ulong address) =>
+        In(PrecodeHeaps.GetValue(runtime, static r => Heaps(r, NativeHeapKind.NewStubPrecodeHeap, NativeHeapKind.FixupPrecodeHeap)), address);
+
+    private static MemoryRange[] Heaps(ClrRuntime runtime, params ReadOnlySpan<NativeHeapKind> kinds)
     {
-        MemoryRange[] heaps = StubHeaps.GetValue(runtime, static r =>
-            [.. r.EnumerateClrNativeHeaps().Where(h => h.Kind == NativeHeapKind.NewStubPrecodeHeap).Select(h => h.MemoryRange).Distinct()]);
+        List<MemoryRange> heaps = [];
+        foreach (ClrNativeHeapInfo heap in runtime.EnumerateClrNativeHeaps())
+        {
+            if (kinds.Contains(heap.Kind) && !heaps.Contains(heap.MemoryRange))
+            {
+                heaps.Add(heap.MemoryRange);
+            }
+        }
+
+        return [.. heaps];
+    }
+
+    private static bool In(MemoryRange[] heaps, ulong address)
+    {
         foreach (MemoryRange heap in heaps)
         {
             if (heap.Contains(address))

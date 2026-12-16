@@ -31,6 +31,26 @@ internal readonly record struct UnwindStep(X64Registers? Caller, NativeFrameSour
     public static UnwindStep Failed(UnwindNote stop) => new(null, NativeFrameSource.UnwindTable, stop, false);
 
     public static UnwindStep Outermost => new(null, NativeFrameSource.UnwindTable, null, true);
+
+    /// <summary>The caller of a frame that keeps nothing on the stack: its return address is on top of the stack.</summary>
+    public static UnwindStep ReturnAddress(X64Registers caller, StackMemory stack, NativeFrameSource source)
+    {
+        ulong rsp = caller.StackPointer;
+        if (!stack.TryReadPointer(rsp, out ulong returnAddress))
+        {
+            return Failed(UnwindNote.StackUnreadable);
+        }
+
+        if (returnAddress == 0)
+        {
+            return Outermost;
+        }
+
+        caller.Rip = returnAddress;
+        caller.RipIsExact = false;
+        caller.Set(X64Registers.Rsp, rsp + 8);
+        return Found(caller, source);
+    }
 }
 
 /// <summary>Reads the stack, and the memory of saved registers, from the dump.</summary>
