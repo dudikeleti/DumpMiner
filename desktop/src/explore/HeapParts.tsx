@@ -1,7 +1,7 @@
 import { Button, Label, ListBox, ListBoxItem, Popover, Select, SelectValue } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { Generation, HeapTally, Liveness } from '../host/protocol';
-import { Sos } from '../report/Evidence';
+import { Sos, THREAD_STATIC_LIVE } from '../report/Evidence';
 import { bytes, count } from '../report/format';
 import { TypeName } from '../report/names';
 import { PAGE, type HeapFilter } from './explore-session';
@@ -183,12 +183,7 @@ export function SosHeap({ commands, liveness = 'all' }: { commands: readonly str
     return (
         <>
             <Sos commands={commands} />
-            {liveness !== 'all' && (
-                <p className="small mute">
-                    SOS&apos;s -live and -dead do not follow thread-static fields: an object that only a thread-static field keeps alive is live here and dead
-                    to SOS, so SOS can count fewer live objects and more dead ones than this list. Live and dead together are the same.
-                </p>
-            )}
+            {liveness !== 'all' && <p className="small mute">{THREAD_STATIC_LIVE} Live and dead together are the same.</p>}
         </>
     );
 }
