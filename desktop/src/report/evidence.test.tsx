@@ -224,6 +224,21 @@ describe('a counter of objects', () => {
         expect(memory).toContain('maddress -summary');
         expect(memory).toContain('maddress runs in WinDbg and cdb, not in dotnet-dump.');
     });
+
+    it('leads exceptions to the exceptions on the heap, live or dropped as dumpexceptions takes them, and threads with one stack to the stacks', () => {
+        setExpert(true);
+        const read = (name: string) => textOf(renderToStaticMarkup(<EvidenceBody evidence={{ ...base, name, objects: null }} />));
+        const dropped = read('dropped-exceptions');
+        expect(dropped).toContain('The exceptions on the heap: those that threads are throwing first, then the live ones, then garbage');
+        expect(dropped).toContain('dumpexceptions -dead');
+        expect(read('live-exceptions')).toContain('dumpexceptions -live');
+        expect(read('threads-throwing')).toContain('clrthreads names the exception each thread throws in its last column.');
+        for (const name of ['threads-with-one-stack', 'threads-waiting-for-the-lock']) {
+            const stacks = read(name);
+            expect(stacks).toContain('The threads, grouped by identical stacks');
+            expect(stacks).toContain('pstacks');
+        }
+    });
 });
 
 describe('a crash', () => {
