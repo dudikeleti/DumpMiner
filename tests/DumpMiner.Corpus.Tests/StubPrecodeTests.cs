@@ -30,8 +30,8 @@ public sealed class StubPrecodeTests
         ClrRuntime runtime = dump.Runtime;
         IDataReader reader = runtime.DataTarget.DataReader;
 
-        int compared = 0, readable = 0;
-        byte[] code = new byte[7];
+        int readable = 0, stubs = 0, withData = 0, compared = 0;
+        byte[] code = new byte[8];
         foreach (MemoryRange heap in StubHeaps(runtime))
         {
             for (ulong address = heap.Start; address + (ulong)code.Length <= heap.End; address += 4)
@@ -42,8 +42,19 @@ public sealed class StubPrecodeTests
                 }
 
                 readable++;
-                if (ClrCode.DataSlot(reader.Architecture, address, code) is not { } slot
-                    || runtime.GetMethodByHandle(reader.ReadPointer(slot)) is not { } method)
+                if (ClrCode.DataSlot(reader.Architecture, address, code) is not { } slot)
+                {
+                    continue;
+                }
+
+                stubs++;
+                if (!InDump(reader, slot))
+                {
+                    continue;
+                }
+
+                withData++;
+                if (runtime.GetMethodByHandle(reader.ReadPointer(slot)) is not { } method)
                 {
                     continue;
                 }
@@ -57,7 +68,10 @@ public sealed class StubPrecodeTests
         // A dump can leave out the code of stubs: a Windows heap dump of .NET 10 keeps the code of far fewer than Linux.
         // The stubs are found by their code only, as asking ClrMD about any other address could end the test process.
         Assert.SkipWhen(readable == 0, $"{id} keeps the code of no stub.");
-        Assert.True(compared > 0, "No stub names a method.");
+        Assert.True(stubs > 0, $"No code that {id} keeps of its stub heaps reads as a stub precode.");
+        // It can keep the code of stubs and leave out their data, the interleaving page after it.
+        Assert.SkipWhen(withData == 0, $"{id} keeps the data of none of its {stubs} stubs.");
+        Assert.True(compared > 0, $"None of the {withData} stubs whose data {id} keeps names a method.");
     }
 
     /// <summary>

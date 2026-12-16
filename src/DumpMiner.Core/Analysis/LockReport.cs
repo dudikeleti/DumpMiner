@@ -43,17 +43,10 @@ public sealed record LockReport
     public required int Waiting { get; init; }
 
     /// <summary>
-    /// Where <see cref="Locks"/> are among all the locks that threads wait for: <c>total</c> counts them all, <c>skip</c>
-    /// those before the first one listed, and <c>truncated</c> says whether locks follow those listed. All 0 and false
-    /// when the locks were not read.
+    /// The locks that at least one thread waits for, by the lowest waiting managed thread ID: all of them or the page
+    /// asked for; none when there are none or they were not read.
     /// </summary>
-    public required ListPage Page { get; init; }
-
-    /// <summary>
-    /// The locks that at least one thread waits for, by the lowest waiting managed thread ID, those of the page asked for;
-    /// empty when there are none or they were not read.
-    /// </summary>
-    public required IReadOnlyList<LockEntry> Locks { get; init; }
+    public required LockEntryList Locks { get; init; }
 
     /// <summary>Threads blocked acquiring a lock that could not be identified from their stack, all of them on every page.</summary>
     public required IReadOnlyList<ThreadRef> UnknownWaiters { get; init; }
@@ -82,8 +75,9 @@ public sealed record LockReport
         ArgumentNullException.ThrowIfNull(session);
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         OutcomeReason? shortfall = RetainedAnalysis.Shortfall(session);
+        // The locks read what each thread is doing, which names no frame.
         LockTable? table = shortfall is null && session.Runtime is { } runtime
-            ? new LockTable(runtime, new ThreadStacks(runtime, cancellationToken).Activities, cancellationToken)
+            ? new LockTable(runtime, new ThreadStacks(runtime, dac: null, cancellationToken).Activities, cancellationToken)
             : null;
         SyncBlockTable? syncBlocks = table is null ? null : SyncBlockTable.Read(session);
         LockEntry[] locks = [.. table?.Locks.Select(l => l.ToEntry() with { State = LockState.Of(session.Runtime!, syncBlocks!, l) }) ?? []];
@@ -96,8 +90,7 @@ public sealed record LockReport
             Status = RetainedAnalysis.StatusOf(dump, measured: table is not null),
             ReasonCode = shortfall,
             Waiting = locks.Sum(l => l.Waiters.Count) + unknown.Length,
-            Page = new ListPage(locks.Length, 0, false),
-            Locks = locks,
+            Locks = new LockEntryList(locks.Length, 0, false, locks),
             UnknownWaiters = unknown,
         };
     }
@@ -106,11 +99,18 @@ public sealed record LockReport
     /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
     internal LockReport PageOf(LockOptions options)
     {
-        LockOptions.Validate(options);
-        List<LockEntry> locks = ListPage.Take(Locks, options.Skip, options.Top, out ListPage page);
-        return this with { Page = page, Locks = locks };
+        ArgumentNullException.ThrowIfNull(options);
+        (List<LockEntry> locks, ListPage page) = ListPage.Take(Locks.Items, options.Skip, options.Top);
+        return this with { Locks = new LockEntryList(page.Total, page.Skip, page.Truncated, locks) };
     }
 }
+
+/// <summary>Locks that threads wait for.</summary>
+/// <param name="Total">Number of locks that at least one thread waits for.</param>
+/// <param name="Skip">Number of locks before the first one listed; at most <see cref="Total"/>.</param>
+/// <param name="Truncated">Whether locks follow those listed.</param>
+/// <param name="Items">The locks listed.</param>
+public sealed record LockEntryList(int Total, int Skip, bool Truncated, IReadOnlyList<LockEntry> Items);
 
 /// <summary>Which locks a <see cref="LockReport"/> lists.</summary>
 public sealed record LockOptions

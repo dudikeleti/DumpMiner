@@ -868,265 +868,270 @@
           ]
         },
         "members": {
-          "description": "Where the members listed are among all of them, counted as one list of its fields, methods, properties, events and nested types, in that order: total counts them all, skip those before the first one listed, and truncated says whether members follow those listed.",
+          "description": "Its members, as one list in metadata order: its fields, then its methods, properties, events and nested types.",
           "type": "object",
           "properties": {
             "total": {
-              "description": "Number of items in the whole list.",
+              "description": "Number of members of every kind.",
               "type": "integer"
             },
             "skip": {
-              "description": "Number of items before the first one listed; at most Total.",
+              "description": "Number of members before the first one listed; at most Total.",
               "type": "integer"
             },
             "truncated": {
-              "description": "Whether items follow those listed: Skip and the number listed add up to less than Total.",
+              "description": "Whether members follow those listed.",
               "type": "boolean"
+            },
+            "fields": {
+              "description": "Its fields, those of the page.",
+              "type": "array",
+              "items": {
+                "description": "A field.",
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "description": "Its metadata token (0x04…).",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Its name.",
+                    "type": "string"
+                  },
+                  "declaration": {
+                    "description": "Its declaration in C#.",
+                    "type": "string"
+                  },
+                  "constant": {
+                    "description": "Its value in C# when it is a constant; null otherwise.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "offset": {
+                    "description": "Its offset in bytes in a type with explicit layout; null otherwise.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "attributes": {
+                    "description": "Its custom attributes.",
+                    "type": "array",
+                    "items": {
+                      "description": "A custom attribute.",
+                      "$ref": "#/properties/module/properties/attributes/items"
+                    }
+                  }
+                },
+                "required": [
+                  "token",
+                  "name",
+                  "declaration",
+                  "constant",
+                  "offset",
+                  "attributes"
+                ]
+              }
+            },
+            "methods": {
+              "description": "Its methods, accessors and constructors included, those of the page.",
+              "type": "array",
+              "items": {
+                "description": "A method.",
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "description": "Its metadata token (0x06…).",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Its name.",
+                    "type": "string"
+                  },
+                  "declaration": {
+                    "description": "Its declaration in C#.",
+                    "type": "string"
+                  },
+                  "rva": {
+                    "description": "Where its IL starts, relative to the image; null for a method with no IL.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "attributes": {
+                    "description": "Its custom attributes.",
+                    "type": "array",
+                    "items": {
+                      "description": "A custom attribute.",
+                      "$ref": "#/properties/module/properties/attributes/items"
+                    }
+                  },
+                  "methodDesc": {
+                    "description": "Its method descriptor, for method and decompile; null when the runtime never loaded its type.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "compiled": {
+                    "description": "Whether the JIT compiler or ahead-of-time compilation gave it native code; null when the runtime never loaded its type.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "token",
+                  "name",
+                  "declaration",
+                  "rva",
+                  "attributes",
+                  "methodDesc",
+                  "compiled"
+                ]
+              }
+            },
+            "properties": {
+              "description": "Its properties, those of the page.",
+              "type": "array",
+              "items": {
+                "description": "A property.",
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "description": "Its metadata token (0x17…).",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Its name.",
+                    "type": "string"
+                  },
+                  "declaration": {
+                    "description": "Its declaration in C#.",
+                    "type": "string"
+                  },
+                  "getter": {
+                    "description": "The metadata token of its getter; null for none.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "setter": {
+                    "description": "The metadata token of its setter; null for none.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "attributes": {
+                    "description": "Its custom attributes.",
+                    "type": "array",
+                    "items": {
+                      "description": "A custom attribute.",
+                      "$ref": "#/properties/module/properties/attributes/items"
+                    }
+                  }
+                },
+                "required": [
+                  "token",
+                  "name",
+                  "declaration",
+                  "getter",
+                  "setter",
+                  "attributes"
+                ]
+              }
+            },
+            "events": {
+              "description": "Its events, those of the page.",
+              "type": "array",
+              "items": {
+                "description": "An event.",
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "description": "Its metadata token (0x14…).",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Its name.",
+                    "type": "string"
+                  },
+                  "declaration": {
+                    "description": "Its declaration in C#.",
+                    "type": "string"
+                  },
+                  "adder": {
+                    "description": "The metadata token of its add method; null for none.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "remover": {
+                    "description": "The metadata token of its remove method; null for none.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "attributes": {
+                    "description": "Its custom attributes.",
+                    "type": "array",
+                    "items": {
+                      "description": "A custom attribute.",
+                      "$ref": "#/properties/module/properties/attributes/items"
+                    }
+                  }
+                },
+                "required": [
+                  "token",
+                  "name",
+                  "declaration",
+                  "adder",
+                  "remover",
+                  "attributes"
+                ]
+              }
+            },
+            "nestedTypes": {
+              "description": "The types nested in it, those of the page.",
+              "type": "array",
+              "items": {
+                "description": "A type nested in another.",
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "description": "Its metadata token (0x02…).",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Its full name as reflection writes it.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token",
+                  "name"
+                ]
+              }
             }
           },
           "required": [
             "total",
             "skip",
-            "truncated"
+            "truncated",
+            "fields",
+            "methods",
+            "properties",
+            "events",
+            "nestedTypes"
           ]
-        },
-        "fields": {
-          "description": "Its fields, those of the page listed.",
-          "type": "array",
-          "items": {
-            "description": "A field.",
-            "type": "object",
-            "properties": {
-              "token": {
-                "description": "Its metadata token (0x04…).",
-                "type": "string"
-              },
-              "name": {
-                "description": "Its name.",
-                "type": "string"
-              },
-              "declaration": {
-                "description": "Its declaration in C#.",
-                "type": "string"
-              },
-              "constant": {
-                "description": "Its value in C# when it is a constant; null otherwise.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "offset": {
-                "description": "Its offset in bytes in a type with explicit layout; null otherwise.",
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "attributes": {
-                "description": "Its custom attributes.",
-                "type": "array",
-                "items": {
-                  "description": "A custom attribute.",
-                  "$ref": "#/properties/module/properties/attributes/items"
-                }
-              }
-            },
-            "required": [
-              "token",
-              "name",
-              "declaration",
-              "constant",
-              "offset",
-              "attributes"
-            ]
-          }
-        },
-        "methods": {
-          "description": "Its methods, accessors and constructors included, those of the page listed.",
-          "type": "array",
-          "items": {
-            "description": "A method.",
-            "type": "object",
-            "properties": {
-              "token": {
-                "description": "Its metadata token (0x06…).",
-                "type": "string"
-              },
-              "name": {
-                "description": "Its name.",
-                "type": "string"
-              },
-              "declaration": {
-                "description": "Its declaration in C#.",
-                "type": "string"
-              },
-              "rva": {
-                "description": "Where its IL starts, relative to the image; null for a method with no IL.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "attributes": {
-                "description": "Its custom attributes.",
-                "type": "array",
-                "items": {
-                  "description": "A custom attribute.",
-                  "$ref": "#/properties/module/properties/attributes/items"
-                }
-              },
-              "methodDesc": {
-                "description": "Its method descriptor, for method and decompile; null when the runtime never loaded its type.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "compiled": {
-                "description": "Whether the JIT compiler or ahead-of-time compilation gave it native code; null when the runtime never loaded its type.",
-                "type": [
-                  "boolean",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "token",
-              "name",
-              "declaration",
-              "rva",
-              "attributes",
-              "methodDesc",
-              "compiled"
-            ]
-          }
-        },
-        "properties": {
-          "description": "Its properties, those of the page listed.",
-          "type": "array",
-          "items": {
-            "description": "A property.",
-            "type": "object",
-            "properties": {
-              "token": {
-                "description": "Its metadata token (0x17…).",
-                "type": "string"
-              },
-              "name": {
-                "description": "Its name.",
-                "type": "string"
-              },
-              "declaration": {
-                "description": "Its declaration in C#.",
-                "type": "string"
-              },
-              "getter": {
-                "description": "The metadata token of its getter; null for none.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "setter": {
-                "description": "The metadata token of its setter; null for none.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "attributes": {
-                "description": "Its custom attributes.",
-                "type": "array",
-                "items": {
-                  "description": "A custom attribute.",
-                  "$ref": "#/properties/module/properties/attributes/items"
-                }
-              }
-            },
-            "required": [
-              "token",
-              "name",
-              "declaration",
-              "getter",
-              "setter",
-              "attributes"
-            ]
-          }
-        },
-        "events": {
-          "description": "Its events, those of the page listed.",
-          "type": "array",
-          "items": {
-            "description": "An event.",
-            "type": "object",
-            "properties": {
-              "token": {
-                "description": "Its metadata token (0x14…).",
-                "type": "string"
-              },
-              "name": {
-                "description": "Its name.",
-                "type": "string"
-              },
-              "declaration": {
-                "description": "Its declaration in C#.",
-                "type": "string"
-              },
-              "adder": {
-                "description": "The metadata token of its add method; null for none.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "remover": {
-                "description": "The metadata token of its remove method; null for none.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "attributes": {
-                "description": "Its custom attributes.",
-                "type": "array",
-                "items": {
-                  "description": "A custom attribute.",
-                  "$ref": "#/properties/module/properties/attributes/items"
-                }
-              }
-            },
-            "required": [
-              "token",
-              "name",
-              "declaration",
-              "adder",
-              "remover",
-              "attributes"
-            ]
-          }
-        },
-        "nestedTypes": {
-          "description": "The types nested in it, those of the page listed.",
-          "type": "array",
-          "items": {
-            "description": "A type nested in another.",
-            "type": "object",
-            "properties": {
-              "token": {
-                "description": "Its metadata token (0x02…).",
-                "type": "string"
-              },
-              "name": {
-                "description": "Its full name as reflection writes it.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "token",
-              "name"
-            ]
-          }
         }
       },
       "required": [
@@ -1139,12 +1144,7 @@
         "attributes",
         "layout",
         "methodTable",
-        "members",
-        "fields",
-        "methods",
-        "properties",
-        "events",
-        "nestedTypes"
+        "members"
       ]
     },
     "withheldStrings": {

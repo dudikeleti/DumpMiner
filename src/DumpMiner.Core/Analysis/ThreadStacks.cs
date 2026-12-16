@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Security.Cryptography;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -16,7 +17,7 @@ public sealed class ThreadStacks
     private readonly Dictionary<ulong, ThreadGroupEvidence> _groupByThread = [];
     private readonly Dictionary<ulong, ThreadActivity> _activityByThread = [];
 
-    internal ThreadStacks(ClrRuntime runtime, CancellationToken cancellationToken)
+    internal ThreadStacks(ClrRuntime runtime, DacProcess? dac, CancellationToken cancellationToken)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
@@ -31,7 +32,7 @@ public sealed class ThreadStacks
             }
 
             List<ClrStackFrame> innermost = [];
-            ClrMapping.Stack stack = ClrMapping.ReadStack(KeepInnermost(thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1), innermost), hash);
+            ClrMapping.Stack stack = ClrMapping.ReadStack(KeepInnermost(thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1), innermost), hash, dac);
             ThreadActivity activity = ThreadActivity.Create(thread, innermost);
             activities.Add(activity);
             _activityByThread.Add(thread.Address, activity);
@@ -85,11 +86,11 @@ public sealed class ThreadStacks
     /// <summary>What a live thread is doing; <see langword="null"/> for a thread that is not alive.</summary>
     internal ThreadActivity? ActivityOf(ClrThread thread) => _activityByThread.GetValueOrDefault(thread.Address);
 
-    /// <summary>The signature of a live thread's stack, as the group it is in has it.</summary>
-    internal static string SignatureOf(ClrThread thread)
+    /// <summary>The signature of a live thread's stack, as the group it is in has it when read with the same <paramref name="dac"/>.</summary>
+    internal static string SignatureOf(ClrThread thread, DacProcess? dac)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        ClrMapping.ReadStack(thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1), hash);
+        ClrMapping.ReadStack(thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1), hash, dac);
         return Signature(hash, stackalloc byte[SHA256.HashSizeInBytes]);
     }
 

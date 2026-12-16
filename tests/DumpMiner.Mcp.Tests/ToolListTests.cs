@@ -1,7 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Mcp;
 using ModelContextProtocol;
@@ -105,8 +107,20 @@ public sealed class ToolListTests
 
         // 468 KB with every field's description in the output schemas; a client reads it on every start.
         int size = JsonSerializer.SerializeToUtf8Bytes(tools.Select(t => t.ProtocolTool), McpJsonUtilities.DefaultOptions).Length;
+        Dictionary<string, int> read = tools.ToDictionary(t => t.Name, t => ReadByModel(t.ProtocolTool));
         Assert.Equal(41, tools.Count);
         Assert.InRange(size, 1, 265_000);
+        Assert.InRange(read.Values.Sum(), 1, 70_000);
+        Assert.DoesNotContain(read, static tool => tool.Value > 3_000);
+    }
+
+    // What a model reads of a tool: all of it but the output schema, which a client keeps to check results with. The tool
+    // definitions of the Anthropic and OpenAI APIs have no place for one.
+    private static int ReadByModel(Tool tool)
+    {
+        JsonObject json = JsonSerializer.SerializeToNode(tool, McpJsonUtilities.DefaultOptions)!.AsObject();
+        json.Remove("outputSchema");
+        return Encoding.UTF8.GetByteCount(json.ToJsonString(McpJsonUtilities.DefaultOptions));
     }
 
     [Fact]
