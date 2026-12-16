@@ -1,0 +1,37 @@
+/* Analysing a dump again after a cut-short analysis: the time limit picked from a list, then the button. */
+.again {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.5rem 1rem;
+    margin-block: 0.75rem;
+}
+
+.again .field {
+    margin: 0;
+}
+
+.again .select-button {
+    min-inline-size: 14rem;
+    font-family: inherit;
+}
+
+.again-choice {
+    padding: 0.35rem 0.75rem;
+    cursor: pointer;
+    outline: none;
+}
+
+.again-choice[data-focused],
+.again-choice[data-hovered] {
+    background: var(--surface-raised);
+}
+
+.again-choice[data-selected] {
+    font-weight: var(--weight-strong);
+}
+
+.again-choice[data-focus-visible] {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}

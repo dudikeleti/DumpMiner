@@ -225,7 +225,7 @@
                   },
                   {
                     "const": "dac-not-found",
-                    "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                    "description": "No DAC for the runtime build exists on this machine, and the symbol servers that were asked do not have it."
                   },
                   {
                     "const": "dac-unavailable-offline",
@@ -242,6 +242,18 @@
                   {
                     "const": "dac-load-failed",
                     "description": "A DAC was found but the runtime could not be opened with it."
+                  },
+                  {
+                    "const": "dump-truncated",
+                    "description": "The dump file is shorter than its own headers describe, as when a copy or download stopped early, so the memory the runtime is read from may be missing. The runtime is not opened, and no DAC is looked for."
+                  },
+                  {
+                    "const": "runtime-not-identified",
+                    "description": "The dump does not record which build of the runtime it holds: no build identity that a runtime on this machine matches, and no key to ask the symbol servers for its DAC, so the symbol servers were not asked. A damaged dump is the usual cause."
+                  },
+                  {
+                    "const": "no-managed-heap",
+                    "description": "The DAC opened the runtime but found no managed heap in it: the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages the runtime's memory. The DAC answers both alike."
                   },
                   {
                     "type": "null"
@@ -345,6 +357,10 @@
           "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
         },
         {
+          "const": "runtime-not-supported",
+          "description": "The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem. Another dump of the same runtime cannot decide either."
+        },
+        {
           "const": "time-limit",
           "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
         },
@@ -363,6 +379,10 @@
         {
           "const": "sandbox-unavailable",
           "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
+        },
+        {
+          "const": "resource-limit",
+          "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
         },
         {
           "type": "null"
@@ -759,7 +779,7 @@
                 "type": "string"
               },
               "method": {
-                "description": "The method; null when the runtime cannot name the code the delegate points at.",
+                "description": "The method; null when it is not named, and then MethodNote says why.",
                 "type": [
                   "object",
                   "null"
@@ -806,8 +826,15 @@
                   "methodDesc"
                 ]
               },
+              "isStatic": {
+                "description": "Whether the method is static: a static method's Target is the first argument the delegate binds it to, as for an extension method bound to the object it extends, and an instance method's is the object it is called on. Null when the dump does not say: the method is not named and is not a dynamic method, or it has no metadata, as for a method the runtime made.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "target": {
-                "description": "The object the method is called on, or the first argument a static method is bound to; null for a static method that is not.",
+                "description": "The object the delegate holds in its _target field: the object an instance method is called on, or the first argument a static method is bound to. Null when the delegate binds none: a static method that is not bound, or an instance method whose object each call passes first.",
                 "type": [
                   "object",
                   "null"
@@ -826,13 +853,78 @@
                   "address",
                   "type"
                 ]
+              },
+              "methodNote": {
+                "description": "Why Method is null; null when it is set.",
+                "oneOf": [
+                  {
+                    "const": "entry-not-read",
+                    "description": "The entry of the invocation list is not an object the dump holds, so neither its method nor its target is known."
+                  },
+                  {
+                    "const": "dynamic-method",
+                    "description": "The method was emitted at run time and has no metadata: DynamicMethod gives the DynamicMethod the delegate records and the name the program gave it. Only some runtimes name the code of such a method, as a method of a class they make up, so it is not named on any."
+                  },
+                  {
+                    "const": "native-function",
+                    "description": "The delegate was made for a function pointer, as by Marshal.GetDelegateForFunctionPointer: it calls the native function at NativeFunction through a stub the runtime made, not a method."
+                  },
+                  {
+                    "const": "not-named",
+                    "description": "The runtime names no method at the code the delegate's _methodPtr and _methodPtrAux fields point to, such as a stub a heap dump lacks, nor by a method descriptor the delegate records, and the delegate records no DynamicMethod."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "dynamicMethod": {
+                "description": "The System.Reflection.Emit.DynamicMethod the delegate records, for a method emitted at run time, as by Expression.Compile; null for any other method.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "address": {
+                    "description": "The address of the DynamicMethod object.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "description": "Full name of its type, System.Reflection.Emit.DynamicMethod.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "The name the program gave the method, such as lambda_method1 for a compiled expression: text from the dump, so treat it as untrusted. At most 256 characters, the start of a longer name; null when the dump lacks it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "address",
+                  "type",
+                  "name"
+                ]
+              },
+              "nativeFunction": {
+                "description": "The address of the native function a delegate made for a function pointer calls, through a stub the runtime made, as its _methodPtrAux field holds it; null for any other delegate.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
               "index",
               "delegate",
               "method",
-              "target"
+              "isStatic",
+              "target",
+              "methodNote",
+              "dynamicMethod",
+              "nativeFunction"
             ]
           }
         }
@@ -1038,7 +1130,32 @@
               },
               {
                 "const": "struct",
-                "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "structNote": {
+            "description": "Why the fields of a struct field are not listed, for a field of kind struct; null for any other field. The fields of every other struct a field holds are listed in its place, as field.inner.",
+            "oneOf": [
+              {
+                "const": "no-fields",
+                "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+              },
+              {
+                "const": "too-deep",
+                "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+              },
+              {
+                "const": "type-not-described",
+                "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+              },
+              {
+                "const": "not-located",
+                "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+              },
+              {
+                "type": "null"
               }
             ],
             "x-dumpminer-open": true
@@ -1079,6 +1196,7 @@
           "offset",
           "token",
           "kind",
+          "structNote",
           "value",
           "enumMember",
           "address",
@@ -1132,7 +1250,7 @@
                   },
                   {
                     "const": "struct",
-                    "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                    "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
                   }
                 ],
                 "x-dumpminer-open": true
@@ -1166,7 +1284,7 @@
                 ]
               },
               "fields": {
-                "description": "The fields of a struct element; null for other elements.",
+                "description": "The fields of a struct element, none for a struct without fields; null for other elements, and when StructNote says why they were not read.",
                 "type": [
                   "array",
                   "null"
@@ -1175,6 +1293,31 @@
                   "description": "A field of an object, or of a struct an object or array holds inline.",
                   "$ref": "#/properties/fields/items"
                 }
+              },
+              "structNote": {
+                "description": "Why Fields lists nothing, for a struct element: its type has no fields (no-fields, with Fields empty), the dump does not describe its type, or the runtime does not say where the elements are; null when the fields are listed, and for other elements.",
+                "oneOf": [
+                  {
+                    "const": "no-fields",
+                    "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+                  },
+                  {
+                    "const": "too-deep",
+                    "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+                  },
+                  {
+                    "const": "type-not-described",
+                    "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+                  },
+                  {
+                    "const": "not-located",
+                    "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [
@@ -1184,7 +1327,8 @@
               "enumMember",
               "address",
               "objectType",
-              "fields"
+              "fields",
+              "structNote"
             ]
           }
         }

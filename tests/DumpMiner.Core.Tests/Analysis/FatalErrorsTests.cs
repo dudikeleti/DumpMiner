@@ -1,0 +1,129 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+
+namespace DumpMiner.Tests.Analysis;
+
+public sealed class FatalErrorsTests
+{
+    [Fact]
+    public void A_method_that_calls_itself_is_the_recursion()
+    {
+        string[] stack = ["Shop.Menu.Render", .. Enumerable.Repeat("Shop.Menu.Walk", 40), "Shop.Menu.Build", "Shop.Program.Main"];
+
+        Assert.Equal(["Shop.Menu.Walk"], FatalErrors.Recursion(stack));
+    }
+
+    [Fact]
+    public void Methods_that_call_each_other_are_named_in_the_order_they_call_each_other()
+    {
+        // Innermost first: Trail calls Prefix, which calls Trail.
+        string[] stack = ["Shop.Category.get_Parent", .. Repeat(["Shop.Breadcrumbs.Prefix", "Shop.Breadcrumbs.Trail"], 20)];
+
+        Assert.Equal(["Shop.Breadcrumbs.Trail", "Shop.Breadcrumbs.Prefix"], FatalErrors.Recursion(stack));
+    }
+
+    [Fact]
+    public void A_method_that_appears_twice_in_the_cycle_is_listed_once()
+    {
+        string[] stack = [.. Repeat(["Shop.Tree.Visit", "Shop.Tree.Enter", "Shop.Tree.Visit", "Shop.Tree.Leave"], 10)];
+
+        Assert.Equal(["Shop.Tree.Leave", "Shop.Tree.Visit", "Shop.Tree.Enter"], FatalErrors.Recursion(stack));
+    }
+
+    [Fact]
+    public void The_cycle_that_repeats_over_the_most_frames_wins_over_a_shorter_run()
+    {
+        // A short self-recursion at the top, then a long cycle of two methods.
+        string[] stack = [.. Enumerable.Repeat("Shop.Log.Format", 3), .. Repeat(["Shop.Json.WriteObject", "Shop.Json.WriteValue"], 30)];
+
+        Assert.Equal(["Shop.Json.WriteValue", "Shop.Json.WriteObject"], FatalErrors.Recursion(stack));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void A_stack_without_a_cycle_that_repeats_three_times_has_no_recursion(int extraRepeats)
+    {
+        string[] stack = ["Shop.A.One", "Shop.A.Two", .. Repeat(["Shop.B.Three", "Shop.B.Four"], extraRepeats), "Shop.Program.Main"];
+
+        Assert.Empty(FatalErrors.Recursion(stack));
+    }
+
+    [Fact]
+    public void A_cycle_that_starts_deeper_than_the_innermost_frames_looked_at_is_not_found()
+    {
+        string[] stack = [.. Enumerable.Range(0, 40).Select(i => $"Shop.Deep.Level{i}"), .. Enumerable.Repeat("Shop.Deep.Recurse", 20)];
+
+        Assert.Empty(FatalErrors.Recursion(stack));
+    }
+
+    [Fact]
+    public void The_published_limits_of_a_recursion_read_from_return_addresses_match_the_code()
+    {
+        using var reader = new StreamReader(PublishedSchema.AnalysisReport.Open());
+
+        Assert.Contains(
+            $"that the stack holds at least {FatalErrors.MinReadRepeats} times are read, and their methods must repeat in a cycle at least {FatalErrors.MinReadRepeats} times in a row",
+            reader.ReadToEnd(),
+            StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("(dynamicClass)", "IL_STUB_PInvoke", true)]
+    [InlineData(null, "IL_STUB_PInvoke", true)]
+    [InlineData("DomainBoundILStubClass", "IL_STUB_PInvoke", true)]
+    [InlineData("ILStubClass", "IL_STUB_ReversePInvoke", true)]
+    [InlineData("Shop.Pixels", "Clear", false)]
+    [InlineData("(dynamicClass)", "lambda_method1", false)]
+    public void The_runtime_s_stubs_are_not_taken_for_the_program_s_code(string? type, string method, bool stub) =>
+        Assert.Equal(stub, FatalErrors.IsStub(type, method));
+
+    [Theory]
+    [InlineData(true, 11u, true)]
+    [InlineData(true, 6u, true)]
+    [InlineData(true, 4u, true)]
+    [InlineData(true, 8u, true)]
+    [InlineData(true, 5u, false)]
+    [InlineData(true, 19u, false)]
+    [InlineData(false, 0xc0000005u, true)]
+    [InlineData(false, 0xc00000fdu, true)]
+    [InlineData(false, 0x80000003u, false)]
+    [InlineData(false, 0xe0434352u, false)]
+    [InlineData(false, 0xe06d7363u, false)]
+    public void Only_the_signals_and_exception_codes_of_a_crash_are_crashes(bool signal, uint code, bool crash) =>
+        Assert.Equal(crash, FatalErrors.IsCrash(Record(signal, code)));
+
+    [Fact]
+    public void A_dump_without_a_crash_record_shows_no_crash() =>
+        Assert.False(FatalErrors.IsCrash(CrashRecord.Unknown));
+
+    [Theory]
+    [InlineData("System.StackOverflowException", 0, true)]
+    [InlineData("System.ExecutionEngineException", 0, true)]
+    [InlineData("System.StackOverflowException", 3, false)]
+    [InlineData("System.InvalidOperationException", 0, false)]
+    public void The_runtimes_own_exception_is_one_it_never_threw(string type, int frameCount, bool own)
+    {
+        var exception = new ExceptionDetail { Address = "0x10", Type = type, HResult = 0, Frames = [], FrameCount = frameCount, FrameCountIsLowerBound = false };
+
+        Assert.Equal(own, FatalErrors.IsRuntimesOwn(exception));
+    }
+
+    [Theory]
+    [InlineData(true, 11u, "signal 11 (SIGSEGV, an access to memory it may not touch)")]
+    [InlineData(true, 6u, "signal 6 (SIGABRT, an abort)")]
+    [InlineData(true, 31u, "signal 31")]
+    [InlineData(false, 0xc0000005u, "exception 0xc0000005 (an access violation)")]
+    [InlineData(false, 0xc00000fdu, "exception 0xc00000fd (a stack overflow)")]
+    [InlineData(false, 0xc0000409u, "exception 0xc0000409 (a fail-fast, raised to end the process at once)")]
+    [InlineData(false, 0x80000003u, "exception 0x80000003")]
+    public void A_crash_is_named_with_what_its_code_means(bool signal, uint code, string expected) =>
+        Assert.Equal(expected, CrashText.Describe(Record(signal, code)));
+
+    private static CrashRecord Record(bool signal, uint code) => new(signal ? CrashRecordKind.Signal : CrashRecordKind.Exception, OSThreadId: 1, Code: code);
+
+    private static IEnumerable<string> Repeat(string[] cycle, int times) => Enumerable.Repeat(cycle, times).SelectMany(c => c);
+}

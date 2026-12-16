@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { shortName } from '../report/format';
+import type { MethodRef } from '../host/protocol';
 import { useExplorer } from './context';
-import { objectPlace, threadPlace, typePlace, type Place } from './places';
+import { codePlace, objectPlace, threadPlace, typePlace, type Place } from './places';
 import { Breakable } from '../report/Breakable';
 
 /**
@@ -45,4 +46,21 @@ export function TypeLink({ type, full = false }: { type: string; full?: boolean 
 /** A managed thread, which shows its stack among the dump's threads. */
 export function ThreadLink({ id, children }: { id: number; children?: ReactNode }) {
     return <PlaceLink to={threadPlace(id)}>{children ?? String(id)}</PlaceLink>;
+}
+
+/** A method, named without its namespace, which opens its code when the runtime names its method descriptor. */
+export function MethodLink({ method }: { method: MethodRef }) {
+    if (method.methodDesc === null) {
+        return (
+            <span className="mono">
+                <Breakable text={shortName(method.name)} />
+            </span>
+        );
+    }
+
+    return (
+        <PlaceLink to={codePlace(method.methodDesc)} mono>
+            <Breakable text={shortName(method.name)} />
+        </PlaceLink>
+    );
 }

@@ -17,6 +17,9 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `idle` | none (control case: any finding is a false positive); the waiting worker's stack points into a buffer of numbers at an element that holds the method table of `System.Object`, where no object starts, and is all that references the worker's work item | live |
 | `unhandled-exception` | `NullReferenceException` thrown in `OrderService.Apply` on the `OrderProcessor` thread | crash dump written by the runtime |
 | `async-void-crash` | `InvalidOperationException` thrown in the `async void` handler `ShipmentNotifier.OnShipped` and rethrown on a thread-pool thread, whose stack does not show the handler | crash dump written by the runtime |
+| `stack-overflow` | Linux and Windows only: on the `MenuBuilder` thread, `Breadcrumbs.Trail` and `Breadcrumbs.Prefix` call each other until the stack runs out, because a category was moved under its own child | crash dump written by the runtime |
+| `fail-fast` | Linux and Windows only: on the `LedgerPoster` thread, `LedgerBook.Post` calls `Environment.FailFast` with a message and an `InvalidDataException`, because a journal batch is out of balance | crash dump written by the runtime |
+| `native-crash` | Linux and Windows only: on the `ImageEncoder` thread, `PixelBuffer.Clear` passes a null pointer to the C runtime's `memset` through P/Invoke, which writes at address 0 (`SIGSEGV` on Linux, an access violation on Windows) | crash dump written by the runtime |
 | `deadlock` | two threads take the same two locks in opposite order | live |
 | `deadlock-three-way` | three threads wait for each other in a cycle; no two of them wait for each other directly | live |
 | `threading-lock-deadlock` | the two-thread deadlock on `System.Threading.Lock` instances instead of `lock (account)` | live |
@@ -88,6 +91,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `regex-scan` | trap: one thread counts the SKUs of a 3 MB feed with `\bSKU-(?:\d+-)*\d+\b` in `FeedImport.CountSkus`, again for each of many feeds; the repeated group nests a quantifier, but each repetition ends with a hyphen that no digit matches, so a match takes one pass and the work ends | live |
 | `native-waits` | trap: three threads of `RelayServer.AcceptClients` block in `Socket.Accept` on a socket no client connects to; their innermost managed frames are the program's, and .NET does not mark the call as a wait, but they wait in the operating system | live |
 | `finalizer-touched-cache` | Linux only: the static list `ShipmentLog.Records` holds 120,000 shipment records, about 27 MB, that nothing ever trims, and the idle finalizer thread's stack holds the address of the list's array: a finalizer handed it to native code, which keeps it in the thread's native thread-local storage, at the top of its stack. The thread then waits in the runtime with no managed frame, so the garbage collector finds no references on its stack, and the word must not make the array look shared | live |
+| `delegate-kinds` | none (control case: any finding is a false positive); static fields of `RuleBook` hold one delegate of each kind, and the labels give the method each calls, whether it is static, and its target: an instance method of the generic class `PriceRule<String, Object>`; a multicast delegate that calls a lambda that captures nothing, an instance method and a static method; an instance method of another class; lambdas that capture a local variable, a field, and both; the extension method `Enumerable.Take` bound to the sequence it extends; an instance method and a virtual method with no object bound; two compiled expressions, methods emitted at run time, one of which ran once; and a delegate made for a function pointer | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 | `large-cache` | on demand: a least-recently-used cache that never evicts, an index and a linked list over the same items, in a heap of 10 GB or more | live |
 
@@ -163,8 +167,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 130 heap dumps, about 18.6 GB on Linux, a minidump for each of the
-124 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
+full run writes 140 heap dumps, about 19.5 GB on Linux, a minidump for each of the
+128 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
 apps), and 38 series dumps (19 for each .NET build), about 3.6 GB;
 `finalizer-touched-cache` calls the GNU C library, so a build that runs without it,
 on Windows or macOS, writes two heap dumps fewer. On Windows it also writes twelve
@@ -261,6 +265,7 @@ Problem categories:
 | Problem | Meaning |
 |---|---|
 | `unhandled-exception` | an exception nobody caught terminated the process |
+| `fatal-error` | the runtime ended the process without an exception that code threw: a stack overflow, `Environment.FailFast`, or a crash in native code |
 | `exception-in-flight` | a thread was throwing an exception when the dump was taken |
 | `deadlock` | threads wait for each other's locks in a cycle |
 | `lock-contention` | three or more threads wait at once for a lock another thread holds, without a cycle |

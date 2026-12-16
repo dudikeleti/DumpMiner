@@ -541,8 +541,10 @@ jobs:
           $dumps = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.dmp)
           foreach ($dump in $dumps) {
             $name = $dump.Directory.Name
+            # Some checks do not read .NET Framework's data, so its analyses are partial.
+            $analyzed = if ($name -like '*.net48') { 1 } else { 0 }
             foreach ($format in 'json', 'sarif') {
-              Invoke-DumpMiner 0 '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
+              Invoke-DumpMiner $analyzed '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
             }
             Invoke-DumpMiner 0 (Join-Path $out info "$name.json") @('info', $dump.FullName, '--json')
             foreach ($runtime in (Get-Content (Join-Path $out info "$name.json") -Raw | ConvertFrom-Json).dump.runtimes) {

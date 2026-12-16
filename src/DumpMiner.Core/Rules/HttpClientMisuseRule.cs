@@ -56,7 +56,7 @@ internal sealed class HttpClientMisuseRule : IRule
             + $"after one can miss the problem. At most {MaxFindings} findings, largest first; each also counts the handlers "
             + "to that origin still in use, and names the program's async methods whose running calls, or the "
             + "System.Net.Http calls they await, hold two or more different ones of them. .NET Framework, whose HttpClient "
-            + "pools connections in another way, is not checked.",
+            + "pools connections in another way, is not checked, so the problem is not ruled out there.",
         MessageFormat = CompositeFormat.Parse("{0} HttpClient handlers, each with its own connection pool to {1}, were dropped: a handler made for each use, whose connections no other request reuses."),
     };
 
@@ -68,9 +68,9 @@ internal sealed class HttpClientMisuseRule : IRule
             return shortfall;
         }
 
-        if (context.Runtime.ClrInfo.Flavor == ClrFlavor.Desktop)
+        if (context.IsNetFramework)
         {
-            return new NotApplicable(".NET Framework's HttpClient keeps its connections in service points, which this rule does not read.");
+            return RuleContext.RuntimeNotSupported(".NET Framework's HttpClient keeps its connections in service points, which this check does not read, so HttpClient misuse is not ruled out.");
         }
 
         HttpPools found = ClrHttp.Pools(context.Instances);

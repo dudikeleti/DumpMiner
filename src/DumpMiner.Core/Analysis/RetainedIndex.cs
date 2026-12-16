@@ -220,6 +220,9 @@ internal sealed class RetainedIndex : IDisposable
     /// <summary>The total size of a dead end and the dead ends below it.</summary>
     public long DeadEndBytes(int node)
     {
+        if (_graph.Offsets[node] == _graph.Offsets[node + 1])
+            return _size(node);
+
         using var path = new LargeList<Frame>();
         return TreeBytes(_graph.Offsets, _graph.Targets, node, _size, path);
     }

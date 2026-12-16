@@ -260,6 +260,8 @@ public sealed class HostServer : IAsyncDisposable
                     return Result(id, await ReproduceAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ReproduceParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ReproduceReport);
                 case HostProtocol.DumpsBeside:
                     return Result(id, DumpsBeside(JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle), HostJsonContext.Default.DumpFolder);
+                case HostProtocol.DumpsIn:
+                    return Result(id, DumpsIn(JsonRpc.ReadParams(parameters, HostJsonContext.Default.FolderParams).Folder), HostJsonContext.Default.DumpList);
                 case HostProtocol.Close:
                     string closed = JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle;
                     _reports.TryRemove(closed, out _);
@@ -293,6 +295,11 @@ public sealed class HostServer : IAsyncDisposable
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return Failure(id, ErrorCode.Cancelled, $"The {method} request was cancelled.");
+        }
+        catch (Exception ex) when (OutOfResources.Error(ex, $"it worked on the {method} request") is { } limit)
+        {
+            _settings.Log($"The {method} request ran out of resources: {ex}");
+            return Failure(id, limit.Code, limit.Message, limit.Hint);
         }
         catch (Exception ex) when (ex is not (IOException or ObjectDisposedException))
         {
@@ -337,7 +344,7 @@ public sealed class HostServer : IAsyncDisposable
 
         if (!File.Exists(path))
         {
-            throw new EngineException(Detail(ErrorCode.DumpNotFound, $"Dump not found: {path}"));
+            throw new EngineException(FolderDumps.NotFound(path));
         }
 
         // The page never names a DAC: one it chose would load native code into the engine.
@@ -352,6 +359,19 @@ public sealed class HostServer : IAsyncDisposable
         RegisteredDump dump = await _dumps.OpenAsync(request, cancellationToken).ConfigureAwait(false);
         _paths[dump.Handle] = dump.Path;
         return new OpenResult { Handle = dump.Handle, Info = dump.Info };
+    }
+
+    private static DumpList DumpsIn(string folder)
+    {
+        // As for a dump: a network path would make Windows sign in to that host with the user's credentials.
+        if (!DacLocator.IsLocalPath(folder))
+        {
+            throw new JsonRpcParamsException("folder must be a full path on this machine, such as C:\\dumps or /dumps: network and device paths are not read.");
+        }
+
+        return Directory.Exists(folder)
+            ? FolderDumps.In(folder)
+            : throw new EngineException(Detail(ErrorCode.DumpNotFound, $"Folder not found: {folder}"));
     }
 
     // From the path the dump was opened with, so that the list does not wait for the dump's engine.

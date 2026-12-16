@@ -17,6 +17,9 @@ public sealed class StackReportTests
 {
     private const string CorpusModule = "DumpMiner.Corpus";
 
+    // The most frames ClrMD's stack walk returns unless asked for more.
+    private const int MaxWalkedFrames = 8096;
+
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     [Theory]
@@ -53,6 +56,14 @@ public sealed class StackReportTests
             }
 
             Assert.NotEqual(StackRootsNote.NoThreadContext, report.RootsNote);
+
+            // A walk that finds no frame is said to, rather than shown as a stack of native frames alone.
+            if (frames.Length == 0)
+            {
+                Assert.Equal(StackRootsNote.NoFrames, report.RootsNote);
+                Assert.Empty(items);
+                continue;
+            }
 
             Assert.Equal((thread.OSThreadId, Hex.Address(thread.Address)), (report.Thread!.OSThreadId, report.Thread.Address));
             Assert.Equal((all.Length, frames.Length, 0, false), (report.Frames.Total, items.Length, report.Frames.Skip, report.Frames.Truncated));
@@ -103,7 +114,11 @@ public sealed class StackReportTests
             // location is a root only when the frame that owns it reports it, as a slot that holds that object. The frame
             // need not, as when the location is a copy that the frame no longer needs while a call it made runs: the
             // calls under Socket.Receive hold refs to such copies of the socket and its handle.
-            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots()];
+            // ClrMD walks at most 8,096 frames, as the report does, but reports the roots of the whole stack: on a deeper
+            // stack, such as one that overflowed, only the roots of the frames walked are compared.
+            bool deeper = thread.EnumerateStackTrace().Count() >= MaxWalkedFrames;
+            HashSet<(ulong, ulong)> walked = [.. frames.Select(f => (f.StackPointer, f.InstructionPointer))];
+            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots().Where(r => !deeper || r.StackFrame is { } f && walked.Contains((f.StackPointer, f.InstructionPointer)))];
             StackRoot[] listed = [.. items.SelectMany(f => f.Roots!)];
             ClrStackRoot[] toStack = [.. roots.Where(r => r.IsInterior && r.Address != 0 && dump.Heap.GetSegmentByAddress(memory.ReadPointer(r.Address)) is null)];
             Assert.True(

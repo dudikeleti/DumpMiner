@@ -253,6 +253,7 @@
                 "offset": 0,
                 "token": "0x04000a2b",
                 "kind": "value",
+                "structNote": null,
                 "value": "5249301628419072000",
                 "enumMember": null,
                 "address": null,

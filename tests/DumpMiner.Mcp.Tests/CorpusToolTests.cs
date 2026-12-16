@@ -531,6 +531,12 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             Assert.DoesNotContain(corpus, text, StringComparison.OrdinalIgnoreCase);
         }
 
+        // The message given to Environment.FailFast is the program's own text, withheld as exception messages are.
+        if (JsonNode.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(dump)!, "labels.json")))!["facts"]?["message"]?.GetValue<string>() is { } failFast)
+        {
+            Assert.All(results, result => Assert.DoesNotContain(failFast, result.Text, StringComparison.Ordinal));
+        }
+
         SaveSamples(id, results);
     }
 
@@ -547,8 +553,8 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         JsonNode expected = redactor.Finish(new JsonObject
         {
             ["status"] = JsonSerializer.SerializeToNode(report.Status, AnalysisJsonContext.Default.AnalysisStatus),
-            ["verdict"] = JsonSerializer.SerializeToNode(report.Verdict, AnalysisJsonContext.Default.Verdict),
-            ["findings"] = JsonSerializer.SerializeToNode(report.Findings, AnalysisJsonContext.Default.IReadOnlyListFinding),
+            ["verdict"] = JsonSerializer.SerializeToNode(redactor.Verdict(report), AnalysisJsonContext.Default.Verdict),
+            ["findings"] = JsonSerializer.SerializeToNode<IReadOnlyList<Finding>>([.. report.Findings.Select(f => redactor.Finding(f, report))], AnalysisJsonContext.Default.IReadOnlyListFinding),
             ["links"] = JsonSerializer.SerializeToNode(report.Links, AnalysisJsonContext.Default.IReadOnlyListCausalLink),
             ["rules"] = JsonSerializer.SerializeToNode<IReadOnlyList<RuleRun>>([.. report.Rules.Select(redactor.Rule)], AnalysisJsonContext.Default.IReadOnlyListRuleRun),
         });

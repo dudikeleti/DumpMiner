@@ -30,6 +30,7 @@ public sealed class CorpusLabelTests
         "native-memory", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang", "excessive-threads",
         "exception-storm",
         "high-cpu",
+        "fatal-error",
     ];
 
     // Task.m_stateFlags: TASK_STATE_STARTED, and RAN_TO_COMPLETION | FAULTED | CANCELED.
@@ -276,6 +277,64 @@ public sealed class CorpusLabelTests
 
                     // The crashing thread only runs the thread pool's rethrow; the thrower is in the exception's stack trace alone.
                     Assert.DoesNotContain(facts["throwingMethod"]!.GetValue<string>(), OpenDump.Frames(thread));
+                    break;
+                }
+
+            case "stack-overflow":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+
+                    // The runtime's own exception for the overflow, which it never threw.
+                    ClrException? overflow = thread.CurrentException;
+                    Assert.Equal(facts["exceptionType"]!.GetValue<string>(), overflow?.Type.Name);
+                    Assert.Empty(overflow!.StackTrace);
+                    if (!OnWindows(corpusCase))
+                    {
+                        // On Windows, the .NET 10 runtime can write the dump from where the stack walk stops at once.
+                        IReadOnlyList<string> frames = OpenDump.Frames(thread);
+                        Assert.All(facts["recursion"]!.AsArray(), method => Assert.True(frames.Count(f => f == method!.GetValue<string>()) > 100, $"{method} recurses."));
+                    }
+
+                    AssertSignal(corpusCase, thread, signal: 6);
+                    break;
+                }
+
+            case "fail-fast":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    IReadOnlyList<string> frames = OpenDump.Frames(thread);
+                    Assert.Equal("System.Environment.FailFast", frames[0]);
+                    Assert.Equal(facts["caller"]!.GetValue<string>(), frames.First(f => f != "System.Environment.FailFast"));
+
+                    // The runtime's own exception for the fatal error holds the exception the caller gave.
+                    ClrException? error = thread.CurrentException;
+                    Assert.Equal("System.ExecutionEngineException", error?.Type.Name);
+                    Assert.Equal(facts["innerExceptionType"]!.GetValue<string>(), error!.Inner?.Type.Name);
+
+                    // Environment.FailFast pins the message while it hands it to the runtime.
+                    Assert.Contains(
+                        thread.EnumerateStackRoots(),
+                        r => r is { IsPinned: true, StackFrame.Method.Name: "FailFast", Object: { IsValid: true, Type.IsString: true } text } && text.AsString() == facts["message"]!.GetValue<string>());
+                    AssertSignal(corpusCase, thread, signal: 6);
+                    break;
+                }
+
+            case "native-crash":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    ClrStackFrame[] stack = [.. thread.EnumerateStackTrace()];
+                    int managed = Array.FindIndex(stack, f => f.Kind == ClrStackFrameKind.ManagedMethod);
+                    Assert.Equal(facts["caller"]!.GetValue<string>(), OpenDump.SourceName(stack[managed].Method!));
+
+                    // The runtime marks the transition to native code with the P/Invoke method it calls.
+                    Assert.Contains(stack[..managed], f => f is { FrameName: "InlinedCallFrame", Method: { } m } && OpenDump.SourceName(m) == facts["nativeMethod"]!.GetValue<string>());
+                    if (!OnWindows(corpusCase))
+                    {
+                        // A fault in native code raises no exception on Linux.
+                        Assert.Null(thread.CurrentException);
+                    }
+
+                    AssertSignal(corpusCase, thread, signal: facts["signal"]?.GetValue<int>() ?? 0);
                     break;
                 }
 
@@ -938,6 +997,42 @@ public sealed class CorpusLabelTests
                             ["System.Net.Sockets.Socket.Accept", facts["waitingMethod"]!.GetValue<string>()],
                             OpenDump.Frames(t).SkipWhile(static f => f != "System.Net.Sockets.Socket.Accept").Take(2));
                     });
+                    break;
+                }
+
+            case "delegate-kinds":
+                {
+                    // Each delegate holds the labelled target, other than itself, in _target; one made for a function
+                    // pointer holds the function in _methodPtrAux; one of a compiled expression records its
+                    // DynamicMethod, which has the name the expression gave it.
+                    foreach (JsonNode? held in facts["delegates"]!.AsArray())
+                    {
+                        ClrObject @delegate = dump.StaticObject(held!["field"]!.GetValue<string>());
+                        JsonArray calls = held["calls"]!.AsArray();
+                        Assert.Equal(calls.Count, OpenDump.InvocationCount(@delegate));
+                        // From .NET 11 the invocation list is an array of structs that each wrap a delegate.
+                        bool net11 = @delegate.Type!.GetFieldByName("_invocationList") is null;
+                        ClrObject[] entries = calls.Count == 1
+                            ? [@delegate]
+                            : net11
+                                ? [.. Enumerable.Range(0, calls.Count).Select(i => @delegate.ReadObjectField("_helperObject").AsArray().GetStructValue(i).ReadObjectField("Value"))]
+                                : [.. Enumerable.Range(0, calls.Count).Select(i => @delegate.ReadObjectField("_invocationList").AsArray().GetObjectValue(i))];
+                        foreach ((JsonNode? call, ClrObject entry) in calls.Zip(entries))
+                        {
+                            ClrObject target = entry.ReadObjectField("_target");
+                            Assert.Equal(call!["targetType"]?.GetValue<string>(), target.IsNull || target.Address == entry.Address ? null : target.Type?.Name);
+                            if (call["nativeFunction"]?.GetValue<string>() is { } function)
+                            {
+                                Assert.Equal(function, string.Create(CultureInfo.InvariantCulture, $"0x{entry.ReadField<nuint>("_methodPtrAux"):x}"));
+                            }
+                            else if (call["dynamic"]!.GetValue<bool>())
+                            {
+                                ClrObject method = entry.ReadObjectField(net11 ? "_helperObject" : "_methodBase");
+                                Assert.Equal(("System.Reflection.Emit.DynamicMethod", call["method"]!.GetValue<string>()), (method.Type?.Name, method.ReadStringField("_name")));
+                            }
+                        }
+                    }
+
                     break;
                 }
 
@@ -1796,6 +1891,17 @@ public sealed class CorpusLabelTests
         [.. dump.Objects(type).Select(o => o.AsException()!).Where(e => OpenDump.Frames(e.StackTrace).Contains(method))];
 
     private static Generation? GenerationOf(OpenDump dump, ulong address) => dump.Heap.GetSegmentByAddress(address)?.GetGeneration(address);
+
+    private static bool OnWindows(CorpusCase corpusCase) => corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows";
+
+    /// <summary>Asserts that a Linux core records <paramref name="signal"/> pending on <paramref name="thread"/>; the dumps the runtime writes on Windows record no crash.</summary>
+    private static void AssertSignal(CorpusCase corpusCase, ClrThread thread, int signal)
+    {
+        if (corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux")
+        {
+            Assert.Equal(new CrashRecord(CrashRecordKind.Signal, thread.OSThreadId, (uint)signal), CrashRecord.Read(corpusCase.DumpPath));
+        }
+    }
 
     /// <summary>Asserts that an exception has the labelled type and that its stack trace contains the labelled thrower.</summary>
     private static ClrException AssertException(ClrException? exception, JsonObject facts)

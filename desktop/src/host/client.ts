@@ -66,6 +66,7 @@ import {
     type SaveMemoryParams,
     type SaveObjectParams,
     type DumpFolder,
+    type DumpList,
     type SegmentReport,
     type ReadMemoryParams,
     type ReproduceParams,
@@ -416,6 +417,11 @@ export class HostClient {
     /** The other dumps in the folder of an open dump, so the page offers them instead of asking for paths. */
     dumpsBeside(handle: string, signal?: AbortSignal): Promise<DumpFolder> {
         return this.#request<DumpFolder>(Methods.dumpsBeside, { handle }, signal).result;
+    }
+
+    /** The dumps in a folder, the one written last first, for a path that is a folder and not a dump. */
+    dumpsIn(folder: string, signal?: AbortSignal): Promise<DumpList> {
+        return this.#request<DumpList>(Methods.dumpsIn, { folder }, signal).result;
     }
 
     /** The roots that keep one object alive, each with a shortest chain of references to it. */

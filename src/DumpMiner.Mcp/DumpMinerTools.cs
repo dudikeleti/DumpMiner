@@ -13,6 +13,7 @@ using System.Text.Json.Schema;
 using System.Text.Json.Serialization.Metadata;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
+using DumpMiner.Dumps;
 using DumpMiner.Engine;
 using DumpMiner.Memory;
 using DumpMiner.Modules;
@@ -226,6 +227,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         {
             return Failure(new ErrorDetail { Code = ErrorCode.Cancelled, Message = $"{name} was cancelled." });
         }
+        catch (Exception ex) when (OutOfResources.Error(ex, $"it ran {name}") is { } limit)
+        {
+            _settings.Log($"{name} ran out of resources: {ex}");
+            return Failure(limit);
+        }
         catch (Exception ex)
         {
             _settings.Log($"{name} failed: {ex}");
@@ -257,7 +263,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
         if (!File.Exists(arguments.Path))
         {
-            return Failure(new ErrorDetail { Code = ErrorCode.DumpNotFound, Message = $"Dump not found: {arguments.Path}" });
+            return Failure(FolderDumps.NotFound(arguments.Path));
         }
 
         RegisteredDump dump = await _dumps.OpenAsync(_settings.OpenRequest(arguments.Path), cancellationToken).ConfigureAwait(false);
@@ -296,8 +302,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             SchemaVersion = report.SchemaVersion,
             Handle = arguments.Handle,
             Status = report.Status,
-            Verdict = report.Verdict,
-            Findings = report.Findings,
+            Verdict = redactor.Verdict(report),
+            Findings = [.. report.Findings.Select(f => redactor.Finding(f, report))],
             Links = report.Links,
             Rules = [.. report.Rules.Select(redactor.Rule)],
             Evidence = evidence,
@@ -324,7 +330,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         {
             SchemaVersion = report.SchemaVersion,
             Handle = arguments.Handle,
-            Finding = finding,
+            Finding = redactor.Finding(finding, report),
             Rule = redactor.Rule(report.Rules.First(r => r.RuleId == finding.RuleId)),
             Evidence = Evidence(report, cited, maxFrames, redactor),
             Links = links,
@@ -1398,8 +1404,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 .. position?.NextCursor is { } cursor
                     ? [Next("get_object", arguments.Handle, report.Delegate is null ? "More elements follow." : "More methods follow.", ("address", address), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                     : Array.Empty<NextCall>(),
-                .. (report.Delegate?.Invocations ?? []).Select(i => i.Target).OfType<ObjectRef>().Take(1)
-                    .Select(t => Next("get_object", arguments.Handle, "See the object the delegate calls its first method on.", ("address", t.Address))),
+                .. (report.Delegate?.Invocations ?? []).Where(i => i.Target is not null).Take(1)
+                    .Select(i => Next("get_object", arguments.Handle, TargetReason(i), ("address", i.Target!.Address))),
                 .. report.Retained?.Dominator is { } dominator
                     ? [Next("get_object", arguments.Handle, "See the object that keeps this one alive, and what keeps it alive.", ("address", dominator.Address), ("retained", true))]
                     : Array.Empty<NextCall>(),
@@ -1407,6 +1413,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         };
         return Success(document, McpJsonContext.Default.ObjectView, redactor);
     }
+
+    private static string TargetReason(DelegateInvocation invocation) => invocation.IsStatic switch
+    {
+        true => "See the object the delegate binds its first static method to, as the method's first argument.",
+        false => "See the object the delegate calls its first method on.",
+        null => "See the object the delegate holds as the target of its first method.",
+    };
 
     private async Task<ToolResult> CompareObjectsAsync(CompareObjectsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
@@ -1608,12 +1621,16 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         redactor.WithheldStrings(report.WithheldStrings);
         string? code = null;
         Page? position = null;
+        CodeSequencePoint[] points = [];
         if (report.Code is { } whole)
         {
             string[] lines = whole.TrimEnd('\n').Split('\n');
             string[] page = [.. lines.Skip(offset).Take(maxLines)];
             position = Paging.PageOf(lines.Length, offset, page.Length, query);
             code = string.Join('\n', page);
+            points = [.. report.SequencePoints
+                .Where(p => p.Line > offset && p.Line <= offset + page.Length)
+                .Select(p => p with { Line = p.Line - offset, EndLine = p.EndLine - offset })];
         }
 
         List<NextCall> next = [];
@@ -1639,6 +1656,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Decompiler = report.Decompiler,
             Page = position,
             Code = code,
+            SequencePoints = points,
             Notes = report.Notes,
             ReadOnThisMachine = [.. report.ReadOnThisMachine.Select(redactor.Assembly)],
             Redactions = redactor.Redactions,

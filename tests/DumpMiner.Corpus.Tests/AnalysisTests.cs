@@ -29,9 +29,11 @@ public sealed partial class AnalysisTests
         List<AnalysisUpdate> updates = [.. runner.Run(corpusCase.DumpPath, options, TestContext.Current.CancellationToken)];
         AnalysisReport report = Assert.IsType<AnalysisCompleted>(updates[^1].Value).Report;
 
-        Assert.Equal(AnalysisStatus.Complete, report.Status);
+        // Some checks do not read .NET Framework's data, so they cannot rule their problem out there.
+        Assert.Equal(corpusCase.IsNetFramework ? AnalysisStatus.Partial : AnalysisStatus.Complete, report.Status);
         Assert.All(report.Rules, r => Assert.True(
-            r.Outcome is RuleOutcome.Found or RuleOutcome.RuledOut || (r is { RuleId: "DM0007" or "DM0010" or "DM0106", Outcome: RuleOutcome.NotApplicable } && corpusCase.IsNetFramework),
+            r.Outcome is RuleOutcome.Found or RuleOutcome.RuledOut
+                || (r is { RuleId: "DM0007" or "DM0010" or "DM0106", Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.RuntimeNotSupported } && corpusCase.IsNetFramework),
             $"{r.RuleId}: {r.Outcome} {r.Message}"));
         Assert.NotNull(report.Timing.FirstVerdictMs);
 
@@ -174,6 +176,7 @@ public sealed partial class AnalysisTests
             {
                 Assert.True(
                     mini[rule.Id] is { Outcome: RuleOutcome.Found or RuleOutcome.NotApplicable } or { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.HeapNotInDump }
+                        || (full[rule.Id] is { Reason: OutcomeReason.RuntimeNotSupported } && mini[rule.Id] == full[rule.Id])
                         || (rule.Id == "DM0200" && mini[rule.Id] is { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.MemoryNotInDump or OutcomeReason.MemoryMapNotInDump }),
                     $"{rule.Id} on the minidump: {mini[rule.Id]}");
             }

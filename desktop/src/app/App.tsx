@@ -12,8 +12,9 @@ import { watchOpenedPaths } from '../host/opened';
 import { relayTransport } from '../host/relay-transport';
 import { inTauri, tauriTransport } from '../host/tauri-transport';
 import { AnalysisSession } from './analysis-session';
+import { DEFAULT_OPTIONS, type AnalysisOptions } from './analysis-options';
 import { AnalysisScreen } from './AnalysisScreen';
-import { OpenScreen } from './OpenScreen';
+import { OpenScreen, type OpenFailure } from './OpenScreen';
 import { UpdateControl } from './UpdateControl';
 import { canUpdate } from '../host/updates';
 import { hostSymbols, sameSymbols, setAppliedSymbols, useSymbolSettings, type HostSymbols } from './symbols';
@@ -62,9 +63,15 @@ export function App() {
     const [session, setSession] = useState<AnalysisSession | null>(null);
     // The session on screen, also for callbacks that outlive a render, such as a dump the system asks to open.
     const shown = useRef<AnalysisSession | null>(null);
+    // A dump being opened from the open screen, which stays until the dump is open, so that a path that is no dump is
+    // refused there, under the path, instead of in an analysis of nothing.
+    const [opening, setOpening] = useState<AnalysisSession | null>(null);
+    const pending = useRef<AnalysisSession | null>(null);
+    const [path, setPath] = useState('');
+    const [failure, setFailure] = useState<OpenFailure | null>(null);
     const stopListening = useRef<() => void>(() => undefined);
     // A dump asked for while the host had to start again with other symbol options, opened once it has.
-    const pending = useRef<string | null>(null);
+    const waiting = useRef<{ path: string; options: AnalysisOptions; again: boolean } | null>(null);
 
     // Symbol options apply to every dump a host opens, so other ones take a new host: at once while no dump is open,
     // else once the dump on screen closes or another one opens. Settings that are not valid yet keep the host that runs.
@@ -100,7 +107,10 @@ export function App() {
                 stopListening.current = client.onClose((error) => {
                     forget(connection);
                     shown.current = null;
+                    pending.current = null;
+                    waiting.current = null;
                     setSession(null);
+                    setOpening(null);
                     setAppliedSymbols(null);
                     setHost({ kind: 'unavailable', message: error.message });
                 });
@@ -126,33 +136,89 @@ export function App() {
     }, []);
 
     const restart = running !== null && chosen !== null && !sameSymbols(chosen, running);
+    /**
+     * Opens a dump and analyses it. From the open screen, which stays while the dump opens, a path that is no dump is
+     * refused under the path; analysing the dump on screen again shows its analysis at once.
+     */
     const open = useCallback(
-        (path: string) => {
+        (path: string, options: AnalysisOptions = DEFAULT_OPTIONS, again = false) => {
             if (client === null) {
                 return;
             }
 
             // The page shows one dump. The previous one is closed first: opening the same dump again returns the same
             // handle, which a later close would take from the new session.
-            const previous = shown.current;
+            const previous = shown.current ?? pending.current;
+            pending.current = null;
             show(null);
+            setOpening(null);
+            setFailure(null);
+            setPath(path);
             if (restart) {
                 // With no dump open, the host starts again with the options chosen; the dump opens then.
-                pending.current = path;
+                waiting.current = { path, options, again };
                 void previous?.close();
                 return;
             }
 
-            void (previous?.close() ?? Promise.resolve()).then(() => show(AnalysisSession.start(client, path)));
+            void (previous?.close() ?? Promise.resolve()).then(() => {
+                const next = AnalysisSession.start(client, path, options);
+                if (again) {
+                    show(next);
+                    return;
+                }
+
+                pending.current = next;
+                setOpening(next);
+                let stop: () => void = () => undefined;
+                const settle = () => {
+                    if (next.state.phase === 'opening') {
+                        return;
+                    }
+
+                    stop();
+                    // Stopped from the open screen, or replaced by another dump.
+                    if (pending.current !== next) {
+                        return;
+                    }
+
+                    pending.current = null;
+                    setOpening(null);
+                    const { error } = next.state;
+                    if (next.state.phase === 'failed' && next.state.info === null && error !== null) {
+                        void next.close();
+                        setFailure({ path, message: error.message, hint: error.hint, folder: null });
+                        // A folder is no dump, but the dumps in it are a press away.
+                        if (error.code === 'dump-not-found') {
+                            client.dumpsIn(path).then(
+                                (folder) => setFailure((now) => (now?.path === path ? { ...now, folder } : now)),
+                                () => undefined,
+                            );
+                        }
+                    } else {
+                        show(next);
+                    }
+                };
+                stop = next.subscribe(settle);
+                settle();
+            });
         },
         [client, show, restart],
     );
 
+    /** Stops opening the dump the open screen waits for; the dump is closed once it is open. */
+    const stopOpening = useCallback(() => {
+        const next = pending.current;
+        pending.current = null;
+        setOpening(null);
+        void next?.close();
+    }, []);
+
     useEffect(() => {
-        const path = pending.current;
-        if (path !== null && client !== null && !restart) {
-            pending.current = null;
-            open(path);
+        const asked = waiting.current;
+        if (asked !== null && client !== null && !restart) {
+            waiting.current = null;
+            open(asked.path, asked.options, asked.again);
         }
     }, [client, restart, open]);
 
@@ -226,9 +292,25 @@ export function App() {
             {shownHost.kind === 'unavailable' && <Unavailable message={shownHost.message} onRetry={() => setHost({ kind: 'connecting' })} />}
             {shownHost.kind === 'ready' &&
                 (session === null ? (
-                    <OpenScreen onOpen={open} />
+                    <OpenScreen
+                        path={path}
+                        onPathChange={(typed) => {
+                            setPath(typed);
+                            setFailure(null);
+                        }}
+                        onOpen={open}
+                        opening={opening !== null}
+                        onStopOpening={stopOpening}
+                        failure={failure}
+                    />
                 ) : (
-                    <AnalysisScreen key={session.id} session={session} catalog={shownHost.catalog} onDone={done} onAgain={() => open(session.state.path)} />
+                    <AnalysisScreen
+                        key={session.id}
+                        session={session}
+                        catalog={shownHost.catalog}
+                        onDone={done}
+                        onAgain={(options) => open(session.state.path, options, true)}
+                    />
                 ))}
         </div>
     );
