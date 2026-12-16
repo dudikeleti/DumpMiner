@@ -1,5 +1,5 @@
 import type { HeldLock, StackFrame, StackReport, ThreadDetails, ThreadGroup, ThreadReport, ThreadRole } from '../host/protocol';
-import { isUserFrame, shortName } from '../report/format';
+import { csharpNames, isUserFrame, type Names } from '../report/format';
 
 /**
  * The threads that wait for each other in a cycle, and the locks they wait for: each waits for a lock that the next one
@@ -123,7 +123,7 @@ export function groupRoles(threads: ThreadGroup['threads'], details: ReadonlyMap
  * Ledger.Transfer, in a call to Monitor.Enter". The top of the stack comes with it when the headline does not name it,
  * since it is where a sleeping thread and one waiting for a lock both end up.
  */
-export function groupHeadline(group: ThreadGroup): { headline: string; top: string | null } {
+export function groupHeadline(group: ThreadGroup, names: Names = csharpNames): { headline: string; top: string | null } {
     const [, threads, top] = /^(\d+ threads?|Thread \d+) in (.+)$/.exec(group.title) ?? [];
     if (threads !== undefined && top === 'no managed code') {
         return { headline: `${threads} with no .NET method on the stack: still .NET threads, the runtime's own or ones in native code`, top: null };
@@ -134,11 +134,11 @@ export function groupHeadline(group: ThreadGroup): { headline: string; top: stri
         return { headline: group.title, top: null };
     }
 
-    const method = shortName(group.frames[user]?.name ?? '');
+    const method = names.member(group.frames[user]?.name ?? '');
     const called = group.frames.slice(0, user).findLast((frame) => frame.kind === 'managed');
     return called === undefined
         ? { headline: `${threads} in ${method}`, top: null }
-        : { headline: `${threads} in ${method}, in a call to ${shortName(called.name)}`, top };
+        : { headline: `${threads} in ${method}, in a call to ${names.member(called.name)}`, top };
 }
 
 /**

@@ -21,6 +21,14 @@ dumpminer modules crash.dmp --extract out --name MyApp --json
   files. A mapping is kept only when its PE header is in the dump and the runtime
   does not list the same file.
 
+Each module has the address it is loaded at (`imageBase`) and `sizeBytes`, the
+size the dump's module list gives it, as `lm` prints it, or the runtime's size
+for a module only the runtime lists. A module the runtime lists also has
+`runtime`, what the runtime keeps of it, as SOS `clrmodules -v` prints it: its
+`address` (`ModuleAddress`), `assemblyAddress`, `layout` (`Flat`, `Mapped` or
+`Loaded`) and `sizeBytes` (`Size`: the file's size for a flat layout, the PE
+header's `SizeOfImage` for the others).
+
 Modules the runtime lists without a PE image in memory, such as those generated
 with `System.Reflection.Emit`, cannot be extracted; they are listed by name only,
 under `modulesWithoutImage`.

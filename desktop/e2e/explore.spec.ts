@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { bytes, count, plural, shortName } from '../src/report/format';
+import { bytes, count, csharpMember, plural } from '../src/report/format';
 import {
     answered,
     expectExplorer,
@@ -1190,7 +1190,7 @@ test.describe('the explorer', () => {
         const rows = rerun.locator('ol.frames-run > li');
         await expect(rows).toHaveCount(cli.frames.length);
         for (const [i, frame] of cli.frames.entries()) {
-            await expect(rows.nth(i).locator('div').first()).toContainText(`Frame ${String(frame.index)} ${shortName(frame.method.name)}`);
+            await expect(rows.nth(i).locator('div').first()).toContainText(`Frame ${String(frame.index)} ${csharpMember(frame.method.name)}`);
         }
 
         await expect(rerun).toContainText(sandboxWords(cli));
@@ -1285,7 +1285,7 @@ test.describe('the explorer', () => {
         const calls = page.locator('section[aria-labelledby="calls"]');
         const call = delegate.delegate?.invocations.items[0];
         await expect(calls).toContainText('Invoked, it calls one method.');
-        await expect(calls.locator('li').first()).toContainText(shortName(call?.method?.name ?? ''));
+        await expect(calls.locator('li').first()).toContainText(csharpMember(call?.method?.name ?? ''));
         if (call?.target != null) {
             await expect(calls.getByRole('link', { name: call.target.address, exact: true })).toBeVisible();
         }

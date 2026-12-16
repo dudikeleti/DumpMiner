@@ -317,7 +317,7 @@
             "type": "string"
           },
           "sizeBytes": {
-            "description": "Size of the module in memory, in bytes.",
+            "description": "Size of the module in memory, in bytes: the size the dump's module list gives it, which lm prints, when the loader lists it; otherwise the runtime's SizeBytes.",
             "type": "integer"
           },
           "inLoaderList": {
@@ -327,6 +327,40 @@
           "inRuntimeList": {
             "description": "Whether a .NET runtime lists the module, which makes it a managed assembly.",
             "type": "boolean"
+          },
+          "runtime": {
+            "description": "What the runtime keeps of the module, as SOS clrmodules -v prints it; null when no runtime lists it.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "address": {
+                "description": "Address of the runtime's module object (ModuleAddress), in hexadecimal.",
+                "type": "string"
+              },
+              "assemblyAddress": {
+                "description": "Address of the runtime's assembly object (AssemblyAddress), in hexadecimal; null when the runtime gives none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "layout": {
+                "description": "How the runtime laid out the image (Layout): Flat for the file's bytes as they are on disk, Mapped or Loaded for sections at their addresses, or several of them separated by commas.",
+                "type": "string"
+              },
+              "sizeBytes": {
+                "description": "Size of the image as the runtime laid it out (Size), in bytes: the file's size for a flat layout, the PE header's SizeOfImage for the others.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "address",
+              "assemblyAddress",
+              "layout",
+              "sizeBytes"
+            ]
           }
         },
         "required": [
@@ -335,7 +369,8 @@
           "imageBase",
           "sizeBytes",
           "inLoaderList",
-          "inRuntimeList"
+          "inRuntimeList",
+          "runtime"
         ]
       }
     },
@@ -373,7 +408,7 @@
                 "type": "string"
               },
               "sizeBytes": {
-                "description": "Size of the module in memory, in bytes.",
+                "description": "Size of the module in memory, in bytes: the size the dump's module list gives it, which lm prints, when the loader lists it; otherwise the runtime's SizeBytes.",
                 "type": "integer"
               },
               "inLoaderList": {
@@ -383,6 +418,10 @@
               "inRuntimeList": {
                 "description": "Whether a .NET runtime lists the module, which makes it a managed assembly.",
                 "type": "boolean"
+              },
+              "runtime": {
+                "description": "What the runtime keeps of the module, as SOS clrmodules -v prints it; null when no runtime lists it.",
+                "$ref": "#/properties/modules/items/properties/runtime"
               }
             },
             "required": [
@@ -391,7 +430,8 @@
               "imageBase",
               "sizeBytes",
               "inLoaderList",
-              "inRuntimeList"
+              "inRuntimeList",
+              "runtime"
             ]
           },
           "outputPath": {

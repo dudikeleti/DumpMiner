@@ -1199,7 +1199,7 @@ test.describe('on the corpus', () => {
         await page.setViewportSize({ width: 1440, height: 900 });
         await expect(page.locator('[data-graph="owners"] .tile.depth-0').first()).toContainText('SessionCache.Sessions: ');
         await expectKeyboardReachesEverything(page);
-        await page.locator('[data-graph="owners"] .tile').getByRole('link', { name: 'Sessions.SessionState', exact: true }).click();
+        await page.locator('[data-graph="owners"] .tile').getByRole('link', { name: 'SessionState', exact: true }).click();
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText('SessionState');
 
         // The report is still there, and going back to the memory view does not measure again.
@@ -1354,7 +1354,7 @@ test.describe('on the corpus', () => {
 
         // A type drawn lists its objects in the dump of the report.
         await choose(panel.getByRole('radiogroup', { name: 'Show what grew as' }), 'Graph');
-        await panel.getByRole('list', { name: 'Types that grew' }).getByRole('link', { name: 'Dashboards.TileWidget', exact: true }).click();
+        await panel.getByRole('list', { name: 'Types that grew' }).getByRole('link', { name: 'TileWidget', exact: true }).click();
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText('TileWidget');
     });
 

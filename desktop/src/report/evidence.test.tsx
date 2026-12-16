@@ -49,9 +49,9 @@ describe('EvidenceBody', () => {
 
     it('names each lock with its address and owner, so that locks on objects of one type read apart, and says who waits for it', () => {
         const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={evidence('E2')} />));
-        expect(text).toContain('Lock on Shop.Account 0x7f1000, held by thread 4');
+        expect(text).toContain('Lock on Account 0x7f1000, held by thread 4');
         expect(text).toContain('Thread 5 waits for it.');
-        expect(text).toContain('Lock on Shop.Account 0x7f2000, held by no live thread');
+        expect(text).toContain('Lock on Account 0x7f2000, held by no live thread');
         expect(text).toContain('No thread waits for it.');
     });
 });
@@ -61,7 +61,7 @@ describe('the calls of an async hang', () => {
 
     it('says once which task calls that all await one task await, and lists each call, which opens its state machine', () => {
         const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={calls} />));
-        expect(text).toContain('All 2 calls of Checkout.PayAsync, which all await Tasks.Task<System.Int32> 0x7f8000.');
+        expect(text).toContain('All 2 calls of Checkout.PayAsync, which all await Task<int> 0x7f8000.');
         expect(text).toContain('0x7f7000');
         expect(text).toContain('0x7f9000');
     });
@@ -79,7 +79,7 @@ describe('the calls of an async hang', () => {
         };
         const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={apart} />));
         expect(text).toContain('The first 2 of the 150 calls, by address, of Checkout.PayAsync, each with the task it awaits.');
-        expect(text).toContain('CallAwaits0x7f7000Tasks.Task<System.Int32> 0x7f80000x7f9000Threading.SemaphoreSlim+TaskNode 0x7fa000');
+        expect(text).toContain('CallAwaits0x7f7000Task<int> 0x7f80000x7f9000SemaphoreSlim.TaskNode 0x7fa000');
     });
 
     it('leads to every chain of async calls, and gives dumpasync for the first call in the expert view', () => {
@@ -184,7 +184,7 @@ describe('a counter of objects', () => {
     it('opens even when its title states the value: it lists the first objects, each a link, and where the explorer lists them all', () => {
         expect(hasBody(timers)).toBe(true);
         const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={timers} />));
-        expect(text).toContain('The first 2 of the 300 by address, each a Shop.PriceWatcher. Each opens its object');
+        expect(text).toContain('The first 2 of the 300 by address, each a PriceWatcher. Each opens its object');
         expect(text).toContain('0x7f10000x7f2000');
         expect(text).toContain('The timers: what each one calls, when it is due and how often');
         expect(text).not.toContain('300 objects');
@@ -202,8 +202,8 @@ describe('a counter of objects', () => {
         const mixed = { ...timers, value: 2, objects: [timers.objects?.[0], { address: '0x7f3000', type: 'Shop.AuditFlusher' }] } as typeof base;
         const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={mixed} />));
         expect(text).toContain('All 2. Each opens its object');
-        expect(text).toContain('0x7f1000 Shop.PriceWatcher');
-        expect(text).toContain('0x7f3000 Shop.AuditFlusher');
+        expect(text).toContain('0x7f1000 PriceWatcher');
+        expect(text).toContain('0x7f3000 AuditFlusher');
     });
 
     it('leads a thread pool counter to the thread pool and threadpool -wi, and native memory to a command only WinDbg runs', () => {
