@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "1.0",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "value": "0x7f49ac7f7960",
+  "meanings": [
+    {
+      "kind": "method-desc",
+      "description": "The method descriptor of DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(Account, Account, Barrier): the runtime\u0027s record of the method.",
+      "objectAddress": null,
+      "type": null,
+      "methodTable": null,
+      "method": {
+        "name": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer",
+        "signature": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(Account, Account, Barrier)",
+        "module": "DumpMiner.Corpus.dll",
+        "metadataToken": "0x06000035",
+        "methodDesc": "0x7f49ac7f7960"
+      },
+      "module": "DumpMiner.Corpus.dll",
+      "start": null,
+      "offset": null,
+      "field": null,
+      "index": null,
+      "thread": null,
+      "osThreadId": null,
+      "handle": null,
+      "loaderHeap": null,
+      "token": null,
+      "member": null,
+      "name": null,
+      "signature": null,
+      "blob": null,
+      "locals": null,
+      "text": null,
+      "links": null
+    },
+    {
+      "kind": "loader-heap",
+      "description": "In a high frequency loader heap of the application domain 1 (clrhost), where the runtime keeps its data of the types and methods it loaded.",
+      "objectAddress": null,
+      "type": null,
+      "methodTable": null,
+      "method": null,
+      "module": null,
+      "start": "0x7f49ac7f0000",
+      "offset": 31072,
+      "field": null,
+      "index": null,
+      "thread": null,
+      "osThreadId": null,
+      "handle": null,
+      "loaderHeap": "high-frequency",
+      "token": null,
+      "member": null,
+      "name": null,
+      "signature": null,
+      "blob": null,
+      "locals": null,
+      "text": null,
+      "links": null
+    }
+  ],
+  "notes": []
+}

@@ -1,0 +1,494 @@
+{
+  "schemaVersion": "1.0",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "threads": 5,
+  "groups": [
+    {
+      "title": "2 threads in no managed code",
+      "stackSignature": "6e5970078a60c411",
+      "threads": [
+        {
+          "managedThreadId": 2,
+          "osThreadId": 6301
+        },
+        {
+          "managedThreadId": 3,
+          "osThreadId": 6302
+        }
+      ],
+      "frames": [
+        {
+          "kind": "runtime",
+          "name": "DebuggerU2MCatchHandlerFrame",
+          "module": null,
+          "instructionPointer": "0x7f3aff898e31"
+        }
+      ],
+      "frameCount": 1,
+      "frameCountIsLowerBound": false
+    },
+    {
+      "title": "2 threads in System.Threading.WaitSubsystem\u002BThreadWaitInfo.Wait",
+      "stackSignature": "6abeb59b6b7896ef",
+      "threads": [
+        {
+          "managedThreadId": 4,
+          "osThreadId": 6303
+        },
+        {
+          "managedThreadId": 5,
+          "osThreadId": 6304
+        }
+      ],
+      "frames": [
+        {
+          "kind": "runtime",
+          "name": "InlinedCallFrame",
+          "module": null,
+          "instructionPointer": "0x7f3aff898e31"
+        },
+        {
+          "kind": "runtime",
+          "name": "InlinedCallFrame",
+          "module": null,
+          "instructionPointer": "0x7f3a80586868"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.WaitSubsystem\u002BThreadWaitInfo.Wait",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80586868"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.WaitSubsystem.Wait",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80585389"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.WaitHandle.WaitOneNoCheck",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a8057dc72"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Lock.TryEnterSlow",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a8056e7ce"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Lock.Enter",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a8056e14c"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Monitor.Enter",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80571469"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Monitor.Enter",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80571486"
+        },
+        {
+          "kind": "managed",
+          "name": "Shop.Accounts.Ledger.Transfer",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814d4252"
+        },
+        {
+          "kind": "managed",
+          "name": "Shop.Checkout\u002B\u003C\u003Ec__DisplayClass4_0.\u003CStart\u003Eb__0",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814d41b2"
+        },
+        {
+          "kind": "managed",
+          "name": "Shop.Workers\u002B\u003C\u003Ec__DisplayClass2_0.\u003CStartThread\u003Eb__0",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814d40ff"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Thread.StartCallback",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80566664"
+        },
+        {
+          "kind": "runtime",
+          "name": "DebuggerU2MCatchHandlerFrame",
+          "module": null,
+          "instructionPointer": "0x7f3aff5b1e69"
+        }
+      ],
+      "frameCount": 14,
+      "frameCountIsLowerBound": false
+    },
+    {
+      "title": "Thread 1 in System.Threading.WaitSubsystem\u002BThreadWaitInfo.Wait",
+      "stackSignature": "a9a4f8eccfb74099",
+      "threads": [
+        {
+          "managedThreadId": 1,
+          "osThreadId": 6297
+        }
+      ],
+      "frames": [
+        {
+          "kind": "runtime",
+          "name": "InlinedCallFrame",
+          "module": null,
+          "instructionPointer": "0x7f3aff898e31"
+        },
+        {
+          "kind": "runtime",
+          "name": "InlinedCallFrame",
+          "module": null,
+          "instructionPointer": "0x7f3a80586868"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.WaitSubsystem\u002BThreadWaitInfo.Wait",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80586868"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.WaitSubsystem\u002BThreadWaitInfo.Sleep",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80586bbd"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Thread.Sleep",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a805678da"
+        },
+        {
+          "kind": "managed",
+          "name": "Shop.Program.Main",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814cfc17"
+        },
+        {
+          "kind": "managed",
+          "name": "Program\u002B\u003C\u003Ec__DisplayClass0_0.\u003C\u003CMain\u003E$\u003Eb__3",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814cf499"
+        },
+        {
+          "kind": "managed",
+          "name": "System.CommandLine.Invocation.AnonymousSynchronousCommandLineAction.Invoke",
+          "module": "System.CommandLine.dll",
+          "instructionPointer": "0x7f3a814cf437"
+        },
+        {
+          "kind": "managed",
+          "name": "System.CommandLine.Invocation.InvocationPipeline.Invoke",
+          "module": "System.CommandLine.dll",
+          "instructionPointer": "0x7f3a814cf24f"
+        },
+        {
+          "kind": "managed",
+          "name": "System.CommandLine.ParseResult.Invoke",
+          "module": "System.CommandLine.dll",
+          "instructionPointer": "0x7f3a814cee1a"
+        },
+        {
+          "kind": "managed",
+          "name": "Program.\u003CMain\u003E$",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814c2729"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Environment.CallEntryPoint",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a8046e593"
+        }
+      ],
+      "frameCount": 12,
+      "frameCountIsLowerBound": false
+    }
+  ],
+  "threadList": [
+    {
+      "managedThreadId": 1,
+      "osThreadId": 6297,
+      "debuggerIndex": 0,
+      "address": "0x55c41f4fe6e0",
+      "name": null,
+      "roles": [
+        "main"
+      ],
+      "isAlive": true,
+      "state": "0x2020020",
+      "stateFlags": [
+        "legal-to-join",
+        "fully-initialized",
+        "interruptible"
+      ],
+      "gcMode": "preemptive",
+      "lockCount": -1,
+      "apartment": "none",
+      "isBackground": false,
+      "currentException": null,
+      "stackBase": null,
+      "stackLimit": null,
+      "allocationContext": {
+        "start": "0x7f3a2a02cc98",
+        "end": "0x7f3a2a02e110"
+      },
+      "domain": "0x55c41f4d75b0",
+      "stackSignature": "a9a4f8eccfb74099"
+    },
+    {
+      "managedThreadId": 2,
+      "osThreadId": 6301,
+      "debuggerIndex": 4,
+      "address": "0x55c41f500fc0",
+      "name": null,
+      "roles": [
+        "finalizer"
+      ],
+      "isAlive": true,
+      "state": "0x21220",
+      "stateFlags": [
+        "legal-to-join",
+        "background",
+        "clr-owns",
+        "fully-initialized"
+      ],
+      "gcMode": "preemptive",
+      "lockCount": -1,
+      "apartment": "none",
+      "isBackground": true,
+      "currentException": null,
+      "stackBase": null,
+      "stackLimit": null,
+      "allocationContext": {
+        "start": "0x7f3a2a017128",
+        "end": "0x7f3a2a019050"
+      },
+      "domain": "0x55c41f4d75b0",
+      "stackSignature": "6e5970078a60c411"
+    },
+    {
+      "managedThreadId": 3,
+      "osThreadId": 6302,
+      "debuggerIndex": 5,
+      "address": "0x55c41f5094a0",
+      "name": null,
+      "roles": [],
+      "isAlive": true,
+      "state": "0x21220",
+      "stateFlags": [
+        "legal-to-join",
+        "background",
+        "clr-owns",
+        "fully-initialized"
+      ],
+      "gcMode": "preemptive",
+      "lockCount": -1,
+      "apartment": "none",
+      "isBackground": true,
+      "currentException": null,
+      "stackBase": null,
+      "stackLimit": null,
+      "allocationContext": null,
+      "domain": "0x55c41f4d75b0",
+      "stackSignature": "6e5970078a60c411"
+    },
+    {
+      "managedThreadId": 4,
+      "osThreadId": 6303,
+      "debuggerIndex": 6,
+      "address": "0x55c41f586670",
+      "name": "Transfer-1",
+      "roles": [],
+      "isAlive": true,
+      "state": "0x2021220",
+      "stateFlags": [
+        "legal-to-join",
+        "background",
+        "clr-owns",
+        "fully-initialized",
+        "interruptible"
+      ],
+      "gcMode": "preemptive",
+      "lockCount": -1,
+      "apartment": "none",
+      "isBackground": true,
+      "currentException": null,
+      "stackBase": null,
+      "stackLimit": null,
+      "allocationContext": {
+        "start": "0x7f3a2a013060",
+        "end": "0x7f3a2a015010"
+      },
+      "domain": "0x55c41f4d75b0",
+      "stackSignature": "6abeb59b6b7896ef"
+    },
+    {
+      "managedThreadId": 5,
+      "osThreadId": 6304,
+      "debuggerIndex": 7,
+      "address": "0x55c41f5ce840",
+      "name": "Transfer-2",
+      "roles": [],
+      "isAlive": true,
+      "state": "0x2021220",
+      "stateFlags": [
+        "legal-to-join",
+        "background",
+        "clr-owns",
+        "fully-initialized",
+        "interruptible"
+      ],
+      "gcMode": "preemptive",
+      "lockCount": -1,
+      "apartment": "none",
+      "isBackground": true,
+      "currentException": null,
+      "stackBase": null,
+      "stackLimit": null,
+      "allocationContext": {
+        "start": "0x7f3a2a01a708",
+        "end": "0x7f3a2a01b070"
+      },
+      "domain": "0x55c41f4d75b0",
+      "stackSignature": "6abeb59b6b7896ef"
+    },
+    {
+      "managedThreadId": 6,
+      "osThreadId": 0,
+      "debuggerIndex": null,
+      "address": "0x55c41f5d1120",
+      "name": null,
+      "roles": [],
+      "isAlive": false,
+      "state": "0x31820",
+      "stateFlags": [
+        "legal-to-join",
+        "dead",
+        "clr-owns",
+        "reported-dead",
+        "fully-initialized"
+      ],
+      "gcMode": "preemptive",
+      "lockCount": -1,
+      "apartment": "none",
+      "isBackground": false,
+      "currentException": null,
+      "stackBase": null,
+      "stackLimit": null,
+      "allocationContext": null,
+      "domain": "0x55c41f4d75b0",
+      "stackSignature": null
+    },
+    {
+      "managedThreadId": null,
+      "osThreadId": 6298,
+      "debuggerIndex": 1,
+      "address": null,
+      "name": null,
+      "roles": [],
+      "isAlive": true,
+      "state": null,
+      "stateFlags": null,
+      "gcMode": null,
+      "lockCount": null,
+      "apartment": null,
+      "isBackground": null,
+      "currentException": null,
+      "stackBase": null,
+      "stackLimit": null,
+      "allocationContext": null,
+      "domain": null,
+      "stackSignature": null
+    },
+    {
+      "managedThreadId": null,
+      "osThreadId": 6299,
+      "debuggerIndex": 2,
+      "address": null,
+      "name": null,
+      "roles": [],
+      "isAlive": true,
+      "state": null,
+      "stateFlags": null,
+      "gcMode": null,
+      "lockCount": null,
+      "apartment": null,
+      "isBackground": null,
+      "currentException": null,
+      "stackBase": null,
+      "stackLimit": null,
+      "allocationContext": null,
+      "domain": null,
+      "stackSignature": null
+    },
+    {
+      "managedThreadId": null,
+      "osThreadId": 6300,
+      "debuggerIndex": 3,
+      "address": null,
+      "name": null,
+      "roles": [],
+      "isAlive": true,
+      "state": null,
+      "stateFlags": null,
+      "gcMode": null,
+      "lockCount": null,
+      "apartment": null,
+      "isBackground": null,
+      "currentException": null,
+      "stackBase": null,
+      "stackLimit": null,
+      "allocationContext": null,
+      "domain": null,
+      "stackSignature": null
+    }
+  ]
+}

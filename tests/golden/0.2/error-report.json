@@ -1,8 +1,0 @@
-{
-  "schemaVersion": "0.2",
-  "error": {
-    "code": "dump-not-found",
-    "message": "Dump not found: /dumps/missing.dmp",
-    "hint": null
-  }
-}

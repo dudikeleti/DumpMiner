@@ -3,7 +3,7 @@ import { setExpert } from '../app/expert';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { DiffReport } from '../host/protocol';
-import golden from '../../../tests/golden/0.2/diff-report.json';
+import golden from '../../../tests/golden/1.0/diff-report.json';
 import { when } from '../report/format';
 import { ExploreContext, PlaceContext } from '../explore/context';
 import { growthPlot } from '../explore/graphs/growth';
