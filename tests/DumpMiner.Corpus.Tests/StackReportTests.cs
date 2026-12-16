@@ -50,7 +50,7 @@ public sealed class StackReportTests
             Assert.DoesNotContain(all, f => f.Kind == FrameKind.Native && items.Any(m => m.Kind == FrameKind.Managed && (m.InstructionPointer, m.StackPointer) == (f.InstructionPointer, f.StackPointer)));
 
             // A stack is walked from the registers the dump saved for the thread; a thread without them is not walked.
-            if (ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is null)
+            if (ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not { } registers)
             {
                 Assert.Equal((StackRootsNote.NoThreadContext, 0), (report.RootsNote, report.Frames.Total));
                 Assert.Empty(frames);
@@ -138,6 +138,12 @@ public sealed class StackReportTests
             // location is a root only when the frame that owns it reports it, as a slot that holds that object. The frame
             // need not, as when the location is a copy that the frame no longer needs while a call it made runs: the
             // calls under Socket.Receive hold refs to such copies of the socket and its handle.
+            // The runtime reports a frame's slots only where it can stop the frame for a collection: at a call, or
+            // anywhere in code compiled to be interruptible, which leaves out the method's prolog and epilog. A dump stops
+            // a thread wherever it runs. Stopped in the prolog before the frame is set up, or in the epilog after it is
+            // torn down, the frame the thread runs in has its slots read relative to registers that hold its caller's
+            // values, so they can lie in any outer frame or below the frame. Only the frames that called are bound to
+            // their part of the stack.
             // The runtime reports the roots of the whole stack: on a stack whose walk stopped, such as one that
             // overflowed, only the roots of the frames walked are compared.
             HashSet<(ulong, ulong)> walked = [.. frames.Select(f => (f.StackPointer, f.InstructionPointer))];
@@ -166,7 +172,7 @@ public sealed class StackReportTests
                     }
 
                     ulong address = Address(slot);
-                    if (frame.Kind == FrameKind.Managed)
+                    if (frame.Kind == FrameKind.Managed && low != registers.StackPointer)
                     {
                         Assert.True(address >= low, $"Slot {slot} of frame {i} ({frame.Name}, {frame.StackPointer}) of thread {thread.ManagedThreadId} is below the frame.");
                         Assert.True(
