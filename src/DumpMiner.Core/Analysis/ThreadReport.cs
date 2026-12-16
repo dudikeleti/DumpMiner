@@ -52,7 +52,7 @@ public sealed record ThreadReport
     {
         ArgumentNullException.ThrowIfNull(session);
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
-        ThreadStacks? stacks = session.Runtime is { } runtime ? new ThreadStacks(runtime, cancellationToken) : null;
+        ThreadStacks? stacks = session.Runtime is { } runtime ? new ThreadStacks(runtime, session.Dac, cancellationToken) : null;
         IReadOnlyList<ThreadGroupEvidence> groups = stacks?.Groups ?? [];
         IReadOnlyList<ThreadDetails> threads = stacks is null ? [] : new ThreadTable(session.Runtime!, cancellationToken).Rows(stacks, cancellationToken);
         return new ThreadReport

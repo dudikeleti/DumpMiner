@@ -100,7 +100,7 @@ public static class MarkdownTypeWriter
             (0, _, 1) => $"1 type{which}.",
             (0, var shown, var total) when shown == total => string.Create(Invariant, $"{total:N0} types{which}."),
             (0, var shown, var total) => string.Create(Invariant, $"The largest {shown:N0} of the {total:N0} types{which}."),
-            (var skip, 0, var total) => string.Create(Invariant, $"None after the first {skip:N0} of the {total:N0} {(total == 1 ? "type" : "types")}{which}."),
+            (var skip, 0, var total) => string.Create(Invariant, $"{total:N0} {(total == 1 ? "type" : "types")}{which}; none after the first {skip:N0}."),
             var (skip, shown, total) => string.Create(Invariant, $"Types {skip + 1:N0} to {skip + shown:N0} of the {total:N0}{which}, largest first."),
         };
     }

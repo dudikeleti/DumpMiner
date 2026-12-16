@@ -248,7 +248,7 @@ public sealed class ObjectReportTests
         // The lock report finds the same owners by its own means.
         LockReport locks = LockReport.Read(session, TestContext.Current.CancellationToken);
         Assert.Subset(
-            locks.Locks.Where(l => l.Owner is not null).Select(l => (l.LockObject.Address, l.Owner!.ManagedThreadId)).ToHashSet(),
+            locks.Locks.Items.Where(l => l.Owner is not null).Select(l => (l.LockObject.Address, l.Owner!.ManagedThreadId)).ToHashSet(),
             monitors.Select(r => (r.Target!.Address, r.Header!.Monitor!.Owner!.ManagedThreadId)).ToHashSet());
     }
 

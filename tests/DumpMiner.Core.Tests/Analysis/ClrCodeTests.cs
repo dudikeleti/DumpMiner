@@ -6,7 +6,7 @@ using DumpMiner.Analysis;
 
 namespace DumpMiner.Tests.Analysis;
 
-/// <summary>Where a stub precode keeps its data, read from the stub's first instruction, and the method desc in it.</summary>
+/// <summary>Where a stub precode keeps its data, read from the instruction that loads its secret parameter, and the method desc in it.</summary>
 public sealed class ClrCodeTests
 {
     private const ulong Stub = 0x7F3A_5E65_0018;
@@ -28,18 +28,31 @@ public sealed class ClrCodeTests
         Assert.Equal(Stub, ClrCode.DataSlot(Architecture.X64, Stub, code));
     }
 
-    [Theory]
-    [InlineData(0x5802000Au, 0x4000L)]
-    [InlineData(0x58FFFFEAu, -4L)]
-    public void An_arm64_stub_loads_its_data_from_a_literal_in_words(uint ldr, long offset)
+    [Fact]
+    public void An_arm64_stub_loads_its_target_then_its_secret_parameter_from_the_slot_before()
     {
-        Assert.Equal((ulong)((long)Stub + offset), ClrCode.DataSlot(Architecture.Arm64, Stub, BitConverter.GetBytes(ldr)));
+        // ldr x10, [pc+0x4008]; ldr x12, [pc+0x3FFC]; br x10, as the runtime's template assembles for 16 KiB pages.
+        byte[] code = [0x4A, 0x00, 0x02, 0x58, 0xEC, 0xFF, 0x01, 0x58, 0x40, 0x01, 0x1F, 0xD6];
+
+        Assert.Equal(Stub + 0x4000, ClrCode.DataSlot(Architecture.Arm64, Stub, code));
+    }
+
+    [Fact]
+    public void An_arm64_literal_offset_is_a_signed_count_of_words()
+    {
+        // ldr x10, [pc+8]; ldr x12, [pc-4]: the secret parameter at the stub itself, the target one pointer after it.
+        byte[] code = [0x4A, 0x00, 0x00, 0x58, 0xEC, 0xFF, 0xFF, 0x58];
+
+        Assert.Equal(Stub, ClrCode.DataSlot(Architecture.Arm64, Stub, code));
     }
 
     [Theory]
     [InlineData(Architecture.X64, new byte[] { 0x49, 0x8B, 0x15, 0xF9, 0x3F, 0x00, 0x00 })]
     [InlineData(Architecture.X64, new byte[] { 0x4C, 0x8B, 0x15 })]
-    [InlineData(Architecture.Arm64, new byte[] { 0x09, 0x00, 0x02, 0x58 })]
+    [InlineData(Architecture.Arm64, new byte[] { 0x4A, 0x00, 0x02, 0x58 })]
+    [InlineData(Architecture.Arm64, new byte[] { 0x4A, 0x00, 0x02, 0x58, 0xEB, 0xFF, 0x01, 0x58 })]
+    [InlineData(Architecture.Arm64, new byte[] { 0x4A, 0x00, 0x02, 0x58, 0x0C, 0x00, 0x02, 0x58 })]
+    [InlineData(Architecture.Arm64, new byte[] { 0xEC, 0xFF, 0x01, 0x58, 0x4A, 0x00, 0x02, 0x58 })]
     [InlineData(Architecture.X86, new byte[] { 0x4C, 0x8B, 0x15, 0xF9, 0x3F, 0x00, 0x00 })]
     public void Other_code_is_no_stub(Architecture architecture, byte[] code)
     {
@@ -69,6 +82,18 @@ public sealed class ClrCodeTests
         memory.Word(ownData + 8, 0x7FE4_FF39_D888);
 
         Assert.Equal(0x7FE4_FF39_D888ul, ClrCode.StubMethodDesc(memory, Architecture.X64, Stub));
+    }
+
+    [Fact]
+    public void An_arm64_stub_keeps_its_method_desc_as_its_secret_parameter()
+    {
+        var memory = new FakeMemory(Stub, 0x4100);
+        memory.Word(Stub, 0x5801FFEC_5802004A);
+        memory.Word(Stub + 0x4000, 0x0000_0001_0A3C_1E48);
+        memory.Word(Stub + 0x4008, 0x0000_0001_0A3B_0000);
+        memory.Word(Stub + 0x4010, 0x05);
+
+        Assert.Equal(0x0000_0001_0A3C_1E48ul, ClrCode.StubMethodDesc(memory, Architecture.Arm64, Stub));
     }
 
     [Fact]

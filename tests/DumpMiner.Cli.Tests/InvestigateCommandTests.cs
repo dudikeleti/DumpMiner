@@ -82,7 +82,7 @@ public sealed class InvestigateCommandTests : IDisposable
     {
         string dump = CliRunner.CorpusDump("deadlock.net11.0");
         var (_, locks, _) = Run("locks", dump, "--json", "--offline", "--symbol-cache", _directory);
-        string address = JsonElement.Parse(locks).GetProperty("locks")[0].GetProperty("lockObject").GetProperty("address").GetString()!;
+        string address = JsonElement.Parse(locks).GetProperty("locks").GetProperty("items")[0].GetProperty("lockObject").GetProperty("address").GetString()!;
 
         var (exitCode, output, _) = Run("investigate", dump, "--question", "Who holds this lock?", "--about", $"lock:{address}", "--dry-run", "--json", "--offline", "--symbol-cache", _directory);
 

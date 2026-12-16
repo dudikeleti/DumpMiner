@@ -67,7 +67,9 @@ public sealed class HeapHealthToolTests
         JsonElement held = await server.CallOkAsync("list_sync_blocks", new { handle, heldOnly = true, maxItems = 200 });
 
         Assert.Equal(Compact(JsonSerializer.Serialize(expected.Entries!.Items, McpJsonContext.Default.IReadOnlyListSyncBlockEntry)), entries.ToJsonString());
-        Assert.Equal((expected.Total, expected.Held, "data-access-library"), (pages[^1].GetProperty("total").GetInt32(), pages[^1].GetProperty("held").GetInt32(), pages[^1].GetProperty("source").GetString()));
+        // The runtime's library of .NET 11 on macOS lists no sync block, where the runtime's data descriptor lists them.
+        string source = OperatingSystem.IsMacOS() ? "data-descriptor" : "data-access-library";
+        Assert.Equal((expected.Total, expected.Held, source), (pages[^1].GetProperty("total").GetInt32(), pages[^1].GetProperty("held").GetInt32(), pages[^1].GetProperty("source").GetString()));
         Assert.Equal(expected.Entries.Items.Count(e => e.Held), held.GetProperty("entries").GetArrayLength());
         Assert.Contains(expected.Entries.Items, e => e.Waiting > 0);
     }
