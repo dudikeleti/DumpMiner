@@ -94,6 +94,7 @@ public sealed class DelegateCallsTests
         Assert.SkipUnless(corpusCase.Scenario == "delegate-kinds", $"{id} labels no delegates of each kind.");
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         using OpenDump dump = corpusCase.Open();
+        List<string> lacking = [];
 
         foreach (JsonNode? held in corpusCase.Facts["delegates"]!.AsArray())
         {
@@ -105,6 +106,16 @@ public sealed class DelegateCallsTests
             {
                 string? method = call!["method"]?.GetValue<string>();
                 (bool?, string?) expected = (call["isStatic"]?.GetValue<bool>(), call["targetType"]?.GetValue<string>());
+
+                // A heap dump of Windows can lack the data of the precode a delegate calls through, and the method descs
+                // of shared generic code, as of PriceRule<__Canon, __Canon>: then nothing in the dump names the method.
+                if (invocation.MethodNote == DelegateMethodNote.NotNamed && StubDataMissing(session, invocation))
+                {
+                    Assert.Equal((null, expected.Item2), (invocation.IsStatic, invocation.Target?.Type));
+                    lacking.Add($"{field}, call {invocation.Index}");
+                    continue;
+                }
+
                 if (expected != (invocation.IsStatic, invocation.Target?.Type))
                 {
                     Assert.Fail($"{field}, call {invocation.Index}: expected {expected}, read {Describe(session, invocation)}");
@@ -115,7 +126,7 @@ public sealed class DelegateCallsTests
                 }
                 else if (call["dynamic"]!.GetValue<bool>())
                 {
-                    // The runtime names no method at the code of a method emitted at run time; the delegate records it.
+                    // A method emitted at run time is reported by the DynamicMethod the delegate records, on every platform.
                     Assert.Equal((null, DelegateMethodNote.DynamicMethod), (invocation.Method, invocation.MethodNote));
                     Assert.Equal(("System.Reflection.Emit.DynamicMethod", method), (invocation.DynamicMethod!.Type, invocation.DynamicMethod.Name));
                     Assert.Equal("System.Reflection.Emit.DynamicMethod", session.Runtime!.Heap.GetObject(Convert.ToUInt64(invocation.DynamicMethod.Address, 16)).Type?.Name);
@@ -130,6 +141,17 @@ public sealed class DelegateCallsTests
                 }
             }
         }
+
+        Assert.True(lacking.Count == 0 || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"The dump lacks the stub of {string.Join("; ", lacking)}.");
+    }
+
+    // The data of a fixup or stub precode, which names its method desc, is one page of 16 KiB after its code on x64 and Arm64.
+    private static bool StubDataMissing(DumpSession session, DelegateInvocation invocation)
+    {
+        ClrObject entry = session.Runtime!.Heap.GetObject(Convert.ToUInt64(invocation.Delegate, 16));
+        ulong code = entry.ReadField<ulong>("_methodPtrAux") is var aux and not 0 ? aux : entry.ReadField<ulong>("_methodPtr");
+        Span<byte> data = stackalloc byte[sizeof(ulong)];
+        return session.Runtime.DataTarget.DataReader.Read(code + 0x4000, data) != data.Length;
     }
 
     // What a failure on a platform this test does not run on locally needs: what was read, and what the runtime names at
