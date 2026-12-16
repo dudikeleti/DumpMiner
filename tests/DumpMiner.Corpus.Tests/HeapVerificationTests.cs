@@ -55,4 +55,33 @@ public sealed class HeapVerificationTests
             descriptor.Entries!.Items.Select(e => (e.Index, e.Target!.Address, e.Held, e.Owner?.Thread?.ManagedThreadId, e.Recursion, e.Waiting, e.Lock)));
         Assert.Equal(library.Held, descriptor.Held);
     }
+
+    // The statement run of batch-in-progress holds the printer's lock, and a set took the printer's hash code meanwhile:
+    // the runtime made the printer a sync block, which keeps the run's thin lock while no thread needs a Lock.
+    [Theory]
+    [InlineData("batch-in-progress.net10.0")]
+    [InlineData("batch-in-progress.net11.0")]
+    public void A_monitor_held_in_a_sync_block_without_a_lock_names_its_owner_whichever_way_the_table_was_read(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        int run = corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
+        string printerType = corpusCase.Facts["printerType"]!.GetValue<string>();
+        ulong printer = session.Runtime!.Heap.EnumerateObjects().Single(o => o.Type?.Name == printerType).Address;
+
+        // The library answers no sync block on macOS from .NET 11, where both reads go through the data descriptor.
+        SyncBlockTable[] tables = [SyncBlockTable.Read(session), SyncBlockTable.Read(session, throughLibrary: false)];
+        Assert.Equal(id.EndsWith("net11.0", StringComparison.Ordinal) ? SyncBlockSource.DataDescriptor : SyncBlockSource.ClrMD, tables[1].Source);
+        foreach (SyncBlockTable table in tables)
+        {
+            SyncBlockEntry entry = table.Entries.Single(e => table.ObjectAt.GetValueOrDefault(e.Index) == printer);
+            Assert.True(entry.Held, $"{table.Source}: the printer's monitor is not held");
+            Assert.Equal<(int, int?)>((1, run), (entry.Recursion, entry.Owner?.Thread?.ManagedThreadId));
+            Assert.Null(entry.Lock);
+            Assert.Equal(table.Source == SyncBlockSource.ClrMD ? null : (int?)0, entry.Waiting);
+        }
+
+        ObjectMonitor monitor = Assert.IsType<ObjectMonitor>(ObjectReport.Read(session, printer, new ObjectOptions(), TestContext.Current.CancellationToken).Header!.Monitor);
+        Assert.Equal<(int?, int, string?)>((run, 1, null), (monitor.Owner?.ManagedThreadId, monitor.Acquisitions, monitor.Lock));
+    }
 }

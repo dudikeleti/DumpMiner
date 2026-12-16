@@ -811,7 +811,9 @@ interop data; and the entries that are free. An object gets an entry when its
 header cannot hold what it needs: a monitor that a thread waited for or waits
 on, a hash code together with a monitor, or interop data. A monitor taken
 without contention stays in the object's header and has no entry; `locks` shows
-the locks threads wait for. `source` says how the table was read: through the
+the locks threads wait for. On .NET 11 a monitor in an entry gets its
+`System.Threading.Lock` only when a thread waits for it or its holder leaves it:
+until then the entry has no `lock`, but still names the thread that holds it. `source` says how the table was read: through the
 runtime's data access library, as SOS reads it, or its data descriptor.
 
 | Option | Meaning |

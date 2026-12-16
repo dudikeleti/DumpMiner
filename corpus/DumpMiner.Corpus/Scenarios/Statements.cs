@@ -50,11 +50,26 @@ internal sealed class PageCounter
     private void OnAdvanced(object? sender, EventArgs e) => Pages++;
 }
 
+/// <summary>A printer, which a run locks while it prints on it.</summary>
+internal sealed class Printer(string name)
+{
+    public string Name { get; } = name;
+}
+
+/// <summary>The printers runs print on, kept by each printer's own hash code.</summary>
+internal static class PrintRoom
+{
+    public static readonly HashSet<Printer> Busy = [];
+}
+
 internal static class StatementRun
 {
-    /// <summary>Renders the statements, then waits for the printer with everything it made still in its locals.</summary>
+    /// <summary>
+    /// Renders the statements, then waits for the printer with everything it made still in its locals, holding the
+    /// printer's lock.
+    /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Render(int statements, int previews, ManualResetEventSlim rendered, ManualResetEventSlim printerFree)
+    public static void Render(int statements, int previews, Printer printer, ManualResetEventSlim rendered, ManualResetEventSlim printerFree)
     {
         List<Statement> done = [];
         var progress = new RunProgress();
@@ -70,8 +85,15 @@ internal static class StatementRun
             open.Add(new StatementPreview());
         }
 
-        rendered.Set();
-        printerFree.Wait();
+        // The printer's hash code is taken while the lock is in its header, so the runtime makes the printer a sync block
+        // and moves the lock there: no other thread waits for it, so the monitor gets no System.Threading.Lock.
+        lock (printer)
+        {
+            PrintRoom.Busy.Add(printer);
+            rendered.Set();
+            printerFree.Wait();
+            PrintRoom.Busy.Remove(printer);
+        }
 
         progress.Advance();
         foreach (var preview in open)

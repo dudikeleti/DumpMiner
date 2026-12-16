@@ -303,8 +303,24 @@ public sealed class SyncBlockTable
 
     private static SyncBlockEntry FromDescriptor(ClrRuntime runtime, SyncTableEntry entry)
     {
-        ThreadingLockState? state = entry.LockObject == 0 ? null : ThreadingLockState.Read(runtime.Heap, entry.LockObject);
-        ClrThread? thread = state?.Owner(runtime);
+        // A thread that waits to take a monitor waits on its Lock, which the sync block makes first: a sync block without
+        // one has no waiters. Until it has one (made when a thread waits or the holder leaves), it keeps the thin lock of
+        // the thread that held the monitor when the sync block was made, which the data access library reads too.
+        bool held = false;
+        int recursion = 0;
+        int? waiting = 0;
+        ClrThread? thread = null;
+        if (entry.LockObject != 0)
+        {
+            ThreadingLockState? state = ThreadingLockState.Read(runtime.Heap, entry.LockObject);
+            (held, recursion, waiting, thread) = (state is { Held: true }, state?.Recursion ?? 0, state?.Waiters, state?.Owner(runtime));
+        }
+        else if (entry.ThinLock is { } thin && ObjectHeaders.ThinLockOf(thin) is { ThreadId: > 0 } owner)
+        {
+            (held, recursion) = (true, owner.Acquisitions);
+            thread = runtime.Threads.FirstOrDefault(t => t.IsAlive && t.ManagedThreadId == owner.ThreadId);
+        }
+
         return new SyncBlockEntry
         {
             Index = (int)entry.Index,
@@ -312,11 +328,9 @@ public sealed class SyncBlockTable
             Free = false,
             Target = Reference(runtime.Heap, entry.Object),
             MonitorHeld = null,
-            Held = state is { Held: true },
-            Recursion = state?.Recursion ?? 0,
-            // A thread that waits to take a monitor waits on its Lock, which the sync block makes first: a sync block
-            // without one has no waiters.
-            Waiting = entry.LockObject == 0 ? 0 : state?.Waiters,
+            Held = held,
+            Recursion = recursion,
+            Waiting = waiting,
             Owner = thread is null ? null : new SyncBlockOwner(Hex.Address(thread.Address), ClrMapping.Thread(thread)),
             Pulsable = null,
             Lock = entry.LockObject == 0 ? null : Hex.Address(entry.LockObject),
