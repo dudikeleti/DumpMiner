@@ -161,6 +161,14 @@ public sealed class CorpusLabelTests
         Assert.True(inFull > 0 && inMini * 10 <= inFull, $"Scenario objects: {inMini} in the minidump, {inFull} in the full dump.");
     }
 
+    /// <summary>The thread pool's workers: its threads, without the ones it runs for itself, which never run a work item.</summary>
+    private static List<ClrThread> PoolWorkers(OpenDump dump) =>
+    [
+        .. dump.Runtime.Threads.Where(static t => t.IsAlive && (t.State & (ClrThreadState.TS_TPWorkerThread | ClrThreadState.TS_CompletionPortThread)) != 0 &&
+            !OpenDump.Frames(t).Any(static f => f is "System.Threading.PortableThreadPool+GateThread.GateThreadStart"
+                or "System.Threading.PortableThreadPool+WaitThread.WaitThreadStart" or "System.Threading.PortableThreadPool+IOCompletionPoller.Poll")),
+    ];
+
     private static int ScenarioObjects(OpenDump dump) =>
         dump.Heap.EnumerateObjects().Count(o => o.Type?.Name?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
 
@@ -364,6 +372,48 @@ public sealed class CorpusLabelTests
                     string blockingMethod = facts["blockingMethod"]!.GetValue<string>();
                     int blocked = dump.Runtime.Threads.Count(t => OpenDump.Frames(t).Contains(blockingMethod));
                     Assert.True(blocked >= facts["minimumBlockedThreads"]!.GetValue<int>(), $"only {blocked} threads are blocked in {blockingMethod}");
+                    break;
+                }
+
+            case "sleeping-pool" or "blocking-io-pool" or "mixed-pool":
+                {
+                    // The blocking methods hold pool workers, which the pool has as many of as its minimum or more, and
+                    // work waits in the queue that the program filled.
+                    var workers = PoolWorkers(dump);
+                    string[] blockingMethods = [.. facts["blockingMethods"]!.AsArray().Select(static m => m!.GetValue<string>())];
+                    var holding = workers.Where(t => OpenDump.Frames(t).Any(blockingMethods.Contains)).ToList();
+                    Assert.All(blockingMethods, m => Assert.Contains(holding, t => OpenDump.Frames(t).Contains(m)));
+                    int minimum = facts["minimumThreads"]!.GetValue<int>();
+                    Assert.Equal(minimum, Assert.IsType<ClrThreadPool>(dump.Runtime.ThreadPool).MinThreads);
+                    Assert.InRange(ThreadPoolQueue.CountQueuedWorkItems(dump.Runtime) ?? -1, 1, facts["queuedWorkItems"]!.GetValue<int>());
+                    if (facts["runningMethod"]?.GetValue<string>() is { } runningMethod)
+                    {
+                        // Fewer workers block than compute, and none is idle.
+                        int computing = workers.Count(t => OpenDump.Frames(t).Contains(runningMethod));
+                        Assert.Equal(facts["blockedThreads"]!.GetValue<int>(), holding.Count);
+                        Assert.True(computing >= facts["minimumRunningThreads"]!.GetValue<int>() && computing > holding.Count, $"{computing} workers compute");
+                        Assert.Equal(workers.Count, holding.Count + computing);
+                    }
+                    else
+                    {
+                        // Every worker holds its thread, and the pool went past its minimum.
+                        Assert.Equal(workers.Count, holding.Count);
+                        Assert.True(holding.Count >= facts["minimumBlockedThreads"]!.GetValue<int>() && holding.Count > minimum, $"only {holding.Count} workers hold their threads");
+                    }
+
+                    break;
+                }
+
+            case "pool-consumers":
+                {
+                    // The consumers and the poller hold pool workers, other workers are idle, and nothing is queued.
+                    var workers = PoolWorkers(dump);
+                    Assert.Equal(facts["consumers"]!.GetValue<int>(), workers.Count(t => OpenDump.Frames(t).Contains(facts["consumerMethod"]!.GetValue<string>())));
+                    Assert.Single(workers, t => OpenDump.Frames(t).Contains(facts["pollerMethod"]!.GetValue<string>()));
+                    int idle = workers.Count(t => !OpenDump.Frames(t).Any(static f => f.StartsWith(CorpusProgram + ".", StringComparison.Ordinal)));
+                    Assert.True(idle >= facts["minimumIdleThreads"]!.GetValue<int>(), $"only {idle} workers are idle");
+                    Assert.Equal(facts["minimumThreads"]!.GetValue<int>(), Assert.IsType<ClrThreadPool>(dump.Runtime.ThreadPool).MinThreads);
+                    Assert.Equal(0, ThreadPoolQueue.CountQueuedWorkItems(dump.Runtime));
                     break;
                 }
 
