@@ -841,10 +841,12 @@ public sealed class HostServer : IAsyncDisposable
 
         string handle = value.GetString()!;
         JsonElement forwarded = WithoutHandle(parameters);
-        return _dumps.UseAsync(
-            handle,
-            (_, engine, budget) => engine.RequestAsync(method, forwarded, HostJsonContext.Default.JsonElement, HostJsonContext.Default.JsonElement, notification: null, budget.Token),
-            cancellationToken);
+        Func<RegisteredDump, EngineClient, CallBudget, Task<JsonElement>> forward =
+            (_, engine, budget) => engine.RequestAsync(method, forwarded, HostJsonContext.Default.JsonElement, HostJsonContext.Default.JsonElement, notification: null, budget.Token);
+
+        // An object's retained size needs the heap's dominators, which only the dump's first engine keeps.
+        bool quick = EngineProtocol.QuickMethods.Contains(method) && !(forwarded.TryGetProperty("retained", out JsonElement retained) && retained.ValueKind == JsonValueKind.True);
+        return quick ? _dumps.UseAnyAsync(handle, forward, cancellationToken) : _dumps.UseAsync(handle, forward, cancellationToken);
     }
 
     // The page names folders the user chose; the engine checks that they are full paths of folders it may show a rerun.
