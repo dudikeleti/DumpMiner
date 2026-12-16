@@ -98,8 +98,9 @@ public sealed record SyncBlockEntry
     public required int Recursion { get; init; }
 
     /// <summary>
-    /// Number of threads waiting to take the monitor: from <see cref="MonitorHeld"/> up to .NET 10, from the state of
-    /// <see cref="Lock"/> from .NET 11; null when neither says.
+    /// Number of threads waiting to take the monitor: from <see cref="MonitorHeld"/> up to .NET 10; from .NET 11, where a
+    /// waiting thread waits on <see cref="Lock"/>, from its state, and 0 when the sync block has none. Null when neither
+    /// says.
     /// </summary>
     public required int? Waiting { get; init; }
 
@@ -313,7 +314,9 @@ public sealed class SyncBlockTable
             MonitorHeld = null,
             Held = state is { Held: true },
             Recursion = state?.Recursion ?? 0,
-            Waiting = state?.Waiters,
+            // A thread that waits to take a monitor waits on its Lock, which the sync block makes first: a sync block
+            // without one has no waiters.
+            Waiting = entry.LockObject == 0 ? 0 : state?.Waiters,
             Owner = thread is null ? null : new SyncBlockOwner(Hex.Address(thread.Address), ClrMapping.Thread(thread)),
             Pulsable = null,
             Lock = entry.LockObject == 0 ? null : Hex.Address(entry.LockObject),
