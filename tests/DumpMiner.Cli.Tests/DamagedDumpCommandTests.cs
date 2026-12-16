@@ -100,12 +100,14 @@ public sealed class DamagedDumpCommandTests : IDisposable
         var (analyzeExit, output) = EngineHooks.Run(["analyze", cut, "--json", "--offline"], TextWriter.Null, TestContext.Current.CancellationToken);
         if (JsonNode.Parse(output)?["error"] is { } failure)
         {
-            // A Mach-O core cut short may not open at all: then the file itself is the error, in the same words. Linux
-            // and Windows dumps open, and their runtime is what cannot be read.
+            // A Mach-O core cut short may not open at all: then the file itself is the error, in the same words, which info
+            // puts after the file's path. Linux and Windows dumps open, and their runtime is what cannot be read.
             Assert.True(OperatingSystem.IsMacOS(), output);
+            JsonNode? infoFailure = JsonNode.Parse(info)?["error"];
             Assert.Equal(
-                (CliApp.UsageError, CliApp.UsageError, "dump-truncated", incomplete, info),
-                (infoExit, analyzeExit, failure["code"]?.GetValue<string>(), failure["message"]?.GetValue<string>(), output));
+                (CliApp.UsageError, CliApp.UsageError, "dump-truncated", "dump-truncated", incomplete, $"Cannot read {cut}. {incomplete}"),
+                (infoExit, analyzeExit, infoFailure?["code"]?.GetValue<string>(), failure["code"]?.GetValue<string>(),
+                    failure["message"]?.GetValue<string>(), infoFailure?["message"]?.GetValue<string>()));
             return;
         }
 

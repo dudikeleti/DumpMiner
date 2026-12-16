@@ -62,7 +62,7 @@ public sealed record ReferrerReport
 /// <param name="ByType">How many of them are of each type: all types, most first, then by name.</param>
 /// <param name="Type">The type the items are limited to; null for every type.</param>
 /// <param name="Matching">Number of referrers of <see cref="Type"/>; <see cref="Total"/> when it is null.</param>
-/// <param name="Skip">Number of matching referrers before the first of <see cref="Items"/>.</param>
+/// <param name="Skip">Number of matching referrers before the first of <see cref="Items"/>; at most <see cref="Matching"/>.</param>
 /// <param name="Truncated">Whether matching referrers follow the last of <see cref="Items"/>.</param>
 /// <param name="Items">The referrers on this page, in the order of <see cref="ByType"/>, then by address.</param>
 public sealed record ReferrerList(int Total, IReadOnlyList<ReferrerTypeCount> ByType, string? Type, int Matching, int Skip, bool Truncated, IReadOnlyList<Referrer> Items);

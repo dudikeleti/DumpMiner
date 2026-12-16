@@ -260,10 +260,10 @@ public sealed class EngineTests
         // A type's members are paged as one list, fields first; the type itself is the same on every page.
         MetadataType all = whole.Type!;
         MetadataType page = members.Type!;
-        string[] names = [.. all.Fields.Select(f => f.Name), .. all.Methods.Select(m => m.Name), .. all.Properties.Select(p => p.Name), .. all.Events.Select(e => e.Name), .. all.NestedTypes.Select(n => n.Name)];
-        Assert.Equal(new ListPage(names.Length, 0, false), all.Members);
-        Assert.Equal(new ListPage(names.Length, 2, names.Length > 5), page.Members);
-        Assert.Equal(names.Skip(2).Take(3), [.. page.Fields.Select(f => f.Name), .. page.Methods.Select(m => m.Name), .. page.Properties.Select(p => p.Name), .. page.Events.Select(e => e.Name), .. page.NestedTypes.Select(n => n.Name)]);
+        string[] names = [.. all.Members.Fields.Select(f => f.Name), .. all.Members.Methods.Select(m => m.Name), .. all.Members.Properties.Select(p => p.Name), .. all.Members.Events.Select(e => e.Name), .. all.Members.NestedTypes.Select(n => n.Name)];
+        Assert.Equal((names.Length, 0, false), (all.Members.Total, all.Members.Skip, all.Members.Truncated));
+        Assert.Equal((names.Length, 2, names.Length > 5), (page.Members.Total, page.Members.Skip, page.Members.Truncated));
+        Assert.Equal(names.Skip(2).Take(3), [.. page.Members.Fields.Select(f => f.Name), .. page.Members.Methods.Select(m => m.Name), .. page.Members.Properties.Select(p => p.Name), .. page.Members.Events.Select(e => e.Name), .. page.Members.NestedTypes.Select(n => n.Name)]);
         Assert.Equal((all.Token, all.MethodTable), (page.Token, page.MethodTable));
     }
 
@@ -294,9 +294,9 @@ public sealed class EngineTests
         Assert.Equal(
             JsonSerializer.Serialize(expectedSegments with { Tool = segments.Tool, Dump = segments.Dump }, AnalysisJsonContext.Default.SegmentReport),
             JsonSerializer.Serialize(segments, AnalysisJsonContext.Default.SegmentReport));
-        Assert.Equal((new ListPage(3, 0, false), new ListPage(3, 1, true)), (allLocks.Page, locks.Page));
-        Assert.Equal(allLocks.Locks[1].LockObject, Assert.Single(locks.Locks).LockObject);
-        Assert.Equal(allSegments.Segments.Skip(2).Take(2), segments.Segments);
+        Assert.Equal(((3, 0, false), (3, 1, true)), ((allLocks.Locks.Total, allLocks.Locks.Skip, allLocks.Locks.Truncated), (locks.Locks.Total, locks.Locks.Skip, locks.Locks.Truncated)));
+        Assert.Equal(allLocks.Locks.Items[1].LockObject, Assert.Single(locks.Locks.Items).LockObject);
+        Assert.Equal(allSegments.Segments.Items.Skip(2).Take(2), segments.Segments.Items);
         Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (negative.Error.Code, negativeSegments.Error.Code));
     }
 
