@@ -22,6 +22,7 @@
     "bytes": 64000000,
     "types": {
       "total": 3,
+      "skip": 0,
       "truncated": true,
       "items": [
         {
@@ -40,6 +41,7 @@
   "owners": {
     "signatureVersion": "dumpminer-owner-1",
     "total": 1,
+    "skip": 0,
     "truncated": false,
     "items": [
       {

@@ -883,7 +883,7 @@ public sealed class EngineServer : IDisposable
 
     private RetainedReport MeasureRetained(RetainedOptions options, CancellationToken cancellationToken)
     {
-        ThrowIfNegative(options.Top, options.MinBytes);
+        ThrowIfNegative(options.Skip, options.Top, options.MinBytes);
         HeapMeasurements heap = Heap();
         return OrResourceLimit(() => heap.Retained(options, cancellationToken));
     }
@@ -939,7 +939,7 @@ public sealed class EngineServer : IDisposable
     // The cuts come off the kept graph: only the dominators of the heap without them are computed for each request.
     private WhatIfReport MeasureWhatIf(WhatIfRequest request, CancellationToken cancellationToken)
     {
-        ThrowIfNegative(request.Top, request.MinBytes);
+        ThrowIfNegative(request.Skip, request.Top, request.MinBytes);
         if (request.Cuts is not { Count: > 0 } texts || texts.Any(string.IsNullOrWhiteSpace))
         {
             throw new JsonRpcParamsException("cuts lists no cut or an empty one.");
@@ -954,7 +954,7 @@ public sealed class EngineServer : IDisposable
         DumpSession session = SessionOrFail();
         try
         {
-            var options = new RetainedOptions { Top = request.Top, MinBytes = request.MinBytes };
+            var options = new RetainedOptions { Skip = request.Skip, Top = request.Top, MinBytes = request.MinBytes };
             return OrResourceLimit(() => RetainedAnalysis.Shortfall(session) is null
                 ? Heap().WhatIf(cuts, options, cancellationToken)
                 : WhatIfAnalysis.Measure(session, cuts, options, cancellationToken));
@@ -989,11 +989,11 @@ public sealed class EngineServer : IDisposable
         }
     }
 
-    private static void ThrowIfNegative(int top, long minBytes)
+    private static void ThrowIfNegative(int skip, int top, long minBytes)
     {
-        if (top < 0 || minBytes < 0)
+        if (skip < 0 || top < 0 || minBytes < 0)
         {
-            throw new JsonRpcParamsException("top and minBytes must be 0 or more.");
+            throw new JsonRpcParamsException("skip, top and minBytes must be 0 or more.");
         }
     }
 

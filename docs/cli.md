@@ -247,7 +247,12 @@ See [Retained size and owners](retained-report.md).
 | `--json` | Same as `--format json` ([`retained-report.schema.json`](../schemas/0.2/retained-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many roots and owners; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many of the largest roots, and as many of the largest owners, first. Default: 0. |
 | `--min-bytes <n>` | List only roots and owners that retain at least this many bytes. Default: 1048576. |
+
+`roots` and `owners` are [pages](#pages-of-a-list) of every root and owner that
+retains `--min-bytes`, largest first. An owner names its parent by signature;
+the parent is on the same page or an earlier one.
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
 `failed` report that has no heap, when no runtime could be opened or the dump
@@ -268,7 +273,11 @@ what would keep the rest alive. See [What if](whatif-report.md).
 | `--json` | Same as `--format json` ([`whatif-report.schema.json`](../schemas/0.2/whatif-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many freed types and owners; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many of the freed types, and as many of the owners, that free or retain the most first. Default: 0. |
 | `--min-bytes <n>` | List only freed types and owners of at least this many bytes. Default: 1048576. |
+
+`freed.types` and `owners` are [pages](#pages-of-a-list) of every freed type and
+owner of at least `--min-bytes`, largest first.
 
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`. A cut that matches no reference in the dump fails with
@@ -1842,7 +1851,7 @@ is installed. The name is one of:
 
 A list that an option can shorten is an object in a JSON report: `items` is
 the page, `total` the number of items in the whole list, after any filter such
-as `--name`, `skip` the number left out before the page (`--skip`, or
+as `--name` or `--min-bytes`, `skip` the number left out before the page (`--skip`, or
 `--element-offset` for the elements of an array and the methods of a delegate
 in `object`; `total` when it is past the end), and `truncated` whether items
 follow the page. A type's members, in `metadata`, keep their kinds apart: the

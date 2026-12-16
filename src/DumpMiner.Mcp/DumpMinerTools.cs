@@ -1905,14 +1905,14 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string list = roots ? "roots" : "owners";
         string query = string.Create(CultureInfo.InvariantCulture, $"get_retained\n{arguments.Handle}\n{list}\n{minBytes}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        // The engine lists up to the end of this page, and counts all that retain the minimum.
-        var request = new RetainedOptions { Top = (int)Math.Min((long)offset + maxItems, int.MaxValue), MinBytes = minBytes };
+        // The engine lists this page, and counts all that retain the minimum.
+        var request = new RetainedOptions { Skip = offset, Top = maxItems, MinBytes = minBytes };
         RetainedReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Retained, request, EngineJsonContext.Default.RetainedOptions, AnalysisJsonContext.Default.RetainedReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        RetainedOwner[]? owners = roots ? null : report.Owners is { } listedOwners ? [.. listedOwners.Items.Skip(offset)] : null;
-        RetainedRoot[]? rootPage = roots && report.Roots is { } listedRoots ? [.. listedRoots.Items.Skip(offset)] : null;
+        RetainedOwner[]? owners = roots ? null : report.Owners is { } listedOwners ? [.. listedOwners.Items] : null;
+        RetainedRoot[]? rootPage = roots && report.Roots is { } listedRoots ? [.. listedRoots.Items] : null;
         int? total = roots ? report.Roots?.Total : report.Owners?.Total;
         Page? position = total is { } count ? Paging.PageOf(count, offset, owners?.Length ?? rootPage?.Length ?? 0, query) : null;
         List<NextCall> next = [];

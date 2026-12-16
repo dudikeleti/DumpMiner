@@ -49,6 +49,7 @@
   },
   "roots": {
     "total": 1,
+    "skip": 0,
     "truncated": false,
     "items": [
       {
@@ -61,6 +62,7 @@
   "owners": {
     "signatureVersion": "dumpminer-owner-1",
     "total": 4,
+    "skip": 0,
     "truncated": true,
     "items": [
       {

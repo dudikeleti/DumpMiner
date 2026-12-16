@@ -182,12 +182,16 @@
               "description": "Number of types with at least the minimum of freed bytes.",
               "type": "integer"
             },
+            "skip": {
+              "description": "Number of types before the first of Items; at most Total.",
+              "type": "integer"
+            },
             "truncated": {
-              "description": "Whether Items holds fewer than Total.",
+              "description": "Whether types follow the last of Items.",
               "type": "boolean"
             },
             "items": {
-              "description": "The types.",
+              "description": "The types listed.",
               "type": "array",
               "items": {
                 "description": "The freed objects of one type.",
@@ -216,6 +220,7 @@
           },
           "required": [
             "total",
+            "skip",
             "truncated",
             "items"
           ]
@@ -242,12 +247,16 @@
           "description": "Number of owners that retain at least the minimum.",
           "type": "integer"
         },
+        "skip": {
+          "description": "Number of owners before the first of Items; at most Total.",
+          "type": "integer"
+        },
         "truncated": {
-          "description": "Whether Items holds fewer than Total.",
+          "description": "Whether owners follow the last of Items.",
           "type": "boolean"
         },
         "items": {
-          "description": "The owners. An owner's parent may be missing when the list is truncated.",
+          "description": "The owners listed. An owner's parent is listed before it, on this page or an earlier one.",
           "type": "array",
           "items": {
             "description": "A root and a chain of types by which it keeps objects alive, found by grouping the dominator tree of the heap by path. Owners nest: the bytes of an owner include those of the owners below it.",
@@ -368,6 +377,7 @@
       "required": [
         "signatureVersion",
         "total",
+        "skip",
         "truncated",
         "items"
       ]
