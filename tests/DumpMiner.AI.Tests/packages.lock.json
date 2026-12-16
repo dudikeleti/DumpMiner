@@ -210,7 +210,7 @@
           "DumpMiner.Core": "[2.0.0-dev, )",
           "Microsoft.Extensions.AI": "[11.1.0, )",
           "Microsoft.Extensions.AI.OpenAI": "[11.1.0, )",
-          "OllamaSharp": "[5.5.2, )"
+          "OllamaSharp": "[5.5.3, )"
         }
       },
       "dumpminer.core": {
@@ -272,9 +272,9 @@
       },
       "OllamaSharp": {
         "type": "CentralTransitive",
-        "requested": "[5.5.2, )",
-        "resolved": "5.5.2",
-        "contentHash": "oI/dJ5xk9X2eAUSv0kvN26LtN900muLdmyFAIQLUkzOJZi4blIfQzPdkHWH8i5/Tf9SQVoc2pxTz3Tjfrp7qlQ==",
+        "requested": "[5.5.3, )",
+        "resolved": "5.5.3",
+        "contentHash": "BHWU8dpwdoUmk1Rrg/Ar5oMHiETqEPTwLB1lkMOleKkf0265FwzRVQcGb2Fch63YKXYAXZJe7yEYANXH5X5njQ==",
         "dependencies": {
           "Microsoft.Extensions.AI": "10.8.0",
           "Microsoft.Extensions.AI.Abstractions": "10.8.0"

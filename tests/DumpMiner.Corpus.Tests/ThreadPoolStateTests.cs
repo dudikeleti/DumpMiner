@@ -45,6 +45,47 @@ public sealed class ThreadPoolStateTests
         });
     }
 
+    /// <summary>
+    /// ClrMD makes no method of a method desc whose native code it cannot find, as of a method that never ran, so it
+    /// names no method for a delegate that calls one through its fixup precode. Such an item is named by the slot of its
+    /// target's type that holds the address the delegate calls: the method desc the precode keeps.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void An_item_whose_method_clrmd_cannot_read_is_named_by_the_slot_its_delegate_calls(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipWhen(corpusCase.IsNetFramework, ".NET Framework keeps its queues in other fields, which the reader does not know.");
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        Assert.SkipWhen(session.Dac is null, $"The runtime's library of {id} is not loaded.");
+        MemoryRange[] fixups = [.. runtime.EnumerateClrNativeHeaps().Where(h => h.Kind == NativeHeapKind.FixupPrecodeHeap).Select(h => h.MemoryRange)];
+        WorkQueues queues = Assert.IsType<WorkQueues>(WorkQueues.Read(runtime, TestContext.Current.CancellationToken));
+        Func<ClrType, IEnumerable<TypeMethod>> methods = WorkItemCallback.AllMethods(session);
+
+        int compared = 0;
+        foreach (QueuedWorkItem item in queues.Items)
+        {
+            WorkItemCallback callback = WorkItemCallback.Of(item.Item, methods);
+            if (callback.Kind is not (WorkItemKind.Callback or WorkItemKind.Task or WorkItemKind.Continuation)
+                || callback.Delegate.Type is not { } type || ClrDelegates.Layout(type) is not { } layout
+                || ClrDelegates.Invocations(callback.Delegate, layout).FirstOrDefault() is not { IsValid: true } first
+                || ClrDelegates.Method(first) is not null
+                || ClrDelegates.CodeAddresses(first).FirstOrDefault(a => fixups.Any(h => h.Contains(a))) is not (not 0 and var precode))
+            {
+                continue;
+            }
+
+            // Only a fixup precode: the library crashes on a return buffer stub.
+            ulong methodDesc = session.Dac.MethodDescAt(precode, out _);
+            Assert.True(methodDesc != 0, $"The precode at {precode:x} of the item at {item.Item.Address:x} keeps no method desc.");
+            Assert.Equal(Hex.Address(methodDesc), callback.Called?.MethodDesc);
+            compared++;
+        }
+
+        Assert.SkipWhen(compared == 0, $"No item of {id} calls a method ClrMD cannot read through a fixup precode.");
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void The_pool_threads_are_the_workers_the_runtime_counts_and_each_local_queue_has_its_worker(string id)
