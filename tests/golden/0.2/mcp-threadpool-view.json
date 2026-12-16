@@ -56,6 +56,7 @@
       "index": null,
       "address": "0x7f16a9c10df0",
       "owner": null,
+      "exitedOwner": null,
       "count": 0
     },
     {
@@ -63,6 +64,7 @@
       "index": null,
       "address": "0x7f16a9c10ab0",
       "owner": null,
+      "exitedOwner": null,
       "count": 2
     },
     {
@@ -70,6 +72,7 @@
       "index": null,
       "address": "0x7f16a9c10e50",
       "owner": null,
+      "exitedOwner": null,
       "count": 0
     },
     {
@@ -80,6 +83,7 @@
         "managedThreadId": 4,
         "osThreadId": 6406
       },
+      "exitedOwner": null,
       "count": 1
     }
   ],
@@ -120,6 +124,7 @@
       "queue": "global",
       "queueIndex": null,
       "owner": null,
+      "exitedOwner": null,
       "address": "0x7f16a9c11ec0",
       "type": "System.Threading.QueueUserWorkItemCallbackDefaultContext",
       "kind": "callback",
@@ -141,6 +146,7 @@
       "queue": "global",
       "queueIndex": null,
       "owner": null,
+      "exitedOwner": null,
       "address": "0x7f16a9c11ee0",
       "type": "System.Threading.QueueUserWorkItemCallbackDefaultContext",
       "kind": "callback",

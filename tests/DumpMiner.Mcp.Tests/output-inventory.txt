@@ -636,6 +636,7 @@ ProgramAssembly.path                     path
 ProgramAssembly.source                   generated
 QueuedWorkItemView.address               dump-name
 QueuedWorkItemView.delegate              dump-name
+QueuedWorkItemView.exitedOwner           dump-name
 QueuedWorkItemView.kind                  generated
 QueuedWorkItemView.queue                 generated
 QueuedWorkItemView.queueIndex            dump-name
@@ -1051,5 +1052,6 @@ WorkItemGroup.itemType                   dump-name
 WorkItemGroup.kind                       generated
 WorkQueueView.address                    dump-name
 WorkQueueView.count                      generated
+WorkQueueView.exitedOwner                dump-name
 WorkQueueView.index                      dump-name
 WorkQueueView.kind                       generated

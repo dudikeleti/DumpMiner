@@ -155,8 +155,15 @@ public sealed record WorkQueueView
     /// <summary>Address of the queue object: a <c>ConcurrentQueue&lt;object&gt;</c>, or a worker's <c>WorkStealingQueue</c>.</summary>
     public required string Address { get; init; }
 
-    /// <summary>For a local queue, the worker that owns it; null for the other queues, and when no thread names the queue.</summary>
+    /// <summary>For a local queue, the worker that owns it; null for the other queues, and when no live thread owns the queue.</summary>
     public required ThreadRef? Owner { get; init; }
+
+    /// <summary>
+    /// For a local queue whose worker has exited, the worker's managed ID: the runtime keeps the queue in its list until the
+    /// finalizer of the worker's thread-local state runs, which moves the queue's items to the high priority queue. Null
+    /// otherwise.
+    /// </summary>
+    public required int? ExitedOwner { get; init; }
 
     /// <summary>The work items it holds.</summary>
     public required long Count { get; init; }
@@ -196,6 +203,9 @@ public sealed record QueuedWorkItemView
 
     /// <summary>For a local queue, the worker that owns it; null otherwise.</summary>
     public required ThreadRef? Owner { get; init; }
+
+    /// <summary>For a local queue whose worker has exited, the worker's managed ID; null otherwise.</summary>
+    public required int? ExitedOwner { get; init; }
 
     /// <summary>Address of the work item; null when its slot was still being filled when the dump was written.</summary>
     public required string? Address { get; init; }
@@ -327,6 +337,7 @@ public sealed class ThreadPoolSnapshot
                 Index = q.Index < 0 ? null : q.Index,
                 Address = Hex.Address(q.Queue.Address),
                 Owner = q.Owner is { } owner ? ClrMapping.Thread(owner) : null,
+                ExitedOwner = q.ExitedOwner,
                 Count = q.Count,
             }),
         ];
@@ -397,6 +408,7 @@ public sealed class ThreadPoolSnapshot
         Queue = item.Queue.Kind,
         QueueIndex = item.Queue.Index < 0 ? null : item.Queue.Index,
         Owner = item.Queue.Owner is { } owner ? ClrMapping.Thread(owner) : null,
+        ExitedOwner = item.Queue.ExitedOwner,
         Address = item.Item.IsValid ? Hex.Address(item.Item.Address) : null,
         Type = item.Item.IsValid ? item.Item.Type?.Name ?? HeapGraph.UnknownType : null,
         Kind = callback.Kind,
