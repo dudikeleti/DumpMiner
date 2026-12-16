@@ -572,7 +572,7 @@
           "type": "integer"
         },
         "skip": {
-          "description": "Number of matching referrers before the first of Items.",
+          "description": "Number of matching referrers before the first of Items; at most Matching.",
           "type": "integer"
         },
         "truncated": {

@@ -33,7 +33,7 @@ export function CompareWith({ address, type }: { address: string; type: string |
 
     const session = explorer.session;
     const locks = session?.answer(ask.locks());
-    const locked = locks?.status === 'done' ? locks.result.locks : [];
+    const locked = locks?.status === 'done' ? locks.result.locks.items : [];
     const others = locked.some((l) => l.lockObject.address === address)
         ? locked.filter((l) => l.lockObject.address !== address && l.lockObject.type === type)
         : [];

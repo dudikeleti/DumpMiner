@@ -125,9 +125,9 @@ public static class MarkdownDiffWriter
     private static string Heading(string what, int skip, int shown, int total, bool truncated) => (skip, shown) switch
     {
         (0, _) when !truncated => $"## {what}",
-        (0, _) => string.Create(Invariant, $"## {what} (the first {shown} of {total})"),
-        (_, 0) => string.Create(Invariant, $"## {what} (none after the first {skip} of {total})"),
-        _ => string.Create(Invariant, $"## {what} ({skip + 1} to {skip + shown} of {total})"),
+        (0, _) => string.Create(Invariant, $"## {what} (the first {shown:N0} of {total:N0})"),
+        (_, 0) => string.Create(Invariant, $"## {what} ({total:N0}; none after the first {skip:N0})"),
+        _ => string.Create(Invariant, $"## {what} ({skip + 1:N0} to {skip + shown:N0} of {total:N0})"),
     };
 
     private static string SignedBytes(long bytes) => bytes < 0 ? $"-{HeapFindings.Bytes(-bytes)}" : HeapFindings.Bytes(bytes);

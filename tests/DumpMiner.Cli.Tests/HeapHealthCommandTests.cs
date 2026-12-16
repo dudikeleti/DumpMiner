@@ -138,11 +138,11 @@ public sealed class HeapHealthCommandTests
         Assert.Equal(all.Entries.Items.Where(e => e.Held), held.Entries!.Items);
         Assert.Equal(all.Entries.Items.Skip(1), Read(dump, "sync-blocks", AnalysisJsonContext.Default.SyncBlockReport, "--skip", "1").Entries!.Items);
         Assert.Equal(
-            locks.Locks.Select(l => (l.LockObject.Address, l.Owner!.ManagedThreadId)).Order(),
+            locks.Locks.Items.Select(l => (l.LockObject.Address, l.Owner!.ManagedThreadId)).Order(),
             held.Entries.Items.Select(e => (e.Target!.Address, e.Owner!.Thread!.ManagedThreadId)).Order());
         // The data descriptor does not describe the count SOS prints as MonitorHeld.
         Assert.All(held.Entries.Items, e => Assert.Equal((all.Source == SyncBlockSource.DataAccessLibrary ? 1 : null, 1), (e.MonitorHeld, e.Waiting)));
-        Assert.All(locks.Locks, l => Assert.Equal(LockStorage.SyncBlock, l.State!.Storage));
+        Assert.All(locks.Locks.Items, l => Assert.Equal(LockStorage.SyncBlock, l.State!.Storage));
     }
 
     [Fact]

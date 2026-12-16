@@ -573,8 +573,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Locks, request, EngineJsonContext.Default.LockOptions, AnalysisJsonContext.Default.LockReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<LockEntry> page = report.Locks;
-        Page position = Paging.PageOf(report.Page.Total, offset, page.Count, query);
+        IReadOnlyList<LockEntry> page = report.Locks.Items;
+        Page position = Paging.PageOf(report.Locks.Total, offset, page.Count, query);
         var redactor = Redactor();
         var document = new LockList
         {
@@ -1149,8 +1149,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Segments, request, EngineJsonContext.Default.SegmentOptions, AnalysisJsonContext.Default.SegmentReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<HeapSegment> page = report.Segments;
-        Page position = Paging.PageOf(report.Page.Total, offset, page.Count, query);
+        IReadOnlyList<HeapSegment> page = report.Segments.Items;
+        Page position = Paging.PageOf(report.Segments.Total, offset, page.Count, query);
         var redactor = Redactor();
         var document = new SegmentListView
         {
@@ -1697,8 +1697,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         else if (report.Type is { } type)
         {
             // One page of the members, as the engine lists them: fields, methods, properties, events, nested types.
-            int listed = type.Fields.Count + type.Methods.Count + type.Properties.Count + type.Events.Count + type.NestedTypes.Count;
-            position = Paging.PageOf(type.Members.Total, offset, listed, query);
+            MetadataMembers members = type.Members;
+            int listed = members.Fields.Count + members.Methods.Count + members.Properties.Count + members.Events.Count + members.NestedTypes.Count;
+            position = Paging.PageOf(members.Total, offset, listed, query);
         }
 
         List<NextCall> next = [];

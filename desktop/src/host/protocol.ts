@@ -87,7 +87,7 @@ export type ObjectHeader = NonNullable<ObjectReport['header']>;
 export type HeapException = NonNullable<ExceptionListReport['exceptions']>['items'][number];
 export type GCHandle = NonNullable<HandleReport['handles']>['items'][number];
 export type Finalizable = NonNullable<FinalizerQueueReport['objects']>['items'][number];
-export type HeapSegment = SegmentReport['segments'][number];
+export type HeapSegment = SegmentReport['segments']['items'][number];
 export type ThreadGroup = ThreadReport['groups'][number];
 export type ThreadDetails = ThreadReport['threadList'][number];
 export type ThreadRole = ThreadDetails['roles'][number];
@@ -96,7 +96,7 @@ export type StackFrame = NonNullable<StackReport['frames']>['items'][number];
 export type StackRoot = NonNullable<StackFrame['roots']>[number];
 export type FrameVariable = NonNullable<StackFrame['arguments']>[number];
 export type DelegateInvocation = NonNullable<ObjectReport['delegate']>['invocations'][number];
-export type HeldLock = LockReport['locks'][number];
+export type HeldLock = LockReport['locks']['items'][number];
 export type ObjectField = NonNullable<ObjectReport['fields']>[number];
 export type ArrayElement = NonNullable<ObjectReport['elements']>['items'][number];
 export type RootPath = NonNullable<RootPathReport['roots']>['items'][number];
@@ -153,7 +153,7 @@ export interface MemoryParams {
     measureFreeSpace?: boolean;
 }
 
-/** Parameters of a request on an open dump that takes nothing else, such as the engine's `threads` and `locks`. */
+/** Parameters of a request on an open dump that the page reads whole, such as the engine's `threads` and `locks`. */
 export interface HandleParams {
     handle: string;
 }

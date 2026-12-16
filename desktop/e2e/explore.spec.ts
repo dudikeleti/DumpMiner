@@ -111,9 +111,11 @@ interface CliMetadata {
     type: {
         name: string;
         declaration: string;
-        fields: unknown[];
-        methods: { name: string; declaration: string; methodDesc: string | null; compiled: boolean | null }[];
-        properties: unknown[];
+        members: {
+            fields: unknown[];
+            methods: { name: string; declaration: string; methodDesc: string | null; compiled: boolean | null }[];
+            properties: unknown[];
+        };
     } | null;
 }
 
@@ -231,7 +233,7 @@ interface CliHandles {
 
 interface CliSegments {
     kinds: unknown[];
-    segments: unknown[];
+    segments: { items: unknown[] };
 }
 
 interface CliTally {
@@ -362,7 +364,7 @@ test.describe('the explorer', () => {
         await expect(selectedTab(page)).toHaveText('Threads');
 
         // The object a lock is taken on, its fields, and what keeps it alive.
-        const lock = locks.locks[0]?.lockObject.address ?? '';
+        const lock = locks.locks.items[0]?.lockObject.address ?? '';
         const [object, roots] = await Promise.all([cliJson<CliObject>('object', dump, lock), cliJson<CliRoots>('roots', dump, lock)]);
         await page.locator('section[aria-labelledby="locks"]').getByRole('link', { name: lock, exact: true }).click();
         const heap = page.getByRole('tabpanel', { name: 'Heap' });
@@ -572,12 +574,12 @@ test.describe('the explorer', () => {
         await answered(page, 'Modules', 'metadata');
         await expect(panel.getByRole('heading', { level: 2 })).toHaveText(ledger);
         await expect(panel.locator('pre.declaration')).toHaveText(type.type?.declaration ?? '');
-        await expect(panel.locator('section[aria-labelledby="metadata-methods"] ul.members > li')).toHaveCount(type.type?.methods.length ?? 0);
-        await expect(panel.locator('section[aria-labelledby="metadata-fields"] ul.members > li')).toHaveCount(type.type?.fields.length ?? 0);
+        await expect(panel.locator('section[aria-labelledby="metadata-methods"] ul.members > li')).toHaveCount(type.type?.members.methods.length ?? 0);
+        await expect(panel.locator('section[aria-labelledby="metadata-fields"] ul.members > li')).toHaveCount(type.type?.members.fields.length ?? 0);
         await expectReadsWell(page, "a type's members");
 
         // A compiled method opens its IL and native code in the code view.
-        const transfer = type.type?.methods.find((m) => m.name === 'Transfer');
+        const transfer = type.type?.members.methods.find((m) => m.name === 'Transfer');
         expect(transfer?.compiled).toBe(true);
         await panel.getByRole('link', { name: transfer?.declaration ?? '', exact: true }).click();
         await expect(selectedTab(page)).toHaveText('Code');
@@ -596,7 +598,7 @@ test.describe('the explorer', () => {
         const folder = await tempFolder();
         try {
             const locks = await cliJson<CliLocks>('locks', dump);
-            const lock = locks.locks[0]?.lockObject.address ?? '';
+            const lock = locks.locks.items[0]?.lockObject.address ?? '';
             const [cli] = await Promise.all([
                 cliJson<CliObjectDepth>('object', dump, lock, '--retained', '--save', join(folder, 'cli.bin')),
                 analyze(page, dump),
@@ -636,7 +638,7 @@ test.describe('the explorer', () => {
         const folder = await tempFolder();
         try {
             const locks = await cliJson<CliLocks>('locks', dump);
-            const lock = locks.locks[0]?.lockObject.address ?? '';
+            const lock = locks.locks.items[0]?.lockObject.address ?? '';
             const [asBytes, asPointers, saved] = await Promise.all([
                 cliJson<CliMemory>('read', dump, lock, '--length', '256'),
                 cliJson<CliMemory>('read', dump, lock, '--length', '256', '--unit', 'pointers'),
@@ -696,7 +698,7 @@ test.describe('the explorer', () => {
     test('deadlock.net11.0: the two locked accounts compared field by field, as the command-line tool compares them', async ({ page }) => {
         const dump = corpusDump('deadlock.net11.0');
         const locks = await cliJson<CliLocks>('locks', dump);
-        const [left, right] = locks.locks.map((lock) => lock.lockObject.address);
+        const [left, right] = locks.locks.items.map((lock) => lock.lockObject.address);
         expect(right).toBeDefined();
         const [cli] = await Promise.all([cliJson<CliComparison>('compare-objects', dump, left ?? '', right ?? ''), analyze(page, dump)]);
 
@@ -728,7 +730,7 @@ test.describe('the explorer', () => {
     }) => {
         const dump = corpusDump('deadlock.net11.0');
         const locks = await cliJson<CliLocks>('locks', dump);
-        const lock = locks.locks[0]?.lockObject;
+        const lock = locks.locks.items[0]?.lockObject;
         expect(lock).toBeDefined();
         const [type, domains] = await Promise.all([
             cliJson<CliRuntime>('runtime', dump, '--type', lock?.type ?? ''),
@@ -804,7 +806,7 @@ test.describe('the explorer', () => {
         heap = await answered(page, 'Heap', 'segments');
         await expect(heap.locator('table.segment-kinds tbody tr')).toHaveCount(segments.kinds.length);
         await heap.locator('details.segment-list > summary').click();
-        await expect(heap.locator('table.segments tbody tr')).toHaveCount(firstPage(segments.segments.length));
+        await expect(heap.locator('table.segments tbody tr')).toHaveCount(firstPage(segments.segments.items.length));
         await expectReadsWell(page, "the heap's segments");
 
         await page.keyboard.press(backKey);
@@ -1199,7 +1201,7 @@ test.describe('the explorer', () => {
             cliJson<CliObjects>('objects', dump, '--type', transfer),
             analyze(page, dump),
         ]);
-        const thread = String(locks.locks[0]?.owner?.managedThreadId ?? 0);
+        const thread = String(locks.locks.items[0]?.owner?.managedThreadId ?? 0);
         const action = actions.objects?.items[0]?.address ?? '';
         const [stack, delegate] = await Promise.all([cliJson<CliStack>('stack', dump, '--thread', thread), cliJson<CliDelegate>('object', dump, action)]);
         const palette = page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' });
@@ -1354,7 +1356,7 @@ test.describe('the explorer', () => {
         await expectAccessible(page);
 
         // A stack that keeps a lock's object alive is one root, with the slots of its frames that hold it listed under it.
-        const lock = locks.locks[0]?.lockObject.address ?? '';
+        const lock = locks.locks.items[0]?.lockObject.address ?? '';
         const roots = await cliJson<CliStackRoots>('roots', dump, lock);
         const stackRoots = (roots.roots?.items ?? []).filter((r) => r.stackSlots !== null);
         expect(stackRoots.length).toBeGreaterThan(0);
@@ -1393,7 +1395,7 @@ test.describe('the explorer', () => {
         await expect(page.locator('.thread-group.focused .here')).toHaveText(String(thread));
 
         // An address says what it is, as the command-line tool's whatis does, and goes to the view that shows it.
-        const lock = locks.locks[0]?.lockObject.address ?? '';
+        const lock = locks.locks.items[0]?.lockObject.address ?? '';
         await go(lock.toUpperCase().replace('0X', '0x'), `${lock}: An object of the type `);
         await expect(selectedTab(page)).toHaveText('Heap');
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText(lock);
@@ -1448,7 +1450,7 @@ test.describe('the explorer', () => {
             await page.getByRole('tab', { name: 'Threads' }).click();
             const panel = await answered(page, 'Threads', 'locks');
             const section = panel.locator('section[aria-labelledby="locks"]');
-            expect(await waitArrows(section)).toEqual(locks.locks.map(lockArrow).sort());
+            expect(await waitArrows(section)).toEqual(locks.locks.items.map(lockArrow).sort());
             const loops = await section.locator('figure.graph[data-graph="cycle"]').evaluateAll((figures) =>
                 figures.map((f) =>
                     (f.getAttribute('data-threads') ?? '')
@@ -1463,7 +1465,7 @@ test.describe('the explorer', () => {
 
             // Each box names the locks its thread holds that others wait for: the objects of the arrows into it.
             const held = new Map<number, Set<string>>();
-            for (const lock of locks.locks) {
+            for (const lock of locks.locks.items) {
                 const owner = lock.owner?.managedThreadId;
                 if (owner !== undefined && lock.waiters.length > 0) {
                     held.set(owner, (held.get(owner) ?? new Set()).add(lock.lockObject.address));
@@ -1498,7 +1500,7 @@ test.describe('the explorer', () => {
             }
 
             // Each thread drawn opens its stack.
-            const first = locks.locks[0]?.waiters[0]?.managedThreadId ?? 0;
+            const first = locks.locks.items[0]?.waiters[0]?.managedThreadId ?? 0;
             await expectGraphTextFits(section);
             await expectReadsWell(page, `${id} wait-for graph`);
             await expectKeyboardReachesEverything(page);

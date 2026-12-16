@@ -267,7 +267,7 @@ public sealed class TypeCensus
         string? contains = string.IsNullOrEmpty(options.NameContains) ? null : options.NameContains;
         (LiveType[] all, HeapTally? tally) = Heap is null ? ([], null) : options.NeedsWalk ? Walked(_table!, options) : (_types, null);
         LiveType[] matching = [.. all.Where(t => t.Bytes >= options.MinBytes && (contains is null || t.Type.Contains(contains, StringComparison.OrdinalIgnoreCase)))];
-        List<LiveType> listed = ListPage.Take(matching, options.Skip, options.Top, out ListPage page);
+        (List<LiveType> listed, ListPage page) = ListPage.Take(matching, options.Skip, options.Top);
         return new TypeReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
