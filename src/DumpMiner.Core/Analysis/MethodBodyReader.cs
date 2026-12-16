@@ -90,8 +90,16 @@ internal static class MethodBodyReader
     /// optimizations. The IL is read from the module's file, as for a method the runtime has not compiled. Null when the
     /// metadata, read, defines no such method.
     /// </summary>
-    public static (MethodIL? IL, string? Note)? ReadDefined(DumpSession session, ClrType type, string name)
+    public static (MethodIL? IL, string? Note)? ReadDefined(DumpSession session, ClrType type, string name) => ReadDefined(session, type, name, out _);
+
+    /// <summary>
+    /// The IL of the method named <paramref name="name"/> that <paramref name="type"/> defines, read with
+    /// <paramref name="session"/> as <see cref="ReadDefined(DumpSession, ClrType, string)"/> reads it, and its
+    /// <paramref name="token"/>: the method's metadata token, or 0 when no method was found.
+    /// </summary>
+    public static (MethodIL? IL, string? Note)? ReadDefined(DumpSession session, ClrType type, string name, out int token)
     {
+        token = 0;
         if (type.MetadataToken >> 24 != 0x02 || (type.MetadataToken & 0xFFFFFF) == 0)
         {
             return (null, Generated);
@@ -110,7 +118,8 @@ internal static class MethodBodyReader
             {
                 if (reader.StringComparer.Equals(reader.GetMethodDefinition(handle).Name, name))
                 {
-                    return FromMetadata(sources, metadata, type.Module, MetadataTokens.GetToken(handle));
+                    token = MetadataTokens.GetToken(handle);
+                    return FromMetadata(sources, metadata, type.Module, token);
                 }
             }
 

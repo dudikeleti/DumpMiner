@@ -1001,7 +1001,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             _ => throw new UnreachableException(),
         };
         string count = one ? "1 call" : $"{Count(calls.Count)} calls";
-        string countId = context.AddEvidence(Calls(heap, method, calls, $"{count} of {method} that {(one ? "waits" : "wait")} forever for {what}"));
+        string countId = context.AddEvidence(Calls(context, heap, method, calls, $"{count} of {method} that {(one ? "waits" : "wait")} forever for {what}"));
         string? pathId = PathToWait(heap, marking, calls, $"How a root reaches a hung call of {method} and the task it waits for", cancellationToken) is { } path
             ? context.AddEvidence(path)
             : null;
@@ -1038,7 +1038,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         bool one = calls.Count == 1;
         string count = one ? "1 call" : $"{Count(calls.Count)} calls";
         string countId = context.AddEvidence(Calls(
-            heap, method, calls, $"{count} of {method} that {(one ? "awaits" : "await")} the task of a TaskCompletionSource that only static fields of the program can reach"));
+            context, heap, method, calls, $"{count} of {method} that {(one ? "awaits" : "await")} the task of a TaskCompletionSource that only static fields of the program can reach"));
 
         // The marking reached the task from a static field of the program, unless a call that such a field let resume led
         // to it from another root.
@@ -1086,24 +1086,30 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             doubt: DoubtGivenStackGaps(doubt, heap.UnscannedThreads.Count));
     }
 
-    /// <summary>The calls of <paramref name="method"/> by address, each with the task it awaits, as evidence.</summary>
-    private static AsyncCallsEvidence Calls(HeapGraph heap, string method, List<(Call Call, PendingWait Wait)> calls, string title) => new()
+    /// <summary>The calls of <paramref name="method"/> by address, each with the task it awaits and the await it waits at, as evidence.</summary>
+    private static AsyncCallsEvidence Calls(RuleContext context, HeapGraph heap, string method, List<(Call Call, PendingWait Wait)> calls, string title)
     {
-        Title = title,
-        Method = method,
-        Count = calls.Count,
-        Calls =
-        [
-            .. calls
-                .OrderBy(static c => c.Call.Address)
-                .Take(AsyncCallsEvidence.MaxCalls)
-                .Select(c => new AsyncCall
-                {
-                    Call = new ObjectRef { Address = Hex.Address(c.Call.Address), Type = heap.TypeOf(c.Call.Address) },
-                    Awaits = new ObjectRef { Address = Hex.Address(c.Wait.Task.Address), Type = c.Wait.Task.Type?.Name ?? HeapGraph.UnknownType },
-                }),
-        ],
-    };
+        using SourceLines? sources = context.Session is { } session ? new SourceLines(session) : null;
+        AwaitPoints? awaits = context.Session is { } open && sources is not null ? new AwaitPoints(open, sources) : null;
+        return new()
+        {
+            Title = title,
+            Method = method,
+            Count = calls.Count,
+            Calls =
+            [
+                .. calls
+                    .OrderBy(static c => c.Call.Address)
+                    .Take(AsyncCallsEvidence.MaxCalls)
+                    .Select(c => new AsyncCall
+                    {
+                        Call = new ObjectRef { Address = Hex.Address(c.Call.Address), Type = heap.TypeOf(c.Call.Address) },
+                        Awaits = new ObjectRef { Address = Hex.Address(c.Wait.Task.Address), Type = c.Wait.Task.Type?.Name ?? HeapGraph.UnknownType },
+                        WaitsAt = awaits?.Of(context.Runtime.Heap.GetObject(c.Call.Address)),
+                    }),
+            ],
+        };
+    }
 
     /// <summary>
     /// The calls of a method that wait for locks of one field that no call or thread that can still run holds: with
@@ -1117,6 +1123,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         bool one = group.Calls.Count == 1;
         string count = one ? "1 call" : $"{Count(group.Calls.Count)} calls";
         string countId = context.AddEvidence(Calls(
+            context,
             heap,
             group.Method,
             [.. group.Calls.Select(static c => (c.Call, c.Wait))],

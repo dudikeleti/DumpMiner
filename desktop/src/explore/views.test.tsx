@@ -1992,6 +1992,11 @@ describe('CodeView', () => {
         expect(text(<YourCode report={report} finding={timer} />)).toBe('Where in your code: a lambda in Watch.Start.');
         // Memory that no .NET code accounts for names no code.
         expect(text(<YourCode report={report} finding={{ ...leak, evidenceIds: [], subjects: [] }} />)).toBe('');
+        // A hung async method, with the await its calls wait at.
+        const hung = { ...leak, evidenceIds: ['E8'], subjects: [{ kind: 'method', id: 'Shop.Checkout.PayAsync' }] } as Finding;
+        expect(text(<YourCode report={goldenAnalysis as unknown as AnalysisReport} finding={hung} />)).toBe(
+            'Where in your code: Checkout.PayAsync, waiting at the await on line 41 of Checkout.cs.',
+        );
         expect(declaringType('Shop.Cache<System.String>.Get')).toBe('Shop.Cache<System.String>');
         expect(declaringType('Shop.Watch+<>c__DisplayClass2_0.<Start>b__1')).toBe('Shop.Watch');
     });
