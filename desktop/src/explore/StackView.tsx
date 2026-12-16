@@ -15,7 +15,7 @@ import { codePlace, memoryPlace } from './places';
 import { RunAgain } from './ReproduceView';
 import { methodTitle, roleWords, rootsNoteWords } from './threads';
 
-type HeldLock = LockReport['locks'][number];
+type HeldLock = LockReport['locks']['items'][number];
 
 /** The locks a thread holds and the one it waits for, named where its frames keep their objects alive. */
 export interface ThreadLocks {
@@ -92,6 +92,12 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
             {thread !== null && exception !== null && <RunAgain thread={thread.managedThreadId} />}
             {report.nativeFramesNote !== null && <p className="small">{nativeFramesNoteWords(report.nativeFramesNote)}</p>}
             {report.rootsNote !== null && <p className="banner">{rootsNoteWords(report.rootsNote)}</p>}
+            {frames.totalIsLowerBound && (
+                <p className="banner">
+                    The runtime’s walk stopped at 4,096 frames, as in runaway recursion or a corrupt stack: the thread has more, and its outermost frames are
+                    not listed.
+                </p>
+            )}
             {report.variablesNote !== null && frames.total > 0 && <p className="small">{report.variablesNote}</p>}
             {[...mapNotes(frames.items), ...sourceNotes(frames.items)].map((note) => (
                 <p key={note} className="small">
@@ -102,6 +108,7 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                 <>
                     <p className="small mute">
                         {plural(frames.total, 'frame')}
+                        {frames.totalIsLowerBound && ' read'}
                         {runs.some((run) => run.user) ? '; your code is marked.' : '; none is your code.'}{' '}
                         {runs.some((run) => !run.user) && (
                             <Button className="react-aria-Button link" onPress={() => setExpanded((e) => !e)}>

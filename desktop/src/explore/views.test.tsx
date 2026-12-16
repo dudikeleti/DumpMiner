@@ -342,7 +342,7 @@ describe('ThreadsView', () => {
     });
 
     it('names the locks a frame keeps alive: the one the thread holds and the one it waits for', async () => {
-        const [held, awaited] = (goldenLocks as unknown as LockReport).locks;
+        const [held, awaited] = (goldenLocks as unknown as LockReport).locks.items;
         const roots = (goldenStack.frames.items[2] as StackFrame).roots ?? [];
         const items = goldenStack.frames.items.map((f, i) =>
             i === 2
@@ -567,7 +567,7 @@ describe('ThreadsView', () => {
             thread: null,
             threadNote: 'no-runtime-thread',
             threadDetails: { ...goldenStack.threadDetails, managedThreadId: null, osThreadId: 0x6d2, address: null, name: null, state: null, stateFlags: null },
-            frames: { total: 2, skip: 0, truncated: false, items: native },
+            frames: { total: 2, totalIsLowerBound: false, skip: 0, truncated: false, items: native },
         } as StackReport;
         const { text } = await explorer([]);
         const shown = text(<Stack report={report} onAll={vi.fn()} />);
@@ -580,13 +580,23 @@ describe('ThreadsView', () => {
         expect(shown).toContain('Fold the frames outside your code');
     });
 
+    it('says when the walk of a stack stopped before its outermost frame', async () => {
+        const { text } = await explorer([]);
+        const cut = text(<Stack report={{ ...goldenStack, frames: { ...goldenStack.frames, totalIsLowerBound: true } } as StackReport} onAll={vi.fn()} />);
+        expect(cut).toContain(`${String(goldenStack.frames.total)} frames read`);
+        expect(cut).toContain(
+            'The runtime’s walk stopped at 4,096 frames, as in runaway recursion or a corrupt stack: the thread has more, and its outermost frames are not listed.',
+        );
+        expect(text(<Stack report={goldenStack as StackReport} onAll={vi.fn()} />)).not.toContain('walk stopped');
+    });
+
     it('says why the stack of an OS thread the runtime has no record of is not read', async () => {
         const report = {
             ...goldenStack,
             thread: null,
             threadNote: 'no-runtime-thread',
             threadDetails: { ...goldenStack.threadDetails, managedThreadId: null, osThreadId: 0x6d2, address: null },
-            frames: { total: 0, skip: 0, truncated: false, items: [] },
+            frames: { total: 0, totalIsLowerBound: false, skip: 0, truncated: false, items: [] },
             nativeFramesNote: 'unsupported-platform',
         } as StackReport;
         const { text } = await explorer([]);
@@ -996,10 +1006,10 @@ describe('HeapView', () => {
     });
 
     it('offers the other locked object of the same type to compare a locked object with, once the locks are read', async () => {
-        const [first, second] = (goldenLocks as unknown as LockReport).locks;
+        const [first, second] = (goldenLocks as unknown as LockReport).locks.items;
         expect(second).toBeDefined();
         const locks = structuredClone(goldenLocks) as unknown as LockReport;
-        for (const lock of locks.locks) {
+        for (const lock of locks.locks.items) {
             lock.lockObject.type = 'Shop.Banking.Account';
         }
         const { text } = await explorer([ask.locks()], { ...GOLDEN, locks });
@@ -1198,7 +1208,7 @@ describe('HeapView', () => {
 
     it('names the threads that wait for an object’s lock, once the Threads view has read the locks', async () => {
         const locks = structuredClone(goldenLocks) as unknown as LockReport;
-        const [first] = locks.locks;
+        const [first] = locks.locks.items;
         if (first === undefined) {
             throw new Error('The golden lock report changed: it has no lock.');
         }
@@ -2223,31 +2233,37 @@ describe('MetadataView', () => {
                 attributes: [attribute],
                 layout: { kind: 'auto', packing: 0, size: 0 },
                 methodTable: '0x7f49ac7f6e90',
-                members: { total: 4, skip: 0, truncated: false },
-                fields: [{ token: '0x04000020', name: '_gate', declaration: 'private readonly object _gate', constant: null, offset: null, attributes: [] }],
-                methods: [
-                    {
-                        token: '0x06000040',
-                        name: 'Transfer',
-                        declaration: 'public static void Transfer(Account from, Account to, decimal amount)',
-                        rva: '0x2050',
-                        attributes: [],
-                        methodDesc: '0x7f49ac7f6f00',
-                        compiled: true,
-                    },
-                    {
-                        token: '0x06000041',
-                        name: 'Audit',
-                        declaration: 'private void Audit()',
-                        rva: '0x2090',
-                        attributes: [],
-                        methodDesc: '0x7f49ac7f6f18',
-                        compiled: false,
-                    },
-                ],
-                properties: [],
-                events: [],
-                nestedTypes: [{ token: '0x02000012', name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry' }],
+                members: {
+                    total: 4,
+                    skip: 0,
+                    truncated: false,
+                    fields: [
+                        { token: '0x04000020', name: '_gate', declaration: 'private readonly object _gate', constant: null, offset: null, attributes: [] },
+                    ],
+                    methods: [
+                        {
+                            token: '0x06000040',
+                            name: 'Transfer',
+                            declaration: 'public static void Transfer(Account from, Account to, decimal amount)',
+                            rva: '0x2050',
+                            attributes: [],
+                            methodDesc: '0x7f49ac7f6f00',
+                            compiled: true,
+                        },
+                        {
+                            token: '0x06000041',
+                            name: 'Audit',
+                            declaration: 'private void Audit()',
+                            rva: '0x2090',
+                            attributes: [],
+                            methodDesc: '0x7f49ac7f6f18',
+                            compiled: false,
+                        },
+                    ],
+                    properties: [],
+                    events: [],
+                    nestedTypes: [{ token: '0x02000012', name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry' }],
+                },
             },
         };
     }
@@ -2281,7 +2297,7 @@ describe('MetadataView', () => {
         expect(shown).toContain('public static void Transfer(Account from, Account to, decimal amount) · compiled');
         expect(shown).toContain('private void Audit() · not compiled');
         expect(shown).toContain('Nested types (1)DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry');
-        const [transfer, audit] = report.type?.methods ?? [];
+        const [transfer, audit] = report.type?.members.methods ?? [];
         expect(transfer && methodCodeTarget(module, transfer)).toBe('0x7f49ac7f6f00');
         expect(audit && methodCodeTarget(module, audit)).toBe(`${module}!0x06000041`);
         setExpert(true);

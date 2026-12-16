@@ -98,8 +98,9 @@ public sealed record SyncBlockEntry
     public required int Recursion { get; init; }
 
     /// <summary>
-    /// Number of threads waiting to take the monitor: from <see cref="MonitorHeld"/> up to .NET 10, from the state of
-    /// <see cref="Lock"/> from .NET 11; null when neither says.
+    /// Number of threads waiting to take the monitor: from <see cref="MonitorHeld"/> up to .NET 10; from .NET 11, where a
+    /// waiting thread waits on <see cref="Lock"/>, from its state, and 0 when the sync block has none. Null when neither
+    /// says.
     /// </summary>
     public required int? Waiting { get; init; }
 
@@ -218,7 +219,15 @@ public sealed class SyncBlockTable
 
     /// <summary>Reads the sync block table of an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
-    public static SyncBlockTable Read(DumpSession session)
+    public static SyncBlockTable Read(DumpSession session) => Read(session, throughLibrary: true);
+
+    /// <summary>
+    /// Reads the sync block table of an open dump, through the data access library only when
+    /// <paramref name="throughLibrary"/>: the data descriptor is what is left where the library answers no sync block.
+    /// </summary>
+    /// <param name="session">The open dump; it stays open.</param>
+    /// <param name="throughLibrary">Whether to ask the data access library first.</param>
+    internal static SyncBlockTable Read(DumpSession session, bool throughLibrary)
     {
         ArgumentNullException.ThrowIfNull(session);
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
@@ -235,7 +244,7 @@ public sealed class SyncBlockTable
         }
 
         Dictionary<uint, ulong> locks = (SyncTable.TryRead(runtime) ?? []).Where(static e => e.LockObject != 0).ToDictionary(static e => e.Index, static e => e.LockObject);
-        if (session.Dac?.SyncBlocks() is { } read)
+        if (throughLibrary && session.Dac?.SyncBlocks() is { } read)
         {
             return new(dump, null, SyncBlockSource.DataAccessLibrary, read.Select(b => (FromLibrary(runtime.Heap, threads, b, locks.GetValueOrDefault(b.Index)), b.Free ? 0 : b.Object)));
         }
@@ -305,7 +314,9 @@ public sealed class SyncBlockTable
             MonitorHeld = null,
             Held = state is { Held: true },
             Recursion = state?.Recursion ?? 0,
-            Waiting = state?.Waiters,
+            // A thread that waits to take a monitor waits on its Lock, which the sync block makes first: a sync block
+            // without one has no waiters.
+            Waiting = entry.LockObject == 0 ? 0 : state?.Waiters,
             Owner = thread is null ? null : new SyncBlockOwner(Hex.Address(thread.Address), ClrMapping.Thread(thread)),
             Pulsable = null,
             Lock = entry.LockObject == 0 ? null : Hex.Address(entry.LockObject),

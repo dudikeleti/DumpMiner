@@ -1286,6 +1286,12 @@ public sealed record StackView
     /// <summary>Where this page is in the thread's frames; null when the stack was not read.</summary>
     public required Page? Page { get; init; }
 
+    /// <summary>
+    /// True when the runtime's walk of the stack stopped at 4096 frames, as in runaway recursion or a corrupt stack: the
+    /// thread has more frames than the page's total, and the outermost ones are not listed; null when the stack was not read.
+    /// </summary>
+    public required bool? TotalIsLowerBound { get; init; }
+
     /// <summary>The frames on this page, innermost first, with source files reduced to their names unless the server includes paths.</summary>
     public required IReadOnlyList<ThreadFrame>? Frames { get; init; }
 

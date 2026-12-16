@@ -91,9 +91,9 @@ public sealed class HeapListCommandTests
         Assert.Equal((AnalysisStatus.Complete, null, false, true, 1), (report.Status, report.ReasonCode, report.Server, report.Regions, report.Heaps));
         Assert.Equal(
             report.Kinds,
-            report.Segments.GroupBy(s => s.Kind).OrderBy(g => g.Key)
+            report.Segments.Items.GroupBy(s => s.Kind).OrderBy(g => g.Key)
                 .Select(g => new SegmentKindTotal(g.Key, g.Count(), g.Sum(s => s.AllocatedBytes), g.Sum(s => s.CommittedBytes), g.Sum(s => s.ReservedBytes))));
-        Assert.All(report.Segments, s =>
+        Assert.All(report.Segments.Items, s =>
         {
             ulong start = Address(s.Start), allocated = Address(s.Allocated), committed = Address(s.Committed), reserved = Address(s.Reserved);
             Assert.True(start <= allocated && allocated <= committed && committed <= reserved, $"{s.Address}: {s.Start} {s.Allocated} {s.Committed} {s.Reserved}");
@@ -102,7 +102,7 @@ public sealed class HeapListCommandTests
         });
 
         // The cache's 64 arrays of 1 MiB are in the large object heap.
-        Assert.All(arrays.Objects!.Items.Where(o => o.Size > 85_000), o => Assert.Single(report.Segments, s => s.Kind == SegmentKind.Large && Address(s.Start) <= Address(o.Address) && Address(o.Address) < Address(s.Allocated)));
+        Assert.All(arrays.Objects!.Items.Where(o => o.Size > 85_000), o => Assert.Single(report.Segments.Items, s => s.Kind == SegmentKind.Large && Address(s.Start) <= Address(o.Address) && Address(o.Address) < Address(s.Allocated)));
         Assert.True(report.Kinds.Single(k => k.Kind == SegmentKind.Large).AllocatedBytes >= 64 * ((1L << 20) + 24));
     }
 
@@ -114,22 +114,24 @@ public sealed class HeapListCommandTests
 
         SegmentReport first = Read(AnalysisJsonContext.Default.SegmentReport, "segments", dump, "--top", "3");
         SegmentReport rest = Read(AnalysisJsonContext.Default.SegmentReport, "segments", dump, "--skip", "3");
-        SegmentReport past = Read(AnalysisJsonContext.Default.SegmentReport, "segments", dump, "--skip", all.Page.Total.ToString(CultureInfo.InvariantCulture), "--top", "3");
+        SegmentReport past = Read(AnalysisJsonContext.Default.SegmentReport, "segments", dump, "--skip", all.Segments.Total.ToString(CultureInfo.InvariantCulture), "--top", "3");
 
-        int total = all.Segments.Count;
+        int total = all.Segments.Items.Count;
         Assert.True(total > 3, $"{total} segments.");
-        Assert.Equal(new ListPage(total, 0, false), all.Page);
-        Assert.Equal((new ListPage(total, 0, true), new ListPage(total, 3, false), new ListPage(total, total, false)), (first.Page, rest.Page, past.Page));
-        Assert.Equal(all.Segments, [.. first.Segments, .. rest.Segments]);
-        Assert.Empty(past.Segments);
+        Assert.Equal((total, 0, false), (all.Segments.Total, all.Segments.Skip, all.Segments.Truncated));
+        Assert.Equal(
+            ((total, 0, true), (total, 3, false), (total, total, false)),
+            ((first.Segments.Total, first.Segments.Skip, first.Segments.Truncated), (rest.Segments.Total, rest.Segments.Skip, rest.Segments.Truncated), (past.Segments.Total, past.Segments.Skip, past.Segments.Truncated)));
+        Assert.Equal(all.Segments.Items, [.. first.Segments.Items, .. rest.Segments.Items]);
+        Assert.Empty(past.Segments.Items);
         Assert.All([first, rest, past], page => Assert.Equal(all.Kinds, page.Kinds));
 
         var (exitCode, markdown, _) = Run("segments", dump, "--skip", "3", "--top", "2");
         Assert.Equal(CliApp.Success, exitCode);
         Assert.Contains(string.Create(CultureInfo.InvariantCulture, $" in {total:N0} regions"), markdown, StringComparison.Ordinal);
         Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"Regions 4 to 5 of {total:N0}."), markdown, StringComparison.Ordinal);
-        Assert.Contains($"| {all.Segments[3].Address} |", markdown, StringComparison.Ordinal);
-        Assert.DoesNotContain($"| {all.Segments[0].Address} |", markdown, StringComparison.Ordinal);
+        Assert.Contains($"| {all.Segments.Items[3].Address} |", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain($"| {all.Segments.Items[0].Address} |", markdown, StringComparison.Ordinal);
     }
 
     [Fact]

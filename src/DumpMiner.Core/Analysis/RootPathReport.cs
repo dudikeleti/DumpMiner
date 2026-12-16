@@ -96,7 +96,8 @@ public sealed record RootPath
     /// them; the chain in <see cref="Steps"/> starts at the nearest. Empty when no frame reports one: the scan of the stack
     /// found the reference in a word no frame reports, such as a value a frame no longer uses, and a garbage collection
     /// can free the object. Null for other roots, and when the frames' references were not read, as
-    /// <see cref="StackSlotsNote"/> says.
+    /// <see cref="StackSlotsNote"/> says. On a stack the runtime's walk stopped at 4096 frames, as one that overflowed,
+    /// only the slots of the frames read.
     /// </summary>
     public required IReadOnlyList<StackRootSlot>? StackSlots { get; init; }
 

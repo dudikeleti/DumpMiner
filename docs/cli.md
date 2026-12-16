@@ -130,9 +130,8 @@ what is counted, the report and the limits.
 | `--no-owners` | Compare types only: skips measuring owners, a second pass over each heap. The report's `owners` is `null`. |
 | `--dac`, `--no-verify-dac-signature`, `--symbol-server`, `--symbol-cache`, `--offline` | As for `analyze`, for every dump. |
 
-`types.total` and `owners.total` count every changed type and owner, and
-`types.skip` and `owners.skip` echo `--skip`; `truncated` says whether more
-follow the page. The verdict weighs every changed type, whichever page is
+`types` and `owners` are [pages](#pages-of-a-list) of every changed type and
+owner. The verdict weighs every changed type, whichever page is
 listed, and an owner names its parent by signature, whether or not the parent is
 on the page.
 
@@ -421,11 +420,20 @@ the dump holds no registers for, the report lists no frames and `rootsNote` is
 `no-frames`: the thread runs no managed code, or it stopped in native code that
 the walk cannot get past, as a thread that overflowed its stack can on Windows.
 For a stack overflow, `analyze` then reads the methods that recursed from return
-addresses on the stack ([DM0013](rules/DM0013.md)).
+addresses on the stack ([DM0013](rules/DM0013.md)). A thread that throws, whose
+walk shows frames of the runtime but no .NET method, gets `no-frames` too: an
+exception in flight means managed code runs there, so its stack is not taken
+for one that runs no managed code.
+
+The runtime's walk stops at 4,096 frames: a stack that overflowed holds hundreds
+of thousands, and the innermost show the recursion. The report then lists those
+read, `frames.total` counts them and `frames.totalIsLowerBound` is true: the
+thread has more frames, and its outermost are not listed. The root paths of
+`roots` list the stack slots of the same frames.
 
 A thread that runs no managed code holds no references the garbage collector
-finds: its stack has no frame of a managed method, and the runtime frames on it
-report none. The background GC thread is one, and so are the finalizer thread
+finds: its stack has no frame of a managed method, the runtime frames on it
+report none, and no exception is in flight on it. The background GC thread is one, and so are the finalizer thread
 and the tiered compilation thread while they wait for work. A word on such a
 stack that holds an object's address is left from earlier work, so the report
 lists no roots for the thread and `rootsNote` is `no-managed-code`. `roots`,
@@ -447,9 +455,15 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   call frame information, which the runtime's dump writer keeps in the dump for
   every module, and on Windows the module's function table and unwind codes
   (`unwind-table`), or, for a function the table does not list, the return
-  address on top of the stack (`leaf-function`). The frame a signal handler or
+  address on top of the stack (`leaf-function`). A thread can also stop in a
+  precode, the stub in no module that a call to a method goes through to the
+  method's code or to the runtime to compile it; it keeps nothing on the stack
+  either, so its caller is found the same way. The frame a signal handler or
   the exception dispatcher interrupted stands at the instruction that was
-  running, such as the one that faulted (`interrupted-context`).
+  running, such as the one that faulted (`interrupted-context`). A signal
+  handler that runs on a stack of its own, as the runtime's does when native code
+  crashes or the stack overflows, has its frames listed innermost, before the
+  code it interrupted.
 - A module's unwind information is read from the dump, else from a file of the
   same build: where the dump says the module was, in the symbol cache, and, for
   the files of a .NET runtime only, on the symbol servers.
@@ -468,7 +482,10 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   an `unwindNote` that says why, and no frame past it is shown. The outermost
   managed frame has `no-caller-registers` when native code called it and neither
   a transition frame nor precompiled unwind information gives the caller's
-  registers, as for an entry point compiled at run time.
+  registers, as for an entry point compiled at run time. On Windows, the
+  runtime's walk of a thread whose stack overflowed lists no managed frame: its
+  native frames end at the exception dispatcher, whose caller, the managed code
+  that overflowed, gives it `managed-code-not-listed`.
 
 The corpus tests compare every native frame of every thread of every corpus dump
 with the platform's native debugger, by instruction and stack pointer: of Linux
@@ -544,8 +561,7 @@ entry of the sync block table, those no thread waits for included.
 | `--top <n>` | List at most this many locks; 0 lists all. Default: 0. |
 | `--skip <n>` | Leave out this many locks first. Default: 0. |
 
-`page.total` counts every lock, `page.skip` echoes `--skip` and `page.truncated`
-says whether more locks follow the page. `waiting` counts the threads waiting
+`locks` is a [page](#pages-of-a-list) of every lock. `waiting` counts the threads waiting
 for any lock, and `unknownWaiters` lists all of them, whichever page is listed.
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
@@ -599,8 +615,8 @@ heap that is empty.
 | `--generation <part>` | Count only the objects of this part of the heap: `gen0`, `gen1`, `gen2`, `large`, `pinned` or `frozen`. |
 | `--by-method-table` | One row for each method table, with its module, rather than one for each type name. |
 
-`types.total` counts the types `--min-bytes` and `--name` keep, `types.skip`
-echoes `--skip` and `types.truncated` says whether more types follow the page.
+`types` is a [page](#pages-of-a-list) of the types `--min-bytes` and `--name`
+keep.
 
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`.
@@ -718,9 +734,8 @@ the runtime's description of it, as SOS `eeheap -gc` names it.
 | `--top <n>` | List at most this many segments or regions; 0 lists all. Default: 0. |
 | `--skip <n>` | Leave out this many segments or regions first. Default: 0. |
 
-`page.total` counts every segment or region, `page.skip` echoes `--skip` and
-`page.truncated` says whether more follow the page; `kinds` adds up every one of
-them, whichever page is listed.
+`segments` is a [page](#pages-of-a-list) of every segment or region; `kinds`
+adds up every one of them, whichever page is listed.
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1,
 with a `failed` report, when no runtime could be opened (`no-runtime`); a
@@ -1576,9 +1591,7 @@ what the runtime did with it:
   metadata order, each with its token, kind, declaration, base type, member
   counts, and the method table the runtime made for it, or null when it made
   none. `--name` keeps the types whose full name contains a text, and `--skip`
-  and `--top` select a page of them (`types.total` counts them all,
-  `types.skip` echoes `--skip` and `types.truncated` says whether more types
-  follow the page);
+  and `--top` select a [page](#pages-of-a-list) of them;
 - for a type, by its full name as `decompile` takes it, optionally after
   `App.dll!`, or by its token as `App.dll!0x02000011`: its declaration, base type,
   interfaces, attributes and layout, and each field (with its constant, or its
@@ -1586,9 +1599,8 @@ what the runtime did with it:
   when the runtime made one, and whether it was compiled), property, event and
   nested type, with its token, its declaration in C# and its attributes. The
   members count as one list, the fields, methods, properties, events and nested
-  types in that order, of which `--skip` and `--top` select a page
-  (`members.total` counts them all, `members.skip` echoes `--skip` and
-  `members.truncated` says whether more members follow the page).
+  types in that order, of which `--skip` and `--top` select a
+  [page](#pages-of-a-list) (`members`).
 
 Declarations and attribute arguments are written in C# by the same decompiler
 library as `decompile`, which reads the image and the assemblies it references
@@ -1841,6 +1853,17 @@ is installed. The name is one of:
   `mcp-whatif-view`, `mcp-diff-view`, `mcp-reproduction`.
 
 `dumpminer schema --help` lists the same names.
+
+## Pages of a list
+
+A list that `--skip` and `--top` can shorten is an object in a JSON report:
+`items` is the page, `total` the number of items in the whole list, after any
+filter such as `--name`, `skip` the number left out before the page (`--skip`,
+or `total` when `--skip` is past the end), and `truncated` whether items follow
+the page. A type's members, in `metadata`, keep their kinds apart: the object
+holds `fields`, `methods`, `properties`, `events` and `nestedTypes` in place of
+`items`, paged as one list in that order. A list no option shortens is a plain
+array.
 
 ## Exit codes
 

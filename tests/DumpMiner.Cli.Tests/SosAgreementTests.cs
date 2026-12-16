@@ -188,9 +188,14 @@ public sealed partial class SosAgreementTests
                 uint osThreadId = uint.Parse(block.AsSpan(0, block.IndexOf('\n', StringComparison.Ordinal)).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
                 ClrThread thread = Assert.Single(session.Runtime!.Threads, t => t.IsAlive && t.OSThreadId == osThreadId);
                 // clrstack lists no native frames.
-                ThreadFrame[] frames = [.. StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items.Where(f => f.Kind != FrameKind.Native)];
+                StackFrames read = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!;
+                ThreadFrame[] frames = [.. read.Items.Where(f => f.Kind != FrameKind.Native)];
                 Match[] rows = StackRow().Matches(block).ToArray();
-                Assert.True(rows.Length == frames.Length, $"Thread {thread.ManagedThreadId}: SOS printed {rows.Length} frames, DumpMiner read {frames.Length}:\n{block}");
+                // DumpMiner stops the walk of a stack that overflowed, and says so; clrstack prints every frame. The
+                // frames read are the innermost of those clrstack prints.
+                Assert.True(
+                    read.TotalIsLowerBound ? rows.Length > frames.Length : rows.Length == frames.Length,
+                    $"Thread {thread.ManagedThreadId}: SOS printed {rows.Length} frames, DumpMiner read {frames.Length}{(read.TotalIsLowerBound ? " and stopped" : string.Empty)}:\n{(rows.Length > 200 ? string.Join('\n', rows.Take(200).Select(r => r.Value.TrimEnd())) : block)}");
                 foreach ((Match row, ThreadFrame frame) in rows.Zip(frames))
                 {
                     string site = row.Groups["site"].Value.TrimEnd();
@@ -244,6 +249,13 @@ public sealed partial class SosAgreementTests
         string[] blocks = output.Replace("SOS Warning: Loading symbols for dynamic assemblies is not yet supported\n", string.Empty, StringComparison.Ordinal).Split("OS Thread Id: 0x")[1..];
         Assert.NotEmpty(blocks);
         bool windows = session.Runtime!.DataTarget.DataReader.TargetPlatform == System.Runtime.InteropServices.OSPlatform.Windows;
+        // Whether the dump lacks a method's IL, as the dump of a stack that overflowed can lack that of the methods that
+        // recursed: the library reads which locals a method has from its IL header, so DumpMiner reads none, while SOS
+        // reads the header from the module's file on this machine.
+        Dictionary<string, bool> ilNotInDump = [];
+        bool LacksIL(string methodDesc) =>
+            ilNotInDump.TryGetValue(methodDesc, out bool lacks) ? lacks
+            : ilNotInDump[methodDesc] = MethodReport.Read(session, Address(methodDesc)).IL is { Source: not Modules.ModuleFileSource.Dump };
         int compared = 0;
         foreach (string block in blocks)
         {
@@ -282,7 +294,8 @@ public sealed partial class SosAgreementTests
                 // SOS stops at a local it fails to read, as at some of a method the runtime itself runs as async
                 // (MethodImplOptions.Async), and prints those before it.
                 Assert.True(
-                    cut ? locals.Length < (frame.Locals?.Count ?? 0) : locals.Length == (frame.Locals?.Count ?? 0),
+                    cut ? locals.Length < (frame.Locals?.Count ?? 0)
+                        : locals.Length == (frame.Locals?.Count ?? 0) || frame is { VariablesNote: FrameVariablesNote.LocalsNotRead, Method.MethodDesc: { } md } && LacksIL(md),
                     $"{where}: SOS printed {locals.Length} locals{(cut ? " and stopped" : string.Empty)}, DumpMiner read {frame.Locals?.Count}:\n{string.Join('\n', locals)}");
                 foreach ((string line, FrameVariable variable) in parameters.Zip(frame.Arguments))
                 {
@@ -664,7 +677,7 @@ public sealed partial class SosAgreementTests
         Assert.NotEmpty(printed);
         Assert.Equal(
             printed.Order(),
-            report.Segments.Select(s => (Address(s.Address), s.Kind.ToString(), Address(s.Start), Address(s.Allocated), Address(s.Committed))).Order());
+            report.Segments.Items.Select(s => (Address(s.Address), s.Kind.ToString(), Address(s.Start), Address(s.Allocated), Address(s.Committed))).Order());
     }
 
     // pe: the exception's type, message, HRESULT and inner exception, and the frames of the stack it was thrown through.

@@ -131,6 +131,10 @@ public sealed partial class SosAgreementTests
             .Select(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken))];
         // gcroot crashes on a dump whose runtime cannot report a thread's references, as the stack report says.
         Assert.SkipWhen(stacks.Any(s => s.RootsNote == StackRootsNote.ExceptionDispatch), $"gcroot crashes SOS on {id}: a thread throws an exception on .NET 10.");
+        // A stack that overflowed holds some 260,000 references in 350,000 frames, and gcroot lists each one that leads
+        // to the object: the test ran for 21 minutes on such a dump. The root paths list only the slots of the frames the
+        // stack report reads.
+        Assert.SkipWhen(stacks.Any(s => s.Frames!.TotalIsLowerBound), $"gcroot takes too long on {id}: a thread's stack overflowed.");
         // It also crashes on a dump of .NET 10 where a thread runs a dynamic method, such as a compiled regular expression's
         // code, which no module defines: after the handles, as it walks the stacks.
         Assert.SkipWhen(
@@ -233,7 +237,9 @@ public sealed partial class SosAgreementTests
             }
             else if (thread is not null && GcRootSlot().Match(line) is { Success: true } slot)
             {
-                slots.Add((thread.Value, stackPointer, slot.Groups["where"].Value, slot.Groups["slot"].Success ? Parse(slot.Groups["slot"].Value) : null, []));
+                ulong? address = slot.Groups["slot"].Success ? Parse(slot.Groups["slot"].Value) : null;
+                string where = slot.Groups["where"].Success ? slot.Groups["where"].Value : address!.Value.ToString("x", CultureInfo.InvariantCulture);
+                slots.Add((thread.Value, stackPointer, where, address, []));
             }
             else if (thread is not null && GcRootChain().Match(line) is { Success: true } link && slots.Count > 0)
             {
@@ -278,7 +284,9 @@ public sealed partial class SosAgreementTests
     [GeneratedRegex(@"^ {4}(?<sp>[0-9a-fA-F]+) (?<ip>[0-9a-fA-F]+)(\s|$)")]
     private static partial Regex GcRootFrame();
 
-    [GeneratedRegex(@"^ {8}(?<where>[^\s:]+):( (?<slot>[0-9a-fA-F]+))?$")]
+    // A slot under a frame: "rbp-30: 000000de045ff780", a register alone, "rbx:", or, for a slot that no register
+    // names, such as one an explicit frame like [ExternalMethodFrame] reports, its address alone one space further in.
+    [GeneratedRegex(@"^ {8}(?:(?<where>[^\s:]+):(?: (?<slot>[0-9a-fA-F]+))?| (?<slot>[0-9a-fA-F]{16}))$")]
     private static partial Regex GcRootSlot();
 
     [GeneratedRegex(@"^\s+-> (?<object>[0-9a-fA-F]+)\s")]

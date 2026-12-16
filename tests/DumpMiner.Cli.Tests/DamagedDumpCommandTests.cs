@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
 using DumpMiner.Dumps;
@@ -93,13 +94,26 @@ public sealed class DamagedDumpCommandTests : IDisposable
         long kept = share == 1.0 ? length - 1 : (long)(length * share);
         string cut = Cut(source, kept);
 
-        var (infoExit, info) = EngineHooks.Run(["info", cut, "--json", "--offline"], TextWriter.Null, TestContext.Current.CancellationToken);
-        var (analyzeExit, report) = EngineHooks.Analyze(cut, ["--offline"]);
+        string incomplete = string.Create(CultureInfo.InvariantCulture, $"This dump file is incomplete: it has {kept:N0} of the {length:N0} bytes its headers describe.");
 
+        var (infoExit, info) = EngineHooks.Run(["info", cut, "--json", "--offline"], TextWriter.Null, TestContext.Current.CancellationToken);
+        var (analyzeExit, output) = EngineHooks.Run(["analyze", cut, "--json", "--offline"], TextWriter.Null, TestContext.Current.CancellationToken);
+        if (JsonNode.Parse(output)?["error"] is { } failure)
+        {
+            // A Mach-O core cut short may not open at all: then the file itself is the error, in the same words. Linux
+            // and Windows dumps open, and their runtime is what cannot be read.
+            Assert.True(OperatingSystem.IsMacOS(), output);
+            Assert.Equal(
+                (CliApp.UsageError, CliApp.UsageError, "dump-truncated", incomplete, info),
+                (infoExit, analyzeExit, failure["code"]?.GetValue<string>(), failure["message"]?.GetValue<string>(), output));
+            return;
+        }
+
+        AnalysisReport report = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.AnalysisReport)!;
         Assert.Equal((CliApp.Incomplete, CliApp.Incomplete), (infoExit, analyzeExit));
         RuntimeSummary runtime = Assert.Single(JsonSerializer.Deserialize(info, AnalysisJsonContext.Default.DumpInfo)!.Dump.Runtimes);
         Assert.Equal(RuntimeOpenError.DumpTruncated, runtime.ErrorCode);
-        Assert.Equal(string.Create(CultureInfo.InvariantCulture, $"This dump file is incomplete: it has {kept:N0} of the {length:N0} bytes its headers describe."), runtime.Error);
+        Assert.Equal(incomplete, runtime.Error);
         Assert.Empty(runtime.DacNotes);
         Assert.Equal(VerdictKind.NotAnalyzed, report.Verdict.Kind);
         Assert.StartsWith("The dump was not analysed: the dump file is incomplete", report.Verdict.Text, StringComparison.Ordinal);

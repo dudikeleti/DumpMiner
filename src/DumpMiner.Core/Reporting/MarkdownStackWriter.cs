@@ -73,7 +73,13 @@ public static class MarkdownStackWriter
         string shown = frames.Items.Count == frames.Total
             ? string.Empty
             : frames.Items.Count == 0 ? ", none shown" : string.Create(Invariant, $", {frames.Items[0].Index:N0} to {frames.Items[^1].Index:N0} shown");
-        writer.WriteLine(string.Create(Invariant, $"{frames.Total:N0} {(frames.Total == 1 ? "frame" : "frames")}, innermost first{shown}."));
+        writer.WriteLine(string.Create(Invariant, $"{frames.Total:N0} {(frames.Total == 1 ? "frame" : "frames")}{(frames.TotalIsLowerBound ? " read" : string.Empty)}, innermost first{shown}."));
+        if (frames.TotalIsLowerBound)
+        {
+            writer.WriteLine();
+            writer.WriteLine(string.Create(Invariant, $"The runtime's walk stopped at {ClrMapping.MaxStackDepth:N0} frames, as in runaway recursion or a corrupt stack: the thread has more, and its outermost frames are not listed."));
+        }
+
         if (frames.Items.Count > 0)
         {
             writer.WriteLine();

@@ -392,7 +392,7 @@ public sealed class McpCompatibilityTests
                     Heaps = 1,
                     Kinds = CliGolden<SegmentReport>("segment-report").Kinds,
                     Page = new Page { Total = 7, Truncated = true, NextCursor = "c2" },
-                    Segments = [.. CliGolden<SegmentReport>("segment-report").Segments.Take(2)],
+                    Segments = [.. CliGolden<SegmentReport>("segment-report").Segments.Items.Take(2)],
                     Redactions = redactor.Redactions,
                     Next = [Next("list_segments", "More segments follow.", ("cursor", "c2"), ("maxItems", 2))],
                 },
@@ -609,6 +609,7 @@ public sealed class McpCompatibilityTests
                     }),
                     ThreadNote = null,
                     Page = new Page { Total = 14, Truncated = true, NextCursor = "c1" },
+                    TotalIsLowerBound = false,
                     Frames =
                     [
                         redactor.Frame(new ThreadFrame
@@ -847,31 +848,34 @@ public sealed class McpCompatibilityTests
                         Attributes = [new AttributeUse("System.Diagnostics.DebuggerDisplayAttribute", "\"<withheld>\"")],
                         Layout = new MetadataLayout(MetadataLayoutKind.Auto, 0, 0),
                         MethodTable = "0x7f3a80a1c450",
-                        Members = new ListPage(9, 0, true),
-                        Fields =
-                        [
-                            new MetadataField { Token = "0x04000031", Name = "Prefix", Declaration = "public const string Prefix", Constant = "\"<withheld>\"", Offset = null, Attributes = [] },
-                            new MetadataField { Token = "0x04000032", Name = "_value", Declaration = "private byte[] _value", Constant = null, Offset = null, Attributes = [] },
-                        ],
-                        Methods =
-                        [
-                            new MetadataMethod
-                            {
-                                Token = "0x0600002a",
-                                Name = "Refresh",
-                                Declaration = "public void Refresh(int attempts)",
-                                Rva = "0x2104",
-                                Attributes = [],
-                                MethodDesc = "0x7f3a80a1c3d8",
-                                Compiled = true,
-                            },
-                        ],
-                        Properties =
-                        [
-                            new MetadataProperty { Token = "0x17000009", Name = "Size", Declaration = "public int Size { get; }", Getter = "0x0600002c", Setter = null, Attributes = [] },
-                        ],
-                        Events = [],
-                        NestedTypes = [],
+                        Members = new MetadataMembers(
+                            Total: 9,
+                            Skip: 0,
+                            Truncated: true,
+                            Fields:
+                            [
+                                new MetadataField { Token = "0x04000031", Name = "Prefix", Declaration = "public const string Prefix", Constant = "\"<withheld>\"", Offset = null, Attributes = [] },
+                                new MetadataField { Token = "0x04000032", Name = "_value", Declaration = "private byte[] _value", Constant = null, Offset = null, Attributes = [] },
+                            ],
+                            Methods:
+                            [
+                                new MetadataMethod
+                                {
+                                    Token = "0x0600002a",
+                                    Name = "Refresh",
+                                    Declaration = "public void Refresh(int attempts)",
+                                    Rva = "0x2104",
+                                    Attributes = [],
+                                    MethodDesc = "0x7f3a80a1c3d8",
+                                    Compiled = true,
+                                },
+                            ],
+                            Properties:
+                            [
+                                new MetadataProperty { Token = "0x17000009", Name = "Size", Declaration = "public int Size { get; }", Getter = "0x0600002c", Setter = null, Attributes = [] },
+                            ],
+                            Events: [],
+                            NestedTypes: []),
                     },
                     Notes = [],
                     Redactions = redactor.Redactions with { ObjectContents = 2 },

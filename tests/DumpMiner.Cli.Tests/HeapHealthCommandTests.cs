@@ -16,6 +16,12 @@ public sealed class HeapHealthCommandTests
 {
     private const string Case = "deadlock.net11.0";
 
+    // Where the sync block table comes from: the data access library, as SOS reads it. On macOS the CI runs read it
+    // through the runtime's data descriptor, so either is taken there.
+    private static readonly SyncBlockSource[] ReadSources = OperatingSystem.IsMacOS()
+        ? [SyncBlockSource.DataAccessLibrary, SyncBlockSource.DataDescriptor]
+        : [SyncBlockSource.DataAccessLibrary];
+
     [Fact]
     public void Live_and_dead_types_add_up_to_all_and_to_the_tally_of_the_heap()
     {
@@ -125,16 +131,18 @@ public sealed class HeapHealthCommandTests
         SyncBlockReport held = Read(dump, "sync-blocks", AnalysisJsonContext.Default.SyncBlockReport, "--held-only");
         LockReport locks = Read(dump, "locks", AnalysisJsonContext.Default.LockReport);
 
-        Assert.Equal((AnalysisStatus.Complete, SyncBlockSource.DataAccessLibrary), (all.Status, all.Source));
+        Assert.Equal(AnalysisStatus.Complete, all.Status);
+        Assert.Contains(all.Source!.Value, ReadSources);
         Assert.Equal(all.Total, all.Entries!.Total);
         Assert.Equal(all.Entries.Items.Count(e => e.Held), all.Held);
         Assert.Equal(all.Entries.Items.Where(e => e.Held), held.Entries!.Items);
         Assert.Equal(all.Entries.Items.Skip(1), Read(dump, "sync-blocks", AnalysisJsonContext.Default.SyncBlockReport, "--skip", "1").Entries!.Items);
         Assert.Equal(
-            locks.Locks.Select(l => (l.LockObject.Address, l.Owner!.ManagedThreadId)).Order(),
+            locks.Locks.Items.Select(l => (l.LockObject.Address, l.Owner!.ManagedThreadId)).Order(),
             held.Entries.Items.Select(e => (e.Target!.Address, e.Owner!.Thread!.ManagedThreadId)).Order());
-        Assert.All(held.Entries.Items, e => Assert.Equal((1, 1), (e.MonitorHeld, e.Waiting)));
-        Assert.All(locks.Locks, l => Assert.Equal(LockStorage.SyncBlock, l.State!.Storage));
+        // The data descriptor does not describe the count SOS prints as MonitorHeld.
+        Assert.All(held.Entries.Items, e => Assert.Equal((all.Source == SyncBlockSource.DataAccessLibrary ? 1 : null, 1), (e.MonitorHeld, e.Waiting)));
+        Assert.All(locks.Locks.Items, l => Assert.Equal(LockStorage.SyncBlock, l.State!.Storage));
     }
 
     [Fact]
@@ -145,7 +153,8 @@ public sealed class HeapHealthCommandTests
         HeapVerificationReport report = Read(dump, "verify-heap", AnalysisJsonContext.Default.HeapVerificationReport);
         var (exitCode, markdown, _) = Run("verify-heap", dump);
 
-        Assert.Equal((AnalysisStatus.Complete, 0, SyncBlockSource.DataAccessLibrary), (report.Status, report.Corruptions!.Total, report.SyncBlockSource));
+        Assert.Equal((AnalysisStatus.Complete, 0), (report.Status, report.Corruptions!.Total));
+        Assert.Contains(report.SyncBlockSource!.Value, ReadSources);
         Assert.True(report.Objects > 0 && report.Segments > 0 && report.SyncBlocks > 0);
         Assert.Equal(CliApp.Success, exitCode);
         Assert.StartsWith("# Heap check of dump.dmp", markdown, StringComparison.Ordinal);
