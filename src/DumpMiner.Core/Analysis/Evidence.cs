@@ -347,8 +347,9 @@ public sealed record FatalErrorEvidence : Evidence
     public required uint OSThreadId { get; init; }
 
     /// <summary>
-    /// For a stack overflow, the methods that call each other over and over, in the order they call each other: one
-    /// method when it calls itself. Empty when no method repeats on the innermost frames, and for other errors.
+    /// For a stack overflow, the methods that call each other over and over, in the order they call each other, starting
+    /// where that order sorts first by name, so that every dump of the same recursion lists it the same way: one method
+    /// when it calls itself. Empty when no method repeats on the innermost frames, and for other errors.
     /// </summary>
     public required IReadOnlyList<string> Recursion { get; init; }
 
