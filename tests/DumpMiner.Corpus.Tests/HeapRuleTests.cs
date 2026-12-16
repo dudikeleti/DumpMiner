@@ -102,7 +102,7 @@ public sealed class HeapRuleTests
         long built = facts switch
         {
             _ when facts["leakedCount"] is { } count => count.GetValue<long>() * facts["bytesPerInstanceAtLeast"]!.GetValue<long>(),
-            _ when (facts["capacity"] ?? facts["minimumCount"] ?? facts["arrayCount"]) is { } count => count.GetValue<long>() * facts["arrayBytes"]!.GetValue<long>(),
+            _ when (facts["capacity"] ?? facts["minimumCount"] ?? facts["arrayCount"]) is { } count && facts["arrayBytes"] is { } arrayBytes => count.GetValue<long>() * arrayBytes.GetValue<long>(),
             _ => 0,
         };
         if (built == 0)
@@ -263,6 +263,16 @@ public sealed class HeapRuleTests
         if (Has("retainedBy", "entryCount"))
         {
             Assert.Equal(Fact("entryCount"), Counter(Single("DM0101", facts["retainedBy"]!.GetValue<string>()), "collection-items"));
+        }
+
+        if (Has("index", "recency", "itemCount"))
+        {
+            // The list and the index hold every item together: the finding names both, and the index's large-retention
+            // finding cites it. WhatIfTests checks the bytes.
+            Finding growth = Single("DM0101", facts["recency"]!.GetValue<string>());
+            Assert.Contains(Subject.Field(facts["index"]!.GetValue<string>()), growth.Subjects);
+            Assert.Equal(Fact("itemCount"), Counter(growth, "collection-items"));
+            Assert.Equal([growth.Id], Cited("DM0102"));
         }
 
         if (Has("retainedBy", "capacity", "arrayBytes"))
