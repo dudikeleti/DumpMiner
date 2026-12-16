@@ -485,7 +485,7 @@
           "type": "boolean"
         },
         "skip": {
-          "description": "Number of frames left out before Items.",
+          "description": "Number of frames left out before Items; at most Total.",
           "type": "integer"
         },
         "truncated": {

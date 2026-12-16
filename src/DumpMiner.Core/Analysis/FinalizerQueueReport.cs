@@ -188,8 +188,7 @@ public sealed class FinalizationQueues
     {
         FinalizerQueueOptions.Validate(options);
         var kept = _objects.Where(o => (!options.ReadyOnly || o.Ready) && (options.Type is null || string.Equals(o.Type, options.Type, StringComparison.Ordinal))).ToList();
-        int skip = Math.Min(options.Skip, kept.Count);
-        int count = options.Top == 0 ? kept.Count - skip : Math.Min(options.Top, kept.Count - skip);
+        ListPage page = ListPage.Of(kept.Count, options.Skip, options.Top);
         return new FinalizerQueueReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -206,7 +205,7 @@ public sealed class FinalizationQueues
                     .Select(g => new FinalizableType(g.Key, g.LongCount(o => o.Ready), g.LongCount(o => !o.Ready), g.Sum(o => (long)o.Size)))
                     .OrderByDescending(t => t.Ready + t.Registered).ThenBy(t => t.Type, StringComparer.Ordinal),
             ],
-            Objects = _heap is null ? null : new FinalizableObjectList(kept.Count, skip, skip + count < kept.Count, [.. kept.GetRange(skip, count).Select(Describe)]),
+            Objects = _heap is null ? null : new FinalizableObjectList(page.Total, page.Skip, page.Truncated, [.. kept.GetRange(page.Skip, page.Count).Select(Describe)]),
         };
     }
 
