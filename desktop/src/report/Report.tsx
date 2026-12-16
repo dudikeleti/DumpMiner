@@ -301,7 +301,9 @@ function PartialBanner({ report }: { report: AnalysisReport }) {
                     </>
                 )}
             </p>
-            <p className="small">{report.findings.length > 0 ? 'What was found is real; what was not found is not ruled out.' : 'What was not found is not ruled out.'}</p>
+            <p className="small">
+                {report.findings.length > 0 ? 'What was found is real; what was not found is not ruled out.' : 'What was not found is not ruled out.'}
+            </p>
         </div>
     );
 }

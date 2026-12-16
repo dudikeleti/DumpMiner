@@ -178,7 +178,12 @@ export function byLeadOrder(a: Finding, b: Finding): number {
 // A check the time limit or the engine's end cut off is not one the user stopped.
 const CUT_OFF: Readonly<Record<string, string>> = { 'time-limit': 'Cut off', 'engine-crashed': 'Engine stopped' };
 
-export function checkLabel(outcome: RuleRun['outcome'], findings: readonly Finding[], proof: readonly Finding[] = [], reasonCode: string | null = null): string {
+export function checkLabel(
+    outcome: RuleRun['outcome'],
+    findings: readonly Finding[],
+    proof: readonly Finding[] = [],
+    reasonCode: string | null = null,
+): string {
     if (outcome === 'cancelled' && reasonCode !== null && CUT_OFF[reasonCode] !== undefined) {
         return CUT_OFF[reasonCode];
     }
