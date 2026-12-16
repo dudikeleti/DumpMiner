@@ -20,8 +20,9 @@ namespace DumpMiner.Native;
 /// runtime's walk lists, or at the stack's first frame.
 /// </para>
 /// <para>
-/// Frames are ordered by stack address, innermost first; the runtime's frames keep their order. Where unwinding cannot
-/// go on, no frame is guessed: the last frame found says why with an <see cref="UnwindNote"/>.
+/// Frames are ordered by stack address, innermost first; the runtime's frames keep their order. The frames of a signal
+/// handler that runs on a stack of its own come first, whichever of the thread's stack that stack lies above. Where
+/// unwinding cannot go on, no frame is guessed: the last frame found says why with an <see cref="UnwindNote"/>.
 /// </para>
 /// </remarks>
 internal static class NativeStack
@@ -89,18 +90,23 @@ internal static class NativeStack
 
         List<NativeEntry> native = [];
         HashSet<(ulong, ulong)> seen = [];
+        // The stack addresses of frames on a stack of their own, such as a signal handler's alternate stack, innermost.
+        (ulong Low, ulong High)? signalStack = null;
         foreach (var (registers, source, after) in starts)
         {
             cancellationToken.ThrowIfCancellationRequested();
             // The managed frame a run must reach first, if any: it may not go past it.
-            ulong? bound = frames.Skip(after + 1).Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => (ulong?)f.StackPointer).FirstOrDefault();
-            Walk(registers, source, bound);
+            Walk(registers, source, frames.Skip(after + 1).FirstOrDefault(f => f.Kind == ClrStackFrameKind.ManagedMethod));
         }
 
-        void Walk(X64Registers registers, NativeFrameSource source, ulong? bound)
+        void Walk(X64Registers registers, NativeFrameSource source, ClrStackFrame? next)
         {
             NativeEntry? last = null;
             bool crossedSignal = false;
+            ulong? bound = next?.StackPointer;
+            // A walk that starts above the managed frame it must reach first runs on another stack, as a signal handler
+            // on its alternate stack does, until it crosses back to the interrupted code.
+            bool otherStack = bound is { } first && registers.StackPointer > first;
             for (int count = 0; ; count++)
             {
                 if (count == MaxNativeFrames)
@@ -112,7 +118,9 @@ internal static class NativeStack
                 ulong ip = registers.Rip, sp = registers.StackPointer;
                 if (IsManaged(ip))
                 {
-                    if (!managedStackPointers.Contains(sp))
+                    // The runtime's signal handler can describe the code it interrupted as its caller without leaving its
+                    // own stack: that code is the managed frame the runtime lists next.
+                    if (!managedStackPointers.Contains(sp) && !(otherStack && ip == next?.InstructionPointer))
                     {
                         Note(UnwindNote.ManagedCodeNotListed);
                     }
@@ -120,7 +128,7 @@ internal static class NativeStack
                     return;
                 }
 
-                if (bound is { } managedSp && sp > managedSp)
+                if (bound is { } managedSp && sp > managedSp && !otherStack)
                 {
                     Note(UnwindNote.PassedManagedFrame);
                     return;
@@ -135,6 +143,10 @@ internal static class NativeStack
                 NativeModule? module = modules.Find(ip);
                 last = new NativeEntry(ip, sp, registers.RipIsExact, module, source, null);
                 native.Add(last);
+                if (otherStack)
+                {
+                    signalStack = signalStack is (var low, var high) ? (Math.Min(low, sp), Math.Max(high, sp)) : (sp, sp);
+                }
                 if (module is null)
                 {
                     Note(UnwindNote.NotInModule);
@@ -167,6 +179,7 @@ internal static class NativeStack
                 }
 
                 crossedSignal |= caller.StackPointer <= sp;
+                otherStack &= caller.StackPointer > sp;
                 registers = caller;
                 source = step.Source;
             }
@@ -180,27 +193,30 @@ internal static class NativeStack
             }
         }
 
-        return Merge(frames, native);
+        // Frames on the signal handler's stack, whichever of the thread's they lie above, are innermost: they are ordered
+        // among themselves, and before the thread's own, by their offset into that stack.
+        ulong Order(ulong sp) => signalStack is (var low, var high) && sp >= low && sp <= high ? sp - low : sp;
+        return Merge(frames, native, Order);
     }
 
     // Native frames go before the first runtime frame whose stack address is above theirs. The runtime's frames are not
     // sorted by stack address (a transition frame lives in its caller's frame, above the callee it stands for), so a
     // native frame waits for every remaining runtime frame to be above it.
-    private static List<StackEntry> Merge(IReadOnlyList<ClrStackFrame> frames, List<NativeEntry> native)
+    private static List<StackEntry> Merge(IReadOnlyList<ClrStackFrame> frames, List<NativeEntry> native, Func<ulong, ulong> order)
     {
-        native.Sort(static (a, b) => a.StackPointer.CompareTo(b.StackPointer));
+        native.Sort((a, b) => order(a.StackPointer).CompareTo(order(b.StackPointer)));
         var lowestFrom = new ulong[frames.Count + 1];
         lowestFrom[frames.Count] = ulong.MaxValue;
         for (int i = frames.Count - 1; i >= 0; i--)
         {
-            lowestFrom[i] = Math.Min(lowestFrom[i + 1], frames[i].StackPointer);
+            lowestFrom[i] = Math.Min(lowestFrom[i + 1], order(frames[i].StackPointer));
         }
 
         List<StackEntry> merged = new(frames.Count + native.Count);
         int next = 0;
         for (int i = 0; i < frames.Count; i++)
         {
-            while (next < native.Count && native[next].StackPointer < lowestFrom[i])
+            while (next < native.Count && order(native[next].StackPointer) < lowestFrom[i])
             {
                 merged.Add(native[next++]);
             }
