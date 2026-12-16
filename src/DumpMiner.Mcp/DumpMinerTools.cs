@@ -1372,12 +1372,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         {
             null => null,
             // Withheld elements have no pages to follow.
-            _ when !ReferenceEquals(elements, report.Elements) => new Page { Total = elements.Length, Truncated = false },
-            _ => Paging.PageOf(elements.Length, offset, elements.Items.Count, query),
+            _ when !ReferenceEquals(elements, report.Elements) => new Page { Total = elements.Total, Truncated = false },
+            _ => Paging.PageOf(elements.Total, offset, elements.Items.Count, query),
         };
-        if (report.Delegate is { } calls)
+        if (report.Delegate?.Invocations is { } calls)
         {
-            position = Paging.PageOf((int)Math.Min(calls.InvocationCount, int.MaxValue), offset, calls.Invocations.Count, query);
+            position = Paging.PageOf((int)Math.Min(calls.Total, int.MaxValue), offset, calls.Items.Count, query);
         }
 
         var document = new ObjectView
@@ -1404,7 +1404,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 .. position?.NextCursor is { } cursor
                     ? [Next("get_object", arguments.Handle, report.Delegate is null ? "More elements follow." : "More methods follow.", ("address", address), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                     : Array.Empty<NextCall>(),
-                .. (report.Delegate?.Invocations ?? []).Where(i => i.Target is not null).Take(1)
+                .. (report.Delegate?.Invocations.Items ?? []).Where(i => i.Target is not null).Take(1)
                     .Select(i => Next("get_object", arguments.Handle, TargetReason(i), ("address", i.Target!.Address))),
                 .. report.Retained?.Dominator is { } dominator
                     ? [Next("get_object", arguments.Handle, "See the object that keeps this one alive, and what keeps it alive.", ("address", dominator.Address), ("retained", true))]

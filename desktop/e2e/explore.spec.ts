@@ -164,7 +164,7 @@ interface CliStackRoots {
 }
 
 interface CliDelegate {
-    delegate: { invocations: { method: { name: string } | null; target: { address: string } | null }[] } | null;
+    delegate: { invocations: { items: { method: { name: string } | null; target: { address: string } | null }[] } } | null;
 }
 
 interface CliObjectDepth {
@@ -1278,7 +1278,7 @@ test.describe('the explorer', () => {
         await go(action, `Open the object at ${action}`);
         await answered(page, 'Heap', 'object');
         const calls = page.locator('section[aria-labelledby="calls"]');
-        const call = delegate.delegate?.invocations[0];
+        const call = delegate.delegate?.invocations.items[0];
         await expect(calls).toContainText('Invoked, it calls one method.');
         await expect(calls.locator('li').first()).toContainText(shortName(call?.method?.name ?? ''));
         if (call?.target != null) {

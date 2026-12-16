@@ -1012,30 +1012,33 @@ describe('HeapView', () => {
         const object = {
             ...goldenObject,
             delegate: {
-                invocationCount: 3,
-                truncated: true,
-                invocations: [
-                    {
-                        index: 0,
-                        delegate: '0x7f3a29c0e000',
-                        method: { name: 'Shop.Orders.OnSaved', signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' },
-                        isStatic: false,
-                        target: { address: '0x7f3a29c0b088', type: 'Shop.Orders' },
-                        methodNote: null,
-                        dynamicMethod: null,
-                        nativeFunction: null,
-                    },
-                    {
-                        index: 1,
-                        delegate: '0x7f3a29c0e040',
-                        method: null,
-                        isStatic: null,
-                        target: null,
-                        methodNote: 'not-named',
-                        dynamicMethod: null,
-                        nativeFunction: null,
-                    },
-                ],
+                invocations: {
+                    total: 3,
+                    skip: 0,
+                    truncated: true,
+                    items: [
+                        {
+                            index: 0,
+                            delegate: '0x7f3a29c0e000',
+                            method: { name: 'Shop.Orders.OnSaved', signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' },
+                            isStatic: false,
+                            target: { address: '0x7f3a29c0b088', type: 'Shop.Orders' },
+                            methodNote: null,
+                            dynamicMethod: null,
+                            nativeFunction: null,
+                        },
+                        {
+                            index: 1,
+                            delegate: '0x7f3a29c0e040',
+                            method: null,
+                            isStatic: null,
+                            target: null,
+                            methodNote: 'not-named',
+                            dynamicMethod: null,
+                            nativeFunction: null,
+                        },
+                    ],
+                },
             },
         } as ObjectReport;
         const { text, render } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
@@ -1050,7 +1053,10 @@ describe('HeapView', () => {
         expect(shown).not.toContain('listed here are');
         expect(shown).toContain('Methods 1 to 2 of 3.');
         expect(render(<HeapView place={place} />).indexOf('id="calls"')).toBeLessThan(render(<HeapView place={place} />).indexOf('id="fields"'));
-        const single = { ...object, delegate: { invocationCount: 1, truncated: false, invocations: object.delegate?.invocations.slice(0, 1) } } as ObjectReport;
+        const single = {
+            ...object,
+            delegate: { invocations: { total: 1, skip: 0, truncated: false, items: object.delegate?.invocations.items.slice(0, 1) } },
+        } as ObjectReport;
         const one = (await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object: single })).text(<HeapView place={place} />);
         expect(one).toContain('Invoked, it calls one method.');
         expect(one).toContain('Orders.OnSaved on Shop.Orders 0x7f3a29c0b088');
@@ -1110,7 +1116,10 @@ describe('HeapView', () => {
                 ...none,
             },
         ];
-        const object = { ...goldenObject, delegate: { invocationCount: invocations.length, truncated: false, invocations } } as ObjectReport;
+        const object = {
+            ...goldenObject,
+            delegate: { invocations: { total: invocations.length, skip: 0, truncated: false, items: invocations } },
+        } as ObjectReport;
         const { text } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
         const shown = text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />);
         expect(shown).toContain(
@@ -1157,7 +1166,11 @@ describe('HeapView', () => {
             nativeFunction: null,
         });
         const summary = (invocations: DelegateInvocation[], invocationCount = invocations.length) =>
-            textOf(renderToStaticMarkup(<CallsSummary calls={{ invocationCount, truncated: invocations.length < invocationCount, invocations }} />));
+            textOf(
+                renderToStaticMarkup(
+                    <CallsSummary calls={{ total: invocationCount, skip: 0, truncated: invocations.length < invocationCount, items: invocations }} />,
+                ),
+            );
         expect(summary([call(0, '0x1'), call(1, '0x2')], 20000)).toBe(
             'The 2 listed here are PriceWidget.OnPriceChanged, each on a different Pricing.PriceWidget.',
         );

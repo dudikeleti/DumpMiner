@@ -1244,8 +1244,9 @@ metadata token (`0x02...`; none for an array), its header, and
   `VoidTaskResult` of a `Task` that returns nothing), `too-deep` (it lies inside
   three other structs, `a.b.c.d`), or `type-not-described` (the dump does not
   describe its type);
-- for an array, its elements, in storage order; an element of an array of
-  structs as its fields, none for a struct with no fields, or with a
+- for an array, its elements, in storage order, as a
+  [list](#pages-of-a-list) whose `total` is the array's length; an element of
+  an array of structs as its fields, none for a struct with no fields, or with a
   `structNote` that says why they were not read: `type-not-described`, or
   `not-located` when the runtime does not say where the elements start;
 - for a string, its text;
@@ -1254,7 +1255,8 @@ metadata token (`0x02...`; none for an array), its header, and
   the three the runtime preallocates, has no stack;
 - for a delegate, also the methods it calls, in the order it calls them (a
   multicast delegate, such as an event with several subscribers, calls one per
-  entry of its invocation list): `invocationCount`, then for each `index`, the
+  entry of its invocation list): `invocations`, a [list](#pages-of-a-list)
+  whose `total` is the number of methods it calls, with for each `index` the
   `delegate` that holds the method (the delegate itself, or the entry of the
   list), the `method` (name, signature, module, metadata token and method
   descriptor), `isStatic`, and the `target`, the object the delegate holds in
@@ -1838,14 +1840,15 @@ is installed. The name is one of:
 
 ## Pages of a list
 
-A list that `--skip` and `--top` can shorten is an object in a JSON report:
-`items` is the page, `total` the number of items in the whole list, after any
-filter such as `--name`, `skip` the number left out before the page (`--skip`,
-or `total` when `--skip` is past the end), and `truncated` whether items follow
-the page. A type's members, in `metadata`, keep their kinds apart: the object
-holds `fields`, `methods`, `properties`, `events` and `nestedTypes` in place of
-`items`, paged as one list in that order. A list no option shortens is a plain
-array.
+A list that an option can shorten is an object in a JSON report: `items` is
+the page, `total` the number of items in the whole list, after any filter such
+as `--name`, `skip` the number left out before the page (`--skip`, or
+`--element-offset` for the elements of an array and the methods of a delegate
+in `object`; `total` when it is past the end), and `truncated` whether items
+follow the page. A type's members, in `metadata`, keep their kinds apart: the
+object holds `fields`, `methods`, `properties`, `events` and `nestedTypes` in
+place of `items`, paged as one list in that order. A list no option shortens is
+a plain array.
 
 ## Exit codes
 

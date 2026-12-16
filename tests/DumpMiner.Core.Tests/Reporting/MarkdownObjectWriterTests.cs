@@ -20,7 +20,7 @@ public sealed class MarkdownObjectWriterTests
             new() { Index = 3, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null, Fields = [], StructNote = StructNote.NoFields },
         ];
 
-        string markdown = Write(Report(new HeapObject("0x20", "Entry[]", 4096, ObjectGeneration.Large)) with { Elements = new ArrayElements(4, "Entry", Truncated: true, items) });
+        string markdown = Write(Report(new HeapObject("0x20", "Entry[]", 4096, ObjectGeneration.Large)) with { Elements = new ArrayElements("Entry", Total: 4, Skip: 1, Truncated: false, items) });
 
         Assert.Contains("- Size: 4.0 KiB (4,096 bytes), in the large object heap", markdown, StringComparison.Ordinal);
         Assert.Contains("4 elements of Entry, 1 to 3 shown.", markdown, StringComparison.Ordinal);
@@ -53,7 +53,7 @@ public sealed class MarkdownObjectWriterTests
     [Fact]
     public void Withheld_elements_say_none_shown()
     {
-        string markdown = Write(Report(new HeapObject("0x20", "System.Byte[]", 2072, ObjectGeneration.Gen2)) with { Elements = new ArrayElements(2048, "System.Byte", Truncated: false, []) });
+        string markdown = Write(Report(new HeapObject("0x20", "System.Byte[]", 2072, ObjectGeneration.Gen2)) with { Elements = new ArrayElements("System.Byte", Total: 2048, Skip: 0, Truncated: false, []) });
 
         Assert.Contains("2,048 elements of System.Byte, none shown.", markdown, StringComparison.Ordinal);
         Assert.DoesNotContain("| Index |", markdown, StringComparison.Ordinal);
@@ -133,7 +133,7 @@ public sealed class MarkdownObjectWriterTests
     {
         var handler = new MethodRef { Name = "Shop.Widget.OnPriceChanged", Signature = null, Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f40" };
         var take = new MethodRef { Name = "System.Linq.Enumerable.Take", Signature = null, Module = "System.Linq.dll", MetadataToken = "0x06000125", MethodDesc = "0x7f80" };
-        var calls = new DelegateCalls(20_000, true,
+        var calls = new DelegateCalls(new DelegateInvocations(20_000, Skip: 0, Truncated: true,
         [
             new DelegateInvocation(0, "0x100", handler, IsStatic: false, new ObjectRef { Address = "0x200", Type = "Shop.Widget" }, MethodNote: null, DynamicMethod: null, NativeFunction: null),
             new DelegateInvocation(1, "0x140", take, IsStatic: true, new ObjectRef { Address = "0x240", Type = "System.Linq.Enumerable+RangeIterator" }, MethodNote: null, DynamicMethod: null, NativeFunction: null),
@@ -141,7 +141,7 @@ public sealed class MarkdownObjectWriterTests
             new DelegateInvocation(3, "0x1c0", null, IsStatic: true, new ObjectRef { Address = "0x2c0", Type = "System.Runtime.CompilerServices.Closure" }, DelegateMethodNote.DynamicMethod, new DynamicMethodRef("0x300", "System.Reflection.Emit.DynamicMethod", "lambda_method1"), NativeFunction: null),
             new DelegateInvocation(4, "0x200", null, IsStatic: null, Target: null, DelegateMethodNote.NativeFunction, DynamicMethod: null, NativeFunction: "0x7f1b766d9d10"),
             new DelegateInvocation(5, "0x240", null, IsStatic: null, Target: null, DelegateMethodNote.NotNamed, DynamicMethod: null, NativeFunction: null),
-        ]);
+        ]));
 
         string markdown = Write(Report(new HeapObject("0x20", "System.EventHandler<System.Decimal>", 56, ObjectGeneration.Gen2)) with { Delegate = calls });
 

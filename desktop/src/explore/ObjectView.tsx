@@ -325,7 +325,7 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
             <h3 id="elements">Elements</h3>
             <p>
                 {elements.items.some((item) => item.kind === 'value' && item.value === null) && 'A question mark is a value the dump does not hold. '}
-                An array of {plural(elements.length, 'element')}
+                An array of {plural(elements.total, 'element')}
                 {elements.elementType !== null && (
                     <>
                         {' '}
@@ -336,11 +336,11 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
             </p>
             {elements.items.length > 0 && elements.items.every((item) => item.kind === 'value') && <ValueGrid items={elements.items} />}
             {elements.items.length > 0 && !elements.items.every((item) => item.kind === 'value') && <ElementTable items={elements.items} />}
-            {elements.length > elements.items.length && (
+            {elements.total > elements.items.length && (
                 <Pager
                     first={elementOffset}
                     shown={elements.items.length}
-                    total={elements.length}
+                    total={elements.total}
                     noun="elements"
                     hasNext={elements.truncated}
                     onTurn={(first) => explorer?.replace({ tab: 'heap', heap: { kind: 'object', address, elementOffset: first } })}
@@ -468,36 +468,34 @@ function structColumns(items: readonly ArrayElement[]): { names: readonly string
 /** The methods a delegate calls when it is invoked, each with its target: the object it is called on, or bound to as the first argument. */
 function Calls({ report, elementOffset }: { report: ObjectReport; elementOffset: number }) {
     const explorer = useExplorer();
-    const calls = report.delegate;
+    const calls = report.delegate?.invocations ?? null;
     if (calls === null || report.target === null) {
         return null;
     }
 
     const address = report.target.address;
-    const multicast = calls.invocationCount > 1;
+    const multicast = calls.total > 1;
     return (
         <section aria-labelledby="calls">
             <h3 id="calls">What it calls</h3>
             <p>
-                {multicast
-                    ? `A multicast delegate: invoked, it calls ${plural(calls.invocationCount, 'method')}, in this order.`
-                    : 'Invoked, it calls one method.'}{' '}
-                The object after a method is the delegate’s Target: the object an instance method is called on, or the first argument a static method is bound
-                to. Press a method to read its code.
+                {multicast ? `A multicast delegate: invoked, it calls ${plural(calls.total, 'method')}, in this order.` : 'Invoked, it calls one method.'} The
+                object after a method is the delegate’s Target: the object an instance method is called on, or the first argument a static method is bound to.
+                Press a method to read its code.
             </p>
             {multicast && <CallsSummary calls={calls} />}
             <ol className="plain delegate-calls">
-                {calls.invocations.map((call) => (
+                {calls.items.map((call) => (
                     <li key={call.index}>
                         <Call call={call} multicast={multicast} />
                     </li>
                 ))}
             </ol>
-            {calls.invocationCount > calls.invocations.length && (
+            {calls.total > calls.items.length && (
                 <Pager
                     first={elementOffset}
-                    shown={calls.invocations.length}
-                    total={calls.invocationCount}
+                    shown={calls.items.length}
+                    total={calls.total}
                     noun="methods"
                     hasNext={calls.truncated}
                     onTurn={(first) => explorer?.replace({ tab: 'heap', heap: { kind: 'object', address, elementOffset: first } })}
@@ -508,8 +506,8 @@ function Calls({ report, elementOffset }: { report: ObjectReport; elementOffset:
 }
 
 /** What the listed calls have in common, when they all call one method: the pattern of a leaking event, one handler for each subscriber. */
-export function CallsSummary({ calls }: { calls: NonNullable<ObjectReport['delegate']> }) {
-    const { invocations, invocationCount } = calls;
+export function CallsSummary({ calls }: { calls: NonNullable<ObjectReport['delegate']>['invocations'] }) {
+    const { items: invocations, total: invocationCount } = calls;
     const method = invocations[0]?.method ?? null;
     if (invocations.length < 2 || method === null || invocations.some((c) => c.method?.name !== method.name)) {
         return null;
