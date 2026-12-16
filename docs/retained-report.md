@@ -93,10 +93,10 @@ computed the same way.
 | `thresholds` | `top` (most roots and owners listed, 0 for all) and `minBytes`. |
 | `heap` | `liveObjects`, `liveBytes`, `rootCount` and `sharedBytes`; null when the heap was not measured. Handles of the same kind to the same object count as one root. |
 | `roots` | Roots that retain at least `minBytes`, largest first, then by kind and name: `kind`, `name`, `retainedBytes`. Names are not unique: a static field of each application domain, a `thread-static` field's value on each thread, and handles of the same kind to objects of the same type, share one. |
-| `owners` | `signatureVersion`, and the owners that retain at least `minBytes`, largest first, then by signature: `signature`, `parent` (the signature one step up, or null), `root` {`kind`, `name`}, `steps` [{`type`, `field`}], `retainedBytes`, `shallowBytes`, `objectCount`. A parent comes before its children. When the list is truncated, an owner's parent may be missing from it. |
+| `owners` | `signatureVersion`, and the owners that retain at least `minBytes`, largest first, then by signature: `signature`, `parent` (the signature one step up, or null), `root` {`kind`, `name`}, `steps` [{`type`, `field`}], `retainedBytes`, `shallowBytes`, `objectCount`. A parent comes before its children. A parent retains at least as much as each of its children, so an owner's parent is on the same page or an earlier one. |
 | `timing` | `graphMs` (heap walk and reference graph), `dominatorsMs` (dominators, retained sizes and owners), `totalMs`, in milliseconds; `graphMs` and `dominatorsMs` are null when the heap was not measured. Not deterministic. |
 
-`roots` and `owners` give `total`, `truncated` and `items`. A root's `kind` is
+`roots` and `owners` are [pages](cli.md#pages-of-a-list) of the whole list: `total`, `skip`, `truncated` and `items`. A root's `kind` is
 never `multiple`: that kind appears only in an owner's `root`, and never in an
 analysis report's `object-path`.
 

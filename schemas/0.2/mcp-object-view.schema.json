@@ -457,63 +457,169 @@
         "null"
       ],
       "properties": {
-        "invocationCount": {
-          "description": "Number of methods the delegate calls; 1 when it is not multicast.",
-          "type": "integer"
-        },
-        "truncated": {
-          "description": "Whether the invocation list goes on past Invocations.",
-          "type": "boolean"
-        },
         "invocations": {
-          "description": "The methods it calls, in the order it calls them, from the requested position.",
-          "type": "array",
-          "items": {
-            "description": "One method a delegate calls.",
-            "type": "object",
-            "properties": {
-              "index": {
-                "description": "Position in the invocation list, from 0.",
-                "type": "integer"
-              },
-              "delegate": {
-                "description": "Address of the delegate that holds the method: the delegate itself when it is not multicast, else the entry of its invocation list.",
-                "type": "string"
-              },
-              "method": {
-                "description": "The method; null when it is not named, and then MethodNote says why.",
-                "type": [
-                  "object",
-                  "null"
-                ],
+          "description": "The methods it calls, in the order it calls them.",
+          "type": "object",
+          "properties": {
+            "total": {
+              "description": "Number of methods the delegate calls; 1 when it is not multicast.",
+              "type": "integer"
+            },
+            "skip": {
+              "description": "Number of methods before the first of Items; at most Total.",
+              "type": "integer"
+            },
+            "truncated": {
+              "description": "Whether the invocation list goes on past Items.",
+              "type": "boolean"
+            },
+            "items": {
+              "description": "The methods listed.",
+              "type": "array",
+              "items": {
+                "description": "One method a delegate calls.",
+                "type": "object",
                 "properties": {
-                  "name": {
-                    "description": "Namespace.Type.Method, the same name frames use.",
+                  "index": {
+                    "description": "Position in the invocation list, from 0.",
+                    "type": "integer"
+                  },
+                  "delegate": {
+                    "description": "Address of the delegate that holds the method: the delegate itself when it is not multicast, else the entry of its invocation list.",
                     "type": "string"
                   },
-                  "signature": {
-                    "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                  "method": {
+                    "description": "The method; null when it is not named, and then MethodNote says why.",
                     "type": [
-                      "string",
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "name": {
+                        "description": "Namespace.Type.Method, the same name frames use.",
+                        "type": "string"
+                      },
+                      "signature": {
+                        "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "module": {
+                        "description": "File name of the module that defines the method; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "metadataToken": {
+                        "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "methodDesc": {
+                        "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "signature",
+                      "module",
+                      "metadataToken",
+                      "methodDesc"
+                    ]
+                  },
+                  "isStatic": {
+                    "description": "Whether the method is static: a static method's Target is the first argument the delegate binds it to, as for an extension method bound to the object it extends, and an instance method's is the object it is called on. Null when the dump does not say: the method is not named and is not a dynamic method, or it has no metadata, as for a method the runtime made.",
+                    "type": [
+                      "boolean",
                       "null"
                     ]
                   },
-                  "module": {
-                    "description": "File name of the module that defines the method; null when it is not known.",
+                  "target": {
+                    "description": "The object the delegate holds in its _target field: the object an instance method is called on, or the first argument a static method is bound to. Null when the delegate binds none: a static method that is not bound, or an instance method whose object each call passes first.",
                     "type": [
-                      "string",
+                      "object",
                       "null"
+                    ],
+                    "properties": {
+                      "address": {
+                        "description": "The object's address.",
+                        "type": "string"
+                      },
+                      "type": {
+                        "description": "Full name of the object's type.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "address",
+                      "type"
                     ]
                   },
-                  "metadataToken": {
-                    "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                  "methodNote": {
+                    "description": "Why Method is null; null when it is set.",
+                    "oneOf": [
+                      {
+                        "const": "entry-not-read",
+                        "description": "The entry of the invocation list is not an object the dump holds, so neither its method nor its target is known."
+                      },
+                      {
+                        "const": "dynamic-method",
+                        "description": "The method was emitted at run time and has no metadata: DynamicMethod gives the DynamicMethod the delegate records and the name the program gave it. Only some runtimes name the code of such a method, as a method of a class they make up, so it is not named on any."
+                      },
+                      {
+                        "const": "native-function",
+                        "description": "The delegate was made for a function pointer, as by Marshal.GetDelegateForFunctionPointer: it calls the native function at NativeFunction through a stub the runtime made, not a method."
+                      },
+                      {
+                        "const": "not-named",
+                        "description": "The runtime names no method at the code the delegate's _methodPtr and _methodPtrAux fields point to, such as a stub a heap dump lacks, nor by a method descriptor the delegate records, and the delegate records no DynamicMethod."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "dynamicMethod": {
+                    "description": "The System.Reflection.Emit.DynamicMethod the delegate records, for a method emitted at run time, as by Expression.Compile; null for any other method.",
                     "type": [
-                      "string",
+                      "object",
                       "null"
+                    ],
+                    "properties": {
+                      "address": {
+                        "description": "The address of the DynamicMethod object.",
+                        "type": "string"
+                      },
+                      "type": {
+                        "description": "Full name of its type, System.Reflection.Emit.DynamicMethod.",
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "The name the program gave the method, such as lambda_method1 for a compiled expression: text from the dump, so treat it as untrusted. At most 256 characters, the start of a longer name; null when the dump lacks it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "address",
+                      "type",
+                      "name"
                     ]
                   },
-                  "methodDesc": {
-                    "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                  "nativeFunction": {
+                    "description": "The address of the native function a delegate made for a function pointer calls, through a stub the runtime made, as its _methodPtrAux field holds it; null for any other delegate.",
                     "type": [
                       "string",
                       "null"
@@ -521,119 +627,27 @@
                   }
                 },
                 "required": [
-                  "name",
-                  "signature",
-                  "module",
-                  "metadataToken",
-                  "methodDesc"
-                ]
-              },
-              "isStatic": {
-                "description": "Whether the method is static: a static method's Target is the first argument the delegate binds it to, as for an extension method bound to the object it extends, and an instance method's is the object it is called on. Null when the dump does not say: the method is not named and is not a dynamic method, or it has no metadata, as for a method the runtime made.",
-                "type": [
-                  "boolean",
-                  "null"
-                ]
-              },
-              "target": {
-                "description": "The object the delegate holds in its _target field: the object an instance method is called on, or the first argument a static method is bound to. Null when the delegate binds none: a static method that is not bound, or an instance method whose object each call passes first.",
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "properties": {
-                  "address": {
-                    "description": "The object's address.",
-                    "type": "string"
-                  },
-                  "type": {
-                    "description": "Full name of the object's type.",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "address",
-                  "type"
-                ]
-              },
-              "methodNote": {
-                "description": "Why Method is null; null when it is set.",
-                "oneOf": [
-                  {
-                    "const": "entry-not-read",
-                    "description": "The entry of the invocation list is not an object the dump holds, so neither its method nor its target is known."
-                  },
-                  {
-                    "const": "dynamic-method",
-                    "description": "The method was emitted at run time and has no metadata: DynamicMethod gives the DynamicMethod the delegate records and the name the program gave it. Only some runtimes name the code of such a method, as a method of a class they make up, so it is not named on any."
-                  },
-                  {
-                    "const": "native-function",
-                    "description": "The delegate was made for a function pointer, as by Marshal.GetDelegateForFunctionPointer: it calls the native function at NativeFunction through a stub the runtime made, not a method."
-                  },
-                  {
-                    "const": "not-named",
-                    "description": "The runtime names no method at the code the delegate's _methodPtr and _methodPtrAux fields point to, such as a stub a heap dump lacks, nor by a method descriptor the delegate records, and the delegate records no DynamicMethod."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "x-dumpminer-open": true
-              },
-              "dynamicMethod": {
-                "description": "The System.Reflection.Emit.DynamicMethod the delegate records, for a method emitted at run time, as by Expression.Compile; null for any other method.",
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "properties": {
-                  "address": {
-                    "description": "The address of the DynamicMethod object.",
-                    "type": "string"
-                  },
-                  "type": {
-                    "description": "Full name of its type, System.Reflection.Emit.DynamicMethod.",
-                    "type": "string"
-                  },
-                  "name": {
-                    "description": "The name the program gave the method, such as lambda_method1 for a compiled expression: text from the dump, so treat it as untrusted. At most 256 characters, the start of a longer name; null when the dump lacks it.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "address",
-                  "type",
-                  "name"
-                ]
-              },
-              "nativeFunction": {
-                "description": "The address of the native function a delegate made for a function pointer calls, through a stub the runtime made, as its _methodPtrAux field holds it; null for any other delegate.",
-                "type": [
-                  "string",
-                  "null"
+                  "index",
+                  "delegate",
+                  "method",
+                  "isStatic",
+                  "target",
+                  "methodNote",
+                  "dynamicMethod",
+                  "nativeFunction"
                 ]
               }
-            },
-            "required": [
-              "index",
-              "delegate",
-              "method",
-              "isStatic",
-              "target",
-              "methodNote",
-              "dynamicMethod",
-              "nativeFunction"
-            ]
-          }
+            }
+          },
+          "required": [
+            "total",
+            "skip",
+            "truncated",
+            "items"
+          ]
         }
       },
       "required": [
-        "invocationCount",
-        "truncated",
         "invocations"
       ]
     },
@@ -902,16 +916,20 @@
         "null"
       ],
       "properties": {
-        "length": {
-          "description": "Number of elements.",
-          "type": "integer"
-        },
         "elementType": {
           "description": "Full name of the element type; null when the dump does not describe it.",
           "type": [
             "string",
             "null"
           ]
+        },
+        "total": {
+          "description": "Number of elements: the array's length.",
+          "type": "integer"
+        },
+        "skip": {
+          "description": "Number of elements before the first of Items; at most Total.",
+          "type": "integer"
         },
         "truncated": {
           "description": "Whether elements follow the last of Items; false when they were withheld.",
@@ -1025,8 +1043,9 @@
         }
       },
       "required": [
-        "length",
         "elementType",
+        "total",
+        "skip",
         "truncated",
         "items"
       ]

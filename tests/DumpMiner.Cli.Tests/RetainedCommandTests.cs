@@ -60,6 +60,30 @@ public sealed class RetainedCommandTests
     }
 
     [Fact]
+    public void Skip_leaves_out_the_largest_roots_and_owners_and_says_so()
+    {
+        RetainedReport first = Retained("--top", "3", "--min-bytes", "0");
+        RetainedReport page = Retained("--skip", "1", "--top", "2", "--min-bytes", "0");
+
+        Assert.Equal((first.Roots!.Total, 1), (page.Roots!.Total, page.Roots.Skip));
+        Assert.Equal(first.Roots.Items.Skip(1), page.Roots.Items);
+        Assert.Equal((first.Owners!.Total, 1), (page.Owners!.Total, page.Owners.Skip));
+        Assert.Equal(first.Owners.Items.Skip(1).Select(o => (o.Signature, o.RetainedBytes)), page.Owners.Items.Select(o => (o.Signature, o.RetainedBytes)));
+
+        // Past the end, the page is empty, starts at the end, and nothing follows it.
+        RetainedReport past = Retained("--skip", "100000000", "--min-bytes", "0");
+        Assert.Equal((past.Roots!.Total, 0, false), (past.Roots.Skip, past.Roots.Items.Count, past.Roots.Truncated));
+        Assert.Equal((past.Owners!.Total, 0, false), (past.Owners.Skip, past.Owners.Items.Count, past.Owners.Truncated));
+
+        static RetainedReport Retained(params string[] options)
+        {
+            var (exitCode, json, _) = Run(["retained", CorpusDump("dump.dmp"), "--json", .. options]);
+            Assert.Equal(CliApp.Success, exitCode);
+            return JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.RetainedReport)!;
+        }
+    }
+
+    [Fact]
     public void The_markdown_report_shows_the_owner_tree()
     {
         var (exitCode, markdown, _) = Run("retained", CorpusDump("dump.dmp"));

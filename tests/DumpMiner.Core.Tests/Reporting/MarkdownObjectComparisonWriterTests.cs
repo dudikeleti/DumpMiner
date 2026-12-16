@@ -38,17 +38,22 @@ public sealed class MarkdownObjectComparisonWriterTests
             new(9, Element(9, "1"), null, false),
         ];
 
-        string markdown = Write(Comparison("System.Byte[]", "System.Byte[]") with
+        ObjectComparison comparison = Comparison("System.Byte[]", "System.Byte[]") with
         {
             Compared = ComparedContent.Elements,
             Equal = false,
             Differences = 40,
             NotCompared = 0,
-            Elements = new ElementComparison(10, 9, 12, items),
-        });
+            Elements = new ElementComparison(10, 9, 40, 0, true, 12, items),
+        };
+        string markdown = Write(comparison);
+        string whole = Write(comparison with { Elements = new ElementComparison(10, 9, 2, 0, false, null, items) });
+        string later = Write(comparison with { Elements = new ElementComparison(10, 9, 40, 5, true, 12, items) });
 
         Assert.Contains("The left array has 10 elements, the right 9.", markdown, StringComparison.Ordinal);
-        Assert.Contains("Elements that differ, 3 to 9; more from index 12:", markdown, StringComparison.Ordinal);
+        Assert.Contains("Elements that differ, 1 to 2 of 40, at indexes 3 to 9; more from index 12:", markdown, StringComparison.Ordinal);
+        Assert.Contains("Elements that differ, 3 to 9:", whole, StringComparison.Ordinal);
+        Assert.Contains("Elements that differ, 6 to 7 of 40, at indexes 3 to 9; more from index 12:", later, StringComparison.Ordinal);
         Assert.Contains("| 3 | 0 | 7 | no |", markdown, StringComparison.Ordinal);
         Assert.Contains("| 9 | 1 | (none) | no |", markdown, StringComparison.Ordinal);
     }

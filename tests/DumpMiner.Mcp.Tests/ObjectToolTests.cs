@@ -123,20 +123,20 @@ public sealed class ObjectToolTests
         string @event = Analyze(dump, "DM0100").Evidence.Values.OfType<ObjectPathEvidence>().First().Steps[0].Address;
 
         JsonElement first = await server.CallOkAsync("get_object", new { handle, address = @event, maxItems = 3 });
-        DelegateCalls calls = first.GetProperty("delegate").Deserialize(AnalysisJsonContext.Default.DelegateCalls)!;
-        Assert.Equal((20_000L, true), (calls.InvocationCount, calls.Truncated));
-        Assert.Equal([0, 1, 2], calls.Invocations.Select(i => i.Index));
+        DelegateInvocations calls = first.GetProperty("delegate").Deserialize(AnalysisJsonContext.Default.DelegateCalls)!.Invocations;
+        Assert.Equal((20_000L, 0, true), (calls.Total, calls.Skip, calls.Truncated));
+        Assert.Equal([0, 1, 2], calls.Items.Select(i => i.Index));
         Assert.Equal((20_000, true), (first.GetProperty("page").GetProperty("total").GetInt32(), first.GetProperty("page").GetProperty("truncated").GetBoolean()));
-        Assert.Equal(calls.Invocations[0].Target!.Address, Hint(first, "get_object", "See the object the delegate calls its first method on.").GetProperty("address").GetString());
+        Assert.Equal(calls.Items[0].Target!.Address, Hint(first, "get_object", "See the object the delegate calls its first method on.").GetProperty("address").GetString());
 
         JsonElement more = Hint(first, "get_object", "More methods follow.");
         JsonElement second = await server.CallOkAsync("get_object", new { handle, address = @event, maxItems = 3, cursor = more.GetProperty("cursor").GetString() });
-        DelegateCalls page = second.GetProperty("delegate").Deserialize(AnalysisJsonContext.Default.DelegateCalls)!;
-        DelegateCalls cli = CliObject(dump, @event, "--max-elements", "3", "--element-offset", "3").Delegate!;
-        Assert.Equal((cli.InvocationCount, cli.Truncated), (page.InvocationCount, page.Truncated));
-        Assert.Equal(cli.Invocations, page.Invocations);
-        Assert.Equal([3, 4, 5], page.Invocations.Select(i => i.Index));
-        Assert.All(page.Invocations, i => Assert.Equal("DumpMiner.Corpus.Scenarios.Pricing.PriceWidget.OnPriceChanged", i.Method!.Name));
+        DelegateInvocations page = second.GetProperty("delegate").Deserialize(AnalysisJsonContext.Default.DelegateCalls)!.Invocations;
+        DelegateInvocations cli = CliObject(dump, @event, "--max-elements", "3", "--element-offset", "3").Delegate!.Invocations;
+        Assert.Equal((cli.Total, 3, cli.Truncated), (page.Total, page.Skip, page.Truncated));
+        Assert.Equal(cli.Items, page.Items);
+        Assert.Equal([3, 4, 5], page.Items.Select(i => i.Index));
+        Assert.All(page.Items, i => Assert.Equal("DumpMiner.Corpus.Scenarios.Pricing.PriceWidget.OnPriceChanged", i.Method!.Name));
     }
 
     // The arguments of the one call of this tool that a result suggests next.
