@@ -94,7 +94,7 @@ internal sealed class FatalErrorScenario : Scenario
             Variant.StackOverflow => ("MenuBuilder", CycleOfCategories(), new JsonObject
             {
                 ["exceptionType"] = typeof(StackOverflowException).FullName,
-                ["recursion"] = new JsonArray($"{BreadcrumbsType}.Trail", $"{BreadcrumbsType}.Prefix"),
+                ["recursion"] = new JsonArray($"{BreadcrumbsType}.Prefix", $"{BreadcrumbsType}.Trail"),
             }),
             Variant.FailFast => ("LedgerPoster", PostOutOfBalance(out JournalBatch batch), new JsonObject
             {

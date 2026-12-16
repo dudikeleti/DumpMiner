@@ -168,7 +168,9 @@ public sealed class DecompileReportTests
     public void An_async_methods_lines_are_found_by_its_state_machines_IL(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        Assert.SkipUnless(corpusCase.Scenario == "deadlock", "One scenario is enough: every dump holds the whole program.");
+        // One scenario is enough: every dump of .NET holds the whole program. The program of .NET Framework is a smaller
+        // one, without the quote client.
+        Assert.SkipUnless(corpusCase.Scenario == "deadlock" && !corpusCase.IsNetFramework, "The deadlock scenario of .NET.");
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         using var module = new PEFile(AppModuleFile(session));
         MetadataReader metadata = module.Metadata;

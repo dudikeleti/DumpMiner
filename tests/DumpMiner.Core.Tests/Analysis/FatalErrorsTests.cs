@@ -22,7 +22,16 @@ public sealed class FatalErrorsTests
         // Innermost first: Trail calls Prefix, which calls Trail.
         string[] stack = ["Shop.Category.get_Parent", .. Repeat(["Shop.Breadcrumbs.Prefix", "Shop.Breadcrumbs.Trail"], 20)];
 
-        Assert.Equal(["Shop.Breadcrumbs.Trail", "Shop.Breadcrumbs.Prefix"], FatalErrors.Recursion(stack));
+        Assert.Equal(["Shop.Breadcrumbs.Prefix", "Shop.Breadcrumbs.Trail"], FatalErrors.Recursion(stack));
+    }
+
+    [Fact]
+    public void A_cycle_is_named_the_same_wherever_the_stack_ran_out()
+    {
+        string[] calls = ["Shop.Tree.Visit", "Shop.Tree.Enter", "Shop.Tree.Visit", "Shop.Tree.Leave"];
+        string[][] stacks = [.. Enumerable.Range(0, calls.Length).Select(start => Repeat([.. calls[start..], .. calls[..start]], 10).ToArray())];
+
+        Assert.All(stacks, stack => Assert.Equal(["Shop.Tree.Enter", "Shop.Tree.Visit", "Shop.Tree.Leave"], FatalErrors.Recursion(stack)));
     }
 
     [Fact]
@@ -30,7 +39,7 @@ public sealed class FatalErrorsTests
     {
         string[] stack = [.. Repeat(["Shop.Tree.Visit", "Shop.Tree.Enter", "Shop.Tree.Visit", "Shop.Tree.Leave"], 10)];
 
-        Assert.Equal(["Shop.Tree.Leave", "Shop.Tree.Visit", "Shop.Tree.Enter"], FatalErrors.Recursion(stack));
+        Assert.Equal(["Shop.Tree.Enter", "Shop.Tree.Visit", "Shop.Tree.Leave"], FatalErrors.Recursion(stack));
     }
 
     [Fact]
@@ -39,7 +48,7 @@ public sealed class FatalErrorsTests
         // A short self-recursion at the top, then a long cycle of two methods.
         string[] stack = [.. Enumerable.Repeat("Shop.Log.Format", 3), .. Repeat(["Shop.Json.WriteObject", "Shop.Json.WriteValue"], 30)];
 
-        Assert.Equal(["Shop.Json.WriteValue", "Shop.Json.WriteObject"], FatalErrors.Recursion(stack));
+        Assert.Equal(["Shop.Json.WriteObject", "Shop.Json.WriteValue"], FatalErrors.Recursion(stack));
     }
 
     [Theory]
