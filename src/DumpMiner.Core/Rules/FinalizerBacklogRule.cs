@@ -51,7 +51,7 @@ internal sealed class FinalizerBacklogRule : IRule
 
         ClrHeap heap = context.Runtime.Heap;
         long queued = 0;
-        Dictionary<string, long> byType = new(StringComparer.Ordinal);
+        Dictionary<string, Queued> byType = new(StringComparer.Ordinal);
         foreach (ClrRoot root in heap.EnumerateFinalizerRoots())
         {
             if (++queued % CancellationInterval == 0)
@@ -59,7 +59,9 @@ internal sealed class FinalizerBacklogRule : IRule
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
-            CollectionsMarshal.GetValueRefOrAddDefault(byType, root.Object.Type?.Name ?? HeapGraph.UnknownType, out _)++;
+            Queued type = CollectionsMarshal.GetValueRefOrAddDefault(byType, root.Object.Type?.Name ?? HeapGraph.UnknownType, out _) ??= new();
+            type.Count++;
+            type.First.Add(root.Object.Address);
         }
 
         if (queued < MinQueued)
@@ -67,10 +69,10 @@ internal sealed class FinalizerBacklogRule : IRule
             return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"{Count(queued)} objects are ready for finalization; a backlog starts at {Count(MinQueued)}."));
         }
 
-        List<KeyValuePair<string, long>> types = [.. byType
-            .OrderByDescending(static t => t.Value)
+        List<KeyValuePair<string, Queued>> types = [.. byType
+            .OrderByDescending(static t => t.Value.Count)
             .ThenBy(static t => t.Key, StringComparer.Ordinal)
-            .Where((t, i) => i == 0 || t.Value * 100 >= queued * MinTypePercent)
+            .Where((t, i) => i == 0 || t.Value.Count * 100 >= queued * MinTypePercent)
             .Take(MaxTypes)];
 
         string queueId = context.AddEvidence(new CounterEvidence
@@ -82,10 +84,11 @@ internal sealed class FinalizerBacklogRule : IRule
         });
         List<string> typeIds = [.. types.Select(t => context.AddEvidence(new CounterEvidence
         {
-            Title = $"{Count(t.Value)} {t.Key} objects ready for finalization",
+            Title = $"{Count(t.Value.Count)} {t.Key} objects ready for finalization",
             Name = "finalization-queue-objects",
-            Value = t.Value,
+            Value = t.Value.Count,
             Unit = CounterUnit.Count,
+            Objects = t.Value.First.Objects(heap),
         }))];
 
         Finding? blocked = context.PriorFindings.FirstOrDefault(static f => f.Problem == BlockedFinalizer);
@@ -105,5 +108,13 @@ internal sealed class FinalizerBacklogRule : IRule
         {
             Links = blocked is null ? [] : [new CausalLink { From = blocked.Id, To = backlog.Id, Relation = CausalRelation.Causes }],
         };
+    }
+
+    /// <summary>The objects of one type in the finalization queue: how many, and the first by address.</summary>
+    private sealed class Queued
+    {
+        public long Count { get; set; }
+
+        public FirstAddresses First { get; } = new();
     }
 }

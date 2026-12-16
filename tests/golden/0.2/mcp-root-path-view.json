@@ -7,7 +7,8 @@
     "address": "0x7f3a2c01d2e8",
     "type": "Shop.CacheEntry",
     "size": 48,
-    "generation": "gen2"
+    "generation": "gen2",
+    "live": null
   },
   "live": true,
   "unscannedThreadStacks": 0,
@@ -41,7 +42,57 @@
         }
       ],
       "omittedAfter": null,
-      "signature": "05a8be1074ad9528"
+      "signature": "05a8be1074ad9528",
+      "thread": null,
+      "stackSlots": null,
+      "stackSlotsNote": null
+    },
+    {
+      "root": {
+        "kind": "stack",
+        "name": "stack of thread 4"
+      },
+      "length": 1,
+      "steps": [
+        {
+          "address": "0x7f3a2c01d2e8",
+          "type": "Shop.CacheEntry",
+          "field": null
+        }
+      ],
+      "omittedAfter": null,
+      "signature": "9c696bb08c07918e",
+      "thread": {
+        "managedThreadId": 4,
+        "osThreadId": 1749
+      },
+      "stackSlots": [
+        {
+          "frameIndex": 4,
+          "frame": "Shop.Ledger.Transfer",
+          "method": {
+            "name": "Shop.Ledger.Transfer",
+            "signature": "Shop.Ledger.Transfer(Shop.Account, Shop.Account)",
+            "module": "Shop.dll",
+            "metadataToken": "0x06000012",
+            "methodDesc": "0x7f2baa738bd0"
+          },
+          "stackPointer": "0x7f1eee119b10",
+          "instructionPointer": "0x7f2baa0b4492",
+          "root": {
+            "slot": "0x7f1eee119b80",
+            "register": "rbp-0x30",
+            "target": {
+              "address": "0x7f3a2c01d2e8",
+              "type": "Shop.CacheEntry"
+            },
+            "interior": false,
+            "pinned": false
+          },
+          "length": 1
+        }
+      ],
+      "stackSlotsNote": null
     }
   ],
   "redactions": {

@@ -13,7 +13,7 @@ namespace DumpMiner.Analysis;
 internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationToken)
 {
     /// <summary>How deep the fields of structs held inline are listed: a struct in a struct in a struct, and no deeper.</summary>
-    private const int MaxStructDepth = 3;
+    internal const int MaxStructDepth = 3;
 
     /// <summary>The initial capacity of a list of elements, so that reading all of a huge array grows it as it goes.</summary>
     private const int MaxInitialElements = 4096;
@@ -170,29 +170,40 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 : checkTarget ? At(heap, reference)?.Object ?? default
                 : heap.GetObject(reference);
             (string? targetAddress, string? objectType) = Describe(target);
-            return new ArrayElement { Index = index, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType, Fields = null };
+            return new ArrayElement { Index = index, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType, Fields = null, StructNote = null };
         }
 
         if (kind == ClrElementType.Struct && !(elementType?.IsEnum ?? false))
         {
-            IReadOnlyList<ObjectField>? fields = elementType is null || address == 0 ? null : Fields(elementType, address, interior: true);
-            return new ArrayElement { Index = index, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null, Fields = fields };
+            StructNote? note = elementType is null ? StructNote.TypeNotDescribed
+                : elementType.Fields.Length == 0 ? FieldlessNote(elementType)
+                : address == 0 ? StructNote.NotLocated
+                : null;
+            IReadOnlyList<ObjectField>? fields = note switch
+            {
+                null => Fields(elementType!, address, interior: true),
+                StructNote.NoFields => [],
+                _ => null,
+            };
+            return new ArrayElement { Index = index, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null, Fields = fields, StructNote = note };
         }
 
         (string? value, string? member) = address == 0 ? (null, null) : Value(kind, elementType, address);
-        return new ArrayElement { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = member, Address = null, ObjectType = null, Fields = null };
+        return new ArrayElement { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = member, Address = null, ObjectType = null, Fields = null, StructNote = null };
     }
 
-    private void AddFields(List<ObjectField> fields, List<int>? sizes, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth)
+    // declaredBy: for the fields of a struct held inline, the type that declares the field holding the struct, when the
+    // object has another field of its name.
+    private void AddFields(List<ObjectField> fields, List<int>? sizes, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth, string? declaredBy = null)
     {
-        // A field can hide a base type's field of the same name; then both say which type declares them. A struct has
-        // no base type, so only an object's own fields can.
+        // A field can hide a base type's field of the same name; then both say which type declares them, and so do the
+        // fields of a struct either holds. A struct has no base type, so only an object's own fields can.
         HashSet<string>? hidden = interior ? null : HiddenNames(type);
         foreach (ClrInstanceField field in type.Fields)
         {
             string fieldName = HeapGraph.FieldName(field.Name);
             string name = prefix + fieldName;
-            string? declaringType = hidden?.Contains(fieldName) == true ? field.ContainingType?.Name : null;
+            string? declaringType = hidden?.Contains(fieldName) == true ? field.ContainingType?.Name : declaredBy;
             ClrType? fieldType = field.Type;
             ulong at = field.GetAddress(address, interior);
             int offset = (int)(at - start);
@@ -203,32 +214,41 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 // placeholders depending on which types it has already met, so the name would depend on what was read
                 // before. The referenced object's own type is exact.
                 (string? targetAddress, string? objectType) = Describe(field.ReadObject(address, interior));
-                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = null, Offset = offset, Token = token, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
+                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = null, Offset = offset, Token = token, Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
                 sizes?.Add(_memory.PointerSize);
             }
             else if (field.ElementType == ClrElementType.Struct && !(fieldType?.IsEnum ?? false))
             {
-                int listed = fields.Count;
-                if (fieldType is not null && depth < MaxStructDepth)
+                // A struct is listed as its fields; one nested too deep, of a type the dump does not describe, or without
+                // fields appears whole, with why.
+                StructNote? note = fieldType is null ? StructNote.TypeNotDescribed
+                    : fieldType.Fields.Length == 0 ? FieldlessNote(fieldType)
+                    : depth >= MaxStructDepth ? StructNote.TooDeep
+                    : null;
+                if (note is null)
                 {
-                    AddFields(fields, sizes, fieldType, at, interior: true, start, name + ".", depth + 1);
+                    AddFields(fields, sizes, fieldType!, at, interior: true, start, name + ".", depth + 1, declaringType);
                 }
-
-                // A struct nested too deep, of a type the dump does not describe, or without fields appears whole.
-                if (fields.Count == listed)
+                else
                 {
-                    fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Offset = offset, Token = token, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null });
-                    sizes?.Add(fieldType is { Fields.Length: 0 } ? EmptyStruct : 0);
+                    fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Offset = offset, Token = token, Kind = ObjectValueKind.Struct, StructNote = note, Value = null, EnumMember = null, Address = null, ObjectType = null });
+                    sizes?.Add(note == StructNote.NoFields ? EmptyStruct : 0);
                 }
             }
             else
             {
                 (string? value, string? member) = Value(field.ElementType, fieldType, at);
-                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Offset = offset, Token = token, Kind = ObjectValueKind.Value, Value = value, EnumMember = member, Address = null, ObjectType = null });
+                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Offset = offset, Token = token, Kind = ObjectValueKind.Value, StructNote = null, Value = value, EnumMember = member, Address = null, ObjectType = null });
                 sizes?.Add(SizeOf(ValueKind(field.ElementType, fieldType)));
             }
         }
     }
+
+    /// <summary>
+    /// Why a struct type that lists no fields shows none: it has none, or, without a method table, the runtime never
+    /// described it, as for a type ClrMD knows only from metadata.
+    /// </summary>
+    private static StructNote FieldlessNote(ClrType type) => type.MethodTable == 0 ? StructNote.TypeNotDescribed : StructNote.NoFields;
 
     /// <summary>Names, as reports show them, that more than one of the type's fields has; null when there are none.</summary>
     private static HashSet<string>? HiddenNames(ClrType type)

@@ -26,12 +26,16 @@ internal static class VerdictBuilder
             // NativeAOT compiles a .NET program to native code with a runtime of its own, which ClrMD cannot read.
             null => "The dump could not be analysed: it holds no CoreCLR or .NET Framework runtime, the runtimes DumpMiner reads. A native program has none, and neither has a .NET program published with NativeAOT.",
             // Readers take an unanalysed dump for a damaged one; each text says what would let the analysis run instead.
-            // Only DacNotFound names the dump as a possible cause, because a dump cut short is reported that way; where
-            // the DAC was there to be had, the text says outright that the dump is not at fault.
+            // Only the texts whose cause can be damage name the dump; where the DAC was there to be had, the text says
+            // outright that the dump is not at fault. Each claims only the lookups that were made.
+            { ErrorCode: RuntimeOpenError.DumpTruncated } =>
+                "The dump was not analysed: the dump file is incomplete, shorter than its own headers describe, as when a copy or download stops early. Copy it again, or take a new dump.",
+            { ErrorCode: RuntimeOpenError.RuntimeNotIdentified } =>
+                $"The dump was not analysed: it does not record which .NET build it holds, so DumpMiner could not match {Dac}, on this machine, and could not ask the symbol servers for it. That happens with a damaged dump. The command-line tool can still analyse it when given the DAC of the same .NET build with --dac.",
             { ErrorCode: RuntimeOpenError.DacUnavailableOffline } =>
                 $"The dump was not analysed: this machine does not have {Dac}, and downloads are off. {NotTheDump} Allowing the download, or opening the dump on a machine with the same .NET build, such as the one that made it, can let DumpMiner analyse it.",
             { ErrorCode: RuntimeOpenError.DacNotFound } =>
-                $"The dump was not analysed: neither this machine nor the symbol servers have {Dac}. That happens with a .NET build that Microsoft did not publish, such as one built from source, and then a machine with the same build can analyse the dump; it also happens with a dump that was cut short or damaged, so check that the dump is complete.",
+                $"The dump was not analysed: neither this machine nor the symbol servers have {Dac}. That happens with a .NET build that Microsoft did not publish, such as one built from source, and then a machine with the same build can analyse the dump; it also happens with a damaged dump.",
             { ErrorCode: RuntimeOpenError.DacFetchFailed } =>
                 $"The dump was not analysed: {Dac}, could not be downloaded, or its downloaded copy could not be used. {NotTheDump} Opening it again once this machine can reach the symbol server, the site DumpMiner downloads the DAC from (it sends only the runtime's build ID), or on a machine with the same .NET build, can let DumpMiner analyse it.",
             { ErrorCode: RuntimeOpenError.DacSignatureRejected } => $"The dump was not analysed: {Dac}, failed the signature check, so DumpMiner did not load it. {NotTheDump}",
@@ -78,14 +82,10 @@ internal static class VerdictBuilder
         string scope = Scope(dump);
         if (findings.Count == 0)
         {
-            int ruledOut = runs.Count(r => r.Outcome == RuleOutcome.RuledOut);
-            int notChecked = runs.Count(r => r.Outcome is not (RuleOutcome.RuledOut or RuleOutcome.Found or RuleOutcome.Inconclusive));
-            string tally = notChecked > 0
-                ? string.Create(CultureInfo.InvariantCulture, $"Ruled out {ruledOut} of {runs.Count} problems; {notChecked} not checked.")
-                : string.Create(CultureInfo.InvariantCulture, $"Ruled out {ruledOut} of {runs.Count} problems.");
+            string tally = Tally(runs);
             return undecided is { Clause: var clause, Remedy: var remedy }
                 ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. No known problem was found, but {clause}. {tally}{remedy}{scope}", FindingIds = [] }
-                : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the rules look for were checked, so this does not show that the process is healthy.{scope}", FindingIds = [] };
+                : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the checks look for were checked, so this does not show that the process is healthy.{scope}", FindingIds = [] };
         }
 
         Finding best = findings
@@ -103,9 +103,34 @@ internal static class VerdictBuilder
         };
         string rest = (undecided is { Clause: var undecidedClause, Remedy: var undecidedRemedy } ? $"{others} {undecidedClause}.{undecidedRemedy}" : others) + scope;
 
-        return best is { Role: FindingRole.Cause, Confidence: Confidence.High }
-            ? new Verdict { Kind = VerdictKind.Diagnosed, Text = best.Message.Text + rest, FindingIds = [best.Id] }
-            : new Verdict { Kind = VerdictKind.Inconclusive, Text = $"{LeadOf(best)}, not proven: {best.Message.Text} {WhyNotProven(best)}{rest}", FindingIds = [best.Id] };
+        return best switch
+        {
+            { Role: FindingRole.Cause, Confidence: Confidence.High } => new Verdict { Kind = VerdictKind.Diagnosed, Text = best.Message.Text + rest, FindingIds = [best.Id] },
+            // A fact is not a lead to a cause: naming it as one, beside a high confidence, read as a problem not yet proven.
+            { Role: FindingRole.Info } => new Verdict { Kind = VerdictKind.Inconclusive, Text = $"No cause was found. A fact worth knowing: {best.Message.Text}{rest}", FindingIds = [best.Id] },
+            _ => new Verdict { Kind = VerdictKind.Inconclusive, Text = $"{LeadOf(best)}, not proven: {best.Message.Text} {WhyNotProven(best)}{rest}", FindingIds = [best.Id] },
+        };
+    }
+
+    // The checks that did not decide are counted by the clauses that say why, so the tally counts only the others.
+    private static string Tally(IReadOnlyList<RuleRun> runs)
+    {
+        int ruledOut = runs.Count(static r => r.Outcome == RuleOutcome.RuledOut);
+        int notApplicable = runs.Count(static r => r.Outcome == RuleOutcome.NotApplicable);
+        int skipped = runs.Count(static r => r.Outcome == RuleOutcome.Skipped);
+        List<string> rest = [];
+        if (notApplicable > 0)
+        {
+            rest.Add(string.Create(CultureInfo.InvariantCulture, $"{notApplicable} {(notApplicable == 1 ? "does" : "do")} not apply to this dump"));
+        }
+
+        if (skipped > 0)
+        {
+            rest.Add(string.Create(CultureInfo.InvariantCulture, $"{skipped} {(skipped == 1 ? "was" : "were")} left out by the cost limit"));
+        }
+
+        string ruled = string.Create(CultureInfo.InvariantCulture, $"Ruled out {ruledOut} of {runs.Count} checks");
+        return rest.Count == 0 ? $"{ruled}." : $"{ruled}; {string.Join(", and ", rest)}.";
     }
 
     // The rules analyse one runtime, and a verdict that does not say which would pass for the whole process: with more
@@ -134,6 +159,8 @@ internal static class VerdictBuilder
         { ErrorCode: RuntimeOpenError.DacUnavailableOffline } => $"which DumpMiner could not read, because this machine does not have {ItsDac} and downloads are off",
         { ErrorCode: RuntimeOpenError.DacFetchFailed } => $"which DumpMiner could not read, because {ItsDac} could not be downloaded, or its downloaded copy could not be used",
         { ErrorCode: RuntimeOpenError.DacSignatureRejected } => $"which DumpMiner could not read, because {ItsDac} failed the signature check",
+        { ErrorCode: RuntimeOpenError.RuntimeNotIdentified } => "which DumpMiner could not read, because the dump does not record its .NET build, so its DAC could not be found",
+        { ErrorCode: RuntimeOpenError.DumpTruncated } => "which DumpMiner did not read, because the dump file is shorter than its own headers describe",
         { Error: var error } => $"which DumpMiner could not read: {ItsDac} could not open it ({error!.TrimEnd('.')})",
     };
 
@@ -154,7 +181,6 @@ internal static class VerdictBuilder
         { Role: FindingRole.Symptom } => "It shows what went wrong, but no check found the cause.",
         { Role: FindingRole.Contributing } => "It makes a failure worse or more likely, but no check found the cause.",
         { Role: FindingRole.Separate } => "It is a problem of its own, and no check found the cause of a failure.",
-        { Role: FindingRole.Info } => "It is a fact worth knowing, not a problem.",
         _ => "No check proved it to be the cause.",
     };
 
@@ -166,32 +192,50 @@ internal static class VerdictBuilder
         {
             List<string> clauses = [];
             List<string> remedies = [];
-            int inconclusive = runs.Count(r => r.Outcome == RuleOutcome.Inconclusive);
+            int inconclusive = runs.Count(static r => r is { Outcome: RuleOutcome.Inconclusive, ReasonCode: not OutcomeReason.RuntimeNotSupported });
             if (inconclusive > 0)
             {
                 // The rules analyse one runtime, and its heap state maps every heap access to the same shortfall; rules
                 // that read the process's memory map can add a second one.
                 List<OutcomeReason> shortfalls = [.. runs
-                    .Where(static r => r.Outcome == RuleOutcome.Inconclusive)
+                    .Where(static r => r is { Outcome: RuleOutcome.Inconclusive, ReasonCode: not OutcomeReason.RuntimeNotSupported })
                     .Select(static r => r.ReasonCode ?? throw new UnreachableException("The runner gives every inconclusive rule a reason."))
                     .Distinct()];
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} problems could not be checked fully and may be present, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} checks could not decide, so {(inconclusive == 1 ? "its problem" : "their problems")} may be present, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
                 remedies.AddRange(shortfalls.Select(heap.Remedy).OfType<string>().Distinct());
+            }
+
+            // A check that does not read the runtime never looked, so its problem is not ruled out; another dump cannot help.
+            int unsupported = runs.Count(static r => r is { Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.RuntimeNotSupported });
+            if (unsupported > 0)
+            {
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{unsupported} of {runs.Count} checks could not be done, because {(unsupported == 1 ? "it does" : "they do")} not read this .NET runtime's data"));
             }
 
             // A rule cut off by the time limit or an engine crash was never decided either, so the verdict must not read as clean.
             int timedOut = runs.Count(r => r.ReasonCode == OutcomeReason.TimeLimit);
             if (timedOut > 0)
             {
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{timedOut} of {runs.Count} problems were not checked, because the analysis ran past its time limit"));
-                remedies.Add("To check them, analyse the dump again with a larger time limit, or with only the rules that were cut off.");
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{timedOut} of {runs.Count} checks did not finish, because the analysis ran past its time limit"));
+                remedies.Add("A longer time limit can check them.");
             }
 
+            // Each surface offers its own way to leave a check out, so the remedy names the check, not the control.
             int crashed = runs.Count(r => r.ReasonCode == OutcomeReason.EngineCrashed);
             if (crashed > 0)
             {
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{crashed} of {runs.Count} problems were not checked, because the analysis engine stopped, usually because the runtime's DAC crashed on a damaged dump"));
-                remedies.Add("Analysing the dump again with only the rules that did not run may check them.");
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{crashed} of {runs.Count} checks did not finish, because the analysis engine stopped, usually because the runtime's DAC crashed on a damaged dump"));
+                remedies.Add(runs.FirstOrDefault(static r => r is { Outcome: RuleOutcome.Failed, ReasonCode: OutcomeReason.EngineCrashed }) is { } stopper
+                    ? $"Leaving out the check that stopped the engine ({stopper.Title}) can check the others."
+                    : "Analysing the dump again may check them.");
+            }
+
+            RuleRun[] exhausted = [.. runs.Where(static r => r.ReasonCode == OutcomeReason.ResourceLimit)];
+            if (exhausted.Length > 0)
+            {
+                string what = exhausted.All(OutOfResources.RanOutOfMemory) ? "memory" : exhausted.Any(OutOfResources.RanOutOfMemory) ? "memory or stack space" : "stack space";
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{exhausted.Length} of {runs.Count} checks did not finish, because DumpMiner ran out of {what} while they ran"));
+                remedies.Add(what == "stack space" ? "This is a limit of DumpMiner, not a bug." : "This is a limit, not a bug: analysing the dump on a machine with more memory can check them.");
             }
 
             // A rule that threw, or that the caller cancelled, did not decide its problem either.
@@ -200,22 +244,22 @@ internal static class VerdictBuilder
             {
                 string names = failed switch
                 {
-                    [var only] => $"rule {only}",
-                    { Length: <= NamedFailures } => $"rules {string.Join(", ", failed[..^1])} and {failed[^1]}",
-                    _ => string.Create(CultureInfo.InvariantCulture, $"rules {string.Join(", ", failed[..NamedFailures])} and {failed.Length - NamedFailures} others"),
+                    [var only] => only,
+                    { Length: <= NamedFailures } => $"{string.Join(", ", failed[..^1])} and {failed[^1]}",
+                    _ => string.Create(CultureInfo.InvariantCulture, $"{string.Join(", ", failed[..NamedFailures])} and {failed.Length - NamedFailures} others"),
                 };
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{failed.Length} of {runs.Count} problems were not checked, because {names} failed"));
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{failed.Length} of {runs.Count} checks failed ({names})"));
             }
 
             int cancelled = runs.Count(static r => r.Outcome == RuleOutcome.Cancelled && !StoppedByLimitOrCrash(r));
             if (cancelled > 0)
             {
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{cancelled} of {runs.Count} problems were not checked, because the analysis was cancelled"));
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{cancelled} of {runs.Count} checks did not finish, because the analysis was cancelled"));
             }
 
             return clauses.Count == 0 ? null : new(string.Join(", and ", clauses), string.Concat(remedies.Select(r => $" {r}")));
         }
 
-        private static bool StoppedByLimitOrCrash(RuleRun run) => run.ReasonCode is OutcomeReason.TimeLimit or OutcomeReason.EngineCrashed;
+        private static bool StoppedByLimitOrCrash(RuleRun run) => run.ReasonCode is OutcomeReason.TimeLimit or OutcomeReason.EngineCrashed or OutcomeReason.ResourceLimit;
     }
 }

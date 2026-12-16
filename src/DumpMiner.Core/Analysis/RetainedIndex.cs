@@ -10,22 +10,24 @@ namespace DumpMiner.Analysis;
 /// are not obvious. Most objects of a heap have a single referrer and lead only to such objects: these dead ends form
 /// trees, each hangs from its only referrer, which dominates it, and they dominate nothing outside their tree. They are
 /// left out of the dominator computation, which runs on the remaining kept nodes, and their sizes are added to the
-/// kept node they hang from. The result is the same as on the whole graph, for a fraction of the memory.
+/// kept node they hang from. The result is the same as on the whole graph, for a fraction of the memory. Its arrays are
+/// memory-mapped when large (<see cref="LargeArray{T}"/>), so a heap of shared structures, such as a cache with an index
+/// and a recency list, can be paged out; dispose it to release them.
 /// </summary>
-internal sealed class RetainedIndex
+internal sealed class RetainedIndex : IDisposable
 {
     private const int CancellationInterval = 1 << 16;
 
     private readonly CompressedGraph _graph;
     private readonly Func<int, long> _size;
-    private readonly ulong[] _dead;
-    private readonly ulong[] _kept;
-    private readonly int[] _keptRanks;
-    private readonly int[] _keptNodes;
-    private readonly long[] _retained;
-    private (int[] Offsets, int[] Children)? _keptChildren;
+    private readonly LargeArray<ulong> _dead;
+    private readonly LargeArray<ulong> _kept;
+    private readonly LargeArray<int> _keptRanks;
+    private readonly LargeArray<int> _keptNodes;
+    private readonly LargeArray<long> _retained;
+    private CompressedGraph? _keptChildren;
 
-    private RetainedIndex(CompressedGraph graph, Func<int, long> size, ulong[] dead, ulong[] kept, int[] keptRanks, int[] keptNodes, DominatorTree tree, long[] retained)
+    private RetainedIndex(CompressedGraph graph, Func<int, long> size, LargeArray<ulong> dead, LargeArray<ulong> kept, LargeArray<int> keptRanks, LargeArray<int> keptNodes, DominatorTree tree, LargeArray<long> retained)
     {
         _graph = graph;
         _size = size;
@@ -47,16 +49,16 @@ internal sealed class RetainedIndex
     public int KeptCount => _keptNodes.Length;
 
     /// <summary>The retained size of node 0: the size of every reachable node.</summary>
-    public long TotalBytes => _retained.Length > 0 ? _retained[0] : 0;
+    public long TotalBytes => _retained.Length > 0 ? _retained.Span[0] : 0;
 
     /// <summary>Whether the node is reachable, has a single referrer and leads only to such nodes.</summary>
-    public bool IsDeadEnd(int node) => Get(_dead, node);
+    public bool IsDeadEnd(int node) => Get(_dead.Span, node);
 
     /// <summary>The number of a kept node in <see cref="Tree"/>; -1 for a dead end or an unreachable node.</summary>
-    public int KeptNumber(int node) => Get(_kept, node) ? _keptRanks[node >> 6] + BitOperations.PopCount(_kept[node >> 6] & ((1UL << (node & 63)) - 1)) : -1;
+    public int KeptNumber(int node) => NumberOfKept(_kept.Span, _keptRanks.Span, node);
 
     /// <summary>The node of a kept number.</summary>
-    public int KeptNode(int number) => _keptNodes[number];
+    public int KeptNode(int number) => _keptNodes.Span[number];
 
     /// <summary>
     /// The immediate dominator of a node; <see cref="DominatorTree.None"/> for node 0 and unreachable nodes. For a dead
@@ -66,7 +68,7 @@ internal sealed class RetainedIndex
     {
         if (KeptNumber(node) is >= 0 and var number)
         {
-            return Tree.Dominator(number) is >= 0 and var dominator ? _keptNodes[dominator] : DominatorTree.None;
+            return Tree.Dominator(number) is >= 0 and var dominator ? _keptNodes.Span[dominator] : DominatorTree.None;
         }
 
         if (!IsDeadEnd(node))
@@ -93,7 +95,7 @@ internal sealed class RetainedIndex
 
     /// <summary>The bytes a node keeps alive by itself, its own size included; 0 for an unreachable node.</summary>
     public long Retained(int node) => KeptNumber(node) is >= 0 and var number
-        ? _retained[Tree.Number(number)]
+        ? _retained.Span[Tree.Number(number)]
         : IsDeadEnd(node) ? DeadEndBytes(node) : 0;
 
     /// <summary>
@@ -116,104 +118,137 @@ internal sealed class RetainedIndex
     /// <summary>Calls <paramref name="visit"/> for <paramref name="node"/> and every node it dominates, once each.</summary>
     public void VisitDominated(int node, Action<int> visit)
     {
-        ReadOnlySpan<int> offsets = _graph.Offsets;
-        ReadOnlySpan<int> targets = _graph.Targets;
-        (int[] childOffsets, int[] children) = _keptChildren ??= KeptChildren(Tree);
+        CompressedGraph children = _keptChildren ??= KeptChildren(Tree);
         Stack<int> kept = [];
         kept.Push(node);
-        List<(int Next, int End)> path = [];
+        using var path = new LargeList<Frame>();
         while (kept.TryPop(out int top))
         {
             visit(top);
             if (KeptNumber(top) is >= 0 and var number)
             {
-                foreach (int child in children.AsSpan(childOffsets[number], childOffsets[number + 1] - childOffsets[number]))
+                foreach (int child in children.Successors(number))
                 {
-                    kept.Push(_keptNodes[child]);
+                    kept.Push(_keptNodes.Span[child]);
                 }
             }
 
             // The dead ends below it: below a dead end there are only dead ends, each with a single referrer.
+            ReadOnlySpan<int> offsets = _graph.Offsets;
+            ReadOnlySpan<int> targets = _graph.Targets;
             path.Clear();
-            path.Add((offsets[top], offsets[top + 1]));
+            path.Add(new Frame(offsets[top], offsets[top + 1]));
             while (path.Count > 0)
             {
-                int last = path.Count - 1;
-                (int next, int end) = path[last];
-                if (next == end)
+                ref Frame frame = ref path[path.Count - 1];
+                if (frame.Next == frame.End)
                 {
-                    path.RemoveAt(last);
+                    path.RemoveLast();
                     continue;
                 }
 
-                path[last] = (next + 1, end);
-                int child = targets[next];
+                int child = targets[frame.Next++];
                 if (IsDeadEnd(child))
                 {
                     visit(child);
-                    path.Add((offsets[child], offsets[child + 1]));
+                    path.Add(new Frame(offsets[child], offsets[child + 1]));
                 }
             }
+        }
+    }
+
+    public void Dispose()
+    {
+        _keptChildren?.Dispose();
+        Tree.Dispose();
+        foreach (IDisposable array in (IDisposable[])[_dead, _kept, _keptRanks, _keptNodes, _retained])
+        {
+            array.Dispose();
         }
     }
 
     // The children of each kept node in the dominator tree, by kept number.
-    private static (int[] Offsets, int[] Children) KeptChildren(DominatorTree tree)
+    private static CompressedGraph KeptChildren(DominatorTree tree)
     {
-        int[] offsets = new int[tree.NodeCount + 1];
-        foreach (int number in tree.Preorder)
+        LargeArray<int>? offsetStorage = null;
+        LargeArray<int>? childStorage = null;
+        try
         {
-            if (tree.Dominator(number) is >= 0 and var parent)
+            offsetStorage = LargeArray<int>.Create(tree.NodeCount + 1);
+            Span<int> offsets = offsetStorage.Span;
+            foreach (int number in tree.Preorder)
             {
-                offsets[parent + 1]++;
+                if (tree.Dominator(number) is >= 0 and var parent)
+                {
+                    offsets[parent + 1]++;
+                }
             }
-        }
 
-        for (int i = 1; i < offsets.Length; i++)
-        {
-            offsets[i] += offsets[i - 1];
-        }
-
-        int[] children = new int[offsets[^1]];
-        int[] next = offsets[..^1];
-        foreach (int number in tree.Preorder)
-        {
-            if (tree.Dominator(number) is >= 0 and var parent)
+            for (int i = 1; i < offsets.Length; i++)
             {
-                children[next[parent]++] = number;
+                offsets[i] += offsets[i - 1];
             }
-        }
 
-        return (offsets, children);
+            // Each parent's offset serves as its write position, which leaves it at the next parent's start.
+            childStorage = LargeArray<int>.Create(offsets[^1]);
+            Span<int> children = childStorage.Span;
+            foreach (int number in tree.Preorder)
+            {
+                if (tree.Dominator(number) is >= 0 and var parent)
+                {
+                    children[offsets[parent]++] = number;
+                }
+            }
+
+            for (int i = offsets.Length - 1; i > 0; i--)
+            {
+                offsets[i] = offsets[i - 1];
+            }
+
+            offsets[0] = 0;
+            var graph = new CompressedGraph(offsetStorage.Memory, childStorage.Memory, new ReferenceGraph.Storage(offsetStorage, childStorage));
+            (offsetStorage, childStorage) = (null, null);
+            return graph;
+        }
+        finally
+        {
+            ((IDisposable?)offsetStorage)?.Dispose();
+            ((IDisposable?)childStorage)?.Dispose();
+        }
     }
 
     /// <summary>The total size of a dead end and the dead ends below it.</summary>
-    public long DeadEndBytes(int node) => TreeBytes(_graph.Offsets, _graph.Targets, node, _size, []);
+    public long DeadEndBytes(int node)
+    {
+        if (_graph.Offsets[node] == _graph.Offsets[node + 1])
+            return _size(node);
+
+        using var path = new LargeList<Frame>();
+        return TreeBytes(_graph.Offsets, _graph.Targets, node, _size, path);
+    }
 
     // The total size of a tree of dead ends: below a dead end there are only dead ends, each with a single referrer,
     // so no node is seen twice. The search keeps one frame per level, so a huge array costs one frame, not one per
     // element.
-    private static long TreeBytes(ReadOnlySpan<int> offsets, ReadOnlySpan<int> targets, int node, Func<int, long> size, List<(int Next, int End)> path)
+    private static long TreeBytes(ReadOnlySpan<int> offsets, ReadOnlySpan<int> targets, int node, Func<int, long> size, LargeList<Frame> path)
     {
         long bytes = size(node);
         path.Clear();
-        path.Add((offsets[node], offsets[node + 1]));
+        path.Add(new Frame(offsets[node], offsets[node + 1]));
         while (path.Count > 0)
         {
-            int top = path.Count - 1;
-            (int next, int end) = path[top];
-            if (next == end)
+            ref Frame frame = ref path[path.Count - 1];
+            if (frame.Next == frame.End)
             {
-                path.RemoveAt(top);
+                path.RemoveLast();
                 continue;
             }
 
-            path[top] = (next + 1, end);
-            int child = targets[next];
+            int child = targets[frame.Next++];
             bytes += size(child);
             if (offsets[child] < offsets[child + 1])
             {
-                path.Add((offsets[child], offsets[child + 1]));
+                path.Add(new Frame(offsets[child], offsets[child + 1]));
             }
         }
 
@@ -227,95 +262,142 @@ internal sealed class RetainedIndex
         ReadOnlySpan<int> targets = graph.Targets;
         int words = (nodeCount + 63) >> 6;
 
-        // Saturating count of referrers: once, or more than once.
-        ulong[] once = new ulong[words];
-        ulong[] more = new ulong[words];
-        foreach (int target in targets)
+        // Each array is released as soon as the computation no longer needs it; those the index keeps on failure.
+        LargeArray<ulong>? once = null, more = null, dead = null, kept = null;
+        LargeArray<int>? keptRanks = null, keptNodes = null, reducedOffsets = null, reducedTargets = null;
+        LargeArray<long>? deadBytes = null, retained = null;
+        DominatorTree? tree = null;
+        try
         {
-            ulong bit = 1UL << (target & 63);
-            if ((once[target >> 6] & bit) != 0)
+            // Saturating count of referrers: once, or more than once.
+            once = LargeArray<ulong>.Create(words);
+            more = LargeArray<ulong>.Create(words);
+            Span<ulong> onceBits = once.Span;
+            Span<ulong> moreBits = more.Span;
+            foreach (int target in targets)
             {
-                more[target >> 6] |= bit;
+                ulong bit = 1UL << (target & 63);
+                if ((onceBits[target >> 6] & bit) != 0)
+                {
+                    moreBits[target >> 6] |= bit;
+                }
+
+                onceBits[target >> 6] |= bit;
             }
 
-            once[target >> 6] |= bit;
-        }
+            dead = LargeArray<ulong>.Create(words);
+            kept = LargeArray<ulong>.Create(words);
+            FindDeadEnds(offsets, targets, onceBits, moreBits, dead.Span, reached: kept.Span, cancellationToken);
+            ((IDisposable)once).Dispose();
+            ((IDisposable)more).Dispose();
+            (once, more) = (null, null);
 
-        ulong[] dead = FindDeadEnds(offsets, targets, once, more, words, cancellationToken, out ulong[] reached);
-
-        // Kept: reached and not a dead end.
-        ulong[] kept = reached;
-        int[] keptRanks = new int[words];
-        int keptCount = 0;
-        for (int word = 0; word < words; word++)
-        {
-            kept[word] &= ~dead[word];
-            keptRanks[word] = keptCount;
-            keptCount += BitOperations.PopCount(kept[word]);
-        }
-
-        int[] keptNodes = new int[keptCount];
-        int[] reducedOffsets = new int[keptCount + 1];
-        int edgeCount = 0;
-        for (int word = 0, number = 0; word < words; word++)
-        {
-            for (ulong bits = kept[word]; bits != 0; bits &= bits - 1)
+            // Kept: reached and not a dead end.
+            Span<ulong> deadBits = dead.Span;
+            Span<ulong> keptBits = kept.Span;
+            keptRanks = LargeArray<int>.Create(words);
+            Span<int> ranks = keptRanks.Span;
+            int keptCount = 0;
+            for (int word = 0; word < words; word++)
             {
-                int node = (word << 6) + BitOperations.TrailingZeroCount(bits);
-                keptNodes[number++] = node;
-                foreach (int target in targets[offsets[node]..offsets[node + 1]])
+                keptBits[word] &= ~deadBits[word];
+                ranks[word] = keptCount;
+                keptCount += BitOperations.PopCount(keptBits[word]);
+            }
+
+            keptNodes = LargeArray<int>.Create(keptCount);
+            reducedOffsets = LargeArray<int>.Create(keptCount + 1);
+            Span<int> keptNodeSpan = keptNodes.Span;
+            Span<int> reducedOffsetSpan = reducedOffsets.Span;
+            int edgeCount = 0;
+            for (int word = 0, number = 0; word < words; word++)
+            {
+                for (ulong bits = keptBits[word]; bits != 0; bits &= bits - 1)
                 {
-                    if (!Get(dead, target))
+                    int node = (word << 6) + BitOperations.TrailingZeroCount(bits);
+                    keptNodeSpan[number++] = node;
+                    foreach (int target in targets[offsets[node]..offsets[node + 1]])
                     {
-                        edgeCount++;
+                        if (!Get(deadBits, target))
+                        {
+                            edgeCount++;
+                        }
+                    }
+
+                    reducedOffsetSpan[number] = edgeCount;
+                }
+            }
+
+            reducedTargets = LargeArray<int>.Create(edgeCount);
+            deadBytes = LargeArray<long>.Create(keptCount);
+            Span<int> reducedTargetSpan = reducedTargets.Span;
+            Span<long> deadByteSpan = deadBytes.Span;
+            using (var path = new LargeList<Frame>())
+            {
+                for (int number = 0, edge = 0; number < keptCount; number++)
+                {
+                    if ((number & (CancellationInterval - 1)) == 0)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
+
+                    int node = keptNodeSpan[number];
+                    foreach (int target in targets[offsets[node]..offsets[node + 1]])
+                    {
+                        if (!Get(deadBits, target))
+                        {
+                            reducedTargetSpan[edge++] = NumberOfKept(keptBits, ranks, target);
+                            continue;
+                        }
+
+                        deadByteSpan[number] += TreeBytes(offsets, targets, target, size, path);
                     }
                 }
-
-                reducedOffsets[number] = edgeCount;
             }
-        }
 
-        int[] reducedTargets = new int[edgeCount];
-        long[] deadBytes = new long[keptCount];
-        List<(int Next, int End)> path = [];
-        for (int number = 0, edge = 0; number < keptCount; number++)
+            using (var reduced = new CompressedGraph(reducedOffsets.Memory, reducedTargets.Memory, new ReferenceGraph.Storage(reducedOffsets, reducedTargets)))
+            {
+                (reducedOffsets, reducedTargets) = (null, null);
+                tree = DominatorTree.Compute(reduced, cancellationToken);
+            }
+
+            LargeArray<int> keptNodeArray = keptNodes;
+            LargeArray<long> deadByteArray = deadBytes;
+            retained = tree.SumOverDominated(number => size(keptNodeArray.Span[number]) + deadByteArray.Span[number]);
+            ((IDisposable)deadBytes).Dispose();
+            deadBytes = null;
+
+            var index = new RetainedIndex(graph, size, dead, kept, keptRanks, keptNodes, tree, retained);
+            (dead, kept, keptRanks, keptNodes, tree, retained) = (null, null, null, null, null, null);
+            return index;
+        }
+        finally
         {
-            if ((number & (CancellationInterval - 1)) == 0)
+            tree?.Dispose();
+            foreach (IDisposable? array in (IDisposable?[])[once, more, dead, kept, keptRanks, keptNodes, reducedOffsets, reducedTargets, deadBytes, retained])
             {
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-
-            int node = keptNodes[number];
-            foreach (int target in targets[offsets[node]..offsets[node + 1]])
-            {
-                if (!Get(dead, target))
-                {
-                    reducedTargets[edge++] = keptRanks[target >> 6] + BitOperations.PopCount(kept[target >> 6] & ((1UL << (target & 63)) - 1));
-                    continue;
-                }
-
-                deadBytes[number] += TreeBytes(offsets, targets, target, size, path);
+                array?.Dispose();
             }
         }
-
-        var tree = DominatorTree.Compute(new CompressedGraph(reducedOffsets, reducedTargets), cancellationToken);
-        long[] retained = tree.SumOverDominated(number => size(keptNodes[number]) + deadBytes[number]);
-        return new RetainedIndex(graph, size, dead, kept, keptRanks, keptNodes, tree, retained);
     }
+
+    // The number of a kept node: the kept nodes before its word, then those before it in its word.
+    private static int NumberOfKept(ReadOnlySpan<ulong> kept, ReadOnlySpan<int> ranks, int node) =>
+        Get(kept, node) ? ranks[node >> 6] + BitOperations.PopCount(kept[node >> 6] & ((1UL << (node & 63)) - 1)) : -1;
 
     // Depth-first search from node 0. A node is a dead end when it has a single referrer and every node it references
     // is a dead end, which is known when the node is left: a node still on the search path has a second referrer, the
     // edge that closes the cycle, so it is not one.
-    private static ulong[] FindDeadEnds(ReadOnlySpan<int> offsets, ReadOnlySpan<int> targets, ulong[] once, ulong[] more, int words, CancellationToken cancellationToken, out ulong[] reached)
+    private static void FindDeadEnds(ReadOnlySpan<int> offsets, ReadOnlySpan<int> targets, ReadOnlySpan<ulong> once, ReadOnlySpan<ulong> more, Span<ulong> dead, Span<ulong> reached, CancellationToken cancellationToken)
     {
-        ulong[] dead = new ulong[words];
-        reached = new ulong[words];
         if (offsets.Length <= 1)
         {
-            return dead;
+            return;
         }
 
-        List<Frame> path = [new(0, offsets[0])];
+        // A linked list of millions of objects is a path of millions of frames.
+        using var path = new LargeList<SearchFrame>();
+        path.Add(new SearchFrame(0, offsets[0]));
         Set(reached, 0);
         long steps = 0;
         while (path.Count > 0)
@@ -326,42 +408,42 @@ internal sealed class RetainedIndex
             }
 
             int top = path.Count - 1;
-            Frame frame = path[top];
+            ref SearchFrame frame = ref path[top];
             if (frame.Edge < offsets[frame.Node + 1])
             {
-                int target = targets[frame.Edge];
-                path[top] = frame with { Edge = frame.Edge + 1 };
+                int target = targets[frame.Edge++];
                 if (!Get(reached, target))
                 {
                     Set(reached, target);
-                    path.Add(new Frame(target, offsets[target]));
+                    path.Add(new SearchFrame(target, offsets[target]));
                 }
                 else if (!Get(dead, target))
                 {
-                    path[top] = path[top] with { LeadsToShared = true };
+                    frame.LeadsToShared = true;
                 }
 
                 continue;
             }
 
-            path.RemoveAt(top);
             int node = frame.Node;
-            if (node != 0 && !frame.LeadsToShared && Get(once, node) && !Get(more, node))
+            bool leadsToShared = frame.LeadsToShared;
+            path.RemoveLast();
+            if (node != 0 && !leadsToShared && Get(once, node) && !Get(more, node))
             {
                 Set(dead, node);
             }
             else if (top > 0)
             {
-                path[top - 1] = path[top - 1] with { LeadsToShared = true };
+                path[top - 1].LeadsToShared = true;
             }
         }
-
-        return dead;
     }
 
-    private static bool Get(ulong[] bits, int node) => (bits[node >> 6] & (1UL << (node & 63))) != 0;
+    private static bool Get(ReadOnlySpan<ulong> bits, int node) => (bits[node >> 6] & (1UL << (node & 63))) != 0;
 
-    private static void Set(ulong[] bits, int node) => bits[node >> 6] |= 1UL << (node & 63);
+    private static void Set(Span<ulong> bits, int node) => bits[node >> 6] |= 1UL << (node & 63);
 
-    private readonly record struct Frame(int Node, int Edge, bool LeadsToShared = false);
+    private record struct Frame(int Next, int End);
+
+    private record struct SearchFrame(int Node, int Edge, bool LeadsToShared = false);
 }

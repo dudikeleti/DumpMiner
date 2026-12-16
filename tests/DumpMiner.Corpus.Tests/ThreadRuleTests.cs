@@ -4,6 +4,7 @@
 using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
@@ -15,7 +16,7 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>Checks the rules that read thread stacks against the labels and facts of every corpus dump.</summary>
 public sealed class ThreadRuleTests
 {
-    private static readonly HashSet<string> ThreadRules = ["DM0002", "DM0003", "DM0004", "DM0005", "DM0006", "DM0007"];
+    private static readonly HashSet<string> ThreadRules = ["DM0002", "DM0003", "DM0004", "DM0005", "DM0006", "DM0007", "DM0013"];
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
@@ -44,10 +45,10 @@ public sealed class ThreadRuleTests
                     Assert.Fail($"{run.RuleId} missed {label.Problem} [{string.Join(", ", label.Subjects)}]: {run.Message}{Environment.NewLine}{threads}");
                 }
             });
-            RuleOutcome outcome = findings.Count > 0 ? RuleOutcome.Found
-                : run is { RuleId: "DM0007", Message: not RuleSupport.NoThreadPoolThreads } && corpusCase.IsNetFramework ? RuleOutcome.NotApplicable
-                : RuleOutcome.RuledOut;
-            Assert.Equal(outcome, run.Outcome);
+            (RuleOutcome, OutcomeReason?) outcome = findings.Count > 0 ? (RuleOutcome.Found, null)
+                : run is { RuleId: "DM0007", Message: not RuleSupport.NoThreadPoolThreads } && corpusCase.IsNetFramework ? (RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported)
+                : (RuleOutcome.RuledOut, null);
+            Assert.Equal(outcome, (run.Outcome, run.ReasonCode));
         });
     }
 
@@ -188,6 +189,236 @@ public sealed class ThreadRuleTests
         var findings = Assert.IsType<Detected>(result.Value).Findings;
         Assert.All(findings, finding => Assert.Contains(crashes, label => label.IsMatchedBy(finding)));
         Assert.All(crashes, label => Assert.Contains(findings, label.IsMatchedBy));
+
+        // Without a record the exception may still have been caught, so the sentence does not say that it ended the process,
+        // and the doubt adds only what the sentence does not say.
+        Assert.All(findings, finding =>
+        {
+            Assert.Equal("Thread {0} was stopped where it threw {1} in {2}, before any handler ran.", finding.Message.Template);
+            Assert.Equal("The dump does not record a crash, so a handler may still have caught the exception.", finding.Doubt);
+        });
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_fatal_error_is_reported_with_what_ended_the_process_and_not_as_an_exception(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Problem != "fatal-error")
+        {
+            return;
+        }
+
+        AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(
+            corpusCase.DumpPath,
+            new AnalysisOptions { RuleIds = new HashSet<string> { "DM0001", "DM0002", "DM0013" } },
+            TestContext.Current.CancellationToken);
+
+        JsonObject facts = corpusCase.Facts;
+        int thread = facts["thread"]!["managedThreadId"]!.GetValue<int>();
+        bool linux = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux";
+        Finding finding = Assert.Single(report.Findings);
+        Assert.Equal("DM0013", finding.RuleId);
+        Assert.Equal([finding.Id], report.Verdict.FindingIds);
+        Assert.Contains(AnalysisSubject.Thread(thread), finding.Subjects);
+        List<Evidence> cited = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+        FatalErrorEvidence fatal = Assert.Single(cited.OfType<FatalErrorEvidence>());
+        Assert.Equal(thread, fatal.Thread?.ManagedThreadId);
+        switch (corpusCase.Scenario)
+        {
+            case "stack-overflow":
+                Assert.Equal(FatalErrorKind.StackOverflow, fatal.Error);
+                if (linux)
+                {
+                    Assert.Equal([.. facts["recursion"]!.AsArray().Select(m => m!.GetValue<string>())], fatal.Recursion);
+                    Assert.Matches(@"^Thread \d+ ended the process with a stack overflow: .+ called each other in a cycle until the stack ran out, at least [\d,]+ frames deep\.$", finding.Message.Text);
+                }
+                else if (fatal.Recursion.Count > 0)
+                {
+                    // Where the walk stops before the recursion, it is read from return addresses, and must still be the right one.
+                    Assert.Equal([.. facts["recursion"]!.AsArray().Select(m => m!.GetValue<string>())], fatal.Recursion);
+                }
+
+                break;
+            case "fail-fast":
+                Assert.Equal(FatalErrorKind.FailFast, fatal.Error);
+                Assert.Equal(facts["caller"]!.GetValue<string>(), fatal.Caller?.Name);
+                Assert.Equal(facts["message"]!.GetValue<string>(), fatal.Message);
+                Assert.Contains(AnalysisSubject.Method(facts["caller"]!.GetValue<string>()), finding.Subjects);
+                Assert.Contains(AnalysisSubject.Type(facts["innerExceptionType"]!.GetValue<string>()), finding.Subjects);
+                Assert.Equal("Thread {0} ended the process: {1} called Environment.FailFast with the message \"{2}\" and the exception {3}.", finding.Message.Template);
+                break;
+            default:
+                Assert.Equal(FatalErrorKind.NativeCrash, fatal.Error);
+                Assert.Equal(facts["caller"]!.GetValue<string>(), fatal.Caller?.Name);
+                Assert.Equal(facts["nativeMethod"]!.GetValue<string>(), fatal.NativeMethod?.Name);
+                Assert.Contains(AnalysisSubject.Method(facts["caller"]!.GetValue<string>()), finding.Subjects);
+                break;
+        }
+
+        // A Linux core records the signal of the thread; the dumps the runtime writes on Windows record no crash.
+        if (linux)
+        {
+            Assert.Equal(Confidence.High, finding.Confidence);
+            Assert.Equal(facts["signal"]?.GetValue<int>() ?? 6, Assert.Single(cited.OfType<CrashEvidence>()).Signal);
+        }
+        else
+        {
+            Assert.Equal(Confidence.Medium, finding.Confidence);
+            Assert.Empty(cited.OfType<CrashEvidence>());
+        }
+
+        RuleRun unhandled = report.Rules.Single(r => r.RuleId == "DM0002");
+        Assert.Equal(RuleOutcome.RuledOut, unhandled.Outcome);
+        Assert.Contains("not with an exception that code threw", unhandled.Message, StringComparison.Ordinal);
+        Assert.Equal(RuleOutcome.RuledOut, report.Rules.Single(r => r.RuleId == "DM0001").Outcome);
+    }
+
+    // Only Linux dumps carry a crash record, so the path that Windows and macOS rely on is run on every OS.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Without_a_crash_record_the_runtimes_own_exception_finds_a_stack_overflow_and_a_fail_fast(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Problem != "fatal-error")
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        var state = new AnalysisState(session.Summary, session.Runtime!, TestContext.Current.CancellationToken);
+
+        IReadOnlyList<FatalError> found = FatalErrors.Find(CrashRecord.Unknown, state.Stacks, state.ExceptionOf, TestContext.Current.CancellationToken);
+
+        int thread = corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
+        switch (corpusCase.Scenario)
+        {
+            case "stack-overflow" or "fail-fast":
+                FatalError error = Assert.Single(found);
+                Assert.Equal(corpusCase.Scenario == "fail-fast" ? FatalErrorKind.FailFast : FatalErrorKind.StackOverflow, error.Kind);
+                Assert.Equal(thread, error.Activity?.Thread.ManagedThreadId);
+                Assert.False(error.Recorded);
+                break;
+            default:
+                // The runtime makes no exception for a crash in native code on Linux, so only the record shows it there.
+                if (corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux")
+                {
+                    Assert.Empty(found);
+                }
+                else
+                {
+                    Assert.Equal(FatalErrorKind.NativeCrash, Assert.Single(found).Kind);
+                }
+
+                break;
+        }
+    }
+
+    // A Windows minidump's exception record can be written at the first chance to handle the exception, so a native crash
+    // it names is reported as what the dump was written for, never as the end of the process. Linux cores record a
+    // signal instead, so the record is given to the state here, on the thread that crashed.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_native_crash_that_an_exception_record_names_is_not_said_to_have_ended_the_process(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "native-crash")
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        int threadId = corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
+        ClrThread thread = Assert.Single(session.Runtime!.Threads, t => t.IsAlive && t.ManagedThreadId == threadId);
+        var state = new AnalysisState(session.Summary, session.Runtime!, TestContext.Current.CancellationToken)
+        {
+            Crash = new CrashRecord(CrashRecordKind.Exception, thread.OSThreadId, 0xc0000005),
+        };
+        var rule = new FatalErrorRule();
+
+        RuleResult result = rule.Evaluate(new RuleContext(state, rule.Descriptor), TestContext.Current.CancellationToken);
+
+        Finding finding = Assert.Single(Assert.IsType<Detected>(result.Value).Findings);
+        Assert.Equal("The dump was written for {1} on thread {0}, in native code that {2} called through {3}.", finding.Message.Template);
+        Assert.Equal(
+            $"The dump was written for exception 0xc0000005 (an access violation) on thread {threadId}, in native code that {corpusCase.Facts["caller"]!.GetValue<string>()} called through {corpusCase.Facts["nativeMethod"]!.GetValue<string>()}.",
+            finding.Message.Text);
+        Assert.Equal(Confidence.Medium, finding.Confidence);
+        Assert.Equal("A tool can write a dump when an exception is raised, before native code that handles it runs, so the process may have gone on.", finding.Doubt);
+    }
+
+    // The stack walk of a stack overflow can stop before the recursion, as it does on Windows, where the recursion is then
+    // read from the return addresses on the stack alone: here the walk gets through, and both must show the same cycle.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Return_addresses_on_an_overflowed_stack_show_the_recursion_its_walk_shows(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "stack-overflow")
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        var state = new AnalysisState(session.Summary, session.Runtime!, TestContext.Current.CancellationToken);
+        int threadId = corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
+        ClrThread thread = Assert.Single(session.Runtime!.Threads, t => t.IsAlive && t.ManagedThreadId == threadId);
+        FatalError error = Assert.Single(state.FatalErrors);
+        string[] recursion = [.. corpusCase.Facts["recursion"]!.AsArray().Select(m => m!.GetValue<string>())];
+
+        (IReadOnlyList<string> methods, int returnAddresses) = Assert.NotNull(FatalErrors.ReadRecursion(thread, TestContext.Current.CancellationToken));
+
+        Assert.Equal(recursion, methods);
+        Assert.InRange(returnAddresses, FatalErrors.MinReadRepeats * recursion.Length, int.MaxValue);
+        if (error.Evidence.RecursionSource == RecursionSource.StackWalk)
+        {
+            Assert.Equal(error.Evidence.Recursion, methods);
+            Assert.Null(error.Evidence.ReturnAddresses);
+
+            // Each call of the cycle pushed one return address; the walk shows the calls the stack holds, up to 4,096 frames.
+            ThreadGroupEvidence walked = Assert.IsType<ThreadGroupEvidence>(state.Stacks.GroupOf(thread));
+            Assert.True(walked.FrameCountIsLowerBound ? returnAddresses >= walked.FrameCount - ClrMapping.MaxFrames : returnAddresses <= walked.FrameCount, $"{returnAddresses} return addresses, {walked.FrameCount} frames walked");
+        }
+        else
+        {
+            // Only on Windows does the walk stop before the recursion.
+            Assert.Equal("windows", corpusCase.Labels["dump"]!["os"]!.GetValue<string>());
+            Assert.Equal((RecursionSource.ReturnAddresses, returnAddresses), (error.Evidence.RecursionSource, error.Evidence.ReturnAddresses));
+            Assert.Equal(recursion, error.Evidence.Recursion);
+        }
+
+        // The finding says where the methods were read when the walk did not show them.
+        var read = new AnalysisState(session.Summary, session.Runtime!, TestContext.Current.CancellationToken)
+        {
+            FatalErrors = [error with { Evidence = error.Evidence with { Recursion = methods, RecursionSource = RecursionSource.ReturnAddresses, ReturnAddresses = returnAddresses } }],
+        };
+        var rule = new FatalErrorRule();
+        Finding finding = Assert.Single(Assert.IsType<Detected>(rule.Evaluate(new RuleContext(read, rule.Descriptor), TestContext.Current.CancellationToken).Value).Findings);
+        Assert.Equal(
+            $"Thread {threadId} ended the process with a stack overflow: {string.Join(" and ", recursion)} called each other in a cycle until the stack ran out. The stack walk stopped before the recursion, so the calls were read from {returnAddresses.ToString("N0", CultureInfo.InvariantCulture)} return addresses on the stack.",
+            finding.Message.Text);
+        Assert.All(recursion, method => Assert.Contains(AnalysisSubject.Method(method), finding.Subjects));
+        Assert.Equal(error.Recorded ? Confidence.High : Confidence.Medium, finding.Confidence);
+    }
+
+    // Stack memory holds stale values, so return addresses must never show a recursion that the stack does not hold.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Return_addresses_show_a_recursion_only_where_the_walk_shows_its_methods(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive))
+        {
+            if (FatalErrors.ReadRecursion(thread, TestContext.Current.CancellationToken) is not var (methods, returnAddresses))
+            {
+                continue;
+            }
+
+            HashSet<string> walked = [.. thread.EnumerateStackTrace().Where(f => f.Method is not null).Select(f => ClrMapping.MethodName(f.Method!))];
+            Assert.All(methods, method => Assert.Contains(method, walked));
+            Assert.True(corpusCase.Scenario == "stack-overflow", $"Thread {thread.ManagedThreadId}: {returnAddresses} return addresses into {string.Join(", ", methods)}");
+        }
     }
 
     [Theory]
@@ -217,7 +448,86 @@ public sealed class ThreadRuleTests
         Assert.Contains(new CausalLink { From = blocking.Id, To = starvation.Id, Relation = CausalRelation.Causes }, report.Links);
         var queued = Assert.IsType<CounterEvidence>(report.Evidence[starvation.EvidenceIds[0]]);
         Assert.Equal("queued-work-items", queued.Name);
-        Assert.InRange(queued.Value, 1, corpusCase.Facts["queuedWorkItems"]!.GetValue<int>());
+
+        // A scenario that queues work items of its own knows how many it queued; a web app's queues hold its requests'
+        // work, which the app does not count.
+        Assert.InRange(queued.Value, 1, corpusCase.Facts["queuedWorkItems"]?.GetValue<int>() ?? int.MaxValue);
+
+        // A task wait tells the pool that its thread blocks, and the pool's log shows that it added threads for it.
+        Assert.True(Counters(report, starvation).GetValueOrDefault("thread-pool-blocking-adjustments") >= 1, "The finding cites no thread the pool added for blocked tasks.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Starvation_by_threads_that_sleep_or_wait_for_io_names_their_methods_and_cites_the_pools_settings(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Problem != "thread-pool-starvation")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        var facts = corpusCase.Facts;
+        Finding starvation = Assert.Single(report.Findings, f => f.RuleId == "DM0007");
+        Dictionary<string, double> counters = Counters(report, starvation);
+        Assert.Equal(
+            facts["blockingMethods"]!.AsArray().Select(static m => AnalysisSubject.Method(m!.GetValue<string>())).OrderBy(static s => s.Id, StringComparer.Ordinal),
+            starvation.Subjects.OrderBy(static s => s.Id, StringComparer.Ordinal));
+        Assert.InRange(counters["queued-work-items"], 1, facts["queuedWorkItems"]!.GetValue<int>());
+        Assert.Equal(facts["minimumThreads"]!.GetValue<int>(), counters["thread-pool-minimum-threads"]);
+        Assert.True(counters["thread-pool-maximum-threads"] >= counters["thread-pool-minimum-threads"]);
+        Assert.InRange(counters["thread-pool-cpu-utilization"], 0, 100);
+        if (facts["runningMethod"] is null)
+        {
+            // Every thread holds its own: sleeping or reading does not tell the pool, so each thread past its minimum
+            // is one it added because work starved.
+            Assert.Equal(Confidence.High, starvation.Confidence);
+            Assert.Null(starvation.Doubt);
+            Assert.InRange(counters["thread-pool-threads"], facts["minimumBlockedThreads"]!.GetValue<int>(), double.MaxValue);
+            Assert.False(counters.ContainsKey("running-thread-pool-threads"));
+            Assert.True(
+                counters.GetValueOrDefault("thread-pool-starvation-adjustments") >= counters["thread-pool-threads"] - counters["thread-pool-minimum-threads"],
+                $"{starvation.Message.Text} Starvation adjustments: {counters.GetValueOrDefault("thread-pool-starvation-adjustments")}.");
+            Assert.False(counters.ContainsKey("thread-pool-blocking-adjustments"));
+        }
+        else
+        {
+            // Fewer threads block than run code: the finding counts both, with less confidence, which the starvation the
+            // pool logged raises.
+            int blocked = facts["blockedThreads"]!.GetValue<int>();
+            Assert.Equal(counters.GetValueOrDefault("thread-pool-starvation-adjustments") > 0 ? Confidence.Medium : Confidence.Low, starvation.Confidence);
+            Assert.NotNull(starvation.Doubt);
+            Assert.InRange(counters["running-thread-pool-threads"], Math.Max(blocked + 1, facts["minimumRunningThreads"]!.GetValue<int>()), double.MaxValue);
+            Assert.Equal(blocked + counters["running-thread-pool-threads"], counters["thread-pool-threads"]);
+            Assert.StartsWith(
+                string.Create(CultureInfo.InvariantCulture, $"The thread pool is starved: {blocked} of its {counters["thread-pool-threads"]} threads are blocked and {counters["running-thread-pool-threads"]} run code, none is idle"),
+                starvation.Message.Text,
+                StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Pool_threads_that_sleep_or_wait_for_io_count_as_blocked_but_idle_threads_and_an_empty_queue_rule_starvation_out(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (!corpusCase.Parsed.Scenario.TrapFor.Contains("thread-pool-starvation"))
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        RuleRun run = report.Rules.Single(r => r.RuleId == "DM0007");
+        // The consumers each hold a pool thread, and one more thread waits for them; the web app's trap awaits its calls
+        // and holds none.
+        int held = corpusCase.Facts["consumers"] is { } consumers ? consumers.GetValue<int>() + 1 : 0;
+        Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
+        Assert.Matches(
+            string.Create(CultureInfo.InvariantCulture, $@"^No work item waits in the thread pool's queues\. Queued work items: 0; thread-pool threads: \d+, blocked: {held}, running: 0, idle: [1-9]\d*\.$"),
+            run.Message);
     }
 
     [Theory]
@@ -367,7 +677,7 @@ public sealed class ThreadRuleTests
     public void Starvation_is_inconclusive_when_a_heap_walk_can_miss_objects(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (!BlocksPoolThreads(corpusCase))
+        if (!BlocksPoolThreads(corpusCase) && corpusCase.Problem != "thread-pool-starvation")
         {
             return;
         }
@@ -380,6 +690,31 @@ public sealed class ThreadRuleTests
         RuleResult result = rule.Evaluate(new RuleContext(new AnalysisState(partial, session.Runtime!, cancellationToken), rule.Descriptor), cancellationToken);
 
         Assert.Equal(OutcomeReason.HeapNotInDump, Assert.IsType<Inconclusive>(result.Value).Code);
+    }
+
+    // The corpus has .NET Framework dumps on Windows only: a .NET dump read as .NET Framework takes the same path.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Starvation_is_not_ruled_out_where_the_check_does_not_read_the_pool_s_queues(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (!BlocksPoolThreads(corpusCase) || corpusCase.IsNetFramework)
+        {
+            return;
+        }
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: cancellationToken);
+        DumpSummary framework = session.Summary with { Runtimes = [.. session.Summary.Runtimes.Select(r => r with { Kind = RuntimeKind.Framework })] };
+        var rule = new ThreadPoolStarvationRule();
+        using var state = new AnalysisState(framework, session.Runtime!, cancellationToken);
+
+        RuleResult result = rule.Evaluate(new RuleContext(state, rule.Descriptor), cancellationToken);
+
+        Inconclusive inconclusive = Assert.IsType<Inconclusive>(result.Value);
+        Assert.Equal(
+            (OutcomeReason.RuntimeNotSupported, "The thread pool's queues are not in the fields this check reads, as with .NET Framework, so thread-pool starvation is not ruled out."),
+            (inconclusive.Code, inconclusive.Reason));
     }
 
     [Theory]
@@ -395,7 +730,8 @@ public sealed class ThreadRuleTests
             return;
         }
 
-        bool crash = corpusCase.Labels["dump"]!["trigger"]!.GetValue<string>() == "crash";
+        // A fatal error ends the process without dispatching an exception, so nothing is marked.
+        bool crash = corpusCase.Labels["dump"]!["trigger"]!.GetValue<string>() == "crash" && corpusCase.Problem != "fatal-error";
         Assert.NotNull(exceptions);
         Assert.Equal(crash ? 1 : 0, exceptions.Values.Count(e => e.Unhandled));
         if (crash)
@@ -621,6 +957,10 @@ public sealed class ThreadRuleTests
 
     /// <summary>Whether the case blocks thread-pool threads on tasks, as opposed to a UI thread.</summary>
     private static bool BlocksPoolThreads(CorpusCase corpusCase) => corpusCase.Problem == "sync-over-async" && corpusCase.Facts["uiThread"] is null;
+
+    /// <summary>The counters a finding cites, by name.</summary>
+    private static Dictionary<string, double> Counters(AnalysisReport report, Finding finding) =>
+        finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>().ToDictionary(static c => c.Name, static c => c.Value);
 
     private static AnalysisReport Analyze(CorpusCase corpusCase) =>
         AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = ThreadRules }, TestContext.Current.CancellationToken);

@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { AnalysisReport, RuleCatalog } from '../host/protocol';
+import type { AnalysisReport, Finding, RuleCatalog } from '../host/protocol';
+import { DEFAULT_OPTIONS } from '../app/analysis-options';
+import { withoutCulprit } from './AnalyseAgain';
+import { FULL_DUMP } from './reasons';
 import golden from '../../../tests/golden/0.2/analysis-report.json';
 import goldenCatalog from '../../../tests/golden/0.2/rule-catalog.json';
 import { EvidenceBody } from './Evidence';
@@ -128,16 +132,16 @@ describe('Report', () => {
 
         const clean = verdictOf(
             'no-findings',
-            'No known problem was found. Ruled out 15 of 18 problems; 3 not checked. Only the problems the rules look for were checked, so this does not show that the process is healthy.',
+            'No known problem was found. Ruled out 16 of 19 checks; 3 were left out by the cost limit. Only the problems the checks look for were checked, so this does not show that the process is healthy.',
         );
         expect(clean).not.toContain('class="kind');
         const text = textOf(clean);
         expect(text.match(/No known problem/g)).toHaveLength(1);
         expect(text.match(/healthy/g)).toHaveLength(1);
 
-        expect(verdictOf('inconclusive', 'Inconclusive. No known problem was found, but 1 of 8 problems could not be checked fully.')).not.toContain(
-            'class="kind',
-        );
+        expect(
+            verdictOf('inconclusive', 'Inconclusive. No known problem was found, but 1 of 8 checks could not decide, so its problem may be present.'),
+        ).not.toContain('class="kind');
         expect(verdictOf('not-analyzed', 'The dump was not analysed: it was cut short.')).not.toContain('class="kind');
     });
 
@@ -243,6 +247,20 @@ describe('Report', () => {
         expect(text).toContain('Ruled out 1 of 8 checks');
     });
 
+    it('says that a check which does not read the runtime could not decide, and that another dump cannot help', () => {
+        const report = sample();
+        Object.assign(report, { status: 'partial' });
+        report.rules = report.rules.map((r) =>
+            r.outcome === 'ruled-out' ? { ...r, outcome: 'inconclusive', reasonCode: 'runtime-not-supported', title: 'Thread-pool starvation' } : r,
+        );
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text).toContain(
+            '1 check could not decide: it does not read the data of this kind of .NET runtime, such as .NET Framework. Another dump of the same process cannot decide either.',
+        );
+        expect(text).toContain('Thread-pool starvation');
+        expect(text).not.toContain('Ruled out');
+    });
+
     it('says that the checks cover only one runtime when another could not be read', () => {
         const report = sample();
         report.rules = report.rules.map((r) => ({ ...r, outcome: r.outcome === 'found' ? 'found' : 'ruled-out', reasonCode: null }));
@@ -281,5 +299,126 @@ describe('Report', () => {
         expect(markup).not.toContain('<img');
         // A GC state holds numbers and generations only; a counter shows its machine name only in the expert view.
         expect(textOf(markup).includes(MARKUP)).toBe(evidence.kind !== 'gc-state' && evidence.kind !== 'counter');
+    });
+
+    it('labels every other finding as the lead is labelled, with its confidence, in the order the lead is picked', () => {
+        const report = sample();
+        const [lead, other] = report.findings;
+        if (lead === undefined || other === undefined) {
+            throw new Error('The golden report changed: it has fewer than two findings.');
+        }
+
+        const finding = (id: string, role: Finding['role'], confidence: Finding['confidence'], severity: Finding['severity'], text: string): Finding => ({
+            ...other,
+            id,
+            role,
+            confidence,
+            severity,
+            subjects: [],
+            message: { ...other.message, text, arguments: [] },
+        });
+        Object.assign(report, {
+            links: [],
+            findings: [
+                lead,
+                finding('F2', 'contributing', 'high', 'critical', 'Something makes it worse.'),
+                finding('F3', 'cause', 'low', 'critical', '55 calls may wait forever.'),
+                finding('F4', 'cause', 'high', 'medium', '30 calls wait forever.'),
+            ],
+        });
+        const others =
+            /<section aria-labelledby="others">([\s\S]*?)<\/section>/.exec(renderToStaticMarkup(<Report report={report} catalog={catalog} />))?.[1] ?? '';
+        const items = [...others.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) =>
+            textOf(m[1] ?? '')
+                .replace(/Explain this finding$/, '')
+                .trim(),
+        );
+        expect(items).toEqual([
+            'Root cause · high confidence 30 calls wait forever.',
+            'Likely cause, not proven · low confidence 55 calls may wait forever.',
+            'Makes it worse · high confidence Something makes it worse.',
+        ]);
+        // Only the proven cause takes the cause's color.
+        expect(others.match(/class="role cause"/g)).toHaveLength(1);
+    });
+
+    it('calls a lead that is a fact worth knowing just that, and its confidence that of the measurement', () => {
+        const report = sample();
+        const other = report.findings[1];
+        if (other === undefined) {
+            throw new Error('The golden report changed: it has fewer than two findings.');
+        }
+
+        Object.assign(other, { role: 'info', confidence: 'high', subjects: [] });
+        Object.assign(report, { links: [] });
+        Object.assign(report.verdict, {
+            kind: 'inconclusive',
+            findingIds: [other.id],
+            text: `No cause was found. A fact worth knowing: ${other.message.text}`,
+        });
+        const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+        const station = /<li class="station info">([\s\S]*?)<\/li>/.exec(markup)?.[1] ?? '';
+        expect(textOf(station)).toContain('Fact worth knowing');
+        expect(textOf(station)).toContain('high confidence in the measurement');
+        expect(textOf(markup)).not.toContain('Best lead');
+    });
+
+    it('offers to analyse again with a time limit picked from a list after a stop or the time limit, and only with a way to do it', () => {
+        const report = sample();
+        // The golden report was stopped by its caller.
+        const stopped = renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />);
+        expect(textOf(stopped)).toContain('Time limit30 minutes (the default)');
+        expect(textOf(stopped)).toContain('Analyse again');
+        expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />))).not.toContain('Analyse again');
+
+        const cancelled = report.rules.find((r) => r.outcome === 'cancelled');
+        Object.assign(cancelled ?? {}, { reasonCode: 'time-limit' });
+        // A cut by the time limit offers the next longer one first.
+        expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />))).toContain('Time limit1 hour');
+
+        Object.assign(report, { status: 'complete', rules: report.rules.filter((r) => r.outcome !== 'cancelled' && r.outcome !== 'failed') });
+        expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />))).not.toContain('Analyse again');
+    });
+
+    it('offers to analyse again without the check that stopped the engine, and then says which check was left out and why', () => {
+        const report = sample();
+        const failed = report.rules.find((r) => r.outcome === 'failed');
+        const cancelled = report.rules.find((r) => r.outcome === 'cancelled');
+        Object.assign(failed ?? {}, { reasonCode: 'engine-crashed' });
+        Object.assign(cancelled ?? {}, { reasonCode: 'engine-crashed' });
+        const own = { ...catalog, rules: report.rules.map((r) => ({ ...catalog.rules[0], id: r.ruleId, title: r.title })) } as RuleCatalog;
+        expect(textOf(renderToStaticMarkup(<Report report={report} catalog={own} onAgain={() => undefined} />))).toContain(
+            `Analyse again without “${failed?.title ?? ''}”`,
+        );
+
+        const again = withoutCulprit(report, own, { ...DEFAULT_OPTIONS, leftOut: ['DM9001'] });
+        expect(again?.title).toBe(failed?.title);
+        expect(again?.options.leftOut).toEqual(['DM9001', failed?.ruleId]);
+        expect(again?.options.rules).toEqual(report.rules.map((r) => r.ruleId).filter((id) => id !== 'DM9001' && id !== failed?.ruleId));
+        expect(again?.options.timeLimitSeconds).toBe(DEFAULT_OPTIONS.timeLimitSeconds);
+
+        const rerun = sample();
+        Object.assign(rerun, { status: 'complete', rules: rerun.rules.filter((r) => r.ruleId !== failed?.ruleId && r.outcome !== 'cancelled') });
+        const text = textOf(
+            renderToStaticMarkup(<Report report={rerun} catalog={own} options={again?.options ?? DEFAULT_OPTIONS} onAgain={() => undefined} />),
+        );
+        expect(text).toContain(
+            `Left out: the checks “${rerun.rules[0]?.title ?? ''}” and “${failed?.title ?? ''}”, because the analysis engine stopped while each ran when this dump was analysed before. Their problems are not ruled out.`,
+        );
+        expect(text).toContain('Diagnosed, partly checked');
+    });
+
+    it('gives the instruction to take a full dump once, in the verdict, the same words as the command-line tool', () => {
+        const heapState = readFileSync(new URL('../../../src/DumpMiner.Core/Analysis/HeapState.cs', import.meta.url), 'utf8');
+        const core = /FullDumpInstruction = "([^"]+)"/.exec(heapState)?.[1] ?? '';
+        expect(FULL_DUMP).toBe(`${core.charAt(0).toUpperCase()}${core.slice(1)}.`);
+
+        const report = sample();
+        const undecided = report.rules.find((r) => r.outcome === 'inconclusive');
+        Object.assign(undecided ?? {}, { reasonCode: 'heap-not-in-dump' });
+        Object.assign(report.verdict, { text: `${report.verdict.text} 1 of 8 problems could not be checked fully. To check them, ${core}.` });
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text.split('dotnet-dump collect')).toHaveLength(2);
+        expect(text).toContain('1 check could not decide: the dump does not hold the whole managed heap.');
     });
 });

@@ -9,6 +9,9 @@ namespace DumpMiner.Tests.Analysis;
 /// <summary>A report that uses every part of the contract, for serialization and writer tests.</summary>
 internal static class SampleReport
 {
+    /// <summary>The message given to <c>Environment.FailFast</c> in <see cref="WithFailFast"/>.</summary>
+    public const string FailFastMessage = "Ledger out of balance after batch B-7.";
+
     private static readonly ThreadRef Worker = new() { ManagedThreadId = 4, OSThreadId = 1234 };
     private static readonly ThreadRef Other = new() { ManagedThreadId = 5, OSThreadId = 1235 };
 
@@ -155,6 +158,54 @@ internal static class SampleReport
         ],
         Timing = new AnalysisTiming { OpenMs = 120.5, FirstFindingMs = 130.25, FirstVerdictMs = 131, TotalMs = 480.125, RuleMs = new Dictionary<string, double> { ["DM9001"] = 9.5, ["DM9002"] = 210.25, ["DM9003"] = 0.5, ["DM9004"] = 0.125, ["DM9005"] = 3 } },
     };
+
+    /// <summary>
+    /// The sample with a fatal error whose finding and verdict quote the message given to <c>Environment.FailFast</c>,
+    /// <see cref="FailFastMessage"/>: finding F3 of rule DM9009, which cites evidence E9.
+    /// </summary>
+    public static AnalysisReport WithFailFast()
+    {
+        AnalysisReport sample = Create();
+        const string template = "Thread {0} ended the process: {1} called Environment.FailFast with the message \"{2}\".";
+        string text = $"Thread 4 ended the process: Shop.Ledger.Post called Environment.FailFast with the message \"{FailFastMessage}\".";
+        var finding = new Finding
+        {
+            Id = "F3",
+            RuleId = "DM9009",
+            Problem = "fatal-error",
+            Role = FindingRole.Cause,
+            Severity = Severity.Critical,
+            Confidence = Confidence.High,
+            Message = new FindingMessage
+            {
+                Text = text,
+                Template = template,
+                Arguments = [new() { Text = "4", EvidenceId = "E9" }, new() { Text = "Shop.Ledger.Post", EvidenceId = "E9" }, new() { Text = FailFastMessage, EvidenceId = "E9" }],
+            },
+            Subjects = [Subject.Thread(4), Subject.Method("Shop.Ledger.Post")],
+            EvidenceIds = ["E9"],
+            NotChecked = [],
+        };
+        return sample with
+        {
+            Verdict = new Verdict { Kind = VerdictKind.Diagnosed, Text = text, FindingIds = ["F3"] },
+            Findings = [.. sample.Findings, finding],
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
+            {
+                ["E9"] = new FatalErrorEvidence
+                {
+                    Title = "Environment.FailFast on thread 4",
+                    Error = FatalErrorKind.FailFast,
+                    Thread = Worker,
+                    OSThreadId = Worker.OSThreadId,
+                    Recursion = [],
+                    Message = FailFastMessage,
+                    Caller = new MethodRef { Name = "Shop.Ledger.Post", Module = "Shop.dll" },
+                },
+            },
+            Rules = [.. sample.Rules, Run("DM9009", "fatal-error", RuleCost.Stacks, RuleOutcome.Found, findingIds: ["F3"])],
+        };
+    }
 
     private static RuleRun Run(
         string id,

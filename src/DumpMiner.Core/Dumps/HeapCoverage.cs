@@ -34,6 +34,13 @@ internal static class HeapCoverage
     private const ulong ObjectAlignment = 8;
 
     /// <summary>
+    /// The most pages one measure probes, 64 GiB: past them, the rest counts as missing. A damaged dump can describe
+    /// segments of exabytes, which probing page by page would never finish; an intact dump is probed this far only when
+    /// it lists none of its memory and has a heap this large.
+    /// </summary>
+    internal const ulong MaxProbedPages = 1UL << 24;
+
+    /// <summary>
     /// Measures the heap's object ranges against <paramref name="fileRanges"/>, the ranges the dump file's own index lists,
     /// when known. No objects at all, which no running process has, counts as nothing held.
     /// </summary>
@@ -52,9 +59,10 @@ internal static class HeapCoverage
                 ? regions.EnumerateMemoryRegions().Select(r => (r.BaseAddress, r.BaseAddress + r.Size))
                 : null);
         var unlisted = new List<(ulong Start, ulong End)>();
+        var budget = new ProbeBudget(MaxProbedPages);
         List<(ulong Start, ulong End)> missing = held is null
-            ? MissingByProbing(reader.Read, objects, cancellationToken)
-            : MissingFromRegions(reader.Read, held, objects, cancellationToken, unlisted);
+            ? MissingByProbing(reader.Read, objects, cancellationToken, budget)
+            : MissingFromRegions(reader.Read, held, objects, cancellationToken, unlisted, budget);
 
         ObjectBefore objectBefore = address => heap.FindPreviousObjectOnSegment(address, carefully: true) is { IsValid: true } o
             ? new HeapObject(o.Address, o.Size, o.Type?.ContainsPointers == false)
@@ -110,8 +118,9 @@ internal static class HeapCoverage
     /// regions it lost, so an overlap counts as held only when its first and last bytes can be read; otherwise it is probed.
     /// The parts no region lists also go to <paramref name="unlisted"/>, when given.
     /// </summary>
-    internal static List<(ulong Start, ulong End)> MissingFromRegions(ReadMemory read, IEnumerable<(ulong Start, ulong End)> regions, IReadOnlyList<(ulong Start, ulong End)> objects, CancellationToken cancellationToken, List<(ulong Start, ulong End)>? unlisted = null)
+    internal static List<(ulong Start, ulong End)> MissingFromRegions(ReadMemory read, IEnumerable<(ulong Start, ulong End)> regions, IReadOnlyList<(ulong Start, ulong End)> objects, CancellationToken cancellationToken, List<(ulong Start, ulong End)>? unlisted = null, ProbeBudget? budget = null)
     {
+        budget ??= new ProbeBudget(MaxProbedPages);
         IReadOnlyList<AddressRange> merged = AddressRanges.From(regions.Select(static r => new AddressRange(r.Start, r.End))).Ranges;
         var missing = new List<(ulong Start, ulong End)>();
         int first = 0;
@@ -131,7 +140,7 @@ internal static class HeapCoverage
                 AddUnlisted(next, from);
                 if (!Readable(read, from) || !Readable(read, to - 1))
                 {
-                    foreach (var (a, b) in MissingByProbing(read, [(from, to)], cancellationToken))
+                    foreach (var (a, b) in MissingByProbing(read, [(from, to)], cancellationToken, budget))
                     {
                         Add(missing, a, b);
                     }
@@ -155,21 +164,31 @@ internal static class HeapCoverage
         }
     }
 
-    /// <summary>Returns the parts of <paramref name="objects"/> on pages the dump cannot read.</summary>
-    internal static List<(ulong Start, ulong End)> MissingByProbing(ReadMemory read, IReadOnlyList<(ulong Start, ulong End)> objects, CancellationToken cancellationToken)
+    /// <summary>
+    /// Returns the parts of <paramref name="objects"/> on pages the dump cannot read, and those past the pages
+    /// <paramref name="budget"/> allows.
+    /// </summary>
+    internal static List<(ulong Start, ulong End)> MissingByProbing(ReadMemory read, IReadOnlyList<(ulong Start, ulong End)> objects, CancellationToken cancellationToken, ProbeBudget? budget = null)
     {
+        budget ??= new ProbeBudget(MaxProbedPages);
         var missing = new List<(ulong Start, ulong End)>();
         ulong pages = 0;
         foreach (var (start, end) in objects)
         {
             for (ulong page = start & ~(PageSize - 1); page < end; page += PageSize)
             {
+                ulong from = Math.Max(page, start);
+                if (!budget.Take())
+                {
+                    Add(missing, from, end);
+                    break;
+                }
+
                 if (++pages % 4096 == 0)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                ulong from = Math.Max(page, start);
                 if (!Readable(read, from))
                 {
                     Add(missing, from, Math.Min(page + PageSize, end));
@@ -205,5 +224,23 @@ internal static class HeapCoverage
     {
         Span<byte> one = stackalloc byte[1];
         return read(address, one) == 1;
+    }
+}
+
+/// <summary>The pages that one measure of heap coverage may still probe.</summary>
+internal sealed class ProbeBudget(ulong pages)
+{
+    private ulong _pages = pages;
+
+    /// <summary>Takes one page, or returns <see langword="false"/> when none is left.</summary>
+    public bool Take()
+    {
+        if (_pages == 0)
+        {
+            return false;
+        }
+
+        _pages--;
+        return true;
     }
 }

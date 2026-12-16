@@ -24,7 +24,7 @@ public sealed record CaseResult
 
     /// <summary>
     /// Whether the analysis covered everything: a partial analysis is scored, with the rules that failed counted as
-    /// failures; a failed one is not.
+    /// failures and the rules that could not decide left out; a failed one is not.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
@@ -39,6 +39,17 @@ public sealed record CaseResult
 
     /// <summary>What each rule concluded on this case and how that scored.</summary>
     public required IReadOnlyList<RuleCaseResult> Rules { get; init; }
+
+    /// <summary>
+    /// Whether the analysis of the case ran to its end: it is complete, or partial only because rules could not decide,
+    /// as rules that do not read .NET Framework's data cannot there. A rule that failed or was cancelled did not.
+    /// </summary>
+    public bool Finished() => Status switch
+    {
+        AnalysisStatus.Complete => true,
+        AnalysisStatus.Partial => Rules.Any(static r => r.Outcome == RuleOutcome.Inconclusive) && !Rules.Any(static r => r.Outcome is RuleOutcome.Failed or RuleOutcome.Cancelled),
+        _ => false,
+    };
 }
 
 /// <summary>A finding of the analysis and its verdict against the labels.</summary>

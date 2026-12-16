@@ -92,6 +92,7 @@ internal sealed partial class CliApp
         {
             try
             {
+                OutOfMemoryHook();
                 report = measure(session);
             }
             catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
@@ -115,18 +116,27 @@ internal sealed partial class CliApp
             {
                 return Fail(ErrorCode.OutputNotWritable, ex.Message, null, json);
             }
+            catch (UnreadableMemoryException ex)
+            {
+                return Fail(ErrorCode.InvalidArguments, ex.Message, "Give --fill-unreadable to write zeros for the bytes the dump does not hold, or save a range it holds.", json);
+            }
             catch (UnknownMethodException ex)
             {
-                return Fail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint, json);
+                return Fail(ErrorCode.UnknownMethod, ex.Message, ex.InDynamicMethod ? null : MethodReport.AddressHint, json);
             }
             catch (UnknownTypeException ex)
             {
                 return Fail(ErrorCode.UnknownType, ex.Message, ex.Hint ?? DecompileReport.TargetHint, json);
             }
-            catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+            catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
             {
                 // An argument only the dump shows to be wrong, such as a type name two modules define; the message says what to give instead.
                 return Fail(ErrorCode.InvalidArguments, ex.Message, null, json);
+            }
+            catch (Exception ex) when (OutOfResources.Error(ex, reading) is { } limit)
+            {
+                _error.WriteLine(ex);
+                return Fail(limit.Code, limit.Message, limit.Hint, json);
             }
             catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
             {
