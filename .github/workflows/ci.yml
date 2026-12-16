@@ -396,8 +396,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # Windows runners take about 9 minutes to build and generate the corpus, 20 for the command-line tool's step, and
-    # from 7 to 18 for the MCP step.
+    # Windows runners take about 9 minutes to build and generate the corpus and from 20 to 28 for the tests.
     timeout-minutes: 60
     strategy: *os-matrix
 
@@ -442,6 +441,30 @@ jobs:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
           DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_DOTNET_DUMP: ${{ runner.os != 'macOS' && format('{0}/tools/dotnet-dump{1}', runner.temp, runner.os == 'Windows' && '.exe' || '') || '' }}
+
+  # The MCP server on the corpus runs apart from the command-line tool's tests: on Windows the two took over an hour
+  # together.
+  corpus-mcp-tests:
+    name: MCP server on the corpus (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.corpus == 'true'
+    runs-on: ${{ matrix.os }}
+    # Windows runners take about 9 minutes to build and generate the corpus and from 7 to 23 for the tests.
+    timeout-minutes: 45
+    strategy: *os-matrix
+
+    steps:
+      - *checkout
+
+      - *setup-dotnet
+
+      - *restore
+
+      - *build
+
+      - *generate-corpus
+
+      - *allow-sandbox
 
       - name: Serve the corpus to an agent over MCP
         run: dotnet test --project tests/DumpMiner.Mcp.Tests --no-build --configuration Release
@@ -782,7 +805,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: ${{ !cancelled() && needs.changes.result != 'skipped' }}
-    needs: [changes, build, desktop-page, desktop-app, corpus-tests, corpus-tool-tests, desktop-page-corpus, corpus-runs, tool]
+    needs: [changes, build, desktop-page, desktop-app, corpus-tests, corpus-tool-tests, corpus-mcp-tests, desktop-page-corpus, corpus-runs, tool]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -814,6 +837,7 @@ jobs:
           check desktop-page-corpus "$DESKTOP"
           check corpus-tests "$CORPUS"
           check corpus-tool-tests "$CORPUS"
+          check corpus-mcp-tests "$CORPUS"
           check corpus-runs "$CORPUS"
           check tool "$TOOL"
           exit "$failed"
