@@ -11,7 +11,7 @@ describe('Labels', () => {
         expect(verdictStatus(verdict('diagnosed', ['F1']), lead('cause'))).toBe('Diagnosed');
         expect(verdictStatus(verdict('inconclusive', ['F1']), lead('cause'))).toBe('Likely cause found, not proven');
         expect(verdictStatus(verdict('inconclusive', ['F1']), lead('symptom'))).toBe('Best lead found, not proven');
-        expect(verdictStatus(verdict('inconclusive', ['F1']), lead('info'))).toBe('No cause found, one fact worth knowing');
+        expect(verdictStatus(verdict('inconclusive', ['F1']), lead('info'))).toBe('One fact worth knowing, to check');
         expect(verdictStatus(verdict('inconclusive', ['F1']), [])).toBe('Best lead found, not proven');
         expect(verdictStatus(verdict('inconclusive'), [])).toBe('No known problem found, but some checks could not decide');
         expect(verdictStatus(verdict('no-findings'), [])).toBe('No known problem found');
@@ -22,6 +22,26 @@ describe('Labels', () => {
         expect(checkLabel('found', [finding('medium'), finding('low')])).toBe('Found, not proven');
         expect(checkLabel('found', [finding('medium'), finding('high')])).toBe('Found');
         expect(checkLabel('ruled-out', [])).toBe('Ruled out');
+        // The time limit cut it off, which the user did not ask for.
+        expect(checkLabel('cancelled', [], [], 'time-limit')).toBe('Cut off');
+        expect(checkLabel('cancelled', [], [], 'engine-crashed')).toBe('Engine stopped');
+        expect(checkLabel('cancelled', [])).toBe('Stopped');
+    });
+
+    it('calls a finding proven when another check is sure of the same thing', () => {
+        const about = (confidence: Finding['confidence']) =>
+            ({
+                role: 'cause',
+                confidence,
+                subjects: [
+                    { kind: 'thread', id: '5' },
+                    { kind: 'type', id: 'System.OutOfMemoryException' },
+                ],
+            }) as Finding;
+        expect(checkLabel('found', [about('medium')], [about('medium'), about('high')])).toBe('Found');
+        expect(checkLabel('found', [about('medium')], [about('medium'), { ...about('high'), subjects: [{ kind: 'thread', id: '6' }] }])).toBe(
+            'Found, not proven',
+        );
     });
 
     it('lets a check that cites the finding of another check say its own sentence, naming that check instead of an id', () => {
@@ -50,6 +70,9 @@ describe('Labels', () => {
         const of = (role: Finding['role'], confidence: Finding['confidence']) => ({ role, confidence }) as Finding;
         expect(findingLabel(of('cause', 'high'), false)).toBe('Root cause');
         expect(findingLabel(of('cause', 'medium'), false)).toBe('Likely cause, not proven');
+        // A chain has one root: a cause another finding leads to is its result.
+        expect(findingLabel(of('cause', 'high'), false, true)).toBe('Result, proven');
+        expect(findingLabel(of('cause', 'medium'), false, true)).toBe('Likely result, not proven');
         expect(findingLabel(of('cause', 'low'), true)).toBe('Likely cause, not proven');
         expect(findingLabel(of('symptom', 'high'), true)).toBe('Best lead, not proven');
         expect(findingLabel(of('symptom', 'high'), false)).toBe('What you see');
@@ -151,7 +174,7 @@ describe('The status line of a finished analysis', () => {
 
     it('follows the verdict of a fact worth knowing, and says which checks were left out', () => {
         const fact = { id: 'F1', role: 'info', confidence: 'high' } as const;
-        expect(reportStatus(report('inconclusive', [{ outcome: 'found' }], [fact]))).toBe('Done. No cause found, one fact worth knowing.');
+        expect(reportStatus(report('inconclusive', [{ outcome: 'found' }], [fact]))).toBe('Done. One fact worth knowing, to check.');
         const rerun = report('diagnosed', [{ outcome: 'found' }], [cause]);
         rerun.rules.pop();
         expect(reportStatus(rerun, ['Native memory outside the runtime'])).toBe('Diagnosed. The check “Native memory outside the runtime” was left out.');

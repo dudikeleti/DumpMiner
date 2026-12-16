@@ -89,6 +89,17 @@ public sealed partial class AnalysisTests
             Assert.Equal(VerdictKind.NoFindings, report.Verdict.Kind);
         }
 
+        // A thread that waits in the catch block that caught its exception shows the exception caught.
+        if (corpusCase.Scenario == "handled-exception")
+        {
+            JsonNode retrier = corpusCase.Facts["retrier"]!;
+            Finding caught = Assert.Single(report.Findings);
+            Assert.Equal((FindingRole.Info, Confidence.High), (caught.Role, caught.Confidence));
+            Assert.Contains(Subject.Thread(retrier["managedThreadId"]!.GetValue<int>()), caught.Subjects);
+            Assert.Contains(Subject.Method(retrier["catchingMethod"]!.GetValue<string>()), caught.Subjects);
+            Assert.StartsWith($"Thread {retrier["managedThreadId"]!.GetValue<int>()} was running the catch block in {retrier["catchingMethod"]!.GetValue<string>()} that caught ", caught.Message.Text, StringComparison.Ordinal);
+        }
+
         if (corpusCase.Scenario != "unhandled-exception")
         {
             return;
@@ -126,18 +137,21 @@ public sealed partial class AnalysisTests
             new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0001" } },
             TestContext.Current.CancellationToken);
 
-        // Four workers throw in one method and two in another: two findings, each naming all of its threads.
+        // Four workers throw in one method and two in another, and each waits in the catch block that caught the
+        // exception: two findings, each naming all of its threads, and each a fact worth knowing, not a cause.
         string type = corpusCase.Facts["exceptionType"]!.GetValue<string>();
         JsonNode[] groups = [corpusCase.Facts["backingOff"]!, corpusCase.Facts["retrying"]!];
         Assert.Equal(groups.Length, report.Findings.Count);
         foreach (JsonNode group in groups)
         {
             string method = group["throwingMethod"]!.GetValue<string>();
+            string catcher = group["waitingMethod"]!.GetValue<string>();
             string[] threads = [.. group["managedThreadIds"]!.AsArray().Select(t => t!.GetValue<int>()).Order().Select(t => t.ToString(CultureInfo.InvariantCulture))];
             Finding finding = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(method)));
-            Assert.Equal([.. threads.Select(t => new Subject { Kind = SubjectKind.Thread, Id = t }), Subject.Type(type), Subject.Method(method)], finding.Subjects);
-            Assert.Equal($"Threads {List(threads)} were throwing {type} in {method} when the dump was taken.", finding.Message.Text);
-            Assert.Equal("Threads {0} were throwing {1} in {2} when the dump was taken.", finding.Message.Template);
+            Assert.Equal([.. threads.Select(t => new Subject { Kind = SubjectKind.Thread, Id = t }), Subject.Type(type), Subject.Method(method), Subject.Method(catcher)], finding.Subjects);
+            Assert.Equal($"Threads {List(threads)} were running the catch block in {catcher} that caught {type}, thrown in {method}, when the dump was taken.", finding.Message.Text);
+            Assert.Equal("Threads {0} were running the catch block in {3} that caught {1}, thrown in {2}, when the dump was taken.", finding.Message.Template);
+            Assert.Equal((FindingRole.Info, Confidence.High, null), (finding.Role, finding.Confidence, finding.Doubt));
 
             var counter = Assert.IsType<CounterEvidence>(report.Evidence[finding.EvidenceIds[0]]);
             Assert.Equal(("threads-throwing", threads.Length), (counter.Name, (int)counter.Value));

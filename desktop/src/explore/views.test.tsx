@@ -47,7 +47,7 @@ import type {
     StackReport,
     StackRoot,
 } from '../host/protocol';
-import { EvidenceBody, YourLine, type Evidence } from '../report/Evidence';
+import { declaringType, EvidenceBody, YourCode, YourLine, type Evidence } from '../report/Evidence';
 import { ExploreContext, PlaceContext, useCurrentPlace, type Explorer } from './context';
 import { ask, ExploreSession, type Query } from './explore-session';
 import { CompareWith } from './CompareView';
@@ -1980,12 +1980,60 @@ describe('CodeView', () => {
         expect(render(<YourLine evidence={group} lead />)).toContain('Read its C#');
         setExpert(true);
         expect(text(<YourLine evidence={group} />)).toBe('At line 28 of /src/Shop/Ledger.cs. Read its C#');
-        // Without a line from the PDB, nothing is said here: the stack says why.
+        // Without a line from the PDB, it says why, so that a missing line does not read as nothing to show.
+        setExpert(false);
         const { text: without } = await explorer([ask.stack(4)], {
             ...GOLDEN,
-            stack: { ...stack, frames: { ...stack.frames, items: [{ ...transfer, source: null }] } },
+            stack: { ...stack, frames: { ...stack.frames, items: [{ ...transfer, source: null, sourceNote: 'pdb-not-found' }] } },
         });
-        expect(without(<YourLine evidence={group} lead />)).toBe('');
+        expect(without(<YourLine evidence={group} lead />)).toBe(
+            'Where in your code: Ledger.Transfer, with no source line: the PDB of Shop.dll, the symbol file that maps code to source lines, was not found where it was built, next to the module or in the symbol cache. Read its C#',
+        );
+        expect(without(<EvidenceBody evidence={group} />)).toContain('No source line: the PDB of Shop.dll, the symbol file');
+    });
+
+    it('names the methods and fields of the program a finding that is not about threads names, and the handler an event calls', async () => {
+        type Finding = AnalysisReport['findings'][number];
+        const leak = {
+            ...goldenAnalysis.findings[0],
+            evidenceIds: ['P1'],
+            subjects: [
+                { kind: 'type', id: 'Shop.PriceWidget' },
+                { kind: 'field', id: 'Shop.PriceFeed.PriceChanged' },
+                { kind: 'method', id: 'System.Threading.Monitor.Enter' },
+            ],
+        } as Finding;
+        const steps = [
+            { address: '0x7f0000001000', type: 'System.EventHandler<System.Decimal>', field: null },
+            { address: '0x7f0000002000', type: 'Shop.PriceWidget', field: '_target' },
+        ];
+        const report = {
+            ...goldenAnalysis,
+            evidence: {
+                P1: { kind: 'object-path', title: 'path', root: { kind: 'static-field', name: 'Shop.PriceFeed.PriceChanged' }, steps, signature: '1' },
+            },
+        } as unknown as AnalysisReport;
+        const call = {
+            index: 0,
+            delegate: '0x7f0000001000',
+            method: { name: 'Shop.PriceWidget.OnPriceChanged', signature: '', module: 'Shop.dll', metadataToken: '0x06000001', methodDesc: '0x7f0000009000' },
+            isStatic: false,
+            target: null,
+            methodNote: null,
+            dynamicMethod: null,
+            nativeFunction: null,
+        };
+        const object = { ...goldenObject, delegate: { invocations: { total: 1, skip: 0, truncated: false, items: [call] } } };
+        const { text } = await explorer([ask.object('0x7f0000001000')], { ...GOLDEN, object });
+        expect(text(<YourCode report={report} finding={leak} />)).toBe(
+            'Where in your code: the field PriceFeed.PriceChanged and the handler PriceWidget.OnPriceChanged it calls.',
+        );
+        const timer = { ...leak, evidenceIds: [], subjects: [{ kind: 'method', id: 'Shop.Watch+<>c__DisplayClass2_0.<Start>b__1' }] } as Finding;
+        expect(text(<YourCode report={report} finding={timer} />)).toBe('Where in your code: a lambda in Watch.Start.');
+        // Memory that no .NET code accounts for names no code.
+        expect(text(<YourCode report={report} finding={{ ...leak, evidenceIds: [], subjects: [] }} />)).toBe('');
+        expect(declaringType('Shop.Cache<System.String>.Get')).toBe('Shop.Cache<System.String>');
+        expect(declaringType('Shop.Watch+<>c__DisplayClass2_0.<Start>b__1')).toBe('Shop.Watch');
     });
 
     it('says why no line is marked when the dump maps the frame to no IL', async () => {
