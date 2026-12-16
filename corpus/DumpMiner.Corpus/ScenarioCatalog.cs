@@ -75,6 +75,7 @@ internal static class ScenarioCatalog
         new InFlightWorkSetScenario(),
         new FinalizerTouchedCacheScenario(),
         new LargeHeapScenario(),
+        new LargeCacheScenario(),
         UiSyncOverAsyncScenario.WindowsForms,
         UiSyncOverAsyncScenario.Wpf,
         UiSyncOverAsyncScenario.WindowsFormsHang,

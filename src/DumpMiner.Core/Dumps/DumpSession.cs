@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using DumpMiner.Analysis;
 using DumpMiner.Memory;
 using DumpMiner.Native;
 using DumpMiner.Symbols;
@@ -34,6 +35,7 @@ public sealed partial class DumpSession : IDisposable
         _dacPath = dacPath;
         _verifyDac = verifyDac;
         _owned = owned;
+        _owned.Add(LargeArrays.KeepRoomFor(File.Exists(summary.Path) ? new FileInfo(summary.Path).Length : 0));
     }
 
     /// <summary>What the dump contains, including why runtimes could not be opened.</summary>
