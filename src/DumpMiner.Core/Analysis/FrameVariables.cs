@@ -27,9 +27,9 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
 
     /// <summary>
     /// Why no frame of the thread has its arguments and locals read; null when they are read. Sets <paramref name="walk"/>
-    /// to the library's frames of the thread.
+    /// to the library's frames of the thread, up to <paramref name="outermost"/> when given.
     /// </summary>
-    public static string? WhyNotRead(DumpSession session, ClrThread thread, out IReadOnlyList<DacFrame>? walk)
+    public static string? WhyNotRead(DumpSession session, ClrThread thread, ClrStackFrame? outermost, out IReadOnlyList<DacFrame>? walk)
     {
         walk = null;
         if (session.Dac is not { } dac)
@@ -42,7 +42,7 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
             return "DumpMiner reads arguments and local variables from dumps of x64 processes only.";
         }
 
-        walk = dac.Frames(thread.OSThreadId);
+        walk = dac.Frames(thread.OSThreadId, outermost is null ? null : (outermost.StackPointer, outermost.InstructionPointer));
         return walk is null ? "The runtime's data access library could not walk this thread's stack, so no arguments or local variables were read." : null;
     }
 

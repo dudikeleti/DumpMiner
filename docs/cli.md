@@ -426,6 +426,12 @@ walk shows frames of the runtime but no .NET method, gets `no-frames` too: an
 exception in flight means managed code runs there, so its stack is not taken
 for one that runs no managed code.
 
+The runtime's walk stops at 4,096 frames: a stack that overflowed holds hundreds
+of thousands, and the innermost show the recursion. The report then lists those
+read, `frames.total` counts them and `frames.totalIsLowerBound` is true: the
+thread has more frames, and its outermost are not listed. The root paths of
+`roots` list the stack slots of the same frames.
+
 A thread that runs no managed code holds no references the garbage collector
 finds: its stack has no frame of a managed method, the runtime frames on it
 report none, and no exception is in flight on it. The background GC thread is one, and so are the finalizer thread

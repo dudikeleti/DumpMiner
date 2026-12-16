@@ -50,7 +50,7 @@ public sealed class NativeUnwindingTests
             foreach (uint thread in threads)
             {
                 ClrStackFrame[] frames = managed.TryGetValue(thread, out ClrThread? clrThread) ? [.. clrThread.EnumerateStackTrace(includeContext: true)] : [];
-                NativeEntry[] native = [.. NativeStack.Read(set, damaged, dump.Runtime, thread, frames, cancellationToken).OfType<NativeEntry>()];
+                NativeEntry[] native = [.. NativeStack.Read(set, damaged, dump.Runtime, thread, frames, cut: false, cancellationToken).OfType<NativeEntry>()];
                 Assert.InRange(native.Length, 0, (frames.Length + 1) * NativeStack.MaxNativeFrames);
                 foreach (NativeEntry frame in native)
                 {

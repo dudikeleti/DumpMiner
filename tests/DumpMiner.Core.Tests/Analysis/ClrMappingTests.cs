@@ -50,5 +50,7 @@ public sealed class ClrMappingTests
         Assert.Contains($"at most the innermost {ClrMapping.MaxFrames} frames", schema, StringComparison.Ordinal);
         Assert.Contains($"reading stopped at {ClrMapping.MaxStackDepth} frames", schema, StringComparison.Ordinal);
         Assert.Contains($"cut after {ClrMapping.MaxInnerExceptionDepth} inner exceptions", schema, StringComparison.Ordinal);
+        using var stack = new StreamReader(PublishedSchema.StackReport.Open());
+        Assert.Contains($"walk of the stack stopped at {ClrMapping.MaxStackDepth} frames", stack.ReadToEnd(), StringComparison.Ordinal);
     }
 }

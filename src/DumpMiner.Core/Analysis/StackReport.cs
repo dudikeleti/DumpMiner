@@ -154,7 +154,7 @@ public sealed record StackReport
             // registers the dump saved for the thread.
             bool hasRegisters = ThreadRegisters.Read(memory, os, new byte[ThreadRegisters.ContextSize]) is not null;
             NativeEntry[] native = nativeFramesNote is null && hasRegisters
-                ? [.. NativeStack.Read(session.NativeModules, memory, runtime, os, [], cancellationToken).Cast<NativeEntry>()]
+                ? [.. NativeStack.Read(session.NativeModules, memory, runtime, os, [], cut: false, cancellationToken).Cast<NativeEntry>()]
                 : [];
             ThreadFrame[] nativeItems = [.. native.Index().Skip(options.Skip).Take(options.Top == 0 ? int.MaxValue : options.Top).Select(e => Describe(e.Index, e.Item, rootsRead: true))];
             return new StackReport
@@ -166,7 +166,7 @@ public sealed record StackReport
                 Status = RetainedAnalysis.StatusOf(dump, measured: true),
                 ReasonCode = null,
                 Thread = null,
-                Frames = new StackFrames(native.Length, options.Skip, options.Skip + nativeItems.Length < native.Length, nativeItems),
+                Frames = new StackFrames(native.Length, TotalIsLowerBound: false, options.Skip, options.Skip + nativeItems.Length < native.Length, nativeItems),
                 RootsNote = hasRegisters ? null : StackRootsNote.NoThreadContext,
                 VariablesNote = null,
                 NativeFramesNote = nativeFramesNote,
@@ -180,7 +180,9 @@ public sealed record StackReport
         IReadOnlyList<StackEntry> entries = walk.Entries(session, cancellationToken);
         using var sources = new SourceLines(session);
         IReadOnlyList<DacFrame>? dacWalk = null;
-        string? variablesNote = frames.Length == 0 ? null : FrameVariables.WhyNotRead(session, thread, out dacWalk);
+        // The library's walk, which reads the variables, need not go past the outermost frame read.
+        ClrStackFrame? outermost = walk.Cut ? frames.LastOrDefault(f => f.Kind == ClrStackFrameKind.ManagedMethod) : null;
+        string? variablesNote = frames.Length == 0 ? null : FrameVariables.WhyNotRead(session, thread, outermost, out dacWalk);
         using var variables = variablesNote is null ? new FrameVariables(session, runtime, sources, cancellationToken) : null;
         var items = new List<ThreadFrame>();
         for (int i = options.Skip; i < entries.Count && (options.Top == 0 || items.Count < options.Top); i++)
@@ -227,7 +229,7 @@ public sealed record StackReport
                 StackLimit = thread.StackLimit == 0 ? null : Hex.Address(thread.StackLimit),
                 CurrentException = thread.CurrentException is { } exception ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.Name ?? HeapGraph.UnknownType } : null,
             },
-            Frames = new StackFrames(entries.Count, options.Skip, options.Skip + items.Count < entries.Count, items),
+            Frames = new StackFrames(entries.Count, walk.Cut, options.Skip, options.Skip + items.Count < entries.Count, items),
             RootsNote = walk.RootsNote,
             VariablesNote = variablesNote,
             NativeFramesNote = nativeFramesNote,
@@ -504,11 +506,15 @@ public sealed record StackThread
 }
 
 /// <summary>A page of a thread's frames.</summary>
-/// <param name="Total">Number of frames on the stack.</param>
+/// <param name="Total">Number of frames on the stack, or of those read when <see cref="TotalIsLowerBound"/>.</param>
+/// <param name="TotalIsLowerBound">
+/// True when the runtime's walk of the stack stopped at 4096 frames, as in runaway recursion or a corrupt stack: the
+/// thread has more frames than <see cref="Total"/>, and the outermost ones are not listed.
+/// </param>
 /// <param name="Skip">Number of frames left out before <see cref="Items"/>.</param>
 /// <param name="Truncated">Whether frames follow <see cref="Items"/>.</param>
 /// <param name="Items">The frames, innermost first.</param>
-public sealed record StackFrames(int Total, int Skip, bool Truncated, IReadOnlyList<ThreadFrame> Items);
+public sealed record StackFrames(int Total, bool TotalIsLowerBound, int Skip, bool Truncated, IReadOnlyList<ThreadFrame> Items);
 
 /// <summary>One frame of a thread's stack.</summary>
 public sealed record ThreadFrame
@@ -827,9 +833,13 @@ public enum StackThreadNote
 /// <param name="Thread">The thread.</param>
 /// <param name="Frames">The frames the runtime walks, innermost first.</param>
 /// <param name="WithRegisters">Whether each frame's registers were read, which native unwinding starts from.</param>
+/// <param name="Cut">
+/// Whether the walk stopped at <see cref="ClrMapping.MaxStackDepth"/> frames, as in runaway recursion: the thread has
+/// frames past <see cref="Frames"/>.
+/// </param>
 /// <param name="RootsNote">Why the references were not read; null when they were.</param>
 /// <param name="Roots">The references by the stack pointer and instruction of the frame that holds them; null when not read.</param>
-internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool WithRegisters, StackRootsNote? RootsNote, ILookup<(ulong StackPointer, ulong InstructionPointer), ClrStackRoot>? Roots)
+internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool WithRegisters, bool Cut, StackRootsNote? RootsNote, ILookup<(ulong StackPointer, ulong InstructionPointer), ClrStackRoot>? Roots)
 {
     private IReadOnlyList<StackEntry>? _entries;
 
@@ -844,10 +854,11 @@ internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool 
         // A stack is walked from the registers the dump saved for the thread. Without them the runtime's library walks
         // nothing, yet reports references for the thread from whatever registers it last read.
         bool hasRegisters = ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not null;
+        // A stack that overflowed holds hundreds of thousands of frames; the innermost show the recursion.
+        ClrStackFrame[] walked = hasRegisters ? [.. thread.EnumerateStackTrace(includeContext: withRegisters, maxFrames: ClrMapping.MaxStackDepth + 1)] : [];
+        bool cut = walked.Length > ClrMapping.MaxStackDepth;
         // ClrMD names no dynamic method, such as the code of a compiled regular expression; the runtime's library does.
-        ClrStackFrame[] frames = hasRegisters
-            ? [.. thread.EnumerateStackTrace(includeContext: withRegisters).Where(f => ClrMapping.Frame(f) is not null || StackReport.DynamicMethodAt(session.Dac, f) is not null)]
-            : [];
+        ClrStackFrame[] frames = [.. walked.Take(ClrMapping.MaxStackDepth).Where(f => ClrMapping.Frame(f) is not null || StackReport.DynamicMethodAt(session.Dac, f) is not null)];
         StackRootsNote? rootsNote = !hasRegisters ? StackRootsNote.NoThreadContext
             : frames.Length == 0 ? StackRootsNote.NoFrames
             : StackReport.DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch
@@ -859,7 +870,7 @@ internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool 
                 .Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, runtime.Heap, memory))
                 .ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
             : null;
-        return new StackWalk(thread, frames, withRegisters, rootsNote, roots);
+        return new StackWalk(thread, frames, withRegisters, cut, rootsNote, roots);
     }
 
     /// <summary>The references a frame holds; null when they were not read.</summary>
@@ -876,7 +887,7 @@ internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool 
             IDataReader memory = session.Runtime!.DataTarget.DataReader;
             // Native unwinding starts from the thread's registers and those of the frames, so it needs both.
             _entries = WithRegisters && RootsNote != StackRootsNote.NoThreadContext && NativeStack.Supports(memory)
-                ? NativeStack.Read(session.NativeModules, memory, session.Runtime, Thread.OSThreadId, Frames, cancellationToken)
+                ? NativeStack.Read(session.NativeModules, memory, session.Runtime, Thread.OSThreadId, Frames, Cut, cancellationToken)
                 : [.. Frames.Select((_, i) => new RuntimeEntry(i, null))];
         }
 
