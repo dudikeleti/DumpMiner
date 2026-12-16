@@ -603,6 +603,13 @@
         "nextCursor"
       ]
     },
+    "totalIsLowerBound": {
+      "description": "True when the runtime's walk of the stack stopped at 4096 frames, as in runaway recursion or a corrupt stack: the thread has more frames than the page's total, and the outermost ones are not listed; null when the stack was not read.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "frames": {
       "description": "The frames on this page, innermost first, with source files reduced to their names unless the server includes paths.",
       "type": [
@@ -1369,6 +1376,7 @@
     "threadDetails",
     "threadNote",
     "page",
+    "totalIsLowerBound",
     "frames",
     "rootsNote",
     "variablesNote",

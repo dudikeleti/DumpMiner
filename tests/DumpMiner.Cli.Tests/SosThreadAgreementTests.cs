@@ -131,6 +131,10 @@ public sealed partial class SosAgreementTests
             .Select(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken))];
         // gcroot crashes on a dump whose runtime cannot report a thread's references, as the stack report says.
         Assert.SkipWhen(stacks.Any(s => s.RootsNote == StackRootsNote.ExceptionDispatch), $"gcroot crashes SOS on {id}: a thread throws an exception on .NET 10.");
+        // A stack that overflowed holds some 260,000 references in 350,000 frames, and gcroot lists each one that leads
+        // to the object: the test ran for 21 minutes on such a dump. The root paths list only the slots of the frames the
+        // stack report reads.
+        Assert.SkipWhen(stacks.Any(s => s.Frames!.TotalIsLowerBound), $"gcroot takes too long on {id}: a thread's stack overflowed.");
         // It also crashes on a dump of .NET 10 where a thread runs a dynamic method, such as a compiled regular expression's
         // code, which no module defines: after the handles, as it walks the stacks.
         Assert.SkipWhen(

@@ -53,6 +53,7 @@
     "truncated": true,
     "nextCursor": "c1"
   },
+  "totalIsLowerBound": false,
   "frames": [
     {
       "index": 0,

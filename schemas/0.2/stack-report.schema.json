@@ -477,8 +477,12 @@
       ],
       "properties": {
         "total": {
-          "description": "Number of frames on the stack.",
+          "description": "Number of frames on the stack, or of those read when TotalIsLowerBound.",
           "type": "integer"
+        },
+        "totalIsLowerBound": {
+          "description": "True when the runtime's walk of the stack stopped at 4096 frames, as in runaway recursion or a corrupt stack: the thread has more frames than Total, and the outermost ones are not listed.",
+          "type": "boolean"
         },
         "skip": {
           "description": "Number of frames left out before Items.",
@@ -1141,6 +1145,7 @@
       },
       "required": [
         "total",
+        "totalIsLowerBound",
         "skip",
         "truncated",
         "items"
