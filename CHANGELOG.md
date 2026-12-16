@@ -32,7 +32,9 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   links to the evidence (threads, stacks, objects, GC roots), and the outcome of
   every rule, with the problems ruled out and the checks that could not decide.
   As Markdown, JSON or SARIF 2.1.0; every JSON output has a published JSON
-  Schema, which `dumpminer schema` writes.
+  Schema, which `dumpminer schema` writes. The JSON formats are at version 1.0:
+  a later minor version only adds properties and values of open enums
+  (`docs/analysis-report.md`).
 - Dumps of .NET processes on Windows, Linux and macOS, each read on the system
   it was taken on, and of .NET Framework processes on Windows. The runtime's DAC
   is found on the machine or downloaded from symbol servers into a verified

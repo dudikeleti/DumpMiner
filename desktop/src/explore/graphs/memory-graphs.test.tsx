@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MemoryReport, Owner, RetainedReport } from '../../host/protocol';
-import goldenMemory from '../../../../tests/golden/0.2/memory-report.json';
-import goldenRetained from '../../../../tests/golden/0.2/retained-report.json';
+import goldenMemory from '../../../../tests/golden/1.0/memory-report.json';
+import goldenRetained from '../../../../tests/golden/1.0/retained-report.json';
 import { compositionBlocks } from './composition';
 import { OwnerTreemap } from './OwnerTreemap';
 import { HEADER, LINE, ownerTiles, squarify, treemapHeight, type Rect } from './treemap';
