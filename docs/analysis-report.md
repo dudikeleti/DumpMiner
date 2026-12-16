@@ -195,7 +195,7 @@ the title.
 | `exception` | A managed exception, its stack, inner exceptions, and the thread it was thrown on. |
 | `lock-table` | Locks, their owners and their waiters. `sync-block` is a monitor on .NET 10 and earlier; `threading-lock` is a `System.Threading.Lock`, which also backs `Monitor` from .NET 11. |
 | `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps: the root's kind and name (not the thread, for a stack) and the steps' types, computed as an [owner signature](retained-report.md#signatures). The stack of a thread that runs no managed code is not a root ([`stack`](cli.md#stack-dump---thread-id)). |
-| `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). |
+| `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). A counter of objects lists them in `objects`, up to the first 20 by address, each to open or to give to SOS's `dumpobj`: the timers' objects, the unobserved faulted tasks, an event's subscribers, the objects of a type in the finalization queue and the HttpClient handlers a rule counts; `null` where the counter counts no objects. |
 | `async-calls` | Calls of an async method that wait for a task: the `method`, how many calls wait (`count`), and up to the first 100 of them by address (`calls`), each by the object that holds the call (the box of its state machine) and the task it `awaits`. |
 | `gc-state` | Server or workstation GC, the number of heaps, and the size of each generation. |
 | `activity` | The `System.Diagnostics.Activity` current on a thread: `traceId`, `spanId`, `parentSpanId` (null when not known, as for an activity that starts its trace), `operationName` (as the program set it, so untrusted, at most 256 characters; for an ASP.NET Core request it is `Microsoft.AspNetCore.Hosting.HttpRequestIn`), `startTime` (when the activity started, in UTC, with offset `+00:00`; null when not known), and the `thread`. |
@@ -426,6 +426,7 @@ installed version. In .NET, `PublishedSchema` opens them.
   is `live` (`null` where an object is read on its own). Each lock of the lock
   report gives its `state` as the runtime keeps it; in `lock-table` evidence it
   is `null`.
+- `counter` evidence lists the objects it counts in `objects`.
 - Root kind `multiple`: several roots keep an object alive and none of them
   alone does. Only the owners of a retained report use it; an `object-path`
   always starts at one root.

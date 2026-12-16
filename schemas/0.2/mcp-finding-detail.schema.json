@@ -1010,6 +1010,31 @@
                   }
                 ],
                 "x-dumpminer-open": true
+              },
+              "objects": {
+                "description": "The objects the counter counts, the first 20 by address; null when it counts no objects or the rule keeps none.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "description": "A reference to a heap object.",
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "description": "The object's address.",
+                      "type": "string"
+                    },
+                    "type": {
+                      "description": "Full name of the object's type.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "type"
+                  ]
+                }
               }
             },
             "required": [
@@ -1017,7 +1042,8 @@
               "title",
               "name",
               "value",
-              "unit"
+              "unit",
+              "objects"
             ]
           },
           {
