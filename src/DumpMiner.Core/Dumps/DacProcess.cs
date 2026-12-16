@@ -511,6 +511,27 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
+    /// <summary>The runtime's name for the method of <paramref name="methodDesc"/>, as <see cref="MethodAt"/> gives it; null when it cannot name it.</summary>
+    public string? MethodName(ulong methodDesc)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                return NameOf(sos, methodDesc);
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
     /// <summary>
     /// The method descriptor that ClrMD finds for the instruction at <paramref name="address"/>: that of the managed code
     /// the runtime maps there (<paramref name="inCode"/> true), else that of the stub there; 0 when neither is.

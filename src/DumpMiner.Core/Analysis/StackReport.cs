@@ -349,10 +349,24 @@ public sealed record StackReport
     // ClrMD names no dynamic method, such as the code of a compiled regular expression, whose class the runtime makes for
     // it: the runtime's library finds the method whose code holds the frame's instruction, or the call it made for a
     // caller's frame. ClrMD can report a frame of no method for a thread that runs no managed code, at instruction 0 or
-    // in native code: no method's code holds it, so it is no frame.
-    internal static (ulong MethodDesc, string? Name)? DynamicMethodAt(DacProcess? dac, ClrStackFrame frame) =>
-        frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: null, InstructionPointer: not 0 and var ip } && dac is not null
-            ? dac.MethodAt(ip) ?? dac.MethodAt(ip - 1)
+    // in native code: no method's code holds it, so it is no frame. Where the dump holds the runtime's loader heaps whole,
+    // ClrMD reads such a method, but not its class, which no metadata defines: the runtime calls that class
+    // (dynamicClass) and the method DynamicClass.Name, as SOS prints it. A stub that no metadata defines either, such as
+    // a P/Invoke's, the runtime names ILStubClass.Name: it stays the method ClrMD reads.
+    internal static (ulong MethodDesc, string? Name)? DynamicMethodAt(DacProcess? dac, ClrStackFrame frame) => frame switch
+    {
+        _ when dac is null => null,
+        { Kind: ClrStackFrameKind.ManagedMethod, Method: null, InstructionPointer: not 0 and var ip } => dac.MethodAt(ip) ?? dac.MethodAt(ip - 1),
+        { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } when DynamicMethodSignature(dac, method) is { } name => (method.MethodDesc, name),
+        _ => null,
+    };
+
+    // The runtime's name for a method with its parameter types, when it is a dynamic method that ClrMD reads without its
+    // class: one whose token has no row, or no name; null for any other method.
+    private static string? DynamicMethodSignature(DacProcess dac, ClrMethod method) =>
+        (method.Type.Name is null || (method.Type.MetadataToken & 0x00FFFFFF) == 0)
+        && dac.MethodName(method.MethodDesc) is { } name && name.StartsWith("DynamicClass.", StringComparison.Ordinal)
+            ? name
             : null;
 
     // The runtime's library names a dynamic method as SOS's clrstack does, and maps its code to its IL; no module defines
@@ -391,14 +405,8 @@ public sealed record StackReport
     private const string UnnamedDynamicMethod = "(dynamic method)";
 
     /// <summary>The name of a frame as the report gives it: that of its method or runtime frame, or of the dynamic method it runs.</summary>
-    internal static string FrameName(DacProcess? dac, ClrStackFrame frame) => ClrMapping.Frame(frame) switch
-    {
-        null => DynamicMethodName(DynamicMethodAt(dac, frame)?.Name),
-        // ClrMD can read a method made while the program ran yet not name its class, which the runtime names "DynamicClass".
-        _ when frame is { Kind: ClrStackFrameKind.ManagedMethod, Method.Type.Name: null } && dac?.MethodAt(frame.InstructionPointer) is { Name: { } signature }
-            => DynamicMethodName(signature),
-        { } mapped => mapped.Name,
-    };
+    internal static string FrameName(DacProcess? dac, ClrStackFrame frame) =>
+        DynamicMethodAt(dac, frame) is { } dynamic ? DynamicMethodName(dynamic.Name) : ClrMapping.Frame(frame)?.Name ?? UnnamedDynamicMethod;
 
     // The runtime's name for a dynamic method up to its parameters, as frames are named.
     private static string DynamicMethodName(string? signature) =>
