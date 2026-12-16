@@ -282,7 +282,9 @@ internal sealed class HttpClientScenario : Scenario
     {
         int collections = GC.CollectionCount(0);
 
-        // The handlers that the shipping client replaced live through two collections while in use, then go.
+        // The handlers that the shipping client replaced live through two collections while in use. They go after the
+        // gateway's collection below: the runtime may run a collection asked for one generation as a full one, as when
+        // the large object heap used up its budget, and that would free them.
         var shipping = LoopbackHttpServer.Start();
         for (int i = 0; i < Rotations; i++)
         {
@@ -294,7 +296,6 @@ internal sealed class HttpClientScenario : Scenario
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
-        ShippingClient.DisposeExpired();
 
         // Each name gets a second handler when its first expires; a collection frees the clients of the first handlers,
         // so the factory disposes those handlers and drops them. No collection runs after this one.
@@ -312,6 +313,7 @@ internal sealed class HttpClientScenario : Scenario
         Task.WaitAll(rotated);
         GC.Collect(0);
         ScenarioContext.WaitUntil(() => GatewayClients.Disposed >= GatewayNames, "the factory disposed the replaced handlers");
+        ShippingClient.DisposeExpired();
 
         var balancer = LoopbackHttpServer.Start();
         ClusterRoute.Routes.AddRange(Enumerable.Range(0, Clusters).Select(static i => new ClusterRoute(Cluster(i))));
