@@ -39,14 +39,17 @@ public sealed record RuledOut(string Reason)
     public IReadOnlyList<Subject> Subjects { get; init; } = [];
 }
 
-/// <summary>The problem cannot occur in this dump.</summary>
+/// <summary>
+/// The problem cannot occur in this dump. A rule that cannot look for its problem, because it does not read this
+/// runtime's data, returns <see cref="RuleContext.RuntimeNotSupported"/> instead: the problem may still be there.
+/// </summary>
 /// <param name="Reason">Why, as a sentence.</param>
 public sealed record NotApplicable(string Reason);
 
 /// <summary>
-/// The dump lacks the data the rule needs to decide. A rule creates it only for what the dump is known to lack, as
-/// <see cref="RuleContext.HeapShortfall"/> and the memory map's shortfall report it, so what it says is missing always
-/// matches the dump.
+/// The dump lacks the data the rule needs to decide, or the rule does not read this runtime's data. A rule creates it
+/// only for what the dump is known to lack, as <see cref="RuleContext.HeapShortfall"/> and the memory map's shortfall
+/// report it, so what it says is missing always matches the dump, or with <see cref="RuleContext.RuntimeNotSupported"/>.
 /// </summary>
 public sealed record Inconclusive
 {

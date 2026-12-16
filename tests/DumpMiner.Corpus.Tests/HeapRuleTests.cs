@@ -25,7 +25,7 @@ public sealed class HeapRuleTests
     public void Heap_rules_report_only_labelled_problems(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104"];
+        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104", "DM0107", "DM0108"];
 
         var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = heapRules.ToHashSet() }, TestContext.Current.CancellationToken);
 
@@ -240,6 +240,8 @@ public sealed class HeapRuleTests
             // can only fall short. One dump of 20,000 had 17 of them, in adjacent words on the idle finalizer's stack.
             long leaked = Fact("leakedCount");
             Assert.InRange(Counter(leak, "subscribers-referenced-only-by-event"), leaked - leaked / 200, leaked);
+            CounterEvidence subscribers = leak.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().Single(c => c.Name == "subscribers-referenced-only-by-event");
+            Assert.All(subscribers.Objects!, o => Assert.Equal(facts["leakedType"]!.GetValue<string>(), o.Type));
             Assert.True(Counter(leak, "retained-bytes") >= leaked * Fact("bytesPerInstanceAtLeast"));
             Assert.Equal([leak.Id], Cited("DM0102"));
             // The note names the event once when the event is the root itself.

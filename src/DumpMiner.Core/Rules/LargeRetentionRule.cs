@@ -31,7 +31,7 @@ internal sealed class LargeRetentionRule : IRule
             + "exactly the bytes that only this root keeps alive, from the heap's dominator tree. Memory that several "
             + "roots share is not attributed to any of them. A large cache can be intended, so the finding is "
             + "information, not a diagnosis. Memory that a memory-leak or memory-growth finding already names by the "
-            + "field that holds it is not reported again: the rule cites that finding instead. At most 5 findings, "
+            + "field that holds it is not reported again: the check cites that finding instead. At most 5 findings, "
             + "largest first.",
         MessageFormat = CompositeFormat.Parse("{0} keeps {1} alive, {2} of the live heap, through {3}; the type with the most bytes is {4}."),
     };

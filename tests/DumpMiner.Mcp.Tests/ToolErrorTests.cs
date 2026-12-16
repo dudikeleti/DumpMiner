@@ -352,6 +352,28 @@ public sealed class EngineCrashTests
     }
 
     [Fact]
+    public async Task Quick_tools_answer_while_an_analysis_keeps_the_dumps_engine_busy()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
+            environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.HangOnVariable] = DumpMiner.Engine.EngineProtocol.Analyze });
+        string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
+        Task<string> analysis = server.CallFailingAsync("analyze_dump", new { handle });
+        await Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+        Task<string> types = server.CallFailingAsync("list_types", new { handle });
+
+        JsonElement threads = await server.CallOkAsync("list_threads", new { handle }).WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        await server.CallOkAsync("list_modules", new { handle }).WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(threads.GetProperty("groups").EnumerateArray());
+        Assert.False(analysis.IsCompleted);
+        Assert.False(types.IsCompleted);
+        await server.CallOkAsync("close_dump", new { handle }).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        Assert.Equal("unknown-handle", await analysis.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        Assert.Equal("unknown-handle", await types.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task An_analysis_that_runs_past_the_time_limit_reports_its_rules_as_cut_off_and_the_handle_still_works()
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
@@ -398,7 +420,7 @@ public sealed class EngineCrashTests
         Assert.Equal("DM0001", rules[0].GetProperty("ruleId").GetString());
         Assert.DoesNotContain(rules[0].GetProperty("outcome").GetString(), (string[])["failed", "cancelled"]);
         Assert.Equal(("failed", "engine-crashed"), (rules[1].GetProperty("outcome").GetString(), rules[1].GetProperty("reasonCode").GetString()));
-        Assert.StartsWith("The analysis engine stopped while the rule ran", rules[1].GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("The analysis engine stopped while the check ran", rules[1].GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.All(rules[2..], rule => Assert.Equal(("cancelled", "engine-crashed"), (rule.GetProperty("outcome").GetString(), rule.GetProperty("reasonCode").GetString())));
 
         // The next call starts a new engine for the same handle.

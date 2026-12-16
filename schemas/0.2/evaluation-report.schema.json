@@ -84,7 +84,7 @@
               "type": "integer"
             },
             "falseNegatives": {
-              "description": "Expected findings that were not found.",
+              "description": "Expected findings that were not found; for a rule, those no rule of its problem found.",
               "type": "integer"
             },
             "tolerated": {
@@ -100,7 +100,7 @@
               "type": "integer"
             },
             "toleratedLabelsMissed": {
-              "description": "For a rule: tolerated labels of its own problem that it did not report.",
+              "description": "For a rule: tolerated labels of its own problem that no rule of that problem reported.",
               "type": "integer"
             },
             "ruledOutWrongly": {
@@ -245,7 +245,7 @@
             "type": "integer"
           },
           "inconclusive": {
-            "description": "Analysed cases where the rule could not decide because the dump lacks data it reads, such as the heap. They are not scored, and they are also counted in NotApplicable.",
+            "description": "Analysed cases where the rule could not decide because the dump lacks data it reads, such as the heap, or because it does not read the dump's runtime, such as .NET Framework. They are not scored, and they are also counted in NotApplicable.",
             "type": "integer"
           },
           "accuracy": {
@@ -407,7 +407,7 @@
             "type": "string"
           },
           "status": {
-            "description": "Whether the analysis covered everything: a partial analysis is scored, with the rules that failed counted as failures; a failed one is not.",
+            "description": "Whether the analysis covered everything: a partial analysis is scored, with the rules that failed counted as failures and the rules that could not decide left out; a failed one is not.",
             "oneOf": [
               {
                 "const": "complete",
@@ -606,11 +606,11 @@
                     },
                     {
                       "const": "not-applicable",
-                      "description": "The problem cannot occur in this dump, for example because a feature it needs is not in use."
+                      "description": "The problem cannot occur in this dump, for example because a feature it needs is not in use. A rule that cannot look for its problem, because it does not read this runtime's data, is inconclusive instead."
                     },
                     {
                       "const": "inconclusive",
-                      "description": "The rule found nothing, but the dump does not hold all the data it reads, so its problem is neither confirmed nor ruled out. ReasonCode says what is missing."
+                      "description": "The rule found nothing, but the dump does not hold all the data it reads, or the rule does not read this runtime's data, so its problem is neither confirmed nor ruled out. ReasonCode says which."
                     },
                     {
                       "const": "failed",
@@ -639,7 +639,7 @@
                       "type": "integer"
                     },
                     "falseNegatives": {
-                      "description": "Expected findings that were not found.",
+                      "description": "Expected findings that were not found; for a rule, those no rule of its problem found.",
                       "type": "integer"
                     },
                     "tolerated": {
@@ -655,7 +655,7 @@
                       "type": "integer"
                     },
                     "toleratedLabelsMissed": {
-                      "description": "For a rule: tolerated labels of its own problem that it did not report.",
+                      "description": "For a rule: tolerated labels of its own problem that no rule of that problem reported.",
                       "type": "integer"
                     },
                     "ruledOutWrongly": {

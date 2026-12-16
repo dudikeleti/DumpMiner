@@ -23,13 +23,14 @@ public sealed class HttpRuleTests
         var corpusCase = CorpusCase.Load(id);
         AnalysisReport report = Analyze(corpusCase);
 
-        Assert.Equal(AnalysisStatus.Complete, report.Status);
         RuleRun run = Assert.Single(report.Rules);
         if (corpusCase.IsNetFramework)
         {
-            Assert.Equal(RuleOutcome.NotApplicable, run.Outcome);
+            Assert.Equal((AnalysisStatus.Partial, RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported), (report.Status, run.Outcome, run.ReasonCode));
             return;
         }
+
+        Assert.Equal(AnalysisStatus.Complete, report.Status);
 
         var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => f.Problem == run.Problem).ToList();
         Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));
@@ -75,6 +76,7 @@ public sealed class HttpRuleTests
             // generation 2, which then counts as in use, or the pool manager of a handler that was freed or dropped in
             // generation 2, which then counts as dropped or in use.
             double found = Assert.Single(counters, c => c.Name == "dropped-handlers").Value;
+            Assert.All(counters.Where(c => c.Name.Contains("handlers", StringComparison.Ordinal)).SelectMany(c => c.Objects!), o => Assert.Equal("System.Net.Http.HttpConnectionPoolManager", o.Type));
             double foundInUse = Assert.Single(counters, c => c.Name == "handlers-in-use").Value;
             AssertBetween(found, dropped - stale - revived, dropped + revived, $"{origin} dropped", finding.Message.Text);
             AssertBetween(found + foundInUse - (dropped + inUse), 0, stale + revived, $"{origin} handlers", finding.Message.Text);

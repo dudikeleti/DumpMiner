@@ -59,6 +59,10 @@
           "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
         },
         {
+          "const": "runtime-not-supported",
+          "description": "The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem. Another dump of the same runtime cannot decide either."
+        },
+        {
           "const": "time-limit",
           "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
         },
@@ -149,28 +153,161 @@
       "description": "The types on this page.",
       "type": "array",
       "items": {
-        "description": "The live objects of one type.",
+        "description": "The objects of one type that a TypeReport counts: the live ones unless it says otherwise.",
         "type": "object",
         "properties": {
           "type": {
-            "description": "The full type name, as the dump names it; types of the same name in several application domains or load contexts add up.",
+            "description": "The full type name, as the dump names it; unless the report lists by method table, types of the same name in several application domains or load contexts add up.",
             "type": "string"
           },
           "count": {
-            "description": "Number of live objects.",
+            "description": "Number of objects counted.",
             "type": "integer"
           },
           "bytes": {
-            "description": "Bytes of the live objects, each counted by its own size only.",
+            "description": "Bytes of the objects counted, each counted by its own size only.",
             "type": "integer"
+          },
+          "methodTable": {
+            "description": "The type's method table, when the report lists by method table; otherwise null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "module": {
+            "description": "File name of the module that defines the type, as modules lists it, when the report lists by method table and the runtime says; otherwise null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "live": {
+            "description": "The live objects of those counted, when the report counts live and dead ones; otherwise null.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "count": {
+                "description": "Number of objects.",
+                "type": "integer"
+              },
+              "bytes": {
+                "description": "Bytes they take.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "count",
+              "bytes"
+            ]
+          },
+          "dead": {
+            "description": "The dead objects of those counted, when the report counts live and dead ones; otherwise null.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "count": {
+                "description": "Number of objects.",
+                "type": "integer"
+              },
+              "bytes": {
+                "description": "Bytes they take.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "count",
+              "bytes"
+            ]
           }
         },
         "required": [
           "type",
           "count",
-          "bytes"
+          "bytes",
+          "methodTable",
+          "module",
+          "live",
+          "dead"
         ]
       }
+    },
+    "allObjects": {
+      "description": "Every object of the heap, or of the part listed, by liveness, and the free space between them, as SOS's dumpheap -stat totals them; null when live objects of the whole heap were listed by type name.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "live": {
+          "description": "The live objects.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "Number of objects.",
+              "type": "integer"
+            },
+            "bytes": {
+              "description": "Bytes they take.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "count",
+            "bytes"
+          ]
+        },
+        "dead": {
+          "description": "The dead objects, which no root reaches.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "Number of objects.",
+              "type": "integer"
+            },
+            "bytes": {
+              "description": "Bytes they take.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "count",
+            "bytes"
+          ]
+        },
+        "free": {
+          "description": "The free space between objects: gaps the collector left, each a free object, which SOS's dumpheap -stat lists as the type Free.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "Number of objects.",
+              "type": "integer"
+            },
+            "bytes": {
+              "description": "Bytes they take.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "count",
+            "bytes"
+          ]
+        },
+        "segments": {
+          "description": "Number of segments or regions walked.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "live",
+        "dead",
+        "free",
+        "segments"
+      ]
     },
     "redactions": {
       "description": "What was left out of this result to protect personal data or to keep it short.",
@@ -239,6 +376,7 @@
     "heap",
     "page",
     "types",
+    "allObjects",
     "redactions",
     "next"
   ]

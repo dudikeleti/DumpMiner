@@ -11,20 +11,26 @@ import { generationText, Pager } from './HeapParts';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { codePlace, heapListPlace, type HeapList, type HeapPlace } from './places';
 
-const LISTS: readonly { list: HeapList; name: string }[] = [
+/** The heap's lists; `expert` ones, of the runtime's own structures, only in Expert view. */
+const LISTS: readonly { list: HeapList; name: string; expert?: true }[] = [
     { list: 'types', name: 'Objects by type' },
     { list: 'exceptions', name: 'Exceptions' },
     { list: 'finalizer', name: 'Finalizer queue' },
     { list: 'handles', name: 'GC handles' },
     { list: 'segments', name: 'Segments' },
+    { list: 'strings', name: 'Duplicate strings' },
+    { list: 'sync-blocks', name: 'Sync blocks', expert: true },
+    { list: 'heap-check', name: 'Heap check' },
+    { list: 'out-of-memory', name: 'Out of memory' },
 ];
 
 /** The heap's lists, the one shown marked: each is a way into the heap's objects. */
 export function HeapNav({ current }: { current: HeapList }) {
+    const expert = useExpert();
     return (
         <nav aria-label="The heap's lists" className="heap-nav small">
             <ul className="plain">
-                {LISTS.map(({ list, name }) => (
+                {LISTS.filter((item) => expert || item.expert !== true || item.list === current).map(({ list, name }) => (
                     <li key={list} aria-current={list === current ? 'page' : undefined}>
                         {list === current ? <b>{name}</b> : <PlaceLink to={heapListPlace(list)}>{name}</PlaceLink>}
                     </li>
@@ -35,7 +41,7 @@ export function HeapNav({ current }: { current: HeapList }) {
 }
 
 /** Turns a page of a list without a step back, as the objects of a type do. */
-function useTurn(place: (skip: number) => HeapPlace): (skip: number) => void {
+export function useTurn(place: (skip: number) => HeapPlace): (skip: number) => void {
     const explorer = useExplorer();
     return (skip) => explorer?.replace({ tab: 'heap', heap: place(skip) });
 }

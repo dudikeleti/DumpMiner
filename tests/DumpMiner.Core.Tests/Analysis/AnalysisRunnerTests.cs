@@ -59,8 +59,8 @@ public sealed class AnalysisRunnerTests
         Assert.Equal("DumpMiner ran out of memory while it ran this rule.", failed.Message);
         Assert.Equal(1, after.Calls);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 1 of 2 problems were not checked, because DumpMiner ran out of memory while it checked them. "
-            + "Ruled out 1 of 2 problems; 1 not checked. This is a limit, not a bug: analysing the dump on a machine with more memory can check them.",
+            "Inconclusive. No known problem was found, but 1 of 2 checks did not finish, because DumpMiner ran out of memory while they ran. "
+            + "Ruled out 1 of 2 checks. This is a limit, not a bug: analysing the dump on a machine with more memory can check them.",
             report.Verdict.Text);
         Assert.DoesNotContain("failed", report.Verdict.Text, StringComparison.Ordinal);
     }
@@ -71,7 +71,7 @@ public sealed class AnalysisRunnerTests
         var report = Analyze([new FakeRule("DM0001", RuleCost.Stacks, (_, _) => throw new InsufficientExecutionStackException())]);
 
         Assert.Equal((OutcomeReason.ResourceLimit, "DumpMiner ran out of stack space while it ran this rule."), (report.Rules[0].ReasonCode, report.Rules[0].Message));
-        Assert.Contains("because DumpMiner ran out of stack space while it checked them", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.Contains("because DumpMiner ran out of stack space while they ran", report.Verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -81,7 +81,7 @@ public sealed class AnalysisRunnerTests
         var report = Analyze([new FakeRule("DM0001", RuleCost.Stacks, (_, _) => throw new InsufficientMemoryException("Read failed.", new IOException("Past the end.")))]);
 
         Assert.Equal((RuleOutcome.Failed, null), (report.Rules[0].Outcome, report.Rules[0].ReasonCode));
-        Assert.Contains("because rule DM0001 failed", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.Contains("1 of 1 checks failed (DM0001)", report.Verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -320,7 +320,7 @@ public sealed class AnalysisRunnerTests
 
         RuleRun run = Assert.Single(report.Rules);
         Assert.Equal(RuleOutcome.Failed, run.Outcome);
-        Assert.StartsWith("The rule returned an invalid result", run.Message, StringComparison.Ordinal);
+        Assert.StartsWith("The check returned an invalid result", run.Message, StringComparison.Ordinal);
         Assert.Empty(report.Findings);
         Assert.Empty(report.Evidence);
     }
@@ -458,8 +458,8 @@ public sealed class AnalysisRunnerTests
         Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
         Assert.Empty(report.Verdict.FindingIds);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 1 of 2 problems could not be checked fully and may be present, because the dump does not hold the whole managed heap, "
-            + "so a heap walk can miss objects. Ruled out 1 of 2 problems. To check them, capture a dump that includes the heap, such as "
+            "Inconclusive. No known problem was found, but 1 of 2 checks could not decide, so its problem may be present, because the dump does not hold the whole managed heap, "
+            + "so a heap walk can miss objects. Ruled out 1 of 2 checks. To check them, capture a dump that includes the heap, such as "
             + "with dotnet-dump collect --type Full or procdump -ma.",
             report.Verdict.Text);
     }
@@ -471,8 +471,8 @@ public sealed class AnalysisRunnerTests
 
         Assert.Equal(OutcomeReason.HeapNotInDump, Assert.Single(report.Rules).ReasonCode);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 1 of 1 problems could not be checked fully and may be present, because the dump was written during a garbage "
-            + "collection, so a heap walk can miss objects. Ruled out 0 of 1 problems. To check them, capture the dump again.",
+            "Inconclusive. No known problem was found, but 1 of 1 checks could not decide, so its problem may be present, because the dump was written during a garbage "
+            + "collection, so a heap walk can miss objects. Ruled out 0 of 1 checks. To check them, capture the dump again.",
             report.Verdict.Text);
     }
 
@@ -482,8 +482,8 @@ public sealed class AnalysisRunnerTests
         var report = AnalyzeWithHeap(0.98, true, FakeRule.RulingOut("DM0001", RuleCost.Heap, HeapAccess.Contents));
 
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 1 of 1 problems could not be checked fully and may be present, because the dump lacks the contents of some objects, "
-            + "such as parts of large arrays that were never written. Ruled out 0 of 1 problems.",
+            "Inconclusive. No known problem was found, but 1 of 1 checks could not decide, so its problem may be present, because the dump lacks the contents of some objects, "
+            + "such as parts of large arrays that were never written. Ruled out 0 of 1 checks.",
             report.Verdict.Text);
     }
 
@@ -531,7 +531,7 @@ public sealed class AnalysisRunnerTests
 
         Assert.Equal((AnalysisStatus.Partial, VerdictKind.Diagnosed), (report.Status, report.Verdict.Kind));
         Assert.Equal(RuleOutcome.Inconclusive, report.Rules[1].Outcome);
-        Assert.EndsWith(" 1 of 2 problems could not be checked fully and may be present, because the dump does not hold the whole managed heap, so a heap walk can miss objects. "
+        Assert.EndsWith(" 1 of 2 checks could not decide, so its problem may be present, because the dump does not hold the whole managed heap, so a heap walk can miss objects. "
             + "To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.", report.Verdict.Text, StringComparison.Ordinal);
     }
 

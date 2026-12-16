@@ -50,12 +50,12 @@ internal static class MethodBodyReader
             {
                 // The runtime reads a method's IL from its module's image, so the dump lacks it when it lacks that image,
                 // as heap dumps can, and ClrMD gives nothing: the metadata says whether there is IL and where it is.
-                return FromMetadata(sources, metadata, method, rid);
+                return FromMetadata(sources, metadata, method.Type.Module, method.MetadataToken);
             }
 
             if (ReadFromDump(session.Target.DataReader.Read, info) is { } bytes && Parse(bytes) is { } fromDump)
             {
-                return (Describe(fromDump, info.Address, ModuleFileSource.Dump, metadata, method), null);
+                return (Describe(fromDump, info.Address, ModuleFileSource.Dump, metadata, method.MetadataToken), null);
             }
 
             if (sources.File() is not { } file)
@@ -67,7 +67,54 @@ internal static class MethodBodyReader
             int rva = pe.GetMetadataReader().GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(rid)).RelativeVirtualAddress;
             return rva == 0
                 ? (null, "The same build of the module, found outside the dump, has no IL for this method.")
-                : (Describe(BodyParts.Of(pe, rva), info.Address, file.Source, metadata, method), null);
+                : (Describe(BodyParts.Of(pe, rva), info.Address, file.Source, metadata, method.MetadataToken), null);
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException)
+        {
+            return (null, $"The method's IL could not be read: {ex.Message}");
+        }
+        finally
+        {
+            metadata?.Provider.Dispose();
+        }
+    }
+
+    /// <summary>Where <paramref name="il"/>, or the names it uses, was read outside the dump, which lacks it; null when the dump has both.</summary>
+    internal static ModuleFileSource? ReadOutsideTheDump(MethodIL il) =>
+        il.Source is not ModuleFileSource.Dump ? il.Source : il.MetadataSource is { } names and not ModuleFileSource.Dump ? names : null;
+
+    /// <summary>
+    /// The IL of the method named <paramref name="name"/> that <paramref name="type"/> defines, found by the metadata of
+    /// its module rather than among the methods ClrMD lists, which leave out one whose native code ClrMD cannot describe:
+    /// a heap dump can lack the code's GC information, as one of .NET 10 on Windows does for code compiled without
+    /// optimizations. The IL is read from the module's file, as for a method the runtime has not compiled. Null when the
+    /// metadata, read, defines no such method.
+    /// </summary>
+    public static (MethodIL? IL, string? Note)? ReadDefined(DumpSession session, ClrType type, string name)
+    {
+        if (type.MetadataToken >> 24 != 0x02 || (type.MetadataToken & 0xFFFFFF) == 0)
+        {
+            return (null, Generated);
+        }
+
+        var sources = new ModuleSources(session, type.Module);
+        (MetadataReaderProvider Provider, ModuleFileSource Source)? metadata = sources.Metadata();
+        try
+        {
+            if (metadata?.Provider.GetMetadataReader() is not { } reader || (type.MetadataToken & 0xFFFFFF) > reader.GetTableRowCount(TableIndex.TypeDef))
+            {
+                return (null, $"The dump lacks the module's metadata, and {(sources.FileNote.Length > 0 ? sources.FileNote : "the module's file has no metadata that could be read.")}");
+            }
+
+            foreach (MethodDefinitionHandle handle in reader.GetTypeDefinition(MetadataTokens.TypeDefinitionHandle(type.MetadataToken & 0xFFFFFF)).GetMethods())
+            {
+                if (reader.StringComparer.Equals(reader.GetMethodDefinition(handle).Name, name))
+                {
+                    return FromMetadata(sources, metadata, type.Module, MetadataTokens.GetToken(handle));
+                }
+            }
+
+            return null;
         }
         catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException)
         {
@@ -80,8 +127,9 @@ internal static class MethodBodyReader
     }
 
     private static (MethodIL? IL, string? Note) FromMetadata(
-        ModuleSources sources, (MetadataReaderProvider Provider, ModuleFileSource Source)? metadata, ClrMethod method, int rid)
+        ModuleSources sources, (MetadataReaderProvider Provider, ModuleFileSource Source)? metadata, ClrModule module, int token)
     {
+        int rid = token & 0xFFFFFF;
         if (metadata?.Provider.GetMetadataReader() is not { } reader || rid > reader.GetTableRowCount(TableIndex.MethodDef))
         {
             return (null, $"The dump lacks the method's IL and its module's metadata, and {(sources.FileNote.Length > 0 ? sources.FileNote : "the module's file has no metadata that could be read.")}");
@@ -99,13 +147,13 @@ internal static class MethodBodyReader
         }
 
         using var pe = new PEReader(File.OpenRead(file.Path));
-        if (CodeAddress(method.Type.Module, sources.Layout(), pe, definition.RelativeVirtualAddress) is not { } address)
+        if (CodeAddress(module, sources.Layout(), pe, definition.RelativeVirtualAddress) is not { } address)
         {
             return (null, "The dump lacks the method's IL, and does not record where the module's image is in the process.");
         }
 
         BodyParts body = BodyParts.Of(pe, definition.RelativeVirtualAddress);
-        return (Describe(body, address, file.Source, metadata, method), null);
+        return (Describe(body, address, file.Source, metadata, token), null);
     }
 
     /// <summary>Why the module's metadata gives a method no IL; null when it gives the method IL.</summary>
@@ -144,9 +192,9 @@ internal static class MethodBodyReader
         return module.ImageBase + (ulong)offset + (ulong)headerSize;
     }
 
-    private static MethodIL Describe(BodyParts body, ulong address, ModuleFileSource source, (MetadataReaderProvider Provider, ModuleFileSource Source)? metadata, ClrMethod method)
+    private static MethodIL Describe(BodyParts body, ulong address, ModuleFileSource source, (MetadataReaderProvider Provider, ModuleFileSource Source)? metadata, int token)
     {
-        var names = new ILNames(metadata?.Provider.GetMetadataReader(), method.MetadataToken);
+        var names = new ILNames(metadata?.Provider.GetMetadataReader(), token);
         (IReadOnlyList<LocalVariable> locals, string? signature) = body.LocalSignature.IsNil ? ([], null) : names.Locals(body.LocalSignature);
         return new MethodIL
         {

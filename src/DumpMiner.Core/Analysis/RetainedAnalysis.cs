@@ -54,17 +54,17 @@ public static class RetainedAnalysis
     }
 
     /// <summary>
-    /// The retained report of dominators computed earlier, in <paramref name="graphMs"/>, which count as graph time;
-    /// <paramref name="dominators"/> stay usable.
+    /// The retained report of dominators computed earlier: their graph in <paramref name="graphMs"/>, which counts as
+    /// graph time, and the dominators in <paramref name="dominatorsMs"/>; <paramref name="dominators"/> stay usable.
     /// </summary>
-    internal static RetainedReport Measure(DumpSummary dump, HeapDominators dominators, double graphMs, RetainedOptions options, CancellationToken cancellationToken)
+    internal static RetainedReport Measure(DumpSummary dump, HeapDominators dominators, double graphMs, double dominatorsMs, RetainedOptions options, CancellationToken cancellationToken)
     {
         Validate(options);
         long start = Stopwatch.GetTimestamp();
         HeapOwners owners = HeapOwners.Compute(dominators, cancellationToken);
         Measured measured = List(dominators, owners, dominators.Graph.Heap, options, cancellationToken);
-        double listMs = Elapsed(start);
-        return Report(dump, options, shortfall: null, measured, new RetainedTiming(graphMs + listMs, graphMs, listMs));
+        double ownersMs = dominatorsMs + Elapsed(start);
+        return Report(dump, options, shortfall: null, measured, new RetainedTiming(graphMs + ownersMs, graphMs, ownersMs));
     }
 
     /// <summary>
