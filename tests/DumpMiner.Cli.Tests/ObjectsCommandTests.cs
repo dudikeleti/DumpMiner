@@ -53,8 +53,9 @@ public sealed class ObjectsCommandTests
         var (exitCode, json, error) = Run("object", dump, largest.Address, "--json", "--max-elements", "1");
 
         Assert.True(exitCode == CliApp.Success, error);
+        Assert.True(largest.Live);
         ObjectReport read = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ObjectReport)!;
-        Assert.Equal(largest, read.Target);
+        Assert.Equal(largest with { Live = null }, read.Target);
         // One module defines System.Byte[]; a list of every type from a size on names no method table.
         Assert.Equal([read.MethodTable!], arrays.MethodTables);
         Assert.Empty(Objects(dump, "--min-bytes", "85000").Objects!.MethodTables);

@@ -290,6 +290,10 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     /// <summary>Reads the object in a static field named <c>Namespace.Type.Field</c>.</summary>
     public ClrObject StaticObject(string fieldId) => StaticField(fieldId).ReadObject(Runtime.AppDomains.Single());
 
+    /// <summary>Reads the value in a static field named <c>Namespace.Type.Field</c>.</summary>
+    public T StaticValue<T>(string fieldId)
+        where T : unmanaged => StaticField(fieldId).Read<T>(Runtime.AppDomains.Single());
+
     /// <summary>Whether a labelled subject names something that exists in this dump.</summary>
     public bool Contains(Subject subject) => subject.Kind switch
     {

@@ -3,6 +3,8 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -83,14 +85,17 @@ public sealed partial class SosAgreementTests
 
         // dumpobj of this SOS crashes on .NET 10 dumps of Linux (a segmentation fault); dumpmt does not.
         bool dumpObj = runtime.Version is { } version && Version.Parse(version).Major >= 11;
+        // So does dumpheap -live on some whose stacks run a method the dump lacks the data of, such as a compiled lambda of
+        // ASP.NET Core: it is left out on every such dump.
+        bool live = dumpObj || !RunsUnreadMethodOnLinux(dump);
         string[] commands =
         [
             "gchandles",
             "finalizequeue",
             "eeheap -gc",
-            $"dumpheap -live -min {LargeObject} -short",
             $"dumpheap -min {LargeObject} -short",
             "syncblk",
+            .. live ? [$"dumpheap -live -min {LargeObject} -short"] : (string[])[],
             .. objects.Select(o => $"dumpmt {o.MethodTable}"),
             .. dumpObj ? objects.Select(o => $"dumpobj {o.Target!.Address}") : [],
             .. exceptions.Exceptions!.Items.Select(e => $"pe {e.Address}"),
@@ -104,10 +109,14 @@ public sealed partial class SosAgreementTests
         // keeps alive is live here and dead to SOS. Every object SOS finds live is live here, and every one listed here
         // is on the heap SOS walks.
         HashSet<ulong> listed = [.. large.Objects!.Items.Select(o => Address(o.Address))];
-        Assert.Subset(listed, Addresses(outputs[3]).ToHashSet());
-        Assert.Subset(Addresses(outputs[4]).ToHashSet(), listed);
-        AssertSameMonitors(outputs[5], HoldsMonitors(id), address => Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, address, "--offline", "--max-elements", "1"));
-        int next = 6;
+        Assert.Subset(Addresses(outputs[3]).ToHashSet(), listed);
+        AssertSameMonitors(outputs[4], HoldsMonitors(id), address => Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, address, "--offline", "--max-elements", "1"));
+        int next = 5;
+        if (live)
+        {
+            Assert.Subset(listed, Addresses(outputs[next++]).ToHashSet());
+        }
+
         foreach (ObjectReport obj in objects)
         {
             AssertSameType(obj, outputs[next++]);
@@ -178,7 +187,8 @@ public sealed partial class SosAgreementTests
             {
                 uint osThreadId = uint.Parse(block.AsSpan(0, block.IndexOf('\n', StringComparison.Ordinal)).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
                 ClrThread thread = Assert.Single(session.Runtime!.Threads, t => t.IsAlive && t.OSThreadId == osThreadId);
-                ThreadFrame[] frames = [.. StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items];
+                // clrstack lists no native frames.
+                ThreadFrame[] frames = [.. StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items.Where(f => f.Kind != FrameKind.Native)];
                 Match[] rows = StackRow().Matches(block).ToArray();
                 Assert.True(rows.Length == frames.Length, $"Thread {thread.ManagedThreadId}: SOS printed {rows.Length} frames, DumpMiner read {frames.Length}:\n{block}");
                 foreach ((Match row, ThreadFrame frame) in rows.Zip(frames))
@@ -193,12 +203,22 @@ public sealed partial class SosAgreementTests
 
                     // ClrMD names the class of the runtime's IL stubs "(dynamicClass)", SOS "ILStubClass".
                     string name = frame.Name.StartsWith(DynamicClass, StringComparison.Ordinal) ? $"ILStubClass.{frame.Name[DynamicClass.Length..]}" : frame.Name;
-                    Assert.StartsWith(WithoutGenericArguments($"{name}("), WithoutGenericArguments(site), StringComparison.Ordinal);
-                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line.
+                    // SOS names an explicit interface implementation as its metadata defines it, Type.Interface.Method;
+                    // ClrMD names it Type.Method.
+                    string expected = WithoutGenericArguments(name);
+                    string printed = WithoutGenericArguments(site) is var plain && plain.IndexOf('(', StringComparison.Ordinal) is >= 0 and var open ? plain[..open] : plain;
+                    int dot = expected.LastIndexOf('.');
+                    Assert.True(
+                        printed == expected || (dot > 0 && printed.StartsWith(expected[..(dot + 1)], StringComparison.Ordinal) && printed.EndsWith(expected[dot..], StringComparison.Ordinal)),
+                        $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner named {frame.Name}.");
+                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line. When the runtime maps no IL
+                    // to the instruction, as when a heap dump of Windows lacks the map of the code that replaced a loop that
+                    // runs long, SOS takes IL offset 0 and prints the method's first line; DumpMiner prints none.
                     Match line = SourceLine().Match(site);
                     Assert.True(
                         line.Success
                             ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
+                                || frame is { Source: null, IlOffset: null, Method.MethodDesc: { } md } && FirstLine(session.Runtime!.GetMethodByHandle(Address(md))) == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
                             : frame.Source is null,
                         $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner read {frame.Source} at IL offset {frame.IlOffset}.");
                     lines += line.Success ? 1 : 0;
@@ -240,7 +260,7 @@ public sealed partial class SosAgreementTests
 
             Dictionary<(ulong, ulong), ThreadFrame> frames = report.Frames!.Items.Where(f => f.Kind == FrameKind.Managed)
                 .ToDictionary(f => (Address(f.StackPointer), Address(f.InstructionPointer)));
-            foreach ((ulong sp, ulong ip, string site, string[] parameters, string[] locals) in SosVariables(block))
+            foreach ((ulong sp, ulong ip, string site, string[] parameters, string[] locals, bool cut) in SosVariables(block))
             {
                 // SOS prints no variables for a frame of the runtime, "[InlinedCallFrame: ...]", which can stand at a
                 // method's instruction.
@@ -259,7 +279,11 @@ public sealed partial class SosAgreementTests
 
                 Assert.True(frame.VariablesNote is null or FrameVariablesNote.LocalsNotRead, $"{where}: {frame.VariablesNote}");
                 Assert.True(parameters.Length == frame.Arguments!.Count, $"{where}: SOS printed {parameters.Length} parameters, DumpMiner read {frame.Arguments.Count}:\n{string.Join('\n', parameters)}");
-                Assert.True(locals.Length == (frame.Locals?.Count ?? 0), $"{where}: SOS printed {locals.Length} locals, DumpMiner read {frame.Locals?.Count}:\n{string.Join('\n', locals)}");
+                // SOS stops at a local it fails to read, as at some of a method the runtime itself runs as async
+                // (MethodImplOptions.Async), and prints those before it.
+                Assert.True(
+                    cut ? locals.Length < (frame.Locals?.Count ?? 0) : locals.Length == (frame.Locals?.Count ?? 0),
+                    $"{where}: SOS printed {locals.Length} locals{(cut ? " and stopped" : string.Empty)}, DumpMiner read {frame.Locals?.Count}:\n{string.Join('\n', locals)}");
                 foreach ((string line, FrameVariable variable) in parameters.Zip(frame.Arguments))
                 {
                     Match parameter = SosParameter().Match(line);
@@ -309,34 +333,41 @@ public sealed partial class SosAgreementTests
             }
             else if (Bits(variable) is { } bits)
             {
-                // One side can hold more bytes than the other: a negative number sign-extended, or SOS's whole slot.
+                // One side can hold more bytes than the other: a negative number sign-extended, or SOS's whole slot,
+                // whose bytes past the value's are whatever the slot held before, also under a negative number.
                 Assert.True(
-                    printed == bits || printed == (uint)bits || printed == (ushort)bits || printed == (byte)bits || (uint)printed == bits || (ushort)printed == bits || (byte)printed == bits,
+                    printed == bits || printed == (uint)bits || printed == (ushort)bits || printed == (byte)bits || (uint)printed == bits || (ushort)printed == bits || (byte)printed == bits
+                        || ((long)bits == (int)bits && (uint)printed == (uint)bits) || ((long)bits == (short)bits && (ushort)printed == (ushort)bits) || ((long)bits == (sbyte)bits && (byte)printed == (byte)bits),
                     $"{where}: SOS printed {line}, DumpMiner read {variable}");
             }
         }
     }
 
-    // The frames of a thread block of clrstack -a, with the lines under PARAMETERS and LOCALS.
-    private static IEnumerable<(ulong Sp, ulong Ip, string Site, string[] Parameters, string[] Locals)> SosVariables(string block)
+    // The frames of a thread block of clrstack -a, with the lines under PARAMETERS and LOCALS, and whether SOS stopped
+    // listing the locals: it does at the first one it fails to read, on a line of the indent alone, where a frame's lines
+    // otherwise end with an empty line.
+    private static IEnumerable<(ulong Sp, ulong Ip, string Site, string[] Parameters, string[] Locals, bool LocalsCut)> SosVariables(string block)
     {
         (ulong Sp, ulong Ip, string Site, List<string> Parameters, List<string> Locals)? frame = null;
         List<string>? section = null;
+        bool cut = false;
         foreach (string line in block.Split('\n'))
         {
             if (StackRow().Match(line) is { Success: true } row)
             {
                 if (frame is { } done)
                 {
-                    yield return (done.Sp, done.Ip, done.Site, [.. done.Parameters], [.. done.Locals]);
+                    yield return (done.Sp, done.Ip, done.Site, [.. done.Parameters], [.. done.Locals], cut);
                 }
 
                 frame = (Parse(row.Groups["sp"].Value), Parse(row.Groups["ip"].Value), row.Groups["site"].Value, [], []);
                 section = null;
+                cut = false;
             }
             else if (frame is { } current)
             {
                 string trimmed = line.Trim();
+                cut |= section == current.Locals && line == VariableIndent;
                 section = trimmed == "PARAMETERS:" ? current.Parameters
                     : trimmed == "LOCALS:" ? current.Locals
                     : trimmed.Length == 0 ? null
@@ -350,7 +381,7 @@ public sealed partial class SosAgreementTests
 
         if (frame is { } last)
         {
-            yield return (last.Sp, last.Ip, last.Site, [.. last.Parameters], [.. last.Locals]);
+            yield return (last.Sp, last.Ip, last.Site, [.. last.Parameters], [.. last.Locals], cut);
         }
     }
 
@@ -484,6 +515,13 @@ public sealed partial class SosAgreementTests
         return (sos, dump, runtime, runtimeDirectory);
     }
 
+    private static bool RunsUnreadMethodOnLinux(string dump)
+    {
+        using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+        return session.Runtime!.DataTarget.DataReader.TargetPlatform == System.Runtime.InteropServices.OSPlatform.Linux
+            && session.Runtime.Threads.Any(static t => t.EnumerateStackTrace().Any(static f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: null }));
+    }
+
     private static bool IsDelegate(ClrType type)
     {
         for (ClrType? baseType = type.BaseType; baseType is not null; baseType = baseType.BaseType)
@@ -550,14 +588,10 @@ public sealed partial class SosAgreementTests
         {
             int offset = int.Parse(field.Groups["offset"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
             string token = $"0x{field.Groups["token"].Value}";
-            if (report.Fields!.FirstOrDefault(f => f.Token == token) is { } read)
-            {
-                Assert.Equal(offset, read.Offset);
-            }
-            else
-            {
-                Assert.Contains(report.Fields!, f => f.Offset == offset);
-            }
+            // A token is unique in its module only: a field the type declares and one a base type of another module
+            // declares, or one of a struct held inline, can share it.
+            ObjectField[] sameToken = [.. report.Fields!.Where(f => f.Token == token)];
+            Assert.Contains(sameToken.Length > 0 ? sameToken : report.Fields!, f => f.Offset == offset);
         }
     }
 
@@ -759,6 +793,20 @@ public sealed partial class SosAgreementTests
 
     private static ulong Address(string text) => Convert.ToUInt64(text, 16);
 
+    /// <summary>The line of the first visible sequence point of a method, from the portable PDB beside its module; null without one.</summary>
+    private static int? FirstLine(ClrMethod? method)
+    {
+        string? pdb = method?.Type.Module.Name is { } module ? Path.ChangeExtension(module, ".pdb") : null;
+        if (method is null || method.MetadataToken >> 24 != 0x06 || !File.Exists(pdb))
+        {
+            return null;
+        }
+
+        using MetadataReaderProvider provider = MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(pdb));
+        MethodDebugInformation debug = provider.GetMetadataReader().GetMethodDebugInformation(MetadataTokens.MethodDebugInformationHandle(method.MetadataToken & 0x00FFFFFF));
+        return debug.GetSequencePoints().Where(static p => !p.IsHidden).Select(static p => (int?)p.StartLine).FirstOrDefault();
+    }
+
     private static ulong Parse(string hex) => ulong.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
     // clrstack: Child SP, IP, then the call site: a method with its signature, or [RuntimeFrame: address].
@@ -801,6 +849,8 @@ public sealed partial class SosAgreementTests
     private const string UnknownMethod = "(unknown)";
 
     private const string DynamicClass = "(dynamicClass).";
+
+    private const string VariableIndent = "        ";
 
     [GeneratedRegex("^[0-9A-Fa-f]{16}$")]
     private static partial Regex Hex64();

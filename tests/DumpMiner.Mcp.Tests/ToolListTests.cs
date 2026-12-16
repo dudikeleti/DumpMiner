@@ -23,12 +23,20 @@ public sealed class ToolListTests
         ["list_locks"] = McpSchemas.LockList,
         ["list_types"] = McpSchemas.TypeList,
         ["list_objects"] = McpSchemas.ObjectListView,
+        ["list_strings"] = McpSchemas.StringListView,
+        ["list_sync_blocks"] = McpSchemas.SyncBlockListView,
+        ["verify_heap"] = McpSchemas.HeapVerificationView,
+        ["get_out_of_memory"] = McpSchemas.OutOfMemoryView,
         ["list_handles"] = McpSchemas.HandleListView,
         ["get_finalizer_queue"] = McpSchemas.FinalizerQueueView,
         ["list_segments"] = McpSchemas.SegmentListView,
         ["get_runtime"] = McpSchemas.RuntimeView,
         ["what_is"] = McpSchemas.WhatIsView,
+        ["read_memory"] = McpSchemas.MemoryReadView,
         ["list_exceptions"] = McpSchemas.ExceptionListView,
+        ["get_threadpool"] = McpSchemas.ThreadPoolView,
+        ["list_timers"] = McpSchemas.TimerListView,
+        ["list_async"] = McpSchemas.AsyncListView,
         ["get_object"] = McpSchemas.ObjectView,
         ["compare_objects"] = McpSchemas.ObjectComparisonView,
         ["get_stack"] = McpSchemas.StackView,
@@ -97,8 +105,8 @@ public sealed class ToolListTests
 
         // 468 KB with every field's description in the output schemas; a client reads it on every start.
         int size = JsonSerializer.SerializeToUtf8Bytes(tools.Select(t => t.ProtocolTool), McpJsonUtilities.DefaultOptions).Length;
-        Assert.Equal(32, tools.Count);
-        Assert.InRange(size, 1, 200_000);
+        Assert.Equal(41, tools.Count);
+        Assert.InRange(size, 1, 265_000);
     }
 
     [Fact]

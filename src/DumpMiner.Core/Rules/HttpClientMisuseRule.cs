@@ -424,6 +424,7 @@ internal sealed class HttpClientMisuseRule : IRule
             Name = "dropped-handlers",
             Value = group.Dropped.Count,
             Unit = CounterUnit.Count,
+            Objects = FirstObjects(context.Runtime.Heap, group.Dropped),
         });
         List<string> evidenceIds = [countId];
         if (group.InUse.Count is var inUse and > 0)
@@ -434,6 +435,7 @@ internal sealed class HttpClientMisuseRule : IRule
                 Name = "handlers-in-use",
                 Value = inUse,
                 Unit = CounterUnit.Count,
+                Objects = FirstObjects(context.Runtime.Heap, group.InUse),
             }));
         }
 
@@ -451,6 +453,7 @@ internal sealed class HttpClientMisuseRule : IRule
                 Name = "handlers-held-by-running-method",
                 Value = held.Count,
                 Unit = CounterUnit.Count,
+                Objects = FirstObjects(context.Runtime.Heap, held),
             }));
         }
 

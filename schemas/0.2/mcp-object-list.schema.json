@@ -99,6 +99,70 @@
       "description": "The size from which objects were listed, in bytes; 0 when every size was.",
       "type": "integer"
     },
+    "methodTable": {
+      "description": "The method table whose objects were listed; null when a type name or every type was.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "maxBytes": {
+      "description": "The size up to which objects were listed, in bytes; null when there was no limit.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "liveness": {
+      "description": "Which objects were listed: the live ones, the dead ones or all.",
+      "oneOf": [
+        {
+          "const": "live",
+          "description": "The live objects: a static or thread-static field, a GC handle, a thread's stack or the finalization queue reaches them."
+        },
+        {
+          "const": "dead",
+          "description": "The dead objects: no root reaches them, so the next collection of their generation frees them, unless they are in a frozen segment, which is never collected."
+        },
+        {
+          "const": "all",
+          "description": "Every object on the heap, live and dead."
+        }
+      ]
+    },
+    "generation": {
+      "description": "The part of the heap whose objects were listed; null when the whole heap was.",
+      "oneOf": [
+        {
+          "const": "gen0",
+          "description": "Generation 0, where small objects are allocated."
+        },
+        {
+          "const": "gen1",
+          "description": "Generation 1."
+        },
+        {
+          "const": "gen2",
+          "description": "Generation 2, where long-lived small objects end up."
+        },
+        {
+          "const": "large",
+          "description": "The large object heap: objects of 85,000 bytes and more."
+        },
+        {
+          "const": "pinned",
+          "description": "The pinned object heap, of objects allocated pinned (.NET 5 and later)."
+        },
+        {
+          "const": "frozen",
+          "description": "A frozen segment, such as one of string literals, which the garbage collector never frees or moves."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-dumpminer-open": true
+    },
     "heap": {
       "description": "The whole live heap; null when it was not measured.",
       "type": [
@@ -214,13 +278,21 @@
               }
             ],
             "x-dumpminer-open": true
+          },
+          "live": {
+            "description": "Whether a root reaches the object, in a list of objects; null where it was not measured, as for an object read on its own.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
           "address",
           "type",
           "size",
-          "generation"
+          "generation",
+          "live"
         ]
       }
     },
@@ -290,6 +362,10 @@
     "reasonCode",
     "type",
     "minBytes",
+    "methodTable",
+    "maxBytes",
+    "liveness",
+    "generation",
     "heap",
     "bytes",
     "page",

@@ -18,14 +18,23 @@
     {
       "type": "System.Byte[]",
       "count": 78,
-      "bytes": 67108864
+      "bytes": 67108864,
+      "methodTable": null,
+      "module": null,
+      "live": null,
+      "dead": null
     },
     {
       "type": "Shop.CacheEntry",
       "count": 4096,
-      "bytes": 196608
+      "bytes": 196608,
+      "methodTable": null,
+      "module": null,
+      "live": null,
+      "dead": null
     }
   ],
+  "allObjects": null,
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,

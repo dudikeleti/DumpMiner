@@ -425,13 +425,21 @@
             }
           ],
           "x-dumpminer-open": true
+        },
+        "live": {
+          "description": "Whether a root reaches the object, in a list of objects; null where it was not measured, as for an object read on its own.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
         "address",
         "type",
         "size",
-        "generation"
+        "generation",
+        "live"
       ]
     },
     "methodTable": {
@@ -618,6 +626,10 @@
                   {
                     "const": "runtime",
                     "description": "A transition frame of the runtime, such as a call into native code."
+                  },
+                  {
+                    "const": "native",
+                    "description": "A native frame: a function of a native module, such as the runtime's or the C library's, or of the program's own native code."
                   }
                 ],
                 "x-dumpminer-open": true

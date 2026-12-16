@@ -46,7 +46,7 @@ internal static class DelegateCallReader
             return new DelegateInvocation(index, Hex.Address(entry.Address), Method: null, Target: null);
         }
 
-        ClrMethod? method = entry.AsDelegate().GetDelegateTarget()?.Method;
+        ClrMethod? method = ClrDelegates.Method(entry);
         ObjectRef? target = ClrDelegates.Target(entry) is { } held ? ClrMapping.Reference(held) : null;
         return new DelegateInvocation(index, Hex.Address(entry.Address), method is null ? null : ClrMapping.Method(method), target);
     }

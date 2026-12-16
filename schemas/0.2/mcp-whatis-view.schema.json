@@ -128,7 +128,7 @@
               },
               {
                 "const": "native-code",
-                "description": "A method's native code."
+                "description": "A method's native code, or a stub the runtime keeps for the method, such as its precode."
               },
               {
                 "const": "module-image",

@@ -5,6 +5,10 @@
   "reasonCode": null,
   "type": "Shop.CacheEntry",
   "minBytes": 0,
+  "methodTable": null,
+  "maxBytes": null,
+  "liveness": "live",
+  "generation": null,
   "heap": {
     "liveObjects": 1200000,
     "liveBytes": 96000000,
@@ -22,13 +26,15 @@
       "address": "0x7f3a1c02d6e8",
       "type": "Shop.CacheEntry",
       "size": 48,
-      "generation": "gen2"
+      "generation": "gen2",
+      "live": true
     },
     {
       "address": "0x7f3a1c02d718",
       "type": "Shop.CacheEntry",
       "size": 48,
-      "generation": "gen2"
+      "generation": "gen2",
+      "live": true
     }
   ],
   "redactions": {

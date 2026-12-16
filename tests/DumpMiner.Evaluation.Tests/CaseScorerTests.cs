@@ -80,6 +80,26 @@ public sealed class CaseScorerTests
     }
 
     [Fact]
+    public void Label_that_another_rule_of_its_problem_found_is_not_a_miss_of_the_others()
+    {
+        var growth = Labels(
+            "memory-cache-unbounded.net11.0",
+            [Expect("memory-growth", Subject.Field("Shop.PageCache._cache"), Subject.Type("Shop.Page"))],
+            [Expect("memory-growth", Subject.Field("Shop.Catalog._items"))]);
+        var report = Report(
+            [Rule("DM0101", "memory-growth", RuleOutcome.RuledOut), Rule("DM0107", "memory-growth"), Rule("DM0108", "memory-growth", RuleOutcome.RuledOut)],
+            [Finding("F1", "DM0107", "memory-growth", Subject.Field("Shop.PageCache._cache"), Subject.Type("Shop.Page"))]);
+
+        var result = CaseScorer.Score(growth, report);
+
+        Assert.Equal(["DM0107"], result.Expected[0].FoundBy);
+        Assert.Equal(["DM0101", "DM0108"], result.Expected[0].MissedBy);
+        Assert.Equal(new Counts { ToleratedLabelsMissed = 1, RuledOutWrongly = 1 }, result.Rules[0].Counts);
+        Assert.Equal(new Counts { TruePositives = 1, ToleratedLabelsMissed = 1 }, result.Rules[1].Counts);
+        Assert.Equal(new Counts { ToleratedLabelsMissed = 1, RuledOutWrongly = 1 }, result.Rules[2].Counts);
+    }
+
+    [Fact]
     public void Rule_that_cites_an_earlier_finding_finds_the_labels_of_its_problem_that_the_finding_names()
     {
         var leak = Labels(

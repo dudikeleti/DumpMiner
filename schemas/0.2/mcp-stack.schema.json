@@ -89,7 +89,7 @@
       "x-dumpminer-open": true
     },
     "thread": {
-      "description": "The thread; null when the stack was not read.",
+      "description": "The thread; null when the stack was not read, and for an OS thread the runtime has no record of (threadNote).",
       "type": [
         "object",
         "null"
@@ -108,7 +108,7 @@
           "type": "string"
         },
         "isAlive": {
-          "description": "Whether the thread was running when the dump was written; a thread that ended can keep its ID for a while.",
+          "description": "Whether the thread was running when the dump was written; a thread that ended can keep its ID for a while. A thread the runtime does not know is one the dump holds, so it was running.",
           "type": "boolean"
         },
         "isFinalizer": {
@@ -167,6 +167,409 @@
         "currentException"
       ]
     },
+    "threadDetails": {
+      "description": "The thread's row of the thread table, as list_threads with view table gives it; null when the stack was not read. Its name is withheld unless the user started the server with --include-object-contents.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "managedThreadId": {
+          "description": "The thread's managed ID; null for an operating system thread the runtime has no record of.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "osThreadId": {
+          "description": "The operating system's ID of the thread; 0 when it has none, as a thread that ended or never started.",
+          "type": "integer"
+        },
+        "debuggerIndex": {
+          "description": "The thread's number among the operating system threads the dump records, from 0, as debuggers number them: the DBG column of SOS's clrthreads, dotnet-dump's threads and setthread, WinDbg's ~. Null when the dump records no operating system thread for it, as for a thread that ended.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "address": {
+          "description": "Address of the runtime's native thread object (ThreadOBJ in SOS); null for a thread the runtime has no record of.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The name the program gave the thread (Thread.Name), as its System.Threading.Thread object holds it; null when it has none, and for a thread with no such object, as the runtime's own threads that run no managed code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "roles": {
+          "description": "What the thread is for, as far as the runtime's records, its name and its stack tell; empty when they tell nothing.",
+          "type": "array",
+          "items": {
+            "description": "What a thread is for. New values may be added; treat an unknown one as no role.",
+            "oneOf": [
+              {
+                "const": "main",
+                "description": "The process's main thread, which ran Main: on Linux the thread whose ID is the process's; elsewhere, on .NET, the thread in the foreground whose stack, read to its start, starts in a method named Main (or the compiler's <Main> and <Main>$), and from .NET 11 on the thread whose stack starts in System.Environment.CallEntryPoint."
+              },
+              {
+                "const": "finalizer",
+                "description": "The thread that runs finalizers."
+              },
+              {
+                "const": "gc",
+                "description": "A thread of the garbage collector, as server and background garbage collection run."
+              },
+              {
+                "const": "thread-pool-worker",
+                "description": "A worker of the thread pool, which runs work items, tasks and their continuations."
+              },
+              {
+                "const": "thread-pool-io",
+                "description": "An I/O completion thread of the thread pool (Windows completion port)."
+              },
+              {
+                "const": "thread-pool-gate",
+                "description": "The thread pool's gate thread (.NET TP Gate), which adds workers when work items wait too long."
+              },
+              {
+                "const": "thread-pool-wait",
+                "description": "A wait thread of the thread pool, which waits for the handles registered with ThreadPool.RegisterWaitForSingleObject."
+              },
+              {
+                "const": "thread-pool-io-poller",
+                "description": "An I/O poller of the thread pool, which collects completed I/O for its workers."
+              },
+              {
+                "const": "timer",
+                "description": "The thread that fires timers (.NET Timer): it queues each due timer's callback to the thread pool."
+              },
+              {
+                "const": "socket-engine",
+                "description": "The thread that waits for socket events (.NET Sockets) and completes asynchronous socket operations."
+              }
+            ],
+            "x-dumpminer-open": true
+          }
+        },
+        "isAlive": {
+          "description": "Whether the thread was running when the dump was written; a thread that ended stays in the runtime's list until its object is collected.",
+          "type": "boolean"
+        },
+        "state": {
+          "description": "The runtime's state word of the thread, in hexadecimal, as the State column of clrthreads shows it; null for a thread the runtime has no record of.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stateFlags": {
+          "description": "The bits set in State, by the names SOS's threadstate gives them; null for a thread the runtime has no record of.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "description": "A bit of a thread's state word, named as SOS's threadstate names it; each value is the bit's position, from the lowest. New values may be added; treat an unknown one as a bit this version does not name.",
+            "oneOf": [
+              {
+                "const": "abort-requested",
+                "description": "0x1, Thread Abort Requested."
+              },
+              {
+                "const": "gc-suspend-pending",
+                "description": "0x2, GC Suspend Pending."
+              },
+              {
+                "const": "user-suspend-pending",
+                "description": "0x4, User Suspend Pending."
+              },
+              {
+                "const": "debug-suspend-pending",
+                "description": "0x8, Debug Suspend Pending."
+              },
+              {
+                "const": "gc-on-transitions",
+                "description": "0x10, GC On Transitions."
+              },
+              {
+                "const": "legal-to-join",
+                "description": "0x20, Legal to Join."
+              },
+              {
+                "const": "yield-requested",
+                "description": "0x40, Yield Requested."
+              },
+              {
+                "const": "hijacked",
+                "description": "0x80, Hijacked by the GC."
+              },
+              {
+                "const": "blocking-gc-for-stack-overflow",
+                "description": "0x100, Blocking GC for Stack Overflow."
+              },
+              {
+                "const": "background",
+                "description": "0x200, Background."
+              },
+              {
+                "const": "unstarted",
+                "description": "0x400, Unstarted."
+              },
+              {
+                "const": "dead",
+                "description": "0x800, Dead."
+              },
+              {
+                "const": "clr-owns",
+                "description": "0x1000, CLR Owns: the runtime started the thread for a Thread object."
+              },
+              {
+                "const": "co-initialized",
+                "description": "0x2000, CoInitialized."
+              },
+              {
+                "const": "in-sta",
+                "description": "0x4000, In Single Threaded Apartment."
+              },
+              {
+                "const": "in-mta",
+                "description": "0x8000, In Multi Threaded Apartment."
+              },
+              {
+                "const": "reported-dead",
+                "description": "0x10000, Reported Dead."
+              },
+              {
+                "const": "fully-initialized",
+                "description": "0x20000, Fully initialized."
+              },
+              {
+                "const": "task-reset",
+                "description": "0x40000, Task Reset."
+              },
+              {
+                "const": "sync-suspended",
+                "description": "0x80000, Sync Suspended."
+              },
+              {
+                "const": "debug-will-sync",
+                "description": "0x100000, Debug Will Sync."
+              },
+              {
+                "const": "stack-crawl-needed",
+                "description": "0x200000, Stack Crawl Needed."
+              },
+              {
+                "const": "suspend-unstarted",
+                "description": "0x400000, Suspend Unstarted."
+              },
+              {
+                "const": "aborted",
+                "description": "0x800000, Aborted."
+              },
+              {
+                "const": "thread-pool-worker",
+                "description": "0x1000000, Thread Pool Worker Thread: the thread pool's gate, wait and I/O poller threads carry it too."
+              },
+              {
+                "const": "interruptible",
+                "description": "0x2000000, Interruptible: in a sleep, wait or join that Thread.Interrupt can end."
+              },
+              {
+                "const": "interrupted",
+                "description": "0x4000000, Interrupted."
+              },
+              {
+                "const": "completion-port",
+                "description": "0x8000000, Completion Port Thread."
+              },
+              {
+                "const": "abort-initiated",
+                "description": "0x10000000, Abort Initiated."
+              },
+              {
+                "const": "finalized",
+                "description": "0x20000000, Finalized."
+              },
+              {
+                "const": "failed-to-start",
+                "description": "0x40000000, Failed to Start."
+              },
+              {
+                "const": "detached",
+                "description": "0x80000000, Detached."
+              }
+            ],
+            "x-dumpminer-open": true
+          }
+        },
+        "gcMode": {
+          "description": "Whether the thread runs managed code the garbage collector must wait for (cooperative) or code it can run beside, such as native code or a wait (preemptive); null for a thread the runtime has no record of.",
+          "oneOf": [
+            {
+              "const": "cooperative",
+              "description": "The thread runs managed code: a garbage collection waits until it reaches a safe point."
+            },
+            {
+              "const": "preemptive",
+              "description": "The thread runs native code or waits: a garbage collection runs beside it."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "lockCount": {
+          "description": "The runtime's count of locks the thread holds, as the Lock Count column of clrthreads shows it: -1 where the runtime does not count them, as .NET (Core) does not. Null for a thread the runtime has no record of.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "apartment": {
+          "description": "The COM apartment the thread is in, as the APT column of clrthreads shows it: read from COM's own data of the thread, which its TEB points to, not from the runtime's flags, since COM can put a thread in an apartment the runtime did not ask for. Null for a thread the runtime has no record of.",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "None (SOS shows Ukn): COM keeps no apartment for the thread, or the dump lacks COM's data of it; Linux and macOS have no apartments."
+            },
+            {
+              "const": "sta",
+              "description": "A single-threaded apartment (STA), as a Windows UI thread's."
+            },
+            {
+              "const": "mta",
+              "description": "The multithreaded apartment (MTA)."
+            },
+            {
+              "const": "neutral",
+              "description": "The neutral apartment (NTA)."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "isBackground": {
+          "description": "Whether it is a background thread, which does not keep the process running; null for a thread the runtime has no record of.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "currentException": {
+          "description": "The exception the thread is throwing or handling; null when there is none.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "address": {
+              "description": "The object's address.",
+              "type": "string"
+            },
+            "type": {
+              "description": "Full name of the object's type.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "address",
+            "type"
+          ]
+        },
+        "stackBase": {
+          "description": "The highest address of the thread's stack; null when the dump does not record it, as dumps of Linux and macOS do not.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stackLimit": {
+          "description": "The lowest address of the thread's stack; null when the dump does not record it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allocationContext": {
+          "description": "Where the thread allocates its next small objects, as the GC Alloc Context column of clrthreads shows it; null when the thread has none (SOS shows zeros), as a thread that never allocated.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "start": {
+              "description": "Where its next object goes.",
+              "type": "string"
+            },
+            "end": {
+              "description": "Where the space ends.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "start",
+            "end"
+          ]
+        },
+        "domain": {
+          "description": "Address of the runtime's application domain the thread is in; null when not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stackSignature": {
+          "description": "The signature of the group of threads with the same stack this thread is in, as the report's groups and thread-group evidence give it; null for a thread in no group: one that ended, or that the runtime has no record of.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "managedThreadId",
+        "osThreadId",
+        "debuggerIndex",
+        "address",
+        "name",
+        "roles",
+        "isAlive",
+        "state",
+        "stateFlags",
+        "gcMode",
+        "lockCount",
+        "apartment",
+        "isBackground",
+        "currentException",
+        "stackBase",
+        "stackLimit",
+        "allocationContext",
+        "domain",
+        "stackSignature"
+      ]
+    },
+    "threadNote": {
+      "description": "Why a thread was found but no frames are listed: no-runtime-thread, an OS thread the runtime has no record of; null otherwise.",
+      "oneOf": [
+        {
+          "const": "no-runtime-thread",
+          "description": "The operating system thread has no record in the runtime, so it never ran managed code: a thread the runtime started for itself, as its signal handler or event pipe, or one of native code. Its frames are all native."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-dumpminer-open": true
+    },
     "page": {
       "description": "Where this page is in the thread's frames; null when the stack was not read.",
       "type": [
@@ -220,16 +623,20 @@
               {
                 "const": "runtime",
                 "description": "A transition frame of the runtime, such as a call into native code."
+              },
+              {
+                "const": "native",
+                "description": "A native frame: a function of a native module, such as the runtime's or the C library's, or of the program's own native code."
               }
             ],
             "x-dumpminer-open": true
           },
           "name": {
-            "description": "Namespace.Type.Method for a managed frame, as other reports name frames; the runtime's name for a runtime frame.",
+            "description": "Namespace.Type.Method for a managed frame, as other reports name frames; the runtime's name for a runtime frame; for a native frame, module!export+0x1d when the module exports the function that holds the instruction, else module+0x98e31, else the instruction's address.",
             "type": "string"
           },
           "module": {
-            "description": "File name of the module that contains the method; null for runtime frames.",
+            "description": "File name of the module that contains the method, or for a native frame the instruction; null for runtime frames, for dynamic methods, which no module defines, and for a native frame in no module.",
             "type": [
               "string",
               "null"
@@ -686,6 +1093,112 @@
               }
             ],
             "x-dumpminer-open": true
+          },
+          "moduleOffset": {
+            "description": "A native frame's instruction as an offset from its module's start, such as 0x98e31; null for other frames.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "symbol": {
+            "description": "The name under which a native frame's module exports the function that holds the instruction; null when it exports none there, for other frames, and when the module could not be read. Names from debug symbols (PDB, DWARF) are not read.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "symbolOffset": {
+            "description": "The instruction's offset from the start of Symbol, such as 0x1d; null when there is no symbol.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "symbolIsExact": {
+            "description": "Whether the module records that Symbol holds the instruction: an ELF symbol has a size, and a Windows module's function table says where the function starts. False when the symbol is the nearest export before the instruction, which is the function's only if the function between them is not exported; null when there is no symbol.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "foundBy": {
+            "description": "How a native frame was found; null for other frames.",
+            "oneOf": [
+              {
+                "const": "thread-context",
+                "description": "The registers the dump saved for the thread: the frame the thread was stopped in."
+              },
+              {
+                "const": "runtime-frame",
+                "description": "The registers the runtime recorded where managed code was called from native code, or called into it, as its data access library reads them."
+              },
+              {
+                "const": "unwind-table",
+                "description": "Unwound from the frame inside it with the unwind information of that frame's module."
+              },
+              {
+                "const": "leaf-function",
+                "description": "Unwound from a frame whose module records no unwind information for its function, which on x64 Windows marks a function that calls nothing and keeps nothing on the stack: its return address is on top of the stack."
+              },
+              {
+                "const": "interrupted-context",
+                "description": "The registers the operating system saved when it interrupted the thread to run a signal handler or dispatch an exception: the frame stands at the instruction that was running, such as one that faulted, not after a call."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "unwindNote": {
+            "description": "Why the frames past this one, toward the thread's start, are not all shown: unwinding stopped here, and no frame is guessed. Null when they are, and on the frame that started the thread, which has no caller.",
+            "oneOf": [
+              {
+                "const": "image-not-found",
+                "description": "The frame's module is not in the dump, and no file of the same build was found on this machine, in the symbol cache or on a symbol server asked, so its unwind information could not be read. The dump's symbol notes say what was asked."
+              },
+              {
+                "const": "no-unwind-info",
+                "description": "The frame's module records no unwind information for the frame's function."
+              },
+              {
+                "const": "unwind-info-unreadable",
+                "description": "The frame's module's unwind information for the frame's function could not be read, or is not valid."
+              },
+              {
+                "const": "not-in-module",
+                "description": "The frame's instruction is in no module, as in code the runtime generated while the program ran, which records no unwind information outside the runtime."
+              },
+              {
+                "const": "stack-unreadable",
+                "description": "The dump lacks the stack memory the frame's caller's registers were saved in."
+              },
+              {
+                "const": "not-progressing",
+                "description": "Unwinding did not move up the stack: the stack is damaged, or the unwind information does not match the code."
+              },
+              {
+                "const": "managed-code-not-listed",
+                "description": "Unwinding reached managed code where the runtime's walk of the thread lists no managed frame, so the frames past it are not shown."
+              },
+              {
+                "const": "passed-managed-frame",
+                "description": "Unwinding went past a managed frame the runtime lists without reaching managed code, so it does not match the runtime's walk: the frames past it are not shown."
+              },
+              {
+                "const": "no-caller-registers",
+                "description": "A managed frame whose caller is native code: the runtime keeps no record of the caller's registers there, and DumpMiner unwinds managed code only where its module holds precompiled unwind information, so the native frames past it are not shown."
+              },
+              {
+                "const": "too-many-frames",
+                "description": "The thread has more native frames than DumpMiner reads, as in runaway recursion."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-dumpminer-open": true
           }
         },
         "required": [
@@ -703,7 +1216,13 @@
           "roots",
           "arguments",
           "locals",
-          "variablesNote"
+          "variablesNote",
+          "moduleOffset",
+          "symbol",
+          "symbolOffset",
+          "symbolIsExact",
+          "foundBy",
+          "unwindNote"
         ]
       }
     },
@@ -734,6 +1253,19 @@
         "string",
         "null"
       ]
+    },
+    "nativeFramesNote": {
+      "description": "Why the frames include no native frames; null when they do, and when the stack was not read.",
+      "oneOf": [
+        {
+          "const": "unsupported-platform",
+          "description": "DumpMiner unwinds native frames of x64 Windows and x64 Linux dumps only; the report lists the frames the runtime knows."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-dumpminer-open": true
     },
     "redactions": {
       "description": "What was left out of this result to protect personal data or to keep it short.",
@@ -800,10 +1332,13 @@
     "status",
     "reasonCode",
     "thread",
+    "threadDetails",
+    "threadNote",
     "page",
     "frames",
     "rootsNote",
     "variablesNote",
+    "nativeFramesNote",
     "redactions",
     "next"
   ]

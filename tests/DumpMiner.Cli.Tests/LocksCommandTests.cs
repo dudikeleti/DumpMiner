@@ -46,7 +46,9 @@ public sealed class LocksCommandTests
 
         LockEntry[] cited = [.. analysis.Evidence.Values.OfType<LockTableEvidence>().SelectMany(t => t.Locks)];
         Assert.NotEmpty(cited);
-        Dictionary<string, string> locks = report.Locks.ToDictionary(l => l.LockObject.Address, Serialize);
+        Assert.All(report.Locks, l => Assert.NotNull(l.State));
+        Assert.All(cited, entry => Assert.Null(entry.State));
+        Dictionary<string, string> locks = report.Locks.ToDictionary(l => l.LockObject.Address, l => Serialize(l with { State = null }));
         Assert.All(cited, entry => Assert.Equal(locks[entry.LockObject.Address], Serialize(entry)));
     }
 
