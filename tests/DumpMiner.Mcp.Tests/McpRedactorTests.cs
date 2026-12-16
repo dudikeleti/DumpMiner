@@ -101,7 +101,7 @@ public sealed class McpRedactorTests
         Assert.Equal(new StringText(9, null, false), redactor.Text(new StringText(9, "hunt", true)));
         foreach (string type in (string[])["System.Byte", "System.SByte", "System.Char", "System.UInt16", "System.Int32", "System.UInt32", "System.Int64", "System.Double", "System.Boolean", "System.IntPtr"])
         {
-            Assert.Equal(new ArrayElements(9, type, false, []), redactor.Elements(new ArrayElements(9, type, true, values)));
+            Assert.Equal(new ArrayElements(type, 9, 0, false, []), redactor.Elements(new ArrayElements(type, 9, 0, true, values)));
         }
 
         Assert.Equal(new StringText(0, string.Empty, false), redactor.Text(new StringText(0, string.Empty, false)));
@@ -116,7 +116,7 @@ public sealed class McpRedactorTests
 
         foreach (string? type in (string?[])["System.String", "System.Threading.Tasks.TaskStatus", "System.Collections.Generic.Dictionary<System.String, System.Int32>+Entry", null])
         {
-            Assert.Equal(values, redactor.Elements(new ArrayElements(1, type, false, values))!.Items);
+            Assert.Equal(values, redactor.Elements(new ArrayElements(type, 1, 0, false, values))!.Items);
         }
 
         Assert.Equal(0, redactor.Redactions.ObjectContents);
@@ -129,7 +129,7 @@ public sealed class McpRedactorTests
         ArrayElement[] bytes = [Element(0, "112")];
 
         Assert.Equal("hunter2", redactor.Text(new StringText(7, "hunter2", false))!.Value);
-        Assert.Equal(bytes, redactor.Elements(new ArrayElements(1, "System.Byte", false, bytes))!.Items);
+        Assert.Equal(bytes, redactor.Elements(new ArrayElements("System.Byte", 1, 0, false, bytes))!.Items);
         Assert.Equal(0, redactor.Redactions.ObjectContents);
     }
 

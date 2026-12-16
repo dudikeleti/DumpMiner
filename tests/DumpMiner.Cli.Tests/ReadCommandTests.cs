@@ -64,14 +64,17 @@ public sealed class ReadCommandTests : IDisposable
         StackReport stack = Read(AnalysisJsonContext.Default.StackReport, "stack", dump, "--thread", main.ToString(CultureInfo.InvariantCulture));
         ThreadFrame[] frames = [.. stack.Frames!.Items.Where(f => f.Kind == FrameKind.Managed && Address(f.StackPointer) != 0)];
         string top = frames[0].StackPointer;
+        // From the innermost managed frame to past the outermost, whose caller is the runtime's native code: the range
+        // holds a return address into the runtime's module, whatever else the thread left on its stack.
+        int length = checked((int)(Address(frames[^1].StackPointer) - Address(top))) + 512;
 
-        MemoryReadReport report = Read(AnalysisJsonContext.Default.MemoryReadReport, "read", dump, top, "--length", "1024", "--unit", "pointers");
+        MemoryReadReport report = Read(AnalysisJsonContext.Default.MemoryReadReport, "read", dump, top, "--length", length.ToString(CultureInfo.InvariantCulture), "--unit", "pointers");
         Assert.Equal((report.Length, WhatIsKind.Stack, main), (report.HeldBytes, report.Meanings[0].Kind, report.Meanings[0].Thread));
 
         // The return address of each caller frame within the range names the method the stack shows for it, as method
         // names the instruction.
         Dictionary<ulong, MemorySymbol> symbols = report.Symbols!.ToDictionary(s => Address(s.Value));
-        ulong end = Address(top) + 1024;
+        ulong end = Address(top) + (ulong)length;
         ThreadFrame[] callers = [.. frames.Skip(1).Where(f => Address(f.StackPointer) < end && symbols.ContainsKey(Address(f.InstructionPointer)))];
         Assert.NotEmpty(callers);
         foreach (ThreadFrame caller in callers.Take(3))
@@ -88,9 +91,10 @@ public sealed class ReadCommandTests : IDisposable
         Assert.Equal(main, slot.Meanings[0].Thread);
         Assert.StartsWith($"stack of thread {main}", slot.Label, StringComparison.Ordinal);
 
-        // A return address into a native module, such as the runtime's, is an offset into its image; one into the
-        // ahead-of-time compiled code of a .NET module is that too, as modules lists the module.
-        MemorySymbol native = report.Symbols!.First(s => s.Meanings[0].Kind == WhatIsKind.ModuleImage);
+        // A return address into a native module, such as the runtime's, is an offset into its image, also on macOS, where
+        // ClrMD measures an image by its header alone; one into the ahead-of-time compiled code of a .NET module is that
+        // too, as modules lists the module.
+        MemorySymbol native = report.Symbols!.First(s => s.Meanings[0] is { Kind: WhatIsKind.ModuleImage, Module: { } name } && name.Contains("coreclr", StringComparison.OrdinalIgnoreCase));
         Assert.Equal($"{native.Meanings[0].Module}+0x{native.Meanings[0].Offset:x}", native.Label);
         Assert.Equal(Address(native.Value) - Address(native.Meanings[0].Start!), (ulong)native.Meanings[0].Offset!.Value);
         DumpModule[] modules = [.. Read(AnalysisJsonContext.Default.ModuleReport, "modules", dump).Modules];

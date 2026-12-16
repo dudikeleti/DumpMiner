@@ -1,20 +1,22 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 
 namespace DumpMiner.Corpus.Scenarios.Quotes;
 
 internal static class QuoteClient
 {
-    private static int s_blocked;
+    private static readonly ConcurrentQueue<Thread> s_blocked = new();
 
-    public static int Blocked => Volatile.Read(ref s_blocked);
+    /// <summary>The threads that called a blocking quote, each from just before the call that blocks.</summary>
+    public static IReadOnlyCollection<Thread> Blocked => s_blocked;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static decimal GetQuote(Task<decimal> downstream)
     {
-        Interlocked.Increment(ref s_blocked);
+        s_blocked.Enqueue(Thread.CurrentThread);
 
         // The defect: blocking a pool thread on asynchronous work.
         return GetQuoteAsync(downstream).GetAwaiter().GetResult();
@@ -23,7 +25,7 @@ internal static class QuoteClient
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static decimal GetIndicativeQuote(Task<decimal> downstream)
     {
-        Interlocked.Increment(ref s_blocked);
+        s_blocked.Enqueue(Thread.CurrentThread);
 
         // The same defect, through Task.Result.
         return GetQuoteAsync(downstream).Result;

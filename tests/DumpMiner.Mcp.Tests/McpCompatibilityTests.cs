@@ -555,7 +555,7 @@ public sealed class McpCompatibilityTests
                     Fields = null,
                     Page = new Page { Total = 1_204, Truncated = true, NextCursor = "c2" },
                     Elements = redactor.Elements(
-                        new ElementComparison(4_096, 4_096, 17,
+                        new ElementComparison(4_096, 4_096, 1_204, 0, true, 17,
                         [
                             new ElementDifference(3, Byte(3, "0"), Byte(3, "128"), false),
                             new ElementDifference(9, Byte(9, "17"), Byte(9, "0"), false),
@@ -1053,8 +1053,8 @@ public sealed class McpCompatibilityTests
                     Cuts = [new WhatIfCut("owner:05a8be1074ad9528", 1)],
                     Before = new HeapTotals(LiveObjects: 1_200_000, LiveBytes: 96_000_000),
                     After = new HeapTotals(LiveObjects: 1_148_000, LiveBytes: 32_000_000),
-                    Freed = new FreedObjects(52_000, 64_000_000, new FreedTypes(3, true, [new FreedType("System.Byte[]", 1_998, 61_000_000), new FreedType("Shop.CacheEntry", 50_000, 2_400_000)])),
-                    Owners = new RetainedOwners("dumpminer-owner-1", 1, false,
+                    Freed = new FreedObjects(52_000, 64_000_000, new FreedTypes(3, 0, true, [new FreedType("System.Byte[]", 1_998, 61_000_000), new FreedType("Shop.CacheEntry", 50_000, 2_400_000)])),
+                    Owners = new RetainedOwners("dumpminer-owner-1", 1, 0, false,
                     [
                         new RetainedOwner(
                             "1b7c0e5f2a9d4c61",

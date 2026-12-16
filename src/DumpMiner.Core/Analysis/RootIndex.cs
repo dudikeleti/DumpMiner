@@ -137,7 +137,7 @@ public sealed class RootIndex : IDisposable
         int node = ReferenceGraph.NodeOf(index.Heap.Marks, index.FirstObject, address);
         if (node < 0)
         {
-            return Report(target, live: false, new RootPaths(0, Truncated: false, []));
+            return Report(target, live: false, new RootPaths(0, Skip: 0, Truncated: false, []));
         }
 
         Span<int> toward = index.Toward.Span;
@@ -146,12 +146,14 @@ public sealed class RootIndex : IDisposable
         try
         {
             List<(int Node, int Distance)> reaching = RootsReaching(index.Referrers, index.FirstObject, node, toward, queue, ref visited, cancellationToken);
+            ListPage page = ListPage.Of(reaching.Count, options.Skip, options.MaxPaths);
             (int Node, int Distance)[] listed = [.. reaching
                 .OrderBy(r => r.Distance)
                 .ThenBy(r => index.Root(r.Node).Kind)
                 .ThenBy(r => index.Root(r.Node).Name, StringComparer.Ordinal)
                 .ThenBy(r => r.Node)
-                .Take(options.MaxPaths == 0 ? int.MaxValue : options.MaxPaths)];
+                .Skip(page.Skip)
+                .Take(page.Count)];
             List<RootPath> paths = new(listed.Length);
             foreach ((int root, int distance) in listed)
             {
@@ -161,7 +163,7 @@ public sealed class RootIndex : IDisposable
                     : path);
             }
 
-            return Report(target, live: reaching.Count > 0, new RootPaths(reaching.Count, listed.Length < reaching.Count, paths));
+            return Report(target, live: reaching.Count > 0, new RootPaths(page.Total, page.Skip, page.Truncated, paths));
         }
         finally
         {

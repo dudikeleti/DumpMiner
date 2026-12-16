@@ -31,6 +31,9 @@
   "elements": {
     "leftLength": 4096,
     "rightLength": 4096,
+    "total": 1204,
+    "skip": 0,
+    "truncated": true,
     "nextElement": 17,
     "items": [
       {

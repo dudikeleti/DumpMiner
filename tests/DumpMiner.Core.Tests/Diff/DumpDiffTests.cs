@@ -511,6 +511,7 @@ public sealed class DumpDiffTests
         OwnerCensus census = OwnerCensus.Of(new RetainedOwners(
             OwnerSignatureVersion,
             4,
+            0,
             false,
             [Owner("a", null, 1, 1), Owner("b", "a", 2, 3), Owner("d", "a", 2, 2), Owner("c", "b", 3, 5)]));
 

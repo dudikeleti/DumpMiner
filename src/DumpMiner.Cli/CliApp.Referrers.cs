@@ -23,7 +23,7 @@ internal sealed partial class CliApp
         var json = new Option<bool>("--json") { Description = "Same as --format json." };
         var output = new Option<FileInfo?>("--output", "-o") { Description = "Write the report to this file instead of standard output." };
         var type = new Option<string?>("--type") { Description = "List only the referrers of this type, by its full name as the report counts them." };
-        var skip = NonNegative("--skip", "Skip this many referrers, to list the next page.", 0);
+        var skip = NonNegative("--skip", "Leave out this many referrers first.", 0);
         var top = NonNegative("--top", "List at most this many referrers; 0 lists all. Every referrer is counted by type either way.", ReferrerOptions.DefaultTop);
 
         var command = new Command("referrers", "Show what references an object of a dump's heap: the roots that hold it directly, and each live object whose field or element holds it.")

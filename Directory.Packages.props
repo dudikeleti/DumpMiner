@@ -21,7 +21,7 @@
   <ItemGroup Label="AI">
     <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
-    <PackageVersion Include="OllamaSharp" Version="5.5.2" />
+    <PackageVersion Include="OllamaSharp" Version="5.5.3" />
   </ItemGroup>
 
   <ItemGroup Label="Corpus generator">

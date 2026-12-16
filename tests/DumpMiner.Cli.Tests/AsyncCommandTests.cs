@@ -15,6 +15,9 @@ namespace DumpMiner.Tests.Cli;
 /// </summary>
 public sealed class AsyncCommandTests
 {
+    // The sync-over-async scenario takes its dump once this many workers block.
+    private const int MinimumBlocked = 8;
+
     [Theory]
     [InlineData("sync-over-async.net10.0")]
     [InlineData("sync-over-async.net11.0")]
@@ -37,13 +40,25 @@ public sealed class AsyncCommandTests
         Assert.Equal(page.Total - 5, rest.WorkItems!.Items.Count);
         Assert.Empty(Read(AnalysisJsonContext.Default.ThreadPoolReport, "threadpool", dump, "--queue", "local").WorkItems!.Items);
 
-        // Each worker blocks until its quote's task completes: a chain ends at the event of the thread that waits.
+        // Each worker that blocks waits until its quote's task completes: a chain ends at the event of the thread that
+        // waits. The pool keeps adding workers while the dump is written, so one can have taken a request and not blocked
+        // yet: every worker whose stack waits on the task's event has its wait, and every wait is a worker's.
         AsyncReport calls = Read(AnalysisJsonContext.Default.AsyncReport, "async", dump);
         AsyncFrame[] waits = [.. calls.Chains!.Items.SelectMany(c => c.Frames).Where(f => f.Kind == AsyncFrameKind.BlockingWait)];
-        Assert.Equal(counters.WorkersRunning, waits.Length);
-        Assert.Equal(
-            pool.Threads.Where(t => t.Role == ThreadPoolThreadRole.Worker).Select(t => t.Thread.ManagedThreadId).Order(),
-            waits.Select(w => w.WaitingThread!.ManagedThreadId).Order());
+        HashSet<int> workers = [.. pool.Threads.Where(t => t.Role == ThreadPoolThreadRole.Worker).Select(t => t.Thread.ManagedThreadId)];
+        HashSet<int> waiting = [.. waits.Select(w => w.WaitingThread!.ManagedThreadId)];
+        HashSet<int> blocked =
+        [
+            .. Read(AnalysisJsonContext.Default.ThreadReport, "threads", dump).Groups
+                .Where(g => g.Frames.Any(f => f.Name == "System.Threading.ManualResetEventSlim.Wait"))
+                .SelectMany(g => g.Threads)
+                .Select(t => t.ManagedThreadId)
+                .Where(workers.Contains),
+        ];
+        Assert.Equal(waits.Length, waiting.Count);
+        Assert.InRange(blocked.Count, MinimumBlocked, counters.WorkersRunning);
+        Assert.Subset(waiting, blocked);
+        Assert.Subset(workers, waiting);
     }
 
     [Theory]
