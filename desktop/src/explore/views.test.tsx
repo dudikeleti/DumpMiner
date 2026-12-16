@@ -559,6 +559,8 @@ describe('ThreadsView', () => {
         expect(render(<ThreadsView thread={null} />)).toMatch(
             /class="node wait[^"]*"[^>]*><span class="node-title thread-title"[^>]*><span class="go"[^>]*>Thread \d+<\/span><span class="os mute mono"> · OS 0x[0-9a-f]+</,
         );
+        // A lock's label keeps to one line, so it names the type as C# does, in full in its tooltip, rather than cut to a namespace.
+        expect(render(<ThreadsView thread={null} />)).toMatch(/<span class="clamp"><span class="go mono"[^>]*><span title="Shop\.Banking\.Account">Account</);
         // A thread's own stack names its OS thread only here.
         const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
         const own = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
@@ -994,6 +996,13 @@ describe('HeapView', () => {
         setExpert(true);
         const expertMarkup = render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />);
         expect(expertMarkup).not.toContain('class="small clip role"');
+        // A box keeps its name to two lines, so it names the type as C# does, in full in its tooltip, rather than cut to a namespace.
+        expect(expertMarkup).toMatch(
+            /<span class="node-title two-lines"><span title="System\.EventHandler&lt;System\.Decimal&gt;">.*?EventHandler&lt;.*?decimal&gt;/,
+        );
+        expect(expertMarkup).toMatch(
+            /<span class="node-title mono two-lines"><span title="Shop\.Pricing\.PriceFeed\.PriceChanged">.*?PriceFeed\..*?PriceChanged/,
+        );
         const expert = textOf(expertMarkup);
         expect(expert).toContain('The same in SOS (dotnet-dump analyze, or WinDbg with !):dumpobj 0x7f3a29c0b088gcroot 0x7f3a29c0b088');
     });
@@ -1455,11 +1464,15 @@ describe('HeapView', () => {
         const shown = textOf(markup);
         expect(shown).toContain('Objects by typeExceptionsFinalizer queueGC handlesSegments');
         expect(markup).toContain('<li aria-current="page"><b>Exceptions</b></li>');
-        expect(shown).toContain('System.NullReferenceException11');
+        // By type as C# names them, in full in the expert view.
+        expect(shown).toContain('By type, most firstTypeExceptionsStill referencedExecutionEngineException11NullReferenceException11');
+        expect(markup).toContain('title="System.NullReferenceException"');
         expect(shown).toContain('Object reference not set to an instance of an object.OrderService.ApplyThread 4 is throwing it');
         expect(shown).toContain('never thrown: no stack trace recorded; the runtime makes one at start, to have it ready');
         expect(shown).toContain('Exceptions 1 to 2 of 4.');
         expect(shown).toContain('Of the first 2: 1 is being thrown (NullReferenceException), by thread 4.');
+        setExpert(true);
+        expect(textOf(render(<HeapView place={{ kind: 'exceptions', skip: 0 }} />))).toContain('System.NullReferenceException11');
     });
 
     it('sums up the exceptions: being thrown, thrown before, and the ones the runtime made at start', () => {
@@ -1474,7 +1487,9 @@ describe('HeapView', () => {
 
     it('lists the finalizer queue, the handles and the segments', async () => {
         const { text } = await explorer([ask.finalizer(0), ask.handles(0), ask.segments()]);
-        expect(text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).toMatch(/(Nothing waits for the finalizer thread|wait for the finalizer thread)/);
+        const queue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
+        expect(queue).toMatch(/(Nothing waits for the finalizer thread|wait for the finalizer thread)/);
+        expect(queue).toContain('NativeBuffer10,0000234.4 KiB');
         expect(finalizerVerdict(0, 44)).toBe(
             'Nothing waits for the finalizer thread: no object is ready. 44 objects are registered, which is normal, not a backlog.',
         );
@@ -1487,6 +1502,8 @@ describe('HeapView', () => {
         expect(expertHandles).toContain('HandleKindObject addressSizeType');
         expect(expertHandles).toContain('0x7f74afb413c8dependent Dependent0x7f679dc03a1048Shop.Session keeps Shop.SessionState alive');
         expect(expertHandles).toContain('gchandles');
+        // Exact, as finalizequeue prints them.
+        expect(text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).toContain('Shop.NativeBuffer10,0000240,000');
         setExpert(false);
         expect(text(<HeapView place={{ kind: 'segments' }} />)).toMatch(/The (server|workstation) garbage collector, with \d+ heaps?/);
     });
@@ -1566,6 +1583,9 @@ describe('HeapView', () => {
         expect(text).toContain('owner:092af16a80b750c4 · 1 reference');
         expect(text).toContain('9.7 MiB in 18,003 objects would be freed: the live heap would go from 9.8 MiB to 73.5 KiB.');
         expect(text).toContain('What would be freed');
+        expect(text).toContain('TypeObjectsSizebyte[]9,0009.0 MiB');
+        setExpert(true);
+        expect(textOf(render(<HeapView place={{ kind: 'whatif', cuts }} />))).toContain('TypeObjectsSizeSystem.Byte[]9,0009,432,000');
     });
 
     it('asks nothing for what a fix would free until there is a cut', async () => {
@@ -2713,6 +2733,8 @@ describe('RuntimeView', () => {
         expect(render(<Domains />)).toContain('<details><summary>Show the domains and their loader heaps</summary>');
         setExpert(true);
         expect(render(<Domains />)).not.toContain('<details><summary>Show the domains');
+        // Exact, as eeheap -loader prints them.
+        expect(text(<Domains />)).toContain('All of them3135,16816,384');
     });
 
     it('offers to compare an object with the objects opened, those of its type first, and with the other objects of its type', async () => {
@@ -2725,7 +2747,8 @@ describe('RuntimeView', () => {
         const { render, session } = await explorer([ask.object('0x20'), ask.object('0x30'), ask.object('0x10')], answers);
         expect(session.openedObjects().map((o) => o.address)).toEqual(['0x10', '0x30', '0x20']);
         const markup = render(<CompareWith address="0x10" type="Shop.Cart" />);
-        expect(textOf(markup)).toContain('Objects you opened0x30 Shop.Cart0x20 Shop.Order');
+        expect(textOf(markup)).toContain('Objects you opened0x30 Cart0x20 Order');
+        expect(markup).toContain('title="Shop.Order"');
         expect(textOf(markup)).toContain('List the other objects of its type');
         expect(textOf(markup)).toContain('Or paste the address of an object from elsewhere');
 

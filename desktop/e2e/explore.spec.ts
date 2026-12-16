@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { bytes, count, csharpMember, plural } from '../src/report/format';
+import { bytes, count, csharpMember, csharpName, plural } from '../src/report/format';
 import {
     answered,
     expectExplorer,
@@ -1168,7 +1168,7 @@ test.describe('the explorer', () => {
         await answered(page, 'Heap', 'whatif');
         await expect(heap.locator('.cuts li')).toContainText(`root:${root}`);
         await expect(heap.locator('.figure-text')).toContainText(`in ${(whatIf.freed?.objects ?? 0).toLocaleString('en-US')} objects would be freed`);
-        expect(await heap.locator('table.freed tbody th').allTextContents()).toEqual((whatIf.freed?.types.items ?? []).map((t) => t.type));
+        expect(await heap.locator('table.freed tbody th').allTextContents()).toEqual((whatIf.freed?.types.items ?? []).map((t) => csharpName(t.type)));
         await expectReadsWell(page, 'what a fix would free');
         await page.setViewportSize({ width: 1280, height: 900 });
 
