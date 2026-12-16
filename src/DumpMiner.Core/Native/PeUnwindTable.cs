@@ -138,7 +138,7 @@ internal sealed class PeUnwindTable : UnwindTable
         if (Find(frame.RipIsExact ? rva : rva - 1) is not { } entry)
         {
             // A function that calls nothing and keeps nothing on the stack needs no entry: its return address is on top.
-            return PopReturnAddress(frame.Clone(), stack, NativeFrameSource.LeafFunction);
+            return UnwindStep.ReturnAddress(frame.Clone(), stack, NativeFrameSource.LeafFunction);
         }
 
         if (ReadUnwindInfo(entry.UnwindData) is not { } info)
@@ -188,26 +188,7 @@ internal sealed class PeUnwindTable : UnwindTable
             return caller.Rip == 0 ? UnwindStep.Outermost : UnwindStep.Found(caller, NativeFrameSource.InterruptedContext);
         }
 
-        return PopReturnAddress(caller, stack, NativeFrameSource.UnwindTable);
-    }
-
-    private static UnwindStep PopReturnAddress(X64Registers caller, StackMemory stack, NativeFrameSource source)
-    {
-        ulong rsp = caller.StackPointer;
-        if (!stack.TryReadPointer(rsp, out ulong returnAddress))
-        {
-            return UnwindStep.Failed(UnwindNote.StackUnreadable);
-        }
-
-        if (returnAddress == 0)
-        {
-            return UnwindStep.Outermost;
-        }
-
-        caller.Rip = returnAddress;
-        caller.RipIsExact = false;
-        caller.Set(X64Registers.Rsp, rsp + 8);
-        return UnwindStep.Found(caller, source);
+        return UnwindStep.ReturnAddress(caller, stack, NativeFrameSource.UnwindTable);
     }
 
     private static ulong EstablisherFrame(X64Registers frame, UnwindInfo info, uint offset)
@@ -412,7 +393,7 @@ internal sealed class PeUnwindTable : UnwindTable
         }
 
         caller.Set(X64Registers.Rsp, rsp);
-        return PopReturnAddress(caller, stack, NativeFrameSource.UnwindTable);
+        return UnwindStep.ReturnAddress(caller, stack, NativeFrameSource.UnwindTable);
     }
 
     // A jump to the start of the function, or out of it, ends the function as a tail call does.
@@ -505,7 +486,7 @@ internal sealed class PeUnwindTable : UnwindTable
         }
 
         caller.Set(X64Registers.Rsp, rsp);
-        return PopReturnAddress(caller, stack, NativeFrameSource.UnwindTable);
+        return UnwindStep.ReturnAddress(caller, stack, NativeFrameSource.UnwindTable);
     }
 
     private Entry? Find(uint rva)

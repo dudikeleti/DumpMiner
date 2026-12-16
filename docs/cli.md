@@ -456,7 +456,10 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   call frame information, which the runtime's dump writer keeps in the dump for
   every module, and on Windows the module's function table and unwind codes
   (`unwind-table`), or, for a function the table does not list, the return
-  address on top of the stack (`leaf-function`). The frame a signal handler or
+  address on top of the stack (`leaf-function`). A thread can also stop in a
+  precode, the stub in no module that a call to a method goes through to the
+  method's code or to the runtime to compile it; it keeps nothing on the stack
+  either, so its caller is found the same way. The frame a signal handler or
   the exception dispatcher interrupted stands at the instruction that was
   running, such as the one that faulted (`interrupted-context`). A signal
   handler that runs on a stack of its own, as the runtime's does when native code
