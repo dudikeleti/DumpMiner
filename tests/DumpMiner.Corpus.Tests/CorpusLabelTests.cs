@@ -386,9 +386,10 @@ public sealed class CorpusLabelTests
                     HashSet<ulong> held = [.. Enumerable.Range(0, kept.ReadField<int>("_size")).Select(i => kept.ReadObjectField("_items").AsArray().GetObjectValue(i).Address)];
                     held.UnionWith(throwing.Select(t => t.CurrentException!.Address));
                     List<ClrException> thrown = ThrownIn(dump, type, facts["throwingMethod"]!.GetValue<string>());
-                    Assert.Contains(facts["catchingMethod"]!.GetValue<string>(), OpenDump.Frames(thrown[0].StackTrace));
                     List<ClrException> dropped = [.. thrown.Where(e => !held.Contains(e.Address))];
                     Assert.Equal(facts["dropped"]!.GetValue<int>(), dropped.Count);
+                    // The workers' exceptions end in the method each backs off in; the import caught the others.
+                    Assert.All(dropped, e => Assert.Contains(facts["catchingMethod"]!.GetValue<string>(), OpenDump.Frames(e.StackTrace)));
                     Assert.All(dropped, e => Assert.Equal(Generation.Generation0, GenerationOf(dump, e.Address)));
 
                     // Each wrapped exception holds the parser's exception as its inner exception, and both were dropped.
@@ -931,7 +932,7 @@ public sealed class CorpusLabelTests
                     ClrThread[] threads = [.. facts["hotThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
                     Assert.Equal(3, threads.Length);
                     Assert.All(threads, t => Assert.Equal(method, RunningMethod(t)));
-                    Assert.Equal(threads.Length, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Pricing.PriceSolver._running"));
+                    AssertStaticValue(corpusCase, threads.Length, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Pricing.PriceSolver._running"));
                     break;
                 }
 
@@ -941,7 +942,7 @@ public sealed class CorpusLabelTests
                     JsonArray running = facts["runningMethods"]!.AsArray();
                     Assert.All(running, r => Assert.Equal(r!["method"]!.GetValue<string>(), RunningMethod(dump.Thread(r["thread"]!.GetValue<int>()))));
                     Assert.Equal(2, running.Select(static r => r!["method"]!.GetValue<string>()).Distinct().Count());
-                    Assert.Equal(running.Count, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Reporting.QuarterlyReport._running"));
+                    AssertStaticValue(corpusCase, running.Count, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Reporting.QuarterlyReport._running"));
                     break;
                 }
 
@@ -965,7 +966,7 @@ public sealed class CorpusLabelTests
                     Assert.All(walked, t => Assert.Contains(RegexRunnerOf(t).ReadField<int>("runtextend"), lengths));
                     AssertRegex(dump.StaticObject("DumpMiner.Corpus.Scenarios.Listings.ListingValidator._titleWords"), facts["pattern"]!.GetValue<string>(), facts["compiled"]!.GetValue<bool>());
                     Assert.Equal(facts["queuedRequests"]!.GetValue<int>(), ThreadPoolQueue.CountQueuedWorkItems(dump.Runtime));
-                    Assert.Equal(0, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Listings.ListingService._published"));
+                    AssertStaticValue(corpusCase, 0, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Listings.ListingService._published"));
                     break;
                 }
 
@@ -1654,7 +1655,7 @@ public sealed class CorpusLabelTests
     private static void AssertRegex(ClrObject regex, string pattern, bool compiled)
     {
         const int Compiled = 0x8;
-        Assert.Equal(pattern, regex.ReadStringField("pattern"));
+        Assert.Equal(pattern, StringField(regex, "pattern"));
         Assert.Equal(compiled, (regex.ReadField<int>("roptions") & Compiled) != 0);
         Assert.Equal(Timeout.InfiniteTimeSpan.Ticks, regex.ReadValueTypeField("internalMatchTimeout").ReadField<long>("_ticks"));
     }
@@ -1895,6 +1896,20 @@ public sealed class CorpusLabelTests
     private static Generation? GenerationOf(OpenDump dump, ulong address) => dump.Heap.GetSegmentByAddress(address)?.GetGeneration(address);
 
     private static bool OnWindows(CorpusCase corpusCase) => corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows";
+
+    /// <summary>
+    /// Asserts the value of a static field that is not a reference, where the dump holds it. Windows dumps of .NET 10 leave
+    /// out most of the runtime's loader heaps, which hold such values; the runtime keeps a type's static references on
+    /// the heap.
+    /// </summary>
+    private static void AssertStaticValue<T>(CorpusCase corpusCase, T expected, T? value)
+        where T : struct
+    {
+        if (value is not null || !(OnWindows(corpusCase) && corpusCase.RuntimeMajorVersion == 10))
+        {
+            Assert.Equal(expected, value);
+        }
+    }
 
     /// <summary>Asserts that a Linux core records <paramref name="signal"/> pending on <paramref name="thread"/>; the dumps the runtime writes on Windows record no crash.</summary>
     private static void AssertSignal(CorpusCase corpusCase, ClrThread thread, int signal)

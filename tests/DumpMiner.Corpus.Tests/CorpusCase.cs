@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
@@ -290,9 +292,17 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     /// <summary>Reads the object in a static field named <c>Namespace.Type.Field</c>.</summary>
     public ClrObject StaticObject(string fieldId) => StaticField(fieldId).ReadObject(Runtime.AppDomains.Single());
 
-    /// <summary>Reads the value in a static field named <c>Namespace.Type.Field</c>.</summary>
-    public T StaticValue<T>(string fieldId)
-        where T : unmanaged => StaticField(fieldId).Read<T>(Runtime.AppDomains.Single());
+    /// <summary>
+    /// Reads the value in a static field named <c>Namespace.Type.Field</c>; null when the dump lacks the memory that holds
+    /// it, where ClrMD reads 0.
+    /// </summary>
+    public T? StaticValue<T>(string fieldId)
+        where T : unmanaged
+    {
+        ulong address = StaticField(fieldId).GetAddress(Runtime.AppDomains.Single());
+        Span<byte> value = stackalloc byte[Unsafe.SizeOf<T>()];
+        return address != 0 && Runtime.DataTarget.DataReader.Read(address, value) == value.Length ? MemoryMarshal.Read<T>(value) : null;
+    }
 
     /// <summary>Whether a labelled subject names something that exists in this dump.</summary>
     public bool Contains(Subject subject) => subject.Kind switch
