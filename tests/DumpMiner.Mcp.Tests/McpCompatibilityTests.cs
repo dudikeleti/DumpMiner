@@ -555,7 +555,7 @@ public sealed class McpCompatibilityTests
                     Fields = null,
                     Page = new Page { Total = 1_204, Truncated = true, NextCursor = "c2" },
                     Elements = redactor.Elements(
-                        new ElementComparison(4_096, 4_096, 17,
+                        new ElementComparison(4_096, 4_096, 1_204, 0, true, 17,
                         [
                             new ElementDifference(3, Byte(3, "0"), Byte(3, "128"), false),
                             new ElementDifference(9, Byte(9, "17"), Byte(9, "0"), false),

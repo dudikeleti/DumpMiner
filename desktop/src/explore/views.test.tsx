@@ -1005,6 +1005,46 @@ describe('HeapView', () => {
         expect(shown).toContain('A reference field differs when the two refer to two objects');
     });
 
+    it('says which of the elements that differ a later page of two arrays shows, and where the next ones start', async () => {
+        const golden = goldenComparison as unknown as ObjectComparison;
+        const [left, right] = [golden.left?.address ?? '', golden.right?.address ?? ''];
+        const element = (index: number, value: string) => ({
+            index,
+            kind: 'value',
+            value,
+            enumMember: null,
+            address: null,
+            objectType: null,
+            fields: null,
+            structNote: null,
+        });
+        const comparison = {
+            ...golden,
+            compared: 'elements',
+            differences: 7,
+            notCompared: 0,
+            fields: null,
+            elements: {
+                leftLength: 10,
+                rightLength: 10,
+                total: 7,
+                skip: 2,
+                truncated: true,
+                nextElement: 8,
+                items: [
+                    { index: 4, left: element(4, '1'), right: element(4, '2'), equal: false },
+                    { index: 6, left: element(6, '3'), right: element(6, '4'), equal: false },
+                ],
+            },
+        };
+        const { text } = await explorer([ask.compare(left, right, 4)], { ...GOLDEN, compareObjects: comparison });
+        const shown = text(<HeapView place={{ kind: 'compare', left, right, elementOffset: 4 }} />);
+        expect(shown).toContain('The elements that differ from index 4 on:');
+        expect(shown).toContain('Elements that differ 3 to 4 of 7.');
+        expect(shown).toContain('From the first element');
+        expect(shown).toContain('Next elements that differ');
+    });
+
     it('offers the other locked object of the same type to compare a locked object with, once the locks are read', async () => {
         const [first, second] = (goldenLocks as unknown as LockReport).locks.items;
         expect(second).toBeDefined();

@@ -1404,7 +1404,8 @@ bits.
 - Two arrays of one type, or two arrays of references, compare element by
   element, every element of both. The report lists the elements that differ, and
   each index only one array has, from `--element-offset` on, at most
-  `--max-elements` of them; `nextElement` is where the next ones start.
+  `--max-elements` of them: `elements` is a [page](#pages-of-a-list) of them
+  all, and `nextElement` the index where the next ones start.
 - Two strings compare by their characters. The report gives their lengths and
   the index where they first differ, never their text.
 - Objects of other kinds, such as a string and an array, are not compared:
@@ -1869,15 +1870,18 @@ is installed. The name is one of:
 
 ## Pages of a list
 
-A list that an option can shorten is an object in a JSON report: `items` is
+A list that options page through is an object in a JSON report: `items` is
 the page, `total` the number of items in the whole list, after any filter such
 as `--name` or `--min-bytes`, `skip` the number left out before the page
 (`--skip`, or `--element-offset` for the elements of an array and the methods
-of a delegate in `object`; `total` when it is past the end), and `truncated`
-whether items follow the page. A type's members, in `metadata`, keep their
-kinds apart: the object holds `fields`, `methods`, `properties`, `events` and
-`nestedTypes` in place of `items`, paged as one list in that order. A list no
-option shortens is a plain array.
+of a delegate in `object`; in `compare-objects`, the elements that differ
+before the index `--element-offset` gives; `total` when it is past the end),
+and `truncated` whether items follow the page. A type's members, in
+`metadata`, keep their kinds apart: the object holds `fields`, `methods`,
+`properties`, `events` and `nestedTypes` in place of `items`, paged as one list
+in that order. A list no option pages through is a plain array; the steps of a
+chain in `roots`, which `--max-steps` shortens in the middle, say where with
+`omittedAfter`.
 
 ## Exit codes
 

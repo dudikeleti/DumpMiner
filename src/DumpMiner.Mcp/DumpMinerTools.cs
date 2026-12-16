@@ -1435,7 +1435,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             cancellationToken).ConfigureAwait(false);
         var redactor = Redactor();
         Page? position = comparison.Elements is { } elements
-            ? Paging.PageAt((int)Math.Min((comparison.Differences ?? 0) + (comparison.NotCompared ?? 0), int.MaxValue), elements.NextElement, query)
+            ? Paging.PageAt(elements.Total, elements.NextElement, query)
             : null;
         var document = new ObjectComparisonView
         {
