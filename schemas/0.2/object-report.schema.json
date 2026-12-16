@@ -421,13 +421,21 @@
             }
           ],
           "x-dumpminer-open": true
+        },
+        "live": {
+          "description": "Whether a root reaches the object, in a list of objects; null where it was not measured, as for an object read on its own.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
         "address",
         "type",
         "size",
-        "generation"
+        "generation",
+        "live"
       ]
     },
     "methodTable": {

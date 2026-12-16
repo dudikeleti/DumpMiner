@@ -59,6 +59,38 @@ public sealed class McpCompatibilityTests
         });
     }
 
+    // The first page of the CLI's golden range, with contents withheld but for the pointers that something is at.
+    private static MemoryReadView MemoryReadSample(MemoryReadReport range, McpRedactor redactor)
+    {
+        MemoryRow[] rows = [.. range.Rows.Take(2)];
+        string[] named = [.. rows.SelectMany(static r => r.Values).OfType<string>().Where(v => range.Symbols!.Any(s => s.Value == $"0x{v.TrimStart('0')}"))];
+        return new MemoryReadView
+        {
+            SchemaVersion = range.SchemaVersion,
+            Handle = Handle,
+            Status = range.Status,
+            ReasonCode = range.ReasonCode,
+            Address = range.Address,
+            Length = range.Length,
+            Unit = range.Unit,
+            UnitSize = range.UnitSize,
+            HeldBytes = range.HeldBytes,
+            Meanings = redactor.Meanings(range.Meanings),
+            Page = new Page { Total = range.Rows.Count, Truncated = true, NextCursor = "c2" },
+            Rows = redactor.Rows(rows, named),
+            Unreadable = range.Unreadable,
+            Symbols = [.. range.Symbols!.Select(s => s with { Meanings = redactor.Meanings(s.Meanings) })],
+            Notes = range.Notes,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                Next("read_memory", "More rows follow.", ("address", range.Address), ("length", range.Length), ("unit", "pointers"), ("cursor", "c2"), ("maxItems", 2)),
+                Next("get_stack", "The thread's stack.", ("thread", 1)),
+                Next("get_object", "Read the object's fields.", ("address", "0x7f3a2c4e1000")),
+            ],
+        };
+    }
+
     // The CLI's golden document of the same data, which the tool's result pages through.
     private static T CliGolden<T>(string name) =>
         (T)JsonSerializer.Deserialize(RepositoryFiles.ReadText($"{Golden}/{AnalysisReport.CurrentSchemaVersion}/{name}.json"), AnalysisJsonContext.Default.GetTypeInfo(typeof(T))!)!;
@@ -221,8 +253,8 @@ public sealed class McpCompatibilityTests
                     Page = new Page { Total = 4_096, Truncated = true, NextCursor = "c3" },
                     Objects =
                     [
-                        new HeapObject("0x7f3a1c02d6e8", "Shop.CacheEntry", 48, ObjectGeneration.Gen2),
-                        new HeapObject("0x7f3a1c02d718", "Shop.CacheEntry", 48, ObjectGeneration.Gen2),
+                        new HeapObject("0x7f3a1c02d6e8", "Shop.CacheEntry", 48, ObjectGeneration.Gen2) { Live = true },
+                        new HeapObject("0x7f3a1c02d718", "Shop.CacheEntry", 48, ObjectGeneration.Gen2) { Live = true },
                     ],
                     Redactions = redactor.Redactions,
                     Next =
@@ -272,6 +304,82 @@ public sealed class McpCompatibilityTests
                     ],
                 },
                 McpJsonContext.Default.FinalizerQueueView),
+            "mcp-string-list" => Serialize(
+                new StringListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Thresholds = CliGolden<StringReport>("string-report").Thresholds with { MaxLength = 0 },
+                    Heap = CliGolden<StringReport>("string-report").Heap,
+                    Strings = CliGolden<StringReport>("string-report").Strings,
+                    Page = new Page { Total = 205, Truncated = true, NextCursor = "c2" },
+                    Values = new McpRedactor(includePaths: false, includeExceptionMessages: false).Values(CliGolden<StringReport>("string-report").Values!.Items),
+                    Redactions = redactor.Redactions with { ObjectContents = 2 },
+                    Next =
+                    [
+                        Next("list_strings", "More values follow.", ("liveness", "live"), ("minCount", 2), ("maxLength", 100), ("cursor", "c2"), ("maxItems", 2)),
+                        Next("find_roots", "Find what keeps the first copy of the value that wastes the most bytes alive.", ("address", "0x7f3a2c020a18")),
+                    ],
+                },
+                McpJsonContext.Default.StringListView),
+            "mcp-sync-block-list" => Serialize(
+                new SyncBlockListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Source = SyncBlockSource.DataAccessLibrary,
+                    Total = 3,
+                    Free = 1,
+                    Held = 1,
+                    HeldOnly = false,
+                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    Entries = [.. CliGolden<SyncBlockReport>("sync-block-report").Entries!.Items.Take(2)],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_sync_blocks", "More entries follow.", ("heldOnly", false), ("cursor", "c2"), ("maxItems", 2)),
+                        Next("list_locks", "See which threads wait for the monitors held."),
+                    ],
+                },
+                McpJsonContext.Default.SyncBlockListView),
+            "mcp-heap-verification" => Serialize(
+                new HeapVerificationView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Objects = 1_702,
+                    Segments = 6,
+                    SyncBlocks = 2,
+                    SyncBlockSource = SyncBlockSource.DataAccessLibrary,
+                    Page = new Page { Total = 2, Truncated = false, NextCursor = null },
+                    Corruptions = CliGolden<HeapVerificationReport>("heap-verification-report").Corruptions!.Items,
+                    Redactions = redactor.Redactions,
+                    Next = [Next("what_is", "See what is at the first corrupt object's address.", ("value", "0x7f3a2c0122b8"))],
+                },
+                McpJsonContext.Default.HeapVerificationView),
+            "mcp-out-of-memory" => Serialize(
+                new OutOfMemoryView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Heaps = 1,
+                    Records = CliGolden<OutOfMemoryReport>("out-of-memory-report").Records,
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_segments", "See how much memory each part of the heap had committed."),
+                        Next("get_memory", "See where the process's memory went."),
+                    ],
+                },
+                McpJsonContext.Default.OutOfMemoryView),
             "mcp-segment-list" => Serialize(
                 new SegmentListView
                 {
@@ -319,6 +427,9 @@ public sealed class McpCompatibilityTests
                     Next = [Next("get_method", "The method's IL, exception clauses and native code.", ("address", "0x7f49ac7f7960"))],
                 },
                 McpJsonContext.Default.WhatIsView),
+            "mcp-memory-read-view" => Serialize(
+                MemoryReadSample(CliGolden<MemoryReadReport>("memory-read-report"), redactor),
+                McpJsonContext.Default.MemoryReadView),
             "mcp-exception-list" => Serialize(
                 new ExceptionListView
                 {
@@ -337,6 +448,67 @@ public sealed class McpCompatibilityTests
                     ],
                 },
                 McpJsonContext.Default.ExceptionListView),
+            "mcp-threadpool-view" => Serialize(
+                new ThreadPoolView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Counters = CliGolden<ThreadPoolReport>("threadpool-report").Counters,
+                    Threads = CliGolden<ThreadPoolReport>("threadpool-report").Threads,
+                    Queues = CliGolden<ThreadPoolReport>("threadpool-report").Queues,
+                    QueuedWorkItems = 3,
+                    Callbacks = CliGolden<ThreadPoolReport>("threadpool-report").Callbacks,
+                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    WorkItems = [.. CliGolden<ThreadPoolReport>("threadpool-report").WorkItems!.Items.Take(2)],
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("get_threadpool", "More work items follow.", ("cursor", "c2"), ("maxItems", 2)),
+                        Next("list_threads", "See what the running workers are doing."),
+                    ],
+                },
+                McpJsonContext.Default.ThreadPoolView),
+            "mcp-timer-list" => Serialize(
+                new TimerListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Count = 2,
+                    Periodic = 2,
+                    Queues = CliGolden<TimerReport>("timer-report").Queues,
+                    Callbacks = CliGolden<TimerReport>("timer-report").Callbacks,
+                    Page = new Page { Total = 2, Truncated = true, NextCursor = "c1" },
+                    Timers = [.. CliGolden<TimerReport>("timer-report").Timers!.Items.Take(1)],
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_timers", "More timers follow.", ("cursor", "c1"), ("maxItems", 1)),
+                        Next("get_object", "See the object the first timer's callback runs on.", ("address", "0x7fe131c48fa0")),
+                    ],
+                },
+                McpJsonContext.Default.TimerListView),
+            "mcp-async-list" => Serialize(
+                new AsyncListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Counts = CliGolden<AsyncReport>("async-report").Counts,
+                    Methods = CliGolden<AsyncReport>("async-report").Methods,
+                    Page = new Page { Total = 1, Truncated = false, NextCursor = null },
+                    Chains = CliGolden<AsyncReport>("async-report").Chains!.Items,
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("find_roots", "See what keeps the first chain's first task alive.", ("address", "0x7f16a9c108b0"))],
+                },
+                McpJsonContext.Default.AsyncListView),
             "mcp-object-view" => Serialize(
                 new ObjectView
                 {
@@ -540,6 +712,19 @@ public sealed class McpCompatibilityTests
                     Next = [],
                 },
                 McpJsonContext.Default.SavedObjectView),
+            "mcp-saved-memory" => Serialize(
+                new SavedMemoryView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Address = "0x7ffd5e3a1f80",
+                    Length = 32,
+                    Unreadable = CliGolden<MemoryReadReport>("memory-read-report").Unreadable,
+                    Saved = redactor.Saved(new SavedMemory("/srv/saved/app-objects/0x7ffd5e3a1f80-32-bytes.bin", 32, 8)),
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.SavedMemoryView),
             "mcp-method-view" => Serialize(
                 new MethodView
                 {

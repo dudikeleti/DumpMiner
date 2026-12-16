@@ -332,6 +332,12 @@ public sealed record TypeList
     /// <summary>The types on this page.</summary>
     public required IReadOnlyList<LiveType> Types { get; init; }
 
+    /// <summary>
+    /// Every object of the heap, or of the part listed, by liveness, and the free space between them, as SOS's
+    /// <c>dumpheap -stat</c> totals them; null when live objects of the whole heap were listed by type name.
+    /// </summary>
+    public HeapTally? AllObjects { get; init; }
+
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
 
@@ -360,6 +366,18 @@ public sealed record ObjectListView
     /// <summary>The size from which objects were listed, in bytes; 0 when every size was.</summary>
     public required long MinBytes { get; init; }
 
+    /// <summary>The method table whose objects were listed; null when a type name or every type was.</summary>
+    public string? MethodTable { get; init; }
+
+    /// <summary>The size up to which objects were listed, in bytes; null when there was no limit.</summary>
+    public long? MaxBytes { get; init; }
+
+    /// <summary>Which objects were listed: the live ones, the dead ones or all.</summary>
+    public Liveness Liveness { get; init; }
+
+    /// <summary>The part of the heap whose objects were listed; null when the whole heap was.</summary>
+    public ObjectGeneration? Generation { get; init; }
+
     /// <summary>The whole live heap; null when it was not measured.</summary>
     public required LiveHeapTotals? Heap { get; init; }
 
@@ -374,6 +392,157 @@ public sealed record ObjectListView
 
     /// <summary>The objects on this page, each by the address that <c>get_object</c> and <c>find_roots</c> take.</summary>
     public required IReadOnlyList<HeapObject> Objects { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>list_strings</c>: the strings of the dump by value, and one page of the values kept most often.</summary>
+public sealed record StringListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Which strings were counted and which values listed.</summary>
+    public required StringThresholds Thresholds { get; init; }
+
+    /// <summary>The whole live heap; null when it was not measured.</summary>
+    public required LiveHeapTotals? Heap { get; init; }
+
+    /// <summary>Every string counted, of every value; null when the heap was not measured.</summary>
+    public required StringTotals? Strings { get; init; }
+
+    /// <summary>Where this page is in the list of values kept at least <c>minCount</c> times, most wasted bytes first.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>
+    /// The values on this page. The text is withheld (null) unless the user started the server with
+    /// --include-object-contents; the length and hash stay.
+    /// </summary>
+    public required IReadOnlyList<StringValue> Values { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>list_sync_blocks</c>: the runtime's sync block table, one page of entries.</summary>
+public sealed record SyncBlockListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the table was not read.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the table was not read: <c>no-runtime</c> or <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>What the table was read through; null when it was not read.</summary>
+    public required SyncBlockSource? Source { get; init; }
+
+    /// <summary>Number of entries in the table, free ones included, as SOS's <c>syncblk</c> counts them in <c>Total</c>.</summary>
+    public required int Total { get; init; }
+
+    /// <summary>Entries whose object was collected and that wait to be reused.</summary>
+    public required int Free { get; init; }
+
+    /// <summary>Entries whose monitor a thread holds.</summary>
+    public required int Held { get; init; }
+
+    /// <summary>Whether only entries whose monitor a thread holds are listed.</summary>
+    public required bool HeldOnly { get; init; }
+
+    /// <summary>Where this page is in the list of entries; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The entries on this page, by index.</summary>
+    public required IReadOnlyList<SyncBlockEntry> Entries { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>verify_heap</c>: the heap checked for corruption, and one page of the corruptions found.</summary>
+public sealed record HeapVerificationView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not checked.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not checked: <c>no-runtime</c> or <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Number of objects checked, free space between objects included, as SOS counts them in <c>objects verified</c>.</summary>
+    public required long Objects { get; init; }
+
+    /// <summary>Number of segments or regions walked.</summary>
+    public required int Segments { get; init; }
+
+    /// <summary>Number of entries of the sync block table checked against the headers of their objects.</summary>
+    public required int SyncBlocks { get; init; }
+
+    /// <summary>What the sync block table was read through; null when the heap was not checked.</summary>
+    public required SyncBlockSource? SyncBlockSource { get; init; }
+
+    /// <summary>Where this page is in the list of corruptions; a total of 0 means no corruption was found.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The corruptions on this page, in heap order and then by sync block index.</summary>
+    public required IReadOnlyList<HeapCorruption> Corruptions { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>get_out_of_memory</c>: the last allocation each GC heap could not satisfy, and why.</summary>
+public sealed record OutOfMemoryView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when no runtime could be.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heaps were not read, <c>no-runtime</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Number of GC heaps read: 1 for the workstation garbage collector; 0 when not read.</summary>
+    public required int Heaps { get; init; }
+
+    /// <summary>The failures recorded, by heap; empty when no heap recorded one or the heaps were not read.</summary>
+    public required IReadOnlyList<OutOfMemoryRecord> Records { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
@@ -570,6 +739,99 @@ public sealed record WhatIsView
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>
+/// Result of <c>read_memory</c>: a range of the dump's memory as a debugger's db, dw, dd, dq and dps print it, with one
+/// page of its rows.
+/// </summary>
+public sealed record MemoryReadView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, or partial when a runtime could not be opened; the bytes are read either way.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary><c>no-runtime</c> when no runtime could be opened, so nothing was named; null otherwise.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The first address of the range.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>The bytes of the whole range: the length asked for, rounded up to whole values of <see cref="Unit"/>.</summary>
+    public required int Length { get; init; }
+
+    /// <summary>How the bytes are shown.</summary>
+    public required MemoryUnit Unit { get; init; }
+
+    /// <summary>Bytes of each value.</summary>
+    public required int UnitSize { get; init; }
+
+    /// <summary>How many bytes of the whole range the dump holds.</summary>
+    public required int HeldBytes { get; init; }
+
+    /// <summary>What the first address of the range is, the most specific first, as <c>what_is</c> says.</summary>
+    public required IReadOnlyList<WhatIsMeaning> Meanings { get; init; }
+
+    /// <summary>Where this page is in the range's rows.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>
+    /// This page of rows. Unless the server runs with <c>--include-object-contents</c>, each value is
+    /// <c>&lt;withheld&gt;</c> and each row's text null, but for a pointer that something of the dump is at; a value the
+    /// dump does not hold is null either way.
+    /// </summary>
+    public required IReadOnlyList<MemoryRow> Rows { get; init; }
+
+    /// <summary>The parts of the whole range the dump does not hold, with why.</summary>
+    public required IReadOnlyList<MemoryGap> Unreadable { get; init; }
+
+    /// <summary>For pointers, what each value of this page's rows that something of the dump is at points to; null for the other units.</summary>
+    public required IReadOnlyList<MemorySymbol>? Symbols { get; init; }
+
+    /// <summary>What the result lacks and why.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>save_memory</c>: the file a range of the dump's memory was written to.</summary>
+public sealed record SavedMemoryView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The first address saved.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>The bytes saved.</summary>
+    public required int Length { get; init; }
+
+    /// <summary>The parts of the range the dump does not hold, written as zeros, with why.</summary>
+    public required IReadOnlyList<MemoryGap> Unreadable { get; init; }
+
+    /// <summary>
+    /// The file written, inside a folder for this dump in the folder the user gave the server with
+    /// <c>--write-files-to</c>; its path is only the file name unless the server runs with <c>--include-paths</c>.
+    /// </summary>
+    public required SavedMemory Saved { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Result of <c>list_exceptions</c>: the exception objects on the heap counted by type, and one page of them.</summary>
 public sealed record ExceptionListView
 {
@@ -596,6 +858,138 @@ public sealed record ExceptionListView
     /// unless the server runs with --include-exception-messages.
     /// </summary>
     public required IReadOnlyList<ExceptionEntry> Exceptions { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// Result of <c>get_threadpool</c>: the thread pool's counters and threads, its queues, what the queued work items run,
+/// and one page of them.
+/// </summary>
+public sealed record ThreadPoolView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete; partial when the queues were not read, or another runtime in the dump could not be opened; failed when no runtime could be opened.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the queues, or nothing, were read, such as <c>heap-not-in-dump</c>; null when all was read.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The runtime's counters of the pool's workers, as SOS's <c>threadpool</c> prints them; null when the runtime shows none.</summary>
+    public required ThreadPoolCountersView? Counters { get; init; }
+
+    /// <summary>The pool's threads that are alive.</summary>
+    public required IReadOnlyList<ThreadPoolThreadView> Threads { get; init; }
+
+    /// <summary>The pool's queues, the global ones first, then each worker's local queue; null when they were not read.</summary>
+    public required IReadOnlyList<WorkQueueView>? Queues { get; init; }
+
+    /// <summary>The work items in all queues; null when the queues were not read.</summary>
+    public required long? QueuedWorkItems { get; init; }
+
+    /// <summary>All queued work items grouped by what they will run, most first.</summary>
+    public required IReadOnlyList<WorkItemGroup> Callbacks { get; init; }
+
+    /// <summary>Where this page is in the list of the work items that pass the filters; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The work items on this page, in queue order.</summary>
+    public required IReadOnlyList<QueuedWorkItemView> WorkItems { get; init; }
+
+    /// <summary>What the result lacks and why.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>list_timers</c>: the timers in the runtime's timer queues, grouped by what they call, and one page of them.</summary>
+public sealed record TimerListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete; partial when a list of timers was damaged or another runtime could not be opened; failed when the queues were not read.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the queues were not read, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The timers that have not been disposed.</summary>
+    public required int Count { get; init; }
+
+    /// <summary>Those of them that fire again after they fire.</summary>
+    public required int Periodic { get; init; }
+
+    /// <summary>The timer queues that hold timers, with how many timers each list holds.</summary>
+    public required IReadOnlyList<TimerQueueView> Queues { get; init; }
+
+    /// <summary>All timers grouped by what they are and what they call, most first.</summary>
+    public required IReadOnlyList<TimerGroup> Callbacks { get; init; }
+
+    /// <summary>Where this page is in the list of the timers that pass the filters; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The timers on this page, as SOS's <c>timerinfo</c> lists them.</summary>
+    public required IReadOnlyList<TimerView> Timers { get; init; }
+
+    /// <summary>What the result lacks and why.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// Result of <c>list_async</c>: the async methods with calls in progress, and one page of the chains of async calls, as
+/// SOS's <c>dumpasync</c> prints them.
+/// </summary>
+public sealed record AsyncListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not read.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not read, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The tasks on the heap that have not completed, by kind.</summary>
+    public required AsyncCounts Counts { get; init; }
+
+    /// <summary>The async methods with calls that have not completed, most calls first.</summary>
+    public required IReadOnlyList<AsyncMethodGroup> Methods { get; init; }
+
+    /// <summary>Where this page is in the list of the chains that pass the filters, the longest first; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The chains on this page, each with its first maxFrames frames.</summary>
+    public required IReadOnlyList<AsyncChain> Chains { get; init; }
+
+    /// <summary>What the result lacks and why.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }

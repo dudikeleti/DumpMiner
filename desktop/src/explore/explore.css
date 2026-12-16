@@ -388,6 +388,33 @@ table.stored-clauses thead th {
     margin: 0 0 0.5rem;
 }
 
+/* Which objects a heap list counts: live, dead or all, and the part of the heap. */
+.heap-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.5rem;
+    align-items: flex-end;
+}
+
+.heap-filter .field {
+    margin: 0.25rem 0 0.5rem;
+}
+
+.heap-filter .select-button {
+    min-inline-size: 14rem;
+    font-family: inherit;
+}
+
+/* A part of the heap to choose, as a model is chosen, in the text's own font. */
+.model-item.part-item {
+    font-family: inherit;
+}
+
+/* A string's text keeps its spaces and line breaks; its words stay whole, as in every cell. */
+.string-value {
+    white-space: pre-wrap;
+}
+
 table.explore-table caption {
     caption-side: top;
     text-align: start;
@@ -512,4 +539,9 @@ table.frame-variable-table thead th {
 .thread-rows th .sort {
     font-weight: inherit;
     white-space: nowrap;
+}
+
+/* A row of memory keeps its values on one line, as a debugger prints them; the grid scrolls inside its region. */
+table.memory-grid td.values {
+    white-space: pre;
 }

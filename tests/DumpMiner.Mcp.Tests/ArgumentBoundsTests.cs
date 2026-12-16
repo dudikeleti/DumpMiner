@@ -21,6 +21,7 @@ public sealed partial class ArgumentBoundsTests : IAsyncLifetime
         ["names"] = new JsonArray("App.dll"),
         ["value"] = "0x1000",
         ["address"] = "0x1000",
+        ["length"] = 16,
         ["left"] = "0x1000",
         ["right"] = "0x2000",
         ["thread"] = 1,
@@ -37,7 +38,8 @@ public sealed partial class ArgumentBoundsTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        _server = await DumpMinerProcess.StartServerAsync(["--allow-reproduce", "--write-files-to", Path.Combine(Path.GetTempPath(), $"dumpminer-bounds-{Guid.NewGuid():N}")]);
+        // Every tool is offered and takes its arguments: save_memory refuses every call without the process's data.
+        _server = await DumpMinerProcess.StartServerAsync(["--allow-reproduce", "--include-object-contents", "--write-files-to", Path.Combine(Path.GetTempPath(), $"dumpminer-bounds-{Guid.NewGuid():N}")]);
         _tools = await _server.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
     }
 

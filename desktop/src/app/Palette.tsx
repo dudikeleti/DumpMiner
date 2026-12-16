@@ -12,6 +12,18 @@ export interface PaletteItem {
     readonly made?: boolean;
 }
 
+/**
+ * The items in the palette's order: those made from the text first, then those whose label starts with it, then the
+ * rest, each as they came, so that "memory" goes to the Memory view before "Out of memory".
+ */
+export function inOrder(items: readonly PaletteItem[], text: string, startsWith: (label: string, text: string) => boolean): PaletteItem[] {
+    const rank = (item: PaletteItem): number => (item.made === true ? 0 : text !== '' && startsWith(item.label, text) ? 1 : 2);
+    return items
+        .map((item, at) => ({ item, at, rank: rank(item) }))
+        .sort((a, b) => a.rank - b.rank || a.at - b.at)
+        .map(({ item }) => item);
+}
+
 /** How long the typed text has to stay the same before the palette looks it up. */
 const SETTLE_MS = 250;
 
@@ -37,7 +49,7 @@ export function Palette({
     onQuerySettled?: (query: string) => void;
     subscribe?: ((listener: () => void) => () => void) | undefined;
 }) {
-    const { contains } = useFilter({ sensitivity: 'base' });
+    const { contains, startsWith } = useFilter({ sensitivity: 'base' });
     const [query, setQuery] = useState('');
     const [, answered] = useReducer((count: number) => count + 1, 0);
     useEffect(() => (isOpen ? subscribe?.(answered) : undefined), [isOpen, subscribe]);
@@ -47,8 +59,10 @@ export function Palette({
         return () => clearTimeout(timer);
     }, [query]);
     const text = query.trim();
-    const shown = [...(fromQuery?.(query) ?? []), ...items].filter(
-        (item) => item.made === true || text === '' || contains(`${item.label} ${item.group}`, text),
+    const shown = inOrder(
+        [...(fromQuery?.(query) ?? []), ...items].filter((item) => item.made === true || text === '' || contains(`${item.label} ${item.group}`, text)),
+        text,
+        startsWith,
     );
     // Each time it opens, it starts empty.
     const openChange = (open: boolean) => {

@@ -121,6 +121,12 @@ public sealed record LockEntry
 
     /// <summary>Threads waiting to acquire the lock.</summary>
     public required IReadOnlyList<ThreadRef> Waiters { get; init; }
+
+    /// <summary>
+    /// Where and how the runtime keeps the lock's state, as SOS's <c>syncblk</c> shows it; read by the lock report, null in
+    /// an analysis report's evidence and when the dump does not say.
+    /// </summary>
+    public LockState? State { get; init; }
 }
 
 /// <summary>How a lock is implemented. New kinds may be added; treat an unknown kind as opaque.</summary>
@@ -222,6 +228,15 @@ public sealed record CounterEvidence : Evidence
 
     /// <summary>The unit of <see cref="Value"/>.</summary>
     public required CounterUnit Unit { get; init; }
+
+    /// <summary>
+    /// The objects the counter counts, the first 20 by address; null when it counts no objects or the
+    /// rule keeps none.
+    /// </summary>
+    public IReadOnlyList<ObjectRef>? Objects { get; init; }
+
+    /// <summary>The most objects a counter lists.</summary>
+    public const int MaxObjects = 20;
 }
 
 /// <summary>Units of a counter.</summary>
