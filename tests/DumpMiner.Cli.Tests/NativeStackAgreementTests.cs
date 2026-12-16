@@ -110,8 +110,16 @@ public sealed partial class NativeStackAgreementTests
             compared += expected.Length;
 
             // Every walk ends where the thread started, at managed code the runtime lists, or at a managed frame native
-            // code called: on the corpus, nothing stops it early.
-            Assert.All(frames, f => Assert.True(f.UnwindNote is null or UnwindNote.NoCallerRegisters, $"OS thread {thread.Id}, frame {f.Index} ({f.Name}): {f.UnwindNote}"));
+            // code called: on the corpus, nothing stops it early. Only where the runtime's walk lists no managed frame,
+            // as for a thread whose stack overflowed on Windows, can unwinding reach managed code the runtime does not
+            // list: there the exception dispatcher's caller is the code that overflowed, and the debugger's is too.
+            bool listsManagedCode = frames.Any(f => f.Kind == FrameKind.Managed);
+            bool CallsManagedCode(ThreadFrame frame) =>
+                thread.Frames.IndexOf((Convert.ToUInt64(frame.InstructionPointer, 16), Convert.ToUInt64(frame.StackPointer, 16))) is var at and >= 0
+                && at + 1 < thread.Frames.Count && session.Runtime?.GetMethodByInstructionPointer(thread.Frames[at + 1].InstructionPointer) is not null;
+            Assert.All(frames, f => Assert.True(
+                f.UnwindNote is null or UnwindNote.NoCallerRegisters || f.UnwindNote == UnwindNote.ManagedCodeNotListed && !listsManagedCode && CallsManagedCode(f),
+                $"OS thread {thread.Id}, frame {f.Index} ({f.Name}): {f.UnwindNote}"));
         }
 
         Assert.True(compared > 0, $"{id}: the debugger found no native frame to compare.");
