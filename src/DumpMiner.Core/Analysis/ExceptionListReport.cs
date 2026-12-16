@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -182,27 +181,13 @@ public sealed class HeapExceptions
         }
 
         List<(ulong Address, ExceptionEntry Exception)> exceptions = [];
-        Dictionary<ulong, bool> isException = [];
-        foreach (ClrSegment segment in runtime.Heap.Segments)
+        ClrHeap heap = runtime.Heap;
+        foreach (ClrObject obj in new HeapInstances(heap, cancellationToken, InstanceKind.Exception).Of(InstanceKind.Exception))
         {
-            foreach (ClrObject obj in segment.EnumerateObjects(carefully: true))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (obj.AsException() is { } exception && heap.GetSegmentByAddress(obj.Address) is { } segment)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (obj is not { IsValid: true, IsFree: false, Type: { } type })
-                {
-                    continue;
-                }
-
-                ref bool known = ref CollectionsMarshal.GetValueRefOrAddDefault(isException, type.MethodTable, out bool seen);
-                if (!seen)
-                {
-                    known = type.IsException;
-                }
-
-                if (known && obj.AsException() is { } exception)
-                {
-                    exceptions.Add((obj.Address, Describe(exception, segment, graph.IsLive(obj.Address), throwing.GetValueOrDefault(obj.Address))));
-                }
+                exceptions.Add((obj.Address, Describe(exception, segment, graph.IsLive(obj.Address), throwing.GetValueOrDefault(obj.Address))));
             }
         }
 

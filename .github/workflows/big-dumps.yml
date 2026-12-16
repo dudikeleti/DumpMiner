@@ -1,0 +1,125 @@
+name: Big dumps
+
+# Writes an 8 GB large-heap dump and a 4 GB large-cache dump on a standard runner (4 cores, 16 GB of memory), then
+# checks that DumpMiner analyses each right, within limits of time and private memory. Weekly and on request, never on
+# pull requests: each dump takes minutes to write and to analyse. The dumps never leave the runner.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly, at night in Europe, when CI is quiet.
+    - cron: "0 2 * * 6"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DUMPMINER_CLI: src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll
+
+jobs:
+  measure:
+    name: ${{ matrix.scenario }}, ${{ matrix.heap-gb }} GB
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Nearly every object is a dead end: the best case for retained sizes.
+          - scenario: large-heap
+            heap-gb: 8
+            type: DumpMiner.Corpus.Scenarios.History.OrderEntry
+            analyze-seconds: 150
+            analyze-mb: 5000
+            retained-seconds: 120
+            retained-mb: 5000
+            objects-seconds: 90
+            objects-mb: 1500
+          # Every item has several referrers, as in a production cache: the dominator computation covers most of the heap.
+          - scenario: large-cache
+            heap-gb: 4
+            type: DumpMiner.Corpus.Scenarios.Lookups.CachedProduct
+            analyze-seconds: 150
+            analyze-mb: 10000
+            retained-seconds: 150
+            retained-mb: 10000
+            objects-seconds: 90
+            objects-mb: 1500
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Choose a disk with room for the dump
+        run: |
+          # The runner's second disk, when it has one, holds the dump and the arrays DumpMiner pages out.
+          if sudo mkdir -p /mnt/big-dumps && sudo chown "$(id -u):$(id -g)" /mnt/big-dumps; then
+            folder=/mnt/big-dumps
+          else
+            folder="$RUNNER_TEMP/big-dumps"
+          fi
+          mkdir -p "$folder/tmp" "$folder/out"
+          echo "BIG=$folder" >> "$GITHUB_ENV"
+          df -h "$folder" "$RUNNER_TEMP"
+          free -m
+          nproc
+
+      - name: Build
+        run: |
+          dotnet restore --locked-mode src/DumpMiner.Cli
+          dotnet restore --locked-mode corpus/DumpMiner.Corpus
+          dotnet build --no-restore --configuration Release src/DumpMiner.Cli
+          dotnet build --no-restore --configuration Release --framework net11.0 corpus/DumpMiner.Corpus
+
+      - name: Write the dump
+        run: >-
+          python3 .github/scripts/big_dumps.py run --name "write the dump" --results "$BIG/results.jsonl" --stdout "$BIG/out/generate.txt" --
+          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll
+          generate --out "$BIG/corpus" --scenario ${{ matrix.scenario }} --framework net11.0 --heap-gb ${{ matrix.heap-gb }} --timeout 1800
+          && ls -l "$BIG"/corpus/*/
+
+      - name: Analyse
+        run: |
+          # Where DumpMiner pages its large arrays out.
+          export TMPDIR="$BIG/tmp"
+          dump=$(ls "$BIG"/corpus/*/dump.dmp)
+          measure() { python3 .github/scripts/big_dumps.py run --results "$BIG/results.jsonl" "$@"; }
+          measure --name analyze --stdout "$BIG/out/analyze.json" --max-seconds ${{ matrix.analyze-seconds }} --max-private-mb ${{ matrix.analyze-mb }} \
+            -- dotnet "$DUMPMINER_CLI" analyze "$dump" --json --offline
+          measure --name retained --stdout "$BIG/out/retained.json" --max-seconds ${{ matrix.retained-seconds }} --max-private-mb ${{ matrix.retained-mb }} --status complete \
+            -- dotnet "$DUMPMINER_CLI" retained "$dump" --json --offline
+          measure --name "objects --top 5" --stdout "$BIG/out/objects.json" --max-seconds ${{ matrix.objects-seconds }} --max-private-mb ${{ matrix.objects-mb }} --status complete \
+            -- dotnet "$DUMPMINER_CLI" objects "$dump" --type "${{ matrix.type }}" --top 5 --json --offline
+          measure --name eval --stdout "$BIG/out/eval.txt" --max-seconds ${{ matrix.analyze-seconds }} --max-private-mb ${{ matrix.analyze-mb }} \
+            -- dotnet "$DUMPMINER_CLI" eval "$BIG/corpus" --json --output "$BIG/out/evaluation.json" --markdown-output "$BIG/out/evaluation.md" --offline
+
+      - name: Check the evaluation
+        run: |
+          cat "$BIG/out/evaluation.md" >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/scripts/big_dumps.py evaluation "$BIG/out/evaluation.json"
+
+      - name: Check the limits
+        if: always()
+        run: python3 .github/scripts/big_dumps.py check --results "$BIG/results.jsonl"
+
+      # The measurements and the evaluation only: the dump and what the commands read from it stay on the runner.
+      - name: Keep the measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: big-dumps-${{ matrix.scenario }}
+          path: |
+            ${{ env.BIG }}/results.jsonl
+            ${{ env.BIG }}/out/evaluation.md
+          if-no-files-found: ignore

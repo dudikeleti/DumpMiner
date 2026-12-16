@@ -133,8 +133,15 @@ checks by itself.
 
 ### Command-line tool and MCP server
 
-The app includes the command-line tool, `dumpminer`. It is not added to your
-`PATH`; it is at:
+The command-line tool, `dumpminer`, which is also the MCP server, comes three
+ways ([Installing DumpMiner](docs/install.md)):
+
+- **In each release**, as an archive for each system, self-contained: extract it
+  and run `dumpminer`.
+- **As a .NET tool**, with the .NET 10 SDK or later, once a release is
+  published: `dotnet tool install --global dumpminer`, with `--prerelease` for a
+  release candidate.
+- **With the desktop app**, which does not add it to your `PATH`; it is at:
 
 | System | Path |
 |---|---|
@@ -142,13 +149,8 @@ The app includes the command-line tool, `dumpminer`. It is not added to your
 | macOS | `/Applications/DumpMiner.app/Contents/Resources/host/dumpminer` |
 | Linux | `/usr/lib/DumpMiner/host/dumpminer` |
 
-It is not on NuGet yet. To install it as a .NET tool from a clone of this
-repository, with the SDK in [`global.json`](global.json):
-
-```shell
-dotnet pack src/DumpMiner.Cli --configuration Release --output artifacts/packages
-dotnet tool install --global DumpMiner.Cli --add-source artifacts/packages --prerelease
-```
+[Serving AI agents over MCP](docs/mcp.md#setting-up) sets it up in Claude Code,
+Claude Desktop, VS Code and Grok Build.
 
 ## Quick start
 
@@ -207,8 +209,9 @@ Limits worth knowing before you start:
   It finds the DAC on the machine or downloads it from Microsoft's symbol server,
   with no setup in most cases ([Opening dumps](docs/dump-access.md)).
 - **Architecture.** The installers are x64 for Windows and Linux and Apple silicon
-  for macOS. A dump of a process of another architecture, such as a 32-bit one,
-  usually needs a DumpMiner built for that architecture.
+  for macOS; the Linux builds need glibc, so not Alpine. A dump of a process of
+  another architecture, such as a 32-bit one, usually needs a DumpMiner built for
+  that architecture.
 - **Take dumps with the heap.** A mini or triage dump holds thread stacks but no
   objects. Rules that need objects then report *inconclusive*, never *ruled out*,
   and the heap views have nothing to show.

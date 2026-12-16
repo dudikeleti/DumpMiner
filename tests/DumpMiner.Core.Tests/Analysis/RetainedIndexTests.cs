@@ -15,7 +15,7 @@ public sealed class RetainedIndexTests
         var graph = CompressedGraph.FromEdges(6, [(0, 1), (1, 2), (2, 3), (1, 4), (0, 4), (4, 5)]);
         long[] sizes = [0, 10, 20, 30, 40, 50];
 
-        var index = RetainedIndex.Compute(graph, node => sizes[node], TestContext.Current.CancellationToken);
+        using var index = RetainedIndex.Compute(graph, node => sizes[node], TestContext.Current.CancellationToken);
 
         Assert.Equal([false, false, true, true, false, true], Enumerable.Range(0, 6).Select(index.IsDeadEnd));
         Assert.Equal(3, index.KeptCount);
@@ -29,7 +29,7 @@ public sealed class RetainedIndexTests
         // 0 -> 1 -> 2 -> 1: node 1 has two referrers, node 2 one, but 2 leads back to 1.
         var graph = CompressedGraph.FromEdges(3, [(0, 1), (1, 2), (2, 1)]);
 
-        var index = RetainedIndex.Compute(graph, static _ => 1, TestContext.Current.CancellationToken);
+        using var index = RetainedIndex.Compute(graph, static _ => 1, TestContext.Current.CancellationToken);
 
         Assert.Equal(3, index.KeptCount);
         Assert.Equal([3, 2, 1], Enumerable.Range(0, 3).Select(index.Retained));
@@ -48,9 +48,10 @@ public sealed class RetainedIndexTests
             var graph = HeapLikeGraph.Create(random, nodeCount);
             long[] sizes = [.. Enumerable.Range(0, nodeCount).Select(_ => (long)random.Next(1, 1000))];
 
-            var index = RetainedIndex.Compute(graph, node => sizes[node], TestContext.Current.CancellationToken);
-            var whole = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
-            long[] retained = whole.SumOverDominated(node => sizes[node]);
+            using var index = RetainedIndex.Compute(graph, node => sizes[node], TestContext.Current.CancellationToken);
+            using var whole = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
+            using LargeArray<long> sums = whole.SumOverDominated(node => sizes[node]);
+            long[] retained = sums.Span.ToArray();
 
             for (int node = 0; node < nodeCount; node++)
             {
@@ -100,9 +101,10 @@ public sealed class RetainedIndexTests
             int[] offsets = new int[nodeCount + 1];
             int[] targets = new int[graph.EdgeCount - CompressedGraph.CountRemoved(removed)];
             graph.CopyWithout(removed, offsets, targets, TestContext.Current.CancellationToken);
-            var cut = RetainedIndex.Compute(new CompressedGraph(offsets, targets), node => sizes[node], TestContext.Current.CancellationToken);
-            var whole = DominatorTree.Compute(CompressedGraph.FromEdges(nodeCount, remaining), TestContext.Current.CancellationToken);
-            long[] retained = whole.SumOverDominated(node => sizes[node]);
+            using var cut = RetainedIndex.Compute(new CompressedGraph(offsets, targets), node => sizes[node], TestContext.Current.CancellationToken);
+            using var whole = DominatorTree.Compute(CompressedGraph.FromEdges(nodeCount, remaining), TestContext.Current.CancellationToken);
+            using LargeArray<long> sums = whole.SumOverDominated(node => sizes[node]);
+            long[] retained = sums.Span.ToArray();
 
             Assert.Equal(remaining.Count, targets.Length);
             for (int node = 0; node < nodeCount; node++)

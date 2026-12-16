@@ -6,6 +6,7 @@ import { Answered } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
 import { ObjectLink, PlaceLink } from './links';
+import { structWords } from './ObjectView';
 import { codePlace, runtimeTypePlace, threadPlace, typePlace } from './places';
 import { Breakable } from '../report/Breakable';
 
@@ -340,7 +341,7 @@ function Value({ value }: { value: StaticValue }) {
                     {value.fields.map((f, i) => (
                         <span key={f.name}>
                             {i > 0 && ', '}
-                            {f.name} = {f.value ?? f.address ?? 'null'}
+                            {f.name} = {f.kind === 'struct' ? structWords(f.structNote) : (f.value ?? f.address ?? 'null')}
                         </span>
                     ))}
                 </span>

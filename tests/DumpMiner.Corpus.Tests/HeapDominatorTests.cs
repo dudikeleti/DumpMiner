@@ -60,8 +60,9 @@ public sealed class HeapDominatorTests
         int[] mismatches = [.. Enumerable.Range(0, expected.Length).Where(node => (index.IsDeadEnd(node) ? referrer[node] : index.Dominator(node)) != expected[node])];
         Assert.True(mismatches.Length == 0, $"{mismatches.Length} of {expected.Length} nodes have another dominator, first {string.Join(", ", mismatches.Take(5))}");
 
-        var whole = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
-        long[] retained = whole.SumOverDominated(dominators.Graph.Size);
+        using var whole = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
+        using LargeArray<long> sums = whole.SumOverDominated(dominators.Graph.Size);
+        long[] retained = sums.Span.ToArray();
         Assert.All(Enumerable.Range(0, graph.NodeCount), node => Assert.Equal(retained[whole.Number(node)], index.Retained(node)));
         TestContext.Current.SendDiagnosticMessage(string.Create(CultureInfo.InvariantCulture, $"{id}: {index.KeptCount:N0} of {graph.NodeCount:N0} nodes kept"));
     }
@@ -200,6 +201,14 @@ public sealed class HeapDominatorTests
 
         RetainedOwner[] owners = [.. report.Owners!.Items];
         RetainedOwner top = owners.First(o => o.Parent is null);
+        if (corpusCase.Facts.ContainsKey("alsoHeldBy"))
+        {
+            // The labelled field shares what it holds with another holder, so no single root owns it, and the largest
+            // owner can only say that several roots hold it.
+            Assert.Equal(RootKind.Multiple, top.Root.Kind);
+            return;
+        }
+
         List<RetainedOwner> chain = [top];
         while (owners.Where(o => o.Parent == chain[^1].Signature).MaxBy(o => o.RetainedBytes) is { } next && next.RetainedBytes * 2 > top.RetainedBytes)
         {

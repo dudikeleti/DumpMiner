@@ -192,7 +192,7 @@ internal static class NativeDisassembler
 
         private Reached Follow(ulong address, int hops)
         {
-            if (runtime.GetMethodByInstructionPointer(address) is { } method)
+            if (ClrCode.MethodAt(runtime, address) is { } method)
             {
                 return new Reached(ClrMapping.Method(method), null, true, hops);
             }
@@ -283,7 +283,7 @@ internal static class NativeDisassembler
 
                 var decoder = Decoder.Create(bitness, new ByteArrayCodeReader(bytes, 0, read), stub);
                 decoder.Decode(out Instruction first);
-                if (first.Mnemonic == Mnemonic.Jmp && Slot(first) == cell && runtime.GetMethodByInstructionPointer(stub) is { } method)
+                if (first.Mnemonic == Mnemonic.Jmp && Slot(first) == cell && ClrCode.MethodAt(runtime, stub) is { } method)
                 {
                     return new Reached(ClrMapping.Method(method), null, false, 1);
                 }

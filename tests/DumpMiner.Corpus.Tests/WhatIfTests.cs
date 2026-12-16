@@ -64,9 +64,9 @@ public sealed class WhatIfTests
     }
 
     /// <summary>
-    /// Removing the holder a retention label names frees the objects of the type it names. When other collections hold
-    /// them too, they stay alive until all of those let go: then removing every collection that the finding matching the
-    /// label names does.
+    /// Removing the holder a retention label names frees the objects of the type it names, unless the case names another
+    /// holder that keeps them. When other collections hold them too, they stay alive until all of those let go: then
+    /// removing every collection that the finding matching the label names does.
     /// </summary>
     [Theory]
     [MemberData(nameof(HeldCases))]
@@ -77,12 +77,13 @@ public sealed class WhatIfTests
         RetainedReport retained = RetainedAnalysis.Measure(session, All, TestContext.Current.CancellationToken);
         HashSet<string> roots = [.. retained.Roots!.Items.Select(r => r.Name)];
         AnalysisReport? analysis = null;
+        bool alone = !corpusCase.Facts.ContainsKey("alsoHeldBy");
 
         foreach ((LabelledFinding label, string holder, string type) in Held(corpusCase))
         {
             List<HeapCut> cuts = [Cut(roots, holder)];
             WhatIfReport report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
-            if (!report.Freed!.Types.Items.Any(t => t.Type == type))
+            if (alone && !report.Freed!.Types.Items.Any(t => t.Type == type))
             {
                 analysis ??= Analyze(corpusCase, "DM0101");
                 Finding together = Assert.Single(analysis.Findings, label.IsMatchedBy);
@@ -91,7 +92,8 @@ public sealed class WhatIfTests
                 report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
             }
 
-            Assert.True(report.Freed!.Types.Items.Any(t => t.Type == type), $"{string.Join(", ", cuts)} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}");
+            // When the case names another holder of what the field holds, cutting the field alone frees none of it.
+            Assert.True(report.Freed!.Types.Items.Any(t => t.Type == type) == alone, $"{string.Join(", ", cuts)} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}: {type} {(alone ? "missing" : "freed")}");
         }
     }
 

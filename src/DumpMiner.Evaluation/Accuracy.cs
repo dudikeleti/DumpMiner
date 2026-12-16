@@ -12,7 +12,7 @@ public sealed record Counts
     /// <summary>Findings that are wrong: an unexpected problem, or the right problem with the wrong subjects.</summary>
     public int FalsePositives { get; init; }
 
-    /// <summary>Expected findings that were not found.</summary>
+    /// <summary>Expected findings that were not found; for a rule, those no rule of its problem found.</summary>
     public int FalseNegatives { get; init; }
 
     /// <summary>Tolerated findings that were reported: correct, but not required.</summary>
@@ -27,7 +27,7 @@ public sealed record Counts
     /// </summary>
     public int ToleratedLabelsFound { get; init; }
 
-    /// <summary>For a rule: tolerated labels of its own problem that it did not report.</summary>
+    /// <summary>For a rule: tolerated labels of its own problem that no rule of that problem reported.</summary>
     public int ToleratedLabelsMissed { get; init; }
 
     /// <summary>Misses (and for a rule, missed tolerated labels) where the rule reported its problem as ruled out: confident wrong answers.</summary>

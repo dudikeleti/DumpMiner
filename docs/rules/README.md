@@ -16,6 +16,8 @@ that walk the heap, so a first verdict is available early.
 | [DM0008](DM0008.md) | Excessive threads | `excessive-threads` | stacks | none |
 | [DM0009](DM0009.md) | Unobserved task exception | `unobserved-task-exception` | heap | objects |
 | [DM0010](DM0010.md) | Async hang | `async-hang` | heap | objects |
+| [DM0011](DM0011.md) | High CPU | `high-cpu` | stacks | none |
+| [DM0012](DM0012.md) | Exception storm | `exception-storm` | heap | objects |
 | [DM0100](DM0100.md) | Event subscribers kept alive only by the event | `memory-leak` | heap | objects |
 | [DM0101](DM0101.md) | Collection that only grows | `memory-growth` | heap | objects |
 | [DM0102](DM0102.md) | Memory held by one root | `large-retention` | heap | objects |
@@ -23,6 +25,8 @@ that walk the heap, so a first verdict is available early.
 | [DM0104](DM0104.md) | Fragmented large object heap | `loh-fragmentation` | heap | objects |
 | [DM0105](DM0105.md) | Timer leak | `timer-leak` | heap | objects |
 | [DM0106](DM0106.md) | HttpClient created per use | `http-client-misuse` | heap | objects |
+| [DM0107](DM0107.md) | Memory cache without a size limit | `memory-growth` | heap | objects |
+| [DM0108](DM0108.md) | Database context that lives as long as the app | `memory-growth` | heap | objects |
 | [DM0200](DM0200.md) | Native memory outside the runtime | `native-memory` | stacks | objects |
 
 IDs are grouped by what a rule reads: DM00xx threads, locks and exceptions,
