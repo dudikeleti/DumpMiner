@@ -415,9 +415,18 @@ public sealed class ThreadRuleTests
                 continue;
             }
 
-            HashSet<string> walked = [.. thread.EnumerateStackTrace().Where(f => f.Method is not null).Select(f => ClrMapping.MethodName(f.Method!))];
-            Assert.All(methods, method => Assert.Contains(method, walked));
             Assert.True(corpusCase.Scenario == "stack-overflow", $"Thread {thread.ManagedThreadId}: {returnAddresses} return addresses into {string.Join(", ", methods)}");
+            HashSet<string> walked = [.. thread.EnumerateStackTrace().Where(f => f.Method is not null).Select(f => ClrMapping.MethodName(f.Method!))];
+            if (!methods.Any(walked.Contains))
+            {
+                // The walk stopped before the recursion, as it can on Windows, so it cannot vouch for the methods: the
+                // thread must be the one that overflowed, and the methods its labelled recursion.
+                Assert.Equal(corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>(), thread.ManagedThreadId);
+                Assert.Equal([.. corpusCase.Facts["recursion"]!.AsArray().Select(m => m!.GetValue<string>())], methods);
+                continue;
+            }
+
+            Assert.All(methods, method => Assert.Contains(method, walked));
         }
     }
 

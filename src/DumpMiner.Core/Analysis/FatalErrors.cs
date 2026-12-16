@@ -302,9 +302,9 @@ internal static class FatalErrors
             return null;
         }
 
-        // A return address belongs to the method that made the call, so the innermost frame of the cycle, which the cycle
-        // starts with when it is read from frames, is the one the first of them called: the method before it in the cycle.
-        return (Methods([names[start + length - 1], .. names.Skip(start).Take(length - 1)]), run + length);
+        // A return address belongs to the method that made the call, so these names are the frames' shifted by one: the
+        // same cycle, which Methods names the same however it starts.
+        return (Methods(names.Skip(start).Take(length)), run + length);
     }
 
     private static CrashEvidence CrashEvidenceOf(CrashRecord crash) => new()
@@ -344,11 +344,11 @@ internal static class FatalErrors
     }
 
     /// <summary>
-    /// The methods of the cycle that repeats on a stack, in the order they call each other; one method when it calls
-    /// itself, and none when no cycle of up to 16 methods repeats at least 3 times in a row within the innermost 32 frames
-    /// of <paramref name="names"/>, the managed frames of the stack, innermost first. Of the cycles that repeat, the one
-    /// that repeats over the most frames is taken, and of those the shortest. A method that appears twice in the cycle is
-    /// listed once.
+    /// The methods of the cycle that repeats on a stack, in the order they call each other (see <see cref="Methods"/>); one
+    /// method when it calls itself, and none when no cycle of up to 16 methods repeats at least 3 times in a row within the
+    /// innermost 32 frames of <paramref name="names"/>, the managed frames of the stack, innermost first. Of the cycles that
+    /// repeat, the one that repeats over the most frames is taken, and of those the shortest. A method that appears twice
+    /// in the cycle is listed once.
     /// </summary>
     internal static IReadOnlyList<string> Recursion(IReadOnlyList<string> names) =>
         Cycle(names, MinRepeats) is var (start, length, _) ? Methods(names.Skip(start).Take(length)) : [];
@@ -381,6 +381,38 @@ internal static class FatalErrors
         return best.Length == 0 ? null : (best.Start, best.Length, best.Run);
     }
 
-    // The stack lists callees first, so the methods are reversed into the order they call each other.
-    private static List<string> Methods(IEnumerable<string> innermostFirst) => [.. innermostFirst.Reverse().Distinct(StringComparer.Ordinal)];
+    /// <summary>
+    /// The methods of one turn of a cycle, given innermost first as a stack lists them, in the order they call each other,
+    /// starting where that order sorts first by name. Where a turn starts on a stack depends only on where the stack ran
+    /// out, and the same recursion must read the same in every dump of it.
+    /// </summary>
+    private static List<string> Methods(IEnumerable<string> innermostFirst)
+    {
+        string[] calls = [.. innermostFirst.Reverse()];
+        int first = 0;
+        for (int start = 1; start < calls.Length; start++)
+        {
+            if (CompareTurns(calls, start, first) < 0)
+            {
+                first = start;
+            }
+        }
+
+        return [.. calls[first..].Concat(calls[..first]).Distinct(StringComparer.Ordinal)];
+    }
+
+    /// <summary>Compares the turns of <paramref name="cycle"/> that start at <paramref name="a"/> and at <paramref name="b"/>, name by name.</summary>
+    private static int CompareTurns(string[] cycle, int a, int b)
+    {
+        for (int i = 0; i < cycle.Length; i++)
+        {
+            int order = string.CompareOrdinal(cycle[(a + i) % cycle.Length], cycle[(b + i) % cycle.Length]);
+            if (order != 0)
+            {
+                return order;
+            }
+        }
+
+        return 0;
+    }
 }
