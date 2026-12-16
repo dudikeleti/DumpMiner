@@ -28,6 +28,12 @@ internal static class HungProcess
             using var timeout = new CancellationTokenSource(TimeLimit);
             try
             {
+                if (await UndebuggableAsync(id, timeout.Token) is { } executable)
+                {
+                    text.AppendLine(CultureInfo.InvariantCulture, $"Process {id} could not be dumped: macOS lets createdump read a process only if its executable allows a debugger, with the com.apple.security.get-task-allow entitlement, and {executable} does not.");
+                    continue;
+                }
+
                 // WaitAsync too: a dump the runtime's createdump never finishes must not hold the test past its limit,
                 // whether or not the client stops waiting for the runtime's answer when asked.
                 await new DiagnosticsClient(id).WriteDumpAsync(DumpType.Normal, dump, logDumpGeneration: false, timeout.Token).WaitAsync(timeout.Token);
@@ -39,6 +45,13 @@ internal static class HungProcess
             }
             catch (OperationCanceledException) when (timeout.IsCancellationRequested)
             {
+                // The runtime starts createdump as the process's own child, with the process's standard output: one that
+                // never finishes would keep that output open, and whoever reads it waiting, after the process ended.
+                foreach (int dumper in await ChildrenAsync(id, "createdump"))
+                {
+                    Stop(dumper);
+                }
+
                 text.AppendLine(CultureInfo.InvariantCulture, $"Process {id} could not be dumped and its threads listed within {TimeLimit.TotalMinutes} minutes.");
             }
             finally
@@ -51,7 +64,7 @@ internal static class HungProcess
     }
 
     // Windows has no command that lists a process's children without WMI; there only the process itself is described.
-    private static async Task<IEnumerable<int>> ChildrenAsync(int parent)
+    private static async Task<IEnumerable<int>> ChildrenAsync(int parent, string? name = null)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -62,7 +75,7 @@ internal static class HungProcess
         try
         {
             using var timeout = new CancellationTokenSource(TimeLimit);
-            output = await RunAsync("pgrep", ["-P", parent.ToString(CultureInfo.InvariantCulture)], timeout.Token);
+            output = await RunAsync("pgrep", ["-P", parent.ToString(CultureInfo.InvariantCulture), .. name is null ? (string[])[] : ["-x", name]], timeout.Token);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or OperationCanceledException)
         {
@@ -72,6 +85,39 @@ internal static class HungProcess
         return output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(line => int.TryParse(line, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? id : 0)
             .Where(id => id != 0);
+    }
+
+    // On the macOS runners createdump and sample both waited without end for a process whose executable lacks the
+    // entitlement, such as an apphost the SDK signs for a build, while a process the dotnet launcher started was dumped
+    // in seconds. The executable of a process that cannot be dumped there, or null.
+    private static async Task<string?> UndebuggableAsync(int id, CancellationToken cancellationToken)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return null;
+        }
+
+        string executable = (await RunAsync("ps", ["-o", "comm=", "-p", id.ToString(CultureInfo.InvariantCulture)], cancellationToken)).Trim();
+        if (executable.Length == 0)
+        {
+            return null;
+        }
+
+        string signature = await RunAsync("codesign", ["-d", "--entitlements", "-", executable], cancellationToken);
+        return signature.Contains("com.apple.security.get-task-allow", StringComparison.Ordinal) ? null : executable;
+    }
+
+    private static void Stop(int id)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(id);
+            process.Kill();
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // It ended on its own.
+        }
     }
 
     private static Task<string> ThreadsAsync(string dump, CancellationToken cancellationToken) =>
