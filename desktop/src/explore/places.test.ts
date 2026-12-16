@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { describePlace, heapListPlace, Navigation, objectPlace, tabStart, threadPlace, typeCodePlace, typeDefinition, typePlace, whatIfPlace } from './places';
+import {
+    describePlace,
+    filterOf,
+    heapListPlace,
+    memoryPlace,
+    Navigation,
+    objectPlace,
+    objectsPlace,
+    tabStart,
+    threadPlace,
+    typeCodePlace,
+    typeDefinition,
+    typePlace,
+    whatIfPlace,
+} from './places';
 
 describe('Navigation', () => {
     it('starts on the report, with nowhere to go back or forward to', () => {
@@ -101,6 +115,7 @@ describe('describePlace', () => {
         expect(describePlace(objectPlace('0x7f3a29c0b088'))).toBe('the object at 0x7f3a29c0b088');
         expect(describePlace(whatIfPlace(['root:Shop.Cache.Entries']))).toBe('what a fix would free');
         expect(describePlace({ tab: 'modules', module: 'Shop.dll' })).toBe('module Shop.dll');
+        expect(describePlace(memoryPlace('0x7FFD5E3A1F80', 'pointers'))).toBe('the memory at 0x7ffd5e3a1f80');
     });
 });
 
@@ -122,5 +137,25 @@ describe('typeDefinition', () => {
         expect(heapListPlace('segments')).toEqual({ tab: 'heap', heap: { kind: 'segments' } });
         expect(describePlace(heapListPlace('finalizer'))).toBe('the finalizer queue');
         expect(describePlace(heapListPlace('handles'))).toBe('the GC handles');
+        expect(heapListPlace('strings')).toEqual({ tab: 'heap', heap: { kind: 'strings', skip: 0 } });
+        expect(heapListPlace('out-of-memory')).toEqual({ tab: 'heap', heap: { kind: 'out-of-memory' } });
+        expect(describePlace(heapListPlace('strings'))).toBe('the duplicate strings');
+        expect(describePlace(heapListPlace('sync-blocks'))).toBe('the sync block table');
+        expect(describePlace(heapListPlace('heap-check'))).toBe('the check of the heap for corruption');
+        expect(describePlace(heapListPlace('out-of-memory'))).toBe('the allocations that failed for lack of memory');
+    });
+
+    it('carries which objects a list counts to the objects of a type, and names them', () => {
+        expect(objectsPlace('Shop.Cache', { liveness: 'live', generation: null })).toEqual(typePlace('Shop.Cache'));
+        const dead = objectsPlace('System.String', { liveness: 'dead', generation: 'gen2' }, '0x7F3A3A206E18');
+        expect(dead).toEqual({
+            tab: 'heap',
+            heap: { kind: 'objects', type: 'System.String', skip: 0, methodTable: '0x7f3a3a206e18', liveness: 'dead', generation: 'gen2' },
+        });
+        expect(describePlace(dead)).toBe('the dead System.String objects of method table 0x7f3a3a206e18 in generation 2');
+        expect(describePlace(objectsPlace('Shop.Cache', { liveness: 'all', generation: 'frozen' }))).toBe(
+            'the Shop.Cache objects in the frozen object heap, live and dead',
+        );
+        expect(filterOf({ kind: 'objects', type: 'Shop.Cache', skip: 0 })).toEqual({ liveness: 'live', generation: null });
     });
 });

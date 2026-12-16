@@ -32,6 +32,12 @@ internal enum InstanceKind
     /// or before .NET 10 also <c>HttpAuthenticatedConnectionHandler</c>.
     /// </summary>
     HttpConnectionHandler,
+
+    /// <summary>
+    /// A continuation of a call that .NET 11's runtime async runs: a <c>System.Runtime.CompilerServices.Continuation</c>,
+    /// which keeps the locals of one method of the call until it resumes.
+    /// </summary>
+    AsyncContinuation,
 }
 
 /// <summary>
@@ -84,6 +90,7 @@ internal sealed class HeapInstances
         "Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry" => InstanceKind.ExpiredHttpClientFactoryHandler,
         ClrHttp.ConnectionHandlerType or ClrHttp.AuthenticatedConnectionHandlerType => InstanceKind.HttpConnectionHandler,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
+        _ when ClrTasks.IsRuntimeAsyncContinuation(type) => InstanceKind.AsyncContinuation,
         _ => null,
     };
 }

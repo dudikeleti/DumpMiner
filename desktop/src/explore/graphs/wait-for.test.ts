@@ -9,6 +9,7 @@ const lock = (address: string, owner: number | null, waiters: readonly number[])
     kind: 'threading-lock',
     owner: owner === null ? null : thread(owner),
     waiters: waiters.map(thread),
+    state: null,
 });
 
 /** Each arrow as waiting threads, lock and holder, as the page's labels carry them. */
