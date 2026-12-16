@@ -25,7 +25,7 @@ public sealed class HeapRuleTests
     public void Heap_rules_report_only_labelled_problems(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104"];
+        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104", "DM0107", "DM0108"];
 
         var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = heapRules.ToHashSet() }, TestContext.Current.CancellationToken);
 

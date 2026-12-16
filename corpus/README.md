@@ -75,6 +75,12 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `parked-threads` | a thread for each of 100 idle clients: 100 connection threads, each with its own 512 KiB stack, wait on an event with one stack; their stacks account for the memory | live |
 | `dedicated-workers` | trap: a fixed pool of 40 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 40 threads outside the pool share a stack | live |
 | `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
+| `aspnetcore-sync-over-async` | an ASP.NET Core storefront whose action `OrdersController.GetAvailability` blocks its thread-pool thread on `Task.Result` of a call to an inventory service that never answers; 48 requests in Kestrel starve the pool, so most of the calls are never even sent | live |
+| `aspnetcore-slow-dependency` | trap: the storefront's `api/v2` route awaits the same call instead: 48 requests wait for the inventory service as suspended calls, and no thread is blocked | live |
+| `efcore-captive-context` | a worker service registers `ShopContext` with `AddDbContext`, and its hosted service `OrderExportWorker` takes one in its constructor: the root scope makes the context, the singleton keeps it in `OrderExportWorker._db`, and its change tracker holds the 25,000 orders it exported with their 75,000 lines (Entity Framework Core over an in-memory SQLite database) | live |
+| `efcore-import-in-progress` | trap: an import adds 25,000 orders with 75,000 lines to the `ShopContext` of a scope of its own, then waits for the database's write lock to begin its transaction; the context is large but ends with the import | live |
+| `memory-cache-unbounded` | the storefront caches each product page in the `IMemoryCache` of `AddMemoryCache`, which has no size limit, under a key that includes the query string: 12,000 visits to 400 products with tracking parameters leave 12,000 pages in the cache | live |
+| `memory-cache-size-limit` | trap: the same storefront with a `SizeLimit` of 6,000 and a size of 1 per page: the cache compacts and holds at most 6,000 pages | live |
 | `hot-loop` | three `Repricer` threads run `PriceSolver.Converge`, whose estimates swing between two prices and never come within the tolerance, so each spins on a processor for as long as the process lives | live |
 | `report-in-progress` | trap: one thread adds up a quarter's ledger in `QuarterlyReport.TotalLedger` and another computes an archive's checksum in `QuarterlyReport.ChecksumArchive`; both run, but each computation ends after minutes, and no method runs on two threads | live |
 | `regex-backtracking` | four requests on a thread pool limited to four threads check listing titles, long runs of letters that end with `!`, in `ListingValidator.HasValidTitle` with an interpreted `^(\w+\s?)*$` and no match timeout: the nested quantifiers make the engine try exponentially many ways to split the letters, and three more requests wait in the pool's queue | live |
@@ -97,10 +103,11 @@ not create an `HttpClient` per use, `async-waits` and `async-busy-locks` have no
 waits forever, `loh-few-holes`, `loh-compacted` and
 `loh-mostly-live` are not a fragmented large object heap, `parked-threads`
 and `in-flight-work-set` are not native memory that nothing accounts for (nor a
-lock problem, a leak or memory growth), and `dedicated-workers` does not start
-a thread for each item of work, and `report-in-progress`, `regex-scan` and
-`native-waits` do not keep processors busy without end. A rule that fires on
-them is wrong, and
+lock problem, a leak or memory growth), `dedicated-workers` does not start
+a thread for each item of work, `aspnetcore-slow-dependency` is not sync over
+async, `efcore-import-in-progress` and `memory-cache-size-limit` are not memory
+growth or a leak, and `report-in-progress`, `regex-scan` and `native-waits` do
+not keep processors busy without end. A rule that fires on them is wrong, and
 the evaluation counts it as a false positive.
 
 The UI scenarios give each reason for which DM0006 reports a deadlock as not
@@ -147,7 +154,7 @@ and never on .NET Framework or the Windows UI builds.
 ## Generating
 
 Requirements: the .NET SDK from [`global.json`](../global.json) and the .NET 10
-runtime.
+and ASP.NET Core 10 runtimes (the .NET 10 SDK has both).
 
 ```shell
 dotnet build corpus/DumpMiner.Corpus -c Release
@@ -156,13 +163,14 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 118 heap dumps, about 14.8 GB on Linux, a minidump of about 8 MB for
-each of the 112 live cases, and 38 series dumps (19 for each .NET build), about
-3.6 GB; `finalizer-touched-cache` calls the GNU C library, so a build that runs
-without it, on Windows or macOS, writes two heap dumps fewer. On Windows it also
-writes twelve .NET Framework full dumps of 110 to 150 MB (the two deadlocks, the
-two large object heap cases and the eight UI cases) and sixteen UI cases of
-about 13 MB from the Windows builds, each with its minidump.
+full run writes 130 heap dumps, about 18.6 GB on Linux, a minidump for each of the
+124 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
+apps), and 38 series dumps (19 for each .NET build), about 3.6 GB;
+`finalizer-touched-cache` calls the GNU C library, so a build that runs without it,
+on Windows or macOS, writes two heap dumps fewer. On Windows it also writes twelve
+.NET Framework full dumps of 110 to 150 MB (the two deadlocks, the two large object
+heap cases and the eight UI cases) and sixteen UI cases of about 13 MB from the
+Windows builds, each with its minidump.
 
 ### Large dumps
 

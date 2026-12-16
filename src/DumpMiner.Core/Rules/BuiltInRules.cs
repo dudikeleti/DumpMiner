@@ -24,6 +24,8 @@ internal static class BuiltInRules
         new ExceptionStormRule(),
         new EventSubscriberLeakRule(),
         new AppendOnlyCollectionRule(),
+        new MemoryCacheWithoutLimitRule(),
+        new LongLivedDbContextRule(),
         new LargeRetentionRule(),
         new FinalizerBacklogRule(),
         new LohFragmentationRule(),

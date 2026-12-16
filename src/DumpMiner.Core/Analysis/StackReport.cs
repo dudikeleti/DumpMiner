@@ -282,7 +282,8 @@ public sealed record StackReport
         {
             Index = index,
             Kind = mapped.Kind,
-            Name = mapped.Name,
+            // ClrMD can read a method made while the program ran yet not name its class, which the runtime names "DynamicClass".
+            Name = running is { Type.Name: null } && dac?.MethodAt(frame.InstructionPointer) is { Name: { } signature } ? DynamicMethodName(signature) : mapped.Name,
             Module = mapped.Module,
             InstructionPointer = mapped.InstructionPointer,
             StackPointer = Hex.Address(frame.StackPointer),

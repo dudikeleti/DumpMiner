@@ -1,0 +1,124 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+
+namespace DumpMiner.Rules;
+
+/// <summary>A reference to an object: the field that holds it, and the object or root whose field it is.</summary>
+/// <param name="Field">The field, as <c>Namespace.Type.Field</c>, or the static field when a root holds the object.</param>
+/// <param name="Referrer">The object whose field it is; 0 when a static or thread-static field holds the object.</param>
+internal readonly record struct HeapHolder(string Field, ulong Referrer);
+
+/// <summary>
+/// Who references chosen objects of the live heap, and a chain of references from a root to them, found over the heap's
+/// references turned around. Turning them around reads every reference once, so a rule builds this only for objects it
+/// reports. Dispose it to release the reversed graph.
+/// </summary>
+internal sealed class HeapHolders : IDisposable
+{
+    // Objects a search for a root visits at most, so that a search on a huge heap ends.
+    private const int MaxVisited = 2_000_000;
+
+    private readonly HeapGraph _heap;
+    private readonly ReferenceGraph _graph;
+    private readonly CompressedGraph _referrers;
+
+    public HeapHolders(HeapGraph heap, HeapDominators dominators, CancellationToken cancellationToken)
+    {
+        _heap = heap;
+        _graph = dominators.Graph;
+        _referrers = _graph.Graph.Reverse(cancellationToken);
+    }
+
+    /// <summary>
+    /// The fields that reference the object at <paramref name="address"/>: a field of the program's own types first, then
+    /// a static or thread-static field, then any other, each group in name order. Array elements are not fields.
+    /// </summary>
+    public IReadOnlyList<HeapHolder> Of(ulong address)
+    {
+        int node = _graph.NodeOf(address);
+        if (node < 0)
+        {
+            return [];
+        }
+
+        List<HeapHolder> holders = [];
+        foreach (int referrer in _referrers.Successors(node))
+        {
+            if (_graph.Root(referrer) is { Kind: RootKind.StaticField or RootKind.ThreadStatic } root)
+            {
+                holders.Add(new HeapHolder(root.Name, 0));
+            }
+            else if (_graph.IsObject(referrer) && _graph.Address(referrer) is var from && _heap.FieldId(from, address) is { } field)
+            {
+                holders.Add(new HeapHolder(field, from));
+            }
+        }
+
+        return [.. holders
+            .Distinct()
+            .OrderBy(static h => ClrTasks.IsProgramMethod(h.Field) ? 0 : h.Referrer == 0 ? 1 : 2)
+            .ThenBy(static h => h.Field, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// A shortest chain of references from a root to the object at <paramref name="address"/>, through the object at
+    /// <paramref name="through"/> when it is not 0, which must reference it. A static field, a thread-static field or a
+    /// handle is preferred over a thread's stack, whose references can be stale; null when no root is found within the
+    /// search limit.
+    /// </summary>
+    public ObjectPathEvidence? PathTo(ulong address, ulong through, string title)
+    {
+        int start = _graph.NodeOf(through == 0 ? address : through);
+        if (start < 0)
+        {
+            return null;
+        }
+
+        Dictionary<int, int> next = new() { [start] = -1 };
+        Queue<int> queue = new([start]);
+        (int Root, int Object)? stack = null;
+        while (queue.Count > 0 && next.Count < MaxVisited)
+        {
+            int node = queue.Dequeue();
+            foreach (int referrer in _referrers.Successors(node))
+            {
+                if (_graph.Root(referrer) is { } root)
+                {
+                    if (root.Kind != RootKind.Stack)
+                    {
+                        return Describe(root, node, next, through == 0 ? 0 : address, title);
+                    }
+
+                    stack ??= (referrer, node);
+                }
+                else if (_graph.IsObject(referrer) && next.TryAdd(referrer, node))
+                {
+                    queue.Enqueue(referrer);
+                }
+            }
+        }
+
+        return stack is { } found ? Describe(_graph.Root(found.Root)!, found.Object, next, through == 0 ? 0 : address, title) : null;
+    }
+
+    public void Dispose() => _referrers.Dispose();
+
+    // The chain from the root's object, following each node toward the start, then to the target when it is not the start.
+    private ObjectPathEvidence Describe(GraphRoot root, int first, Dictionary<int, int> next, ulong target, string title)
+    {
+        List<ulong> path = [];
+        for (int node = first; node >= 0; node = next[node])
+        {
+            path.Add(_graph.Address(node));
+        }
+
+        if (target != 0)
+        {
+            path.Add(target);
+        }
+
+        return _heap.DescribePath(new HeapRoot(root.Kind, root.Name, root.Object), path, title);
+    }
+}

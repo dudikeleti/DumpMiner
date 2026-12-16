@@ -185,7 +185,7 @@ internal sealed class TimerLeakRule : IRule
     }
 
     private static string? Method(ClrObject @delegate) =>
-        @delegate.AsDelegate().GetDelegateTarget()?.Method is { } method ? Subject.Method(ClrMapping.MethodName(method)).Id : null;
+        ClrDelegates.Method(@delegate) is { } method ? Subject.Method(ClrMapping.MethodName(method)).Id : null;
 
     private static Finding Report(RuleContext context, HeapGraph heap, string method, Dictionary<ulong, ClrObject>.ValueCollection owners, bool complete, string[] gapIds, Confidence confidence)
     {

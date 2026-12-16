@@ -200,6 +200,14 @@ public sealed class HeapDominatorTests
 
         RetainedOwner[] owners = [.. report.Owners!.Items];
         RetainedOwner top = owners.First(o => o.Parent is null);
+        if (corpusCase.Facts.ContainsKey("alsoHeldBy"))
+        {
+            // The labelled field shares what it holds with another holder, so no single root owns it, and the largest
+            // owner can only say that several roots hold it.
+            Assert.Equal(RootKind.Multiple, top.Root.Kind);
+            return;
+        }
+
         List<RetainedOwner> chain = [top];
         while (owners.Where(o => o.Parent == chain[^1].Signature).MaxBy(o => o.RetainedBytes) is { } next && next.RetainedBytes * 2 > top.RetainedBytes)
         {
