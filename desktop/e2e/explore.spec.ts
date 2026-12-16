@@ -266,7 +266,12 @@ interface CliHeapCheck {
 }
 
 interface CliLockStates {
-    locks: { lockObject: { address: string }; state: { syncBlockIndex: number | null; monitorHeld: number | null; ownerThreadObject: string | null } | null }[];
+    locks: {
+        items: {
+            lockObject: { address: string };
+            state: { syncBlockIndex: number | null; monitorHeld: number | null; ownerThreadObject: string | null } | null;
+        }[];
+    };
 }
 
 interface CliOutOfMemory {
@@ -896,12 +901,12 @@ test.describe('the explorer', () => {
         const lockSection = threads.locator('section[aria-labelledby="locks"]');
         await choose(lockSection, 'Table');
         const rows = lockSection.locator('table.locks tbody tr');
-        await expect(rows.locator('th > :first-child')).toHaveText(locks.locks.map((l) => l.lockObject.address));
+        await expect(rows.locator('th > :first-child')).toHaveText(locks.locks.items.map((l) => l.lockObject.address));
         await expect(rows.locator('td:nth-child(6)')).toHaveText(
-            locks.locks.map((l) => (l.state?.monitorHeld == null ? 'not read' : count(l.state.monitorHeld))),
+            locks.locks.items.map((l) => (l.state?.monitorHeld == null ? 'not read' : count(l.state.monitorHeld))),
         );
-        await expect(rows.locator('td:nth-child(9)')).toHaveText(locks.locks.map((l) => l.state?.ownerThreadObject ?? 'none'));
-        const indexes = locks.locks.map((l) => l.state?.syncBlockIndex).filter((index) => index != null);
+        await expect(rows.locator('td:nth-child(9)')).toHaveText(locks.locks.items.map((l) => l.state?.ownerThreadObject ?? 'none'));
+        const indexes = locks.locks.items.map((l) => l.state?.syncBlockIndex).filter((index) => index != null);
         await expect(lockSection.locator('.sos code')).toHaveText([...new Set(indexes)].sort((a, b) => a - b).map((index) => `syncblk ${String(index)}`));
         await expectReadsWell(page, "the locks' raw state in the expert view");
     });

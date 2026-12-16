@@ -4,6 +4,7 @@
 using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -76,7 +77,13 @@ internal static class ClrMapping
     }
 
     /// <summary>Maps the frames of a stack; <paramref name="signature"/>, when given, receives every frame name read.</summary>
-    public static Stack ReadStack(IEnumerable<ClrStackFrame> frames, IncrementalHash? signature)
+    public static Stack ReadStack(IEnumerable<ClrStackFrame> frames, IncrementalHash? signature) => ReadStack(frames, signature, dac: null);
+
+    /// <summary>
+    /// Maps the frames of a stack as <see cref="StackReport.MappedFrame"/> does, naming the dynamic methods that
+    /// <paramref name="dac"/> finds; <paramref name="signature"/>, when given, receives every frame name read.
+    /// </summary>
+    public static Stack ReadStack(IEnumerable<ClrStackFrame> frames, IncrementalHash? signature, DacProcess? dac)
     {
         List<Frame> kept = [];
         int read = 0;
@@ -88,7 +95,7 @@ internal static class ClrMapping
                 return new Stack(kept, count, FrameCountIsLowerBound: true);
             }
 
-            if (Frame(frame) is not { } mapped)
+            if (StackReport.MappedFrame(dac, frame) is not { } mapped)
             {
                 continue;
             }

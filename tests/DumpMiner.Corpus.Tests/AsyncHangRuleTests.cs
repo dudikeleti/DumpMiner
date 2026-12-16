@@ -226,7 +226,7 @@ public sealed class AsyncHangRuleTests
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         AnalysisReport report = Analyze(corpusCase);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
-        IReadOnlyList<ThreadActivity> activities = new ThreadStacks(session.Runtime!, cancellationToken).Activities;
+        IReadOnlyList<ThreadActivity> activities = new ThreadStacks(session.Runtime!, dac: null, cancellationToken).Activities;
         foreach (string group in groups)
         {
             int thread = corpusCase.Facts[$"{group}SleepingThread"]!.GetValue<int>();

@@ -39,9 +39,14 @@ internal static partial class ClrTasks
 
     public static bool IsTask(ClrType type) => type.Name == TaskType || ClrMapping.DerivesFrom(type, TaskType);
 
-    /// <summary>Whether a method, as a method subject names it, is the program's rather than .NET's own.</summary>
+    /// <summary>
+    /// Whether a method, as a method subject names it, is the program's rather than .NET's own. A method that no module
+    /// defines, such as the code of a compiled regular expression or a stub of the runtime, is not, whoever asked for it:
+    /// stacks name it DynamicClass.Name, and ClrMD (dynamicClass).Name.
+    /// </summary>
     public static bool IsProgramMethod(string method) =>
-        !method.StartsWith("System.", StringComparison.Ordinal) && !method.StartsWith("Microsoft.", StringComparison.Ordinal);
+        !method.StartsWith("System.", StringComparison.Ordinal) && !method.StartsWith("Microsoft.", StringComparison.Ordinal) &&
+        !method.StartsWith("DynamicClass.", StringComparison.Ordinal) && !method.StartsWith("(dynamicClass).", StringComparison.Ordinal);
 
     /// <summary>
     /// Whether an object belongs to a call that runtime async runs, as .NET 11's own libraries are built: its task, or a

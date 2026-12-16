@@ -185,7 +185,7 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
         var images = new Dictionary<ulong, (ulong Size, ClrModule? Managed, string? File)>();
         foreach (ModuleInfo image in runtime.DataTarget.EnumerateModules())
         {
-            images.TryAdd(image.ImageBase, ((ulong)image.ImageSize, null, image.FileName));
+            images.TryAdd(image.ImageBase, (ModuleImage.Size(image, runtime.DataTarget.DataReader), null, image.FileName));
         }
 
         foreach (ClrModule module in runtime.EnumerateModules())
