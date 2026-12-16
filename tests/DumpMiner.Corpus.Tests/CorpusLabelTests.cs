@@ -37,6 +37,9 @@ public sealed class CorpusLabelTests
     // The namespace of the async-hang and async-waits programs, with its trailing dot.
     private const string Fulfillment = "DumpMiner.Corpus.Scenarios.Fulfillment.";
 
+    // The namespace of the async-busy-locks program, with its trailing dot.
+    private const string Backoffice = "DumpMiner.Corpus.Scenarios.Backoffice.";
+
     /// <summary>The app every corpus dump is of: the corpus program, by its assembly's file name.</summary>
     private const string CorpusProgram = "DumpMiner.Corpus";
 
@@ -1238,6 +1241,124 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "async-lock-leak":
+                {
+                    // Every waiting call is alive after a full collection and waits. Each gate was taken whole, and its
+                    // list holds a wait for each call that waits for it and for each thread that waits on a wait in the
+                    // list rather than on the gate's own lock.
+                    string[] groups = [.. facts.Select(static fact => fact.Key).Where(static key => key.EndsWith("Method", StringComparison.Ordinal)).Select(static key => key[..^"Method".Length])];
+                    foreach (string group in groups)
+                    {
+                        Assert.Equal(facts[$"{group}Calls"]!.GetValue<int>(), dump.AsyncStateMachines(facts[$"{group}Method"]!.GetValue<string>()).Count());
+                    }
+
+                    int onItsLock = facts["threadOnItsLock"]!.GetValue<int>();
+                    List<int> waitingThreads = [];
+                    foreach (IGrouping<string, string> field in groups.Where(g => facts[$"{g}Field"] is not null).GroupBy(g => facts[$"{g}Field"]!.GetValue<string>()))
+                    {
+                        ClrObject gate = Gate(dump, field.Key);
+                        int[] threads = [.. (facts["waitingThreads"]![field.Key]?.AsArray() ?? []).Select(static t => t!.GetValue<int>())];
+                        int threadsOnItsLock = threads.Count(t => t == onItsLock);
+                        Assert.Equal(0, gate.ReadField<int>("m_currentCount"));
+                        Assert.Equal(threadsOnItsLock, gate.ReadField<int>("m_waitCount"));
+                        Assert.Equal(field.Sum(g => facts[$"{g}Calls"]!.GetValue<int>()) + threads.Length - threadsOnItsLock, AsyncWaiters(gate.ReadObjectField("m_asyncHead")));
+                        Assert.All(threads, t => Assert.Contains(OpenDump.Frames(dump.Thread(t)), static f => f.StartsWith("System.Threading.SemaphoreSlim.Wait", StringComparison.Ordinal)));
+                        waitingThreads.AddRange(threads);
+                    }
+
+                    // The store's host sleeps with the price book on its stack, as the heap graph's scan of the stack
+                    // finds it, and no other thread runs code of the store or of the catalog.
+                    int host = facts["quoteSleepingThread"]!.GetValue<int>();
+                    Assert.Contains("System.Threading.Thread.Sleep", OpenDump.Frames(dump.Thread(host)));
+                    ulong prices = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Storefront.PriceBook")).Address;
+                    Assert.Contains(
+                        new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken).RootReferences,
+                        r => r.Kind == RootKind.Stack && r.Name == HeapGraph.StackRootName(host) && r.Object == prices);
+                    Assert.Equal(
+                        waitingThreads.Append(host).Order(),
+                        dump.Runtime.Threads
+                            .Where(static t => OpenDump.Frames(t).Any(static f => f.StartsWith("DumpMiner.Corpus.Scenarios.Storefront.", StringComparison.Ordinal) || f.StartsWith("DumpMiner.UnoptimizedCorpus.CatalogSync.", StringComparison.Ordinal)))
+                            .Select(static t => t.ManagedThreadId)
+                            .Order());
+
+                    // The rate table's refresh, which holds its gate, awaits a reply that only it references; the
+                    // catalog's sync, which holds its gate, is the continuation of a page load that waits for the gate.
+                    ClrObject reply = Assert.Single(dump.Objects("System.Threading.Tasks.Task<System.Decimal>"));
+                    Assert.True(HeldOnlyBy(Holders(dump, "System.Threading.Tasks.Task<System.Decimal>")[reply.Address], "RateTable+<RefreshAsync>d__"));
+                    ClrObject sync = Assert.Single(dump.AsyncStateMachines("DumpMiner.UnoptimizedCorpus.CatalogSync.SyncAllAsync"));
+                    Assert.Single(dump.AsyncStateMachines(facts["loadMethod"]!.GetValue<string>()), load => load.ReadObjectField("m_continuationObject").Address == sync.Address);
+                    break;
+                }
+
+            case "async-busy-locks":
+                {
+                    // Each gate that calls wait for was taken whole, and its list holds a wait for each of them; no thread
+                    // waits on its own lock. These waits are all the tasks the rule checks.
+                    (string Gate, int Waits)[] gates =
+                    [
+                        ($"{Backoffice}QuoteCache._gate", facts["quoteCacheWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}ExportThrottle._slots", facts["exportWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}JournalWriter._gate", facts["journalWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}WorkQueue._ready", facts["workQueueWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}Replicator._gate", facts["replicatorWaits"]!.GetValue<int>()),
+                        ("DumpMiner.UnoptimizedCorpus.InvoiceArchive._gate", facts["archiveWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}Till._gate", facts["tillWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}GeneralLedger._gate", facts["ledgerWaits"]!.GetValue<int>()),
+                    ];
+                    foreach ((string field, int waits) in gates)
+                    {
+                        ClrObject gate = Gate(dump, field);
+                        Assert.Equal((0, 0, waits), (gate.ReadField<int>("m_currentCount"), gate.ReadField<int>("m_waitCount"), AsyncWaiters(gate.ReadObjectField("m_asyncHead"))));
+                    }
+
+                    Assert.Equal(facts["checkedTasks"]!.GetValue<int>(), gates.Sum(static g => g.Waits));
+
+                    // The work queue's semaphore counts items, not callers inside a gate: it has no maximum.
+                    Assert.Equal(int.MaxValue, Gate(dump, $"{Backoffice}WorkQueue._ready").ReadField<int>("m_maxCount"));
+
+                    // What holds each gate is still pending: the quote cache's refresh, the 4 exports in their slots, the
+                    // archive's compaction and the vault's cash count, which wait an hour. The search index's gate was
+                    // kept, but nothing waits for it.
+                    foreach ((string method, int calls) in new[]
+                    {
+                        ($"{Backoffice}QuoteCache.RefreshAsync", 1),
+                        ($"{Backoffice}ExportThrottle.ExportAsync", facts["exportSlots"]!.GetValue<int>() + facts["exportWaits"]!.GetValue<int>()),
+                        ("DumpMiner.UnoptimizedCorpus.InvoiceArchive.CompactAsync", 1),
+                        ($"{Backoffice}Vault.CountAsync", 1),
+                    })
+                    {
+                        var boxes = dump.AsyncStateMachines(method).ToList();
+                        Assert.Equal(calls, boxes.Count);
+                        Assert.All(boxes, static box => Assert.Equal(0, box.ReadField<int>("m_stateFlags") & TaskCompleted));
+                    }
+
+                    // The ledger's recalculation, which holds its gate, is a box of a pooled ValueTask builder, not a
+                    // task, and only the delay it awaits references it, but for the box itself.
+                    ClrObject recalculation = Assert.Single(
+                        dump.AllObjects(),
+                        static o => o.Type?.Name is { } name && name.StartsWith("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder", StringComparison.Ordinal)
+                            && name.Contains("GeneralLedger+<RecalculateAsync>d__", StringComparison.Ordinal));
+                    Assert.Equal(
+                        ["System.Threading.Tasks.Task+DelayPromise"],
+                        Holders(dump, recalculation.Type!.Name!)[recalculation.Address].Where(holder => holder != recalculation.Type.Name));
+
+                    ClrObject searchGate = Gate(dump, $"{Backoffice}SearchIndex._gate");
+                    Assert.Equal((0, 0, true), (searchGate.ReadField<int>("m_currentCount"), searchGate.ReadField<int>("m_waitCount"), searchGate.ReadObjectField("m_asyncHead").IsNull));
+
+                    // The journal's flusher sleeps while it holds the gate; the till's closer holds the till's gate while
+                    // it waits for the vault's, as the one thread that waits on the vault's own lock.
+                    IReadOnlyList<string> flusher = OpenDump.Frames(dump.Thread(facts["journalFlusher"]!.GetValue<int>()));
+                    Assert.Contains("System.Threading.Thread.Sleep", flusher);
+                    Assert.Contains($"{Backoffice}JournalWriter.Flush", flusher);
+                    IReadOnlyList<string> closer = OpenDump.Frames(dump.Thread(facts["tillCloser"]!.GetValue<int>()));
+                    Assert.Contains(closer, static f => f.StartsWith("System.Threading.SemaphoreSlim.Wait", StringComparison.Ordinal));
+                    Assert.Equal(
+                        [$"{Backoffice}Vault.Deposit", $"{Backoffice}Till.Close"],
+                        closer.Where(static f => f.StartsWith(Backoffice, StringComparison.Ordinal)));
+                    Assert.Equal(1, Gate(dump, $"{Backoffice}Vault._gate").ReadField<int>("m_waitCount"));
+                    break;
+                }
+
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;
@@ -1295,6 +1416,10 @@ public sealed class CorpusLabelTests
 
         return count;
     }
+
+    /// <summary>The <c>SemaphoreSlim</c> in a field, <c>Namespace.Type.field</c>, of the one object of that type.</summary>
+    private static ClrObject Gate(OpenDump dump, string field) =>
+        Assert.Single(dump.Objects(field[..field.LastIndexOf('.')])).ReadObjectField(field[(field.LastIndexOf('.') + 1)..]);
 
     /// <summary>How many of the tasks in a <c>List&lt;Task&gt;</c> have not completed. Fails if the list holds a completed task.</summary>
     private static int PendingTasks(ClrObject tasks)
