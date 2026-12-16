@@ -272,14 +272,26 @@ public sealed class TruncatedDumpTests : IDisposable
         string source = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
         long length = new FileInfo(source).Length;
         string dump = Cut(source, length / 2);
+        string incomplete = string.Create(CultureInfo.InvariantCulture, $"This dump file is incomplete: it has {length / 2:N0} of the {length:N0} bytes its headers describe.");
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--offline"]);
 
-        JsonElement opened = await server.CallOkAsync("open_dump", new { path = dump });
+        CallToolResult open = await server.CallAsync("open_dump", new { path = dump });
+        if (open.IsError == true)
+        {
+            // A Mach-O core cut short may not open at all: then the file itself is the error, in the same words. Linux
+            // and Windows dumps open, and their runtime is what cannot be read.
+            JsonElement error = ToolErrorTests.ErrorOf(open);
+            Assert.True(OperatingSystem.IsMacOS(), McpServerProcess.TextOf(open));
+            Assert.Equal(("dump-truncated", incomplete), (error.GetProperty("code").GetString(), error.GetProperty("message").GetString()));
+            return;
+        }
+
+        JsonElement opened = Assert.NotNull(open.StructuredContent);
         JsonElement analysis = await server.CallOkAsync("analyze_dump", new { handle = opened.GetProperty("handle").GetString() });
 
         JsonElement runtime = Assert.Single(opened.GetProperty("dump").GetProperty("runtimes").EnumerateArray());
         Assert.Equal("dump-truncated", runtime.GetProperty("errorCode").GetString());
-        Assert.Equal(string.Create(CultureInfo.InvariantCulture, $"This dump file is incomplete: it has {length / 2:N0} of the {length:N0} bytes its headers describe."), runtime.GetProperty("error").GetString());
+        Assert.Equal(incomplete, runtime.GetProperty("error").GetString());
         JsonElement verdict = analysis.GetProperty("verdict");
         Assert.Equal("not-analyzed", verdict.GetProperty("kind").GetString());
         Assert.StartsWith("The dump was not analysed: the dump file is incomplete", verdict.GetProperty("text").GetString(), StringComparison.Ordinal);
