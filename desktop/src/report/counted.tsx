@@ -23,6 +23,11 @@ const POOL: CounterLead = {
 const TIMERS: CounterLead = { to: threadsListPlace('timers'), label: 'The timers: what each one calls, when it is due and how often', sos: ['timerinfo'] };
 const ASYNC: CounterLead = { to: threadsListPlace('async'), label: 'The async calls: each chain of awaits and the task it waits for', sos: ['dumpasync'] };
 const FINALIZER: CounterLead = { to: heapListPlace('finalizer'), label: 'The objects ready for finalization', sos: ['finalizequeue'] };
+const EXCEPTIONS = {
+    to: heapListPlace('exceptions'),
+    label: 'The exceptions on the heap: those that threads are throwing first, then the live ones, then garbage',
+} as const;
+const STACKS: CounterLead = { to: threadsListPlace(null), label: 'The threads, grouped by identical stacks', sos: ['pstacks'] };
 const LOH: CounterLead = {
     to: heapListPlace('types'),
     label: 'The heap by type: count all objects of the large object heap to see its free space',
@@ -52,6 +57,11 @@ const LEADS: Readonly<Partial<Record<string, CounterLead>>> = {
     'sleeps-not-checked': ASYNC,
     'runtime-async-waits-not-followed': ASYNC,
     'waits-past-the-limit': ASYNC,
+    'threads-throwing': { ...EXCEPTIONS, sos: ['clrthreads'], note: 'clrthreads names the exception each thread throws in its last column.' },
+    'live-exceptions': { ...EXCEPTIONS, sos: ['dumpexceptions -live'] },
+    'dropped-exceptions': { ...EXCEPTIONS, sos: ['dumpexceptions -dead'] },
+    'threads-with-one-stack': STACKS,
+    'threads-waiting-for-the-lock': STACKS,
     'finalization-queue-length': FINALIZER,
     'finalization-queue-objects': FINALIZER,
     'loh-free-bytes': LOH,

@@ -114,7 +114,11 @@ public sealed partial class SosAgreementTests
         }
 
         AsyncChain[] chains = [.. Assert.IsType<AsyncChainList>(calls.Chains).Items.OrderBy(c => c.Number)];
-        Assert.Equal(stacks.Count, chains.Length);
+        Assert.True(
+            stacks.Count == chains.Length,
+            $"dumpasync printed {stacks.Count} stacks, DumpMiner listed {chains.Length} chains:\n" +
+            string.Join('\n', chains.Select(c => string.Join(" < ", c.Frames.Select(f => $"{f.Address} {f.StateMachineType ?? f.Type}")))) +
+            $"\n{output}");
         for (int i = 0; i < chains.Length; i++)
         {
             Assert.Equal(

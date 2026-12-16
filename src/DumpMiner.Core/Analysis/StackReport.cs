@@ -231,7 +231,13 @@ public sealed record StackReport
             RootsNote = walk.RootsNote,
             VariablesNote = variablesNote,
             NativeFramesNote = nativeFramesNote,
-            ThreadDetails = table.Row(thread, [.. frames.Select(f => ClrMapping.Frame(f) ?? new Frame { Kind = FrameKind.Managed, Name = FrameName(session.Dac, f), InstructionPointer = Hex.Address(f.InstructionPointer) })], outermostRead: true, thread.IsAlive ? ThreadStacks.SignatureOf(thread) : null),
+            ThreadDetails = table.Row(
+                thread,
+                [.. frames.Select(f => ClrMapping.Frame(f) is { } mapped
+                    ? mapped with { Name = FrameName(session.Dac, f) }
+                    : new Frame { Kind = FrameKind.Managed, Name = FrameName(session.Dac, f), InstructionPointer = Hex.Address(f.InstructionPointer) })],
+                outermostRead: true,
+                thread.IsAlive ? ThreadStacks.SignatureOf(thread) : null),
             ThreadNote = null,
         };
     }
@@ -282,8 +288,7 @@ public sealed record StackReport
         {
             Index = index,
             Kind = mapped.Kind,
-            // ClrMD can read a method made while the program ran yet not name its class, which the runtime names "DynamicClass".
-            Name = running is { Type.Name: null } && dac?.MethodAt(frame.InstructionPointer) is { Name: { } signature } ? DynamicMethodName(signature) : mapped.Name,
+            Name = FrameName(dac, frame),
             Module = mapped.Module,
             InstructionPointer = mapped.InstructionPointer,
             StackPointer = Hex.Address(frame.StackPointer),
@@ -386,8 +391,14 @@ public sealed record StackReport
     private const string UnnamedDynamicMethod = "(dynamic method)";
 
     /// <summary>The name of a frame as the report gives it: that of its method or runtime frame, or of the dynamic method it runs.</summary>
-    internal static string FrameName(DacProcess? dac, ClrStackFrame frame) =>
-        ClrMapping.Frame(frame)?.Name ?? DynamicMethodName(DynamicMethodAt(dac, frame)?.Name);
+    internal static string FrameName(DacProcess? dac, ClrStackFrame frame) => ClrMapping.Frame(frame) switch
+    {
+        null => DynamicMethodName(DynamicMethodAt(dac, frame)?.Name),
+        // ClrMD can read a method made while the program ran yet not name its class, which the runtime names "DynamicClass".
+        _ when frame is { Kind: ClrStackFrameKind.ManagedMethod, Method.Type.Name: null } && dac?.MethodAt(frame.InstructionPointer) is { Name: { } signature }
+            => DynamicMethodName(signature),
+        { } mapped => mapped.Name,
+    };
 
     // The runtime's name for a dynamic method up to its parameters, as frames are named.
     private static string DynamicMethodName(string? signature) =>

@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Button, Form, Input, Label, Tab, TabList, TabPanel, Tabs, TextField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { DecompileReport, ILInstruction, ILToNative, MethodReport, NativeInstruction } from '../host/protocol';
@@ -179,6 +179,7 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
         call !== undefined && at?.kind === 'il' && report.il !== null
             ? ilCallIn(report.il.instructions, report.ilToNative, at.ilOffset ?? 0, callee)
             : undefined;
+    const ilHere = fromFrame ? (ilCall?.offset ?? (at?.kind === 'il' ? at.ilOffset : null)) : null;
     const hot = report.code.find((c) => c.kind === 'hot');
     const cold = report.code.find((c) => c.kind === 'cold');
     return (
@@ -250,10 +251,26 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     <Tab id="jit">JIT</Tab>
                 </TabList>
                 <TabPanel id="csharp">
-                    <CSharp target={method.methodDesc ?? address} method />
+                    <CSharp
+                        target={method.methodDesc ?? address}
+                        method
+                        frame={
+                            fromFrame
+                                ? {
+                                      method: method.metadataToken,
+                                      il: ilHere,
+                                      inCall: call !== undefined,
+                                      noIL:
+                                          report.ilToNative.length === 0
+                                              ? 'the dump keeps no map from the method’s native code to its IL'
+                                              : `the frame is ${at === undefined ? 'outside the code the map covers' : mappingWords(at)}`,
+                                  }
+                                : null
+                        }
+                    />
                 </TabPanel>
                 <TabPanel id="il">
-                    <IL report={report} here={ilCall?.offset ?? (at?.kind === 'il' ? at.ilOffset : null)} mark={mark} onMark={setMark} />
+                    <IL report={report} here={ilHere} mark={mark} onMark={setMark} />
                 </TabPanel>
                 <TabPanel id="native">
                     <Native report={report} here={fromFrame ? where : null} />
@@ -398,18 +415,89 @@ function partName(mapping: ILToNative): string {
     }
 }
 
-function CSharp({ target, method = false }: { target: string; method?: boolean }) {
+/** The frame a method's code is read for. */
+export interface FrameAt {
+    /** The method's metadata token. */
+    method: string | null;
+    /** The frame's IL offset: the call it waits in, or the instruction it is at; null when its native code maps to none. */
+    il: number | null;
+    /** Whether the frame waits in a call. */
+    inCall: boolean;
+    /** Why the frame has no IL offset, in words that follow "No line is marked:". */
+    noIL: string;
+}
+
+function CSharp({ target, method = false, frame = null }: { target: string; method?: boolean; frame?: FrameAt | null }) {
     const explorer = useExplorer();
     const query = ask.decompile(target);
     const answer = useAnswer(explorer?.session ?? null, query);
     return (
         <Answered answer={answer} query={query} doing="Decompiling">
-            {(report) => <Decompiled report={report} method={method} />}
+            {(report) => <Decompiled report={report} method={method} frame={frame} />}
         </Answered>
     );
 }
 
-function Decompiled({ report, method }: { report: DecompileReport; method: boolean }) {
+type SequencePoint = DecompileReport['sequencePoints'][number];
+
+/**
+ * The range of a method's IL that holds the offset, or, where the offset is in IL the compiler added that no line holds,
+ * the nearest range before it; undefined when no range of that method starts at or before it.
+ */
+export function pointAt(points: readonly SequencePoint[], method: string, il: number): SequencePoint | undefined {
+    const own = points.filter((p) => p.method === method && p.ilOffset <= il);
+    return (
+        own.find((p) => il < p.endIlOffset) ??
+        own.reduce<SequencePoint | undefined>((best, p) => (best === undefined || p.ilOffset > best.ilOffset ? p : best), undefined)
+    );
+}
+
+/** Where lines line to endLine, counted from 1, start and end in code, the end after the last one's line break. */
+export function linesSpan(code: string, line: number, endLine: number): { start: number; end: number } | null {
+    let start = 0;
+    for (let n = 1; n < line; n++) {
+        const next = code.indexOf('\n', start);
+        if (next < 0) {
+            return null;
+        }
+
+        start = next + 1;
+    }
+
+    let end = start;
+    for (let n = line; n <= endLine; n++) {
+        const next = code.indexOf('\n', end);
+        end = next < 0 ? code.length : next + 1;
+    }
+
+    return { start, end };
+}
+
+/** What the marked lines of a frame's method are, and in the expert view the IL they were made from. */
+export function markedWords(point: SequencePoint, frame: FrameAt, expert: boolean): string {
+    const many = point.endLine > point.line;
+    const what = frame.inCall ? `make${many ? '' : 's'} the call the frame waits in` : `${many ? 'are' : 'is'} where the frame is`;
+    const from =
+        expert && frame.il !== null
+            ? `: the decompiler made ${many ? 'them' : 'it'} from ${ilLabel(point.ilOffset)} to the instruction before ${ilLabel(point.endIlOffset)}, and the frame is at ${ilLabel(frame.il)}`
+            : '';
+    return `The marked line${many ? 's' : ''} ${what}${from}.`;
+}
+
+function Decompiled({ report, method, frame }: { report: DecompileReport; method: boolean; frame: FrameAt | null }) {
+    const expert = useExpert();
+    const listing = useRef<HTMLPreElement>(null);
+    const marked = useRef<HTMLElement>(null);
+    const point = frame?.method != null && frame.il !== null ? pointAt(report.sequencePoints, frame.method, frame.il) : undefined;
+    const span = useMemo(() => (point !== undefined && report.code !== null ? linesSpan(report.code, point.line, point.endLine) : null), [point, report.code]);
+    // The listing scrolls to the marked lines by itself; the page stays where it is.
+    useLayoutEffect(() => {
+        const pre = listing.current;
+        const mark = marked.current;
+        if (pre !== null && mark !== null) {
+            pre.scrollTop += mark.getBoundingClientRect().top - pre.getBoundingClientRect().top - pre.clientHeight / 3;
+        }
+    }, [span?.start]);
     // With no code, the engine's notes say why more exactly than the reason's general text, so they take its place.
     const why = report.code === null ? report.notes : [];
     // A module made at run time has no file to put anywhere.
@@ -435,8 +523,16 @@ function Decompiled({ report, method }: { report: DecompileReport; method: boole
                         {report.source !== null && <> from {sourceOf(report.source)}</>}. Decompiled code reads like the source but is not it: names of local
                         variables and the shape of loops can differ. The IL is what ran.
                     </p>
-                    <pre className="code csharp" tabIndex={0}>
-                        <CSharpText code={report.code} links={report.links} />
+                    {frame !== null &&
+                        (span === null || point === undefined ? (
+                            <p className="small mute">
+                                No line is marked: {frame.il === null ? frame.noIL : 'the decompiler placed none of the IL before the frame’s'}.
+                            </p>
+                        ) : (
+                            <p className="small">{markedWords(point, frame, expert)}</p>
+                        ))}
+                    <pre ref={listing} className="code csharp" tabIndex={0}>
+                        <CSharpText code={report.code} links={report.links} marked={span} markRef={marked} />
                     </pre>
                 </>
             )}
@@ -661,11 +757,70 @@ export function csharpPieces(code: string, links: readonly CodeLink[]): Piece[] 
     return pieces;
 }
 
-/** C#, colored by what each piece is, where the types it uses and the methods it calls open their own code. */
-function CSharpText({ code, links }: { code: string; links: readonly CodeLink[] }) {
+/** Cuts the pieces of some code at an offset in it: the pieces before it, and those from it on. */
+export function cutPieces(pieces: readonly Piece[], offset: number): [Piece[], Piece[]] {
+    const before: Piece[] = [];
+    const after: Piece[] = [];
+    let at = 0;
+    for (const piece of pieces) {
+        const end = at + piece.text.length;
+        if (end <= offset) {
+            before.push(piece);
+        } else if (at >= offset) {
+            after.push(piece);
+        } else {
+            before.push({ ...piece, text: piece.text.slice(0, offset - at) });
+            after.push({ ...piece, text: piece.text.slice(offset - at) });
+        }
+
+        at = end;
+    }
+
+    return [before, after];
+}
+
+/**
+ * C#, colored by what each piece is, where the types it uses and the methods it calls open their own code, with the
+ * lines from marked.start to marked.end marked as the frame's.
+ */
+function CSharpText({
+    code,
+    links,
+    marked = null,
+    markRef,
+}: {
+    code: string;
+    links: readonly CodeLink[];
+    marked?: { start: number; end: number } | null;
+    markRef?: Ref<HTMLElement>;
+}) {
+    const parts = useMemo(() => {
+        const pieces = csharpPieces(code, links);
+        if (marked === null) {
+            return { before: pieces, inside: [], after: [] };
+        }
+
+        const [before, rest] = cutPieces(pieces, marked.start);
+        const [inside, after] = cutPieces(rest, marked.end - marked.start);
+        return { before, inside, after };
+    }, [code, links, marked]);
+    return (
+        <>
+            <CSharpPieces pieces={parts.before} />
+            {parts.inside.length > 0 && (
+                <mark ref={markRef} className="code-here">
+                    <CSharpPieces pieces={parts.inside} />
+                </mark>
+            )}
+            <CSharpPieces pieces={parts.after} />
+        </>
+    );
+}
+
+function CSharpPieces({ pieces }: { pieces: readonly Piece[] }) {
     const groups = useMemo(() => {
         const joined: { link: CodeLink | null; pieces: Piece[] }[] = [];
-        for (const piece of csharpPieces(code, links)) {
+        for (const piece of pieces) {
             const last = joined.at(-1);
             if (last !== undefined && piece.link !== null && last.link === piece.link) {
                 last.pieces.push(piece);
@@ -675,7 +830,7 @@ function CSharpText({ code, links }: { code: string; links: readonly CodeLink[] 
         }
 
         return joined;
-    }, [code, links]);
+    }, [pieces]);
     return groups.map((group, i) => {
         const colored = group.pieces.map((piece, j) =>
             piece.className === null ? (

@@ -48,7 +48,10 @@ internal static class NativeStack
     {
         var stack = new StackMemory(memory);
         HashSet<ulong> managedStackPointers = [.. frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => f.StackPointer)];
-        bool IsManaged(ulong address) => runtime?.GetMethodByInstructionPointer(address) is not null;
+        // ClrMD finds no method for the code of a dynamic method, such as a compiled regular expression's, which lies
+        // outside every module; the runtime's walk lists its frames all the same, at that code.
+        HashSet<ulong> managedInstructions = [.. frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => f.InstructionPointer)];
+        bool IsManaged(ulong address) => managedInstructions.Contains(address) || runtime?.GetMethodByInstructionPointer(address) is not null;
 
         List<(X64Registers Registers, NativeFrameSource Source, int After)> starts = [];
         byte[] buffer = new byte[Marshal.SizeOf<AMD64Context>()];

@@ -12,17 +12,9 @@ import { allBusy, awaitTree, chainGroups, duration, firesWords, methodWords, poo
 import { ExploreContext, type Explorer } from './context';
 import { ask, ExploreSession, PAGE, type Query } from './explore-session';
 import { describePlace, Navigation, tabStart, threadsListPlace } from './places';
+import { textOf } from '../testing/text';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-const textOf = (markup: string): string =>
-    markup
-        .replace(/<[^>]*>/g, '')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&#x27;/g, "'")
-        .replace(/&amp;/g, '&');
 
 /** The host's answers, by its client's method names, as the golden documents have them. */
 const GOLDEN: Record<string, unknown> = { threadPool: goldenThreadPool, timers: goldenTimers, asyncCalls: goldenAsync };
