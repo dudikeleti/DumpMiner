@@ -157,7 +157,10 @@ export function awaitLines(evidence: Of<'async-calls'>): { source: AwaitPoint['s
         const key = waitsAt.source === null ? `-${waitsAt.sourceNote ?? ''}` : `${waitsAt.source.file}:${String(waitsAt.source.line)}`;
         const line = lines.get(key) ?? {
             source: waitsAt.source,
-            note: waitsAt.ilOffset === null ? 'the place it waits was not found in its code' : noLine({ module: null, sourceNote: waitsAt.sourceNote }),
+            note:
+                waitsAt.ilOffset === null
+                    ? 'the code of its state machine could not be read, or holds no store of the state it waits in'
+                    : noLine({ module: null, sourceNote: waitsAt.sourceNote }),
             calls: 0,
         };
         line.calls++;

@@ -108,6 +108,9 @@ describe('the calls of an async hang', () => {
         );
         expect(say([{ ...first, waitsAt: unread }])).toContain('The await it waits at has no line: the PDB of its module');
         expect(say([{ ...second }])).not.toContain('wait at');
+        expect(say([{ ...first, waitsAt: { ...first.waitsAt, ilOffset: null, source: null, sourceNote: 'no-il-offset' } }])).toContain(
+            'The await it waits at has no line: the code of its state machine could not be read, or holds no store of the state it waits in.',
+        );
     });
 
     it('leads to every chain of async calls, and gives dumpasync for the first call in the expert view', () => {

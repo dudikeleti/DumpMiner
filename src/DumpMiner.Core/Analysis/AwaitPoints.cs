@@ -88,8 +88,9 @@ public sealed record AwaitPoint
     public required int State { get; init; }
 
     /// <summary>
-    /// The IL offset in the state machine's <c>MoveNext</c> where it stores that state before it waits; null when no
-    /// such store is found, as in a state machine the C# compiler did not write.
+    /// The IL offset in the state machine's <c>MoveNext</c> where it stores that state before it waits; null when that
+    /// IL cannot be read, as when the dump lacks the module's image and no file of the same build is found, or holds no
+    /// such store, as a state machine the C# compiler did not write.
     /// </summary>
     public required int? IlOffset { get; init; }
 

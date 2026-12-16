@@ -295,7 +295,7 @@ public static class MarkdownReportWriter
     {
         null => "not known",
         { Source: { } source } => string.Create(Invariant, $"await {at.State}, {Escape(source.File)}:{source.Line}"),
-        { IlOffset: null } => string.Create(Invariant, $"await {at.State}, not found in its MoveNext"),
+        { IlOffset: null } => string.Create(Invariant, $"await {at.State}, IL offset not known"),
         { SourceNote: SourceNote.NoPdb } => string.Create(Invariant, $"await {at.State}, IL_{at.IlOffset:x4}, no PDB"),
         { SourceNote: SourceNote.PdbNotFound } => string.Create(Invariant, $"await {at.State}, IL_{at.IlOffset:x4}, PDB not found"),
         { SourceNote: SourceNote.WindowsPdb } => string.Create(Invariant, $"await {at.State}, IL_{at.IlOffset:x4}, Windows PDB, not read"),
