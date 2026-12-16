@@ -233,11 +233,9 @@ public sealed record StackReport
             NativeFramesNote = nativeFramesNote,
             ThreadDetails = table.Row(
                 thread,
-                [.. frames.Select(f => ClrMapping.Frame(f) is { } mapped
-                    ? mapped with { Name = FrameName(session.Dac, f) }
-                    : new Frame { Kind = FrameKind.Managed, Name = FrameName(session.Dac, f), InstructionPointer = Hex.Address(f.InstructionPointer) })],
+                [.. frames.Select(f => MappedFrame(session.Dac, f)).OfType<Frame>()],
                 outermostRead: true,
-                thread.IsAlive ? ThreadStacks.SignatureOf(thread) : null),
+                thread.IsAlive ? ThreadStacks.SignatureOf(thread, session.Dac) : null),
             ThreadNote = null,
         };
     }
@@ -405,8 +403,16 @@ public sealed record StackReport
     private const string UnnamedDynamicMethod = "(dynamic method)";
 
     /// <summary>The name of a frame as the report gives it: that of its method or runtime frame, or of the dynamic method it runs.</summary>
-    internal static string FrameName(DacProcess? dac, ClrStackFrame frame) =>
-        DynamicMethodAt(dac, frame) is { } dynamic ? DynamicMethodName(dynamic.Name) : ClrMapping.Frame(frame)?.Name ?? UnnamedDynamicMethod;
+    internal static string FrameName(DacProcess? dac, ClrStackFrame frame) => MappedFrame(dac, frame)?.Name ?? UnnamedDynamicMethod;
+
+    /// <summary>
+    /// A frame as reports list it: as <see cref="ClrMapping.Frame"/> maps it, or the dynamic method it runs, named as a
+    /// stack's frame names it and in no module; null for what is no frame.
+    /// </summary>
+    internal static Frame? MappedFrame(DacProcess? dac, ClrStackFrame frame) =>
+        DynamicMethodAt(dac, frame) is { } dynamic
+            ? new Frame { Kind = FrameKind.Managed, Name = DynamicMethodName(dynamic.Name), InstructionPointer = Hex.Address(frame.InstructionPointer) }
+            : ClrMapping.Frame(frame);
 
     // The runtime's name for a dynamic method up to its parameters, as frames are named.
     private static string DynamicMethodName(string? signature) =>
