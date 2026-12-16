@@ -520,7 +520,7 @@ public sealed class McpCompatibilityTests
                     MethodTable = "0x7f3a3a2071a0",
                     TypeModule = "Shop.dll",
                     TypeToken = "0x0200002a",
-                    Header = new ObjectHeader { Value = "0x0d1c7a8c", Content = HeaderContent.HashCode, HashCode = 0x011c7a8c, HashCodeKnown = true, SyncBlockIndex = null, FinalizerSuppressed = false, Monitor = null },
+                    Header = new ObjectHeader { Address = "0x7f3a2c01d2e0", Value = "0x0d1c7a8c", Content = HeaderContent.HashCode, HashCode = 0x011c7a8c, HashCodeKnown = true, SyncBlockIndex = null, FinalizerSuppressed = false, Monitor = null },
                     Exception = null,
                     Delegate = null,
                     Retained = null,
