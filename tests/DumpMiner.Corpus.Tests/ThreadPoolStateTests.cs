@@ -30,12 +30,17 @@ public sealed class ThreadPoolStateTests
         Assert.Equal(queues.Queues.Sum(q => q.Count), queues.Count);
         Assert.Equal(queues.Queues.Select(q => q.Kind).Order(), queues.Queues.Select(q => q.Kind));
         Assert.All(queues.Queues, q => Assert.Equal(q.Count, q.Items.Count()));
-        Func<ClrType, IEnumerable<ClrMethod>> methods = WorkItemCallback.AllMethods(session);
+        Func<ClrType, IEnumerable<TypeMethod>> methods = WorkItemCallback.AllMethods(session);
         Assert.All(queues.Items, item =>
         {
             Assert.True(item.Item.IsValid, $"The slot of an item in the {item.Queue.Kind} queue holds no object.");
             WorkItemCallback callback = WorkItemCallback.Of(item.Item, methods);
-            Assert.NotNull(callback.Method);
+            // In some heap dumps of Windows ClrMD makes no method of a slot's descriptor; the runtime's slot and the
+            // module's metadata name it then.
+            Assert.True(
+                callback.Called is not null,
+                $"{item.Item.Type?.Name} ({callback.Kind}): no method named. The runtime's slots of the type: {string.Join(", ", session.Dac?.SlotsOf(item.Item.Type!.MethodTable, item.Item.Type.Methods.Length)?.Select(s => $"{s.Name} 0x{s.MethodDesc:x} token {s.Token:x8}") ?? [])}");
+            Assert.Equal(callback.Method is null, callback.Unread is not null);
             Assert.Equal(callback.Kind is WorkItemKind.Callback or WorkItemKind.Task or WorkItemKind.Continuation, callback.Delegate.IsValid);
         });
     }

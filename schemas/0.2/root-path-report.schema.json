@@ -609,7 +609,7 @@
                 ]
               },
               "stackSlots": {
-                "description": "For a thread's stack, each reference that a frame holds in a stack slot or a register, as the garbage collector reports it, to an object from which the object can be reached, innermost frame first, as SOS's gcroot lists them; the chain in Steps starts at the nearest. Empty when no frame reports one: the scan of the stack found the reference in a word no frame reports, such as a value a frame no longer uses, and a garbage collection can free the object. Null for other roots, and when the frames' references were not read, as StackSlotsNote says.",
+                "description": "For a thread's stack, each reference that a frame holds in a stack slot or a register, as the garbage collector reports it, to an object from which the object can be reached, innermost frame first, as SOS's gcroot lists them; the chain in Steps starts at the nearest. Empty when no frame reports one: the scan of the stack found the reference in a word no frame reports, such as a value a frame no longer uses, and a garbage collection can free the object. Null for other roots, and when the frames' references were not read, as StackSlotsNote says. On a stack the runtime's walk stopped at 4096 frames, as one that overflowed, only the slots of the frames read.",
                 "type": [
                   "array",
                   "null"
@@ -767,7 +767,7 @@
                   },
                   {
                     "const": "no-frames",
-                    "description": "The runtime's walk from the registers the dump saved for the thread found no .NET frame, so the report lists no .NET frame and no roots: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods that recursed from return addresses on the stack (DM0013)."
+                    "description": "The runtime's walk from the registers the dump saved for the thread found no .NET frame, so the report lists no .NET frame and no roots: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods that recursed from return addresses on the stack (DM0013). A thread that throws, whose walk shows frames of the runtime but no .NET method, gets this note too."
                   },
                   {
                     "const": "no-managed-code",

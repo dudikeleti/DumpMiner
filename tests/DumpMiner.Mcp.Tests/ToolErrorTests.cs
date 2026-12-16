@@ -289,13 +289,27 @@ public sealed class TruncatedDumpTests : IDisposable
     public async Task A_dump_cut_inside_its_headers_is_a_dump_truncated_error()
     {
         string source = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        // A minidump's stream directory follows its 32-byte header and fits in a page, so a cut inside it keeps one entry
+        // of it; the headers of an ELF or Mach-O core take more than a page.
+        long at = IsMinidump(source) ? 32 + 12 + 4 : 4096;
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync();
 
-        JsonElement error = ToolErrorTests.ErrorOf(await server.CallAsync("open_dump", new { path = Cut(source, 4096) }));
+        JsonElement error = ToolErrorTests.ErrorOf(await server.CallAsync("open_dump", new { path = Cut(source, at) }));
 
         Assert.Equal("dump-truncated", error.GetProperty("code").GetString());
-        Assert.StartsWith("This dump file is incomplete: it has 4,096 bytes, but its headers describe at least ", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith(
+            string.Create(CultureInfo.InvariantCulture, $"This dump file is incomplete: it has {at:N0} bytes, but its headers describe at least "),
+            error.GetProperty("message").GetString(),
+            StringComparison.Ordinal);
         Assert.Equal("Copy it again, or take a new dump.", error.GetProperty("hint").GetString());
+    }
+
+    private static bool IsMinidump(string path)
+    {
+        Span<byte> magic = stackalloc byte[4];
+        using FileStream file = File.OpenRead(path);
+        file.ReadExactly(magic);
+        return magic.SequenceEqual("MDMP"u8);
     }
 
     private string Cut(string source, long length)

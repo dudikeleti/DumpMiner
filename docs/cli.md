@@ -420,11 +420,20 @@ the dump holds no registers for, the report lists no frames and `rootsNote` is
 `no-frames`: the thread runs no managed code, or it stopped in native code that
 the walk cannot get past, as a thread that overflowed its stack can on Windows.
 For a stack overflow, `analyze` then reads the methods that recursed from return
-addresses on the stack ([DM0013](rules/DM0013.md)).
+addresses on the stack ([DM0013](rules/DM0013.md)). A thread that throws, whose
+walk shows frames of the runtime but no .NET method, gets `no-frames` too: an
+exception in flight means managed code runs there, so its stack is not taken
+for one that runs no managed code.
+
+The runtime's walk stops at 4,096 frames: a stack that overflowed holds hundreds
+of thousands, and the innermost show the recursion. The report then lists those
+read, `frames.total` counts them and `frames.totalIsLowerBound` is true: the
+thread has more frames, and its outermost are not listed. The root paths of
+`roots` list the stack slots of the same frames.
 
 A thread that runs no managed code holds no references the garbage collector
-finds: its stack has no frame of a managed method, and the runtime frames on it
-report none. The background GC thread is one, and so are the finalizer thread
+finds: its stack has no frame of a managed method, the runtime frames on it
+report none, and no exception is in flight on it. The background GC thread is one, and so are the finalizer thread
 and the tiered compilation thread while they wait for work. A word on such a
 stack that holds an object's address is left from earlier work, so the report
 lists no roots for the thread and `rootsNote` is `no-managed-code`. `roots`,
@@ -446,9 +455,15 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   call frame information, which the runtime's dump writer keeps in the dump for
   every module, and on Windows the module's function table and unwind codes
   (`unwind-table`), or, for a function the table does not list, the return
-  address on top of the stack (`leaf-function`). The frame a signal handler or
+  address on top of the stack (`leaf-function`). A thread can also stop in a
+  precode, the stub in no module that a call to a method goes through to the
+  method's code or to the runtime to compile it; it keeps nothing on the stack
+  either, so its caller is found the same way. The frame a signal handler or
   the exception dispatcher interrupted stands at the instruction that was
-  running, such as the one that faulted (`interrupted-context`).
+  running, such as the one that faulted (`interrupted-context`). A signal
+  handler that runs on a stack of its own, as the runtime's does when native code
+  crashes or the stack overflows, has its frames listed innermost, before the
+  code it interrupted.
 - A module's unwind information is read from the dump, else from a file of the
   same build: where the dump says the module was, in the symbol cache, and, for
   the files of a .NET runtime only, on the symbol servers.
@@ -467,7 +482,10 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   an `unwindNote` that says why, and no frame past it is shown. The outermost
   managed frame has `no-caller-registers` when native code called it and neither
   a transition frame nor precompiled unwind information gives the caller's
-  registers, as for an entry point compiled at run time.
+  registers, as for an entry point compiled at run time. On Windows, the
+  runtime's walk of a thread whose stack overflowed lists no managed frame: its
+  native frames end at the exception dispatcher, whose caller, the managed code
+  that overflowed, gives it `managed-code-not-listed`.
 
 The corpus tests compare every native frame of every thread of every corpus dump
 with the platform's native debugger, by instruction and stack pointer: of Linux

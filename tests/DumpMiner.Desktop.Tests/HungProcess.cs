@@ -11,24 +11,35 @@ namespace DumpMiner.Tests.Desktop;
 /// <summary>
 /// Says where a <c>dumpminer</c> process that stopped answering is stuck: dumps it and the processes it started, such
 /// as its analysis engines, and lists their threads with <c>dumpminer threads</c>. A hang that a test meets once in
-/// many runs is then explained by the test's own output.
+/// many runs is then explained by the test's own output. Each process gets <see cref="TimeLimit"/> to be dumped and
+/// read, since the dump can hang too, and a description that never ends would turn a failing test into a job that runs
+/// out of time with no output.
 /// </summary>
 internal static class HungProcess
 {
+    internal static readonly TimeSpan TimeLimit = TimeSpan.FromMinutes(2);
+
     public static async Task<string> DescribeAsync(Process process)
     {
         var text = new StringBuilder();
         foreach (int id in (int[])[process.Id, .. await ChildrenAsync(process.Id)])
         {
             string dump = Path.Combine(Path.GetTempPath(), $"dumpminer-hung-{id.ToString(CultureInfo.InvariantCulture)}.dmp");
+            using var timeout = new CancellationTokenSource(TimeLimit);
             try
             {
-                await new DiagnosticsClient(id).WriteDumpAsync(DumpType.Normal, dump, logDumpGeneration: false, CancellationToken.None);
-                text.AppendLine(CultureInfo.InvariantCulture, $"Threads of process {id}:").AppendLine(await ThreadsAsync(dump));
+                // WaitAsync too: a dump the runtime's createdump never finishes must not hold the test past its limit,
+                // whether or not the client stops waiting for the runtime's answer when asked.
+                await new DiagnosticsClient(id).WriteDumpAsync(DumpType.Normal, dump, logDumpGeneration: false, timeout.Token).WaitAsync(timeout.Token);
+                text.AppendLine(CultureInfo.InvariantCulture, $"Threads of process {id}:").AppendLine(await ThreadsAsync(dump, timeout.Token));
             }
             catch (Exception ex) when (ex is DiagnosticsClientException or IOException or UnauthorizedAccessException or TimeoutException)
             {
                 text.AppendLine(CultureInfo.InvariantCulture, $"Process {id} could not be dumped: {ex.Message}");
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                text.AppendLine(CultureInfo.InvariantCulture, $"Process {id} could not be dumped and its threads listed within {TimeLimit.TotalMinutes} minutes.");
             }
             finally
             {
@@ -50,9 +61,10 @@ internal static class HungProcess
         string output;
         try
         {
-            output = await RunAsync("pgrep", ["-P", parent.ToString(CultureInfo.InvariantCulture)]);
+            using var timeout = new CancellationTokenSource(TimeLimit);
+            output = await RunAsync("pgrep", ["-P", parent.ToString(CultureInfo.InvariantCulture)], timeout.Token);
         }
-        catch (System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or OperationCanceledException)
         {
             return [];
         }
@@ -62,9 +74,10 @@ internal static class HungProcess
             .Where(id => id != 0);
     }
 
-    private static Task<string> ThreadsAsync(string dump) => RunAsync(HostProcess.Executable, ["threads", dump, "--offline"]);
+    private static Task<string> ThreadsAsync(string dump, CancellationToken cancellationToken) =>
+        RunAsync(HostProcess.Executable, ["threads", dump, "--offline"], cancellationToken);
 
-    private static async Task<string> RunAsync(string fileName, string[] arguments)
+    private static async Task<string> RunAsync(string fileName, string[] arguments, CancellationToken cancellationToken)
     {
         var start = new ProcessStartInfo(fileName) { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (string argument in arguments)
@@ -73,9 +86,19 @@ internal static class HungProcess
         }
 
         using Process process = Process.Start(start)!;
-        Task<string> error = process.StandardError.ReadToEndAsync();
-        string output = await process.StandardOutput.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        return output + await error;
+        try
+        {
+            Task<string> error = process.StandardError.ReadToEndAsync(cancellationToken);
+            string output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken);
+            return output + await error;
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
     }
 }

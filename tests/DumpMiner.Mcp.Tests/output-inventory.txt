@@ -868,6 +868,7 @@ StackView.rootsNote                      generated
 StackView.schemaVersion                  generated
 StackView.status                         generated
 StackView.threadNote                     generated
+StackView.totalIsLowerBound              generated
 StackView.variablesNote                  generated-text
 StaticField.name                         dump-name
 StaticField.token                        dump-name
