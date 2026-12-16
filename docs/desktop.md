@@ -34,8 +34,9 @@ Heap tab counts and the memory the Memory tab counts. Every switch between a
 graph and a list shows what it switches before it. Below it, the findings follow the report's links from
 cause to effect, each with the first sentence of its rule's description, what
 to do about it and when it can be wrong, from the rule catalog's `whatToDo` and
-`whenItCanBeWrong` (the first finding's advice open, the rest folded), and the
-way into its evidence. A lead the checks could not prove is marked as one, never
+`whenItCanBeWrong`, or for a fact worth knowing from its `fact` where the rule
+has one (the first finding's advice open unless it is a fact, the rest folded),
+and the way into its evidence. A lead the checks could not prove is marked as one, never
 as a cause. Then come the checks that could not decide, grouped by reason, since
 their problems are not ruled out, and the checks that ruled their problem out,
 each with its reason. Last, the report says how to use it elsewhere: the

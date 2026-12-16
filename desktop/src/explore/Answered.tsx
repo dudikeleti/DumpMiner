@@ -18,12 +18,15 @@ export function Answered<T>({
     answer,
     query,
     doing,
+    hints = {},
     children,
 }: {
     answer: Answer<T>;
     query: Query;
     /** What the request does, as a sentence without its full stop, such as "Reading every thread's stack". */
     doing: string;
+    /** The page's own hint for a failure, by error code, where the engine's speaks of the command line and MCP. */
+    hints?: Readonly<Record<string, string>>;
     children: (result: T) => ReactNode;
 }) {
     const session = useExplorer()?.session ?? null;
@@ -59,7 +62,7 @@ export function Answered<T>({
             return (
                 <div className="banner error" role="alert">
                     <p>{answer.message}</p>
-                    {answer.hint !== null && <p className="small">{answer.hint}</p>}
+                    {(hints[answer.code ?? ''] ?? answer.hint) !== null && <p className="small">{hints[answer.code ?? ''] ?? answer.hint}</p>}
                     {session !== null && !NOT_FOUND.has(answer.code ?? '') && (
                         <Button className="react-aria-Button quiet" onPress={() => session.again(query)}>
                             Try again

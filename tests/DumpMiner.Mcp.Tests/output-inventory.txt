@@ -755,6 +755,9 @@ RootPathView.schemaVersion               generated
 RootPathView.status                      generated
 RootPathView.unscannedThreadStacks       generated
 RuleCatalog.schemaVersion                generated
+RuleFactHelp.description                generated-text
+RuleFactHelp.whatToDo                   generated-text
+RuleFactHelp.whenItCanBeWrong           generated-text
 RuleInfo.cost                            generated
 RuleInfo.description                     generated-text
 RuleInfo.heapAccess                      generated
