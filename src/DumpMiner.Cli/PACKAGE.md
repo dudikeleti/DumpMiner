@@ -15,8 +15,9 @@ dotnet tool install --global dumpminer
 ```
 
 Installing needs the .NET 10 SDK or later. The tool brings its own .NET runtime, so
-it runs without one installed. It is built for Windows x64, Linux x64 and macOS on
-Apple silicon; on other systems it does not install.
+it runs without one installed. It is built for Windows x64, Linux x64 with glibc
+and macOS on Apple silicon. It does not run on Alpine or other Linux built on musl,
+and does not install on other systems.
 
 ## Use
 
