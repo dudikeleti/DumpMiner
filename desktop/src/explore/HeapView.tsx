@@ -111,7 +111,7 @@ function Types() {
             >
                 {(report) => <TypeTable report={report} busy={current.status === 'running'} onMore={setTop} />}
             </Answered>
-            <SosHeap commands={sosStatistics(counted)} liveness={counted.liveness} />
+            <SosHeap commands={sosStatistics(counted)} liveness={counted.liveness} report={answer.status === 'done' ? answer.result : null} />
         </section>
     );
 }
@@ -237,7 +237,7 @@ function Objects({ place }: { place: Extract<HeapPlace, { kind: 'objects' }> }) 
                 {(report) => (
                     <>
                         <ObjectTable place={place} report={report} />
-                        <SosHeap commands={objectCommands(type, methodTable, report, filter)} liveness={filter.liveness} />
+                        <SosHeap commands={objectCommands(type, methodTable, report, filter)} liveness={filter.liveness} report={report} />
                     </>
                 )}
             </Answered>

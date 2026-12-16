@@ -712,6 +712,16 @@ describe('HeapView', () => {
         expect(shown).not.toContain('Method table');
     });
 
+    it('offers no SOS command where the dump does not hold the heap, as dumpheap prints nothing there', async () => {
+        setExpert(true);
+        const notRead = { ...goldenTypes, status: 'failed', reasonCode: 'heap-not-in-dump' };
+        const { text } = await explorer([ask.types(100, '')], { ...GOLDEN, types: notRead });
+        const shown = text(<HeapView place={{ kind: 'types' }} />);
+        expect(shown).toContain('Not read: the dump does not hold the whole managed heap.');
+        expect(shown).not.toContain('The same in SOS');
+        expect(shown).not.toContain('thread-static fields');
+    });
+
     it('lists the dead objects of one method table, and the command that lists them in SOS', async () => {
         const place = { kind: 'objects', type: 'Shop.CacheEntry', skip: 0, methodTable: '0x7f3a3a206e18', liveness: 'dead' } as const;
         const objects = {

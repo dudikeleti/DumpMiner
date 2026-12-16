@@ -46,7 +46,11 @@ export function StringsList({ skip, liveness }: { skip: number; liveness: Livene
             <Answered answer={answer} query={query} doing="Counting the strings by value: this walks the heap">
                 {(report) => <StringTable report={report} />}
             </Answered>
-            <SosHeap commands={[`dumpheap -strings${sosFilter({ liveness, generation: null })}`]} liveness={liveness} />
+            <SosHeap
+                commands={[`dumpheap -strings${sosFilter({ liveness, generation: null })}`]}
+                liveness={liveness}
+                report={answer.status === 'done' ? answer.result : null}
+            />
         </section>
     );
 }

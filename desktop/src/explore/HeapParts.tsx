@@ -172,11 +172,20 @@ export const sosStatistics = (filter: HeapFilter): string[] => [
 
 /**
  * In Expert view, the SOS commands that list what a heap list shows, and for a list of live or dead objects why SOS can
- * count them differently.
+ * count them differently. Nothing when the list's `report` was not read because the dump does not hold the heap, as a
+ * minidump does not: dumpheap prints nothing there.
  */
-export function SosHeap({ commands, liveness = 'all' }: { commands: readonly string[]; liveness?: Liveness }) {
+export function SosHeap({
+    commands,
+    liveness = 'all',
+    report = null,
+}: {
+    commands: readonly string[];
+    liveness?: Liveness;
+    report?: { readonly status: string; readonly reasonCode: string | null } | null;
+}) {
     const expert = useExpert();
-    if (!expert) {
+    if (!expert || (report?.status === 'failed' && report.reasonCode === 'heap-not-in-dump')) {
         return null;
     }
 
