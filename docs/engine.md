@@ -106,23 +106,33 @@ runs a long request.
 
 ## Shared walks
 
-`types`, `objects`, `retained`, `census` and `object` with `retained` share the walks of the open dump's
-heap, which take seconds on a large dump. A shared result is the one that the
-request would have got at the time of the walk or measurement it comes from, its
-timing included.
+`analyze`, `types`, `objects`, `retained`, `census`, `object` with `retained`,
+`roots`, `referrers` and `whatif` share the walks of the open dump's heap, which
+take seconds on a large dump. A shared result is the one that the request would
+have got at the time of the walk or measurement it comes from, its timing
+included.
 
-- Every walk these requests make counts the live objects by type, and the engine
-  keeps the first count. `types`, and a `census` without `owners`, list that count
-  instead of walking the heap.
-- A `census` with `owners` reuses a `retained` measurement with `minBytes` 0.
-  Without one, it walks the heap and measures every owner itself; once it has,
-  `retained` requests with a `minBytes` of 1048576 or more do not measure again.
-- The first `object` request with `retained` computes the heap's dominator tree
-  and keeps it, with its temporary files, until the dump closes: every later
-  `object` with `retained` reads from it, and a `retained` request lists from it
-  instead of measuring again.
-- `analyze`, `roots`, `whatif`, `memory` and `exceptions` do not share these
-  walks.
+- The heap marked from its roots is kept until the dump closes, from the first
+  request that marks it: an `analyze` whose heap rules run, `types`,
+  `retained`, `census` with `owners`, `object` with `retained`, `roots`,
+  `referrers` or `whatif`. Its reference graph and dominator tree are kept too,
+  from the first request that needs them, with their temporary files when they
+  are large ([Cost](retained-report.md#cost)). On the 8.9 GB dump of the
+  corpus's large heap, after `analyze`, `types` took 0.02 s, `retained` 2.8 s,
+  `roots` 1.2 s and an owner `whatif` 4.8 s, where each walked the heap again
+  for 10 to 32 s before.
+- Every walk counts the live objects by type, and the engine keeps the first
+  count. `types`, and a `census` without `owners`, list that count instead of
+  walking the heap. `objects` walks the heap for each new type and size.
+- `retained` lists from the kept dominator tree; the measurement with the
+  smallest `minBytes` so far is kept, and requests with a larger one narrow it.
+  A `census` with `owners` measures every owner from the tree and keeps the
+  owners of a `minBytes` of 1048576.
+- `roots` and `referrers` share an index of who references each object,
+  reversed from the kept reference graph. `whatif` removes its cuts from a copy
+  of the graph's references and computes only the dominators of the heap without
+  them.
+- `memory` and `exceptions` do not share these walks.
 
 ## Versions
 
