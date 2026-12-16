@@ -4,7 +4,7 @@ import type { MethodRef } from '../host/protocol';
 import { useExplorer } from './context';
 import { codePlace, objectPlace, threadPlace, typePlace, type Place } from './places';
 import { Breakable } from '../report/Breakable';
-import { MemberName, TypeName } from '../report/names';
+import { ClampedTypeName, MemberName, TypeName } from '../report/names';
 
 /**
  * A name from the dump that goes to its own view: an object, a type's objects, a thread's stack. Outside the views of a
@@ -34,11 +34,11 @@ export function ObjectLink({ address, children }: { address: string; children?: 
     );
 }
 
-/** A type, named as the view writes it or in full, which lists its live objects. */
-export function TypeLink({ type, full = false }: { type: string; full?: boolean }) {
+/** A type, named as the view writes it, in full, or short for a graph's label, which lists its live objects. */
+export function TypeLink({ type, full = false, clamped = false }: { type: string; full?: boolean; clamped?: boolean }) {
     return (
         <PlaceLink to={typePlace(type)} mono>
-            {full ? type : <TypeName type={type} />}
+            {full ? type : clamped ? <ClampedTypeName type={type} /> : <TypeName type={type} />}
         </PlaceLink>
     );
 }

@@ -559,6 +559,8 @@ describe('ThreadsView', () => {
         expect(render(<ThreadsView thread={null} />)).toMatch(
             /class="node wait[^"]*"[^>]*><span class="node-title thread-title"[^>]*><span class="go"[^>]*>Thread \d+<\/span><span class="os mute mono"> · OS 0x[0-9a-f]+</,
         );
+        // A lock's label keeps to one line, so it names the type as C# does, in full in its tooltip, rather than cut to a namespace.
+        expect(render(<ThreadsView thread={null} />)).toMatch(/<span class="clamp"><span class="go mono"[^>]*><span title="Shop\.Banking\.Account">Account</);
         // A thread's own stack names its OS thread only here.
         const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
         const own = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
@@ -984,6 +986,13 @@ describe('HeapView', () => {
         setExpert(true);
         const expertMarkup = render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />);
         expect(expertMarkup).not.toContain('class="small clip role"');
+        // A box keeps its name to two lines, so it names the type as C# does, in full in its tooltip, rather than cut to a namespace.
+        expect(expertMarkup).toMatch(
+            /<span class="node-title two-lines"><span title="System\.EventHandler&lt;System\.Decimal&gt;">.*?EventHandler&lt;.*?decimal&gt;/,
+        );
+        expect(expertMarkup).toMatch(
+            /<span class="node-title mono two-lines"><span title="Shop\.Pricing\.PriceFeed\.PriceChanged">.*?PriceFeed\..*?PriceChanged/,
+        );
         const expert = textOf(expertMarkup);
         expect(expert).toContain('The same in SOS (dotnet-dump analyze, or WinDbg with !):dumpobj 0x7f3a29c0b088gcroot 0x7f3a29c0b088');
     });

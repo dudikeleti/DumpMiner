@@ -1,18 +1,18 @@
 import { useExpert } from '../app/expert';
 import { Breakable } from './Breakable';
-import { csharpNames, fullNames, type Names } from './format';
+import { csharpMember, csharpName, csharpNames, fullNames, type Names } from './format';
 
 /** How the views write names: in full in the expert view, as SOS prints them, otherwise as C# writes them. */
 export const useNames = (): Names => (useExpert() ? fullNames : csharpNames);
 
-// A name as the view writes it, which breaks at its dots; written shorter, it keeps the full name as its title.
-function Name({ full, shown }: { full: string; shown: string }) {
-    return shown === full ? (
-        <Breakable text={full} />
-    ) : (
+// A name as the view writes it, which breaks at its dots; written shorter, or where a label may cut it, it keeps the full name as its title.
+function Name({ full, shown, titled = shown !== full }: { full: string; shown: string; titled?: boolean }) {
+    return titled ? (
         <span title={full}>
             <Breakable text={shown} />
         </span>
+    ) : (
+        <Breakable text={full} />
     );
 }
 
@@ -24,4 +24,17 @@ export function TypeName({ type }: { type: string }) {
 /** A method's or a field's name as the view writes it. */
 export function MemberName({ name }: { name: string }) {
     return <Name full={name} shown={useNames().member(name)} />;
+}
+
+/**
+ * A type's name in a graph's label, which keeps to one or two lines: as C# writes it in either view, since a full name
+ * cut there shows only its namespace, with the full name always as its title.
+ */
+export function ClampedTypeName({ type }: { type: string }) {
+    return <Name full={type} shown={csharpName(type)} titled />;
+}
+
+/** A method's or a field's name in a graph's label, as a type's name there. */
+export function ClampedMemberName({ name }: { name: string }) {
+    return <Name full={name} shown={csharpMember(name)} titled />;
 }

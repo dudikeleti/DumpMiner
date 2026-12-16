@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import { Button, ToggleButton } from 'react-aria-components';
 import type { ObjectReport, ReferrerReport, RootPath, RootPathReport } from '../../host/protocol';
 import { plural, rootKind, rootName, type Names } from '../../report/format';
-import { MemberName, TypeName, useNames } from '../../report/names';
+import { ClampedMemberName, ClampedTypeName, TypeName, useNames } from '../../report/names';
 import { useExpert } from '../../app/expert';
 import { Sos } from '../../report/Evidence';
 import { delegateRole, delegateRoles, holderOf, runtimeLabel, stepGloss } from '../chains';
@@ -437,7 +437,7 @@ function NodeText({ node, role }: { node: RefNode; role?: string | undefined }) 
             return (
                 <>
                     <span className="node-title two-lines">
-                        <TypeName type={node.type} />
+                        <ClampedTypeName type={node.type} />
                     </span>{' '}
                     {role === undefined ? <span className="small mono clip">{node.address}</span> : <span className="small clip role">{role}</span>}
                 </>
@@ -449,7 +449,7 @@ function NodeText({ node, role }: { node: RefNode; role?: string | undefined }) 
                 <>
                     <span className="small clip">{name === null ? 'root' : rootKind(node.rootKind)}</span>{' '}
                     <span className={name === null ? 'node-title two-lines' : 'node-title mono two-lines'}>
-                        {name === null ? <Breakable text={rootKind(node.rootKind)} /> : <MemberName name={name} />}
+                        {name === null ? <Breakable text={rootKind(node.rootKind)} /> : <ClampedMemberName name={name} />}
                     </span>
                 </>
             );
