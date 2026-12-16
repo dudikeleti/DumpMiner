@@ -218,7 +218,15 @@ public sealed class SyncBlockTable
 
     /// <summary>Reads the sync block table of an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
-    public static SyncBlockTable Read(DumpSession session)
+    public static SyncBlockTable Read(DumpSession session) => Read(session, throughLibrary: true);
+
+    /// <summary>
+    /// Reads the sync block table of an open dump, through the data access library only when
+    /// <paramref name="throughLibrary"/>: the data descriptor is what is left where the library answers no sync block.
+    /// </summary>
+    /// <param name="session">The open dump; it stays open.</param>
+    /// <param name="throughLibrary">Whether to ask the data access library first.</param>
+    internal static SyncBlockTable Read(DumpSession session, bool throughLibrary)
     {
         ArgumentNullException.ThrowIfNull(session);
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
@@ -235,7 +243,7 @@ public sealed class SyncBlockTable
         }
 
         Dictionary<uint, ulong> locks = (SyncTable.TryRead(runtime) ?? []).Where(static e => e.LockObject != 0).ToDictionary(static e => e.Index, static e => e.LockObject);
-        if (session.Dac?.SyncBlocks() is { } read)
+        if (throughLibrary && session.Dac?.SyncBlocks() is { } read)
         {
             return new(dump, null, SyncBlockSource.DataAccessLibrary, read.Select(b => (FromLibrary(runtime.Heap, threads, b, locks.GetValueOrDefault(b.Index)), b.Free ? 0 : b.Object)));
         }
