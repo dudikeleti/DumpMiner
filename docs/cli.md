@@ -421,11 +421,14 @@ the dump holds no registers for, the report lists no frames and `rootsNote` is
 `no-frames`: the thread runs no managed code, or it stopped in native code that
 the walk cannot get past, as a thread that overflowed its stack can on Windows.
 For a stack overflow, `analyze` then reads the methods that recursed from return
-addresses on the stack ([DM0013](rules/DM0013.md)).
+addresses on the stack ([DM0013](rules/DM0013.md)). A thread that throws, whose
+walk shows frames of the runtime but no .NET method, gets `no-frames` too: an
+exception in flight means managed code runs there, so its stack is not taken
+for one that runs no managed code.
 
 A thread that runs no managed code holds no references the garbage collector
-finds: its stack has no frame of a managed method, and the runtime frames on it
-report none. The background GC thread is one, and so are the finalizer thread
+finds: its stack has no frame of a managed method, the runtime frames on it
+report none, and no exception is in flight on it. The background GC thread is one, and so are the finalizer thread
 and the tiered compilation thread while they wait for work. A word on such a
 stack that holds an object's address is left from earlier work, so the report
 lists no roots for the thread and `rootsNote` is `no-managed-code`. `roots`,
@@ -471,7 +474,10 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   an `unwindNote` that says why, and no frame past it is shown. The outermost
   managed frame has `no-caller-registers` when native code called it and neither
   a transition frame nor precompiled unwind information gives the caller's
-  registers, as for an entry point compiled at run time.
+  registers, as for an entry point compiled at run time. On Windows, the
+  runtime's walk of a thread whose stack overflowed lists no managed frame: its
+  native frames end at the exception dispatcher, whose caller, the managed code
+  that overflowed, gives it `managed-code-not-listed`.
 
 The corpus tests compare every native frame of every thread of every corpus dump
 with the platform's native debugger, by instruction and stack pointer: of Linux

@@ -791,7 +791,8 @@ public enum StackRootsNote
     /// The runtime's walk from the registers the dump saved for the thread found no .NET frame, so the report lists no
     /// .NET frame and no roots: the thread runs no managed code, or it stopped in native code that the walk cannot get
     /// past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods
-    /// that recursed from return addresses on the stack (DM0013).
+    /// that recursed from return addresses on the stack (DM0013). A thread that throws, whose walk shows frames of the
+    /// runtime but no .NET method, gets this note too.
     /// </summary>
     NoFrames,
 
@@ -851,6 +852,7 @@ internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool 
             : frames.Length == 0 ? StackRootsNote.NoFrames
             : StackReport.DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch
             : HeapGraph.HoldsNoReferences(thread, frames, HeapGraph.ProtectedObjectsOffset(runtime)) ? StackRootsNote.NoManagedCode
+            : thread.CurrentException is not null && !frames.Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod) ? StackRootsNote.NoFrames
             : null;
         ILookup<(ulong, ulong), ClrStackRoot>? roots = rootsNote is null
             ? thread.EnumerateStackRoots()
