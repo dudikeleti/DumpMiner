@@ -337,8 +337,9 @@ of the range the dump holds; the expert view shows the range as WinDbg's `db`,
 ASCII, or one pointer a row with what it points to, which goes to the view of
 that object, method, module or thread, and the bytes the dump does not hold, as
 `??`, with why. Buttons move to the previous and next 256 bytes, and the range
-saves to a file as an object does. An object's Raw bytes, a frame's stack
-pointer, and the stack address of a frame's argument or local open it too. In the IL of a
+saves to a file as an object does. An object's Raw bytes open it at the
+header word in front of the object, with the object's bytes marked; a frame's
+stack pointer and the stack address of a frame's argument or local open it too. In the IL of a
 method, the listing opens and closes each protected block and handler as IL
 assembly does, a clause's range in the list of handlers marks its blocks in the
 listing, and a handler of the native code leads to the IL clause it was

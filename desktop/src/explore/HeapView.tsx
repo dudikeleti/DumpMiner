@@ -38,7 +38,7 @@ export function HeapView({ place }: { place: HeapPlace }) {
             {place.kind === 'sync-blocks' && <SyncBlocksList skip={place.skip} heldOnly={place.heldOnly === true} />}
             {place.kind === 'heap-check' && <HeapCheckList skip={place.skip} />}
             {place.kind === 'out-of-memory' && <OutOfMemoryList />}
-            {place.kind === 'memory' && <MemoryView address={place.address} unit={place.unit} />}
+            {place.kind === 'memory' && <MemoryView address={place.address} unit={place.unit} mark={place.mark} />}
         </div>
     );
 }

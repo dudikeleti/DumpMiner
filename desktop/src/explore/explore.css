@@ -559,3 +559,9 @@ table.frame-variable-table thead th {
 table.memory-grid td.values {
     white-space: pre;
 }
+
+/* An object's bytes, from its header word on, in the memory it was opened from: the frame's line wash. */
+table.memory-grid mark.object-bytes {
+    color: inherit;
+    background: var(--code-here);
+}

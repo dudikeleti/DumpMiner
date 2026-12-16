@@ -470,6 +470,12 @@
     white-space: nowrap;
 }
 
+/* A name kept on one line keeps its break points from breaking it: Chrome breaks at <wbr> even where nothing wraps. */
+.treemap .tile-label.one-line wbr,
+.treemap .tile-label > :first-child wbr {
+    display: none;
+}
+
 .treemap .tile-size {
     display: block;
     white-space: nowrap;

@@ -56,7 +56,7 @@ import { HeapView } from './HeapView';
 import { ExploreLeads } from './Leads';
 import { ModulesView } from './ModulesView';
 import { Domains, RuntimeTypeView } from './RuntimeView';
-import { CallsSummary, slotNoteWords, unreportedWords, Value } from './ObjectView';
+import { CallsSummary, rawBytesPlace, slotNoteWords, unreportedWords, Value } from './ObjectView';
 import { chainCuts } from './chains';
 import { exploreItems, lookUpQuery, queryItems, whatIsItems, whatIsValue } from './palette';
 import {
@@ -823,6 +823,12 @@ describe('HeapView', () => {
         expect(text).toContain('Find what keeps it alive');
         expect(text).not.toContain('One root reaches it');
         expect(markup).toMatch(/role="link"[^>]*>Raw bytes</);
+        // The raw bytes start at the header word in front of the object, which its size counts, and mark the object's.
+        const object = goldenObject as ObjectReport;
+        expect(rawBytesPlace(object, '0x7f3a29c0b088')).toEqual(
+            memoryPlace('0x7f3a29c0b080', 'bytes', { object: '0x7f3a29c0b088', start: '0x7f3a29c0b080', length: 40 }),
+        );
+        expect(rawBytesPlace({ ...object, header: null }, '0x7f3a29c0b088')).toEqual(memoryPlace('0x7f3a29c0b088'));
         expect(markup).toContain('title="System.Byte[]"');
         // The expert view names each type in full, as SOS does.
         setExpert(true);
@@ -1470,13 +1476,28 @@ describe('HeapView', () => {
             ],
         };
         setExpert(true);
-        const { text } = await explorer([ask['read-memory']('0x7ffd5e3a1f80', MEMORY_RANGE, 'bytes')], { ...GOLDEN, readMemory: bytesRead });
+        const { text, render } = await explorer([ask['read-memory']('0x7ffd5e3a1f80', MEMORY_RANGE, 'bytes')], { ...GOLDEN, readMemory: bytesRead });
         const shown = text(<HeapView place={{ kind: 'memory', address: '0x7ffd5e3a1f80', unit: 'bytes' }} />);
         expect(shown).toContain('AddressValuesASCII');
         expect(shown).toContain('0x7ffd5e3a1f804d 5a 90 00MZ..');
         expect(shown).toContain('0x7ffd5e3a1f9041 ??A?');
         expect(shown).toContain('db -c 32 0x7ffd5e3a1f80');
         expect(shown).not.toContain('Write zeros');
+        expect(shown).not.toContain('header word');
+
+        // Opened from an object, the view marks the object's bytes, from its header word on, and says where they are.
+        const mark = { object: '0x7ffd5e3a1f8a', start: '0x7ffd5e3a1f82', length: 16 };
+        const marked = render(<HeapView place={{ kind: 'memory', address: '0x7ffd5e3a1f80', unit: 'bytes', mark }} />);
+        expect(textOf(marked)).toContain(
+            'The object at 0x7ffd5e3a1f8a is the 16 bytes from its header word at 0x7ffd5e3a1f82 to 0x7ffd5e3a1f91, marked below.',
+        );
+        expect(marked).toContain('4d 5a <mark class="object-bytes">90 00</mark>');
+        expect(marked).toContain('<mark class="object-bytes">41 ??</mark>');
+        expect(textOf(marked)).toContain('0x7ffd5e3a1f804d 5a 90 00MZ..');
+        const beyond = { ...mark, start: '0x7ffd5e3a2082' };
+        expect(text(<HeapView place={{ kind: 'memory', address: '0x7ffd5e3a1f80', unit: 'bytes', mark: beyond }} />)).toContain(
+            'to 0x7ffd5e3a2091, none of them in this range.',
+        );
         expect([addressAt('0x100', -256), addressAt('0x10', -256), addressAt('0xfffffffffffffe00', 256), addressAt('0xffffffffffffff01', 256)]).toEqual([
             '0x0',
             null,

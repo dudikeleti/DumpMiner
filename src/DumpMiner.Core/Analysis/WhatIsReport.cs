@@ -214,7 +214,10 @@ public sealed record WhatIsMeaning
     /// <summary>The start of what holds the value: its native code, module image, stack, loader heap, segment or free space.</summary>
     public string? Start { get; init; }
 
-    /// <summary>How many bytes the value is past <see cref="Start"/>, or past the start of the object it is inside.</summary>
+    /// <summary>
+    /// How many bytes the value is past <see cref="Start"/>, or past the start of the object it is inside; negative in the
+    /// header word in front of an object.
+    /// </summary>
     public long? Offset { get; init; }
 
     /// <summary>The field: of the object at the offset, or the one a token names.</summary>
@@ -332,7 +335,10 @@ public enum WhatIsKind
     /// <summary>The start of an object on the GC heap.</summary>
     ObjectStart,
 
-    /// <summary>A place inside an object, past its start.</summary>
+    /// <summary>
+    /// A place inside an object: past its start, or in the header word in front of it, which the object's size counts, at
+    /// a negative offset.
+    /// </summary>
     InsideObject,
 
     /// <summary>Free space of the GC heap.</summary>
