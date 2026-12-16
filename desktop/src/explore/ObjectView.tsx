@@ -575,8 +575,7 @@ function CalledMethod({ call }: { call: DelegateInvocation }) {
                     {prefix}
                     <span className="mono">{call.dynamicMethod?.name ?? 'a method'}</span>
                     <span className="mute">
-                        , emitted at run time by the DynamicMethod {call.dynamicMethod !== null && <ObjectLink address={call.dynamicMethod.address} />}: the
-                        runtime names no method at its code
+                        , emitted at run time by the DynamicMethod {call.dynamicMethod !== null && <ObjectLink address={call.dynamicMethod.address} />}
                     </span>
                 </>
             );

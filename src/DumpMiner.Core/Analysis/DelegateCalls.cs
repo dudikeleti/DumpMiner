@@ -71,8 +71,9 @@ public enum DelegateMethodNote
     EntryNotRead,
 
     /// <summary>
-    /// The method was emitted at run time, and the runtime names no method at its code: <see cref="DelegateInvocation.DynamicMethod"/>
-    /// gives the <c>DynamicMethod</c> and the name the program gave it.
+    /// The method was emitted at run time and has no metadata: <see cref="DelegateInvocation.DynamicMethod"/> gives the
+    /// <c>DynamicMethod</c> the delegate records and the name the program gave it. Only some runtimes name the code of
+    /// such a method, as a method of a class they make up, so it is not named on any.
     /// </summary>
     DynamicMethod,
 
@@ -124,7 +125,10 @@ internal static class DelegateCallReader
 
         (ClrObject? dynamicObject, string? dynamicName, bool? dynamicStatic) = ClrDelegates.DynamicMethodOf(entry);
         DynamicMethodRef? dynamic = dynamicObject is { } emitted ? new DynamicMethodRef(Hex.Address(emitted.Address), emitted.Type?.Name ?? HeapGraph.UnknownType, dynamicName) : null;
-        ClrMethod? method = entry.AsDelegate().GetDelegateTarget()?.Method ?? (dynamic is null ? ClrDelegates.RecordedMethod(entry, layout) : null);
+        // Where the code of an emitted method is named at all, it is named as a method of a class the runtime makes up, with
+        // no module or token (DynamicClass.lambda_method1). The DynamicMethod the delegate records says more, and the same
+        // on every platform.
+        ClrMethod? method = dynamic is null ? entry.AsDelegate().GetDelegateTarget()?.Method ?? ClrDelegates.RecordedMethod(entry, layout) : null;
         if (method is null)
         {
             return new DelegateInvocation(
@@ -132,7 +136,7 @@ internal static class DelegateCallReader
         }
 
         // A method the runtime made has no metadata to say whether it is static.
-        bool? isStatic = (method.MetadataToken & 0xFFFFFF) != 0 ? (method.Attributes & MethodAttributes.Static) != 0 : dynamicStatic;
-        return new DelegateInvocation(index, address, ClrMapping.Method(method), isStatic, target, MethodNote: null, dynamic, NativeFunction: null);
+        bool? isStatic = (method.MetadataToken & 0xFFFFFF) != 0 ? (method.Attributes & MethodAttributes.Static) != 0 : null;
+        return new DelegateInvocation(index, address, ClrMapping.Method(method), isStatic, target, MethodNote: null, DynamicMethod: null, NativeFunction: null);
     }
 }

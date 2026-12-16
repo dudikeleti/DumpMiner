@@ -136,13 +136,13 @@ public static class MarkdownObjectWriter
     }
 
     // "App.Rules.Apply (App.dll)", "System.Linq.Enumerable.Take (System.Linq.dll), static",
-    // "lambda_method1, emitted at run time by the DynamicMethod 0x7f12; the runtime names no method at its code".
+    // "lambda_method1, emitted at run time by the DynamicMethod 0x7f12".
     private static string MethodText(DelegateInvocation invocation) => invocation switch
     {
         { Method: { } method } => $"{Escape(method.Name)}{(method.Module is { } module ? $" ({Escape(module)})" : string.Empty)}{(invocation.IsStatic == true ? ", static" : string.Empty)}",
         { MethodNote: DelegateMethodNote.EntryNotRead } => "not read: the dump does not hold this entry of the invocation list",
         { MethodNote: DelegateMethodNote.DynamicMethod, DynamicMethod: { } dynamic } =>
-            $"{(dynamic.Name is { } name ? Escape(name) : "a method")}, emitted at run time by the DynamicMethod {dynamic.Address}; the runtime names no method at its code",
+            $"{(dynamic.Name is { } name ? Escape(name) : "a method")}, emitted at run time by the DynamicMethod {dynamic.Address}",
         { MethodNote: DelegateMethodNote.NativeFunction, NativeFunction: { } function } => $"the native function at {function}, called through a stub the runtime made",
         { MethodNote: DelegateMethodNote.NotNamed } =>
             "not named: the runtime names no method at the code its `_methodPtr` and `_methodPtrAux` fields point to, and the delegate records no method descriptor or DynamicMethod",

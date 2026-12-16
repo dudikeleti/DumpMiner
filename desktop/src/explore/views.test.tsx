@@ -835,7 +835,7 @@ describe('HeapView', () => {
         expect(shown).toContain('2. static PriceRule.Round (held by');
         expect(shown).toContain('3. CodeFormatter.Format, called on the object each call passes first (held by');
         expect(shown).toContain(
-            '4. static lambda_method1, emitted at run time by the DynamicMethod 0x7f3a29c0f080: the runtime names no method at its code, bound to its first argument CompilerServices.Closure 0x7f3a29c0f040 (held by',
+            '4. static lambda_method1, emitted at run time by the DynamicMethod 0x7f3a29c0f080, bound to its first argument CompilerServices.Closure 0x7f3a29c0f040 (held by',
         );
         expect(shown).toContain('5. the native function at 0x7f3a3a2f0000, called through a stub the runtime made (held by');
         expect(shown).toContain('6. an entry the dump does not hold, so neither its method nor its target is known (held by');

@@ -104,7 +104,11 @@ public sealed class DelegateCallsTests
             foreach ((JsonNode? call, DelegateInvocation invocation) in calls.Zip(read.Invocations))
             {
                 string? method = call!["method"]?.GetValue<string>();
-                Assert.Equal((call["isStatic"]?.GetValue<bool>(), call["targetType"]?.GetValue<string>()), (invocation.IsStatic, invocation.Target?.Type));
+                (bool?, string?) expected = (call["isStatic"]?.GetValue<bool>(), call["targetType"]?.GetValue<string>());
+                if (expected != (invocation.IsStatic, invocation.Target?.Type))
+                {
+                    Assert.Fail($"{field}, call {invocation.Index}: expected {expected}, read {Describe(session, invocation)}");
+                }
                 if (call["nativeFunction"]?.GetValue<string>() is { } function)
                 {
                     Assert.Equal((null, DelegateMethodNote.NativeFunction, function), (invocation.Method, invocation.MethodNote, invocation.NativeFunction));
@@ -125,6 +129,21 @@ public sealed class DelegateCallsTests
                     Assert.Equal((null, null, null), (invocation.MethodNote, invocation.DynamicMethod, invocation.NativeFunction));
                 }
             }
+        }
+    }
+
+    // What a failure on a platform this test does not run on locally needs: what was read, and what the runtime names at
+    // the code the delegate points to.
+    private static string Describe(DumpSession session, DelegateInvocation invocation)
+    {
+        ClrObject entry = session.Runtime!.Heap.GetObject(Convert.ToUInt64(invocation.Delegate, 16));
+        return $"isStatic {invocation.IsStatic?.ToString() ?? "null"}, target {invocation.Target?.Type}, method {invocation.Method}, note {invocation.MethodNote}, "
+            + $"{Pointer("_methodPtr")}, {Pointer("_methodPtrAux")}";
+
+        string Pointer(string name)
+        {
+            ulong value = entry.ReadField<ulong>(name);
+            return $"{name} {Hex.Address(value)} = {session.Runtime.GetMethodByInstructionPointer(value)?.Signature ?? "no method"}";
         }
     }
 

@@ -545,7 +545,7 @@
                   },
                   {
                     "const": "dynamic-method",
-                    "description": "The method was emitted at run time, and the runtime names no method at its code: DynamicMethod gives the DynamicMethod and the name the program gave it."
+                    "description": "The method was emitted at run time and has no metadata: DynamicMethod gives the DynamicMethod the delegate records and the name the program gave it. Only some runtimes name the code of such a method, as a method of a class they make up, so it is not named on any."
                   },
                   {
                     "const": "native-function",

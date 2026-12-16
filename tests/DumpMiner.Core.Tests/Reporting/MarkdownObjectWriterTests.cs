@@ -151,7 +151,7 @@ public sealed class MarkdownObjectWriterTests
         Assert.Contains("| 1 | System.Linq.Enumerable.Take (System.Linq.dll), static | 0x240 (System.Linq.Enumerable+RangeIterator), bound as the static method's first argument |", markdown, StringComparison.Ordinal);
         Assert.Contains("| 2 | Shop.Widget.OnPriceChanged (Shop.dll) | none: each call passes the object first |", markdown, StringComparison.Ordinal);
         Assert.Contains(
-            "| 3 | lambda\\_method1, emitted at run time by the DynamicMethod 0x300; the runtime names no method at its code | 0x2c0 (System.Runtime.CompilerServices.Closure), bound as the static method's first argument |",
+            "| 3 | lambda\\_method1, emitted at run time by the DynamicMethod 0x300 | 0x2c0 (System.Runtime.CompilerServices.Closure), bound as the static method's first argument |",
             markdown,
             StringComparison.Ordinal);
         Assert.Contains("| 4 | the native function at 0x7f1b766d9d10, called through a stub the runtime made | none |", markdown, StringComparison.Ordinal);
