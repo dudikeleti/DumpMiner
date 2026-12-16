@@ -1028,7 +1028,9 @@ public sealed class CorpusLabelTests
                             else if (call["dynamic"]!.GetValue<bool>())
                             {
                                 ClrObject method = entry.ReadObjectField(net11 ? "_helperObject" : "_methodBase");
-                                Assert.Equal(("System.Reflection.Emit.DynamicMethod", call["method"]!.GetValue<string>()), (method.Type?.Name, method.ReadStringField("_name")));
+                                // ClrMD may not know that _name is a string (.NET 10 on Windows), so it is read as an object.
+                                string? name = method.TryReadObjectField("_name", out ClrObject text) && text.Type?.IsString == true ? text.AsString() : null;
+                                Assert.Equal(("System.Reflection.Emit.DynamicMethod", call["method"]!.GetValue<string>()), (method.Type?.Name, name));
                             }
                         }
                     }
