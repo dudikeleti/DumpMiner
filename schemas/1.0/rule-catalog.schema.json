@@ -88,6 +88,38 @@
               "string",
               "null"
             ]
+          },
+          "fact": {
+            "description": "The texts for the rule's findings that are facts worth knowing (role info), such as an exception a thread caught, where they differ from the rule's own texts, which are about the problem it looks for; null when the rule's facts read as its other findings do.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "description": {
+                "description": "What such a finding is, as description says what the rule detects.",
+                "type": "string"
+              },
+              "whatToDo": {
+                "description": "What to do about such a finding; Markdown, as whatToDo. Null when the documentation does not say.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "whenItCanBeWrong": {
+                "description": "When such a finding can be wrong; Markdown, as whatToDo. Null when the documentation does not say.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "description",
+              "whatToDo",
+              "whenItCanBeWrong"
+            ]
           }
         },
         "required": [
@@ -100,7 +132,8 @@
           "messageTemplates",
           "helpUri",
           "whatToDo",
-          "whenItCanBeWrong"
+          "whenItCanBeWrong",
+          "fact"
         ]
       }
     }

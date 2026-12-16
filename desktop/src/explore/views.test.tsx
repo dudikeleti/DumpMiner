@@ -94,7 +94,7 @@ import { frameVariablesNoteWords, unnamedArgumentWords, unnamedWords, whereItLiv
 import { lockCommands, ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
 import { programWords, sandboxWords } from './reproduce-words';
-import { cutProblem } from './WhatIfView';
+import { CUT_HINT, cutProblem } from './WhatIfView';
 import { callBefore, CodeView, csharpPieces, cutPieces, ilCallIn, linesSpan, mappingAt, pointAt, withParts } from './CodeView';
 import { clauseFields, headerFields, ilBlocks, ilLabel, ilLines, storedHex } from './il';
 import { ilOperandClass } from './ILView';
@@ -1528,6 +1528,26 @@ describe('HeapView', () => {
         const { text } = await explorer([], { whatIf });
         expect(text(<HeapView place={{ kind: 'whatif', cuts: [] }} />)).toContain('No cut yet.');
         expect(whatIf).not.toHaveBeenCalled();
+    });
+
+    it('says in Plain view where to take a cut from, never an owner signature it does not show nor the command line', async () => {
+        const failure = new HostError('whatif', -32000, 'No reference in the dump matches root:Shop.Nothing.', {
+            code: 'invalid-arguments',
+            message: 'No reference in the dump matches root:Shop.Nothing.',
+            hint: 'Take root names, fields and owner signatures from a retained report of this dump (dumpminer retained, or get_retained over MCP).',
+        });
+        const cuts = ['root:Shop.Nothing'];
+        const { text } = await explorer([ask.whatif(cuts)], { whatIf: () => Promise.reject(failure) });
+        const plain = text(<HeapView place={{ kind: 'whatif', cuts }} />);
+        expect(plain).toContain('No reference in the dump matches root:Shop.Nothing.');
+        expect(plain).toContain(CUT_HINT);
+        expect(plain).not.toContain('dumpminer retained');
+        expect(plain).not.toContain('owner:');
+        expect(plain).not.toContain('owners below');
+        setExpert(true);
+        expect(text(<HeapView place={{ kind: 'whatif', cuts }} />)).toContain(
+            "owner: and an owner's signature, as what would still keep the most alive shows it",
+        );
     });
 
     it('says why an address names no object, without an offer to try again', async () => {

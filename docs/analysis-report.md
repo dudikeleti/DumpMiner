@@ -381,6 +381,11 @@ installed version. In .NET, `PublishedSchema` opens them.
   runtime keeps of it as SOS `clrmodules -v` prints it. A GC handle gives
   `targetSize`, the size of its object. A type of the runtime view gives
   `attributeFlags`, its metadata's type attributes.
+- The rule catalog gives each rule's `fact`: for a rule whose facts worth
+  knowing (findings with role `info`) differ from the problem it looks for, such
+  as an exception a thread caught, what such a finding is, what to do about it
+  and when it can be wrong, in the Markdown of `whatToDo`; `null` for other
+  rules.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2

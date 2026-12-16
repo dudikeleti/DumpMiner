@@ -35,7 +35,11 @@ DM01xx the managed heap, DM02xx the process's memory as a whole.
 
 `dumpminer rules --json` lists the rules of the installed version, with each
 page's "What to do" and "When it can be wrong" sections as `whatToDo` and
-`whenItCanBeWrong`.
+`whenItCanBeWrong`. A page whose rule reports facts worth knowing that are no
+problem, such as an exception a thread caught, says what such a fact is, what
+to do about it and when it can be wrong in the sections "When it is a fact worth
+knowing", "What to do about the fact" and "When the fact can be wrong", which
+the catalog gives as `fact`.
 
 ## Writing a rule
 

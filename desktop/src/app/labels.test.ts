@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AnalysisReport, Finding, RuleRun, Verdict } from '../host/protocol';
-import { byLeadOrder, checkLabel, checkSentences, confidenceWords, findingLabel, findingTone, reportStatus, verdictStatus } from './labels';
+import type { AnalysisReport, Finding, RuleCatalog, RuleRun, Verdict } from '../host/protocol';
+import { byLeadOrder, checkLabel, checkSentences, checkTone, confidenceWords, findingLabel, findingTone, helpOf, reportStatus, verdictStatus } from './labels';
 
 const verdict = (kind: Verdict['kind'], findingIds: string[] = []): Verdict => ({ kind, text: '', findingIds });
 const finding = (confidence: Finding['confidence']): Finding => ({ confidence }) as Finding;
@@ -26,6 +26,31 @@ describe('Labels', () => {
         expect(checkLabel('cancelled', [], [], 'time-limit')).toBe('Cut off');
         expect(checkLabel('cancelled', [], [], 'engine-crashed')).toBe('Engine stopped');
         expect(checkLabel('cancelled', [])).toBe('Stopped');
+    });
+
+    it('says that a check that found only facts worth knowing found a fact, not a problem', () => {
+        const fact = { role: 'info', confidence: 'high' } as Finding;
+        const cause = { role: 'cause', confidence: 'medium' } as Finding;
+        expect(checkLabel('found', [fact])).toBe('Fact');
+        expect(checkTone('found', [fact, fact])).toBe('fact');
+        // One problem among the facts makes it a check that found a problem.
+        expect(checkLabel('found', [fact, cause])).toBe('Found, not proven');
+        expect(checkTone('found', [fact, cause])).toBe('found');
+        expect(checkTone('ruled-out', [])).toBe('ruled-out');
+    });
+
+    it("gives a fact worth knowing the rule's texts about facts, and every other finding the rule's own", () => {
+        const rule = {
+            description: 'Reports exceptions that threads were throwing.',
+            whatToDo: 'Catch it at the boundary.',
+            whenItCanBeWrong: 'It may be caught a moment later.',
+            fact: { description: 'Threads that caught the exception they had thrown.', whatToDo: 'Nothing, if the program means to.', whenItCanBeWrong: null },
+        } as RuleCatalog['rules'][number];
+        const caught = { role: 'info' } as Finding;
+        const thrown = { role: 'cause' } as Finding;
+        expect(helpOf(rule, caught)).toEqual(rule.fact);
+        expect(helpOf(rule, thrown)).toBe(rule);
+        expect(helpOf({ ...rule, fact: null }, caught).whatToDo).toBe('Catch it at the boundary.');
     });
 
     it('calls a finding proven when another check is sure of the same thing', () => {
