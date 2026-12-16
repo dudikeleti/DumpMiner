@@ -15,6 +15,8 @@ internal sealed class AppendOnlyCollectionRule : IRule
     // The item type is the most common type among this many items.
     private const int ItemSample = 10_000;
 
+    private const string ChangeTrackerNamespace = "Microsoft.EntityFrameworkCore.ChangeTracking.Internal.";
+
     public RuleDescriptor Descriptor { get; } = new()
     {
         Id = "DM0101",
@@ -28,7 +30,9 @@ internal sealed class AppendOnlyCollectionRule : IRule
             + "count, so every change added one item. That is the shape of a cache without eviction or a registry that "
             + "is never cleaned. When other collections hold the same items, as the index and the list of a "
             + "least-recently-used cache do, neither keeps them alive alone: the finding then names them and counts what "
-            + "they keep alive together. A collection that only a thread's stack holds is work in progress and is skipped. "
+            + "they keep alive together. A collection that only a thread's stack holds is work in progress and is skipped, "
+            + "and so are the maps of Entity Framework Core's change tracker: they grow as long as their context lives, "
+            + "and DM0108 reports a context that lives too long. "
             + "Medium confidence: a collection whose keys are limited, such as one entry per customer, stops growing on "
             + "its own, and a single dump cannot show how fast it grows. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("Nothing was ever removed from {0}: it holds all {1} items added to it, most often {2}, and keeps at least {3} alive."),
@@ -52,13 +56,16 @@ internal sealed class AppendOnlyCollectionRule : IRule
 
         HeapGraph heap = context.Heap;
         long threshold = SignificantBytes(heap.LiveBytes);
-        List<HeapCollection> appendOnly = [.. heap.Collections.Where(static c => c.History.NothingRemoved && c.Root.Kind != RootKind.Stack)];
+        List<HeapCollection> nothingRemoved = [.. heap.Collections.Where(static c => c.History.NothingRemoved && c.Root.Kind != RootKind.Stack)];
+        List<HeapCollection> appendOnly = [.. nothingRemoved.Where(c => !InChangeTracker(heap, c))];
         List<Growth> growing = appendOnly.Count == 0 ? [] : [.. Growing(context, heap, appendOnly, threshold, cancellationToken)];
 
         if (growing.Count == 0)
         {
             return new RuledOut(appendOnly.Count == 0
-                ? string.Create(CultureInfo.InvariantCulture, $"Every collection with {HeapGraph.MinContainerItems} or more items has a modification counter different from its item count.")
+                ? nothingRemoved.Count == 0
+                    ? string.Create(CultureInfo.InvariantCulture, $"Every collection with {HeapGraph.MinContainerItems} or more items has a modification counter different from its item count.")
+                    : string.Create(CultureInfo.InvariantCulture, $"The only {(nothingRemoved.Count == 1 ? "collection" : $"{Count(nothingRemoved.Count)} collections")} that never had an item removed {(nothingRemoved.Count == 1 ? "is a map" : "are maps")} of Entity Framework Core's change tracker, which DM0108 checks through the context.")
                 : string.Create(CultureInfo.InvariantCulture, $"{Count(appendOnly.Count)} {(appendOnly.Count == 1 ? "collection" : "collections")} never had an item removed, but none keeps {Bytes(threshold)} alive, alone or with the other collections that hold its items ({SignificantBytesReason(heap.LiveBytes)})."));
         }
 
@@ -78,6 +85,11 @@ internal sealed class AppendOnlyCollectionRule : IRule
 
         return new Detected([.. reported.Select(g => Report(context, heap, g))]);
     }
+
+    // Entity Framework Core's change tracker keeps every entity a context tracks in maps that only grow while the context
+    // lives: what grows is the context's life, which DM0108 reports, not a collection the program can bound.
+    private static bool InChangeTracker(HeapGraph heap, HeapCollection collection) =>
+        collection.Referrer != 0 && heap.GetObject(collection.Referrer).Type?.Name?.StartsWith(ChangeTrackerNamespace, StringComparison.Ordinal) == true;
 
     // What each collection keeps alive by itself comes from the dominator tree, which DM0102 shares; for one that keeps
     // too little alive alone, what it keeps alive with the other collections that hold its items comes from a walk that
