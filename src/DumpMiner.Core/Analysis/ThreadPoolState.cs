@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Text.Json.Serialization;
 using DumpMiner.Dumps;
 using DumpMiner.Serialization;
@@ -569,11 +571,20 @@ public enum WorkItemKind
     WorkItem,
 }
 
+/// <summary>
+/// A method of a type, as ClrMD reads it, or, for one ClrMD cannot read, as the runtime's method table slot and the
+/// module's metadata name it: in some heap dumps of Windows ClrMD makes no method of a slot's method descriptor.
+/// </summary>
+/// <param name="Name">The method's name in its module's metadata.</param>
+/// <param name="Method">ClrMD's method; null when ClrMD cannot read it.</param>
+/// <param name="Unread">The method as the slot and the metadata name it, when ClrMD cannot read it; null otherwise.</param>
+internal readonly record struct TypeMethod(string? Name, ClrMethod? Method, MethodRef? Unread);
+
 /// <summary>What a work item will run.</summary>
 /// <param name="Kind">How the item runs it.</param>
 /// <param name="Method">
 /// The method: the delegate's method, the <c>MoveNext</c> of an async method's state machine, or the item's
-/// <c>Execute</c>; null when the runtime cannot name it.
+/// <c>Execute</c>; null when the runtime cannot name it, or ClrMD cannot read it (<paramref name="Unread"/>).
 /// </param>
 /// <param name="Delegate">The delegate the item calls; not valid when the item runs its own code.</param>
 /// <param name="Target">
@@ -581,10 +592,14 @@ public enum WorkItemKind
 /// itself; not valid for a static method.
 /// </param>
 /// <param name="State">The state the item passes to its delegate; not valid when it passes none, or null.</param>
-internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, ClrObject Delegate, ClrObject Target, ClrObject State)
+/// <param name="Unread">The method, when ClrMD cannot read it, as the runtime's slot and the module's metadata name it.</param>
+internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, ClrObject Delegate, ClrObject Target, ClrObject State, MethodRef? Unread = null)
 {
     private const string CompletionActionInvoker = "System.Threading.Tasks.CompletionActionInvoker";
     private const string ThreadPoolWorkItem = "System.Threading.IThreadPoolWorkItem";
+
+    /// <summary>The method the item will run, as reports name it; null when it cannot be named.</summary>
+    public MethodRef? Called => Method is { } method ? ClrMapping.Method(method) : Unread;
 
     /// <summary>What <paramref name="item"/> will run when the pool takes it from its queue.</summary>
     /// <param name="item">The work item.</param>
@@ -593,9 +608,9 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
     /// that never ran, such as the <c>Execute</c> of the first item of its type; the runtime's own list of method table
     /// slots has them all (<see cref="AllMethods"/>). By default, ClrMD's list.
     /// </param>
-    public static WorkItemCallback Of(ClrObject item, Func<ClrType, IEnumerable<ClrMethod>>? methods = null)
+    public static WorkItemCallback Of(ClrObject item, Func<ClrType, IEnumerable<TypeMethod>>? methods = null)
     {
-        methods ??= static type => type.Methods;
+        methods ??= ClrMDMethods;
         if (item.Type is not { Name: { } name } type)
         {
             return new WorkItemCallback(WorkItemKind.WorkItem, null, default, default, default);
@@ -603,7 +618,7 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
 
         if (IsStateMachineBox(name))
         {
-            return new WorkItemCallback(WorkItemKind.AsyncMethod, MoveNext(item, methods), default, item, default);
+            return MoveNext(WorkItemKind.AsyncMethod, item, default, default, methods);
         }
 
         if (Reference(item, "_callback") is { IsDelegate: true } callback)
@@ -628,8 +643,8 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
         if (name == CompletionActionInvoker && Reference(item, "_action") is { IsValid: true } completion)
         {
             return completion.Type?.Name is { } actionName && IsStateMachineBox(actionName)
-                ? new WorkItemCallback(WorkItemKind.AsyncMethod, MoveNext(completion, methods), default, completion, default)
-                : new WorkItemCallback(WorkItemKind.Continuation, FindMethod(completion.Type, "Invoke", "System.Threading.Tasks.ITaskCompletionAction.Invoke", methods), default, completion, default);
+                ? MoveNext(WorkItemKind.AsyncMethod, completion, default, default, methods)
+                : Found(WorkItemKind.Continuation, FindMethod(completion.Type, "Invoke", "System.Threading.Tasks.ITaskCompletionAction.Invoke", methods), default, completion, default);
         }
 
         return Execute(item, methods);
@@ -639,21 +654,76 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
     /// Lists every method of a type from the runtime's method table slots, as SOS's <c>dumpmt -md</c> does, those that
     /// never ran included; ClrMD's list where the data access library cannot list the slots.
     /// </summary>
-    public static Func<ClrType, IEnumerable<ClrMethod>> AllMethods(DumpSession session) => type =>
+    public static Func<ClrType, IEnumerable<TypeMethod>> AllMethods(DumpSession session) => type =>
         session.Dac?.SlotsOf(type.MethodTable, type.Methods.Length) is { } slots && session.Runtime is { } runtime
-            ? slots.Where(static s => s.MethodDesc != 0).Select(s => runtime.GetMethodByHandle(s.MethodDesc)).OfType<ClrMethod>()
-            : type.Methods;
+            ? Listed(session, runtime, type, slots)
+            : ClrMDMethods(type);
 
     /// <summary>What a callback delegate that the runtime calls with <paramref name="state"/> will run, as for a timer.</summary>
-    public static WorkItemCallback OfDelegate(ClrObject @delegate, ClrObject state, Func<ClrType, IEnumerable<ClrMethod>>? methods = null) =>
-        FromDelegate(WorkItemKind.Callback, @delegate, state, methods ?? (static type => type.Methods));
+    public static WorkItemCallback OfDelegate(ClrObject @delegate, ClrObject state, Func<ClrType, IEnumerable<TypeMethod>>? methods = null) =>
+        FromDelegate(WorkItemKind.Callback, @delegate, state, methods ?? ClrMDMethods);
+
+    private static IEnumerable<TypeMethod> ClrMDMethods(ClrType type) => type.Methods.Select(static m => new TypeMethod(m.Name, m, null));
+
+    // A slot's method that ClrMD cannot read is named from its module's metadata by the token the runtime gives for it.
+    private static IEnumerable<TypeMethod> Listed(DumpSession session, ClrRuntime runtime, ClrType type, IReadOnlyList<DacSlot> slots)
+    {
+        MetadataReaderProvider? metadata = null;
+        try
+        {
+            foreach (DacSlot slot in slots.Where(static s => s.MethodDesc != 0))
+            {
+                if (runtime.GetMethodByHandle(slot.MethodDesc) is { } method)
+                {
+                    yield return new TypeMethod(method.Name, method, null);
+                    continue;
+                }
+
+                if (slot.Token is not { } token || token >> 24 != (uint)TableIndex.MethodDef)
+                {
+                    continue;
+                }
+
+                metadata ??= type.Module.IsDynamic ? null : new ModuleSources(session, type.Module).Metadata()?.Provider;
+                string? name = null;
+                try
+                {
+                    int row = (int)(token & 0xFFFFFF);
+                    if (metadata?.GetMetadataReader() is { } reader && row >= 1 && row <= reader.GetTableRowCount(TableIndex.MethodDef))
+                    {
+                        name = reader.GetString(reader.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(row)).Name);
+                    }
+                }
+                catch (BadImageFormatException)
+                {
+                    // A damaged or missing row leaves the method unnamed.
+                }
+
+                if (name is not null)
+                {
+                    yield return new TypeMethod(name, null, new MethodRef
+                    {
+                        Name = $"{type.Name ?? "?"}.{name}",
+                        Signature = slot.Name,
+                        Module = ClrMapping.FileName(type.Module.Name),
+                        MetadataToken = $"0x{token:x8}",
+                        MethodDesc = Hex.Address(slot.MethodDesc),
+                    });
+                }
+            }
+        }
+        finally
+        {
+            metadata?.Dispose();
+        }
+    }
 
     /// <summary>
     /// The method a delegate calls and the object it calls it on; when that object is an async method's state machine
     /// box, as for the action that resumes an await, that method's <c>MoveNext</c>. Of a multicast delegate, the first
     /// method it calls.
     /// </summary>
-    private static WorkItemCallback FromDelegate(WorkItemKind kind, ClrObject @delegate, ClrObject state, Func<ClrType, IEnumerable<ClrMethod>> methods)
+    private static WorkItemCallback FromDelegate(WorkItemKind kind, ClrObject @delegate, ClrObject state, Func<ClrType, IEnumerable<TypeMethod>> methods)
     {
         ClrObject first = @delegate.Type is { } type && ClrDelegates.Layout(type) is { } layout
             ? ClrDelegates.Invocations(@delegate, layout).FirstOrDefault()
@@ -661,15 +731,18 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
         ClrObject target = first.IsValid && ClrDelegates.Target(first) is { } held ? held : default;
         if (target.Type?.Name is { } targetName && IsStateMachineBox(targetName))
         {
-            return new WorkItemCallback(WorkItemKind.AsyncMethod, MoveNext(target, methods), @delegate, target, state);
+            return MoveNext(WorkItemKind.AsyncMethod, target, @delegate, state, methods);
         }
 
         ClrMethod? method = first.IsValid ? ClrDelegates.Method(first) : null;
         return new WorkItemCallback(kind, method, @delegate, target, state);
     }
 
-    private static WorkItemCallback Execute(ClrObject item, Func<ClrType, IEnumerable<ClrMethod>> methods) =>
-        new(WorkItemKind.WorkItem, FindMethod(item.Type, "Execute", $"{ThreadPoolWorkItem}.Execute", methods), default, item, default);
+    private static WorkItemCallback Execute(ClrObject item, Func<ClrType, IEnumerable<TypeMethod>> methods) =>
+        Found(WorkItemKind.WorkItem, FindMethod(item.Type, "Execute", $"{ThreadPoolWorkItem}.Execute", methods), default, item, default);
+
+    private static WorkItemCallback Found(WorkItemKind kind, TypeMethod? found, ClrObject @delegate, ClrObject target, ClrObject state) =>
+        new(kind, found?.Method, @delegate, target, state, found?.Unread);
 
     /// <summary>Whether a type is the box that keeps an async method's state machine and runs its <c>MoveNext</c>.</summary>
     internal static bool IsStateMachineBox(string typeName) => ClrTasks.AsyncMethod(typeName) is not null;
@@ -678,25 +751,28 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
     /// The <c>MoveNext</c> of the state machine in a box: the box's <c>StateMachine</c> field holds it, a struct in a
     /// release build and an object of its own in a debug build or for an async iterator.
     /// </summary>
-    private static ClrMethod? MoveNext(ClrObject box, Func<ClrType, IEnumerable<ClrMethod>> methods)
+    private static WorkItemCallback MoveNext(WorkItemKind kind, ClrObject box, ClrObject @delegate, ClrObject state, Func<ClrType, IEnumerable<TypeMethod>> methods)
     {
         if (box.Type?.GetFieldByName("StateMachine") is not { } field)
         {
-            return null;
+            return new WorkItemCallback(kind, null, @delegate, box, state);
         }
 
         ClrType? machine = field.IsObjectReference ? box.ReadObjectField("StateMachine").Type : field.Type;
-        return FindMethod(machine, "MoveNext", "System.Runtime.CompilerServices.IAsyncStateMachine.MoveNext", methods);
+        return Found(kind, FindMethod(machine, "MoveNext", "System.Runtime.CompilerServices.IAsyncStateMachine.MoveNext", methods), @delegate, box, state);
     }
 
     /// <summary>The method named <paramref name="name"/>, or implementing an interface's as <paramref name="explicitName"/>, on a type or the nearest base type.</summary>
-    private static ClrMethod? FindMethod(ClrType? type, string name, string explicitName, Func<ClrType, IEnumerable<ClrMethod>> methods)
+    private static TypeMethod? FindMethod(ClrType? type, string name, string explicitName, Func<ClrType, IEnumerable<TypeMethod>> methods)
     {
         for (ClrType? current = type; current is not null; current = current.BaseType)
         {
-            if (methods(current).FirstOrDefault(m => m.Name == name || m.Name == explicitName) is { } method)
+            foreach (TypeMethod method in methods(current))
             {
-                return method;
+                if (method.Name == name || method.Name == explicitName)
+                {
+                    return method;
+                }
             }
         }
 
