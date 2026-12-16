@@ -10,7 +10,8 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// Runs rules on a dump: cheaper rules first, one at a time, in ID order within a cost, so IDs in the report are
-/// deterministic. A rule that throws is reported as failed and the others still run. A rule that rules its problem
+/// deterministic. A rule that throws is reported as failed and the others still run; one that runs out of memory has
+/// the reason <see cref="OutcomeReason.ResourceLimit"/>. A rule that rules its problem
 /// out on a dump that lacks the heap data it reads (<see cref="RuleDescriptor.HeapAccess"/>) is reported as
 /// inconclusive.
 /// </summary>
@@ -254,6 +255,10 @@ public sealed class AnalysisRunner
         catch (OperationCanceledException) when (deadline.Token.IsCancellationRequested)
         {
             return deadline.Stop.Of(descriptor, running: true);
+        }
+        catch (Exception ex) when (OutOfResources.What(ex) is { } what)
+        {
+            return AnalysisRecorder.WithoutFindings(descriptor, RuleOutcome.Failed, OutOfResources.RuleMessage(what), OutcomeReason.ResourceLimit) with { Error = ex };
         }
         catch (Exception ex)
         {

@@ -15,7 +15,7 @@ internal sealed record DamagedDump(string Name, string Case, string File, Action
     private const string Full = "dump.dmp";
     private const string Mini = "dump.mini.dmp";
 
-    /// <summary>Fifty variants: truncations at fixed lengths and seeded overwrites in the header, the first MiB and anywhere.</summary>
+    /// <summary>Fifty-eight variants: truncations at fixed lengths and seeded overwrites in the header, the first MiB and anywhere.</summary>
     public static IReadOnlyList<DamagedDump> All { get; } =
     [
         Truncated(Threads, Full, 0), Truncated(Threads, Full, 16), Truncated(Threads, Full, 4096), Truncated(Threads, Full, 65536),
@@ -34,6 +34,13 @@ internal sealed record DamagedDump(string Name, string Case, string File, Action
         // whatever bytes a regenerated corpus holds there.
         .. Enumerable.Range(1, 4).Select(seed => Overwritten(Threads, Mini, seed, blocks: 8, blockSize: 16, regionEnd: 4096)),
         .. Enumerable.Range(1, 2).Select(seed => Overwritten(Threads, Mini, seed, blocks: 64, blockSize: 64, regionEnd: null)),
+        // Seeds that failed on a corpus: two entries of the auxiliary vector with one type, which ClrMD rejects with an
+        // ArgumentException that was taken for invalid arguments, and GC segments of exabytes, whose pages were probed
+        // one by one without end.
+        .. ((int[])[131, 160]).Select(seed => Overwritten(Threads, Full, seed, blocks: 32, blockSize: 64, regionEnd: 1 << 20)),
+        Overwritten(Heap, Full, 98, blocks: 32, blockSize: 64, regionEnd: 1 << 20),
+        Overwritten(Threads, Full, 58, blocks: 8, blockSize: 16, regionEnd: 4096),
+        Overwritten(Threads, Mini, 60, blocks: 8, blockSize: 16, regionEnd: 4096),
     ];
 
     /// <summary>The corpus file this variant damages, or null without a corpus.</summary>

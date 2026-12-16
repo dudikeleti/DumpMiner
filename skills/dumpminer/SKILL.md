@@ -28,10 +28,12 @@ without claiming more than the evidence shows.
 ## Workflow
 
 1. `open_dump(path)`. If it fails, report the error `code` and `hint` and stop;
-   `dump-unreadable` means the file is not a dump, or is damaged or cut short; a
-   later call returns it when it reads a damaged part, and other calls may still
-   work. If a runtime in `dump.runtimes` has an `errorCode`, such as
-   `dac-not-found`, it could not be opened and its rules will not run: tell the
+   `dump-unreadable` means the file is not a dump, or is damaged; a later call
+   returns it when it reads a damaged part, and other calls may still work.
+   `dump-truncated` means the file is cut short: ask for a new copy.
+   `resource-limit` means DumpMiner ran out of memory, a limit and not a bug. If
+   a runtime in `dump.runtimes` has an `errorCode`, such as `dac-not-found` or
+   `dump-truncated`, it could not be opened and its rules will not run: tell the
    user, with its `error` and `dacNotes` (where DumpMiner looked for the DAC).
 2. `analyze_dump(handle)`. Read `status` and `verdict` first.
 3. For each finding in `verdict.findingIds`, call `get_finding` and read its
@@ -44,9 +46,10 @@ without claiming more than the evidence shows.
    `runtime-not-supported` means it does not read this runtime's data, as on
    .NET Framework: it did not look, and no other dump of the process will let it.
    A rule's `reasonCode`
-   `time-limit` means the analysis ran out of time, and `engine-crashed` means
-   the process that read the dump stopped, usually on a damaged dump; the rules
-   that finished still count. Read and cite their findings first: a new
+   `time-limit` means the analysis ran out of time, `engine-crashed` means
+   the process that read the dump stopped, usually on a damaged dump, and
+   `resource-limit` means DumpMiner ran out of memory; the rules that finished
+   still count. Read and cite their findings first: a new
    `analyze_dump` replaces the result that `get_finding` reads, and its IDs
    start again. Then you may run `analyze_dump` once more with `rules` set to the
    rules that were `cancelled`, leaving out a rule that `failed` with

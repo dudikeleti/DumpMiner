@@ -213,7 +213,7 @@ the caller did not select, such as with `--rule`, are left out.
 | `ruled-out` | The rule looked and showed that the problem is not there; `message` says why, and `evidenceIds` and `subjects` show what was examined. |
 | `not-applicable` | The problem cannot occur in this dump, for example because a feature it needs is not in use. A rule that did not look for its problem is never `not-applicable`. |
 | `inconclusive` | The rule found nothing, but the dump does not hold all the heap or memory data it reads, or the rule does not read this runtime's data, so the problem is neither confirmed nor ruled out. `reasonCode` says which. |
-| `failed` | The rule threw an error, or the engine process running it crashed (`reasonCode` `engine-crashed`). Its problem is neither confirmed nor ruled out. |
+| `failed` | The rule threw an error, the engine process running it crashed (`reasonCode` `engine-crashed`), or DumpMiner ran out of memory while it ran (`resource-limit`). Its problem is neither confirmed nor ruled out. |
 | `skipped` | The rule was not run: its cost is above the limit the caller set, or no runtime in the dump could be opened. |
 | `cancelled` | The analysis stopped before the rule finished: the caller cancelled it, or `reasonCode` says why. |
 
@@ -234,6 +234,7 @@ already knows.
 | `runtime-not-supported` | On `inconclusive`: the rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem; `message` says what it does not read. Another dump of the same process cannot decide. DM0007, DM0010 and DM0106 give it on .NET Framework. |
 | `time-limit` | On `cancelled`: the analysis ran out of the time the caller or the server allowed, such as `analyze --time-limit` or the MCP server's `--call-time-limit`, while the rule ran or before it started. A larger limit can decide. On a small dump, a rule cut off this way is likely stuck in the runtime's DAC on a damaged dump. |
 | `engine-crashed` | The engine process that analysed the dump crashed, usually because the runtime's DAC crashed on a damaged dump. On `failed`: the rule was running. On `cancelled`: the rule never started. Analysing again without the rule that was running may check the others. |
+| `resource-limit` | On `failed`: DumpMiner ran out of memory, or of stack space, while the rule ran. This is a limit of the machine, not a bug, and the verdict says so; analysing the dump on a machine with more memory can check the rule. |
 
 Rules that only read thread stacks (cost `stacks`) run before rules that walk
 the heap (cost `heap`), so a first verdict is available early. `timing.firstVerdictMs`
@@ -409,6 +410,16 @@ installed version. In .NET, `PublishedSchema` opens them.
   `resource-limit`, `unknown-object`, `unknown-method`, `unknown-type` or `unknown-thread`.
 - `reasonCode` can be `image-not-found`, for a decompile or metadata report whose
   module has no image in the dump or on this machine.
+- `rules[].reasonCode` can be `resource-limit`, on a `failed` rule that ran out
+  of memory or stack space, which the verdict reports as a limit instead of a
+  failure. The error report's `code` is `resource-limit` also when a command or
+  call runs out of memory, where it used to be `internal-error`.
+- A runtime's `errorCode` can be `dump-truncated`, for a dump file shorter than
+  its headers describe, whose runtime is not opened, or
+  `runtime-not-identified`, for a dump that records no build identity or symbol
+  server key, which used to be `dac-not-found`. The error report's `code` can be
+  `dump-truncated`, when even the headers are cut. See
+  [dump access](dump-access.md#incomplete-and-other-files).
 - `rules[].reasonCode` can be `time-limit` or `engine-crashed`, on `cancelled`
   and `failed` rules, and a cut-off analysis with no findings has verdict
   `inconclusive`. The command line and the MCP server then return the partial

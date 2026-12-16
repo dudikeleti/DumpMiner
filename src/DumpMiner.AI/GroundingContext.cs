@@ -253,8 +253,8 @@ internal sealed class GroundingContext : IGrounding
         // A failed rule's message is "<exception type>: <exception message>", and the message can quote the dump.
         public string? RuleMessage(RuleRun run)
         {
-            // The message of a rule that failed because the engine crashed is DumpMiner's own text.
-            if (run.Outcome != RuleOutcome.Failed || run.ReasonCode is OutcomeReason.EngineCrashed || includeExceptionMessages || run.Message is not { } message)
+            // The message of a rule that failed because the engine crashed or ran out of memory is DumpMiner's own text.
+            if (run.Outcome != RuleOutcome.Failed || run.ReasonCode is OutcomeReason.EngineCrashed or OutcomeReason.ResourceLimit || includeExceptionMessages || run.Message is not { } message)
             {
                 return run.Message;
             }

@@ -29,6 +29,23 @@ public sealed class ClrMDFailureTests
     }
 
     [Fact]
+    public void A_read_past_the_end_of_a_cut_short_dump_is_a_failure_to_read_the_dump()
+    {
+        // ClrMD's memory-mapped reader reports it as running out of memory, with the read's error inside.
+        var thrown = new InsufficientMemoryException("Read failed.", new IOException("Past the end."));
+
+        Assert.Equal("ClrMD could not read a part of the dump file, which is cut short or damaged", DumpSession.ClrMDFailure(thrown));
+        Assert.True(DumpSession.IsUnreadable(thrown));
+    }
+
+    [Fact]
+    public void Running_out_of_memory_or_stack_space_is_no_ClrMD_failure()
+    {
+        Assert.Null(DumpSession.ClrMDFailure(new InsufficientMemoryException()));
+        Assert.Null(DumpSession.ClrMDFailure(new InsufficientExecutionStackException()));
+    }
+
+    [Fact]
     public void A_check_that_ClrMD_makes_of_its_caller_is_not_a_ClrMD_failure()
     {
         Exception thrown = Assert.Throws<InvalidOperationException>(() => default(ClrObject).ReadObjectField("_field"));

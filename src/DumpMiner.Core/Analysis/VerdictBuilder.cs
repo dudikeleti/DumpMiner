@@ -22,12 +22,16 @@ internal static class VerdictBuilder
             // NativeAOT compiles a .NET program to native code with a runtime of its own, which ClrMD cannot read.
             null => "The dump could not be analysed: it holds no CoreCLR or .NET Framework runtime, the runtimes DumpMiner reads. A native program has none, and neither has a .NET program published with NativeAOT.",
             // Readers take an unanalysed dump for a damaged one; each text says what would let the analysis run instead.
-            // Only DacNotFound names the dump as a possible cause, because a dump cut short is reported that way; where
-            // the DAC was there to be had, the text says outright that the dump is not at fault.
+            // Only the texts whose cause can be damage name the dump; where the DAC was there to be had, the text says
+            // outright that the dump is not at fault. Each claims only the lookups that were made.
+            { ErrorCode: RuntimeOpenError.DumpTruncated } =>
+                "The dump was not analysed: the dump file is incomplete, shorter than its own headers describe, as when a copy or download stops early. Copy it again, or take a new dump.",
+            { ErrorCode: RuntimeOpenError.RuntimeNotIdentified } =>
+                $"The dump was not analysed: it does not record which .NET build it holds, so DumpMiner could not match {Dac}, on this machine, and could not ask the symbol servers for it. That happens with a damaged dump. The command-line tool can still analyse it when given the DAC of the same .NET build with --dac.",
             { ErrorCode: RuntimeOpenError.DacUnavailableOffline } =>
                 $"The dump was not analysed: this machine does not have {Dac}, and downloads are off. {NotTheDump} Allowing the download, or opening the dump on a machine with the same .NET build, such as the one that made it, can let DumpMiner analyse it.",
             { ErrorCode: RuntimeOpenError.DacNotFound } =>
-                $"The dump was not analysed: neither this machine nor the symbol servers have {Dac}. That happens with a .NET build that Microsoft did not publish, such as one built from source, and then a machine with the same build can analyse the dump; it also happens with a dump that was cut short or damaged, so check that the dump is complete.",
+                $"The dump was not analysed: neither this machine nor the symbol servers have {Dac}. That happens with a .NET build that Microsoft did not publish, such as one built from source, and then a machine with the same build can analyse the dump; it also happens with a damaged dump.",
             { ErrorCode: RuntimeOpenError.DacFetchFailed } =>
                 $"The dump was not analysed: {Dac}, could not be downloaded, or its downloaded copy could not be used. {NotTheDump} Opening it again once this machine can reach the symbol server, the site DumpMiner downloads the DAC from (it sends only the runtime's build ID), or on a machine with the same .NET build, can let DumpMiner analyse it.",
             { ErrorCode: RuntimeOpenError.DacSignatureRejected } => $"The dump was not analysed: {Dac}, failed the signature check, so DumpMiner did not load it. {NotTheDump}",
@@ -187,6 +191,14 @@ internal static class VerdictBuilder
                     : "Analysing the dump again may check them.");
             }
 
+            RuleRun[] exhausted = [.. runs.Where(static r => r.ReasonCode == OutcomeReason.ResourceLimit)];
+            if (exhausted.Length > 0)
+            {
+                string what = exhausted.All(OutOfResources.RanOutOfMemory) ? "memory" : exhausted.Any(OutOfResources.RanOutOfMemory) ? "memory or stack space" : "stack space";
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{exhausted.Length} of {runs.Count} checks did not finish, because DumpMiner ran out of {what} while they ran"));
+                remedies.Add(what == "stack space" ? "This is a limit of DumpMiner, not a bug." : "This is a limit, not a bug: analysing the dump on a machine with more memory can check them.");
+            }
+
             // A rule that threw, or that the caller cancelled, did not decide its problem either.
             string[] failed = [.. runs.Where(static r => r.Outcome == RuleOutcome.Failed && !StoppedByLimitOrCrash(r)).Select(static r => r.RuleId)];
             if (failed.Length > 0)
@@ -209,6 +221,6 @@ internal static class VerdictBuilder
             return clauses.Count == 0 ? null : new(string.Join(", and ", clauses), string.Concat(remedies.Select(r => $" {r}")));
         }
 
-        private static bool StoppedByLimitOrCrash(RuleRun run) => run.ReasonCode is OutcomeReason.TimeLimit or OutcomeReason.EngineCrashed;
+        private static bool StoppedByLimitOrCrash(RuleRun run) => run.ReasonCode is OutcomeReason.TimeLimit or OutcomeReason.EngineCrashed or OutcomeReason.ResourceLimit;
     }
 }
