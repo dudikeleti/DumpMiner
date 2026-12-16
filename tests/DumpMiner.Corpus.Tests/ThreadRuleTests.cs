@@ -44,10 +44,10 @@ public sealed class ThreadRuleTests
                     Assert.Fail($"{run.RuleId} missed {label.Problem} [{string.Join(", ", label.Subjects)}]: {run.Message}{Environment.NewLine}{threads}");
                 }
             });
-            RuleOutcome outcome = findings.Count > 0 ? RuleOutcome.Found
-                : run is { RuleId: "DM0007", Message: not RuleSupport.NoThreadPoolThreads } && corpusCase.IsNetFramework ? RuleOutcome.NotApplicable
-                : RuleOutcome.RuledOut;
-            Assert.Equal(outcome, run.Outcome);
+            (RuleOutcome, OutcomeReason?) outcome = findings.Count > 0 ? (RuleOutcome.Found, null)
+                : run is { RuleId: "DM0007", Message: not RuleSupport.NoThreadPoolThreads } && corpusCase.IsNetFramework ? (RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported)
+                : (RuleOutcome.RuledOut, null);
+            Assert.Equal(outcome, (run.Outcome, run.ReasonCode));
         });
     }
 
@@ -459,6 +459,31 @@ public sealed class ThreadRuleTests
         RuleResult result = rule.Evaluate(new RuleContext(new AnalysisState(partial, session.Runtime!, cancellationToken), rule.Descriptor), cancellationToken);
 
         Assert.Equal(OutcomeReason.HeapNotInDump, Assert.IsType<Inconclusive>(result.Value).Code);
+    }
+
+    // The corpus has .NET Framework dumps on Windows only: a .NET dump read as .NET Framework takes the same path.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Starvation_is_not_ruled_out_where_the_check_does_not_read_the_pool_s_queues(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (!BlocksPoolThreads(corpusCase) || corpusCase.IsNetFramework)
+        {
+            return;
+        }
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: cancellationToken);
+        DumpSummary framework = session.Summary with { Runtimes = [.. session.Summary.Runtimes.Select(r => r with { Kind = RuntimeKind.Framework })] };
+        var rule = new ThreadPoolStarvationRule();
+        using var state = new AnalysisState(framework, session.Runtime!, cancellationToken);
+
+        RuleResult result = rule.Evaluate(new RuleContext(state, rule.Descriptor), cancellationToken);
+
+        Inconclusive inconclusive = Assert.IsType<Inconclusive>(result.Value);
+        Assert.Equal(
+            (OutcomeReason.RuntimeNotSupported, "The thread pool's queues are not in the fields this check reads, as with .NET Framework, so thread-pool starvation is not ruled out."),
+            (inconclusive.Code, inconclusive.Reason));
     }
 
     [Theory]

@@ -13,13 +13,24 @@ public sealed class VerdictBuilderTests
     [Fact]
     public void Without_findings_the_verdict_says_what_was_ruled_out_and_what_was_not_checked()
     {
-        var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(RuleOutcome.RuledOut), Run(RuleOutcome.Skipped)], Heap);
+        var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(RuleOutcome.RuledOut), Run(RuleOutcome.Skipped, OutcomeReason.CostLimit)], Heap);
 
         Assert.Equal(VerdictKind.NoFindings, verdict.Kind);
         Assert.Equal(
-            "No known problem was found. Ruled out 2 of 3 problems; 1 not checked. Only the problems the rules look for were checked, so this does not show that the process is healthy.",
+            "No known problem was found. Ruled out 2 of 3 checks; 1 was left out by the cost limit. Only the problems the checks look for were checked, so this does not show that the process is healthy.",
             verdict.Text);
         Assert.Empty(verdict.FindingIds);
+    }
+
+    [Fact]
+    public void The_tally_counts_checks_whose_problem_cannot_occur_apart_from_checks_left_out()
+    {
+        var verdict = VerdictBuilder.Build(
+            [],
+            [Run(RuleOutcome.RuledOut), Run(RuleOutcome.NotApplicable), Run(RuleOutcome.Skipped, OutcomeReason.CostLimit), Run(RuleOutcome.Skipped, OutcomeReason.CostLimit)],
+            Heap);
+
+        Assert.StartsWith("No known problem was found. Ruled out 1 of 4 checks; 1 does not apply to this dump, and 2 were left out by the cost limit. ", verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -29,8 +40,7 @@ public sealed class VerdictBuilderTests
 
         Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 3 of 4 problems were not checked, because rules DM0002, DM0003 and DM0004 failed. "
-            + "Ruled out 1 of 4 problems; 3 not checked.",
+            "Inconclusive. No known problem was found, but 3 of 4 checks failed (DM0002, DM0003 and DM0004). Ruled out 1 of 4 checks.",
             verdict.Text);
     }
 
@@ -39,7 +49,7 @@ public sealed class VerdictBuilderTests
     {
         var verdict = VerdictBuilder.Build([], [.. Enumerable.Range(1, 5).Select(i => Run(RuleOutcome.Failed, id: $"DM000{i}"))], Heap);
 
-        Assert.StartsWith("Inconclusive. No known problem was found, but 5 of 5 problems were not checked, because rules DM0001, DM0002, DM0003 and 2 others failed.", verdict.Text, StringComparison.Ordinal);
+        Assert.StartsWith("Inconclusive. No known problem was found, but 5 of 5 checks failed (DM0001, DM0002, DM0003 and 2 others).", verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -49,7 +59,7 @@ public sealed class VerdictBuilderTests
 
         Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 1 of 2 problems were not checked, because the analysis was cancelled. Ruled out 1 of 2 problems; 1 not checked.",
+            "Inconclusive. No known problem was found, but 1 of 2 checks did not finish, because the analysis was cancelled. Ruled out 1 of 2 checks.",
             verdict.Text);
     }
 
@@ -58,13 +68,62 @@ public sealed class VerdictBuilderTests
     {
         var verdict = VerdictBuilder.Build(
             [],
-            [Run(RuleOutcome.Failed, OutcomeReason.EngineCrashed), Run(RuleOutcome.Cancelled, OutcomeReason.EngineCrashed), Run(RuleOutcome.Failed, id: "DM0005")],
+            [Run(RuleOutcome.Failed, OutcomeReason.EngineCrashed, title: "Async hang"), Run(RuleOutcome.Cancelled, OutcomeReason.EngineCrashed), Run(RuleOutcome.Failed, id: "DM0005")],
             Heap);
 
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 2 of 3 problems were not checked, because the analysis engine stopped, usually because the runtime's DAC "
-            + "crashed on a damaged dump, and 1 of 3 problems were not checked, because rule DM0005 failed. Ruled out 0 of 3 problems; 3 not checked. "
-            + "Analysing the dump again with only the rules that did not run may check them.",
+            "Inconclusive. No known problem was found, but 2 of 3 checks did not finish, because the analysis engine stopped, usually because the runtime's DAC "
+            + "crashed on a damaged dump, and 1 of 3 checks failed (DM0005). Ruled out 0 of 3 checks. "
+            + "Leaving out the check that stopped the engine (Async hang) can check the others.",
+            verdict.Text);
+    }
+
+    [Fact]
+    public void Without_a_check_that_stopped_the_engine_the_remedy_is_to_analyse_again()
+    {
+        var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Cancelled, OutcomeReason.EngineCrashed)], Heap);
+
+        Assert.EndsWith(" Ruled out 1 of 2 checks. Analysing the dump again may check them.", verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_check_cut_off_by_the_time_limit_says_that_a_longer_limit_can_check_it()
+    {
+        var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Cancelled, OutcomeReason.TimeLimit)], Heap);
+
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 1 of 2 checks did not finish, because the analysis ran past its time limit. Ruled out 1 of 2 checks. "
+            + "A longer time limit can check them.",
+            verdict.Text);
+    }
+
+    [Fact]
+    public void Checks_that_do_not_read_the_runtime_make_the_verdict_inconclusive_and_say_that_they_could_not_be_done()
+    {
+        var verdict = VerdictBuilder.Build(
+            [],
+            [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported), Run(RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported)],
+            Heap);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 2 of 3 checks could not be done, because they do not read this .NET runtime's data. Ruled out 1 of 3 checks.",
+            verdict.Text);
+    }
+
+    [Fact]
+    public void A_check_that_does_not_read_the_runtime_is_counted_apart_from_checks_the_dump_could_not_decide()
+    {
+        var verdict = VerdictBuilder.Build(
+            [Finding("F1", FindingRole.Cause, Confidence.High, Severity.High)],
+            [Run(RuleOutcome.Found), Run(RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump), Run(RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported)],
+            new HeapState(0.13, false));
+
+        Assert.Equal(VerdictKind.Diagnosed, verdict.Kind);
+        Assert.Equal(
+            "Sentence F1. 1 of 3 checks could not decide, so its problem may be present, because the dump does not hold the whole managed heap, so a heap walk can "
+            + "miss objects, and 1 of 3 checks could not be done, because it does not read this .NET runtime's data. To check them, capture a dump that includes "
+            + "the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
             verdict.Text);
     }
 
@@ -84,7 +143,7 @@ public sealed class VerdictBuilderTests
         var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Cause, Confidence.High, Severity.High)], [Run(RuleOutcome.Found), Run(RuleOutcome.Failed, id: "DM0002")], Heap);
 
         Assert.Equal(VerdictKind.Diagnosed, verdict.Kind);
-        Assert.Equal("Sentence F1. 1 of 2 problems were not checked, because rule DM0002 failed.", verdict.Text);
+        Assert.Equal("Sentence F1. 1 of 2 checks failed (DM0002).", verdict.Text);
     }
 
     [Fact]
@@ -134,13 +193,40 @@ public sealed class VerdictBuilderTests
     [InlineData(FindingRole.Symptom, Confidence.High, "It shows what went wrong, but no check found the cause.")]
     [InlineData(FindingRole.Contributing, Confidence.High, "It makes a failure worse or more likely, but no check found the cause.")]
     [InlineData(FindingRole.Separate, Confidence.High, "It is a problem of its own, and no check found the cause of a failure.")]
-    [InlineData(FindingRole.Info, Confidence.High, "It is a fact worth knowing, not a problem.")]
     public void A_best_lead_says_why_it_is_not_proven(FindingRole role, Confidence confidence, string why)
     {
         var verdict = VerdictBuilder.Build([Finding("F1", role, confidence, Severity.High)], [], Heap);
 
         Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
         Assert.Equal($"{(role == FindingRole.Cause ? "Likely cause" : "Best lead")}, not proven: Sentence F1. {why}", verdict.Text);
+    }
+
+    [Fact]
+    public void A_fact_worth_knowing_is_not_named_as_a_lead()
+    {
+        var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Info, Confidence.High, Severity.Info), Finding("F2", FindingRole.Info, Confidence.Low, Severity.Info)], [], Heap);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.Equal("No cause was found. A fact worth knowing: Sentence F1. There is 1 other finding.", verdict.Text);
+        Assert.Equal(["F1"], verdict.FindingIds);
+    }
+
+    [Fact]
+    public void A_fact_worth_knowing_also_says_which_checks_did_not_decide()
+    {
+        var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Info, Confidence.High, Severity.Info)], [Run(RuleOutcome.Found), Run(RuleOutcome.Failed, id: "DM0002")], Heap);
+
+        Assert.Equal("No cause was found. A fact worth knowing: Sentence F1. 1 of 2 checks failed (DM0002).", verdict.Text);
+    }
+
+    [Fact]
+    public void A_fact_worth_knowing_does_not_lead_over_a_weaker_finding_of_a_problem()
+    {
+        var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Info, Confidence.High, Severity.High), Finding("F2", FindingRole.Separate, Confidence.Low, Severity.Low)], [], Heap);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.StartsWith("Best lead, not proven: Sentence F2. ", verdict.Text, StringComparison.Ordinal);
+        Assert.Equal(["F2"], verdict.FindingIds);
     }
 
     [Theory]
@@ -191,7 +277,7 @@ public sealed class VerdictBuilderTests
     }
 
     [Fact]
-    public void A_diagnosis_also_says_which_problems_the_dump_could_not_decide()
+    public void A_diagnosis_also_says_which_checks_the_dump_could_not_decide()
     {
         var verdict = VerdictBuilder.Build(
             [Finding("F1", FindingRole.Cause, Confidence.High, Severity.High)],
@@ -200,13 +286,13 @@ public sealed class VerdictBuilderTests
 
         Assert.Equal(VerdictKind.Diagnosed, verdict.Kind);
         Assert.Equal(
-            "Sentence F1. 2 of 3 problems could not be checked fully and may be present, because the dump does not hold the whole managed heap, so a heap walk can miss "
-            + "objects. To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
+            "Sentence F1. 2 of 3 checks could not decide, so their problems may be present, because the dump does not hold the whole managed heap, so a heap walk can "
+            + "miss objects. To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
             verdict.Text);
     }
 
     [Fact]
-    public void A_best_lead_also_says_which_problems_the_dump_could_not_decide()
+    public void A_best_lead_also_says_which_checks_the_dump_could_not_decide()
     {
         var verdict = VerdictBuilder.Build(
             [Finding("F1", FindingRole.Cause, Confidence.Medium, Severity.High), Finding("F2", FindingRole.Symptom, Confidence.High, Severity.High)],
@@ -215,7 +301,7 @@ public sealed class VerdictBuilderTests
 
         Assert.Equal(
             "Likely cause, not proven: Sentence F1. The evidence fits it, but does not rule out every other explanation. There is 1 other finding. "
-            + "1 of 2 problems could not be checked fully and may be present, because the dump lacks the contents of some objects, such as parts of large arrays "
+            + "1 of 2 checks could not decide, so its problem may be present, because the dump lacks the contents of some objects, such as parts of large arrays "
             + "that were never written.",
             verdict.Text);
     }
@@ -242,10 +328,10 @@ public sealed class VerdictBuilderTests
         "X64",
         error is null ? [] : [new RuntimeSummary(RuntimeKind.Core, "11.0.0", null, "/usr/share/dotnet/libcoreclr.so", null, [], null, null, null, null, null, error.Message, error.Code)]);
 
-    private static RuleRun Run(RuleOutcome outcome, OutcomeReason? reason = null, string id = "DM0001") => new()
+    private static RuleRun Run(RuleOutcome outcome, OutcomeReason? reason = null, string id = "DM0001", string title = "t") => new()
     {
         RuleId = id,
-        Title = "t",
+        Title = title,
         Problem = "p",
         Cost = RuleCost.Stacks,
         HelpUri = new Uri("https://example.com"),
