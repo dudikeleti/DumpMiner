@@ -1716,7 +1716,7 @@ that no root reaches are not listed (`live` false, `roots` and `referrers` null)
 | `--json` | Same as `--format json` ([`referrer-report.schema.json`](../schemas/0.2/referrer-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--type <name>` | List only the referrers of this type, by its full name as `byType` gives it. Every referrer is still counted by type. |
-| `--skip <n>` | Skip this many referrers, to list the next page. Default: 0. |
+| `--skip <n>` | Leave out this many referrers first. Default: 0. |
 | `--top <n>` | List at most this many referrers; 0 lists all. Default: 50. |
 
 It builds the heap's reference graph as `roots` does, takes the same DAC and
