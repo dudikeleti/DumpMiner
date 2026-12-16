@@ -306,12 +306,14 @@ public sealed class HeapVerification
     }
 
     /// <summary>
-    /// A corruption ClrMD reports, kept unless it is about sync blocks and the table that was read says otherwise: on
-    /// Linux .NET 11 dumps ClrMD reads no sync block, so every header that holds an index looks wrong to it.
+    /// A corruption ClrMD reports, kept unless it is about sync blocks and the table that was read from the runtime's
+    /// own data, through its data access library or its data descriptor, says otherwise: on .NET 11 dumps from Linux and
+    /// macOS ClrMD reads no sync block, so every header that holds an index looks wrong to it.
     /// </summary>
     private static (ObjectCorruption Corruption, int? TableIndex)? Corrected(ObjectCorruption corruption, SyncBlockTable table)
     {
-        if (corruption.Kind is not (ObjectCorruptionKind.SyncBlockMismatch or ObjectCorruptionKind.SyncBlockZero) || table.Source != Analysis.SyncBlockSource.DataAccessLibrary)
+        if (corruption.Kind is not (ObjectCorruptionKind.SyncBlockMismatch or ObjectCorruptionKind.SyncBlockZero) ||
+            table.Source is not (Analysis.SyncBlockSource.DataAccessLibrary or Analysis.SyncBlockSource.DataDescriptor))
         {
             return (corruption, corruption.ClrSyncBlockIndex > 0 ? corruption.ClrSyncBlockIndex : null);
         }
