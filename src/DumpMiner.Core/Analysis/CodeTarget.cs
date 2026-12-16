@@ -161,7 +161,7 @@ internal sealed record CodeTarget(ClrModule Module, CodeItem Item, EntityHandle?
         {
             if (token == typeToken && runtime.GetTypeByMethodTable(methodTable) is { } type)
             {
-                return type.Methods.FirstOrDefault(m => m.MetadataToken == methodToken);
+                return type.DefinedMethod(methodToken);
             }
         }
 
