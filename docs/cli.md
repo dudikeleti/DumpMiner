@@ -471,7 +471,10 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   an `unwindNote` that says why, and no frame past it is shown. The outermost
   managed frame has `no-caller-registers` when native code called it and neither
   a transition frame nor precompiled unwind information gives the caller's
-  registers, as for an entry point compiled at run time.
+  registers, as for an entry point compiled at run time. On Windows, the
+  runtime's walk of a thread whose stack overflowed lists no managed frame: its
+  native frames end at the exception dispatcher, whose caller, the managed code
+  that overflowed, gives it `managed-code-not-listed`.
 
 The corpus tests compare every native frame of every thread of every corpus dump
 with the platform's native debugger, by instruction and stack pointer: of Linux
