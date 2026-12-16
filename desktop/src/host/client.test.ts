@@ -228,6 +228,21 @@ describe('HostClient', () => {
         expect(host.sent.some((m) => m.method === '$/cancelRequest')).toBe(false);
     });
 
+    it('sends nothing once the host is stopped, not even a cancel that was on its way', async () => {
+        const host = new FakeHost();
+        const client = await HostClient.connect(host);
+        const abort = new AbortController();
+
+        const opening = client.open('/dumps/a.dmp', abort.signal).catch((error: unknown) => error);
+        await host.next('open');
+        abort.abort();
+        await client.stop();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(await opening).toBeInstanceOf(HostUnavailableError);
+        expect(host.sent.some((m) => m.method === '$/cancelRequest')).toBe(false);
+    });
+
     it('fails the requests still waiting when the host ends, and every later one', async () => {
         const host = new FakeHost();
         const client = await HostClient.connect(host);
