@@ -214,7 +214,7 @@
             "type": "integer"
           },
           "waiting": {
-            "description": "Number of threads waiting to take the monitor: from MonitorHeld up to .NET 10, from the state of Lock from .NET 11; null when neither says.",
+            "description": "Number of threads waiting to take the monitor: from MonitorHeld up to .NET 10; from .NET 11, where a waiting thread waits on Lock, from its state, and 0 when the sync block has none. Null when neither says.",
             "type": [
               "integer",
               "null"
