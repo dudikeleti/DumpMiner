@@ -101,7 +101,7 @@ code,
 h1,
 h2,
 .verdict .sentence,
-.diff-verdict,
+.diff-verdict .lead,
 .figure,
 .drop .big {
     font-family: var(--font-display);
@@ -527,6 +527,8 @@ p.elapsed {
     padding: 0;
     text-decoration: underline;
     font-size: inherit;
+    /* A link's words that wrap line up with the text around them, as a link's would. */
+    text-align: start;
 }
 
 /* Two classes, to win over the plain list's margins and padding. */
@@ -722,6 +724,12 @@ ul.chips {
     font-weight: var(--weight-strong);
 }
 
+/* A view the dump cannot fill: dimmed like any control that does nothing, and no pointer that offers a press. */
+.react-aria-Tab[data-disabled] {
+    color: var(--text-disabled);
+    cursor: default;
+}
+
 .react-aria-Tab[data-focus-visible],
 .react-aria-TabPanel[data-focus-visible] {
     outline: 2px solid var(--focus-ring);
@@ -827,13 +835,18 @@ ul.parts ul.parts {
     gap: 0.25rem;
 }
 
+/* The verdict's first sentence is its headline, at display size on a line of its own; the rest names the types and the
+   chain, which the sections below show again, so it reads at the size of text. */
 .diff-verdict {
-    font-size: var(--fs-5);
-    line-height: 1.3;
+    font-size: var(--fs-3);
+    line-height: 1.45;
 }
 
-/* The verdict's first sentence is its headline; the rest names the types and the chain. */
 .diff-verdict .lead {
+    display: block;
+    margin-block-end: 0.35rem;
+    font-size: var(--fs-5);
+    line-height: 1.3;
     font-weight: var(--weight-strong);
 }
 
@@ -864,7 +877,8 @@ details.others > summary {
     margin: 0.5rem 0;
 }
 
-.table-wrap:focus-visible {
+.table-wrap:focus-visible,
+summary:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
@@ -919,21 +933,51 @@ table.changes tr.growing > th {
     background: var(--warn-wash);
 }
 
-/* The expert view: the switch in the header, and what only it shows. */
+/*
+ * The expert view: the switch in the header, and what only it shows. It looks like the switches in Settings, so that
+ * on reads as on and not as a button to press: never filled like the screen's main action.
+ */
 .expert-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
     font: inherit;
     font-size: var(--fs-2);
     color: var(--claim);
     background: transparent;
     border: 1px solid var(--claim);
     border-radius: 4px;
-    padding: 0.15rem 0.7rem;
+    padding: 0.15rem 0.6rem;
     cursor: pointer;
 }
 
-.expert-toggle[data-selected] {
-    color: var(--text-on-claim);
+.expert-toggle .track {
+    position: relative;
+    inline-size: 1.7rem;
+    block-size: 0.95rem;
+    flex: none;
+    border-radius: 1rem;
+    background: var(--edge);
+}
+
+.expert-toggle .track::after {
+    content: '';
+    position: absolute;
+    inset-block-start: 0.125rem;
+    inset-inline-start: 0.125rem;
+    inline-size: 0.7rem;
+    block-size: 0.7rem;
+    border-radius: 50%;
+    background: var(--surface-page);
+    transition: transform 0.15s;
+}
+
+.expert-toggle[data-selected] .track {
     background: var(--claim);
+}
+
+.expert-toggle[data-selected] .track::after {
+    transform: translateX(0.75rem);
 }
 
 .expert-toggle[data-focus-visible] {
@@ -1024,7 +1068,14 @@ kbd {
     outline: none;
 }
 
+/* The item Enter runs: a fill alone is too faint to tell it from the rest in every theme. */
 .palette-items .react-aria-MenuItem[data-focused] {
+    background: var(--surface-sunken);
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}
+
+.palette-items .react-aria-MenuItem[data-hovered] {
     background: var(--surface-sunken);
 }
 
@@ -1272,7 +1323,8 @@ pre.sent:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .switch .track::after {
+    .switch .track::after,
+    .expert-toggle .track::after {
         transition: none;
     }
 }
@@ -1462,7 +1514,8 @@ pre.stored-json {
 
     .meter > span,
     .download-bar .fill,
-    .switch .track::after {
+    .switch .track::after,
+    .expert-toggle .track::after {
         forced-color-adjust: none;
         background: CanvasText;
     }
@@ -1472,14 +1525,15 @@ pre.stored-json {
     .react-aria-RadioButton[data-selected] .mark::after,
     .palette-items .react-aria-MenuItem[data-focused],
     .model-item:is([data-focused], [data-hovered]),
-    .expert-toggle[data-selected] {
+    .expert-toggle[data-selected] .track {
         forced-color-adjust: none;
         color: HighlightText;
         background: Highlight;
         border-color: Highlight;
     }
 
-    .react-aria-SwitchButton[data-selected] .track::after {
+    .react-aria-SwitchButton[data-selected] .track::after,
+    .expert-toggle[data-selected] .track::after {
         background: HighlightText;
     }
 

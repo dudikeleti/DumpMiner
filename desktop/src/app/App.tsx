@@ -273,6 +273,7 @@ export function App() {
                     </Button>
                     <TooltipTrigger delay={400} closeDelay={0}>
                         <ToggleButton className="react-aria-ToggleButton expert-toggle" isSelected={expert} onChange={setExpert}>
+                            <span className="track" aria-hidden="true" />
                             Expert view
                         </ToggleButton>
                         <Tooltip className="tip" placement="bottom end" offset={6}>

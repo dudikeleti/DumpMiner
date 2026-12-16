@@ -302,6 +302,7 @@ FreedTypes.truncated                     generated
 GCHandleEntry.address                    dump-name
 GCHandleEntry.kind                       generated
 GCHandleEntry.referenceCount             dump-name
+GCHandleEntry.targetSize                 dump-name
 GCStopPoints.safePoints                  dump-name
 GcStateEvidence.heapCount                dump-name
 GcStateEvidence.isServerGC               dump-name
@@ -585,9 +586,11 @@ ObjectField.kind                         generated
 ObjectField.name                         dump-name
 ObjectField.objectType                   dump-name
 ObjectField.offset                       dump-name
+ObjectField.storedName                   dump-name
 ObjectField.structNote                   generated
 ObjectField.token                        dump-name
 ObjectField.type                         dump-name
+ObjectField.typeMethodTable              dump-name
 ObjectField.value                        dump-name
 ObjectHeader.content                     generated
 ObjectHeader.finalizerSuppressed         dump-name
@@ -781,6 +784,10 @@ RuntimeDomain.loaderAllocator            dump-name
 RuntimeDomain.modules                    dump-name
 RuntimeDomain.name                       dump-name
 RuntimeDomain.sharesHeaps                generated
+RuntimeModule.address                    dump-name
+RuntimeModule.assemblyAddress            dump-name
+RuntimeModule.layout                     dump-name
+RuntimeModule.sizeBytes                  dump-name
 RuntimeSlot.code                         generated
 RuntimeSlot.entry                        dump-name
 RuntimeSlot.method                       dump-name
@@ -798,6 +805,7 @@ RuntimeSummary.managedHeapWalkable       generated
 RuntimeSummary.runtimeModulePath         path
 RuntimeSummary.threads                   generated
 RuntimeSummary.version                   dump-name
+RuntimeType.attributeFlags               dump-name
 RuntimeType.attributes                   dump-name
 RuntimeType.baseSize                     dump-name
 RuntimeType.canonicalMethodTable         dump-name

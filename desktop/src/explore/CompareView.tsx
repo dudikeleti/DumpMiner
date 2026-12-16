@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Button, FieldError, Form, Input, Label, SearchField, TextField } from 'react-aria-components';
 import type { ObjectComparison } from '../host/protocol';
-import { bytes, count, plural, shortName } from '../report/format';
+import { bytes, count, plural } from '../report/format';
+import { TypeName } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
@@ -51,7 +52,7 @@ export function CompareWith({ address, type }: { address: string; type: string |
                     {others.map((lock) => (
                         <li key={lock.lockObject.address}>
                             <PlaceLink to={comparePlace(address, lock.lockObject.address)}>Compare it with {lock.lockObject.address}</PlaceLink>, the other
-                            locked {shortName(lock.lockObject.type)}
+                            locked <TypeName type={lock.lockObject.type} />
                             {lock.owner !== null && <>, whose lock thread {lock.owner.managedThreadId} holds</>}
                         </li>
                     ))}
@@ -77,7 +78,9 @@ export function CompareWith({ address, type }: { address: string; type: string |
                     <SameType address={address} type={type} />
                 ) : (
                     <p>
-                        <Button onPress={() => setListed(true)}>List the other objects of its type</Button>{' '}
+                        <Button className="react-aria-Button quiet" onPress={() => setListed(true)}>
+                            List the other objects of its type
+                        </Button>{' '}
                         <span className="small mute">This walks the heap once, which takes a while on a large dump.</span>
                     </p>
                 ))}
@@ -100,7 +103,9 @@ export function CompareWith({ address, type }: { address: string; type: string |
                     <Label>Or paste the address of an object from elsewhere</Label>
                     <div className="row">
                         <Input spellCheck={false} autoComplete="off" />
-                        <Button type="submit">Compare</Button>
+                        <Button className="react-aria-Button quiet" type="submit">
+                            Compare
+                        </Button>
                     </div>
                     <FieldError />
                 </TextField>
@@ -118,7 +123,10 @@ function SameType({ address, type }: { address: string; type: string }) {
     return (
         <>
             <h4>
-                Other objects of type <span className="mono">{shortName(type)}</span>
+                Other objects of type{' '}
+                <span className="mono">
+                    <TypeName type={type} />
+                </span>
             </h4>
             <Answered answer={answer} query={query} doing="Listing the objects of its type">
                 {(report) => {
@@ -255,7 +263,14 @@ function Verdict({ report, left, right }: { report: ObjectComparison; left: Side
     if (compared === 'none') {
         return (
             <p>
-                These objects do not compare: a <span className="mono">{shortName(left.type)}</span> and a <span className="mono">{shortName(right.type)}</span>{' '}
+                These objects do not compare: a{' '}
+                <span className="mono">
+                    <TypeName type={left.type} />
+                </span>{' '}
+                and a{' '}
+                <span className="mono">
+                    <TypeName type={right.type} />
+                </span>{' '}
                 hold different kinds of things.
             </p>
         );
@@ -322,7 +337,12 @@ function Fields({ fields }: { fields: readonly FieldPair[] }) {
                             <tr key={`${pair.declaringType ?? ''}.${pair.name}.${String(i)}`} className={pair.equal === false ? 'differs' : undefined}>
                                 <th scope="row" className="mono">
                                     {pair.name}
-                                    {pair.declaringType !== null && <span className="small mute"> of {shortName(pair.declaringType)}</span>}
+                                    {pair.declaringType !== null && (
+                                        <span className="small mute">
+                                            {' '}
+                                            of <TypeName type={pair.declaringType} />
+                                        </span>
+                                    )}
                                 </th>
                                 <td>{pair.left === null ? <span className="mute">no such field</span> : <Value item={pair.left} quote />}</td>
                                 <td>{pair.right === null ? <span className="mute">no such field</span> : <Value item={pair.right} quote />}</td>

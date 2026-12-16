@@ -32,20 +32,24 @@ export function useSave<T>(write: (folder: string) => Promise<T>): [Saving<T>, (
 
 /**
  * Asks for the folder to save in: the system's folder dialog in the app; in a browser, which has none, its typed
- * path. `action` names what the button does, such as "Save the object".
+ * path. `action` names what the button does, such as "Save the object"; a `quiet` button leaves the fill to the page's
+ * first action.
  */
 export function FolderChoice({
     action,
     title,
     isDisabled,
     onFolder,
+    quiet = false,
 }: {
     action: string;
     /** The title of the folder dialog. */
     title: string;
     isDisabled: boolean;
     onFolder: (folder: string) => void;
+    quiet?: boolean;
 }) {
+    const className = quiet ? 'react-aria-Button quiet' : 'react-aria-Button';
     const [folder, setFolder] = useState('');
     if (inTauri()) {
         const choose = async () => {
@@ -55,7 +59,7 @@ export function FolderChoice({
             }
         };
         return (
-            <Button className="react-aria-Button" isDisabled={isDisabled} onPress={() => void choose()}>
+            <Button className={className} isDisabled={isDisabled} onPress={() => void choose()}>
                 {action}…
             </Button>
         );
@@ -79,7 +83,7 @@ export function FolderChoice({
                 <Label>Full path of a folder on this machine</Label>
                 <div className="row">
                     <Input spellCheck={false} autoComplete="off" placeholder="/home/me/saved" />
-                    <Button type="submit" isDisabled={isDisabled}>
+                    <Button className={className} type="submit" isDisabled={isDisabled}>
                         {action}
                     </Button>
                 </div>

@@ -2,8 +2,8 @@ import { Button, Label, ListBox, ListBoxItem, Popover, Select, SelectValue } fro
 import { useExpert } from '../app/expert';
 import type { Generation, HeapTally, Liveness } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { Breakable } from '../report/Breakable';
-import { bytes, count, shortName } from '../report/format';
+import { bytes, count } from '../report/format';
+import { TypeName } from '../report/names';
 import { PAGE, type HeapFilter } from './explore-session';
 import { Segmented } from './graphs/ViewSwitch';
 import { PlaceLink } from './links';
@@ -11,7 +11,10 @@ import { objectPlace, PART_WORDS, tabStart, typePlace, type HeapPlace } from './
 
 // Parts that the views of the heap share.
 
-/** Where in the heap the view is, from the list of types down; `type` is the type of the object shown, once known. */
+/**
+ * Where in the heap the view is, from the list of types down; `type` is the type of the object shown, once known. A
+ * view whose heading names it, such as the memory at an address, adds no crumb that would say it again.
+ */
 export function Crumbs({ place, type }: { place: HeapPlace; type: string | null }) {
     return (
         <nav aria-label="Where you are in the heap" className="crumbs small">
@@ -23,22 +26,18 @@ export function Crumbs({ place, type }: { place: HeapPlace; type: string | null 
                     <li aria-current={place.kind === 'objects' ? 'page' : undefined}>
                         {place.kind === 'objects' ? (
                             <span className="mono">
-                                <Breakable text={shortName(type)} />
+                                <TypeName type={type} />
                             </span>
                         ) : (
-                            <PlaceLink to={typePlace(type)}>{shortName(type)}</PlaceLink>
+                            <PlaceLink to={typePlace(type)}>
+                                <TypeName type={type} />
+                            </PlaceLink>
                         )}
                     </li>
                 )}
                 {place.kind === 'object' && (
                     <li aria-current="page">
                         <span className="mono">{place.address}</span>
-                    </li>
-                )}
-                {place.kind === 'whatif' && <li aria-current="page">What a fix would free</li>}
-                {place.kind === 'memory' && (
-                    <li aria-current="page">
-                        Memory at <span className="mono">{place.address}</span>
                     </li>
                 )}
                 {place.kind === 'compare' && (

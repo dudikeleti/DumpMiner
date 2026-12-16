@@ -104,7 +104,7 @@ public static class MarkdownRuntimeWriter
             writer.WriteLine($"- Module: {module.Address}{(module.File is { } file ? $" ({Escape(file)})" : string.Empty)}");
         }
 
-        writer.WriteLine(string.Create(Invariant, $"- Base size: {type.BaseSize:N0} bytes{(type.ComponentSize > 0 ? $", {type.ComponentSize:N0} per element" : string.Empty)}; {(type.ContainsPointers ? "holds" : "holds no")} references"));
+        writer.WriteLine(string.Create(Invariant, $"- Base size: {type.BaseSize:N0} bytes (0x{type.BaseSize:x}){(type.ComponentSize > 0 ? $", {type.ComponentSize:N0} per element" : string.Empty)}; {(type.ContainsPointers ? "holds" : "holds no")} references"));
         if (type.Methods is { } methods)
         {
             writer.WriteLine(string.Create(Invariant, $"- Methods: {methods:N0}; interfaces in the interface map: {type.InterfaceCount:N0}"));

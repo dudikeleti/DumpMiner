@@ -1,5 +1,5 @@
 import type { ReproducedFrame, ReproduceReport } from '../host/protocol';
-import { bytes, plural, shortName } from '../report/format';
+import { bytes, csharpNames, plural, type Names } from '../report/format';
 
 const TIERS: Record<NonNullable<ReproducedFrame['tier']>, string> = {
     untiered: 'compiled once, without tiering',
@@ -23,16 +23,16 @@ export function tierWords(frame: ReproducedFrame): string {
 }
 
 /** Whether the exception came back, and from which frame; and whether a fixed build stopped it. */
-export function verdictWords(report: ReproduceReport): string {
-    const exception = report.exception === null ? 'the dump’s exception' : shortName(report.exception.type);
+export function verdictWords(report: ReproduceReport, names: Names = csharpNames): string {
+    const exception = report.exception === null ? 'the dump’s exception' : names.type(report.exception.type);
     const again = report.frames.filter((f) => f.outcome === 'reproduced');
     const first = again.at(-1);
     const reproduced =
         first === undefined
             ? `No frame threw ${exception} again, so the rerun does not reproduce the failure.`
             : again.length === 1
-              ? `Frame ${String(first.index)}, ${shortName(first.method.name)}, threw ${exception} again with the dump’s state: the failure reproduces outside the process.`
-              : `${String(again.length)} frames threw ${exception} again with the dump’s state, the outermost frame ${String(first.index)}, ${shortName(first.method.name)}: the failure reproduces outside the process.`;
+              ? `Frame ${String(first.index)}, ${names.member(first.method.name)}, threw ${exception} again with the dump’s state: the failure reproduces outside the process.`
+              : `${String(again.length)} frames threw ${exception} again with the dump’s state, the outermost frame ${String(first.index)}, ${names.member(first.method.name)}: the failure reproduces outside the process.`;
     const fixed = report.fixConfirmed === null ? '' : report.fixConfirmed ? ' The fixed build no longer throws it.' : ' The fixed build still throws it.';
     return `${reproduced}${fixed}`;
 }

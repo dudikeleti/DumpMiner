@@ -1,12 +1,12 @@
 import { open as chooseFiles } from '@tauri-apps/plugin-dialog';
-import { Breakable } from '../report/Breakable';
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useExpert } from '../app/expert';
 import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-components';
 import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/protocol';
 import { isFullPath } from '../host/paths';
 import { inTauri } from '../host/tauri-transport';
-import { bytes, count, plural, rootKind, rootName, shortName, when } from '../report/format';
+import { bytes, count, plural, rootKind, rootName, when } from '../report/format';
+import { MemberName, TypeName } from '../report/names';
 import {
     MAX_DUMPS,
     againstFileTimes,
@@ -63,7 +63,7 @@ const ORDER_SAID: Record<ListOrder, string> = {
     recorded: 'DumpMiner lists them oldest first, by the time each dump records.',
     'file times':
         'These dumps do not record when they were written, so DumpMiner lists them oldest first by when their files were written: A is the first. Copying a file changes its time, so if these files are copies, check the order; Earlier and Later move a dump.',
-    names: 'These dumps do not record when they were written, so DumpMiner lists them in the order of their names, numbers counted as numbers (2 before 10): A is the first. Check that this is the order they were taken; Earlier and Later move a dump.',
+    names: 'These dumps do not record when they were written, and their file times cannot tell them apart, so DumpMiner lists them in the order of their names, numbers counted as numbers (2 before 10): A is the first. A name does not say when a dump was taken, so say the order before comparing: move a dump with Earlier or Later, or keep this order.',
     yours: 'These dumps do not record when they were written, so they are in the order you put them, oldest first: A is the first dump taken. Earlier and Later move a dump.',
 };
 
@@ -258,6 +258,13 @@ export function CompareView({ session }: { session: CompareSession }) {
                     </Form>
                 )}
                 {state.addError !== null && <Failure title={`${fileName(state.addError.path)} was not added`} failure={state.addError} />}
+                {session.orderToSay && (
+                    <div className="setup-actions">
+                        <Button className="react-aria-Button quiet" isDisabled={!idle} onPress={() => session.keepOrder()}>
+                            They were taken in this order
+                        </Button>
+                    </div>
+                )}
                 <div className="memory-status">
                     <Button isDisabled={!session.canCompare} onPress={() => void session.compare()}>
                         Compare {state.dumps.length >= 2 ? plural(state.dumps.length, 'dump') : 'dumps'}
@@ -354,7 +361,7 @@ export function DiffResult({ report }: { report: DiffReport }) {
                 </>
             )}
             <h3>Types whose live objects changed</h3>
-            <Changes label="types" rows={types.items} dumps={report.dumps.length} name={drawn?.graph === true ? TypeLinkName : TypeName} drawn={drawn} />
+            <Changes label="types" rows={types.items} dumps={report.dumps.length} name={drawn?.graph === true ? TypeLinkName : TypeRowName} drawn={drawn} />
             {owners === null && (
                 <p className="small mute">
                     <GrowthRule report={report} />
@@ -455,11 +462,11 @@ function withDepth(items: readonly OwnerChange[]): (OwnerChange & { depth: numbe
     });
 }
 
-function TypeName({ row }: { row: Change }) {
+function TypeRowName({ row }: { row: Change }) {
     const type = (row as TypeChange).type;
     return (
-        <span className="mono" title={type}>
-            <Breakable text={shortName(type)} />
+        <span className="mono">
+            <TypeName type={type} />
         </span>
     );
 }
@@ -479,8 +486,8 @@ function ChainChartName({ row }: { row: Change }) {
             {name !== null && (
                 <>
                     {' '}
-                    <span className="mono" title={name}>
-                        <Breakable text={shortName(name)} />
+                    <span className="mono">
+                        <MemberName name={name} />
                     </span>
                 </>
             )}
@@ -490,7 +497,9 @@ function ChainChartName({ row }: { row: Change }) {
                     return (
                         <li key={index}>
                             {step.field !== null && <span className="mute mono">.{step.field} </span>}→{' '}
-                            <PlaceLink to={typePlace(step.type)}>{shortName(step.type)}</PlaceLink>
+                            <PlaceLink to={typePlace(step.type)}>
+                                <TypeName type={step.type} />
+                            </PlaceLink>
                             {gloss !== null && <span className="small mute">: {gloss}</span>}
                         </li>
                     );
@@ -503,7 +512,7 @@ function ChainChartName({ row }: { row: Change }) {
                         <span key={type.type}>
                             {index === 0 ? '' : index === grew.length - 1 ? ' and ' : ', '}
                             <span className="mono">
-                                <Breakable text={shortName(type.type)} />
+                                <TypeName type={type.type} />
                             </span>{' '}
                             {signed(type.countDelta, count)}
                         </span>
@@ -518,7 +527,11 @@ function ChainChartName({ row }: { row: Change }) {
 /** A type's name as a link to its objects in the dump of the report. */
 function TypeLinkName({ row }: { row: Change }) {
     const type = (row as TypeChange).type;
-    return <PlaceLink to={typePlace(type)}>{shortName(type)}</PlaceLink>;
+    return (
+        <PlaceLink to={typePlace(type)}>
+            <TypeName type={type} />
+        </PlaceLink>
+    );
 }
 
 function OwnerName({ row }: { row: Change }) {
@@ -533,8 +546,8 @@ function OwnerName({ row }: { row: Change }) {
                 <span className="mute">
                     <span className="small">{rootKind(owner.root.kind)}</span>{' '}
                     {name !== null && (
-                        <span className="mono" title={name}>
-                            <Breakable text={shortName(name)} />
+                        <span className="mono">
+                            <MemberName name={name} />
                         </span>
                     )}{' '}
                     →{' '}
@@ -542,8 +555,8 @@ function OwnerName({ row }: { row: Change }) {
             )}
             {owner.depth > 0 && last?.field !== null && last?.field !== undefined && <span className="mute mono">.{last.field} → </span>}
             {last !== undefined && (
-                <span className="mono" title={last.type}>
-                    <Breakable text={shortName(last.type)} />
+                <span className="mono">
+                    <TypeName type={last.type} />
                 </span>
             )}
             {gloss !== null && <span className="small mute">: {gloss}</span>}

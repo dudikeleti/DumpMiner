@@ -3,14 +3,15 @@ import { Button, Form, Input, Label, Tab, TabList, TabPanel, Tabs, TextField } f
 import { useExpert } from '../app/expert';
 import type { DecompileReport, ILInstruction, ILToNative, MethodReport, NativeInstruction } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { count, plural, shortName } from '../report/format';
-import { Answered, Incomplete } from './Answered';
+import { count, plural } from '../report/format';
+import { MemberName } from '../report/names';
+import { Answered, Incomplete, NOT_FOUND } from './Answered';
 import { ilLabel, SHOWN, sourceOf } from './il';
 import { IL, type ILMark } from './ILView';
 import { JitView } from './JitView';
 import { useAnswer, useExplorer, useKept } from './context';
 import { lexCSharp, type CSharpKind } from './csharp';
-import { ask } from './explore-session';
+import { ask, type Answer } from './explore-session';
 import { MethodLink, PlaceLink } from './links';
 import { codePlace, isAddress } from './places';
 import { Breakable } from '../report/Breakable';
@@ -34,7 +35,6 @@ const OFFERED = 20;
 
 function CodeStart() {
     const explorer = useExplorer();
-    const [text, setText] = useState('');
     const opened = explorer?.session?.openedMethods() ?? [];
     return (
         <>
@@ -55,24 +55,40 @@ function CodeStart() {
                 </>
             )}
             <Running />
-            <Form
-                className="code-open"
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    const target = text.trim();
-                    if (target !== '') {
-                        explorer?.go(codePlace(target));
-                    }
-                }}
-            >
-                <TextField value={text} onChange={setText}>
-                    <Label>Or paste a method's address, or a type's full name for the type's C#</Label>
-                    <Input className="react-aria-Input mono" />
-                </TextField>
-                <Button type="submit">Open</Button>
-            </Form>
+            <CodeOpen label="Or paste a method's address, or a type's full name for the type's C#" initial="" />
         </>
     );
+}
+
+/** The field that opens a method or a type by what the user types. */
+function CodeOpen({ label, initial }: { label: string; initial: string }) {
+    const explorer = useExplorer();
+    const [text, setText] = useState(initial);
+    return (
+        <Form
+            className="code-open"
+            onSubmit={(event) => {
+                event.preventDefault();
+                const target = text.trim();
+                if (target !== '') {
+                    explorer?.go(codePlace(target));
+                }
+            }}
+        >
+            <TextField value={text} onChange={setText}>
+                <Label>{label}</Label>
+                <Input className="react-aria-Input mono" />
+            </TextField>
+            <Button type="submit">Open</Button>
+        </Form>
+    );
+}
+
+/** After a method or type the dump does not have, the text that named it, to correct it. */
+function Correct({ target, failed }: { target: string; failed: Answer<unknown> }) {
+    return failed.status === 'failed' && NOT_FOUND.has(failed.code ?? '') ? (
+        <CodeOpen key={target} label="Correct the address or the name, or paste another" initial={target} />
+    ) : null;
 }
 
 /** The method each distinct stack was running, innermost managed frame first, as the threads report groups them. */
@@ -116,9 +132,12 @@ function MethodCode({ address }: { address: string }) {
     const query = ask.method(address);
     const answer = useAnswer(explorer?.session ?? null, query);
     return (
-        <Answered answer={answer} query={query} doing="Reading the method">
-            {(report) => <Method key={address} report={report} address={address} />}
-        </Answered>
+        <>
+            <Answered answer={answer} query={query} doing="Reading the method">
+                {(report) => <Method key={address} report={report} address={address} />}
+            </Answered>
+            <Correct target={address} failed={answer} />
+        </>
     );
 }
 
@@ -221,7 +240,7 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                             {' '}
                                             to{' '}
                                             <span className="mono">
-                                                <Breakable text={shortName(callee)} />
+                                                <MemberName name={callee} />
                                             </span>
                                         </>
                                     )}
@@ -290,16 +309,24 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     />
                 </TabPanel>
             </Tabs>
-            {expert && (
-                <Sos
-                    commands={[
-                        `ip2md ${address}`,
-                        ...['dumpil', 'u', 'dumpmd', 'ehinfo', 'gcinfo'].map((command) => `${command} ${method.methodDesc ?? address}`),
-                    ]}
-                />
-            )}
+            {expert && <Sos {...methodSos(method.methodDesc ?? address, fromFrame ? address : null, hot !== undefined)} />}
         </>
     );
+}
+
+/**
+ * The SOS commands that show a method, each given what it reads: ip2md an address in the method's native code, the
+ * others its MethodDesc. A method with no native code has no EH or GC information and nothing to disassemble, and u
+ * runs in WinDbg and cdb only.
+ */
+export function methodSos(methodDesc: string, instructionPointer: string | null, compiled: boolean): { commands: string[]; note?: string } {
+    const commands = [
+        ...(instructionPointer === null ? [] : [`ip2md ${instructionPointer}`]),
+        `dumpmd ${methodDesc}`,
+        `dumpil ${methodDesc}`,
+        ...(compiled ? [`ehinfo ${methodDesc}`, `gcinfo ${methodDesc}`, `u ${methodDesc}`] : []),
+    ];
+    return compiled ? { commands, note: 'u runs in WinDbg and cdb, not in dotnet-dump.' } : { commands };
 }
 
 function mappingWords(mapping: ILToNative): string {
@@ -433,9 +460,12 @@ function CSharp({ target, method = false, frame = null }: { target: string; meth
     const query = ask.decompile(target);
     const answer = useAnswer(explorer?.session ?? null, query);
     return (
-        <Answered answer={answer} query={query} doing="Decompiling">
-            {(report) => <Decompiled report={report} method={method} frame={frame} />}
-        </Answered>
+        <>
+            <Answered answer={answer} query={query} doing="Decompiling">
+                {(report) => <Decompiled report={report} method={method} frame={frame} />}
+            </Answered>
+            {!method && <Correct target={target} failed={answer} />}
+        </>
     );
 }
 

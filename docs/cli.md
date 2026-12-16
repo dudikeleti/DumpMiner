@@ -695,7 +695,8 @@ DAC and symbol options as `analyze`, and exits like `retained`.
 
 Shows the GC handles of the dump, every one counted by kind, then one page of
 them in the order of the runtime's handle table: each handle's address, kind
-and the object it refers to; for a dependent handle, the object it keeps alive
+and the object it refers to, with the object's size as SOS `gchandles` prints
+it (`targetSize`); for a dependent handle, the object it keeps alive
 for as long as its own object lives (none once that object was let go of); for
 a reference-counted handle, its count. Strong and pinned handles keep their
 objects alive, and a pinned one keeps its object from moving; `roots` shows
@@ -865,7 +866,12 @@ Shows, for each GC heap, the last allocation it could not make room for, as SOS
 `analyzeoom`: the reason, what the garbage collector failed to get from the
 operating system and how many bytes, whether it was for the large object heap,
 the size asked for, the commit space available at the time and the collection
-it happened in; or that no heap recorded one. The reasons are `budget`,
+it happened in; or that no heap recorded one. The runtime records the heap only
+with a failure to get memory: with failure `none`, `largeObjectHeap` is null and
+the Markdown report says what the size tells (85,000 bytes or more is for the
+large object heap unless the array was pinned or `GCLOHThreshold` raised that
+size). For the reason `budget` the runtime records an internal budget in place
+of the size asked for. The reasons are `budget`,
 `cant-commit`, `cant-reserve`, `large-object-segment`, `low-memory` and
 `unproductive-full-gc`; the failures `reserve-segment`, `commit-segment-begin`,
 `commit-ephemeral-segment`, `grow-table` and `commit-table`, or `none`. An
@@ -902,6 +908,7 @@ With `--type`, by its method table (`0x…`, as `types`, `objects`, `object`
 and `metadata` give it) or the full name of a loaded type as its metadata
 writes it, what the type's method table holds, as SOS `dumpmt -md` and
 `dumpclass` print it: its parent, module and token, base and element sizes,
+its metadata's type attributes (`attributeFlags`, `dumpclass`'s Class Attributes),
 whether it holds references and belongs to a collectible assembly, its method
 count, its instance, static and thread-static field counts, the EEClass
 (before .NET 9; from .NET 9 the runtime's data access library gives the
@@ -1284,11 +1291,16 @@ its type's method table, the module that defines the type and the type's
 metadata token (`0x02...`; none for an array), its header, and
 
 - for an object that is neither an array nor a string, its fields, those of its
-  base types included, each with its offset from the start of the object and
-  its metadata token (`0x04...`): a number, Boolean, character, enum or pointer
-  as its value (an enum also by its member's name), a reference as the address
-  and type of the object it references, and a struct held inline as its own
-  fields, `field.inner`, through three structs held in one another. A struct
+  base types included, each with its offset from the start of the object, its
+  metadata token (`0x04...`), its declared `type` and that type's method table
+  (`typeMethodTable`, as `dumpobj` prints it in `MT`; both null for a reference
+  of a generic type), and, for a property's backing field, which is named after
+  the property, the name as metadata stores it (`storedName`, such as
+  `<Balance>k__BackingField`, as `dumpobj` prints it): a number, Boolean,
+  character, enum or pointer as its value (an enum also by its member's name),
+  a reference as the address and type of the object it references, and a
+  struct held inline as its own fields, `field.inner`, through three structs
+  held in one another. A struct
   that is not listed as its fields is listed whole, `kind: struct`, with a
   `structNote` that says why: `no-fields` (its type has none, as the
   `VoidTaskResult` of a `Task` that returns nothing), `too-deep` (it lies inside

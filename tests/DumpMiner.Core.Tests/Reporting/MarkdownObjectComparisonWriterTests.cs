@@ -90,8 +90,10 @@ public sealed class MarkdownObjectComparisonWriterTests
     private static ObjectField Field(string? address = null, string? value = null, ObjectValueKind? kind = null) => new()
     {
         Name = "f",
+        StoredName = null,
         DeclaringType = null,
         Type = null,
+        TypeMethodTable = null,
         Offset = 8,
         Token = null,
         Kind = kind ?? (address is null ? ObjectValueKind.Value : ObjectValueKind.Reference),

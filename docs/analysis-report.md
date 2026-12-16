@@ -369,9 +369,18 @@ installed version. In .NET, `PublishedSchema` opens them.
 
 ### 1.0
 
-- The format of the last 0.2, which DumpMiner 2.0 writes, with only
-  `schemaVersion` and the schemas' `$id` changed. From this version on, a minor
-  version only adds.
+- The format of the last 0.2, which DumpMiner 2.0 writes, with
+  `schemaVersion`, the schemas' `$id` and the changes below. From this version
+  on, a minor version only adds.
+- `largeObjectHeap` of an out-of-memory record is null when the runtime did not
+  record the heap, which it records only with a failure to get memory (`failure`
+  other than `none`); it used to be `false` then.
+- An object's fields give `storedName`, the name metadata stores when it
+  differs (such as `<Balance>k__BackingField`), and `typeMethodTable`, the
+  method table of the field's declared type. A module gives `runtime`, what the
+  runtime keeps of it as SOS `clrmodules -v` prints it. A GC handle gives
+  `targetSize`, the size of its object. A type of the runtime view gives
+  `attributeFlags`, its metadata's type attributes.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2

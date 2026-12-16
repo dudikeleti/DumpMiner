@@ -8,7 +8,7 @@ import { setExpert } from '../app/expert';
 import type { HostClient } from '../host/client';
 import type { AsyncChain, AsyncReport, ThreadPoolReport } from '../host/protocol';
 import { ThreadsLists, ThreadsNav } from './AsyncViews';
-import { allBusy, awaitTree, chainGroups, duration, firesWords, methodWords, poolSummary, stateWords, typeWords } from './async-words';
+import { allBusy, awaitTree, chainGroups, duration, firesWords, methodWords, poolSummary, stateWords } from './async-words';
 import { ExploreContext, type Explorer } from './context';
 import { ask, ExploreSession, PAGE, type Query } from './explore-session';
 import { describePlace, Navigation, tabStart, threadsListPlace } from './places';
@@ -173,7 +173,7 @@ describe('the async calls', () => {
         expect(shown).toContain('1 async method call is in progress, in 1 chain of awaits. 2 tasks in all have not completed.');
         expect(shown).toContain('1QuoteClient.GetQuoteAsync1');
         expect(shown).toContain(
-            'Chain 1 (3 frames)a Task<Decimal> that its owner completes, such as a TaskCompletionSourceawaited by QuoteClient.GetQuoteAsync, suspended at an awaitwaited for by thread 4, which blocks until it completes: sync over async',
+            'A chain of awaits (3 links)a Task<decimal> that its owner completes, such as a TaskCompletionSourceawaited by QuoteClient.GetQuoteAsync, suspended at an awaitwaited for by thread 4, which blocks until it completes: sync over async',
         );
         expect(shown).toContain('Still referenced, by Shop.Quotes.QuoteClient.Pending.');
         expect(markup).toMatch(/role="radiogroup"[^>]*><span class="view-switch-label" id="[^"]+">Chains to list<\/span>/);
@@ -210,7 +210,7 @@ describe('the async calls', () => {
         const chains = { total: 1, skip: 0, truncated: false, items: [{ ...chain(1, []), frames, frameCount: 5, rooted: true }] };
         const { text } = await explorer([ask.async()], { asyncCalls: { ...report, chains } });
         expect(text(<ThreadsLists view="async" skip={0} />)).toContain(
-            'Chain 1 (5 frames)a Task<Decimal> that its owner completes, such as a TaskCompletionSourceawaited by QuoteClient.GetQuoteAsync, suspended at an await (2 calls)waited for by threads 4, 9, which block until it completes: sync over async, which holds those threads for as long as the awaits take',
+            'A chain of awaits (5 links)a Task<decimal> that its owner completes, such as a TaskCompletionSourceawaited by QuoteClient.GetQuoteAsync, suspended at an await (2 calls)waited for by threads 4, 9, which block until it completes: sync over async, which holds those threads for as long as the awaits take',
         );
     });
 
@@ -236,9 +236,8 @@ describe('the async calls', () => {
         expect(methodWords('Shop.Quotes.QuoteClient.<Prefetch>g__Load|4_0')).toBe('Load, a local function in QuoteClient.Prefetch');
         expect(methodWords('Shop.Pricing.PriceWatcher.Refresh')).toBe('PriceWatcher.Refresh');
         expect(methodWords('System.Threading.Tasks.Task+CancellationPromise<System.Decimal>+<>c.ctor>b__3_1')).toBe(
-            'a lambda in the constructor of Task+CancellationPromise<Decimal>',
+            'a lambda in the constructor of Task.CancellationPromise<decimal>',
         );
         expect(methodWords('Shop.Cache+<>c.<.cctor>b__9_0')).toBe('a lambda in the static constructor of Cache');
-        expect(typeWords('System.Threading.Tasks.Task<System.Collections.Generic.List<System.Int32>>')).toBe('Task<List<Int32>>');
     });
 });

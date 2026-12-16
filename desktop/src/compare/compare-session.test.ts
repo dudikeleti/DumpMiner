@@ -103,6 +103,12 @@ describe('CompareSession', () => {
         await tick();
         expect(session.getSnapshot()).toMatchObject({ beside: null, besideError: { message: 'Access denied' } });
         await session.add('/d/b.dmp');
+        // Ordered only by their names, which say nothing of when they were taken: the user says the order first.
+        expect(session.getSnapshot().order).toBe('names');
+        expect(session.orderToSay).toBe(true);
+        expect(session.canCompare).toBe(false);
+        session.keepOrder();
+        expect(session.getSnapshot().order).toBe('yours');
         expect(session.canCompare).toBe(true);
     });
 
@@ -154,6 +160,7 @@ describe('CompareSession', () => {
         const { client, session } = fake();
         await session.add('/d/b.dmp');
         await session.add('/d/c.dmp');
+        session.keepOrder();
         await session.compare();
 
         session.remove(0);
@@ -162,6 +169,20 @@ describe('CompareSession', () => {
         expect(handles(session)).toEqual(['h-own', 'h-/d/c.dmp']);
         expect(client.close).toHaveBeenCalledExactlyOnceWith('h-/d/b.dmp');
         expect(session.getSnapshot()).toMatchObject({ report, stale: true });
+    });
+
+    it('forgets why the last dump was not added once the list is moved or compared', async () => {
+        const { session } = fake();
+        await session.add('/d/b.dmp');
+        await session.add('/d/b.dmp');
+        expect(session.getSnapshot().addError?.message).toBe('This dump is in the list already.');
+        session.move(1, -1);
+        expect(session.getSnapshot().addError).toBeNull();
+
+        await session.add('/d/b.dmp');
+        expect(session.getSnapshot().addError).not.toBeNull();
+        await session.compare();
+        expect(session.getSnapshot().addError).toBeNull();
     });
 
     it('refuses a dump twice, by path or by the handle the host gives an open dump, and past the limit', async () => {
@@ -199,6 +220,7 @@ describe('CompareSession', () => {
     it('keeps the last result when a comparison fails or is stopped', async () => {
         const { client, session } = fake();
         await session.add('/d/b.dmp');
+        session.keepOrder();
         await session.compare();
 
         client.diff.mockRejectedValueOnce(

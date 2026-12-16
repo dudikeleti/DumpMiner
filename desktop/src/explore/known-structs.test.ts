@@ -72,8 +72,10 @@ describe('a struct of the base library read from its fields', () => {
 
 const field = (name: string, type: string | null, value: string | null, offset: number, kind: ObjectField['kind'] = 'value'): ObjectField => ({
     name,
+    storedName: null,
     declaringType: null,
     type,
+    typeMethodTable: null,
     offset,
     token: null,
     kind,

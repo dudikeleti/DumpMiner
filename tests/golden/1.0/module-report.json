@@ -38,7 +38,13 @@
       "imageBase": "0x7f3a80260000",
       "sizeBytes": 18175488,
       "inLoaderList": true,
-      "inRuntimeList": true
+      "inRuntimeList": true,
+      "runtime": {
+        "address": "0x7f3a80244000",
+        "assemblyAddress": "0x55d0c1ec3540",
+        "layout": "Mapped",
+        "sizeBytes": 18175488
+      }
     },
     {
       "name": "Shop.dll",
@@ -46,7 +52,13 @@
       "imageBase": "0x7f3aff784000",
       "sizeBytes": 327680,
       "inLoaderList": true,
-      "inRuntimeList": true
+      "inRuntimeList": true,
+      "runtime": {
+        "address": "0x7f3a8059be30",
+        "assemblyAddress": "0x55d0c1e981c0",
+        "layout": "Flat",
+        "sizeBytes": 316240
+      }
     }
   ],
   "modulesWithoutImage": [],

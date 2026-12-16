@@ -3,7 +3,8 @@ import { useExpert } from '../app/expert';
 import type { AsyncChain, AsyncReport, QueuedTimer, QueuedWorkItem, ThreadPoolReport, TimerReport } from '../host/protocol';
 import { Breakable } from '../report/Breakable';
 import { Sos } from '../report/Evidence';
-import { count, plural, shortName } from '../report/format';
+import { count, plural } from '../report/format';
+import { MemberName, TypeName } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import {
     alike,
@@ -300,7 +301,9 @@ function ThreadPool({ report }: { report: ThreadPoolReport }) {
                                                 )}
                                             </>
                                         ) : (
-                                            <ObjectLink address={item.address}>{shortName(item.type ?? item.address)}</ObjectLink>
+                                            <ObjectLink address={item.address}>
+                                                <TypeName type={item.type ?? item.address} />
+                                            </ObjectLink>
                                         )}
                                     </th>
                                     <td>
@@ -667,8 +670,8 @@ function AsyncView({ skip }: { skip: number }) {
                 label="Chains to list"
                 value={tasks ? 'all' : 'methods'}
                 options={[
-                    ['methods', 'With an async method'],
-                    ['all', 'Also tasks alone'],
+                    ['methods', 'Those through an async method'],
+                    ['all', 'Also tasks no async method awaits'],
                 ]}
                 onChange={(chosen) => {
                     setTasks(chosen === 'all');
@@ -738,7 +741,7 @@ function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number)
                                             <TypeLink type={method.stateMachineType} full />
                                         ) : (
                                             <span className="mono">
-                                                <Breakable text={shortName(method.method)} />
+                                                <MemberName name={method.method} />
                                             </span>
                                         )}
                                     </th>
@@ -782,9 +785,9 @@ function ChainGroups({ chains }: { chains: readonly AsyncChain[] }) {
                 return (
                     <li key={signature} className="async-chain" data-chains={same.map((c) => c.number).join(' ')}>
                         <p>
-                            <b>{same.length === 1 ? `Chain ${String(first.number)}` : `${String(same.length)} chains alike`}</b>{' '}
+                            <b>{same.length === 1 ? 'A chain of awaits' : `${String(same.length)} chains alike`}</b>{' '}
                             <span className="small mute">
-                                ({plural(first.frameCount, 'frame')}
+                                ({plural(first.frameCount, 'link')}
                                 {same.length === 1 ? '' : ' each'})
                             </span>
                         </p>
@@ -794,7 +797,7 @@ function ChainGroups({ chains }: { chains: readonly AsyncChain[] }) {
                             awaits={first.frames.some((f) => f.kind === 'state-machine' || f.kind === 'runtime-async')}
                         />
                         {first.frames.length < first.frameCount && (
-                            <p className="small mute">and {plural(first.frameCount - first.frames.length, 'more frame')}.</p>
+                            <p className="small mute">and {plural(first.frameCount - first.frames.length, 'more link')}.</p>
                         )}
                         <p className="small mute">{same.length === 1 ? rootWords(first) : rootedWords(same)}</p>
                     </li>

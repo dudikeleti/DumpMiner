@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Button, FieldError, Form, Input, Label, Text, TextField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { WhatIfReport } from '../host/protocol';
-import { bytes, count, plural, rootKind, rootName, shortName } from '../report/format';
+import { bytes, count, plural, rootKind, rootName, type Names } from '../report/format';
+import { useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
@@ -110,15 +111,16 @@ function AddCut({ cuts }: { cuts: readonly string[] }) {
     );
 }
 
-const ownerWords = (owner: WhatIfOwner): string => {
+const ownerWords = (owner: WhatIfOwner, names: Names): string => {
     const last = owner.steps.at(-1);
     const name = rootName(owner.root);
-    const root = name === null ? rootKind(owner.root.kind) : `${rootKind(owner.root.kind)} ${shortName(name)}`;
-    return last === undefined ? root : `${root} → ${shortName(last.type)}`;
+    const root = name === null ? rootKind(owner.root.kind) : `${rootKind(owner.root.kind)} ${names.member(name)}`;
+    return last === undefined ? root : `${root} → ${names.type(last.type)}`;
 };
 
 function Freed({ report, cuts }: { report: WhatIfReport; cuts: readonly string[] }) {
     const expert = useExpert();
+    const names = useNames();
     const [allOwners, setAllOwners] = useState(false);
     const { before, after, freed, owners } = report;
     const top = (owners?.items ?? []).filter((owner) => owner.parent === null);
@@ -179,7 +181,7 @@ function Freed({ report, cuts }: { report: WhatIfReport; cuts: readonly string[]
                     <ul className="plain owners-after">
                         {(allOwners ? top : top.slice(0, OWNERS_SHOWN)).map((owner) => (
                             <li key={owner.signature}>
-                                <span className="mono">{ownerWords(owner)}</span> keeps <b>{bytes(owner.retainedBytes)}</b> alive.{' '}
+                                <span className="mono">{ownerWords(owner, names)}</span> keeps <b>{bytes(owner.retainedBytes)}</b> alive.{' '}
                                 {expert && <span className="small mute mono">{owner.signature} </span>}
                                 <PlaceLink to={whatIfPlace([...cuts, `owner:${owner.signature}`])}>Cut it too</PlaceLink>
                             </li>
