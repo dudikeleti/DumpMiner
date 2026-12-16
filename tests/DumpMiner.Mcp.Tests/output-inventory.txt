@@ -218,6 +218,12 @@ ExtractedModules.folder                  path             # the new folder insid
 ExtractedModules.handle                  generated
 ExtractedModules.modulesWithoutImage     dump-name
 ExtractedModules.schemaVersion           generated
+FatalErrorEvidence.error                 generated
+FatalErrorEvidence.message               dump-text        # the message given to Environment.FailFast; withheld unless --include-exception-messages
+FatalErrorEvidence.osThreadId            dump-name
+FatalErrorEvidence.recursion             dump-name
+FatalErrorEvidence.recursionSource       generated
+FatalErrorEvidence.returnAddresses       generated
 FieldComparison.declaringType            dump-name
 FieldComparison.equal                    generated
 FieldComparison.name                     dump-name
@@ -415,7 +421,7 @@ MemoryView.schemaVersion                 generated
 MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
-MessageArgument.text                     dump-name
+MessageArgument.text                     dump-name        # an argument that quotes FatalErrorEvidence.message is withheld with it, and the sentence is rebuilt
 MetadataAssemblyReference.culture        dump-name
 MetadataAssemblyReference.loaded         generated
 MetadataAssemblyReference.name           dump-name

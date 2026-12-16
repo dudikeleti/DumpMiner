@@ -12,6 +12,7 @@ internal static class BuiltInRules
     [
         new ExceptionInFlightRule(),
         new UnhandledExceptionRule(),
+        new FatalErrorRule(),
         new DeadlockRule(),
         new LockContentionRule(),
         new BlockedFinalizerRule(),

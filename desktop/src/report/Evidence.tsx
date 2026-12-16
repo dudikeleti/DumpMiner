@@ -5,7 +5,7 @@ import type { AnalysisReport, Finding } from '../host/protocol';
 import { useExpert } from '../app/expert';
 import { bytes, count, duration, hresult, isUserFrame, plural, rootKind, rootName, shortName } from './format';
 import { stepGloss } from '../explore/chains';
-import { ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
+import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
 import { codePlace, threadsListPlace } from '../explore/places';
 import { CountedObjects, counterSos, leadOf } from './counted';
 
@@ -362,6 +362,68 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     )}
                 </>
             );
+        case 'fatal-error':
+            return (
+                <dl className="facts">
+                    <dt>What ended the process</dt>
+                    <dd>{fatalError(evidence.error)}</dd>
+                    <dt>Thread</dt>
+                    <dd>
+                        {evidence.thread !== null ? (
+                            <ThreadName of={evidence.thread} expert={expert} />
+                        ) : (
+                            `OS thread 0x${evidence.osThreadId.toString(16)}, which runs no managed code`
+                        )}
+                    </dd>
+                    {evidence.recursion.length > 0 && (
+                        <>
+                            <dt>{evidence.recursion.length === 1 ? 'Method that called itself' : 'Methods that called each other, in order'}</dt>
+                            <dd>
+                                <ol className="path-steps">
+                                    {evidence.recursion.map((method) => (
+                                        <li key={method} className="mono" title={method}>
+                                            <Breakable text={shortName(method)} />
+                                        </li>
+                                    ))}
+                                </ol>
+                            </dd>
+                            {evidence.recursionSource === 'return-addresses' && evidence.returnAddresses !== null && (
+                                <>
+                                    <dt>Read from</dt>
+                                    <dd>
+                                        {evidence.returnAddresses.toLocaleString('en-US')} return addresses on the stack: the stack walk stopped before the
+                                        recursion
+                                    </dd>
+                                </>
+                            )}
+                        </>
+                    )}
+                    {evidence.caller !== null && (
+                        <>
+                            <dt>{evidence.error === 'fail-fast' ? 'Called Environment.FailFast' : 'Called native code'}</dt>
+                            <dd>
+                                <MethodLink method={evidence.caller} />
+                            </dd>
+                        </>
+                    )}
+                    {evidence.nativeMethod !== null && (
+                        <>
+                            <dt>Through</dt>
+                            <dd>
+                                <MethodLink method={evidence.nativeMethod} />
+                            </dd>
+                        </>
+                    )}
+                    {evidence.message !== null && (
+                        <>
+                            <dt>Message</dt>
+                            <dd>
+                                <Breakable text={evidence.message} />
+                            </dd>
+                        </>
+                    )}
+                </dl>
+            );
         case 'activity':
             return (
                 <dl className="facts">
@@ -392,6 +454,15 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
 }
 
 type Awaited = Of<'async-calls'>['calls'][number]['awaits'];
+
+const FATAL_ERROR: Record<string, string> = {
+    'stack-overflow': 'A stack overflow',
+    'fail-fast': 'A call to Environment.FailFast',
+    'native-crash': 'A crash in native code',
+};
+
+/** What ended the process, in words; an error a later version names is said to be unknown here. */
+const fatalError = (error: string): string => FATAL_ERROR[error] ?? 'A fatal error this version of DumpMiner does not name';
 
 /**
  * The calls of an async method that wait, each of which opens the object that holds it: its state machine, with the
