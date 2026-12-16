@@ -116,12 +116,12 @@ public sealed class GroundingContextTests
         AnalysisReport sample = SampleReport.Create();
         RuleRun crashed = sample.Rules.First(r => r.Outcome == RuleOutcome.Failed) with
         {
-            Message = "The analysis engine stopped while the rule ran (exit code 139).",
+            Message = "The analysis engine stopped while the check ran (exit code 139).",
             ReasonCode = OutcomeReason.EngineCrashed,
         };
         AnalysisReport report = sample with { Rules = [.. sample.Rules.Select(r => r.RuleId == crashed.RuleId ? crashed : r)] };
 
-        Assert.Contains("The analysis engine stopped while the rule ran (exit code 139).", GroundingContext.Build(report, All).Json, StringComparison.Ordinal);
+        Assert.Contains("The analysis engine stopped while the check ran (exit code 139).", GroundingContext.Build(report, All).Json, StringComparison.Ordinal);
     }
 
     // A new property in the report must not reach a model unnoticed: add it here only after deciding it may be sent.

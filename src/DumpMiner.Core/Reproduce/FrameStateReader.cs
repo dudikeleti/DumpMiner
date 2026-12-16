@@ -555,10 +555,7 @@ internal sealed class FrameStateReader
         StateMethod? calls = null;
         if (Derives(type, "System.MulticastDelegate"))
         {
-            // An instance delegate calls _methodPtr with _target; a static one calls a thunk in _methodPtr, and names
-            // the method in _methodPtrAux.
-            ulong aux = obj.ReadField<ulong>("_methodPtrAux");
-            ClrMethod? method = (aux != 0 ? _runtime.GetMethodByInstructionPointer(aux) : null) ?? _runtime.GetMethodByInstructionPointer(obj.ReadField<ulong>("_methodPtr"));
+            ClrMethod? method = ClrDelegates.Method(obj);
             calls = method is { Type.Name: { } owner, Name: { } name }
                 ? new StateMethod(owner, name, (int)method.MetadataToken, (method.Attributes & MethodAttributes.Static) != 0)
                 : null;

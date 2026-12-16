@@ -257,6 +257,25 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         AssertSameJson(segmentReport.Segments, McpJsonContext.Default.IReadOnlyListHeapSegment, segments);
         AssertSameJson(segmentReport.Kinds, McpJsonContext.Default.IReadOnlyListSegmentKindTotal, segmentPage.GetProperty("kinds"));
 
+        // The duplicate strings, the sync block table, the heap check and the out-of-memory records are what the CLI
+        // reads, the text of the strings withheld.
+        var (strings, _) = await PageAll("list_strings", McpSchemas.StringListView.Name, "values", new JsonObject { ["handle"] = handle, ["maxItems"] = 50 });
+        StringReport stringReport = Cli(["strings", dump, "--json", "--top", "0", "--max-length", "0"], AnalysisJsonContext.Default.StringReport);
+        AssertSameJson(stringReport.Values?.Items ?? [], McpJsonContext.Default.IReadOnlyListStringValue, strings);
+
+        var (syncBlocks, syncBlockPage) = await PageAll("list_sync_blocks", McpSchemas.SyncBlockListView.Name, "entries", new JsonObject { ["handle"] = handle, ["maxItems"] = 50 });
+        SyncBlockReport syncBlockReport = Cli(["sync-blocks", dump, "--json", "--top", "0"], AnalysisJsonContext.Default.SyncBlockReport);
+        AssertSameJson(syncBlockReport.Entries?.Items ?? [], McpJsonContext.Default.IReadOnlyListSyncBlockEntry, syncBlocks);
+        Assert.Equal((syncBlockReport.Total, syncBlockReport.Held), (syncBlockPage.GetProperty("total").GetInt32(), syncBlockPage.GetProperty("held").GetInt32()));
+
+        var (corruptions, checkPage) = await PageAll("verify_heap", McpSchemas.HeapVerificationView.Name, "corruptions", new JsonObject { ["handle"] = handle, ["maxItems"] = 50 });
+        HeapVerificationReport verification = Cli(["verify-heap", dump, "--json", "--top", "0"], AnalysisJsonContext.Default.HeapVerificationReport);
+        AssertSameJson(verification.Corruptions?.Items ?? [], McpJsonContext.Default.IReadOnlyListHeapCorruption, corruptions);
+        Assert.Equal((verification.Objects, verification.Segments), (checkPage.GetProperty("objects").GetInt64(), checkPage.GetProperty("segments").GetInt32()));
+
+        JsonElement outOfMemory = await Call("get_out_of_memory", McpSchemas.OutOfMemoryView.Name, new { handle });
+        AssertSameJson(Cli(["out-of-memory", dump, "--json"], AnalysisJsonContext.Default.OutOfMemoryReport).Records, McpJsonContext.Default.IReadOnlyListOutOfMemoryRecord, outOfMemory.GetProperty("records"));
+
         // The domains and loader heaps, and a type's slots paged as an agent pages them, are what the CLI reads.
         JsonElement runtimeDomains = await Call("get_runtime", McpSchemas.RuntimeView.Name, new { handle });
         RuntimeReport domainReport = Cli(["runtime", dump, "--json"], AnalysisJsonContext.Default.RuntimeReport);
@@ -314,6 +333,16 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         var exceptionRedactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
         AssertSameJson([.. (exceptionReport.Exceptions?.Items ?? []).Select(exceptionRedactor.Exception)], McpJsonContext.Default.IReadOnlyListExceptionEntry, exceptions);
         Assert.All(exceptions, e => Assert.Null(e!["message"]?.GetValue<string>()));
+
+        // The thread pool, the timers and the async chains page through what the CLI lists.
+        var (workItems, pool) = await PageAll("get_threadpool", McpSchemas.ThreadPoolView.Name, "workItems", new JsonObject { ["handle"] = handle, ["maxItems"] = 5 });
+        ThreadPoolReport poolReport = Cli(["threadpool", dump, "--json", "--top", "0"], AnalysisJsonContext.Default.ThreadPoolReport);
+        AssertSameJson(poolReport.WorkItems?.Items ?? [], McpJsonContext.Default.IReadOnlyListQueuedWorkItemView, workItems);
+        AssertSameJson(poolReport.Threads, McpJsonContext.Default.IReadOnlyListThreadPoolThreadView, JsonNode.Parse(pool.GetProperty("threads").GetRawText())!.AsArray());
+        var (timerItems, _) = await PageAll("list_timers", McpSchemas.TimerListView.Name, "timers", new JsonObject { ["handle"] = handle, ["maxItems"] = 50 });
+        AssertSameJson(Cli(["timers", dump, "--json", "--top", "0"], AnalysisJsonContext.Default.TimerReport).Timers?.Items ?? [], McpJsonContext.Default.IReadOnlyListTimerView, timerItems);
+        var (chains, _) = await PageAll("list_async", McpSchemas.AsyncListView.Name, "chains", new JsonObject { ["handle"] = handle, ["maxItems"] = 50, ["maxFrames"] = 10 });
+        AssertSameJson(Cli(["async", dump, "--json", "--top", "0", "--frames", "10"], AnalysisJsonContext.Default.AsyncReport).Chains?.Items ?? [], McpJsonContext.Default.IReadOnlyListAsyncChain, chains);
 
         // Without the free space, and after the analysis: the native hint now points to its DM0200 finding instead of an
         // analysis that would replace it.
@@ -819,7 +848,10 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             await server.CallOkAsync("list_handles", new { handle }),
             await server.CallOkAsync("get_finalizer_queue", new { handle, list = "objects" }),
             await server.CallOkAsync("list_exceptions", new { handle }),
+            await server.CallOkAsync("list_timers", new { handle }),
+            await server.CallOkAsync("list_async", new { handle }),
         ];
+        JsonElement pool = await server.CallOkAsync("get_threadpool", new { handle });
         await server.CallOkAsync("close_dump", new { handle });
 
         Assert.All(lists, list =>
@@ -829,6 +861,7 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             Assert.Empty(list.GetProperty("next").EnumerateArray());
         });
 
+        Assert.Equal(("partial", "heap-not-in-dump", JsonValueKind.Null), (pool.GetProperty("status").GetString(), pool.GetProperty("reasonCode").GetString(), pool.GetProperty("queues").ValueKind));
         Assert.Equal(("failed", "heap-not-in-dump"), (retained.GetProperty("status").GetString(), retained.GetProperty("reasonCode").GetString()));
         Assert.All((string[])["heap", "signatureVersion", "page", "owners", "roots"], name => Assert.Equal(JsonValueKind.Null, retained.GetProperty(name).ValueKind));
         Assert.Empty(retained.GetProperty("next").EnumerateArray());

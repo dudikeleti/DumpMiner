@@ -99,6 +99,24 @@ public sealed class MarkdownReportWriterTests
     }
 
     [Fact]
+    public void A_counter_of_objects_lists_them_and_says_when_it_lists_only_the_first()
+    {
+        AnalysisReport sample = SampleReport.Create();
+        var counter = (CounterEvidence)sample.Evidence["E4"];
+        ObjectRef[] objects = [new() { Address = "0x7f1000", Type = "Shop.Account" }, new() { Address = "0x7f2000", Type = "Shop.Account" }];
+        AnalysisReport Of(double value) => sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence) { ["E4"] = counter with { Value = value, Unit = CounterUnit.Count, Objects = objects } },
+        };
+
+        string some = Write(Of(300));
+        string all = Write(Of(2));
+
+        Assert.Contains("The first 2 by address:\n\n- Shop.Account at 0x7f1000\n- Shop.Account at 0x7f2000\n", some.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("Each of them:\n\n- Shop.Account at 0x7f1000\n", all.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Evidence_cited_twice_is_shown_once()
     {
         AnalysisReport sample = SampleReport.Create();

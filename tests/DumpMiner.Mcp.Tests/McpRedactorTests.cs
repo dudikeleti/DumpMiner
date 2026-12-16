@@ -144,7 +144,7 @@ public sealed class McpRedactorTests
     [Theory]
     [InlineData(RuleOutcome.Failed, null, "System.NullReferenceException: Object at /home/jane/x", "System.NullReferenceException: (message withheld)")]
     [InlineData(RuleOutcome.Failed, OutcomeReason.HeapNotInDump, "System.NullReferenceException: Object at /home/jane/x", "System.NullReferenceException: (message withheld)")]
-    [InlineData(RuleOutcome.Failed, OutcomeReason.EngineCrashed, "The analysis engine stopped while the rule ran (exit code 139).", "The analysis engine stopped while the rule ran (exit code 139).")]
+    [InlineData(RuleOutcome.Failed, OutcomeReason.EngineCrashed, "The analysis engine stopped while the check ran (exit code 139).", "The analysis engine stopped while the check ran (exit code 139).")]
     [InlineData(RuleOutcome.RuledOut, null, "No thread waits on a lock.", "No thread waits on a lock.")]
     public void A_failed_rule_keeps_its_exception_type_but_not_its_message(RuleOutcome outcome, OutcomeReason? reason, string message, string expected)
     {
@@ -154,5 +154,5 @@ public sealed class McpRedactorTests
     }
 
     private static ArrayElement Element(int index, string value) =>
-        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null };
+        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null, StructNote = null };
 }

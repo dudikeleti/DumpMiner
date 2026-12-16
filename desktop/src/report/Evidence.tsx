@@ -6,7 +6,8 @@ import { useExpert } from '../app/expert';
 import { bytes, count, duration, hresult, isUserFrame, plural, rootKind, rootName, shortName } from './format';
 import { stepGloss } from '../explore/chains';
 import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
-import { codePlace } from '../explore/places';
+import { codePlace, threadsListPlace } from '../explore/places';
+import { CountedObjects, counterSos, leadOf } from './counted';
 
 export type Evidence = AnalysisReport['evidence'][string];
 type Of<K extends Evidence['kind']> = Extract<Evidence, { kind: K }>;
@@ -109,12 +110,12 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
     return (
         <section aria-labelledby="rest-of-finding" className="rest-of-finding">
             <h3 id="rest-of-finding">The rest of this finding's evidence</h3>
-            {others.some(({ evidence }) => evidence.kind === 'counter') && (
-                <ul>{others.map(({ id, evidence }) => evidence.kind === 'counter' && <li key={id}>{counterFact(evidence)}</li>)}</ul>
+            {others.some(({ evidence }) => isLine(evidence)) && (
+                <ul>{others.map(({ id, evidence }) => evidence.kind === 'counter' && isLine(evidence) && <li key={id}>{counterFact(evidence)}</li>)}</ul>
             )}
             {others.map(
                 ({ id, evidence }) =>
-                    evidence.kind !== 'counter' && (
+                    !isLine(evidence) && (
                         <details key={id} className="more-evidence">
                             <summary>{evidenceTitle(evidence)}</summary>
                             <EvidenceBody evidence={evidence} />
@@ -125,8 +126,15 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
     );
 }
 
-/** Whether a piece of evidence has more to show than its title: a counter whose title states its value has not. */
-export const hasBody = (evidence: Evidence): boolean => evidence.kind !== 'counter' || !evidence.title.includes(counterValue(evidence));
+/** A counter that is only its value, which the rest of a finding gives as one line. */
+const isLine = (evidence: Evidence): boolean => evidence.kind === 'counter' && (evidence.objects?.length ?? 0) === 0 && leadOf(evidence) === undefined;
+
+/**
+ * Whether a piece of evidence has more to show than its title: a counter whose title states its value has not, unless it
+ * lists the objects it counts or the explorer lists them.
+ */
+export const hasBody = (evidence: Evidence): boolean =>
+    evidence.kind !== 'counter' || !evidence.title.includes(counterValue(evidence)) || (evidence.objects?.length ?? 0) > 0 || leadOf(evidence) !== undefined;
 
 /** A counter as one line: its title, which states the value, or else the title and the value. */
 function counterFact(evidence: Of<'counter'>): string {
@@ -277,10 +285,40 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     )}
                 </>
             );
-        case 'counter':
-            return hasBody(evidence) ? <p className="figure">{counterValue(evidence)}</p> : null;
+        case 'counter': {
+            const lead = leadOf(evidence);
+            const sos = counterSos(evidence);
+            return (
+                <>
+                    {!evidence.title.includes(counterValue(evidence)) && <p className="figure">{counterValue(evidence)}</p>}
+                    <CountedObjects counter={evidence} />
+                    {lead !== undefined && (
+                        <p>
+                            <PlaceLink to={lead.to}>{lead.label}</PlaceLink>
+                        </p>
+                    )}
+                    {expert && sos.length > 0 && <Sos commands={sos} />}
+                    {expert && lead?.note !== undefined && <p className="small mute">{lead.note}</p>}
+                </>
+            );
+        }
         case 'async-calls':
-            return <AsyncCalls evidence={evidence} />;
+            return (
+                <>
+                    <AsyncCalls evidence={evidence} />
+                    <p>
+                        <PlaceLink to={threadsListPlace('async')}>Every chain of async calls, with the state of each call and task</PlaceLink>
+                    </p>
+                    {expert && (
+                        <Sos
+                            commands={[
+                                'dumpasync',
+                                ...(evidence.calls[0] === undefined ? [] : [`dumpasync --address ${evidence.calls[0].call.address} --fields`]),
+                            ]}
+                        />
+                    )}
+                </>
+            );
         case 'gc-state':
             return (
                 <>
@@ -315,6 +353,13 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                               ? 'The runtime did not mark it unhandled.'
                               : 'This runtime does not record whether it was unhandled.'}
                     </p>
+                    {expert && (
+                        <>
+                            {/* dotnet-dump's setthread takes the OS thread ID in decimal only. */}
+                            <Sos commands={[`setthread -t ${String(evidence.osThreadId)}`, 'clrstack -f', 'pe -nested']} />
+                            <p className="small mute">In WinDbg, select the thread with ~~[0x{evidence.osThreadId.toString(16)}]s.</p>
+                        </>
+                    )}
                 </>
             );
         case 'fatal-error':

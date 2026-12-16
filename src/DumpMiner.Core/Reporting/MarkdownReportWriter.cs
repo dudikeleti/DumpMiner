@@ -127,6 +127,17 @@ public static class MarkdownReportWriter
             case CounterEvidence counter:
                 writer.WriteLine();
                 writer.WriteLine(string.Create(Invariant, $"{counter.Name}: {counter.Value:#,0.###} {Words(counter.Unit)}"));
+                if (counter.Objects is { Count: > 0 } objects)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine(objects.Count < counter.Value ? string.Create(Invariant, $"The first {objects.Count} by address:") : "Each of them:");
+                    writer.WriteLine();
+                    foreach (ObjectRef obj in objects)
+                    {
+                        writer.WriteLine($"- {Escape(obj.Type)} at {obj.Address}");
+                    }
+                }
+
                 break;
             case AsyncCallsEvidence calls:
                 writer.WriteLine();

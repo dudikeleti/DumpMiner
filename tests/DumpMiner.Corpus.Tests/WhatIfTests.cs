@@ -5,6 +5,7 @@ using System.Diagnostics;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
+using DumpMiner.Rules;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -62,7 +63,11 @@ public sealed class WhatIfTests
         Assert.Equal(ReachedOnlyThrough(heap, owner.Signature, cancellationToken), [.. report.Freed.Types.Items.OrderBy(t => t.Type, StringComparer.Ordinal)]);
     }
 
-    /// <summary>Removing the holder a retention label names frees the objects of the type it names.</summary>
+    /// <summary>
+    /// Removing the holder a retention label names frees the objects of the type it names, unless the case names another
+    /// holder that keeps them. When other collections hold them too, they stay alive until all of those let go: then
+    /// removing every collection that the finding matching the label names does.
+    /// </summary>
     [Theory]
     [MemberData(nameof(HeldCases))]
     public void Cutting_the_labelled_holder_frees_the_labelled_type(string id)
@@ -71,15 +76,80 @@ public sealed class WhatIfTests
         using DumpSession session = Open(id);
         RetainedReport retained = RetainedAnalysis.Measure(session, All, TestContext.Current.CancellationToken);
         HashSet<string> roots = [.. retained.Roots!.Items.Select(r => r.Name)];
+        AnalysisReport? analysis = null;
+        bool alone = !corpusCase.Facts.ContainsKey("alsoHeldBy");
 
-        foreach ((string holder, string type) in Held(corpusCase))
+        foreach ((LabelledFinding label, string holder, string type) in Held(corpusCase))
         {
-            HeapCut cut = roots.Contains(holder) ? new HeapCut(HeapCutKind.Root, holder) : new HeapCut(HeapCutKind.Field, holder);
-            WhatIfReport report = WhatIfAnalysis.Measure(session, [cut], All, TestContext.Current.CancellationToken);
+            List<HeapCut> cuts = [Cut(roots, holder)];
+            WhatIfReport report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
+            if (alone && !report.Freed!.Types.Items.Any(t => t.Type == type))
+            {
+                analysis ??= Analyze(corpusCase, "DM0101");
+                Finding together = Assert.Single(analysis.Findings, label.IsMatchedBy);
+                Assert.True(HoldsWithOthers(together), $"{cuts[0]} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}, and {together.Id} names no other collection that holds them.");
+                cuts = [.. Fields(together).Select(field => Cut(roots, field))];
+                report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
+            }
 
-            Assert.True(report.Freed!.Types.Items.Any(t => t.Type == type), $"{cut} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}");
+            // When the case names another holder of what the field holds, cutting the field alone frees none of it.
+            Assert.True(report.Freed!.Types.Items.Any(t => t.Type == type) == alone, $"{string.Join(", ", cuts)} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}: {type} {(alone ? "missing" : "freed")}");
         }
     }
+
+    /// <summary>
+    /// Removing the collections a growth finding names frees at least what it says they keep alive, and exactly that when
+    /// it names one collection that a root holds. When it names other collections that hold the items too, removing the
+    /// collection alone frees less.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Cutting_the_collections_a_growth_finding_names_frees_what_it_claims(string id)
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        var corpusCase = CorpusCase.Load(id);
+        AnalysisReport analysis = Analyze(corpusCase, "DM0101");
+        Assert.SkipWhen(analysis.Findings.Count == 0, "No collection only grows.");
+        using DumpSession session = Open(id);
+        var heap = new HeapGraph(session.Runtime!, cancellationToken);
+        HashSet<string> roots = [.. heap.RootReferences.Select(r => r.Name)];
+        long Freed(params string[] fields) => WhatIfAnalysis.Measure(session.Summary, heap, [.. fields.Select(field => Cut(roots, field))], All, Stopwatch.GetTimestamp(), cancellationToken).Freed!.Bytes;
+
+        foreach (Finding growth in analysis.Findings)
+        {
+            long claimed = (long)growth.EvidenceIds.Select(e => analysis.Evidence[e]).OfType<CounterEvidence>().Single(c => c.Name == "retained-bytes").Value;
+            string[] fields = [.. Fields(growth)];
+            long freed = Freed(fields);
+            Assert.True(freed >= claimed, $"Cutting {string.Join(", ", fields)} frees {freed:N0} bytes, less than the {claimed:N0} that {growth.Id} claims.");
+            if (!HoldsWithOthers(growth))
+            {
+                Assert.True(!roots.Contains(fields[0]) || freed == claimed, $"Cutting {fields[0]} frees {freed:N0} bytes, more than the {claimed:N0} that {growth.Id} claims.");
+                continue;
+            }
+
+            string collection = growth.Message.Arguments[0].Text;
+            long alone = Freed(collection);
+            Assert.True(alone < claimed, $"Cutting {collection} alone frees {alone:N0} bytes, as much as the {claimed:N0} that {growth.Id} says it keeps alive with others.");
+
+            // The index's own arrays are all that the scenario's index keeps alive by itself, and the finding counts the rest.
+            if (corpusCase.Facts["index"]?.GetValue<string>() is { } index && corpusCase.Facts["recency"]?.GetValue<string>() is { } recency)
+            {
+                Assert.Equal(Freed(recency, index) - Freed(index), claimed);
+            }
+        }
+    }
+
+    private static AnalysisReport Analyze(CorpusCase corpusCase, string ruleId) =>
+        AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { ruleId } }, TestContext.Current.CancellationToken);
+
+    // A DM0101 finding about a collection whose items other collections hold too uses another template than the main one.
+    private static bool HoldsWithOthers(Finding growth) =>
+        growth.RuleId == "DM0101" && growth.Message.Template != new AppendOnlyCollectionRule().Descriptor.MessageFormat.Format;
+
+    private static IEnumerable<string> Fields(Finding finding) => finding.Subjects.Where(s => s.Kind == SubjectKind.Field).Select(s => s.Id);
+
+    private static HeapCut Cut(HashSet<string> roots, string field) =>
+        roots.Contains(field) ? new HeapCut(HeapCutKind.Root, field) : new HeapCut(HeapCutKind.Field, field);
 
     private static DumpSession Open(string id)
     {
@@ -140,10 +210,10 @@ public sealed class WhatIfTests
     }
 
     // The field and type subjects of each expected retention label that names both.
-    private static IEnumerable<(string Holder, string Type)> Held(CorpusCase corpusCase) =>
+    private static IEnumerable<(LabelledFinding Label, string Holder, string Type)> Held(CorpusCase corpusCase) =>
         from label in corpusCase.Expected
         where label.Problem is "memory-leak" or "memory-growth" or "large-retention"
         from field in label.Subjects.Where(s => s.Kind == SubjectKind.Field)
         from type in label.Subjects.Where(s => s.Kind == SubjectKind.Type)
-        select (field.Id, type.Id);
+        select (label, field.Id, type.Id);
 }
