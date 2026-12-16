@@ -312,7 +312,7 @@ public sealed record MetadataReport
             MethodDefinition definition = metadata.GetMethodDefinition(handle);
             IMethod? method = typeSystem.GetDefinition(handle);
             int token = MetadataTokens.GetToken(handle);
-            ClrMethod? runtimeMethod = loaded?.Methods.FirstOrDefault(m => m.MetadataToken == token);
+            ClrMethod? runtimeMethod = loaded?.DefinedMethod(token);
             return new MetadataMethod
             {
                 Token = ILNames.Token(token),

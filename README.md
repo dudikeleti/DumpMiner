@@ -21,7 +21,7 @@
 > **DumpMiner 2.0 is in release candidates.** Installers come with each release
 > on the [Releases page](https://github.com/dudikeleti/DumpMiner/releases); until
 > the first one is published, [build from source](#building-from-source). The
-> JSON formats are at version 0.x and can still change before 1.0
+> JSON formats are at version 1.0, and a minor version only adds to them
 > ([ADR 0015](docs/adr/0015-contract-1-0.md)). Version 1.x, the WPF app, is kept
 > on the [`legacy/wpf`](https://github.com/dudikeleti/DumpMiner/tree/legacy/wpf)
 > branch and the [`v1-wpf`](https://github.com/dudikeleti/DumpMiner/tree/v1-wpf) tag.

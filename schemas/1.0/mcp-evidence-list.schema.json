@@ -1,0 +1,1166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/1.0/mcp-evidence-list.schema.json",
+  "title": "DumpMiner MCP get_evidence result",
+  "description": "Result of get_evidence.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "1.0"
+    },
+    "handle": {
+      "description": "Handle of the analysed dump.",
+      "type": "string"
+    },
+    "evidence": {
+      "description": "The requested evidence, by ID.",
+      "type": "object",
+      "additionalProperties": {
+        "description": "Data from the dump that supports a finding, in a form a viewer can render. New kinds may be added; a consumer that does not know a kind should show its title.",
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "anyOf": [
+          {
+            "description": "Threads whose stacks are identical, with that stack. A single thread's stack is a group of one.",
+            "properties": {
+              "kind": {
+                "const": "thread-group"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "stackSignature": {
+                "description": "Hash of the stack's frame names, without addresses, so the same stack has the same signature in another dump of the same code.",
+                "type": "string"
+              },
+              "threads": {
+                "description": "The threads in the group.",
+                "type": "array",
+                "items": {
+                  "description": "A reference to a managed thread.",
+                  "type": "object",
+                  "properties": {
+                    "managedThreadId": {
+                      "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                      "type": "integer"
+                    },
+                    "osThreadId": {
+                      "description": "The operating system thread ID; 0 when the thread has none.",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "managedThreadId",
+                    "osThreadId"
+                  ]
+                }
+              },
+              "frames": {
+                "description": "The shared stack, innermost frame first; at most the innermost 256 frames.",
+                "type": "array",
+                "items": {
+                  "description": "One frame of a stack.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "description": "What kind of frame it is.",
+                      "oneOf": [
+                        {
+                          "const": "managed",
+                          "description": "A managed method."
+                        },
+                        {
+                          "const": "runtime",
+                          "description": "A transition frame of the runtime, such as a call into native code."
+                        },
+                        {
+                          "const": "native",
+                          "description": "A native frame: a function of a native module, such as the runtime's or the C library's, or of the program's own native code."
+                        }
+                      ],
+                      "x-dumpminer-open": true
+                    },
+                    "name": {
+                      "description": "Namespace.Type.Method for a managed frame; the runtime's name for a runtime frame.",
+                      "type": "string"
+                    },
+                    "module": {
+                      "description": "File name of the module that contains the method; null for runtime frames.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "instructionPointer": {
+                      "description": "Address of the next instruction to run in the frame.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "name",
+                    "module",
+                    "instructionPointer"
+                  ]
+                }
+              },
+              "frameCount": {
+                "description": "Depth of the whole stack; larger than the number of frames when only the innermost ones are kept.",
+                "type": "integer"
+              },
+              "frameCountIsLowerBound": {
+                "description": "True when reading stopped at 4096 frames, as in runaway recursion or a corrupt stack: the stack is deeper than FrameCount, and StackSignature covers only the frames read.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "stackSignature",
+              "threads",
+              "frames",
+              "frameCount",
+              "frameCountIsLowerBound"
+            ]
+          },
+          {
+            "description": "A managed exception and the thread it was thrown on.",
+            "properties": {
+              "kind": {
+                "const": "exception"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "thread": {
+                "description": "The thread the exception was thrown on; null when it is not known.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "managedThreadId": {
+                    "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                    "type": "integer"
+                  },
+                  "osThreadId": {
+                    "description": "The operating system thread ID; 0 when the thread has none.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "managedThreadId",
+                  "osThreadId"
+                ]
+              },
+              "exception": {
+                "description": "The exception.",
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "description": "Address of the exception object.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "description": "Full name of the exception type.",
+                    "type": "string"
+                  },
+                  "message": {
+                    "description": "The exception message; null when the dump does not contain it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "hResult": {
+                    "description": "The exception's HRESULT.",
+                    "type": "integer"
+                  },
+                  "frames": {
+                    "description": "The stack the exception was thrown through, innermost frame first; at most the innermost 256 frames.",
+                    "type": "array",
+                    "items": {
+                      "description": "One frame of a stack.",
+                      "$ref": "#/properties/evidence/additionalProperties/anyOf/0/properties/frames/items"
+                    }
+                  },
+                  "frameCount": {
+                    "description": "Depth of the whole stack; larger than the number of frames when only the innermost ones are kept.",
+                    "type": "integer"
+                  },
+                  "frameCountIsLowerBound": {
+                    "description": "True when reading stopped at 4096 frames: the stack is deeper than FrameCount.",
+                    "type": "boolean"
+                  },
+                  "innerException": {
+                    "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "address": {
+                        "description": "Address of the exception object.",
+                        "type": "string"
+                      },
+                      "type": {
+                        "description": "Full name of the exception type.",
+                        "type": "string"
+                      },
+                      "message": {
+                        "description": "The exception message; null when the dump does not contain it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "hResult": {
+                        "description": "The exception's HRESULT.",
+                        "type": "integer"
+                      },
+                      "frames": {
+                        "description": "The stack the exception was thrown through, innermost frame first; at most the innermost 256 frames.",
+                        "$ref": "#/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/frames"
+                      },
+                      "frameCount": {
+                        "description": "Depth of the whole stack; larger than the number of frames when only the innermost ones are kept.",
+                        "type": "integer"
+                      },
+                      "frameCountIsLowerBound": {
+                        "description": "True when reading stopped at 4096 frames: the stack is deeper than FrameCount.",
+                        "type": "boolean"
+                      },
+                      "innerException": {
+                        "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
+                        "$ref": "#/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/innerException"
+                      }
+                    },
+                    "required": [
+                      "address",
+                      "type",
+                      "message",
+                      "hResult",
+                      "frames",
+                      "frameCount",
+                      "frameCountIsLowerBound",
+                      "innerException"
+                    ]
+                  }
+                },
+                "required": [
+                  "address",
+                  "type",
+                  "message",
+                  "hResult",
+                  "frames",
+                  "frameCount",
+                  "frameCountIsLowerBound",
+                  "innerException"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "thread",
+              "exception"
+            ]
+          },
+          {
+            "description": "Locks, who owns them and who waits for them.",
+            "properties": {
+              "kind": {
+                "const": "lock-table"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "locks": {
+                "description": "The locks.",
+                "type": "array",
+                "items": {
+                  "description": "One lock in a lock table.",
+                  "type": "object",
+                  "properties": {
+                    "lockObject": {
+                      "description": "The object that is locked, or the lock object itself.",
+                      "type": "object",
+                      "properties": {
+                        "address": {
+                          "description": "The object's address.",
+                          "type": "string"
+                        },
+                        "type": {
+                          "description": "Full name of the object's type.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "address",
+                        "type"
+                      ]
+                    },
+                    "kind": {
+                      "description": "How the lock is implemented.",
+                      "oneOf": [
+                        {
+                          "const": "sync-block",
+                          "description": "A monitor (lock statement) inflated to a sync block, as on .NET 10 and earlier."
+                        },
+                        {
+                          "const": "threading-lock",
+                          "description": "A System.Threading.Lock, used directly or, from .NET 11, behind Monitor and the lock statement."
+                        }
+                      ],
+                      "x-dumpminer-open": true
+                    },
+                    "owner": {
+                      "description": "The thread that holds the lock; null when it is free or the owner is unknown.",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "managedThreadId": {
+                          "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                          "type": "integer"
+                        },
+                        "osThreadId": {
+                          "description": "The operating system thread ID; 0 when the thread has none.",
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "managedThreadId",
+                        "osThreadId"
+                      ]
+                    },
+                    "waiters": {
+                      "description": "Threads waiting to acquire the lock.",
+                      "type": "array",
+                      "items": {
+                        "description": "A reference to a managed thread.",
+                        "$ref": "#/properties/evidence/additionalProperties/anyOf/0/properties/threads/items"
+                      }
+                    },
+                    "state": {
+                      "description": "Where and how the runtime keeps the lock's state, as SOS's syncblk shows it; read by the lock report, null in an analysis report's evidence and when the dump does not say.",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "storage": {
+                          "description": "Where the state is kept.",
+                          "oneOf": [
+                            {
+                              "const": "thin-lock",
+                              "description": "The object's header, which holds the holder's managed thread ID and recursion while no thread waits (a thin lock, which SOS's dumpheap -thinlock lists)."
+                            },
+                            {
+                              "const": "sync-block",
+                              "description": "The object's sync block, which SOS's syncblk lists, and from .NET 11 the System.Threading.Lock it points to."
+                            },
+                            {
+                              "const": "lock-object",
+                              "description": "A System.Threading.Lock used directly, which keeps its own state and has no sync block."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        },
+                        "syncBlockIndex": {
+                          "description": "The index of the object's entry in the sync block table, for SOS's syncblk <index>; null without one.",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "syncBlock": {
+                          "description": "The address of the runtime's SyncBlock; null without one, or when the data access library could not read it.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "monitorHeld": {
+                          "description": "MonitorHeld as SOS prints it: 1 while a thread holds the monitor, plus 2 for each waiting thread up to .NET 10; from .NET 11, where a System.Threading.Lock keeps the waiters, 1 or 0. Null without a sync block read through the data access library.",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "recursion": {
+                          "description": "How many times the holder entered the lock without leaving it, as SOS prints Recursion: 1 when entered once; 0 when free.",
+                          "type": "integer"
+                        },
+                        "waiting": {
+                          "description": "Number of threads waiting to take the lock as the runtime counts them, from MonitorHeld up to .NET 10 and from the System.Threading.Lock's state after; null when it does not say. It can differ from the waiters found on stacks, which wait in a frame the runtime names.",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "ownerThreadObject": {
+                          "description": "The runtime's native Thread object of the holder, as SOS prints it in Owning Thread Info; null when free or unknown.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lock": {
+                          "description": "The System.Threading.Lock behind a monitor (.NET 11, once the monitor needed more than the header); null when there is none, and for a lock that is itself a System.Threading.Lock.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "storage",
+                        "syncBlockIndex",
+                        "syncBlock",
+                        "monitorHeld",
+                        "recursion",
+                        "waiting",
+                        "ownerThreadObject",
+                        "lock"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "lockObject",
+                    "kind",
+                    "owner",
+                    "waiters",
+                    "state"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "locks"
+            ]
+          },
+          {
+            "description": "A chain of references from a GC root to an object, which shows why the object is alive.",
+            "properties": {
+              "kind": {
+                "const": "object-path"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "root": {
+                "description": "The root the chain starts at.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "description": "What kind of root it is.",
+                    "oneOf": [
+                      {
+                        "const": "stack",
+                        "description": "A local variable or argument on a thread's stack."
+                      },
+                      {
+                        "const": "static-field",
+                        "description": "A static field."
+                      },
+                      {
+                        "const": "handle",
+                        "description": "A GC handle, such as a strong or pinned handle."
+                      },
+                      {
+                        "const": "finalizer-queue",
+                        "description": "The finalization queue."
+                      },
+                      {
+                        "const": "other",
+                        "description": "Any other root."
+                      },
+                      {
+                        "const": "multiple",
+                        "description": "More than one root, none of which alone keeps the object alive. Only the root of an owner, in a retained, what-if or diff report, is of this kind."
+                      },
+                      {
+                        "const": "thread-static",
+                        "description": "A [ThreadStatic] field, which holds one value per thread; the name does not say which thread."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "name": {
+                    "description": "The root in words, such as a static field name or \"local in thread 4\".",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ]
+              },
+              "steps": {
+                "description": "The objects on the chain, from the root to the target.",
+                "type": "array",
+                "items": {
+                  "description": "One object on a reference chain.",
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "description": "The object's address.",
+                      "type": "string"
+                    },
+                    "type": {
+                      "description": "Full name of the object's type.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "The field of the previous object (or of the root) that references this object; null when not known.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "type",
+                    "field"
+                  ]
+                }
+              },
+              "signature": {
+                "description": "Hash of the root and of the types and fields on the chain, without addresses. It is the same for the same ownership in another dump, which makes it the key for comparing dumps.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "root",
+              "steps",
+              "signature"
+            ]
+          },
+          {
+            "description": "A single measured value, such as the length of the finalization queue.",
+            "properties": {
+              "kind": {
+                "const": "counter"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "name": {
+                "description": "Machine-readable name of the counter, in kebab case.",
+                "type": "string"
+              },
+              "value": {
+                "description": "The value.",
+                "type": "number"
+              },
+              "unit": {
+                "description": "The unit of Value.",
+                "oneOf": [
+                  {
+                    "const": "count",
+                    "description": "A number of items."
+                  },
+                  {
+                    "const": "bytes",
+                    "description": "Bytes."
+                  },
+                  {
+                    "const": "milliseconds",
+                    "description": "Milliseconds."
+                  },
+                  {
+                    "const": "percent",
+                    "description": "A percentage from 0 to 100."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "objects": {
+                "description": "The objects the counter counts, the first 20 by address; null when it counts no objects or the rule keeps none.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "description": "A reference to a heap object.",
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "description": "The object's address.",
+                      "type": "string"
+                    },
+                    "type": {
+                      "description": "Full name of the object's type.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "type"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "name",
+              "value",
+              "unit",
+              "objects"
+            ]
+          },
+          {
+            "description": "The state of the garbage-collected heap.",
+            "properties": {
+              "kind": {
+                "const": "gc-state"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "isServerGC": {
+                "description": "Whether the process used server GC.",
+                "type": "boolean"
+              },
+              "heapCount": {
+                "description": "Number of GC heaps: one for workstation GC, usually one per core for server GC.",
+                "type": "integer"
+              },
+              "generations": {
+                "description": "Size of each generation, summed over all heaps.",
+                "type": "array",
+                "items": {
+                  "description": "The size of one generation of the GC heap.",
+                  "type": "object",
+                  "properties": {
+                    "generation": {
+                      "description": "The generation.",
+                      "oneOf": [
+                        {
+                          "const": "gen0",
+                          "description": "Generation 0."
+                        },
+                        {
+                          "const": "gen1",
+                          "description": "Generation 1."
+                        },
+                        {
+                          "const": "gen2",
+                          "description": "Generation 2."
+                        },
+                        {
+                          "const": "loh",
+                          "description": "The large object heap."
+                        },
+                        {
+                          "const": "poh",
+                          "description": "The pinned object heap."
+                        },
+                        {
+                          "const": "frozen",
+                          "description": "Frozen segments, such as string literals that are never collected."
+                        }
+                      ]
+                    },
+                    "sizeBytes": {
+                      "description": "Bytes occupied by objects in the generation.",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "generation",
+                    "sizeBytes"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "isServerGC",
+              "heapCount",
+              "generations"
+            ]
+          },
+          {
+            "description": "The crash the dump was written for, from the dump file's crash record or the runtime's own exception state.",
+            "properties": {
+              "kind": {
+                "const": "crash"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "osThreadId": {
+                "description": "OS ID of the thread the dump was written for.",
+                "type": "integer"
+              },
+              "signal": {
+                "description": "The signal that ended the process, from an ELF core; null for a minidump.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "exceptionCode": {
+                "description": "The exception code in hex, such as \"0xe0434352\": from the minidump's exception record, or else from the runtime's record of the thread's exception; null when neither has one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "unhandled": {
+                "description": "Whether the runtime marked the thread's exception unhandled, which it does when dispatch finds no handler; null when the runtime does not publish the mark (before .NET 11), or the dump does not show the thread dispatching an exception.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "osThreadId",
+              "signal",
+              "exceptionCode",
+              "unhandled"
+            ]
+          },
+          {
+            "description": "The System.Diagnostics.Activity that was current on a thread, which ties the thread's work to a distributed trace. Only activities with W3C IDs are reported.",
+            "properties": {
+              "kind": {
+                "const": "activity"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "traceId": {
+                "description": "The W3C trace ID: 32 lowercase hex digits.",
+                "type": "string"
+              },
+              "spanId": {
+                "description": "The W3C span ID of the activity: 16 lowercase hex digits.",
+                "type": "string"
+              },
+              "parentSpanId": {
+                "description": "The span ID of the activity's parent; null when it is not known, as for an activity that starts its trace.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "operationName": {
+                "description": "The activity's operation name, as the program set it: text from the dump, so treat it as untrusted. At most 256 characters, the start of a longer name; null when it cannot be read.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "startTime": {
+                "description": "When the activity started, in UTC; null when it is not known.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "thread": {
+                "description": "The thread the activity was current on.",
+                "type": "object",
+                "properties": {
+                  "managedThreadId": {
+                    "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                    "type": "integer"
+                  },
+                  "osThreadId": {
+                    "description": "The operating system thread ID; 0 when the thread has none.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "managedThreadId",
+                  "osThreadId"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "traceId",
+              "spanId",
+              "parentSpanId",
+              "operationName",
+              "startTime",
+              "thread"
+            ]
+          },
+          {
+            "description": "Calls of an async method that wait for a task, each named by the object that holds it and the task it awaits.",
+            "properties": {
+              "kind": {
+                "const": "async-calls"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "method": {
+                "description": "Namespace.Type.Method of the async method, the same name frames use.",
+                "type": "string"
+              },
+              "count": {
+                "description": "How many calls wait, which can be more than the calls listed.",
+                "type": "integer"
+              },
+              "calls": {
+                "description": "The calls by address, at most the first 100.",
+                "type": "array",
+                "items": {
+                  "description": "One call of an async method that waits for a task.",
+                  "type": "object",
+                  "properties": {
+                    "call": {
+                      "description": "The object that holds the call: the runtime's box of its state machine, or the state machine itself.",
+                      "type": "object",
+                      "properties": {
+                        "address": {
+                          "description": "The object's address.",
+                          "type": "string"
+                        },
+                        "type": {
+                          "description": "Full name of the object's type.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "address",
+                        "type"
+                      ]
+                    },
+                    "awaits": {
+                      "description": "The task the call awaits.",
+                      "type": "object",
+                      "properties": {
+                        "address": {
+                          "description": "The object's address.",
+                          "type": "string"
+                        },
+                        "type": {
+                          "description": "Full name of the object's type.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "address",
+                        "type"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "call",
+                    "awaits"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "method",
+              "count",
+              "calls"
+            ]
+          },
+          {
+            "description": "How the runtime ended the process without an exception that code threw: a stack overflow, a call to Environment.FailFast, or a crash in native code, and what the dump shows of it.",
+            "properties": {
+              "kind": {
+                "const": "fatal-error"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "error": {
+                "description": "What ended the process.",
+                "oneOf": [
+                  {
+                    "const": "stack-overflow",
+                    "description": "A thread ran out of stack, which the runtime cannot recover from."
+                  },
+                  {
+                    "const": "fail-fast",
+                    "description": "Code called Environment.FailFast."
+                  },
+                  {
+                    "const": "native-crash",
+                    "description": "A crash outside managed code, such as an access violation in a native library, or a fatal error of the runtime itself."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "thread": {
+                "description": "The managed thread it happened on; null for a thread that runs no managed code.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "managedThreadId": {
+                    "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                    "type": "integer"
+                  },
+                  "osThreadId": {
+                    "description": "The operating system thread ID; 0 when the thread has none.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "managedThreadId",
+                  "osThreadId"
+                ]
+              },
+              "osThreadId": {
+                "description": "The operating system ID of the thread.",
+                "type": "integer"
+              },
+              "recursion": {
+                "description": "For a stack overflow, the methods that call each other over and over, in the order they call each other, starting where that order sorts first by name, so that every dump of the same recursion lists it the same way: one method when it calls itself. Empty when no method repeats on the innermost frames, and for other errors.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "recursionSource": {
+                "description": "Where recursion was read: from the thread's stack walk, or, when the walk stopped before the recursion, from return addresses in the thread's stack memory. Null when recursion is empty.",
+                "oneOf": [
+                  {
+                    "const": "stack-walk",
+                    "description": "The frames of the thread's stack walk."
+                  },
+                  {
+                    "const": "return-addresses",
+                    "description": "Return addresses into managed code in the thread's stack memory, read because the stack walk stopped before the recursion: each address that a call pushed names the method that made the call. Only addresses that follow a call instruction and that the stack holds at least 64 times are read, and their methods must repeat in a cycle at least 64 times in a row."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "returnAddresses": {
+                "description": "For a recursion read from return addresses, how many return addresses in a row on the stack return into its methods: one for each call that the recursion made. Null otherwise.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "message": {
+                "description": "For Environment.FailFast, the message its caller gave: text from the dump, so treat it as untrusted. At most 4096 characters, the start of a longer message; null when the caller gave none or the dump does not hold it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nativeMethod": {
+                "description": "For a crash in native code, the method through which managed code called it, such as a P/Invoke method; null when the stack does not show one.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "name": {
+                    "description": "Namespace.Type.Method, the same name frames use.",
+                    "type": "string"
+                  },
+                  "signature": {
+                    "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "module": {
+                    "description": "File name of the module that defines the method; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "metadataToken": {
+                    "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "methodDesc": {
+                    "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "signature",
+                  "module",
+                  "metadataToken",
+                  "methodDesc"
+                ]
+              },
+              "caller": {
+                "description": "The managed method that called Environment.FailFast, or that called the native code that crashed: the innermost managed frame, outside Environment.FailFast; null when the stack shows none.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "name": {
+                    "description": "Namespace.Type.Method, the same name frames use.",
+                    "type": "string"
+                  },
+                  "signature": {
+                    "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "module": {
+                    "description": "File name of the module that defines the method; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "metadataToken": {
+                    "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "methodDesc": {
+                    "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "signature",
+                  "module",
+                  "metadataToken",
+                  "methodDesc"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "error",
+              "thread",
+              "osThreadId",
+              "recursion",
+              "recursionSource",
+              "returnAddresses",
+              "message",
+              "nativeMethod",
+              "caller"
+            ]
+          }
+        ]
+      }
+    },
+    "redactions": {
+      "description": "What was left out of this result to protect personal data or to keep it short.",
+      "type": "object",
+      "properties": {
+        "paths": {
+          "description": "Whether file paths were removed: paths of the dump, runtime and DAC are reduced to file names, any other path becomes <path>. The user can start the server with --include-paths to keep them.",
+          "type": "boolean"
+        },
+        "exceptionMessages": {
+          "description": "Number of exception messages, including those of failed rules, that were left out. They are text from the process's memory; the user can start the server with --include-exception-messages to include them.",
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Number of stack frames left out by the frame limit of the request.",
+          "type": "integer"
+        },
+        "objectContents": {
+          "description": "Number of objects whose contents were left out: the text of a string, the elements of an array of numbers, characters or Booleans, or a string literal of a method's IL. They can hold passwords, keys and personal data; the user can start the server with --include-object-contents to include them. Null in results of versions before get_object.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "paths",
+        "exceptionMessages",
+        "frames",
+        "objectContents"
+      ]
+    },
+    "next": {
+      "description": "Calls that usually come next.",
+      "type": "array",
+      "items": {
+        "description": "A tool call that usually comes next, with its arguments filled in.",
+        "type": "object",
+        "properties": {
+          "tool": {
+            "description": "The tool to call.",
+            "type": "string"
+          },
+          "arguments": {
+            "description": "Its arguments.",
+            "type": "object"
+          },
+          "reason": {
+            "description": "Why it is worth calling.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "arguments",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "handle",
+    "evidence",
+    "redactions",
+    "next"
+  ]
+}

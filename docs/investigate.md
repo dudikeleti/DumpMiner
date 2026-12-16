@@ -282,7 +282,7 @@ rejected ones struck through, what to capture next, for a question the
 questions to ask next with their places, the hypotheses the model held when it
 stopped, every tool call, and how much was sent. `--json` writes an
 investigation document
-([`investigation.schema.json`](../schemas/0.2/investigation.schema.json)):
+([`investigation.schema.json`](../schemas/1.0/investigation.schema.json)):
 
 | Property | Content |
 |---|---|

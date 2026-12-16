@@ -32,7 +32,7 @@ public sealed class DumpFileCheckTests : IDisposable
     }
 
     [Theory]
-    [InlineData("{\"schemaVersion\":\"0.2\"}")]
+    [InlineData("{\"schemaVersion\":\"1.0\"}")]
     [InlineData("MZ\u0090\u0000 a Windows program")]
     [InlineData("ELF")]
     public void A_file_that_does_not_start_like_a_dump_is_not_a_memory_dump(string content)
