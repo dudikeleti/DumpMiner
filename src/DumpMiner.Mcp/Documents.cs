@@ -1120,6 +1120,13 @@ public sealed record DecompileView
     /// <summary>The lines of this page, joined by <c>\n</c>; null when nothing was decompiled.</summary>
     public required string? Code { get; init; }
 
+    /// <summary>
+    /// For a method, the lines of this page that each range of its IL became, in the order of the IL, with line 1 the
+    /// first line of this page: a frame's <c>ilOffset</c> from <c>get_stack</c> finds the line its thread is on. The body
+    /// of an async method or an iterator is the IL of its state machine's MoveNext, which <c>method</c> names by token.
+    /// </summary>
+    public required IReadOnlyList<CodeSequencePoint> SequencePoints { get; init; }
+
     /// <summary>What the code may lack and why, such as referenced assemblies that neither the dump nor this machine holds.</summary>
     public required IReadOnlyList<string> Notes { get; init; }
 
