@@ -261,6 +261,20 @@ public static class MarkdownMethodWriter
             // The compiled line above says whether the code was made ahead of time, the versions below its tier.
             string madeBy = header.MadeBy == NativeCodeMaker.Interpreter ? "made by the interpreter, " : string.Empty;
             writer.WriteLine($"- Code header: {madeBy}GC information at {header.GCInfo}");
+            if (header.StopPoints is { } stops)
+            {
+                string safePoints = stops.SafePoints.Count == 0
+                    ? "no safe point"
+                    : string.Create(Invariant, $"{stops.SafePoints.Count:N0} safe {(stops.SafePoints.Count == 1 ? "point" : "points")}, the returns of calls ({string.Join(", ", stops.SafePoints)})");
+                string ranges = stops.InterruptibleRanges.Count == 0
+                    ? "no interruptible range"
+                    : string.Create(Invariant, $"{stops.InterruptibleRanges.Count:N0} interruptible {(stops.InterruptibleRanges.Count == 1 ? "range" : "ranges")} ({string.Join(", ", stops.InterruptibleRanges.Select(r => $"from {r.Start} up to {r.End}"))})");
+                writer.WriteLine($"- Where a garbage collection can stop it: {safePoints}; {ranges}");
+            }
+            else if (header.StopPointsNote is { } stopsNote)
+            {
+                writer.WriteLine($"- Where a garbage collection can stop it: {Escape(stopsNote)}");
+            }
         }
         else if (report.CodeHeaderNote is { } headerNote)
         {

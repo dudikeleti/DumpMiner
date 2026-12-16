@@ -149,6 +149,26 @@ public static class MarkdownStackWriter
             }
         }
 
+        // Frames whose GC information is missing are many on a Windows heap dump, so one paragraph names them all.
+        int[] unreported = [.. frames.Items.Where(f => f.RootsNote == FrameRootsNote.GCInformationMissing).Select(f => f.Index)];
+        if (unreported.Length > 0)
+        {
+            writer.WriteLine();
+            string which = unreported.Length == 1
+                ? string.Create(Invariant, $"Frame {unreported[0]:N0} keeps")
+                : $"Frames {string.Join(", ", unreported.Select(i => i.ToString("N0", Invariant)))} keep";
+            writer.WriteLine($"{which} no object alive by the runtime's report, which may be wrong: {RootsNoteText(FrameRootsNote.GCInformationMissing)}");
+        }
+
+        foreach (ThreadFrame frame in frames.Items.Where(f => f.RootsNote is { } note && note != FrameRootsNote.GCInformationMissing))
+        {
+            writer.WriteLine();
+            string listed = frame.Roots is { Count: > 0 }
+                ? string.Create(Invariant, $"The objects listed for frame {frame.Index:N0} may not be those it keeps alive")
+                : string.Create(Invariant, $"Frame {frame.Index:N0} keeps no object alive by the runtime's report, which may be wrong");
+            writer.WriteLine($"{listed}: {RootsNoteText(frame.RootsNote!.Value)}");
+        }
+
         WriteVariables(report, frames, writer);
         WriteFooter(report, writer);
     }
@@ -237,6 +257,14 @@ public static class MarkdownStackWriter
         string interrupted = frame.FoundBy is NativeFrameSource.InterruptedContext ? ", where the thread was interrupted" : string.Empty;
         return $"{Escape(frame.Name)}{nearest}{interrupted}";
     }
+
+    /// <summary>Why the references a frame lists may not be those it holds, as a clause that ends a sentence.</summary>
+    internal static string RootsNoteText(FrameRootsNote note) => note switch
+    {
+        FrameRootsNote.StoppedOutsideSafePoint => "the thread stopped in it at an instruction where the runtime never stops a thread for a garbage collection, as in the method's prolog or an epilog, or between the calls of code it stops only at calls. A reference held there only for some instructions, as in a register, can be missing, or listed after it is gone; and in the prolog or an epilog, where the frame is not yet or no longer set up, a slot listed can be part of the frame that called it.",
+        FrameRootsNote.GCInformationMissing => "neither the dump nor the module's file holds the GC information of the code, which the runtime reads to find what a frame holds, so it reports nothing; a Windows heap dump holds little of the GC information of code compiled while the process ran.",
+        _ => $"{Words(note)}.",
+    };
 
     private static string NoteText(UnwindNote note) => note switch
     {

@@ -493,7 +493,30 @@ public sealed record LocalVariable(int Index, string Type, bool Pinned, bool ByR
 /// <param name="SizeBytes">Its size in bytes, the rarely run part included.</param>
 /// <param name="MadeBy">What made the code; null when the runtime did not say, or names a maker this version does not know.</param>
 /// <param name="GCInfo">Where the information is that tells the garbage collector which slots and registers hold references at each instruction.</param>
-public sealed record NativeCodeHeader(string Start, ulong SizeBytes, NativeCodeMaker? MadeBy, string GCInfo);
+/// <param name="StopPoints">
+/// Where that information lets the runtime stop the code for a garbage collection; null when it was not read, and
+/// <paramref name="StopPointsNote"/> says why.
+/// </param>
+/// <param name="StopPointsNote">Why <paramref name="StopPoints"/> was not read; null when it was.</param>
+public sealed record NativeCodeHeader(string Start, ulong SizeBytes, NativeCodeMaker? MadeBy, string GCInfo, GCStopPoints? StopPoints, string? StopPointsNote);
+
+/// <summary>
+/// Where the runtime can stop a method's native code for a garbage collection, as the code's GC information records it,
+/// which SOS's <c>gcinfo</c> prints as safe points and interruptible ranges. Only there does the runtime report exactly
+/// what a frame that runs the code holds; it never stops the code elsewhere, as in the prolog and the epilogs.
+/// </summary>
+/// <param name="SafePoints">
+/// The return addresses of the calls the code can be stopped at while the call runs, in order: a method without
+/// interruptible ranges is stopped only at these. The compiler lists only the calls across which a register or a slot
+/// it tracks holds a reference; at its other calls the runtime reports the slots it does not track.
+/// </param>
+/// <param name="InterruptibleRanges">The ranges of code compiled to be interruptible, which can be stopped at any of their instructions, in order.</param>
+public sealed record GCStopPoints(IReadOnlyList<string> SafePoints, IReadOnlyList<CodeRange> InterruptibleRanges);
+
+/// <summary>A range of native code.</summary>
+/// <param name="Start">Its first byte.</param>
+/// <param name="End">The byte after its last.</param>
+public sealed record CodeRange(string Start, string End);
 
 /// <summary>What made a method's native code. New kinds may be added; treat an unknown one as opaque.</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<NativeCodeMaker>))]

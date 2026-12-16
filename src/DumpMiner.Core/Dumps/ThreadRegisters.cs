@@ -43,6 +43,24 @@ internal static class ThreadRegisters
         }
     }
 
+    /// <summary>
+    /// The instruction and stack pointers of a thread: where it runs; null when the dump holds no context for the thread,
+    /// or for an architecture other than x64, Arm64 and x86.
+    /// </summary>
+    /// <param name="reader">The dump's reader.</param>
+    /// <param name="osThreadId">The operating system's thread ID.</param>
+    /// <param name="context">A buffer of at least <see cref="ContextSize"/> bytes.</param>
+    public static (ulong InstructionPointer, ulong StackPointer)? Pointers(IDataReader reader, uint osThreadId, Span<byte> context) => reader.Architecture switch
+    {
+        Architecture.X64 when GetContext<AMD64Context>(reader, osThreadId, AMD64Context.Context | AMD64Context.ContextControl, context) =>
+            (MemoryMarshal.Read<AMD64Context>(context).Rip, MemoryMarshal.Read<AMD64Context>(context).Rsp),
+        Architecture.Arm64 when GetContext<Arm64Context>(reader, osThreadId, Arm64Context.Context | Arm64Context.ContextControl, context) =>
+            (MemoryMarshal.Read<Arm64Context>(context).Pc, MemoryMarshal.Read<Arm64Context>(context).Sp),
+        Architecture.X86 when GetContext<X86Context>(reader, osThreadId, X86Context.Context | X86Context.ContextControl, context) =>
+            (MemoryMarshal.Read<X86Context>(context).Eip, MemoryMarshal.Read<X86Context>(context).Esp),
+        _ => null,
+    };
+
     private static bool GetContext<T>(IDataReader reader, uint osThreadId, uint flags, Span<byte> context)
         where T : unmanaged => reader.GetThreadContext(osThreadId, flags, context[..Unsafe.SizeOf<T>()]);
 }

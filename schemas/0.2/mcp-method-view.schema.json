@@ -835,13 +835,64 @@
         "gcInfo": {
           "description": "Where the information is that tells the garbage collector which slots and registers hold references at each instruction.",
           "type": "string"
+        },
+        "stopPoints": {
+          "description": "Where that information lets the runtime stop the code for a garbage collection; null when it was not read, and says why.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "safePoints": {
+              "description": "The return addresses of the calls the code can be stopped at while the call runs, in order: a method without interruptible ranges is stopped only at these. The compiler lists only the calls across which a register or a slot it tracks holds a reference; at its other calls the runtime reports the slots it does not track.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "interruptibleRanges": {
+              "description": "The ranges of code compiled to be interruptible, which can be stopped at any of their instructions, in order.",
+              "type": "array",
+              "items": {
+                "description": "A range of native code.",
+                "type": "object",
+                "properties": {
+                  "start": {
+                    "description": "Its first byte.",
+                    "type": "string"
+                  },
+                  "end": {
+                    "description": "The byte after its last.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end"
+                ]
+              }
+            }
+          },
+          "required": [
+            "safePoints",
+            "interruptibleRanges"
+          ]
+        },
+        "stopPointsNote": {
+          "description": "Why was not read; null when it was.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "start",
         "sizeBytes",
         "madeBy",
-        "gcInfo"
+        "gcInfo",
+        "stopPoints",
+        "stopPointsNote"
       ]
     },
     "codeHeaderNote": {

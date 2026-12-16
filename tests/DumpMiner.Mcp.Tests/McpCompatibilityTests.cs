@@ -626,6 +626,7 @@ public sealed class McpCompatibilityTests
                             Source = new SourceLocation("/src/Shop/Banking/Account.cs", 28, 13),
                             SourceNote = null,
                             Roots = [new StackRoot("0x7f3a24ffdc00", "rbp-0x30", new ObjectRef { Address = "0x7f3a29c0b088", Type = "Shop.Banking.Account" }, Interior: false, Pinned: false)],
+                            RootsNote = null,
                             Arguments =
                             [
                                 new FrameVariable
@@ -682,6 +683,7 @@ public sealed class McpCompatibilityTests
                             Source = null,
                             SourceNote = null,
                             Roots = [],
+                            RootsNote = null,
                             Arguments = null,
                             Locals = null,
                             VariablesNote = null,
@@ -771,7 +773,13 @@ public sealed class McpCompatibilityTests
                     ILToNativeNote = null,
                     Disassembly = null,
                     DisassemblyNote = "Ask with list native for the native instructions.",
-                    CodeHeader = new NativeCodeHeader("0x7f3a80586820", 112, NativeCodeMaker.Jit, "0x7f3a80a91c40"),
+                    CodeHeader = new NativeCodeHeader(
+                        "0x7f3a80586820",
+                        112,
+                        NativeCodeMaker.Jit,
+                        "0x7f3a80a91c40",
+                        new GCStopPoints(["0x7f3a80586862"], [new CodeRange("0x7f3a80586830", "0x7f3a80586848")]),
+                        StopPointsNote: null),
                     CodeHeaderNote = null,
                     CodeVersions = [new CodeVersion("0x7f3a80586820", 112, CodeTier.QuickJitted, Current: true, HoldsAddress: true)],
                     CodeVersionsNote = null,
@@ -914,6 +922,7 @@ public sealed class McpCompatibilityTests
                             Thread = null,
                             StackSlots = null,
                             StackSlotsNote = null,
+                            UnreportedFrames = null,
                         },
                         new RootPath
                         {
@@ -933,10 +942,12 @@ public sealed class McpCompatibilityTests
                                     StackPointer = "0x7f1eee119b10",
                                     InstructionPointer = "0x7f2baa0b4492",
                                     Root = new StackRoot("0x7f1eee119b80", "rbp-0x30", new ObjectRef { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false),
+                                    RootsNote = null,
                                     Length = 1,
                                 },
                             ],
                             StackSlotsNote = null,
+                            UnreportedFrames = [],
                         },
                     ],
                     Redactions = redactor.Redactions,

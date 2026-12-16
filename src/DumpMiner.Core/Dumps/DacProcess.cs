@@ -1253,6 +1253,17 @@ internal sealed unsafe class DacProcess : IDisposable
 
     private static DacProcess Of(nint instance) => (DacProcess)GCHandle.FromIntPtr(((nint*)instance)[1]).Target!;
 
+    /// <summary>
+    /// Reads memory as the runtime's data access library reads it through this lookup: from the dump, and where the dump
+    /// lacks memory of a module, as heap dumps lack most images, from the same build of the module's file.
+    /// </summary>
+    /// <returns>The bytes read from the start of <paramref name="buffer"/>.</returns>
+    public int Read(ulong address, Span<byte> buffer)
+    {
+        int count = Math.Max(_reader.Read(address, buffer), 0);
+        return count < buffer.Length ? count + Math.Max(ReadImage(address + (ulong)count, buffer[count..]), 0) : count;
+    }
+
     // Where the dump lacks memory of a module, as heap dumps lack most images, the same build of the module's file has it.
     private int ReadImage(ulong address, Span<byte> buffer)
     {
