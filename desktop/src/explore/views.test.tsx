@@ -567,7 +567,7 @@ describe('ThreadsView', () => {
             thread: null,
             threadNote: 'no-runtime-thread',
             threadDetails: { ...goldenStack.threadDetails, managedThreadId: null, osThreadId: 0x6d2, address: null, name: null, state: null, stateFlags: null },
-            frames: { total: 2, skip: 0, truncated: false, items: native },
+            frames: { total: 2, totalIsLowerBound: false, skip: 0, truncated: false, items: native },
         } as StackReport;
         const { text } = await explorer([]);
         const shown = text(<Stack report={report} onAll={vi.fn()} />);
@@ -580,13 +580,23 @@ describe('ThreadsView', () => {
         expect(shown).toContain('Fold the frames outside your code');
     });
 
+    it('says when the walk of a stack stopped before its outermost frame', async () => {
+        const { text } = await explorer([]);
+        const cut = text(<Stack report={{ ...goldenStack, frames: { ...goldenStack.frames, totalIsLowerBound: true } } as StackReport} onAll={vi.fn()} />);
+        expect(cut).toContain(`${String(goldenStack.frames.total)} frames read`);
+        expect(cut).toContain(
+            'The runtime’s walk stopped at 4,096 frames, as in runaway recursion or a corrupt stack: the thread has more, and its outermost frames are not listed.',
+        );
+        expect(text(<Stack report={goldenStack as StackReport} onAll={vi.fn()} />)).not.toContain('walk stopped');
+    });
+
     it('says why the stack of an OS thread the runtime has no record of is not read', async () => {
         const report = {
             ...goldenStack,
             thread: null,
             threadNote: 'no-runtime-thread',
             threadDetails: { ...goldenStack.threadDetails, managedThreadId: null, osThreadId: 0x6d2, address: null },
-            frames: { total: 0, skip: 0, truncated: false, items: [] },
+            frames: { total: 0, totalIsLowerBound: false, skip: 0, truncated: false, items: [] },
             nativeFramesNote: 'unsupported-platform',
         } as StackReport;
         const { text } = await explorer([]);

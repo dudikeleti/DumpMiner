@@ -1504,6 +1504,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             ThreadDetails = redactor.Thread(report.ThreadDetails),
             ThreadNote = report.ThreadNote,
             Page = position,
+            TotalIsLowerBound = report.Frames?.TotalIsLowerBound,
             Frames = report.Frames is { } read ? [.. read.Items.Select(redactor.Frame)] : null,
             RootsNote = report.RootsNote,
             VariablesNote = report.VariablesNote,

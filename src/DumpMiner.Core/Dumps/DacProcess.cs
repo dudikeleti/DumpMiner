@@ -273,11 +273,16 @@ internal sealed unsafe class DacProcess : IDisposable
     /// arguments and local variables as the library reads them, as SOS's <c>clrstack -a</c> shows them; null when the
     /// library does not know the thread, or the dump is not of an x64 process.
     /// </summary>
+    /// <param name="osThreadId">The thread's operating system ID.</param>
+    /// <param name="last">
+    /// The stack pointer and instruction of the frame to stop at, as for a stack that overflowed, whose frames past those
+    /// read are not needed; null to walk the whole stack.
+    /// </param>
     /// <remarks>
     /// The library reads a variable where the JIT recorded it lives at the frame's instruction: unoptimized code keeps
     /// every variable in its home on the stack, optimized code records only those still live there, if any.
     /// </remarks>
-    public IReadOnlyList<DacFrame>? Frames(uint osThreadId)
+    public IReadOnlyList<DacFrame>? Frames(uint osThreadId, (ulong StackPointer, ulong InstructionPointer)? last = null)
     {
         if (_reader.Architecture != Architecture.X64)
         {
@@ -307,7 +312,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
                 try
                 {
-                    return Walk(walk);
+                    return Walk(walk, last);
                 }
                 finally
                 {
@@ -321,7 +326,7 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
-    private static List<DacFrame> Walk(nint walk)
+    private static List<DacFrame> Walk(nint walk, (ulong StackPointer, ulong InstructionPointer)? last)
     {
         List<DacFrame> frames = [];
         nint* methods = *(nint**)walk;
@@ -357,6 +362,11 @@ internal sealed unsafe class DacProcess : IDisposable
             finally
             {
                 ReleaseInstance(frame);
+            }
+
+            if (last is { } stop && frames[^1].StackPointer == stop.StackPointer && frames[^1].InstructionPointer == stop.InstructionPointer)
+            {
+                break;
             }
         }
         while (((delegate* unmanaged<nint, int>)methods[StackWalkNext])(walk) == S_OK);

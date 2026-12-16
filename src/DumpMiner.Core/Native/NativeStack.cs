@@ -43,9 +43,10 @@ internal static class NativeStack
     /// <param name="runtime">The runtime, which knows managed code; null when none was opened.</param>
     /// <param name="osThreadId">The thread's operating system ID.</param>
     /// <param name="frames">The frames the runtime's walk lists, innermost first, read with their registers.</param>
+    /// <param name="cut">Whether the runtime's walk stopped before the outermost frame, so managed code called the last of <paramref name="frames"/>.</param>
     /// <param name="cancellationToken">Cancels the walk.</param>
     public static IReadOnlyList<StackEntry> Read(
-        NativeModuleSet modules, IDataReader memory, ClrRuntime? runtime, uint osThreadId, IReadOnlyList<ClrStackFrame> frames, CancellationToken cancellationToken)
+        NativeModuleSet modules, IDataReader memory, ClrRuntime? runtime, uint osThreadId, IReadOnlyList<ClrStackFrame> frames, bool cut, CancellationToken cancellationToken)
     {
         var stack = new StackMemory(memory);
         HashSet<ulong> managedStackPointers = [.. frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => f.StackPointer)];
@@ -77,7 +78,7 @@ internal static class NativeStack
 
         // The outermost frame the runtime lists, when managed, was called by native code the runtime kept no record of.
         // A method precompiled into a module has unwind information there, which finds that caller.
-        if (frames.Count > 0 && frames[^1] is { Kind: ClrStackFrameKind.ManagedMethod } outermost && outermost.Context.Length >= buffer.Length
+        if (!cut && frames.Count > 0 && frames[^1] is { Kind: ClrStackFrameKind.ManagedMethod } outermost && outermost.Context.Length >= buffer.Length
             && modules.Find(outermost.InstructionPointer) is { Unwind: { } precompiled })
         {
             X64Registers registers = X64Registers.From(MemoryMarshal.Read<AMD64Context>(outermost.Context));
@@ -196,13 +197,13 @@ internal static class NativeStack
         // Frames on the signal handler's stack, whichever of the thread's they lie above, are innermost: they are ordered
         // among themselves, and before the thread's own, by their offset into that stack.
         ulong Order(ulong sp) => signalStack is (var low, var high) && sp >= low && sp <= high ? sp - low : sp;
-        return Merge(frames, native, Order);
+        return Merge(frames, native, Order, cut);
     }
 
     // Native frames go before the first runtime frame whose stack address is above theirs. The runtime's frames are not
     // sorted by stack address (a transition frame lives in its caller's frame, above the callee it stands for), so a
     // native frame waits for every remaining runtime frame to be above it.
-    private static List<StackEntry> Merge(IReadOnlyList<ClrStackFrame> frames, List<NativeEntry> native, Func<ulong, ulong> order)
+    private static List<StackEntry> Merge(IReadOnlyList<ClrStackFrame> frames, List<NativeEntry> native, Func<ulong, ulong> order, bool cut)
     {
         native.Sort((a, b) => order(a.StackPointer).CompareTo(order(b.StackPointer)));
         var lowestFrom = new ulong[frames.Count + 1];
@@ -227,8 +228,8 @@ internal static class NativeStack
         merged.AddRange(native.Skip(next));
 
         // A managed frame that the runtime lists last, or that only a frame of the runtime follows, was called by
-        // native code whose registers nothing recorded.
-        for (int i = merged.Count - 1; i >= 0; i--)
+        // native code whose registers nothing recorded, unless the walk stopped before its caller.
+        for (int i = merged.Count - 1; i >= 0 && !cut; i--)
         {
             if (merged[i] is RuntimeEntry { Index: var index } entry && frames[index].Kind == ClrStackFrameKind.ManagedMethod)
             {

@@ -80,7 +80,7 @@ public sealed class MarkdownStackWriterTests
             Thread = null,
             ThreadNote = StackThreadNote.NoRuntimeThread,
             ThreadDetails = report.ThreadDetails! with { ManagedThreadId = null, Address = null },
-            Frames = new StackFrames(native.Length, 0, false, native),
+            Frames = new StackFrames(native.Length, TotalIsLowerBound: false, 0, false, native),
         });
 
         Assert.Contains("# Stack of OS thread 0x5f6", markdown, StringComparison.Ordinal);
@@ -170,10 +170,22 @@ public sealed class MarkdownStackWriterTests
     {
         StackReport report = Golden();
 
-        string markdown = Write(report with { Frames = new StackFrames(0, 0, false, []), RootsNote = StackRootsNote.NoThreadContext });
+        string markdown = Write(report with { Frames = new StackFrames(0, TotalIsLowerBound: false, 0, false, []), RootsNote = StackRootsNote.NoThreadContext });
 
         Assert.Contains("0 frames, innermost first.", markdown, StringComparison.Ordinal);
         Assert.Contains("The stack was not walked: the dump holds no registers for this thread.", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_stack_whose_walk_stopped_says_the_thread_has_more_frames()
+    {
+        StackReport report = Golden();
+
+        string markdown = Write(report with { Frames = report.Frames! with { TotalIsLowerBound = true } });
+
+        Assert.Contains($"{report.Frames.Total} frames read, innermost first, 0 to 4 shown.", markdown, StringComparison.Ordinal);
+        Assert.Contains("The runtime's walk stopped at 4,096 frames, as in runaway recursion or a corrupt stack: the thread has more, and its outermost frames are not listed.", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("frames read", Write(report), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -181,7 +193,7 @@ public sealed class MarkdownStackWriterTests
     {
         StackReport report = Golden();
 
-        string markdown = Write(report with { Frames = new StackFrames(0, 0, false, []), RootsNote = StackRootsNote.NoFrames });
+        string markdown = Write(report with { Frames = new StackFrames(0, TotalIsLowerBound: false, 0, false, []), RootsNote = StackRootsNote.NoFrames });
 
         Assert.Contains("0 frames, innermost first.", markdown, StringComparison.Ordinal);
         Assert.Contains("The runtime's stack walk found no .NET frame: the thread runs no managed code, or it stopped in native code that the walk cannot get past", markdown, StringComparison.Ordinal);
@@ -238,7 +250,7 @@ public sealed class MarkdownStackWriterTests
             StackSignature = null,
         };
 
-        string markdown = Write(golden with { Thread = null, Frames = new StackFrames(0, 0, Truncated: false, []), ThreadDetails = native, ThreadNote = StackThreadNote.NoRuntimeThread });
+        string markdown = Write(golden with { Thread = null, Frames = new StackFrames(0, TotalIsLowerBound: false, 0, Truncated: false, []), ThreadDetails = native, ThreadNote = StackThreadNote.NoRuntimeThread });
 
         Assert.Contains("# Stack of OS thread 0x6cf", markdown, StringComparison.Ordinal);
         Assert.Contains("- Debugger index: 1", markdown, StringComparison.Ordinal);
