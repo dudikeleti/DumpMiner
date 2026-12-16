@@ -396,8 +396,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # Windows runners take from 7 to 18 minutes for the MCP step alone.
-    timeout-minutes: 45
+    # Windows runners take about 9 minutes to build and generate the corpus, 20 for the command-line tool's step, and
+    # from 7 to 18 for the MCP step.
+    timeout-minutes: 60
     strategy: *os-matrix
 
     steps:
@@ -511,7 +512,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Windows runners take up to 44 minutes for every command on every corpus dump.
+    timeout-minutes: 60
     strategy: *os-matrix
 
     steps:
