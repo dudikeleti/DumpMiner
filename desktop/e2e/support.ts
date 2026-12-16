@@ -77,13 +77,17 @@ export async function openPage(page: Page): Promise<void> {
     await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible({ timeout: 60_000 });
 }
 
-/** Opens a dump by its path and waits until its analysis ended. */
+/**
+ * Opens a dump by its path and waits until its analysis ended. The open screen stays until the engine opened the dump,
+ * which can take longer than an assertion's usual 5 s on a Windows runner while the command-line tool reads the same
+ * dump in parallel, as the test of every dump does: it did for one dump in a Windows CI run.
+ */
 export async function analyze(page: Page, dump: string): Promise<void> {
     await openPage(page);
     await page.getByLabel('Full path of a dump on this machine').fill(dump);
     await page.getByRole('button', { name: 'Open', exact: true }).click();
 
-    await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
+    await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused({ timeout: 60_000 });
     await analysisEnded(page);
 }
 
