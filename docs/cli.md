@@ -449,7 +449,10 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   (`unwind-table`), or, for a function the table does not list, the return
   address on top of the stack (`leaf-function`). The frame a signal handler or
   the exception dispatcher interrupted stands at the instruction that was
-  running, such as the one that faulted (`interrupted-context`).
+  running, such as the one that faulted (`interrupted-context`). A signal
+  handler that runs on a stack of its own, as the runtime's does when native code
+  crashes or the stack overflows, has its frames listed innermost, before the
+  code it interrupted.
 - A module's unwind information is read from the dump, else from a file of the
   same build: where the dump says the module was, in the symbol cache, and, for
   the files of a .NET runtime only, on the symbol servers.
