@@ -70,6 +70,7 @@
         "source": null,
         "sourceNote": null,
         "roots": [],
+        "rootsNote": null,
         "arguments": null,
         "locals": null,
         "variablesNote": null,
@@ -93,6 +94,7 @@
         "source": null,
         "sourceNote": null,
         "roots": [],
+        "rootsNote": null,
         "arguments": null,
         "locals": null,
         "variablesNote": null,
@@ -147,6 +149,7 @@
             "pinned": false
           }
         ],
+        "rootsNote": null,
         "arguments": [
           {
             "index": 0,
@@ -304,6 +307,7 @@
         "source": null,
         "sourceNote": "no-il-offset",
         "roots": [],
+        "rootsNote": null,
         "arguments": [],
         "locals": null,
         "variablesNote": "locals-not-read",
@@ -327,6 +331,7 @@
         "source": null,
         "sourceNote": null,
         "roots": [],
+        "rootsNote": null,
         "arguments": null,
         "locals": null,
         "variablesNote": null,

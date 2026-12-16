@@ -344,6 +344,7 @@ public sealed class RootIndex : IDisposable
         }
 
         List<StackRootSlot> slots = [];
+        List<int> unreported = [];
         HashSet<(ulong, ulong)> seen = [];
         for (int i = 0; i < walk.Frames.Length; i++)
         {
@@ -353,6 +354,11 @@ public sealed class RootIndex : IDisposable
             if (!seen.Add((frame.StackPointer, frame.InstructionPointer)))
             {
                 continue;
+            }
+
+            if (walk.RootsNoteOf(frame) == FrameRootsNote.GCInformationMissing)
+            {
+                unreported.Add(walk.PositionOf(i, _session, cancellationToken));
             }
 
             foreach (ClrStackRoot root in walk.RootsOf(frame)!.OrderBy(r => r.Address))
@@ -378,12 +384,13 @@ public sealed class RootIndex : IDisposable
                     StackPointer = Hex.Address(frame.StackPointer),
                     InstructionPointer = Hex.Address(frame.InstructionPointer),
                     Root = StackReport.Root(root),
+                    RootsNote = walk.RootsNoteOf(frame),
                     Length = length,
                 });
             }
         }
 
-        return path with { StackSlots = slots };
+        return path with { StackSlots = slots, UnreportedFrames = unreported };
     }
 
     // Describes only the steps that are listed; the signature needs the type of every step.
@@ -414,7 +421,7 @@ public sealed class RootIndex : IDisposable
         string signature = OwnerSignature.Compute(root.Kind, root.Name, types);
         if (maxSteps == 0 || length <= maxSteps)
         {
-            return new RootPath { Root = pathRoot, Length = length, Steps = index.Heap.DescribePath(root, chain, title: string.Empty).Steps, OmittedAfter = null, Signature = signature, Thread = null, StackSlots = null, StackSlotsNote = null };
+            return new RootPath { Root = pathRoot, Length = length, Steps = index.Heap.DescribePath(root, chain, title: string.Empty).Steps, OmittedAfter = null, Signature = signature, Thread = null, StackSlots = null, StackSlotsNote = null, UnreportedFrames = null };
         }
 
         // The step before the first one listed near the object names the field that references it; it is dropped.
@@ -422,7 +429,7 @@ public sealed class RootIndex : IDisposable
         int nearObject = maxSteps - nearRoot;
         IReadOnlyList<PathStep> fromRoot = index.Heap.DescribePath(root, chain.AsSpan(0, nearRoot).ToArray(), title: string.Empty).Steps;
         IReadOnlyList<PathStep> toObject = index.Heap.DescribePath(root, chain.AsSpan(length - nearObject - 1).ToArray(), title: string.Empty).Steps;
-        return new RootPath { Root = pathRoot, Length = length, Steps = [.. fromRoot, .. toObject.Skip(1)], OmittedAfter = nearRoot, Signature = signature, Thread = null, StackSlots = null, StackSlotsNote = null };
+        return new RootPath { Root = pathRoot, Length = length, Steps = [.. fromRoot, .. toObject.Skip(1)], OmittedAfter = nearRoot, Signature = signature, Thread = null, StackSlots = null, StackSlotsNote = null, UnreportedFrames = null };
     }
 
     // How the referrer holds the target: the first reference to it decides the kind, field and index; all count as slots.

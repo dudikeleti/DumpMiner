@@ -123,7 +123,19 @@
     "start": "0x7f3a80586820",
     "sizeBytes": 112,
     "madeBy": "jit",
-    "gcInfo": "0x7f3a80a91c40"
+    "gcInfo": "0x7f3a80a91c40",
+    "stopPoints": {
+      "safePoints": [
+        "0x7f3a80586862"
+      ],
+      "interruptibleRanges": [
+        {
+          "start": "0x7f3a80586830",
+          "end": "0x7f3a80586848"
+        }
+      ]
+    },
+    "stopPointsNote": null
   },
   "codeHeaderNote": null,
   "codeVersions": [

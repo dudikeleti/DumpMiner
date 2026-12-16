@@ -89,6 +89,8 @@ CodeItem.metadataToken             dump-name
 CodeItem.module                    dump-name
 CodeItem.name                      dump-name
 CodeManager.address                      dump-name
+CodeRange.end                            dump-name
+CodeRange.start                          dump-name
 CodeRegion.kind                          generated
 CodeRegion.sizeBytes                     dump-name
 CodeRegion.start                         dump-name
@@ -297,6 +299,7 @@ FreedTypes.truncated                     generated
 GCHandleEntry.address                    dump-name
 GCHandleEntry.kind                       generated
 GCHandleEntry.referenceCount             dump-name
+GCStopPoints.safePoints                  dump-name
 GcStateEvidence.heapCount                dump-name
 GcStateEvidence.isServerGC               dump-name
 GenerationSize.generation                generated
@@ -544,6 +547,7 @@ NativeCodeHeader.gcInfo                  dump-name
 NativeCodeHeader.madeBy                  generated
 NativeCodeHeader.sizeBytes               dump-name
 NativeCodeHeader.start                   dump-name
+NativeCodeHeader.stopPointsNote          generated-text
 NativeExceptionClause.catchType          dump-name
 NativeExceptionClause.catchesAll         dump-name
 NativeExceptionClause.duplicate          dump-name
@@ -739,6 +743,7 @@ RootPath.length                          generated
 RootPath.omittedAfter                    generated
 RootPath.signature                       generated
 RootPath.stackSlotsNote                  generated
+RootPath.unreportedFrames                generated
 RootPathView.handle                      generated
 RootPathView.live                        generated
 RootPathView.reasonCode                  generated
@@ -859,6 +864,7 @@ StackRootSlot.frame                      dump-name
 StackRootSlot.frameIndex                 generated
 StackRootSlot.instructionPointer         dump-name
 StackRootSlot.length                     generated
+StackRootSlot.rootsNote                  generated
 StackRootSlot.stackPointer               dump-name
 StackThread.address                      dump-name
 StackThread.isAlive                      dump-name
@@ -966,6 +972,7 @@ ThreadFrame.kind                         generated
 ThreadFrame.module                       dump-name
 ThreadFrame.moduleOffset                 dump-name
 ThreadFrame.name                         dump-name
+ThreadFrame.rootsNote                    generated
 ThreadFrame.sourceNote                   generated
 ThreadFrame.stackPointer                 dump-name
 ThreadFrame.symbol                       dump-name        # the name a native module exports for the function that holds the instruction

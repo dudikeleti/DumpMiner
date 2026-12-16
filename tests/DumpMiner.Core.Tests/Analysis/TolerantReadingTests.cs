@@ -18,7 +18,7 @@ public sealed class TolerantReadingTests
     private static readonly string[] Open =
     [
         nameof(AsyncFrameKind), nameof(AsyncTaskStatus), nameof(CausalRelation), nameof(CodeItemKind), nameof(CodeLinkKind), nameof(CodeRegionKind), nameof(CodeTier), nameof(ComparedContent), nameof(CounterUnit),
-        nameof(DacSource), nameof(DacVerification), nameof(DelegateMethodNote), nameof(DowngradeCode), nameof(DumpOS), nameof(ErrorCode), nameof(ExceptionClauseKind), nameof(ExplanationStatus), nameof(FatalErrorKind), nameof(FrameKind), nameof(FrameVariablesNote),
+        nameof(DacSource), nameof(DacVerification), nameof(DelegateMethodNote), nameof(DowngradeCode), nameof(DumpOS), nameof(ErrorCode), nameof(ExceptionClauseKind), nameof(ExplanationStatus), nameof(FatalErrorKind), nameof(FrameKind), nameof(FrameRootsNote), nameof(FrameVariablesNote),
         nameof(GCHandleKind), nameof(HeaderContent), nameof(HeapCorruptionKind), nameof(ILToNativeKind), nameof(IlOffsetNote), nameof(InvestigationStatus), nameof(LoaderHeapKind), nameof(LocalAssemblyFolder), nameof(LockKind), nameof(LockStorage),
         nameof(DumpMiner.Memory.MemoryCategory), nameof(MemoryGapReason), nameof(DumpMiner.Memory.MemoryMapKind), nameof(MemoryUnit), nameof(MetadataTypeKind), nameof(MethodBodyFormat), nameof(MethodCompilation), nameof(MethodFoundBy), nameof(ModelProvider),
         nameof(DumpMiner.Modules.ModuleFileSource), nameof(NativeCodeMaker), nameof(NativeFrameSource), nameof(NativeFramesNote), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason), nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OomFailure), nameof(OomReason), nameof(OutcomeReason),

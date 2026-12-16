@@ -25,7 +25,7 @@ public sealed partial class SosAgreementTests
 
         AssertSamePool(pool, outputs[0]);
         AssertSameTimers(timers, outputs[1]);
-        AssertSameChains(calls, outputs[2]);
+        AssertSameChains(calls, outputs[2], tables => [.. Sos(sos, dump, runtimeDirectory, [.. tables.Select(t => $"dumpheap -mt {t}")]).SelectMany(ObjectRows).Select(r => r.Address)]);
     }
 
     // threadpool: the counters as "Name: value" rows, or "Failed to obtain ThreadPool data." for a pool that never
@@ -87,10 +87,10 @@ public sealed partial class SosAgreementTests
     // is not one), the type, and for a task that runs a delegate its method in braces. A chain that starts at a state
     // machine box first shows what it awaits: "<< Awaiting: address method-table type >>", which indents the frames one
     // level more.
-    private static void AssertSameChains(AsyncReport calls, string output)
+    private static void AssertSameChains(AsyncReport calls, string output, Func<IEnumerable<string>, HashSet<ulong>> listedByDumpheap)
     {
         List<(ulong Address, ulong MethodTable)?> awaiting = [];
-        List<List<(int, ulong, ulong, string, string)>> stacks = [];
+        List<List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)>> stacks = [];
         int indent = 0;
         foreach (string line in output.Split('\n'))
         {
@@ -114,23 +114,70 @@ public sealed partial class SosAgreementTests
         }
 
         AsyncChain[] chains = [.. Assert.IsType<AsyncChainList>(calls.Chains).Items.OrderBy(c => c.Number)];
-        Assert.True(
-            stacks.Count == chains.Length,
-            $"dumpasync printed {stacks.Count} stacks, DumpMiner listed {chains.Length} chains:\n" +
-            string.Join('\n', chains.Select(c => string.Join(" < ", c.Frames.Select(f => $"{f.Address} {f.StateMachineType ?? f.Type}")))) +
-            $"\n{output}");
-        for (int i = 0; i < chains.Length; i++)
+        HashSet<ulong> printed = [.. stacks.SelectMany(s => s.Select(f => f.Address))];
+        AsyncFrame[] unprinted = [.. chains.SelectMany(c => c.Frames).Where(f => !printed.Contains(Address(f.Address))).DistinctBy(f => f.Address)];
+        if (unprinted.Length == 0)
         {
-            Assert.Equal(
-                stacks[i],
-                chains[i].Frames.Select(f => (f.Depth, Address(f.Address), Address(f.MethodTable), f.State?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? SosTaskFlags(f.StateFlags), f.StateMachineType ?? f.Type)));
-            if (awaiting[i] is { } awaited)
+            Assert.True(
+                stacks.Count == chains.Length,
+                $"dumpasync printed {stacks.Count} stacks, DumpMiner listed {chains.Length} chains:\n" +
+                string.Join('\n', chains.Select(c => string.Join(" < ", c.Frames.Select(f => $"{f.Address} {f.StateMachineType ?? f.Type}")))) +
+                $"\n{output}");
+            for (int i = 0; i < chains.Length; i++)
             {
-                AsyncAwaiter awaiter = Assert.IsType<AsyncAwaiter>(chains[i].Frames[0].Awaiter);
-                Assert.Equal(awaited, (Address(awaiter.Address), Address(awaiter.MethodTable)));
+                AssertSameStack(chains[i], stacks[i], awaiting[i]);
             }
+
+            return;
+        }
+
+        // dumpasync finds the tasks by walking the heap, and the walk of this SOS can stop in a region before the end
+        // DumpMiner's walk reaches: on dumps of Windows and Linux, every object it left out lay past its last object in
+        // one region. An object SOS's own dumpheap does not list either is out of its reach, so the chains are compared on
+        // the objects it walks: each it walks is one dumpasync prints, as the same object, and a chain of only such
+        // objects is the stack it prints from the same first object.
+        HashSet<ulong> walked = listedByDumpheap(unprinted.Select(f => f.MethodTable).Distinct(StringComparer.Ordinal));
+        AsyncFrame[] missed = [.. unprinted.Where(f => walked.Contains(Address(f.Address)))];
+        Assert.True(
+            missed.Length == 0,
+            $"dumpheap lists {missed.Length} objects of DumpMiner's chains that dumpasync does not print:\n" +
+            string.Join('\n', missed.Select(f => $"{f.Address} {f.StateMachineType ?? f.Type}")) +
+            $"\n{output}");
+
+        Dictionary<ulong, AsyncFrame> listed = chains.SelectMany(c => c.Frames).DistinctBy(f => f.Address).ToDictionary(f => Address(f.Address));
+        foreach ((_, ulong address, ulong methodTable, string state, string type) in stacks.SelectMany(s => s))
+        {
+            Assert.True(listed.TryGetValue(address, out AsyncFrame? frame), $"dumpasync prints {address:x} {type}, which no chain of DumpMiner holds.");
+            (_, _, ulong listedTable, string listedState, string listedType) = Row(frame);
+            Assert.Equal((methodTable, state, type), (listedTable, listedState, listedType));
+        }
+
+        Dictionary<ulong, int> startsStack = stacks.Select((s, i) => (s, i)).Where(p => p.s.Count > 0).ToDictionary(p => p.s[0].Address, p => p.i);
+        int compared = 0;
+        foreach (AsyncChain chain in chains.Where(c => c.Frames.All(f => printed.Contains(Address(f.Address)))))
+        {
+            AsyncFrame first = chain.Frames[0];
+            Assert.True(startsStack.TryGetValue(Address(first.Address), out int i), $"dumpasync prints no stack from {first.Address} {first.StateMachineType ?? first.Type}, the first object of chain {chain.Number}.");
+            AssertSameStack(chain, stacks[i], awaiting[i]);
+            compared++;
+        }
+
+        Assert.SkipWhen(compared == 0, $"Every chain holds an object beyond SOS's walk of the heap ({unprinted.Length} objects), so none is compared as a stack.");
+    }
+
+    private static void AssertSameStack(AsyncChain chain, List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)> stack, (ulong Address, ulong MethodTable)? awaiting)
+    {
+        Assert.Equal(stack, chain.Frames.Select(Row));
+        if (awaiting is { } awaited)
+        {
+            AsyncAwaiter awaiter = Assert.IsType<AsyncAwaiter>(chain.Frames[0].Awaiter);
+            Assert.Equal(awaited, (Address(awaiter.Address), Address(awaiter.MethodTable)));
         }
     }
+
+    // A frame as dumpasync prints it: its depth, address, method table, state and type.
+    private static (int Depth, ulong Address, ulong MethodTable, string State, string Type) Row(AsyncFrame frame) =>
+        (frame.Depth, Address(frame.Address), Address(frame.MethodTable), frame.State?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? SosTaskFlags(frame.StateFlags), frame.StateMachineType ?? frame.Type);
 
     [GeneratedRegex(@"^\[Global[^\]]*\]\s+(?<address>[0-9a-fA-F]+)\s+(?<type>\S+)", RegexOptions.Multiline)]
     private static partial Regex SosWorkItem();

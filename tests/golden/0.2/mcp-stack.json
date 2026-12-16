@@ -89,6 +89,7 @@
           "pinned": false
         }
       ],
+      "rootsNote": null,
       "arguments": [
         {
           "index": 0,
@@ -141,6 +142,7 @@
       "source": null,
       "sourceNote": null,
       "roots": [],
+      "rootsNote": null,
       "arguments": null,
       "locals": null,
       "variablesNote": null,

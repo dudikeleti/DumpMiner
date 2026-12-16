@@ -449,13 +449,34 @@ public sealed partial class SosAgreementTests
         MethodReport[] described = [.. reports.Where(static r => r.Code.Count > 0)];
         string[] gcInfos = described.Length == 0 ? [] : Sos(sos, dump, runtimeDirectory, [.. described.Select(static r => $"gcinfo {r.Code[0].Start}")]);
         string[] outputs = withClauses.Length == 0 ? [] : Sos(sos, dump, runtimeDirectory, [.. withClauses.Select(static r => $"ehinfo {r.Address}")]);
+        // Runtimes before .NET 10 store a safe point at the byte before the return address, which the report gives.
+        bool returnKind = Version.Parse(session.Summary.Runtimes[0].Version!.Split('-', 2)[0]).Major < 10;
+        int stopPoints = 0;
         foreach ((MethodReport report, string gcInfo) in described.Zip(gcInfos))
         {
             // gcinfo: "GC info 00007F3DDFC78160", then "Code size: 9c" among the header's fields.
             Assert.Equal(
                 GCInfoLine().Match(gcInfo) is { Success: true } line ? Parse(line.Groups[1].Value) : null,
                 report.CodeHeader is { } header ? Address(header.GCInfo) : (ulong?)null);
+            if (report.CodeHeader?.StopPoints is not { } stops)
+            {
+                continue;
+            }
+
+            // Then "00000032 is a safepoint:" for each safe point, as stored: versions 2 and 3 store the byte before the
+            // return address. An interruptible range starts at "00000033 interruptible" and ends at "00000233 not
+            // interruptible"; ranges that touch print as one.
+            string method = report.Method!.Name;
+            Assert.Equal(
+                [.. SafePointRow().Matches(gcInfo).Select(static m => (uint)Parse(m.Groups[1].Value))],
+                stops.SafePoints.Select(p => CodeOffset(report, p) - (returnKind ? 1u : 0u)).ToArray());
+            uint[] transitions = [.. InterruptibleRow().Matches(gcInfo).Select(static m => (uint)Parse(m.Groups[1].Value))];
+            uint[] ranges = MergeTouching([.. stops.InterruptibleRanges.SelectMany(r => new[] { CodeOffset(report, r.Start), CodeOffset(report, r.End) })]);
+            Assert.True(transitions.SequenceEqual(ranges), $"{method}: SOS prints the transitions [{string.Join(' ', transitions.Select(static t => t.ToString("x")))}], DumpMiner read the ranges [{string.Join(' ', stops.InterruptibleRanges.Select(static r => $"{r.Start}-{r.End}"))}]:\n{gcInfo}");
+            stopPoints += stops.SafePoints.Count + stops.InterruptibleRanges.Count;
         }
+
+        Assert.True(stopPoints > 0 || described.All(static r => r.CodeHeader?.StopPoints is null), $"No method of the stacks of {id} has a safe point or an interruptible range to compare.");
 
         int clauses = 0;
         foreach ((MethodReport report, string output) in withClauses.Zip(outputs))
@@ -497,6 +518,43 @@ public sealed partial class SosAgreementTests
         Assert.True(clauses > 0 || lacking is not null || reports.All(static r => r.Code.Count == 0), $"No method of the stacks of {id} has an exception clause to compare.");
 
         static ulong Pointer(Match row, string group) => Parse(row.Groups[group].Value.Replace("`", string.Empty, StringComparison.Ordinal));
+    }
+
+    // The offset of an address in a method's code, its rarely run part counted as if it followed the rest at once, as
+    // the GC information counts it.
+    private static uint CodeOffset(MethodReport report, string address)
+    {
+        ulong at = Address(address);
+        ulong hotSize = report.Code[0].SizeBytes;
+        foreach (CodeRegion region in report.Code)
+        {
+            ulong start = Address(region.Start);
+            if (at >= start && at <= start + region.SizeBytes)
+            {
+                return checked((uint)(region == report.Code[0] ? at - start : hotSize + (at - start)));
+            }
+        }
+
+        throw new Xunit.Sdk.XunitException($"{address} is outside the code of {report.Method?.Name}.");
+    }
+
+    // The starts and ends of ranges, with an end and the next start that are the same left out, as one range.
+    private static uint[] MergeTouching(uint[] bounds)
+    {
+        var merged = new List<uint>();
+        for (int i = 0; i < bounds.Length; i += 2)
+        {
+            if (merged.Count > 0 && merged[^1] == bounds[i])
+            {
+                merged[^1] = bounds[i + 1];
+            }
+            else
+            {
+                merged.AddRange(bounds[i], bounds[i + 1]);
+            }
+        }
+
+        return [.. merged];
     }
 
     // SOS's names of the tiers.
@@ -842,6 +900,14 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex(@"^GC info ([0-9a-fA-F]+)", RegexOptions.Multiline)]
     private static partial Regex GCInfoLine();
+
+    // gcinfo: "00000032 is a safepoint:  +rax".
+    [GeneratedRegex(@"^([0-9a-fA-F]{8}) is a safepoint:", RegexOptions.Multiline)]
+    private static partial Regex SafePointRow();
+
+    // gcinfo: "00000033 interruptible", "00000233 not interruptible".
+    [GeneratedRegex(@"^([0-9a-fA-F]{8}) (?:not )?interruptible\s*$", RegexOptions.Multiline)]
+    private static partial Regex InterruptibleRow();
 
     // dumpmd's version history: "     CodeAddr:           00007f3ddf4bef20  (QuickJitted)".
     [GeneratedRegex(@"^\s+CodeAddr:\s+(?<start>[0-9a-fA-F]+)\s+\((?<tier>[^)]+)\)", RegexOptions.Multiline)]
