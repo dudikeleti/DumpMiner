@@ -81,7 +81,7 @@ internal sealed class HeapGraph
     private readonly Dictionary<ulong, bool>? _collectedTypes;
     private readonly CollectedObject? _collected;
     private readonly HashSet<ulong> _walkedSegments = [];
-    private readonly CancellationToken _cancellationToken;
+    private CancellationToken _cancellationToken;
     private readonly ThreadStaticDefinitions? _threadStatics;
     private ClrType? _lastType;
     private Shape _lastShape;
@@ -94,7 +94,7 @@ internal sealed class HeapGraph
     private int _rootedInstantiations;
 
     /// <param name="runtime">The runtime whose heap to follow.</param>
-    /// <param name="cancellationToken">Cancels the walk and later queries.</param>
+    /// <param name="cancellationToken">Cancels the walk and, until <see cref="CancelQueriesWith"/>, later queries.</param>
     /// <param name="takeCensus">Whether to count the live objects of each type, for <see cref="Census"/>.</param>
     /// <param name="collect">Which types' live objects to hand to <paramref name="collected"/>; null for none.</param>
     /// <param name="collectMinSize">The size from which <paramref name="collect"/> picks an object, in bytes.</param>
@@ -140,6 +140,12 @@ internal sealed class HeapGraph
 
     /// <summary>Bytes of the live objects.</summary>
     public long LiveBytes { get; private set; }
+
+    /// <summary>
+    /// Makes later queries check <paramref name="cancellationToken"/> instead of the token the graph was built with: an
+    /// engine keeps the graph of an open dump and queries it for each request.
+    /// </summary>
+    internal void CancelQueriesWith(CancellationToken cancellationToken) => _cancellationToken = cancellationToken;
 
     /// <summary>Number of live objects.</summary>
     internal long LiveObjects { get; private set; }

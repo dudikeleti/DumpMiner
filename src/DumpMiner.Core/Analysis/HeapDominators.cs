@@ -11,10 +11,13 @@ namespace DumpMiner.Analysis;
 /// </summary>
 internal sealed class HeapDominators : IDisposable
 {
-    private HeapDominators(ReferenceGraph graph, RetainedIndex index)
+    private readonly bool _ownsGraph;
+
+    private HeapDominators(ReferenceGraph graph, RetainedIndex index, bool ownsGraph)
     {
         Graph = graph;
         Index = index;
+        _ownsGraph = ownsGraph;
     }
 
     public ReferenceGraph Graph { get; }
@@ -59,7 +62,7 @@ internal sealed class HeapDominators : IDisposable
     {
         try
         {
-            return new HeapDominators(graph, RetainedIndex.Compute(graph.Graph, graph.Size, cancellationToken));
+            return new HeapDominators(graph, RetainedIndex.Compute(graph.Graph, graph.Size, cancellationToken), ownsGraph: true);
         }
         catch
         {
@@ -68,9 +71,16 @@ internal sealed class HeapDominators : IDisposable
         }
     }
 
+    /// <summary>Computes the dominators of <paramref name="graph"/>, which stays the caller's to dispose, after the result.</summary>
+    public static HeapDominators Over(ReferenceGraph graph, CancellationToken cancellationToken) =>
+        new(graph, RetainedIndex.Compute(graph.Graph, graph.Size, cancellationToken), ownsGraph: false);
+
     public void Dispose()
     {
         Index.Dispose();
-        Graph.Dispose();
+        if (_ownsGraph)
+        {
+            Graph.Dispose();
+        }
     }
 }
