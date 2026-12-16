@@ -45,7 +45,8 @@
       "signature": "05a8be1074ad9528",
       "thread": null,
       "stackSlots": null,
-      "stackSlotsNote": null
+      "stackSlotsNote": null,
+      "unreportedFrames": null
     },
     {
       "root": {
@@ -89,10 +90,12 @@
             "interior": false,
             "pinned": false
           },
+          "rootsNote": null,
           "length": 1
         }
       ],
-      "stackSlotsNote": null
+      "stackSlotsNote": null,
+      "unreportedFrames": []
     }
   ],
   "redactions": {

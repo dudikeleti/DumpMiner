@@ -198,7 +198,7 @@ public sealed record StackReport
 
             var (index, unwindNote) = (RuntimeEntry)entries[i];
             ClrStackFrame frame = frames[index];
-            ThreadFrame described = Describe(i, index, frame, walk.RootsOf(frame), sources, session.Dac) with { UnwindNote = unwindNote };
+            ThreadFrame described = Describe(i, index, frame, walk.RootsOf(frame), sources, session.Dac) with { RootsNote = walk.RootsNoteOf(frame), UnwindNote = unwindNote };
             if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: var method })
             {
                 // The library walks a runtime frame that stands in a method, such as an InlinedCallFrame, at the method's own
@@ -300,6 +300,7 @@ public sealed record StackReport
             Source = source,
             SourceNote = sourceNote,
             Roots = roots is null ? null : [.. roots.Select(Root)],
+            RootsNote = null,
             Arguments = null,
             Locals = null,
             VariablesNote = null,
@@ -336,6 +337,7 @@ public sealed record StackReport
             SourceNote = null,
             // Native code holds no references the garbage collector reports.
             Roots = rootsRead ? [] : null,
+            RootsNote = null,
             Arguments = null,
             Locals = null,
             VariablesNote = null,
@@ -392,6 +394,7 @@ public sealed record StackReport
             Source = null,
             SourceNote = ilOffset is null ? SourceNote.NoIlOffset : SourceNote.NoPdb,
             Roots = roots is null ? null : [.. roots.Select(Root)],
+            RootsNote = null,
             Arguments = null,
             Locals = null,
             VariablesNote = null,
@@ -578,6 +581,9 @@ public sealed record ThreadFrame
     /// them; null when the thread's roots were not read, and the report's <c>rootsNote</c> says why.
     /// </summary>
     public required IReadOnlyList<StackRoot>? Roots { get; init; }
+
+    /// <summary>Why <see cref="Roots"/> may not be exactly the references the frame holds; null when they are, or were not read.</summary>
+    public required FrameRootsNote? RootsNote { get; init; }
 
     /// <summary>
     /// The frame's arguments, <c>this</c> first, with their values where the frame stands; null for a runtime frame, and
@@ -820,6 +826,31 @@ public enum StackRootsNote
     NoManagedCode,
 }
 
+/// <summary>Why the references a stack frame lists may not be exactly those it holds. New values may be added; treat an unknown one as "may not be exact".</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<FrameRootsNote>))]
+public enum FrameRootsNote
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>
+    /// The thread runs the frame's code at an instruction where the runtime never stops it for a garbage collection:
+    /// neither in a range compiled to be interruptible nor at a safe point, as in the method's prolog or an epilog, or
+    /// between the calls of code that is stopped only at calls. The runtime's report of the frame is not exact there: a
+    /// reference held only for some instructions, as in a register, can be missing, or listed after it is gone; and in
+    /// the prolog or an epilog, where the frame is not yet or no longer set up, a slot listed can be part of the frame
+    /// that called it.
+    /// </summary>
+    StoppedOutsideSafePoint,
+
+    /// <summary>
+    /// Neither the dump nor the module's file holds the GC information of the frame's code, as a Windows heap dump holds
+    /// little of that of code compiled while the process ran. The runtime reads it to find what a frame holds, so it
+    /// reports nothing this frame holds, though the frame may hold references.
+    /// </summary>
+    GCInformationMissing,
+}
+
 /// <summary>Why a stack report found a thread but lists no frames of it. New values may be added; treat an unknown one as "no frames".</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<StackThreadNote>))]
 public enum StackThreadNote
@@ -847,7 +878,18 @@ public enum StackThreadNote
 /// </param>
 /// <param name="RootsNote">Why the references were not read; null when they were.</param>
 /// <param name="Roots">The references by the stack pointer and instruction of the frame that holds them; null when not read.</param>
-internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool WithRegisters, bool Cut, StackRootsNote? RootsNote, ILookup<(ulong StackPointer, ulong InstructionPointer), ClrStackRoot>? Roots)
+/// <param name="FrameNotes">
+/// Why the references of a frame, by its stack pointer and instruction, may not be those it holds; null when the
+/// references were not read.
+/// </param>
+internal sealed record StackWalk(
+    ClrThread Thread,
+    ClrStackFrame[] Frames,
+    bool WithRegisters,
+    bool Cut,
+    StackRootsNote? RootsNote,
+    ILookup<(ulong StackPointer, ulong InstructionPointer), ClrStackRoot>? Roots,
+    IReadOnlyDictionary<(ulong StackPointer, ulong InstructionPointer), FrameRootsNote>? FrameNotes)
 {
     private IReadOnlyList<StackEntry>? _entries;
 
@@ -878,7 +920,51 @@ internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool 
                 .Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, runtime.Heap, memory))
                 .ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
             : null;
-        return new StackWalk(thread, frames, withRegisters, cut, rootsNote, roots);
+        return new StackWalk(thread, frames, withRegisters, cut, rootsNote, roots, roots is null ? null : NotesOf(session, runtime, thread, frames));
+    }
+
+    /// <summary>Why the references of <paramref name="frame"/> may not be exactly those it holds; null when they are, or were not read.</summary>
+    public FrameRootsNote? RootsNoteOf(ClrStackFrame frame) =>
+        FrameNotes?.TryGetValue((frame.StackPointer, frame.InstructionPointer), out FrameRootsNote note) == true ? note : null;
+
+    // The frames whose GC information neither the dump nor the module's file holds, of which the runtime reports
+    // nothing; and the frame the thread runs, at the instruction its registers hold rather than waiting for a call to
+    // return, where that instruction is one the runtime never stops it at for a garbage collection.
+    private static Dictionary<(ulong, ulong), FrameRootsNote> NotesOf(DumpSession session, ClrRuntime runtime, ClrThread thread, ClrStackFrame[] frames)
+    {
+        Dictionary<(ulong, ulong), FrameRootsNote> notes = [];
+        // A recursion repeats one return address thousands of times.
+        Dictionary<ulong, (GcInfoReading, uint)?> read = [];
+        (ulong, ulong)? registers = ThreadRegisters.Pointers(runtime.DataTarget.DataReader, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]);
+        for (int i = 0; i < frames.Length; i++)
+        {
+            ClrStackFrame frame = frames[i];
+            if (frame.Kind != ClrStackFrameKind.ManagedMethod)
+            {
+                continue;
+            }
+
+            if (!read.TryGetValue(frame.InstructionPointer, out (GcInfoReading, uint)? found))
+            {
+                read[frame.InstructionPointer] = found = GcInfoHeader.Of(session, runtime, frame.InstructionPointer);
+            }
+
+            if (found is not var (reading, offset))
+            {
+                continue;
+            }
+
+            if (reading.Missing)
+            {
+                notes[(frame.StackPointer, frame.InstructionPointer)] = FrameRootsNote.GCInformationMissing;
+            }
+            else if (i == 0 && registers == (frame.InstructionPointer, frame.StackPointer) && reading.Header is { } gc && !gc.ReportsRunningCodeAt(offset))
+            {
+                notes[(frame.StackPointer, frame.InstructionPointer)] = FrameRootsNote.StoppedOutsideSafePoint;
+            }
+        }
+
+        return notes;
     }
 
     /// <summary>The references a frame holds; null when they were not read.</summary>

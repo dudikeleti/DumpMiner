@@ -21,10 +21,21 @@ const HANDLER: Record<NativeClause['kind'], string> = {
 /**
  * What the runtime keeps about the native code the JIT compiler made of a method, as SOS's dumpmd, gcinfo and ehinfo
  * print it: each version of the code and its tier, where the prolog, epilogs and GC information are, and the exception
- * handlers as compiled. `here` is the instruction a frame is in, when the method was opened from one; `onILClause`
- * shows the IL clause a native clause was compiled from, by its index.
+ * handlers as compiled. `here` is the instruction a frame is in, when the method was opened from one: the call it waits
+ * in, or the instruction the thread runs. `recorded` is the address the stack records for the frame: where the call
+ * returns, or the same instruction. `onILClause` shows the IL clause a native clause was compiled from, by its index.
  */
-export function JitView({ report, here, onILClause }: { report: MethodReport; here: string | null; onILClause: (clause: number) => void }) {
+export function JitView({
+    report,
+    here,
+    recorded,
+    onILClause,
+}: {
+    report: MethodReport;
+    here: string | null;
+    recorded: string | null;
+    onILClause: (clause: number) => void;
+}) {
     return (
         <>
             <p>
@@ -34,7 +45,7 @@ export function JitView({ report, here, onILClause }: { report: MethodReport; he
             <h4>Versions of the code</h4>
             <Versions report={report} />
             <h4>Parts of the code</h4>
-            <Parts report={report} />
+            <Parts report={report} recorded={recorded} waits={recorded !== here} />
             <h4>Exception handlers in the native code</h4>
             <NativeClauses report={report} here={here} onILClause={onILClause} />
             <p className="small mute">The local variables, with their types and their signature’s token, are in the IL tab.</p>
@@ -116,7 +127,7 @@ export function partsOf(report: MethodReport): { name: string; start: string; en
     return parts.sort((a, b) => (toBig(a.start) < toBig(b.start) ? -1 : 1));
 }
 
-function Parts({ report }: { report: MethodReport }) {
+function Parts({ report, recorded, waits }: { report: MethodReport; recorded: string | null; waits: boolean }) {
     const parts = partsOf(report);
     const header = report.codeHeader;
     return (
@@ -157,12 +168,78 @@ function Parts({ report }: { report: MethodReport }) {
             {header === null ? (
                 report.codeHeaderNote !== null && <p className="small mute">{report.codeHeaderNote}</p>
             ) : (
-                <p className="small">
-                    {header.madeBy === 'interpreter' && 'The runtime’s interpreter made this code. '}
-                    The GC information is at <span className="mono">{header.gcInfo}</span>: it tells the garbage collector which stack slots and registers hold
-                    references at each instruction. DumpMiner does not decode it yet; SOS’s gcinfo command does.
-                </p>
+                <>
+                    <p className="small">
+                        {header.madeBy === 'interpreter' && 'The runtime’s interpreter made this code. '}
+                        The GC information is at <span className="mono">{header.gcInfo}</span>: it tells the garbage collector which stack slots and registers
+                        hold references where the runtime can stop the code for a collection, at a safe point, the return address of a call, or anywhere in a
+                        range compiled to be interruptible. It never stops the code elsewhere, as in the prolog and the epilogs.
+                    </p>
+                    {header.stopPoints === null ? (
+                        header.stopPointsNote !== null && <p className="small mute">Where it can stop the code is not read: {header.stopPointsNote}</p>
+                    ) : (
+                        <StopPoints stops={header.stopPoints} recorded={recorded} waits={waits} />
+                    )}
+                </>
             )}
+        </>
+    );
+}
+
+type Stops = NonNullable<NonNullable<MethodReport['codeHeader']>['stopPoints']>;
+
+/**
+ * Whether the runtime can stop the code for a garbage collection at the address the stack records for a frame, in
+ * words: where the thread is for the frame it runs, where a call returns to for a frame that `waits` in the call; empty
+ * without a frame.
+ */
+export function stopWords(stops: Stops, recorded: string | null, waits: boolean): string {
+    if (recorded === null) {
+        return '';
+    }
+
+    const address = `The address the stack records for the frame, ${recorded},`;
+    if (stops.safePoints.some((p) => toBig(p) === toBig(recorded))) {
+        return `${address} is a safe point.`;
+    }
+
+    if (stops.interruptibleRanges.some((r) => within(recorded, r.start, r.end))) {
+        return `${address} is in a range compiled to be interruptible.`;
+    }
+
+    if (waits) {
+        return stops.interruptibleRanges.length === 0
+            ? `${address} where the call it waits in returns, is no safe point: the compiler lists only the calls across which a register or a slot it tracks holds a reference, and for the others the runtime reports the slots it does not track.`
+            : `${address} where the call it waits in returns, is neither a safe point nor in an interruptible range.`;
+    }
+
+    return `${address} is neither a safe point nor in an interruptible range: a garbage collection never stops the code there, and what the runtime reports this frame holds may be wrong.`;
+}
+
+function StopPoints({ stops, recorded, waits }: { stops: Stops; recorded: string | null; waits: boolean }) {
+    const where = stopWords(stops, recorded, waits);
+    return (
+        <>
+            {where !== '' && <p className="small">{where}</p>}
+            <details className="small">
+                <summary>
+                    {plural(stops.safePoints.length, 'safe point')} and {plural(stops.interruptibleRanges.length, 'interruptible range')}
+                </summary>
+                {stops.safePoints.length > 0 && (
+                    <p>
+                        Safe points: <span className="mono">{stops.safePoints.join(', ')}</span>
+                    </p>
+                )}
+                {stops.interruptibleRanges.length > 0 && (
+                    <ul className="plain" aria-label="Interruptible ranges">
+                        {stops.interruptibleRanges.map((r) => (
+                            <li key={r.start}>
+                                From <span className="mono">{r.start}</span> up to <span className="mono">{r.end}</span>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </details>
         </>
     );
 }

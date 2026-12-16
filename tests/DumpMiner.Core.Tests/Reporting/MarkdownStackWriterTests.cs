@@ -259,6 +259,23 @@ public sealed class MarkdownStackWriterTests
         Assert.Contains("0 frames, innermost first.", markdown, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_frame_the_runtime_may_report_wrongly_says_why_and_those_it_reports_nothing_of_share_one_paragraph()
+    {
+        StackReport report = Golden();
+        ThreadFrame[] items = [.. report.Frames!.Items];
+        items[2] = items[2] with { RootsNote = FrameRootsNote.StoppedOutsideSafePoint };
+        items[3] = items[3] with { Roots = [], RootsNote = FrameRootsNote.GCInformationMissing };
+        ThreadFrame[] frames = [.. items, items[3] with { Index = 5 }];
+
+        string markdown = Write(report with { Frames = report.Frames with { Items = frames } });
+        string one = Write(report with { Frames = report.Frames with { Items = items } });
+
+        Assert.Contains("The objects listed for frame 2 may not be those it keeps alive: the thread stopped in it at an instruction where the runtime never stops a thread for a garbage collection", markdown, StringComparison.Ordinal);
+        Assert.Contains("Frames 3, 5 keep no object alive by the runtime's report, which may be wrong: neither the dump nor the module's file holds the GC information of the code, which the runtime reads to find what a frame holds, so it reports nothing;", markdown, StringComparison.Ordinal);
+        Assert.Contains("Frame 3 keeps no object alive by the runtime's report, which may be wrong: neither the dump", one, StringComparison.Ordinal);
+    }
+
     // The golden sample: an ended frame, a frame with a line and two roots, and a frame the runtime maps no IL to.
     private static StackReport Golden() =>
         JsonSerializer.Deserialize(RepositoryFiles.ReadText($"tests/golden/{AnalysisReport.CurrentSchemaVersion}/stack-report.json"), AnalysisJsonContext.Default.StackReport)!;

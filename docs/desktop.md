@@ -152,7 +152,8 @@ own stack, as `stack` reads it: in the expert view headed by its row of that
 table, each frame's method with its parameters' types, IL offset and source
 line, its arguments and locals with their values
 there, shown under the program's own frames and a press away under the others,
-and the objects each frame keeps alive. A
+and the objects each frame keeps alive, with a note under the frame the thread
+runs when it stopped where the runtime does not report that frame exactly. A
 thread with an exception offers Run again in a sandbox, which runs only when
 the user asks, as [`reproduce`](cli.md#reproduce-dump) does: whether a frame of the
 program throws the dump's exception again, and for each frame its IL offset,
@@ -226,8 +227,8 @@ as IL with its exception handlers and local variables, as native code
 grouped by the IL it was compiled from, with the frame's instruction marked,
 and with what the runtime keeps of that code (the JIT tab): each version
 tiered compilation made, with the one the frame runs marked, the prolog and
-epilogs, also those of handlers, where the GC information is, and the
-exception handlers as compiled, with those whose code the frame is in marked;
+epilogs, also those of handlers, where the GC information is and where it
+lets a garbage collection stop the code, and the exception handlers as compiled, with those whose code the frame is in marked;
 a type's C# opens from its objects, and in C# the types the code uses and
 the methods it calls open their own code. Under the C#, the assemblies the
 decompiler read on this machine because the process had not loaded them are

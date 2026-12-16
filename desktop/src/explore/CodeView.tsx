@@ -279,6 +279,7 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     <JitView
                         report={report}
                         here={fromFrame ? where : null}
+                        recorded={fromFrame ? address : null}
                         onILClause={(clause) => {
                             const offset = report.il?.exceptionClauses[clause]?.tryOffset;
                             if (offset !== undefined) {
