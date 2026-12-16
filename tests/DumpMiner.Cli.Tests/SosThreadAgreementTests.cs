@@ -237,7 +237,9 @@ public sealed partial class SosAgreementTests
             }
             else if (thread is not null && GcRootSlot().Match(line) is { Success: true } slot)
             {
-                slots.Add((thread.Value, stackPointer, slot.Groups["where"].Value, slot.Groups["slot"].Success ? Parse(slot.Groups["slot"].Value) : null, []));
+                ulong? address = slot.Groups["slot"].Success ? Parse(slot.Groups["slot"].Value) : null;
+                string where = slot.Groups["where"].Success ? slot.Groups["where"].Value : address!.Value.ToString("x", CultureInfo.InvariantCulture);
+                slots.Add((thread.Value, stackPointer, where, address, []));
             }
             else if (thread is not null && GcRootChain().Match(line) is { Success: true } link && slots.Count > 0)
             {
@@ -282,7 +284,9 @@ public sealed partial class SosAgreementTests
     [GeneratedRegex(@"^ {4}(?<sp>[0-9a-fA-F]+) (?<ip>[0-9a-fA-F]+)(\s|$)")]
     private static partial Regex GcRootFrame();
 
-    [GeneratedRegex(@"^ {8}(?<where>[^\s:]+):( (?<slot>[0-9a-fA-F]+))?$")]
+    // A slot under a frame: "rbp-30: 000000de045ff780", a register alone, "rbx:", or, for a slot that no register
+    // names, such as one an explicit frame like [ExternalMethodFrame] reports, its address alone one space further in.
+    [GeneratedRegex(@"^ {8}(?:(?<where>[^\s:]+):(?: (?<slot>[0-9a-fA-F]+))?| (?<slot>[0-9a-fA-F]{16}))$")]
     private static partial Regex GcRootSlot();
 
     [GeneratedRegex(@"^\s+-> (?<object>[0-9a-fA-F]+)\s")]
