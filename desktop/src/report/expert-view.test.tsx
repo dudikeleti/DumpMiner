@@ -4,7 +4,7 @@ import type { AnalysisReport, RuleCatalog } from '../host/protocol';
 import golden from '../../../tests/golden/1.0/analysis-report.json';
 import goldenCatalog from '../../../tests/golden/1.0/rule-catalog.json';
 import { setExpert, setShowCheckIds } from '../app/expert';
-import { EvidenceBody, type Evidence } from './Evidence';
+import { EvidenceBody, threadStaticSos, type Evidence } from './Evidence';
 import { Report } from './Report';
 
 const report = golden as unknown as AnalysisReport;
@@ -63,12 +63,26 @@ describe('the expert view', () => {
         }
         expect(body('E6')).toContain('<code>pe 0x7f5000</code>');
         expect(body('E3')).toContain('<code>gcroot 0x7f4000</code>');
+        expect(body('E3')).not.toContain('thread-static');
         expect(body('E3')).toContain('fedcba9876543210');
         expect(body('E2')).toContain('<code>syncblk</code>');
         expect(body('E1')).toContain('0x4d2');
         expect(body('E1')).toContain('0123456789abcdef');
         expect(body('E1')).toContain('<code>clrstack -all</code>');
         expect(body('E5')).toContain('<code>eeheap -gc</code>');
+    });
+
+    it('says that gcroot finds no root for what a thread-static field keeps alive, and where SOS shows the field instead', () => {
+        setExpert(true);
+        const root = { kind: 'thread-static', name: 'Shop.Printing.Spooler.t_pages' } as const;
+        const threadStatic = { ...evidence('E3'), root } as Evidence;
+        const markup = renderToStaticMarkup(<EvidenceBody evidence={threadStatic} />);
+        expect(markup).toContain('<code>gcroot 0x7f4000</code><code>name2ee *!Shop.Printing.Spooler</code>');
+        expect(markup).toContain(
+            'SOS&#x27;s gcroot does not follow thread-static fields, so it finds no root for this object, which Shop.Printing.Spooler.t_pages keeps alive. dumpclass with the method table that name2ee prints lists that field&#x27;s value on each thread.',
+        );
+        expect(threadStaticSos({ kind: 'thread-static', name: 'Shop.Renderer<Shop.Rgba32>.t_palette' })?.commands).toEqual([]);
+        expect(threadStaticSos({ kind: 'static-field', name: 'Shop.Cache.Items' })).toBeNull();
     });
 
     it('shows the check IDs, with the expert view off, when their own setting is on', () => {
