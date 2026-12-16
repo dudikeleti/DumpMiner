@@ -1188,7 +1188,7 @@
             "oneOf": [
               {
                 "const": "main",
-                "description": "The process's main thread, which ran Main: on Linux the thread whose ID is the process's; elsewhere, on .NET, the thread with managed ID 1, which started the runtime, unless it runs in the background, as Main's thread does not; and from .NET 11 on the thread whose stack starts in System.Environment.CallEntryPoint."
+                "description": "The process's main thread, which ran Main: on Linux the thread whose ID is the process's; elsewhere, on .NET, the thread in the foreground whose stack, read to its start, starts in a method named Main (or the compiler's <Main> and <Main>$), and from .NET 11 on the thread whose stack starts in System.Environment.CallEntryPoint."
               },
               {
                 "const": "finalizer",
