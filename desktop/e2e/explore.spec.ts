@@ -998,7 +998,7 @@ test.describe('the explorer', () => {
         panel = await answered(page, 'Threads', 'async');
         await expect(panel.locator('table.async-methods tbody tr')).toHaveCount(chains.methods.length);
         await expect(panel.locator('table.async-chain-table')).toHaveCount(firstPage(chains.chains?.total ?? 0));
-        await expect(panel.locator('.sos code')).toHaveText(['dumpasync', 'dumpasync --stats']);
+        await expect(panel.locator('.sos code')).toHaveText(['dumpasync --tasks', 'dumpasync --stats']);
         const first = chains.chains?.items[0];
         if (first !== undefined) {
             await expect(panel.locator(`table[data-chain="${String(first.number)}"] tbody tr`)).toHaveCount(first.frames.length);
@@ -1253,7 +1253,7 @@ test.describe('the explorer', () => {
             if (frame.source !== null) {
                 await expect(frames.nth(i)).toContainText(`At line ${String(frame.source.line)} of `);
             } else if (frame.ilOffset !== null) {
-                await expect(frames.nth(i)).toContainText(`At IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
+                await expect(frames.nth(i)).toContainText(`In the code for IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
             }
         }
 

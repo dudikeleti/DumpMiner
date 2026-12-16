@@ -103,7 +103,10 @@ public sealed record AsyncChainList(int Total, int Skip, bool Truncated, IReadOn
 /// </summary>
 public sealed record AsyncChain
 {
-    /// <summary>The chain's number, from 1, in the order SOS's <c>dumpasync</c> would list it: by the address of the task it starts at.</summary>
+    /// <summary>
+    /// The chain's number, from 1, in the order SOS's <c>dumpasync --tasks</c> lists it: by the address of the task it
+    /// starts at, among all chains, those of tasks alone included, whatever the filters.
+    /// </summary>
     public required int Number { get; init; }
 
     /// <summary>The frames of the chain: tasks and state machine boxes.</summary>

@@ -466,8 +466,11 @@ function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
             )}
             {report.records.length > 0 && (
                 <p className="verdict-line cause-text">
-                    {report.records.length === 1 ? 'An allocation' : `${count(report.records.length)} allocations`} failed for lack of memory, of{' '}
-                    {plural(report.heaps, 'GC heap')}.
+                    {report.records.length === 1 ? 'An allocation' : `${count(report.records.length)} allocations`} failed for lack of memory,{' '}
+                    {report.heaps === 1
+                        ? 'on the only GC heap'
+                        : `on ${count(new Set(report.records.map((r) => r.heap)).size)} of the ${count(report.heaps)} GC heaps`}
+                    .
                 </p>
             )}
             {report.records.length > 0 && (

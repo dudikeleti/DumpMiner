@@ -224,7 +224,7 @@
         "type": "object",
         "properties": {
           "number": {
-            "description": "The chain's number, from 1, in the order SOS's dumpasync would list it: by the address of the task it starts at.",
+            "description": "The chain's number, from 1, in the order SOS's dumpasync --tasks lists it: by the address of the task it starts at, among all chains, those of tasks alone included, whatever the filters.",
             "type": "integer"
           },
           "frameCount": {
