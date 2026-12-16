@@ -83,6 +83,7 @@ internal static class ScenarioCatalog
         new NativeWaitsScenario(),
         new FinalizerTouchedCacheScenario(),
         new LargeHeapScenario(),
+        new LargeCacheScenario(),
         UiSyncOverAsyncScenario.WindowsForms,
         UiSyncOverAsyncScenario.Wpf,
         UiSyncOverAsyncScenario.WindowsFormsHang,

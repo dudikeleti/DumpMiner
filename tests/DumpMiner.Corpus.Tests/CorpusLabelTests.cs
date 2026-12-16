@@ -435,6 +435,19 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "large-cache":
+                {
+                    // Checked without walking the heap, which takes minutes at this size: the index and the list each
+                    // hold every item, since the cache never evicts.
+                    int items = facts["itemCount"]!.GetValue<int>();
+                    Assert.Equal(items, dump.StaticObject(facts["index"]!.GetValue<string>()).ReadField<int>("_count"));
+                    Assert.Equal(items, dump.StaticObject(facts["recency"]!.GetValue<string>()).ReadField<int>("count"));
+                    long heapBytes = dump.Heap.Segments.Sum(s => (long)s.ObjectRange.Length);
+                    long requested = facts["heapBytesRequested"]!.GetValue<long>();
+                    Assert.True(heapBytes >= requested, $"the heap holds {heapBytes:N0} bytes, less than the {requested:N0} requested");
+                    break;
+                }
+
             case "busy-lock":
                 {
                     var owner = facts["owner"]!;

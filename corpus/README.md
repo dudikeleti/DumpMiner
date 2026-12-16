@@ -83,6 +83,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `native-waits` | trap: three threads of `RelayServer.AcceptClients` block in `Socket.Accept` on a socket no client connects to; their innermost managed frames are the program's, and .NET does not mark the call as a wait, but they wait in the operating system | live |
 | `finalizer-touched-cache` | Linux only: the static list `ShipmentLog.Records` holds 120,000 shipment records, about 27 MB, that nothing ever trims, and the idle finalizer thread's stack holds the address of the list's array: a finalizer handed it to native code, which keeps it in the thread's native thread-local storage, at the top of its stack. The thread then waits in the runtime with no managed frame, so the garbage collector finds no references on its stack, and the word must not make the array look shared | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
+| `large-cache` | on demand: a least-recently-used cache that never evicts, an index and a linked list over the same items, in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
 a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
@@ -165,9 +166,13 @@ about 13 MB from the Windows builds, each with its minidump.
 
 ### Large dumps
 
-`large-heap` is generated only when named, because its dump is as large as its
-heap. It measures how analysis time grows with the dump: its deadlock can be
-found from thread stacks alone, its growing cache only by walking the heap.
+`large-heap` and `large-cache` are generated only when named, because their dumps
+are as large as their heaps. `large-heap` measures how analysis time grows with
+the dump: its deadlock can be found from thread stacks alone, its growing cache
+only by walking the heap. Its objects are nearly all dead ends, the best case for
+retained sizes. `large-cache` is the usual shape of a production cache instead:
+every item is referenced by a dictionary and by its neighbours in a linked list,
+so the dominator computation runs over most of the heap.
 
 ```shell
 dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build -- generate --out artifacts/large --scenario large-heap --heap-gb 9.5 --timeout 1200
@@ -176,6 +181,15 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 `--heap-gb` sets the heap size (default 10). The scenario process needs that
 much memory and more: on a machine with 16 GB, a 9.5 GB heap works and gives a
 10.4 GB dump with 133 million objects, while a 10 GB heap runs out of memory.
+A 4 GB `large-cache` heap gives a 4.5 GB dump with 81 million objects.
+
+The [big dumps workflow](../.github/workflows/big-dumps.yml) generates an 8 GB
+`large-heap` and a 4 GB `large-cache` dump every week on a standard GitHub
+runner (4 cores, 16 GB), runs `eval` and the heap commands on each, and fails
+when a finding is missed or wrong, or when a command takes longer or more memory
+than its limit. It measures the private
+memory of the command's processes, not their maximum resident set, which counts
+the pages of the dump that the operating system caches.
 
 Live dumps are requested from the scenario's runtime over its diagnostics IPC
 channel, as `dotnet-dump collect --type Heap` does; the runtime then runs
