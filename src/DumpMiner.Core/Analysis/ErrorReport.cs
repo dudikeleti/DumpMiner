@@ -104,8 +104,9 @@ public enum ErrorCode
     EngineCrashed,
 
     /// <summary>
-    /// The dump is beyond what this version can measure, such as more references than an index can number, or the
-    /// temporary folder has no room for the reference graph.
+    /// The dump is beyond what this version can measure, such as more references than an index can number, the
+    /// temporary folder has no room for the reference graph, or DumpMiner ran out of memory or of stack space. This is a
+    /// limit, not a bug: the hint says what can help.
     /// </summary>
     ResourceLimit,
 
@@ -132,4 +133,10 @@ public enum ErrorCode
 
     /// <summary>The dump's runtime has no thread with the managed ID given.</summary>
     UnknownThread,
+
+    /// <summary>
+    /// The dump file is incomplete: shorter than its own headers describe, as when a copy or download stopped early, and
+    /// what it holds cannot be read or holds no .NET runtime. Copying it again, or taking a new dump, helps.
+    /// </summary>
+    DumpTruncated,
 }

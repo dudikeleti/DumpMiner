@@ -254,6 +254,8 @@ public sealed class HostServer : IAsyncDisposable
                     return Result(id, await SaveModulesAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveModulesParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ModuleReport);
                 case HostProtocol.SaveObject:
                     return Result(id, await SaveObjectAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveObjectParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ObjectReport);
+                case HostProtocol.SaveMemory:
+                    return Result(id, await SaveMemoryAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveMemoryParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.MemoryReadReport);
                 case HostProtocol.Reproduce:
                     return Result(id, await ReproduceAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ReproduceParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ReproduceReport);
                 case HostProtocol.DumpsBeside:
@@ -293,6 +295,11 @@ public sealed class HostServer : IAsyncDisposable
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return Failure(id, ErrorCode.Cancelled, $"The {method} request was cancelled.");
+        }
+        catch (Exception ex) when (OutOfResources.Error(ex, $"it worked on the {method} request") is { } limit)
+        {
+            _settings.Log($"The {method} request ran out of resources: {ex}");
+            return Failure(id, limit.Code, limit.Message, limit.Hint);
         }
         catch (Exception ex) when (ex is not (IOException or ObjectDisposedException))
         {
@@ -841,18 +848,25 @@ public sealed class HostServer : IAsyncDisposable
             throw new JsonRpcParamsException("handle is missing: name the open dump with the handle that open returned.");
         }
 
-        // Only the host chooses the files a request writes: see SaveObjectAsync.
+        // Only the host chooses the files a request writes: see SaveObjectAsync and SaveMemoryAsync.
         if (method == EngineProtocol.ReadObject && parameters.TryGetProperty("save", out _))
         {
             throw new JsonRpcParamsException("object does not save: saveObject writes an object into a new file in a folder the user chose.");
         }
 
+        if (method == EngineProtocol.ReadMemory && parameters.TryGetProperty("save", out _))
+        {
+            throw new JsonRpcParamsException("read-memory does not save: saveMemory writes a range into a new file in a folder the user chose.");
+        }
+
         string handle = value.GetString()!;
         JsonElement forwarded = WithoutHandle(parameters);
-        return _dumps.UseAsync(
-            handle,
-            (_, engine, budget) => engine.RequestAsync(method, forwarded, HostJsonContext.Default.JsonElement, HostJsonContext.Default.JsonElement, notification: null, budget.Token),
-            cancellationToken);
+        Func<RegisteredDump, EngineClient, CallBudget, Task<JsonElement>> forward =
+            (_, engine, budget) => engine.RequestAsync(method, forwarded, HostJsonContext.Default.JsonElement, HostJsonContext.Default.JsonElement, notification: null, budget.Token);
+
+        // An object's retained size needs the heap's dominators, which only the dump's first engine keeps.
+        bool quick = EngineProtocol.QuickMethods.Contains(method) && !(forwarded.TryGetProperty("retained", out JsonElement retained) && retained.ValueKind == JsonValueKind.True);
+        return quick ? _dumps.UseAnyAsync(handle, forward, cancellationToken) : _dumps.UseAsync(handle, forward, cancellationToken);
     }
 
     // The page names folders the user chose; the engine checks that they are full paths of folders it may show a rerun.
@@ -903,15 +917,38 @@ public sealed class HostServer : IAsyncDisposable
                     return target;
                 }
 
-                string folder = NewFolder(
-                    parameters.Folder,
-                    () => _objectFolders.AddOrUpdate(
-                        (dump.Handle, Path.GetFullPath(parameters.Folder)),
-                        _ => OutputFolder.Create(parameters.Folder, dump.Path, "objects"),
-                        (_, kept) => Directory.Exists(kept) ? kept : OutputFolder.Create(parameters.Folder, dump.Path, "objects")));
+                string folder = NewFolder(parameters.Folder, () => ObjectFolder(dump, parameters.Folder));
                 SavedContent content = ObjectFile.ContentOf(heapObject.Type, target.Elements?.ElementType, parameters.Raw);
                 var save = read with { Save = new ObjectSave { Path = ObjectFile.NewPath(folder, heapObject.Address, heapObject.Type, content), Raw = parameters.Raw } };
                 return await engine.RequestAsync(EngineProtocol.ReadObject, save, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, notification: null, budget.Token).ConfigureAwait(false);
+            },
+            cancellationToken);
+
+    // One folder for the objects and ranges of memory each dump saves into each folder the user chose, made on its first save.
+    private string ObjectFolder(RegisteredDump dump, string parent) =>
+        _objectFolders.AddOrUpdate(
+            (dump.Handle, Path.GetFullPath(parent)),
+            _ => OutputFolder.Create(parent, dump.Path, "objects"),
+            (_, kept) => Directory.Exists(kept) ? kept : OutputFolder.Create(parent, dump.Path, "objects"));
+
+    private Task<MemoryReadReport> SaveMemoryAsync(SaveMemoryParams parameters, CancellationToken cancellationToken) =>
+        _dumps.UseAsync(
+            parameters.Handle,
+            (dump, engine, budget) =>
+            {
+                if (!ObjectReport.TryParseAddress(parameters.Address, out _))
+                {
+                    throw new JsonRpcParamsException($"address must be {ObjectReport.AddressFormat}.");
+                }
+
+                string folder = NewFolder(parameters.Folder, () => ObjectFolder(dump, parameters.Folder));
+                var request = new MemoryReadRequest
+                {
+                    Address = parameters.Address,
+                    Length = parameters.Length,
+                    Save = new MemorySave { Path = MemoryReadReport.NewPath(folder, parameters.Address.ToLowerInvariant(), parameters.Length), FillUnreadable = parameters.FillUnreadable },
+                };
+                return engine.RequestAsync(EngineProtocol.ReadMemory, request, EngineJsonContext.Default.MemoryReadRequest, AnalysisJsonContext.Default.MemoryReadReport, notification: null, budget.Token);
             },
             cancellationToken);
 

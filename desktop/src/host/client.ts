@@ -21,16 +21,24 @@ import {
     type HandleParams,
     type HandleReport,
     type HandlesParams,
+    type HeapVerificationReport,
     type HostInfo,
     type Investigation,
     type LockReport,
     type MemoryParams,
+    type MemoryReadReport,
     type MemoryReport,
     type MetadataParams,
     type MetadataReport,
     type RuntimeParams,
     type RuntimeReport,
     type WhatIsParams,
+    type ThreadPoolParams,
+    type ThreadPoolReport,
+    type TimersParams,
+    type TimerReport,
+    type AsyncParams,
+    type AsyncReport,
     type WhatIsReport,
     type MethodParams,
     type MethodReport,
@@ -44,6 +52,7 @@ import {
     type ObjectRetainedParams,
     type ObjectsParams,
     type OpenResult,
+    type OutOfMemoryReport,
     type PullModelProgress,
     type PullProgress,
     type RetainedParams,
@@ -54,17 +63,24 @@ import {
     type RootsParams,
     type RuleCatalog,
     type SaveModulesParams,
+    type SaveMemoryParams,
     type SaveObjectParams,
     type DumpFolder,
     type DumpList,
     type SegmentReport,
+    type ReadMemoryParams,
     type ReproduceParams,
     type ReproduceReport,
     type StackParams,
     type StackReport,
+    type StringReport,
+    type StringsParams,
+    type SyncBlockReport,
+    type SyncBlocksParams,
     type ThreadReport,
     type TypeReport,
     type TypesParams,
+    type VerifyHeapParams,
     type WhatIfParams,
     type WhatIfReport,
 } from './protocol';
@@ -272,12 +288,12 @@ export class HostClient {
         return this.#request<LockReport>(Methods.locks, params, signal).result;
     }
 
-    /** The open dump's live objects by type, most bytes first. */
+    /** The open dump's objects by type, most bytes first: the live ones, the dead ones or all. */
     types(params: TypesParams, signal?: AbortSignal): Promise<TypeReport> {
         return this.#request<TypeReport>(Methods.types, params, signal).result;
     }
 
-    /** The live objects of one type, a page at a time. */
+    /** The objects of one type or method table, a page at a time. */
     objects(params: ObjectsParams, signal?: AbortSignal): Promise<ObjectListReport> {
         return this.#request<ObjectListReport>(Methods.objects, params, signal).result;
     }
@@ -322,6 +338,11 @@ export class HostClient {
         return this.#request<WhatIsReport>(Methods.whatis, params, signal).result;
     }
 
+    /** A range of the open dump's memory, with what its pointers point to and the bytes the dump does not hold. */
+    readMemory(params: ReadMemoryParams, signal?: AbortSignal): Promise<MemoryReadReport> {
+        return this.#request<MemoryReadReport>(Methods.readMemory, params, signal).result;
+    }
+
     /** The open dump's GC handles, every one counted by kind. */
     handles(params: HandlesParams, signal?: AbortSignal): Promise<HandleReport> {
         return this.#request<HandleReport>(Methods.handles, params, signal).result;
@@ -337,9 +358,41 @@ export class HostClient {
         return this.#request<SegmentReport>(Methods.segments, params, signal).result;
     }
 
+    /** The strings on the heap by value, those whose copies waste the most bytes first. */
+    strings(params: StringsParams, signal?: AbortSignal): Promise<StringReport> {
+        return this.#request<StringReport>(Methods.strings, params, signal).result;
+    }
+
+    /** The runtime's sync block table: each entry's object, monitor, waiters and interop data. */
+    syncBlocks(params: SyncBlocksParams, signal?: AbortSignal): Promise<SyncBlockReport> {
+        return this.#request<SyncBlockReport>(Methods.syncBlocks, params, signal).result;
+    }
+
+    /** Checks every object on the heap, and the sync block table against the headers, for corruption. */
+    verifyHeap(params: VerifyHeapParams, signal?: AbortSignal): Promise<HeapVerificationReport> {
+        return this.#request<HeapVerificationReport>(Methods.verifyHeap, params, signal).result;
+    }
+
+    /** The last allocation each GC heap could not satisfy for lack of memory, and why. */
+    outOfMemory(params: HandleParams, signal?: AbortSignal): Promise<OutOfMemoryReport> {
+        return this.#request<OutOfMemoryReport>(Methods.outOfMemory, params, signal).result;
+    }
+
     /** The exception objects on the heap, those threads are throwing first. */
     exceptions(params: ExceptionsParams, signal?: AbortSignal): Promise<ExceptionListReport> {
         return this.#request<ExceptionListReport>(Methods.exceptions, params, signal).result;
+    }
+
+    threadPool(params: ThreadPoolParams, signal?: AbortSignal): Promise<ThreadPoolReport> {
+        return this.#request<ThreadPoolReport>(Methods.threadPool, params, signal).result;
+    }
+
+    timers(params: TimersParams, signal?: AbortSignal): Promise<TimerReport> {
+        return this.#request<TimerReport>(Methods.timers, params, signal).result;
+    }
+
+    asyncCalls(params: AsyncParams, signal?: AbortSignal): Promise<AsyncReport> {
+        return this.#request<AsyncReport>(Methods.async, params, signal).result;
     }
 
     compareObjects(params: CompareObjectsParams, signal?: AbortSignal): Promise<ObjectComparison> {
@@ -354,6 +407,11 @@ export class HostClient {
     /** Writes one object into a new file, in a folder for the dump inside the one the user chose. */
     saveObject(params: SaveObjectParams, signal?: AbortSignal): Promise<ObjectReport> {
         return this.#request<ObjectReport>(Methods.saveObject, params, signal).result;
+    }
+
+    /** Writes a range of memory into a new file, in the dump's folder of saved objects inside the one the user chose. */
+    saveMemory(params: SaveMemoryParams, signal?: AbortSignal): Promise<MemoryReadReport> {
+        return this.#request<MemoryReadReport>(Methods.saveMemory, params, signal).result;
     }
 
     /** The other dumps in the folder of an open dump, so the page offers them instead of asking for paths. */

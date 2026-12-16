@@ -4,7 +4,7 @@ import type { ObjectReport, ReferrerReport, RootPath, RootPathReport } from '../
 import { plural, rootKind, rootName, shortName } from '../../report/format';
 import { useExpert } from '../../app/expert';
 import { Sos } from '../../report/Evidence';
-import { delegateRole, delegateRoles, holderOf, RUNTIME_LABELS, stepGloss } from '../chains';
+import { delegateRole, delegateRoles, holderOf, runtimeLabel, stepGloss } from '../chains';
 import { useExplorer, useKept } from '../context';
 import { ask, GRAPH_STEP, type Answer, type ExploreSession, type Query } from '../explore-session';
 import { ObjectLink, TypeLink } from '../links';
@@ -272,7 +272,7 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                     </div>
                 </div>
             </figure>
-            <LabelsSaid labels={graph.edges.map(({ edge }) => edge.label)} />
+            <LabelsSaid arrows={graph.edges.map(({ edge }) => ({ label: edge.label, to: typeOf(graph.nodes.find((node) => node.key === edge.to)) }))} />
             {expert && (
                 <Sos
                     commands={[
@@ -285,12 +285,20 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
     );
 }
 
+const typeOf = (node: RefNode | undefined): string | null => (node?.kind === 'object' ? node.type : null);
+
 /** What the arrows labelled with the fields of .NET's own delegates hold, once for each label on the graph. */
-function LabelsSaid({ labels }: { labels: readonly (string | null)[] }) {
-    const said = [...new Set(labels.map((label) => label?.replace(/^\[\d+\]/, '') ?? ''))].flatMap((label) => {
-        const gloss = RUNTIME_LABELS[label];
-        return gloss === undefined ? [] : [{ label, gloss }];
-    });
+function LabelsSaid({ arrows }: { arrows: readonly { label: string | null; to: string | null }[] }) {
+    const glosses = new Map<string, string>();
+    for (const { label, to } of arrows) {
+        const field = label?.replace(/^\[\d+\]/, '') ?? '';
+        const gloss = runtimeLabel(field, to);
+        if (gloss !== null && !glosses.has(field)) {
+            glosses.set(field, gloss);
+        }
+    }
+
+    const said = [...glosses].map(([label, gloss]) => ({ label, gloss }));
     if (said.length === 0) {
         return null;
     }

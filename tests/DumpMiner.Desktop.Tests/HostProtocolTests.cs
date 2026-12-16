@@ -107,10 +107,26 @@ public sealed partial class HostProtocolTests
         JsonElement folder = await host.ErrorAsync("open", new { path = Path.GetTempPath() });
 
         Assert.Equal("dump-not-found", Code(await host.ErrorAsync("open", new { path = missing })));
-        Assert.Equal("dump-unreadable", Code(await host.ErrorAsync("open", new { path = notADump })));
+        JsonElement unreadable = await host.ErrorAsync("open", new { path = notADump });
+        Assert.Equal("dump-unreadable", Code(unreadable));
+        Assert.Equal("This file is not a memory dump: it does not start with a minidump, ELF core or Mach-O core header.", unreadable.GetProperty("message").GetString());
+        Assert.Contains("Windows minidumps", unreadable.GetProperty("data").GetProperty("hint").GetString(), StringComparison.Ordinal);
         Assert.Equal("dump-not-found", Code(folder));
         Assert.StartsWith("This is a folder, not a dump: ", folder.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Equal("Name a dump file in it.", folder.GetProperty("data").GetProperty("hint").GetString());
+    }
+
+    [Fact]
+    public async Task Running_out_of_memory_is_a_resource_limit_not_a_bug()
+    {
+        await using HostProcess host = HostProcess.Start(new Dictionary<string, string?> { [EngineProtocol.OutOfMemoryOnVariable] = EngineProtocol.Open });
+
+        JsonElement error = await host.ErrorAsync("open", new { path = typeof(HostProtocolTests).Assembly.Location });
+
+        Assert.Equal("resource-limit", Code(error));
+        Assert.Equal("DumpMiner ran out of memory while it worked on the open request.", error.GetProperty("message").GetString());
+        Assert.StartsWith("This is a limit of the machine, not a bug:", error.GetProperty("data").GetProperty("hint").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HostProtocol.Version, (await host.ResultAsync("initialize")).GetProperty("protocolVersion").GetString());
     }
 
     [Fact]

@@ -59,6 +59,10 @@
           "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
         },
         {
+          "const": "runtime-not-supported",
+          "description": "The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem. Another dump of the same runtime cannot decide either."
+        },
+        {
           "const": "time-limit",
           "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
         },
@@ -77,6 +81,10 @@
         {
           "const": "sandbox-unavailable",
           "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
+        },
+        {
+          "const": "resource-limit",
+          "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
         },
         {
           "type": "null"
@@ -135,13 +143,21 @@
             }
           ],
           "x-dumpminer-open": true
+        },
+        "live": {
+          "description": "Whether a root reaches the object, in a list of objects; null where it was not measured, as for an object read on its own.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
         "address",
         "type",
         "size",
-        "generation"
+        "generation",
+        "live"
       ]
     },
     "saved": {

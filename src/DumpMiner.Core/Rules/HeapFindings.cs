@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Rules;
 
@@ -110,6 +111,33 @@ internal static class HeapFindings
         {
             yield return Subject.Field(root.Name);
         }
+    }
+
+    /// <summary>The objects at <paramref name="addresses"/> as a counter lists them: the first by address.</summary>
+    public static IReadOnlyList<ObjectRef> FirstObjects(ClrHeap heap, IEnumerable<ulong> addresses) =>
+        [.. addresses.Order().Take(CounterEvidence.MaxObjects).Select(a => new ObjectRef { Address = Hex.Address(a), Type = heap.GetObjectType(a)?.Name ?? HeapGraph.UnknownType })];
+
+    /// <summary>
+    /// The lowest addresses of a set too large to keep, as <see cref="CounterEvidence.Objects"/> lists them: at most
+    /// <see cref="CounterEvidence.MaxObjects"/> are kept, the highest dropped first.
+    /// </summary>
+    public sealed class FirstAddresses
+    {
+        private readonly PriorityQueue<ulong, ulong> _kept = new(CounterEvidence.MaxObjects + 1, Comparer<ulong>.Create(static (a, b) => b.CompareTo(a)));
+
+        public void Add(ulong address)
+        {
+            if (_kept.Count < CounterEvidence.MaxObjects)
+            {
+                _kept.Enqueue(address, address);
+            }
+            else if (address < _kept.Peek())
+            {
+                _kept.DequeueEnqueue(address, address);
+            }
+        }
+
+        public IReadOnlyList<ObjectRef> Objects(ClrHeap heap) => FirstObjects(heap, _kept.UnorderedItems.Select(static i => i.Element));
     }
 
     /// <summary>A type name without its namespace, for evidence titles.</summary>

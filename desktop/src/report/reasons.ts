@@ -31,9 +31,17 @@ const REASONS: Record<string, Reason> = {
     'no-synchronization-context': { text: 'the thread has no synchronization context, so there is no queue to read', advice: null },
     'memory-map-not-in-dump': { text: "the dump does not describe the process's memory, only the parts it saved", advice: FULL_DUMP },
     'memory-not-in-dump': { text: "the dump leaves out the process's private memory", advice: FULL_DUMP },
+    'runtime-not-supported': {
+        text: 'it does not read the data of this kind of .NET runtime, such as .NET Framework',
+        advice: 'Another dump of the same process cannot decide either.',
+    },
     // What helps is under the verdict: analysing again with a longer time limit, or without the check that stopped it.
     'engine-crashed': { text: 'the part of DumpMiner that reads the dump stopped working on it', advice: null },
     'time-limit': { text: 'the analysis ran out of time', advice: null },
+    'resource-limit': {
+        text: 'DumpMiner ran out of memory while it checked this',
+        advice: 'This is a limit of the machine, not a bug: analyse the dump on a machine with more memory.',
+    },
     'image-not-found': {
         text: "neither the dump nor this machine holds the module's file",
         advice: "Put the same build of the module's file where the dump says it was loaded from, or in the symbol cache, and open the dump again.",
@@ -52,4 +60,5 @@ export const VERDICT_ADVISES: ReadonlySet<string> = new Set([
     'memory-not-in-dump',
     'time-limit',
     'engine-crashed',
+    'resource-limit',
 ]);

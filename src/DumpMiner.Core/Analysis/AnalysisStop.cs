@@ -23,7 +23,7 @@ public sealed class AnalysisStop
 
     /// <summary>The caller cancelled the analysis. The rules are cancelled without a reason, since the caller knows it.</summary>
     public static AnalysisStop Cancelled { get; } = new(
-        null, RuleOutcome.Cancelled, "The analysis was cancelled.", "The analysis was cancelled before the rule started.");
+        null, RuleOutcome.Cancelled, "The analysis was cancelled.", "The analysis was cancelled before the check started.");
 
     /// <summary>
     /// The analysis ran past its time limit. The rules are cancelled with <see cref="OutcomeReason.TimeLimit"/>. The
@@ -45,21 +45,21 @@ public sealed class AnalysisStop
         return new(
             OutcomeReason.EngineCrashed,
             RuleOutcome.Failed,
-            $"The analysis engine stopped while the rule ran{how}, usually because the runtime's DAC crashed on a damaged dump.",
-            $"The analysis engine stopped before the rule started{how}.");
+            $"The analysis engine stopped while the check ran{how}, usually because the runtime's DAC crashed on a damaged dump.",
+            $"The analysis engine stopped before the check started{how}.");
     }
 
     private static AnalysisStop TimeLimitStopped { get; } = new(
         OutcomeReason.TimeLimit,
         RuleOutcome.Cancelled,
-        "The analysis ran past its time limit, so the rule was stopped.",
-        "The analysis ran past its time limit before the rule started.");
+        "The analysis ran past its time limit, so the check was stopped.",
+        "The analysis ran past its time limit before the check started.");
 
     private static AnalysisStop TimeLimitEngineEnded { get; } = new(
         OutcomeReason.TimeLimit,
         RuleOutcome.Cancelled,
-        "The analysis ran past its time limit, and the rule did not stop, so the engine process that ran it was ended.",
-        "The analysis ran past its time limit before the rule started.");
+        "The analysis ran past its time limit, and the check did not stop, so the engine process that ran it was ended.",
+        "The analysis ran past its time limit before the check started.");
 
     /// <summary>The reason code of the rules the stop ends; null for a cancellation the caller asked for.</summary>
     public OutcomeReason? Reason { get; }

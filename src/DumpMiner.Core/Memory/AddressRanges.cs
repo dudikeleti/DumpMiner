@@ -108,6 +108,8 @@ internal sealed class AddressRanges
         return low;
     }
 
+    public bool Contains(ulong address) => Seek(address) is var index && index < _ranges.Count && _ranges[index].Start <= address;
+
     /// <summary>
     /// The parts of <paramref name="range"/> outside this set. Calls with ranges in ascending order can share
     /// <paramref name="cursor"/>, which starts at 0, so the set is scanned once.

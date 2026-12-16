@@ -114,7 +114,7 @@ internal sealed class TimerLeakRule : IRule
                 (0, _, _) => "No timer is running.",
                 (var running, 0, _) => $"{Count(running)} {(running == 1 ? "timer is" : "timers are")} running, and none is a periodic timer that the program holds.",
                 (_, _, 0) => $"No periodic timer keeps alive an object that nothing else references and whose timer nothing else can stop; {Count(checkedTimers)} periodic {(checkedTimers == 1 ? "timer" : "timers")} checked.",
-                _ => $"Periodic timers that call one method keep at most {Count(largest)} {(largest == 1 ? "object" : "objects")} alive that nothing else references and whose timers nothing else can stop, fewer than the {MinObjects} this rule reports.",
+                _ => $"Periodic timers that call one method keep at most {Count(largest)} {(largest == 1 ? "object" : "objects")} alive that nothing else references and whose timers nothing else can stop, fewer than the {MinObjects} this check reports.",
             };
             return new RuledOut(queues.Complete ? message : $"{message} {Incomplete}");
         }
@@ -185,7 +185,7 @@ internal sealed class TimerLeakRule : IRule
     }
 
     private static string? Method(ClrObject @delegate) =>
-        @delegate.AsDelegate().GetDelegateTarget()?.Method is { } method ? Subject.Method(ClrMapping.MethodName(method)).Id : null;
+        ClrDelegates.Method(@delegate) is { } method ? Subject.Method(ClrMapping.MethodName(method)).Id : null;
 
     private static Finding Report(RuleContext context, HeapGraph heap, string method, Dictionary<ulong, ClrObject>.ValueCollection owners, bool complete, string[] gapIds, Confidence confidence)
     {
@@ -198,6 +198,7 @@ internal sealed class TimerLeakRule : IRule
             Name = "objects-kept-alive-by-timers",
             Value = owners.Count,
             Unit = CounterUnit.Count,
+            Objects = FirstObjects(context.Runtime.Heap, owners.Select(static o => o.Address)),
         });
         string bytesId = context.AddEvidence(new CounterEvidence
         {

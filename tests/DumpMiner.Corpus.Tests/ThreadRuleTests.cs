@@ -44,10 +44,10 @@ public sealed class ThreadRuleTests
                     Assert.Fail($"{run.RuleId} missed {label.Problem} [{string.Join(", ", label.Subjects)}]: {run.Message}{Environment.NewLine}{threads}");
                 }
             });
-            RuleOutcome outcome = findings.Count > 0 ? RuleOutcome.Found
-                : run is { RuleId: "DM0007", Message: not RuleSupport.NoThreadPoolThreads } && corpusCase.IsNetFramework ? RuleOutcome.NotApplicable
-                : RuleOutcome.RuledOut;
-            Assert.Equal(outcome, run.Outcome);
+            (RuleOutcome, OutcomeReason?) outcome = findings.Count > 0 ? (RuleOutcome.Found, null)
+                : run is { RuleId: "DM0007", Message: not RuleSupport.NoThreadPoolThreads } && corpusCase.IsNetFramework ? (RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported)
+                : (RuleOutcome.RuledOut, null);
+            Assert.Equal(outcome, (run.Outcome, run.ReasonCode));
         });
     }
 
@@ -217,7 +217,86 @@ public sealed class ThreadRuleTests
         Assert.Contains(new CausalLink { From = blocking.Id, To = starvation.Id, Relation = CausalRelation.Causes }, report.Links);
         var queued = Assert.IsType<CounterEvidence>(report.Evidence[starvation.EvidenceIds[0]]);
         Assert.Equal("queued-work-items", queued.Name);
-        Assert.InRange(queued.Value, 1, corpusCase.Facts["queuedWorkItems"]!.GetValue<int>());
+
+        // A scenario that queues work items of its own knows how many it queued; a web app's queues hold its requests'
+        // work, which the app does not count.
+        Assert.InRange(queued.Value, 1, corpusCase.Facts["queuedWorkItems"]?.GetValue<int>() ?? int.MaxValue);
+
+        // A task wait tells the pool that its thread blocks, and the pool's log shows that it added threads for it.
+        Assert.True(Counters(report, starvation).GetValueOrDefault("thread-pool-blocking-adjustments") >= 1, "The finding cites no thread the pool added for blocked tasks.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Starvation_by_threads_that_sleep_or_wait_for_io_names_their_methods_and_cites_the_pools_settings(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Problem != "thread-pool-starvation")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        var facts = corpusCase.Facts;
+        Finding starvation = Assert.Single(report.Findings, f => f.RuleId == "DM0007");
+        Dictionary<string, double> counters = Counters(report, starvation);
+        Assert.Equal(
+            facts["blockingMethods"]!.AsArray().Select(static m => AnalysisSubject.Method(m!.GetValue<string>())).OrderBy(static s => s.Id, StringComparer.Ordinal),
+            starvation.Subjects.OrderBy(static s => s.Id, StringComparer.Ordinal));
+        Assert.InRange(counters["queued-work-items"], 1, facts["queuedWorkItems"]!.GetValue<int>());
+        Assert.Equal(facts["minimumThreads"]!.GetValue<int>(), counters["thread-pool-minimum-threads"]);
+        Assert.True(counters["thread-pool-maximum-threads"] >= counters["thread-pool-minimum-threads"]);
+        Assert.InRange(counters["thread-pool-cpu-utilization"], 0, 100);
+        if (facts["runningMethod"] is null)
+        {
+            // Every thread holds its own: sleeping or reading does not tell the pool, so each thread past its minimum
+            // is one it added because work starved.
+            Assert.Equal(Confidence.High, starvation.Confidence);
+            Assert.Null(starvation.Doubt);
+            Assert.InRange(counters["thread-pool-threads"], facts["minimumBlockedThreads"]!.GetValue<int>(), double.MaxValue);
+            Assert.False(counters.ContainsKey("running-thread-pool-threads"));
+            Assert.True(
+                counters.GetValueOrDefault("thread-pool-starvation-adjustments") >= counters["thread-pool-threads"] - counters["thread-pool-minimum-threads"],
+                $"{starvation.Message.Text} Starvation adjustments: {counters.GetValueOrDefault("thread-pool-starvation-adjustments")}.");
+            Assert.False(counters.ContainsKey("thread-pool-blocking-adjustments"));
+        }
+        else
+        {
+            // Fewer threads block than run code: the finding counts both, with less confidence, which the starvation the
+            // pool logged raises.
+            int blocked = facts["blockedThreads"]!.GetValue<int>();
+            Assert.Equal(counters.GetValueOrDefault("thread-pool-starvation-adjustments") > 0 ? Confidence.Medium : Confidence.Low, starvation.Confidence);
+            Assert.NotNull(starvation.Doubt);
+            Assert.InRange(counters["running-thread-pool-threads"], Math.Max(blocked + 1, facts["minimumRunningThreads"]!.GetValue<int>()), double.MaxValue);
+            Assert.Equal(blocked + counters["running-thread-pool-threads"], counters["thread-pool-threads"]);
+            Assert.StartsWith(
+                string.Create(CultureInfo.InvariantCulture, $"The thread pool is starved: {blocked} of its {counters["thread-pool-threads"]} threads are blocked and {counters["running-thread-pool-threads"]} run code, none is idle"),
+                starvation.Message.Text,
+                StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Pool_threads_that_sleep_or_wait_for_io_count_as_blocked_but_idle_threads_and_an_empty_queue_rule_starvation_out(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (!corpusCase.Parsed.Scenario.TrapFor.Contains("thread-pool-starvation"))
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        RuleRun run = report.Rules.Single(r => r.RuleId == "DM0007");
+        // The consumers each hold a pool thread, and one more thread waits for them; the web app's trap awaits its calls
+        // and holds none.
+        int held = corpusCase.Facts["consumers"] is { } consumers ? consumers.GetValue<int>() + 1 : 0;
+        Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
+        Assert.Matches(
+            string.Create(CultureInfo.InvariantCulture, $@"^No work item waits in the thread pool's queues\. Queued work items: 0; thread-pool threads: \d+, blocked: {held}, running: 0, idle: [1-9]\d*\.$"),
+            run.Message);
     }
 
     [Theory]
@@ -367,7 +446,7 @@ public sealed class ThreadRuleTests
     public void Starvation_is_inconclusive_when_a_heap_walk_can_miss_objects(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (!BlocksPoolThreads(corpusCase))
+        if (!BlocksPoolThreads(corpusCase) && corpusCase.Problem != "thread-pool-starvation")
         {
             return;
         }
@@ -380,6 +459,31 @@ public sealed class ThreadRuleTests
         RuleResult result = rule.Evaluate(new RuleContext(new AnalysisState(partial, session.Runtime!, cancellationToken), rule.Descriptor), cancellationToken);
 
         Assert.Equal(OutcomeReason.HeapNotInDump, Assert.IsType<Inconclusive>(result.Value).Code);
+    }
+
+    // The corpus has .NET Framework dumps on Windows only: a .NET dump read as .NET Framework takes the same path.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Starvation_is_not_ruled_out_where_the_check_does_not_read_the_pool_s_queues(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (!BlocksPoolThreads(corpusCase) || corpusCase.IsNetFramework)
+        {
+            return;
+        }
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: cancellationToken);
+        DumpSummary framework = session.Summary with { Runtimes = [.. session.Summary.Runtimes.Select(r => r with { Kind = RuntimeKind.Framework })] };
+        var rule = new ThreadPoolStarvationRule();
+        using var state = new AnalysisState(framework, session.Runtime!, cancellationToken);
+
+        RuleResult result = rule.Evaluate(new RuleContext(state, rule.Descriptor), cancellationToken);
+
+        Inconclusive inconclusive = Assert.IsType<Inconclusive>(result.Value);
+        Assert.Equal(
+            (OutcomeReason.RuntimeNotSupported, "The thread pool's queues are not in the fields this check reads, as with .NET Framework, so thread-pool starvation is not ruled out."),
+            (inconclusive.Code, inconclusive.Reason));
     }
 
     [Theory]
@@ -621,6 +725,10 @@ public sealed class ThreadRuleTests
 
     /// <summary>Whether the case blocks thread-pool threads on tasks, as opposed to a UI thread.</summary>
     private static bool BlocksPoolThreads(CorpusCase corpusCase) => corpusCase.Problem == "sync-over-async" && corpusCase.Facts["uiThread"] is null;
+
+    /// <summary>The counters a finding cites, by name.</summary>
+    private static Dictionary<string, double> Counters(AnalysisReport report, Finding finding) =>
+        finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>().ToDictionary(static c => c.Name, static c => c.Value);
 
     private static AnalysisReport Analyze(CorpusCase corpusCase) =>
         AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = ThreadRules }, TestContext.Current.CancellationToken);
