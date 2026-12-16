@@ -28,7 +28,8 @@ public sealed class StackReportTests
         using OpenDump dump = corpusCase.Open();
         IDataReader memory = dump.Runtime.DataTarget.DataReader;
         int dynamicFrames = 0;
-        ModuleInfo[] modules = [.. dump.Runtime.DataTarget.EnumerateModules()];
+        // The images of the modules, measured as a macOS core's must be: ClrMD reads only their headers' size there.
+        (ulong Base, ulong Size)[] modules = [.. dump.Runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, memory)))];
         int? protectedObjectsOffset = HeapGraph.ProtectedObjectsOffset(dump.Runtime);
 
         foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
@@ -41,7 +42,7 @@ public sealed class StackReportTests
             ClrStackFrame[] runtimeWalk = [.. thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1)];
             bool cut = runtimeWalk.Length > ClrMapping.MaxStackDepth;
             ClrStackFrame[] frames = [.. runtimeWalk.Take(ClrMapping.MaxStackDepth).Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Kind == ClrStackFrameKind.ManagedMethod
-                && (f.Method is not null || session.Dac is not null && f.InstructionPointer != 0 && !modules.Any(m => f.InstructionPointer - m.ImageBase < (ulong)m.ImageSize)))];
+                && (f.Method is not null || session.Dac is not null && f.InstructionPointer != 0 && !modules.Any(m => f.InstructionPointer - m.Base < m.Size)))];
             // The frames .NET walks, in its order; native frames stand between them, and hold no references.
             ThreadFrame[] all = [.. report.Frames!.Items];
             ThreadFrame[] items = [.. all.Where(f => f.Kind != FrameKind.Native)];
