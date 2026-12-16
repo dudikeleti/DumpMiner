@@ -1419,11 +1419,15 @@ describe('HeapView', () => {
         const shown = textOf(markup);
         expect(shown).toContain('Objects by typeExceptionsFinalizer queueGC handlesSegments');
         expect(markup).toContain('<li aria-current="page"><b>Exceptions</b></li>');
-        expect(shown).toContain('System.NullReferenceException11');
+        // By type as C# names them, in full in the expert view.
+        expect(shown).toContain('By type, most firstTypeExceptionsStill referencedExecutionEngineException11NullReferenceException11');
+        expect(markup).toContain('title="System.NullReferenceException"');
         expect(shown).toContain('Object reference not set to an instance of an object.OrderService.ApplyThread 4 is throwing it');
         expect(shown).toContain('never thrown: no stack trace recorded; the runtime makes one at start, to have it ready');
         expect(shown).toContain('Exceptions 1 to 2 of 4.');
         expect(shown).toContain('Of the first 2: 1 is being thrown (NullReferenceException), by thread 4.');
+        setExpert(true);
+        expect(textOf(render(<HeapView place={{ kind: 'exceptions', skip: 0 }} />))).toContain('System.NullReferenceException11');
     });
 
     it('sums up the exceptions: being thrown, thrown before, and the ones the runtime made at start', () => {
@@ -2691,7 +2695,8 @@ describe('RuntimeView', () => {
         const { render, session } = await explorer([ask.object('0x20'), ask.object('0x30'), ask.object('0x10')], answers);
         expect(session.openedObjects().map((o) => o.address)).toEqual(['0x10', '0x30', '0x20']);
         const markup = render(<CompareWith address="0x10" type="Shop.Cart" />);
-        expect(textOf(markup)).toContain('Objects you opened0x30 Shop.Cart0x20 Shop.Order');
+        expect(textOf(markup)).toContain('Objects you opened0x30 Cart0x20 Order');
+        expect(markup).toContain('title="Shop.Order"');
         expect(textOf(markup)).toContain('List the other objects of its type');
         expect(textOf(markup)).toContain('Or paste the address of an object from elsewhere');
 

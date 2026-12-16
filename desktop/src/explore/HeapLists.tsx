@@ -133,7 +133,7 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                             {report.types.map((item) => (
                                 <tr key={item.type}>
                                     <th scope="row">
-                                        <TypeLink type={item.type} full />
+                                        <TypeLink type={item.type} />
                                     </th>
                                     <td className="num">{count(item.count)}</td>
                                     <td className="num">{count(item.live)}</td>
@@ -284,7 +284,7 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                             {report.types.map((item) => (
                                 <tr key={item.type}>
                                     <th scope="row">
-                                        <TypeLink type={item.type} full />
+                                        <TypeLink type={item.type} />
                                     </th>
                                     <td className="num">{count(item.ready)}</td>
                                     <td className="num">{count(item.registered)}</td>

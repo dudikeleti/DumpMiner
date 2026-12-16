@@ -67,7 +67,9 @@ export function CompareWith({ address, type }: { address: string; type: string |
                                 <PlaceLink to={comparePlace(address, o.address)} mono>
                                     {o.address}
                                 </PlaceLink>{' '}
-                                <span className="small mute mono">{o.type}</span>
+                                <span className="small mute mono">
+                                    <TypeName type={o.type} />
+                                </span>
                             </li>
                         ))}
                     </ul>

@@ -159,7 +159,7 @@ function Freed({ report, cuts }: { report: WhatIfReport; cuts: readonly string[]
                                 {freed.types.items.map((item) => (
                                     <tr key={item.type}>
                                         <th scope="row">
-                                            <TypeLink type={item.type} full />
+                                            <TypeLink type={item.type} />
                                         </th>
                                         <td className="num">{count(item.objects)}</td>
                                         <td className="num">{bytes(item.bytes)}</td>
