@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-aria-components';
-import { shortName } from '../report/format';
 import type { MethodRef } from '../host/protocol';
 import { useExplorer } from './context';
 import { codePlace, objectPlace, threadPlace, typePlace, type Place } from './places';
 import { Breakable } from '../report/Breakable';
+import { MemberName, TypeName } from '../report/names';
 
 /**
  * A name from the dump that goes to its own view: an object, a type's objects, a thread's stack. Outside the views of a
@@ -34,11 +34,11 @@ export function ObjectLink({ address, children }: { address: string; children?: 
     );
 }
 
-/** A type, named without its namespace unless asked, which lists its live objects. */
+/** A type, named as the view writes it or in full, which lists its live objects. */
 export function TypeLink({ type, full = false }: { type: string; full?: boolean }) {
     return (
         <PlaceLink to={typePlace(type)} mono>
-            {full ? type : shortName(type)}
+            {full ? type : <TypeName type={type} />}
         </PlaceLink>
     );
 }
@@ -48,19 +48,19 @@ export function ThreadLink({ id, children }: { id: number; children?: ReactNode 
     return <PlaceLink to={threadPlace(id)}>{children ?? String(id)}</PlaceLink>;
 }
 
-/** A method, named without its namespace, which opens its code when the runtime names its method descriptor. */
+/** A method, named as the view writes it, which opens its code when the runtime names its method descriptor. */
 export function MethodLink({ method }: { method: MethodRef }) {
     if (method.methodDesc === null) {
         return (
             <span className="mono">
-                <Breakable text={shortName(method.name)} />
+                <MemberName name={method.name} />
             </span>
         );
     }
 
     return (
         <PlaceLink to={codePlace(method.methodDesc)} mono>
-            <Breakable text={shortName(method.name)} />
+            <MemberName name={method.name} />
         </PlaceLink>
     );
 }

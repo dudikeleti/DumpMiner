@@ -252,8 +252,10 @@
             "fields": [
               {
                 "name": "_dateData",
+                "storedName": null,
                 "declaringType": null,
                 "type": "System.UInt64",
+                "typeMethodTable": null,
                 "offset": 0,
                 "token": "0x04000a2b",
                 "kind": "value",

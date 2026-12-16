@@ -22,6 +22,7 @@
     "attributes": [
       "sealed"
     ],
+    "attributeFlags": "0x00100101",
     "baseSize": 88,
     "componentSize": 0,
     "containsPointers": true,

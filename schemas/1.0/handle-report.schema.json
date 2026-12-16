@@ -543,6 +543,13 @@
                   "type"
                 ]
               },
+              "targetSize": {
+                "description": "Size of Target in bytes, as SOS gchandles prints it; null when the handle refers to no object.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "dependent": {
                 "description": "For a dependent handle, the object it keeps alive for as long as Target is alive; null for other handles and when there is none.",
                 "type": [
@@ -576,6 +583,7 @@
               "address",
               "kind",
               "target",
+              "targetSize",
               "dependent",
               "referenceCount"
             ]

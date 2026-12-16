@@ -3,7 +3,7 @@ import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { LoadedModule, ModuleReport } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { bytes, count, plural } from '../report/format';
+import { bytes, count, hex, plural } from '../report/format';
 import { Answered } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
@@ -192,7 +192,17 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                 <th scope="col" className="num">
                                     Size
                                 </th>
-                                <th scope="col">Loaded at</th>
+                                <th scope="col">{expert ? 'ImageBase' : 'Loaded at'}</th>
+                                {expert && (
+                                    <>
+                                        <th scope="col" className="num">
+                                            Runtime&apos;s size
+                                        </th>
+                                        <th scope="col">Layout</th>
+                                        <th scope="col">Module address</th>
+                                        <th scope="col">Assembly address</th>
+                                    </>
+                                )}
                             </tr>
                         </thead>
                         <tbody>
@@ -228,15 +238,23 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                         {kind(m)}
                                         {expert && !m.inLoaderList && <span className="small mute"> · not in the loader's list</span>}
                                     </td>
-                                    <td className="num">{bytes(m.sizeBytes)}</td>
+                                    <td className={expert ? 'num mono small' : 'num'}>{expert ? hex(m.sizeBytes) : bytes(m.sizeBytes)}</td>
                                     <td className="mono small">{m.imageBase}</td>
+                                    {expert && <RuntimeCells runtime={m.runtime} />}
                                 </tr>
                             ))}
                         </tbody>
                     </table>
                 </div>
             )}
-            {expert && <Sos commands={['lm']} />}
+            {expert && shown.length > 0 && (
+                <p className="small mute">
+                    Size is what the dump&apos;s module list gives, as <span className="mono">lm</span> prints it; for a module only the runtime lists, it is
+                    the runtime&apos;s. The runtime&apos;s size is <span className="mono">clrmodules -v</span>&apos;s Size: the file&apos;s size for a Flat
+                    layout, the PE header&apos;s SizeOfImage for a Mapped or Loaded one.
+                </p>
+            )}
+            {expert && <Sos commands={native > 0 ? ['clrmodules -v', 'lm'] : ['clrmodules -v']} />}
             <SaveModules
                 shown={filter.trim() === '' ? null : shown}
                 total={report.modules.length}
@@ -244,6 +262,26 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                 onAll={() => setChosen(null)}
                 heading={saveHeading}
             />
+        </>
+    );
+}
+
+/** What the runtime keeps of a module, as clrmodules -v prints it; blank cells for a module no runtime lists. */
+function RuntimeCells({ runtime }: { runtime: LoadedModule['runtime'] }) {
+    if (runtime == null) {
+        return (
+            <td colSpan={4} className="small mute">
+                not a .NET assembly
+            </td>
+        );
+    }
+
+    return (
+        <>
+            <td className="num mono small">{hex(runtime.sizeBytes)}</td>
+            <td className="small">{runtime.layout}</td>
+            <td className="mono small">{runtime.address}</td>
+            <td className="mono small">{runtime.assemblyAddress ?? <span className="mute">none</span>}</td>
         </>
     );
 }

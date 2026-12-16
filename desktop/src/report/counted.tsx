@@ -1,8 +1,8 @@
 import type { AnalysisReport } from '../host/protocol';
 import { heapListPlace, threadsListPlace, type Place } from '../explore/places';
 import { ObjectLink } from '../explore/links';
-import { Breakable } from './Breakable';
-import { count, shortName } from './format';
+import { count } from './format';
+import { TypeName } from './names';
 
 type Counter = Extract<AnalysisReport['evidence'][string], { kind: 'counter' }>;
 
@@ -108,8 +108,8 @@ export function CountedObjects({ counter }: { counter: Counter }) {
                 {only !== undefined && (
                     <>
                         , {objects.length === 1 ? 'a' : 'each a'}{' '}
-                        <span className="mono" title={only}>
-                            <Breakable text={shortName(only)} />
+                        <span className="mono">
+                            <TypeName type={only} />
                         </span>
                     </>
                 )}
@@ -119,7 +119,12 @@ export function CountedObjects({ counter }: { counter: Counter }) {
                 {objects.map((o) => (
                     <li key={o.address}>
                         <ObjectLink address={o.address} />
-                        {only === undefined && <span className="small mute"> {shortName(o.type)}</span>}
+                        {only === undefined && (
+                            <span className="small mute">
+                                {' '}
+                                <TypeName type={o.type} />
+                            </span>
+                        )}
                     </li>
                 ))}
             </ul>

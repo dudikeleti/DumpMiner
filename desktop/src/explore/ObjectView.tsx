@@ -3,7 +3,8 @@ import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-c
 import { useExpert } from '../app/expert';
 import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport, StackRootSlot } from '../host/protocol';
 import { Frames, PathSignature, Sos } from '../report/Evidence';
-import { bytes, count, hresult, plural, rootKind, rootName, shortName } from '../report/format';
+import { bytes, count, hresult, plural, rootKind, rootName } from '../report/format';
+import { TypeName, useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
@@ -39,7 +40,7 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                     'Object'
                 ) : (
                     <span className="mono">
-                        <Breakable text={shortName(type)} />
+                        <TypeName type={type} />
                     </span>
                 )}{' '}
                 at <span className="mono">{address}</span>
@@ -184,7 +185,7 @@ export function Value({ item, quote = false }: { item: Held; quote?: boolean }) 
                     {item.objectType !== null && (
                         <span className="small mute mono">
                             {' '}
-                            <Breakable text={shortName(item.objectType)} />
+                            <TypeName type={item.objectType} />
                         </span>
                     )}
                     {quote && item.objectType === 'System.String' && <Quoted address={item.address} />}
@@ -249,6 +250,12 @@ function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
                             </th>
                         )}
                         <th scope="col">Declared type</th>
+                        {expert && (
+                            <>
+                                <th scope="col">MT</th>
+                                <th scope="col">Token</th>
+                            </>
+                        )}
                         <th scope="col">Value</th>
                     </tr>
                 </thead>
@@ -268,25 +275,53 @@ function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
 
 function FieldRow({ field, part = false }: { field: ObjectField; part?: boolean }) {
     const expert = useExpert();
+    // In Expert, the name as metadata stores it, as dumpobj prints it, such as <Balance>k__BackingField.
+    const stored = expert && typeof field.storedName === 'string' ? field.storedName : null;
     return (
         <tr className={part ? 'part' : undefined}>
             <th scope="row" className="mono">
                 <span>
-                    <Breakable text={field.name} />
+                    <Breakable text={stored ?? field.name} />
                 </span>
+                {stored !== null && (
+                    <span className="small mute">
+                        {' '}
+                        (shown as <Breakable text={field.name} />)
+                    </span>
+                )}
                 {field.declaringType !== null && (
                     <span className="small mute">
                         {' '}
-                        of <Breakable text={shortName(field.declaringType)} />
+                        of <TypeName type={field.declaringType} />
                     </span>
                 )}
             </th>
             {expert && <td className="num mono small">0x{field.offset.toString(16)}</td>}
-            <td className="mono small">{field.type === null ? <span className="mute">reference</span> : <Breakable text={shortName(field.type)} />}</td>
+            <td className="mono small">{field.type === null ? <UnnamedType kind={field.kind} /> : <TypeName type={field.type} />}</td>
+            {expert && (
+                <>
+                    <td className="mono small">{field.typeMethodTable ?? ''}</td>
+                    <td className="mono small">{field.token ?? ''}</td>
+                </>
+            )}
             <td>
                 <Value item={field} quote />
             </td>
         </tr>
+    );
+}
+
+/** Why a field's declared type is not named: the dump does not describe it, or it is generic, which ClrMD names unreliably. */
+function UnnamedType({ kind }: { kind: ObjectField['kind'] }) {
+    return kind === 'reference' ? (
+        <span
+            className="mute"
+            title="The declared type of a generic reference is not given, because ClrMD names it differently depending on what it read before. The value names the type of the object it references."
+        >
+            generic reference
+        </span>
+    ) : (
+        <span className="mute">not described</span>
     );
 }
 
@@ -301,8 +336,9 @@ function KnownRows({ struct }: { struct: KnownStruct }) {
                 </th>
                 {expert && <td className="num mono small">0x{struct.offset.toString(16)}</td>}
                 <td className="mono small">
-                    <Breakable text={shortName(struct.type)} />
+                    <TypeName type={struct.type} />
                 </td>
+                {expert && <td colSpan={2} />}
                 <td className="mono">
                     <Breakable text={struct.value} />
                 </td>
@@ -329,7 +365,10 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
                 {elements.elementType !== null && (
                     <>
                         {' '}
-                        of <span className="mono">{shortName(elements.elementType)}</span>
+                        of{' '}
+                        <span className="mono">
+                            <TypeName type={elements.elementType} />
+                        </span>
                     </>
                 )}
                 .
@@ -416,7 +455,10 @@ function ElementTable({ items }: { items: readonly ArrayElement[] }) {
                                     ) : (
                                         <>
                                             <span className="mono">{known.value}</span>
-                                            <span className="small mute mono"> {shortName(known.type)}</span>
+                                            <span className="small mute mono">
+                                                {' '}
+                                                <TypeName type={known.type} />
+                                            </span>
                                         </>
                                     )}
                                     {item.fields !== null && item.fields.length > 0 && <FieldTable fields={item.fields} />}
@@ -507,6 +549,7 @@ function Calls({ report, elementOffset }: { report: ObjectReport; elementOffset:
 
 /** What the listed calls have in common, when they all call one method: the pattern of a leaking event, one handler for each subscriber. */
 export function CallsSummary({ calls }: { calls: NonNullable<ObjectReport['delegate']>['invocations'] }) {
+    const names = useNames();
     const { items: invocations, total: invocationCount } = calls;
     const method = invocations[0]?.method ?? null;
     if (invocations.length < 2 || method === null || invocations.some((c) => c.method?.name !== method.name)) {
@@ -516,7 +559,7 @@ export function CallsSummary({ calls }: { calls: NonNullable<ObjectReport['deleg
     const targets = invocations.flatMap((c) => (c.target === null ? [] : [c.target]));
     const distinct = new Set(targets.map((t) => t.address)).size;
     const first = targets[0]?.type;
-    const type = first !== undefined && targets.every((t) => t.type === first) ? shortName(first) : null;
+    const type = first !== undefined && targets.every((t) => t.type === first) ? names.type(first) : null;
     const which = invocations.length === invocationCount ? `All ${count(invocationCount)}` : `The ${count(invocations.length)} listed here`;
     // Whether the method is static says what the targets are to it: the objects it is called on, or its first argument.
     const isStatic = invocations.every((c) => c.isStatic === true) ? true : invocations.every((c) => c.isStatic === false) ? false : null;
@@ -751,7 +794,8 @@ const ROOT_LIFE: Partial<Record<string, string>> = {
 
 function RootChain({ path }: { path: RootPath }) {
     const expert = useExpert();
-    const cuts = chainCuts(path);
+    const names = useNames();
+    const cuts = chainCuts(path, names);
     const left = path.length - path.steps.length;
     return (
         <li className="root-path">
@@ -782,7 +826,9 @@ function RootChain({ path }: { path: RootPath }) {
                     return (
                         <li key={`${step.address}-${String(i)}`}>
                             {step.field !== null && <span className="mute mono">.{step.field} → </span>}
-                            <ObjectLink address={step.address}>{shortName(step.type)}</ObjectLink>
+                            <ObjectLink address={step.address}>
+                                <TypeName type={step.type} />
+                            </ObjectLink>
                             <span className="small mute mono"> {step.address}</span>
                             {gloss !== null && <span className="small mute">: {gloss}</span>}
                             {path.omittedAfter === i + 1 && left > 0 && <p className="small mute">… {plural(left, 'object')} left out …</p>}
@@ -871,7 +917,10 @@ function StackSlots({ path }: { path: RootPath }) {
                         : {slotWords(slot)}
                         {slot.length > 1 && slot.root.target !== null && (
                             <>
-                                , <ObjectLink address={slot.root.target.address}>{shortName(slot.root.target.type)}</ObjectLink>
+                                ,{' '}
+                                <ObjectLink address={slot.root.target.address}>
+                                    <TypeName type={slot.root.target.type} />
+                                </ObjectLink>
                             </>
                         )}
                         {slot.rootsNote !== null && <div className="mute">{slotNoteWords(slot.rootsNote)}</div>}
@@ -894,6 +943,7 @@ type ObjectException = NonNullable<ObjectReport['exception']>;
 
 /** The exception the object is: its message, where it was thrown, and the exceptions inside it. */
 function ExceptionPart({ exception }: { exception: ObjectException }) {
+    const expert = useExpert();
     const inner: Omit<ObjectException, 'innerException'>[] = [];
     for (let current = exception.innerException; current !== null; current = current.innerException) {
         inner.push(current);
@@ -910,6 +960,13 @@ function ExceptionPart({ exception }: { exception: ObjectException }) {
                 <>
                     <h4>Where it was thrown</h4>
                     <Frames frames={exception.frames} total={exception.frameCount} lowerBound={exception.frameCountIsLowerBound} />
+                    {expert && (
+                        <p className="small mute">
+                            Each address is a byte before the one the runtime recorded, which SOS&apos;s pe prints, unless the runtime already moved it back:
+                            for a call, whose recorded address is where the frame goes on once it returns, that puts it inside the call, in the frame&apos;s own
+                            method.
+                        </p>
+                    )}
                 </>
             )}
             {inner.length > 0 && (
@@ -918,7 +975,9 @@ function ExceptionPart({ exception }: { exception: ObjectException }) {
                     <ol className="plain inner-exceptions">
                         {inner.map((ex) => (
                             <li key={ex.address}>
-                                <ObjectLink address={ex.address}>{shortName(ex.type)}</ObjectLink>
+                                <ObjectLink address={ex.address}>
+                                    <TypeName type={ex.type} />
+                                </ObjectLink>
                                 {ex.message !== null && `: “${ex.message}”`}
                             </li>
                         ))}
@@ -1063,8 +1122,10 @@ function Measured({ address, elementOffset, textLength }: { address: string; ele
                         {retained.dominator !== null && (
                             <p>
                                 Every chain of references from a root to it passes through the{' '}
-                                <ObjectLink address={retained.dominator.address}>{shortName(retained.dominator.type)}</ObjectLink> at{' '}
-                                <span className="mono">{retained.dominator.address}</span>: freeing that object frees this one too.
+                                <ObjectLink address={retained.dominator.address}>
+                                    <TypeName type={retained.dominator.type} />
+                                </ObjectLink>{' '}
+                                at <span className="mono">{retained.dominator.address}</span>: freeing that object frees this one too.
                             </p>
                         )}
                         {retained.root !== null &&

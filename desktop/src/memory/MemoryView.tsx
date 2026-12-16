@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
-import { Breakable } from '../report/Breakable';
 import { useExpert } from '../app/expert';
 import { Button } from 'react-aria-components';
 import type { MemoryCategory, MemoryReport, Owner, RetainedReport } from '../host/protocol';
-import { bytes, count, plural, rootKind, rootName, share, shortName } from '../report/format';
+import { bytes, count, plural, rootKind, rootName, share, type Names } from '../report/format';
+import { MemberName, TypeName, useNames } from '../report/names';
 import { categoryLabel } from './categories';
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { CompositionBar } from '../explore/graphs/CompositionBar';
@@ -189,7 +189,7 @@ function StoredComposition({ report }: { report: MemoryReport }) {
             </div>
             <Sos
                 commands={['maddress -summary', 'eeheap -gc']}
-                note="maddress breaks the address space down by what uses it; eeheap -gc lists the GC's own heap."
+                note="maddress breaks the address space down by what uses it, and runs in WinDbg and cdb, not in dotnet-dump; eeheap -gc lists the GC's own heap."
             />
         </div>
     );
@@ -302,14 +302,15 @@ function Sizes({ live, composition }: { live: number; composition: MemoryReport 
     );
 }
 
-const rootWords = (root: Owner['root']): string => {
+const rootWords = (root: Owner['root'], names: Names): string => {
     const name = rootName(root);
-    return root.name === null ? `a ${rootKind(root.kind)}` : `the ${rootKind(root.kind)}${name === null ? '' : ` ${shortName(name)}`}`;
+    return root.name === null ? `a ${rootKind(root.kind)}` : `the ${rootKind(root.kind)}${name === null ? '' : ` ${names.member(name)}`}`;
 };
 
 /** What keeps the managed heap's objects alive: the owners that retain the most, each under the owner that holds it. */
 export function Owners({ report, composition = null }: { report: RetainedReport; composition?: MemoryReport | null }) {
     const expert = useExpert();
+    const names = useNames();
     const { heap, owners } = report;
     const top = owners?.items.find((owner) => owner.parent === null);
     const explorer = useExplorer();
@@ -334,7 +335,7 @@ export function Owners({ report, composition = null }: { report: RetainedReport;
                     ) : (
                         <>
                             <b className="owner-root" title={top.root.name ?? undefined}>
-                                {rootWords(top.root).replace(/^./, (c) => c.toUpperCase())}
+                                {rootWords(top.root, names).replace(/^./, (c) => c.toUpperCase())}
                             </b>{' '}
                             keeps <b>{bytes(top.retainedBytes)}</b> alive: {share(top.retainedBytes, heap.liveBytes)} of the {bytes(heap.liveBytes)} in{' '}
                             {plural(heap.liveObjects, 'live object')}.
@@ -404,8 +405,8 @@ function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
                                 <span className="mute">
                                     <span className="small">{rootKind(owner.root.kind)}</span>{' '}
                                     {name !== null && (
-                                        <span className="mono" title={name}>
-                                            <Breakable text={shortName(name)} />
+                                        <span className="mono">
+                                            <MemberName name={name} />
                                         </span>
                                     )}{' '}
                                     →{' '}
@@ -413,9 +414,7 @@ function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
                             ) : (
                                 <span className="mute">{last?.field == null ? '→ ' : `.${last.field} → `}</span>
                             )}
-                            <span className="mono" title={last?.type}>
-                                {last === undefined ? '' : shortName(last.type)}
-                            </span>
+                            <span className="mono">{last !== undefined && <TypeName type={last.type} />}</span>
                             {expert && (
                                 <span className="small mute">
                                     {' '}

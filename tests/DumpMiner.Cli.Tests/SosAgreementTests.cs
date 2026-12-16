@@ -12,6 +12,7 @@ using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
 using DumpMiner.Dumps;
+using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Tests.Cli.CliRunner;
 
@@ -131,6 +132,32 @@ public sealed partial class SosAgreementTests
         {
             AssertSameException(exception, output);
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Modules_have_the_addresses_layout_and_size_clrmodules_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        ModuleReport report = Read(AnalysisJsonContext.Default.ModuleReport, "modules", dump, "--offline");
+        string output = Sos(sos, dump, runtimeDirectory, ["clrmodules -v"])[0];
+
+        // clrmodules -v: one block of "Name: value" lines per module; those without an image are not listed here.
+        var printed = new List<(ulong ImageBase, long Size, ulong Module, ulong Assembly, string Layout)>();
+        foreach (string block in ModuleBlock().Split(output).Where(b => b.Contains("ModuleAddress:", StringComparison.Ordinal)))
+        {
+            Dictionary<string, string> fields = ModuleField().Matches(block).ToDictionary(m => m.Groups["name"].Value, m => m.Groups["value"].Value.Trim());
+            if (fields["IsDynamic"] == "False" && Parse(fields["ImageBase"]) != 0)
+            {
+                printed.Add((Parse(fields["ImageBase"]), (long)Parse(fields["Size"]), Parse(fields["ModuleAddress"]), Parse(fields["AssemblyAddress"]), fields["Layout"]));
+            }
+        }
+
+        Assert.NotEmpty(printed);
+        var listed = report.Modules.Where(m => m.InRuntimeList)
+            .Select(m => (Address(m.ImageBase), m.Runtime!.SizeBytes, Address(m.Runtime.Address), Address(m.Runtime.AssemblyAddress ?? "0x0"), m.Runtime.Layout))
+            .ToList();
+        Assert.Equal(printed.Order(), listed.Order());
     }
 
     [Theory]
@@ -646,8 +673,9 @@ public sealed partial class SosAgreementTests
         Assert.Equal(file[(file.LastIndexOfAny(['/', '\\']) + 1)..], report.TypeModule);
     }
 
-    // dumpobj: the method table and size, and each instance field's token and offset. The fields of a struct held inline
-    // are listed by their own tokens, so a struct field SOS prints is found by its offset, where its first field starts.
+    // dumpobj: the method table and size, and each instance field's token and offset, and the name as stored and the
+    // declared type's method table of the field of that token. The fields of a struct held inline are listed by their
+    // own tokens, so a struct field SOS prints is found by its offset, where its first field starts.
     private static void AssertSameObject(ObjectReport report, string output)
     {
         Assert.Equal(Address(report.MethodTable!), Parse(MethodTableLine().Match(output).Groups[1].Value));
@@ -663,26 +691,35 @@ public sealed partial class SosAgreementTests
             // declares, or one of a struct held inline, can share it.
             ObjectField[] sameToken = [.. report.Fields!.Where(f => f.Token == token)];
             Assert.Contains(sameToken.Length > 0 ? sameToken : report.Fields!, f => f.Offset == offset);
+            if (sameToken.FirstOrDefault(f => f.Offset == offset && !f.Name.Contains('.', StringComparison.Ordinal)) is { } same)
+            {
+                Assert.Equal(field.Groups["name"].Value, same.StoredName ?? same.Name);
+                ulong methodTable = Parse(field.Groups["mt"].Value);
+                if (same.TypeMethodTable is { } declared && methodTable != 0)
+                {
+                    Assert.Equal(methodTable, Address(declared));
+                }
+            }
         }
     }
 
     // gchandles: Handle Type Object Size [Data] Type, where Data is a dependent handle's dependent object or 0.
     private static void AssertSameHandles(HandleReport report, string output)
     {
-        var printed = new List<(ulong Handle, string Kind, ulong Object, ulong? Data)>();
+        var printed = new List<(ulong Handle, string Kind, ulong Object, long Size, ulong? Data)>();
         foreach (string line in output.Split('\n'))
         {
             string[] parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts is [var handle, var kind, var target, var size, ..] && Hex64().IsMatch(handle) && Hex64().IsMatch(target) && long.TryParse(size, CultureInfo.InvariantCulture, out _))
+            if (parts is [var handle, var kind, var target, var size, ..] && Hex64().IsMatch(handle) && Hex64().IsMatch(target) && long.TryParse(size, CultureInfo.InvariantCulture, out long bytes))
             {
                 ulong? data = parts.Length > 4 && Hex64().IsMatch(parts[4]) ? ulong.Parse(parts[4], NumberStyles.HexNumber, CultureInfo.InvariantCulture) : null;
-                printed.Add((Parse(handle), kind, Parse(target), data));
+                printed.Add((Parse(handle), kind, Parse(target), bytes, data));
             }
         }
 
         Assert.NotEmpty(printed);
         var listed = report.Handles!.Items
-            .Select(h => (Address(h.Address), h.Kind.ToString(), Address(h.Target?.Address ?? "0x0"), h.Kind == GCHandleKind.Dependent ? Address(h.Dependent?.Address ?? "0x0") : (ulong?)null))
+            .Select(h => (Address(h.Address), h.Kind.ToString(), Address(h.Target?.Address ?? "0x0"), h.TargetSize ?? 0, h.Kind == GCHandleKind.Dependent ? Address(h.Dependent?.Address ?? "0x0") : (ulong?)null))
             .ToList();
         Assert.Equal(printed.Order(), listed.Order());
     }
@@ -934,6 +971,13 @@ public sealed partial class SosAgreementTests
     [GeneratedRegex("^[0-9A-Fa-f]{16}$")]
     private static partial Regex Hex64();
 
+    // A module's block of clrmodules -v starts with its unindented name.
+    [GeneratedRegex(@"\n(?=\S)")]
+    private static partial Regex ModuleBlock();
+
+    [GeneratedRegex(@"^\s+(?<name>\w+):\s*(?<value>.*)$", RegexOptions.Multiline)]
+    private static partial Regex ModuleField();
+
     [GeneratedRegex("^[0-9a-fA-F]{6,16}$")]
     private static partial Regex HexAddress();
 
@@ -955,6 +999,6 @@ public sealed partial class SosAgreementTests
     [GeneratedRegex(@"^Size:\s+(\d+)\(", RegexOptions.Multiline)]
     private static partial Regex SizeLine();
 
-    [GeneratedRegex(@"^\s*[0-9a-fA-F]{16}\s+(?<token>[0-9a-fA-F]{8})\s+(?<offset>[0-9a-fA-F]+)\s.*\s(Yes|No)\s+instance\s", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^\s*(?<mt>[0-9a-fA-F]{16})\s+(?<token>[0-9a-fA-F]{8})\s+(?<offset>[0-9a-fA-F]+)\s.*\s(Yes|No)\s+instance\s+\S+\s+(?<name>\S+)\s*$", RegexOptions.Multiline)]
     private static partial Regex InstanceField();
 }

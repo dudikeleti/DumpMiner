@@ -84,8 +84,10 @@
   "fields": [
     {
       "name": "_buffer",
+      "storedName": null,
       "declaringType": null,
       "type": null,
+      "typeMethodTable": null,
       "offset": 8,
       "token": "0x04000031",
       "kind": "reference",
@@ -97,8 +99,10 @@
     },
     {
       "name": "LastPrice._flags",
+      "storedName": null,
       "declaringType": null,
       "type": "System.Int32",
+      "typeMethodTable": null,
       "offset": 16,
       "token": "0x04000a1c",
       "kind": "value",
@@ -110,8 +114,10 @@
     },
     {
       "name": "LastPrice._hi32",
+      "storedName": null,
       "declaringType": null,
       "type": "System.UInt32",
+      "typeMethodTable": null,
       "offset": 20,
       "token": "0x04000a1d",
       "kind": "value",
@@ -123,8 +129,10 @@
     },
     {
       "name": "LastPrice._lo64",
+      "storedName": null,
       "declaringType": null,
       "type": "System.UInt64",
+      "typeMethodTable": null,
       "offset": 24,
       "token": "0x04000a1e",
       "kind": "value",

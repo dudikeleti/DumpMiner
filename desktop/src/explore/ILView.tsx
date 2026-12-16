@@ -3,7 +3,8 @@ import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { ExceptionClause, ILInstruction, MethodReport } from '../host/protocol';
 import { Breakable } from '../report/Breakable';
-import { count, plural, shortName } from '../report/format';
+import { count, plural, type Names } from '../report/format';
+import { useNames } from '../report/names';
 import { clauseFields, headerFields, headerFlags, ilBlocks, ilLabel, ilLines, inClause, SHOWN, sourceOf, storedHex, type ILLine } from './il';
 import { PlaceLink } from './links';
 import { tokenPlace } from './places';
@@ -31,6 +32,7 @@ const CLAUSE: Record<ExceptionClause['kind'], string> = {
  */
 export function IL({ report, here, mark, onMark }: { report: MethodReport; here: number | null; mark: ILMark | null; onMark: (mark: ILMark) => void }) {
     const expert = useExpert();
+    const names = useNames();
     const [all, setAll] = useState(false);
     const listing = useRef<HTMLTableElement>(null);
     useEffect(() => {
@@ -73,7 +75,7 @@ export function IL({ report, here, mark, onMark }: { report: MethodReport; here:
                             <Clause key={i} clause={clause} index={i} il={il} marked={mark?.clause === i} onMark={onMark} />
                         ))}
                     </ol>
-                    {here !== null && locksAt(il, here) !== null && <p className="small">{locksAt(il, here)}</p>}
+                    {here !== null && locksAt(il, here, names) !== null && <p className="small">{locksAt(il, here, names)}</p>}
                     {expert && <StoredClauses il={il} module={module} />}
                 </>
             )}
@@ -246,11 +248,11 @@ const argumentOf = (i: ILInstruction | undefined): string | undefined =>
  * A local variable by its name in the listing, with its type when the method's locals give it, and the argument it
  * copies when the method stores one argument in it and nothing else: V_2 (Banking.Account, a copy of argument 1).
  */
-function localName(il: MethodIL, local: string): string {
+function localName(il: MethodIL, local: string, names: Names): string {
     const type = il.locals.find((l) => `V_${l.index}` === local)?.type.replace(/^(class|valuetype) /, '');
     const stores = il.instructions.flatMap((i, k) => (storedTo(i) === local ? [k] : []));
     const argument = stores.length === 1 ? argumentOf(il.instructions[(stores[0] ?? 0) - 1]) : undefined;
-    const about = [...(type === undefined ? [] : [shortName(type)]), ...(argument === undefined ? [] : [`a copy of argument ${argument}`])];
+    const about = [...(type === undefined ? [] : [names.type(type)]), ...(argument === undefined ? [] : [`a copy of argument ${argument}`])];
     return about.length === 0 ? local : `${local} (${about.join(', ')})`;
 }
 
@@ -276,6 +278,7 @@ function Clause({
     marked: boolean;
     onMark: (mark: ILMark) => void;
 }) {
+    const names = useNames();
     const lock = lockOf(il.instructions, clause);
     const outer = outerOf(il.exceptionClauses, clause);
     const range = (offset: number, length: number) => (
@@ -298,7 +301,7 @@ function Clause({
             {outer !== undefined && `, inside try ${String(outer)}`}; the {clause.kind === 'filter' ? 'catch' : CLAUSE[clause.kind]} block{' '}
             {range(clause.handlerOffset, clause.handlerLength)}
             {clause.filterOffset !== null && <>, filtered by {range(clause.filterOffset, clause.handlerOffset - clause.filterOffset)}</>}.
-            {lock !== undefined && ` A lock statement: it releases the lock on ${localName(il, lock.local)}, taken at ${ilLabel(lock.enter)}.`}
+            {lock !== undefined && ` A lock statement: it releases the lock on ${localName(il, lock.local, names)}, taken at ${ilLabel(lock.enter)}.`}
         </li>
     );
 }
@@ -343,12 +346,12 @@ export function lockOf(il: readonly ILInstruction[], clause: ExceptionClause): {
 }
 
 /** What the locks of a method's lock statements are at an IL offset: the ones it holds there, and the one it is taking. */
-function locksAt(il: MethodIL, here: number): string | null {
+function locksAt(il: MethodIL, here: number, names: Names): string | null {
     const locks = il.exceptionClauses
         .flatMap((c) => (c.tryOffset <= here && here < c.tryOffset + c.tryLength ? [lockOf(il.instructions, c)] : []))
         .filter((l) => l !== undefined);
-    const held = locks.filter((l) => l.enter < here).map((l) => `the lock on ${localName(il, l.local)}, taken at ${ilLabel(l.enter)},`);
-    const taking = locks.filter((l) => l.enter === here).map((l) => `the lock on ${localName(il, l.local)}`);
+    const held = locks.filter((l) => l.enter < here).map((l) => `the lock on ${localName(il, l.local, names)}, taken at ${ilLabel(l.enter)},`);
+    const taking = locks.filter((l) => l.enter === here).map((l) => `the lock on ${localName(il, l.local, names)}`);
     const parts = [...(held.length > 0 ? [`holds ${held.join(' and ')}`] : []), ...(taking.length > 0 ? [`is taking ${taking.join(' and ')}`] : [])];
     return parts.length === 0 ? null : `At the frame, the method ${parts.join(' and ')}`.replace(/,$/, '') + '.';
 }

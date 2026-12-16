@@ -193,8 +193,10 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
 
     // declaredBy: for the fields of a struct held inline, the type that declares the field holding the struct, when the
     // object has another field of its name.
-    private void AddFields(List<ObjectField> fields, List<int>? sizes, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth, string? declaredBy = null)
+    // storedPrefix: prefix with the names of the struct fields as their metadata stores them.
+    private void AddFields(List<ObjectField> fields, List<int>? sizes, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth, string? declaredBy = null, string? storedPrefix = null)
     {
+        storedPrefix ??= prefix;
         // A field can hide a base type's field of the same name; then both say which type declares them, and so do the
         // fields of a struct either holds. A struct has no base type, so only an object's own fields can.
         HashSet<string>? hidden = interior ? null : HiddenNames(type);
@@ -202,6 +204,8 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         {
             string fieldName = HeapGraph.FieldName(field.Name);
             string name = prefix + fieldName;
+            string storedName = storedPrefix + (field.Name ?? fieldName);
+            string? stored = storedName == name ? null : storedName;
             string? declaringType = hidden?.Contains(fieldName) == true ? field.ContainingType?.Name : declaredBy;
             ClrType? fieldType = field.Type;
             ulong at = field.GetAddress(address, interior);
@@ -209,11 +213,13 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             string? token = Hex.Token(field.Token);
             if (IsReference(field.ElementType))
             {
-                // No declared type: for a field of a generic type, ClrMD names it with the type's arguments or with
-                // placeholders depending on which types it has already met, so the name would depend on what was read
-                // before. The referenced object's own type is exact.
+                // For a field of a generic type, or of a generic declared type, ClrMD names the declared type with the
+                // type arguments or with placeholders depending on which types it has already met, so that name would
+                // depend on what was read before: only other declared types are given. The referenced object's own
+                // type is exact.
+                ClrType? declared = field.ElementType == ClrElementType.GenericInstantiation || IsGeneric(field.ContainingType) || IsGeneric(fieldType) ? null : fieldType;
                 (string? targetAddress, string? objectType) = Describe(field.ReadObject(address, interior));
-                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = null, Offset = offset, Token = token, Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
+                fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.Name, TypeMethodTable = MethodTableOf(declared), Offset = offset, Token = token, Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
                 sizes?.Add(_memory.PointerSize);
             }
             else if (field.ElementType == ClrElementType.Struct && !(fieldType?.IsEnum ?? false))
@@ -226,18 +232,18 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                     : null;
                 if (note is null)
                 {
-                    AddFields(fields, sizes, fieldType!, at, interior: true, start, name + ".", depth + 1, declaringType);
+                    AddFields(fields, sizes, fieldType!, at, interior: true, start, name + ".", depth + 1, declaringType, storedName + ".");
                 }
                 else
                 {
-                    fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Offset = offset, Token = token, Kind = ObjectValueKind.Struct, StructNote = note, Value = null, EnumMember = null, Address = null, ObjectType = null });
+                    fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = fieldType?.Name, TypeMethodTable = MethodTableOf(fieldType), Offset = offset, Token = token, Kind = ObjectValueKind.Struct, StructNote = note, Value = null, EnumMember = null, Address = null, ObjectType = null });
                     sizes?.Add(note == StructNote.NoFields ? EmptyStruct : 0);
                 }
             }
             else
             {
                 (string? value, string? member) = Value(field.ElementType, fieldType, at);
-                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Offset = offset, Token = token, Kind = ObjectValueKind.Value, StructNote = null, Value = value, EnumMember = member, Address = null, ObjectType = null });
+                fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = fieldType?.Name, TypeMethodTable = MethodTableOf(fieldType), Offset = offset, Token = token, Kind = ObjectValueKind.Value, StructNote = null, Value = value, EnumMember = member, Address = null, ObjectType = null });
                 sizes?.Add(SizeOf(ValueKind(field.ElementType, fieldType)));
             }
         }
@@ -247,6 +253,11 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     /// Why a struct type that lists no fields shows none: it has none, or, without a method table, the runtime never
     /// described it, as for a type ClrMD knows only from metadata.
     /// </summary>
+    // A type the dump does not describe counts as generic: nothing says it is not.
+    private static bool IsGeneric(ClrType? type) => type?.Name?.Contains('<', StringComparison.Ordinal) != false;
+
+    private static string? MethodTableOf(ClrType? type) => type is { MethodTable: not 0 and var methodTable } ? Hex.Address(methodTable) : null;
+
     private static StructNote FieldlessNote(ClrType type) => type.MethodTable == 0 ? StructNote.TypeNotDescribed : StructNote.NoFields;
 
     /// <summary>Names, as reports show them, that more than one of the type's fields has; null when there are none.</summary>
