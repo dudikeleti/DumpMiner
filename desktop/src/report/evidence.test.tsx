@@ -107,6 +107,68 @@ describe('the calls of an async hang', () => {
     });
 });
 
+describe('a fatal error', () => {
+    const method = (name: string) => ({ name, signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: null });
+    const fatal = (fields: Partial<Extract<Evidence, { kind: 'fatal-error' }>>): Evidence => ({
+        kind: 'fatal-error',
+        title: 'Fatal error on thread 4',
+        error: 'stack-overflow',
+        thread: { managedThreadId: 4, osThreadId: 0x4d2 },
+        osThreadId: 0x4d2,
+        recursion: [],
+        recursionSource: null,
+        returnAddresses: null,
+        message: null,
+        nativeMethod: null,
+        caller: null,
+        ...fields,
+    });
+
+    it('lists the methods of a stack overflow in the order they call each other', () => {
+        const text = textOf(
+            renderToStaticMarkup(<EvidenceBody evidence={fatal({ recursion: ['Shop.Menu.Trail', 'Shop.Menu.Prefix'], recursionSource: 'stack-walk' })} />),
+        );
+        expect(text).toContain('What ended the processA stack overflow');
+        expect(text).toContain('Methods that called each other, in orderMenu.TrailMenu.Prefix');
+        expect(text).not.toContain('Read from');
+    });
+
+    it('says when the methods of a stack overflow were read from return addresses', () => {
+        const text = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody evidence={fatal({ recursion: ['Shop.Menu.Walk'], recursionSource: 'return-addresses', returnAddresses: 10701 })} />,
+            ),
+        );
+        expect(text).toContain('Method that called itselfMenu.Walk');
+        expect(text).toContain('Read from10,701 return addresses on the stack: the stack walk stopped before the recursion');
+    });
+
+    it('names the caller of Environment.FailFast and its message, and the native method a crash went through', () => {
+        const failFast = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody evidence={fatal({ error: 'fail-fast', caller: method('Shop.Ledger.Post'), message: 'Ledger out of balance.' })} />,
+            ),
+        );
+        expect(failFast).toContain('Called Environment.FailFastLedger.Post');
+        expect(failFast).toContain('MessageLedger out of balance.');
+        const native = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={fatal({ error: 'native-crash', thread: null, caller: method('Shop.Pixels.Clear'), nativeMethod: method('Shop.Pixels.Memset') })}
+                />,
+            ),
+        );
+        expect(native).toContain('OS thread 0x4d2, which runs no managed code');
+        expect(native).toContain('Called native codePixels.ClearThroughPixels.Memset');
+    });
+
+    it('says when a later version names an error this one does not know', () => {
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'out-of-stack-space' as 'stack-overflow' })} />))).toContain(
+            'A fatal error this version of DumpMiner does not name',
+        );
+    });
+});
+
 describe('a counter', () => {
     const counter = evidence('E4') as Extract<Evidence, { kind: 'counter' }>;
 

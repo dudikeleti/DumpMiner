@@ -55,7 +55,7 @@ started with.
 | `async` | `method`, `address`, `includeTaskOnlyChains`, `garbageOnly` (default false), `skip` (default 0), `top` (0 for all; default 50), `maxFrames` (0 for all; default 100) | The [async call report](../schemas/0.2/async-report.schema.json) of `dumpminer async --json`. The engine walks the heap once per open dump. An address that is not `0x…` fails with invalid parameters; a heap too large to index fails with `resource-limit`. |
 | `object` | `address` (`0x` and hexadecimal digits), `elementOffset` (default 0; the first array element or delegate method), `maxElements` (0 for all; default 100), `maxTextLength` (0 for all; default 1024), `retained` (default false), `save` (`path`, a full path to a new file, and `raw`, default false) | The [object report](../schemas/0.2/object-report.schema.json) of `dumpminer object --json`, unredacted. An address where no object starts fails with `unknown-object`. With `save`, the engine also writes the object to that file as `object --save` does; a file that exists or cannot be written fails with `output-not-writable` and nothing is left behind. With `retained`, the report also says what the object keeps alive and what keeps it alive: the first such request computes the heap's dominator tree, which the engine keeps until the dump closes (see [Shared walks](#shared-walks)); a heap too large to index fails with `resource-limit`. |
 | `compare-objects` | `left`, `right` (addresses, as for `object`), `elementOffset` (default 0), `maxElements` (0 for all; default 100) | The [object comparison](../schemas/0.2/object-comparison.schema.json) of `dumpminer compare-objects --json`, unredacted. An address where no object starts fails with `unknown-object`. |
-| `stack` | `thread` (a managed thread ID) or `osThread` (an operating system thread ID, as a number), `skip` (default 0), `top` (0 for all; default 100) | The [stack report](../schemas/0.2/stack-report.schema.json) of `dumpminer stack --json`, unredacted. A managed thread ID the runtime does not have, or an OS thread ID the dump does not have, fails with `unknown-thread`; an OS thread the runtime has no record of returns its row of the thread table, no frames and `threadNote` `no-runtime-thread`. Unless the dump was opened `offline`, the engine can download the PDBs of the runtime's own modules into the symbol cache. |
+| `stack` | `thread` (a managed thread ID) or `osThread` (an operating system thread ID, as a number), `skip` (default 0), `top` (0 for all; default 100) | The [stack report](../schemas/0.2/stack-report.schema.json) of `dumpminer stack --json`, unredacted. A managed thread ID the runtime does not have, or an OS thread ID the dump does not have, fails with `unknown-thread`; an OS thread the runtime has no record of returns its row of the thread table, its native frames and `threadNote` `no-runtime-thread`. Unless the dump was opened `offline`, the engine can download the PDBs of the runtime's own modules into the symbol cache. |
 | `method` | `address` (`0x` and hexadecimal digits: a method descriptor, or an address in the method's native code) | The [method report](../schemas/0.2/method-report.schema.json) of `dumpminer method --json`, unredacted. An address that is neither fails with `unknown-method`. |
 | `decompile` | `target` (as `dumpminer decompile` takes it: `0x` and a method descriptor or an address in a method's native code, or a type's full name optionally after `Module.dll!`), `withholdStrings` (replace string literals and the text of interpolated strings with `<withheld>`; default false) | The [decompile report](../schemas/0.2/decompile-report.schema.json) of `dumpminer decompile --json`. An address that is no method fails with `unknown-method`, a name that is no type with `unknown-type`; a module's file name (a project is files, and the engine writes none) and a type name two modules define fail with -32602. |
 | `metadata` | `target` (as `dumpminer metadata` takes it: a module's file name, or a type's full name or `Module.dll!0x02…` token), `name` and `skip` and `top` (filter and page a module's types; `top` 0 for all, default 100), `memberSkip` and `memberTop` (page a type's members, the fields, methods, properties, events and nested types in that order; `memberSkip` default 0, `memberTop` 0 for all, default 0), `withholdStrings` (replace string constants and string attribute arguments with `<withheld>`; default false) | The [metadata report](../schemas/0.2/metadata-report.schema.json) of `dumpminer metadata --json`. A name that is no module or type fails with `unknown-type`; a method, an address and a type name two modules define with `invalid-arguments`. |
@@ -95,27 +95,44 @@ rules are `cancelled` with `time-limit`. The command-line tool and the MCP serve
 both use it.
 
 A host matches each response to its request by `id`, and must not rely on their
-order. The engine serves one request at a time, in the order they arrive.
+order. The engine serves one request at a time, in the order they arrive. A
+host can open the same dump in a second engine for the methods that read no more
+than the stacks stage of an analysis (`EngineProtocol.QuickMethods`: `modules`,
+`threads`, `locks`, `sync-blocks`, `out-of-memory`, `stack`, `handles`,
+`finalizer`, `segments`, `threadpool`, `timers`, `object` without `retained`,
+`compare-objects`, `method`, `decompile`, `metadata`, `runtime`, `whatis`,
+`read-memory`), as the MCP server and the desktop host do while the first engine
+runs a long request.
 
 ## Shared walks
 
-`types`, `objects`, `retained`, `census` and `object` with `retained` share the walks of the open dump's
-heap, which take seconds on a large dump. A shared result is the one that the
-request would have got at the time of the walk or measurement it comes from, its
-timing included.
+`analyze`, `types`, `objects`, `retained`, `census`, `object` with `retained`,
+`roots`, `referrers` and `whatif` share the walks of the open dump's heap, which
+take seconds on a large dump. A shared result is the one that the request would
+have got at the time of the walk or measurement it comes from, its timing
+included.
 
-- Every walk these requests make counts the live objects by type, and the engine
-  keeps the first count. `types`, and a `census` without `owners`, list that count
-  instead of walking the heap.
-- A `census` with `owners` reuses a `retained` measurement with `minBytes` 0.
-  Without one, it walks the heap and measures every owner itself; once it has,
-  `retained` requests with a `minBytes` of 1048576 or more do not measure again.
-- The first `object` request with `retained` computes the heap's dominator tree
-  and keeps it, with its temporary files, until the dump closes: every later
-  `object` with `retained` reads from it, and a `retained` request lists from it
-  instead of measuring again.
-- `analyze`, `roots`, `whatif`, `memory` and `exceptions` do not share these
-  walks.
+- The heap marked from its roots is kept until the dump closes, from the first
+  request that marks it: an `analyze` whose heap rules run, `types`,
+  `retained`, `census` with `owners`, `object` with `retained`, `roots`,
+  `referrers` or `whatif`. Its reference graph and dominator tree are kept too,
+  from the first request that needs them, with their temporary files when they
+  are large ([Cost](retained-report.md#cost)). On the 8.9 GB dump of the
+  corpus's large heap, after `analyze`, `types` took 0.02 s, `retained` 2.8 s,
+  `roots` 1.2 s and an owner `whatif` 4.8 s, where each walked the heap again
+  for 10 to 32 s before.
+- Every walk counts the live objects by type, and the engine keeps the first
+  count. `types`, and a `census` without `owners`, list that count instead of
+  walking the heap. `objects` walks the heap for each new type and size.
+- `retained` lists from the kept dominator tree; the measurement with the
+  smallest `minBytes` so far is kept, and requests with a larger one narrow it.
+  A `census` with `owners` measures every owner from the tree and keeps the
+  owners of a `minBytes` of 1048576.
+- `roots` and `referrers` share an index of who references each object,
+  reversed from the kept reference graph. `whatif` removes its cuts from a copy
+  of the graph's references and computes only the dominators of the heap without
+  them.
+- `memory` and `exceptions` do not share these walks.
 
 ## Versions
 

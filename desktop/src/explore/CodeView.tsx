@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Button, Form, Input, Label, Tab, TabList, TabPanel, Tabs, TextField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { DecompileReport, ILInstruction, ILToNative, MethodRef, MethodReport, NativeInstruction } from '../host/protocol';
+import type { DecompileReport, ILInstruction, ILToNative, MethodReport, NativeInstruction } from '../host/protocol';
 import { Sos } from '../report/Evidence';
 import { count, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
@@ -11,7 +11,7 @@ import { JitView } from './JitView';
 import { useAnswer, useExplorer, useKept } from './context';
 import { lexCSharp, type CSharpKind } from './csharp';
 import { ask } from './explore-session';
-import { PlaceLink } from './links';
+import { MethodLink, PlaceLink } from './links';
 import { codePlace, isAddress } from './places';
 import { Breakable } from '../report/Breakable';
 
@@ -321,22 +321,6 @@ function CallTarget({ target }: { target: NonNullable<NativeInstruction['target'
     }
 
     return <span className="mono">{target.helper ?? target.address}</span>;
-}
-
-export function MethodLink({ method }: { method: MethodRef }) {
-    if (method.methodDesc === null) {
-        return (
-            <span className="mono">
-                <Breakable text={shortName(method.name)} />
-            </span>
-        );
-    }
-
-    return (
-        <PlaceLink to={codePlace(method.methodDesc)} mono>
-            <Breakable text={shortName(method.name)} />
-        </PlaceLink>
-    );
 }
 
 function Native({ report, here }: { report: MethodReport; here: string | null }) {

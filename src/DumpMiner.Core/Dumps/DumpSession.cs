@@ -1,10 +1,13 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using DumpMiner.Analysis;
 using DumpMiner.Memory;
+using DumpMiner.Native;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.Utilities;
@@ -20,6 +23,7 @@ public sealed partial class DumpSession : IDisposable
     private readonly bool _verifyDac;
     private bool _dacMade;
     private DacProcess? _dac;
+    private NativeModuleSet? _nativeModules;
 
     private DumpSession(
         DumpSummary summary, DataTarget target, ClrRuntime? runtime, string? dacPath, bool verifyDac, SymbolStoreFileLocator files, DumpMemoryMap? memoryMap, List<IDisposable> owned)
@@ -32,6 +36,7 @@ public sealed partial class DumpSession : IDisposable
         _dacPath = dacPath;
         _verifyDac = verifyDac;
         _owned = owned;
+        _owned.Add(LargeArrays.KeepRoomFor(File.Exists(summary.Path) ? new FileInfo(summary.Path).Length : 0));
     }
 
     /// <summary>What the dump contains, including why runtimes could not be opened.</summary>
@@ -98,6 +103,28 @@ public sealed partial class DumpSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Gets the dump's modules as native unwinding reads them, made on first use; their files are looked up as the
+    /// runtime reader's are.
+    /// </summary>
+    internal NativeModuleSet NativeModules
+    {
+        get
+        {
+            lock (_ownedLock)
+            {
+                if (_nativeModules is null)
+                {
+                    _nativeModules = new NativeModuleSet(Target, Files);
+                    // Disposed first, before the dump it reads.
+                    _owned.Add(_nativeModules);
+                }
+
+                return _nativeModules;
+            }
+        }
+    }
+
     // Before .NET 5 the library's GetILOffsetsByAddress answers with the IL of the statement before the instruction, so
     // SOS reads those runtimes' maps itself. A runtime of unknown version is taken to be newer.
     private static bool MapsToStatementBefore(RuntimeSummary? runtime) =>
@@ -106,9 +133,18 @@ public sealed partial class DumpSession : IDisposable
 
     /// <summary>Opens the dump at <paramref name="dumpPath"/> and its runtimes.</summary>
     /// <exception cref="FileNotFoundException">The dump does not exist.</exception>
+    /// <exception cref="DumpFileException">
+    /// The file is empty or is not a dump, or it is shorter than its headers describe and what it holds cannot be read
+    /// or holds no .NET runtime.
+    /// </exception>
     /// <exception cref="InvalidDataException">The file is not a dump ClrMD can read, or it is damaged.</exception>
     /// <exception cref="ArgumentException"><see cref="DumpOpenOptions.Symbols"/> names a symbol server that cannot be used.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <remarks>
+    /// A dump file shorter than its headers describe is opened without its runtimes, which report
+    /// <see cref="RuntimeOpenError.DumpTruncated"/>: any read of the runtime could land in the missing part, and a dump
+    /// cut by 1% was seen to name the wrong type in a diagnosis that read as complete.
+    /// </remarks>
     /// <param name="dumpPath">Path of the dump.</param>
     /// <param name="options">How to find the DAC; defaults to <see cref="DumpOpenOptions"/>.</param>
     /// <param name="cancellationToken">
@@ -124,10 +160,7 @@ public sealed partial class DumpSession : IDisposable
             throw new FileNotFoundException("The dump file does not exist.", fullPath);
         }
 
-        if (new FileInfo(fullPath).Length == 0)
-        {
-            throw new InvalidDataException("The dump file is empty.");
-        }
+        DumpTruncation? truncation = DumpFileCheck.Check(fullPath);
 
         // Disposed in reverse order: the runtime, then the data target it reads from, then the store the target fetches files from.
         List<IDisposable> owned = [];
@@ -136,9 +169,26 @@ public sealed partial class DumpSession : IDisposable
             var symbols = new SymbolStore(options.Symbols);
             owned.Add(symbols);
             var files = new SymbolStoreFileLocator(symbols, cancellationToken);
-            var target = MachOThreadStates.LoadDump(fullPath, CreateTargetOptions(options, files));
-            owned.Add(target);
-            files.AllowServerLookupsUnder(target.ClrVersions.Select(clr => DacLocator.RuntimeInstallationRoot(clr.ModuleInfo.FileName)).OfType<string>());
+            DataTarget target;
+            ImmutableArray<ClrInfo> clrs;
+            try
+            {
+                target = MachOThreadStates.LoadDump(fullPath, CreateTargetOptions(options, files));
+                owned.Add(target);
+                clrs = target.ClrVersions;
+            }
+            catch (Exception ex) when (truncation is not null && ex is not OperationCanceledException)
+            {
+                // Whatever ClrMD fails on in a file that is cut short, the missing part is the first thing to fix.
+                throw Truncated(truncation, ex);
+            }
+
+            if (truncation is not null && clrs.IsEmpty)
+            {
+                throw Truncated(truncation, null);
+            }
+
+            files.AllowServerLookupsUnder(clrs.Select(clr => DacLocator.RuntimeInstallationRoot(clr.ModuleInfo.FileName)).OfType<string>());
             DumpOS os = DumpOS.From(target.DataReader.TargetPlatform);
             var locator = options.DacLocator ?? DacLocator.CreateDefault(symbols);
 
@@ -146,10 +196,12 @@ public sealed partial class DumpSession : IDisposable
             var runtimes = new List<RuntimeSummary>();
             ClrRuntime? kept = null;
             string? keptDac = null;
-            foreach (ClrInfo clr in target.ClrVersions)
+            foreach (ClrInfo clr in clrs)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                (RuntimeSummary summary, ClrRuntime? runtime) = OpenRuntime(target, clr, os, options, locator, map?.SavedRanges, cancellationToken);
+                (RuntimeSummary summary, ClrRuntime? runtime) = truncation is null
+                    ? OpenRuntime(target, clr, os, options, locator, map?.SavedRanges, cancellationToken)
+                    : (Unopened(clr, truncation), null);
                 runtimes.Add(summary);
                 if (kept is null && runtime is not null)
                 {
@@ -189,6 +241,30 @@ public sealed partial class DumpSession : IDisposable
         }
     }
 
+    private static DumpFileException Truncated(DumpTruncation truncation, Exception? inner) =>
+        new(ErrorCode.DumpTruncated, truncation.Message, DumpFileException.TruncatedHint, inner);
+
+    /// <summary>A runtime of a dump file that was cut short, which is not opened: its memory may be in the missing part.</summary>
+    private static RuntimeSummary Unopened(ClrInfo clr, DumpTruncation truncation)
+    {
+        RuntimeKind kind = clr.Flavor == ClrFlavor.Desktop ? RuntimeKind.Framework : RuntimeKind.Core;
+        string modulePath = clr.ModuleInfo.FileName;
+        return new RuntimeSummary(
+            kind,
+            kind == RuntimeKind.Core ? ProductVersion(modulePath) : null,
+            clr.Version is { Major: > 0 } version ? version.ToString() : null,
+            modulePath,
+            Dac: null,
+            DacNotes: [],
+            Threads: null,
+            ManagedHeapBytes: null,
+            ManagedHeapCoverage: null,
+            ManagedHeapWalkable: null,
+            IsServerGC: null,
+            truncation.Message,
+            RuntimeOpenError.DumpTruncated);
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {
@@ -204,7 +280,8 @@ public sealed partial class DumpSession : IDisposable
     /// used as a dump (it is not one, it is damaged, or it cannot be accessed), rather than a bug.
     /// </summary>
     public static bool IsUnreadable(Exception exception) =>
-        exception is InvalidDataException or IOException or NotSupportedException or UnauthorizedAccessException or BadImageFormatException;
+        exception is DumpFileException or InvalidDataException or IOException or NotSupportedException or UnauthorizedAccessException or BadImageFormatException
+            or OutOfMemoryException { InnerException: IOException };
 
     /// <summary>The hint that goes with an error that <see cref="ClrMDFailure"/> names.</summary>
     public const string ClrMDFailureHint = "The dump is probably damaged; other reads of it may still work. If it is intact, please report this at https://github.com/dudikeleti/DumpMiner/issues.";
@@ -223,7 +300,13 @@ public sealed partial class DumpSession : IDisposable
     /// </remarks>
     public static string? ClrMDFailure(Exception exception)
     {
-        if (exception is OperationCanceledException or OutOfMemoryException or ObjectDisposedException)
+        // ClrMD's memory-mapped reader reports a read past the end of a cut-short file as running out of memory.
+        if (exception is OutOfMemoryException { InnerException: IOException })
+        {
+            return "ClrMD could not read a part of the dump file, which is cut short or damaged";
+        }
+
+        if (exception is OperationCanceledException or ObjectDisposedException || OutOfResources.What(exception) is not null)
         {
             return null;
         }
@@ -329,6 +412,10 @@ public sealed partial class DumpSession : IDisposable
         // ClrMD 4.2 reads the file version of a Linux runtime as 0.0; .NET 11 Linux dumps hold the runtime's stamp.
         string? fileVersion = clr.Version is { Major: > 0 } v ? v.ToString() : RuntimeBuildStamp.FileVersion(stamp.Value);
 
+        var clrIdentity = new ModuleIdentity(
+            clr.BuildId.IsDefaultOrEmpty ? null : Convert.ToHexString(clr.BuildId.AsSpan()),
+            clr.IndexTimeStamp,
+            clr.IndexFileSize);
         DacLookup lookup;
         if (options.DacPath is not null)
         {
@@ -337,12 +424,8 @@ public sealed partial class DumpSession : IDisposable
         }
         else
         {
-            var identity = new ModuleIdentity(
-                clr.BuildId.IsDefaultOrEmpty ? null : Convert.ToHexString(clr.BuildId.AsSpan()),
-                clr.IndexTimeStamp,
-                clr.IndexFileSize);
             lookup = locator.Locate(
-                new DacRequest(os, kind, modulePath, identity)
+                new DacRequest(os, kind, modulePath, clrIdentity)
                 {
                     Architecture = target.DataReader.Architecture,
                     SymbolIndexes = DacIndexes.From(clr.DebuggingLibraries, os, locator.HostOS, locator.HostArchitecture),
@@ -363,6 +446,9 @@ public sealed partial class DumpSession : IDisposable
                 RuntimeOpenError.CrossArchitecture => $"The dumped process is {target.DataReader.Architecture}; analyse it with DumpMiner running as {target.DataReader.Architecture}.",
                 RuntimeOpenError.DacUnavailableOffline => "The DAC for this runtime build is not on this machine or in the symbol cache.",
                 RuntimeOpenError.DacFetchFailed => "The DAC for this runtime build could not be downloaded, or its cached copy could not be used.",
+                RuntimeOpenError.RuntimeNotIdentified when !clrIdentity.IsKnown =>
+                    "The dump does not record the runtime's build identity, so no DAC on this machine could be matched to it, and the symbol servers could not be asked for one.",
+                RuntimeOpenError.RuntimeNotIdentified => "No runtime build on this machine matches the dump, and the dump records no key to ask the symbol servers for its DAC.",
                 _ => "No DAC for this runtime build was found on this machine or on the symbol servers.",
             });
         }
@@ -378,16 +464,29 @@ public sealed partial class DumpSession : IDisposable
             // ClrMD's version check is skipped: it compares against the runtime version, which ClrMD 4.2 reads as 0.0
             // from Linux dumps. Dac.Verification says how the DAC was matched instead, or that it was not (--dac).
             runtime = clr.CreateRuntime(found.Path, ignoreMismatch: true);
+            ClrHeap gcHeap;
+            try
+            {
+                gcHeap = runtime.Heap;
+            }
+            catch (InvalidDataException)
+            {
+                // ClrMD's answer when the DAC has no GC heap data or no System.Object type for the runtime: the DAC was
+                // loaded and works, so the runtime, not the DAC, is what has no heap.
+                return Failed(
+                    RuntimeOpenError.NoManagedHeap,
+                    "The DAC opened the runtime but found no managed heap in it: either the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages the runtime's memory.");
+            }
 
             ulong heapBytes = 0;
-            foreach (var segment in runtime.Heap.Segments)
+            foreach (var segment in gcHeap.Segments)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 heapBytes += segment.Length;
             }
 
-            HeapCoverageResult heap = HeapCoverage.Measure(target.DataReader, runtime.Heap, fileRanges, cancellationToken);
-            var summary = new RuntimeSummary(kind, version, fileVersion, modulePath, found, lookup.Notes, runtime.Threads.Length, heapBytes, heap.Coverage, heap.Walkable, runtime.Heap.IsServer, Error: null, ErrorCode: null);
+            HeapCoverageResult heap = HeapCoverage.Measure(target.DataReader, gcHeap, fileRanges, cancellationToken);
+            var summary = new RuntimeSummary(kind, version, fileVersion, modulePath, found, lookup.Notes, runtime.Threads.Length, heapBytes, heap.Coverage, heap.Walkable, gcHeap.IsServer, Error: null, ErrorCode: null);
             ClrRuntime opened = runtime;
             runtime = null;
             return (summary, opened);

@@ -330,6 +330,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
         }
 
         Dictionary<ulong, ClrThread> owners = Owners(runtime, coreLibrary, cancellationToken);
+        Dictionary<ulong, int>? makers = null;
         ClrArray array = list.AsArray();
         for (int i = 0; i < Math.Min(array.Length, MaxQueues); i++)
         {
@@ -338,7 +339,18 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
                 continue;
             }
 
-            if (WorkQueue.Local(i, queue, owners.GetValueOrDefault(queue.Address)) is not { } read)
+            // A queue no live thread names belongs to the worker that made it. A worker that exited leaves its queue in
+            // the list until the finalizer of its thread-local state runs, which moves the queue's items to the high
+            // priority queue and only then takes the queue out of the list.
+            ClrThread? owner = owners.GetValueOrDefault(queue.Address);
+            int? exited = null;
+            if (owner is null && (makers ??= Makers(runtime, coreLibrary, cancellationToken)).TryGetValue(queue.Address, out int maker))
+            {
+                owner = runtime.Threads.FirstOrDefault(t => t.IsAlive && t.ManagedThreadId == maker);
+                exited = owner is null ? maker : null;
+            }
+
+            if (WorkQueue.Local(i, queue, owner, exited) is not { } read)
             {
                 return false;
             }
@@ -347,6 +359,35 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// The managed ID of the thread that made each local queue, by the queue's address, from the thread-local state the
+    /// runtime makes for a worker with its queue (<c>ThreadPoolWorkQueueThreadLocals</c>). The state has a finalizer, so
+    /// the finalization queue holds every one, also those whose thread exited.
+    /// </summary>
+    private static Dictionary<ulong, int> Makers(ClrRuntime runtime, ClrModule coreLibrary, CancellationToken cancellationToken)
+    {
+        Dictionary<ulong, int> makers = [];
+        if (coreLibrary.GetTypeByName("System.Threading.ThreadPoolWorkQueueThreadLocals") is not { } locals)
+        {
+            return makers;
+        }
+
+        ClrHeap heap = runtime.Heap;
+        foreach (ClrObject state in heap.EnumerateFinalizableObjects().Concat(heap.EnumerateFinalizerRoots().Select(static r => r.Object)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (state.Type?.MethodTable == locals.MethodTable &&
+                state.TryReadObjectField("workStealingQueue", out ClrObject queue) && queue is { IsValid: true, IsNull: false } &&
+                state.TryReadObjectField("currentThread", out ClrObject thread) && thread is { IsValid: true, IsNull: false } &&
+                thread.TryReadField("_managedThreadId", out int id))
+            {
+                makers.TryAdd(queue.Address, id);
+            }
+        }
+
+        return makers;
     }
 
     /// <summary>The worker that owns each local queue, by the queue's address, from each thread's thread-local state.</summary>
@@ -380,9 +421,10 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
 /// <c>WorkStealingQueueList.s_queues</c>; -1 for the other queues, of which there is one each.
 /// </param>
 /// <param name="Queue">The queue object: a <c>ConcurrentQueue&lt;object&gt;</c>, or a worker's <c>WorkStealingQueue</c>.</param>
-/// <param name="Owner">For a local queue, the worker that owns it; null for the global queues, and when no thread names the queue.</param>
+/// <param name="Owner">For a local queue, the worker that owns it; null for the global queues, and when no live thread owns the queue.</param>
+/// <param name="ExitedOwner">For a local queue whose worker has exited, the worker's managed ID; null otherwise.</param>
 /// <param name="Count">The work items it holds: the slots from its head to its tail.</param>
-internal sealed record WorkQueue(WorkQueueKind Kind, int Index, ClrObject Queue, ClrThread? Owner, long Count)
+internal sealed record WorkQueue(WorkQueueKind Kind, int Index, ClrObject Queue, ClrThread? Owner, int? ExitedOwner, long Count)
 {
     /// <summary>
     /// The work items it holds, in the order the queue keeps them: oldest first. The global queues run them in that
@@ -411,13 +453,13 @@ internal sealed record WorkQueue(WorkQueueKind Kind, int Index, ClrObject Queue,
             segment = read.Next;
         }
 
-        return new WorkQueue(kind, index, queue, Owner: null, count);
+        return new WorkQueue(kind, index, queue, Owner: null, ExitedOwner: null, count);
     }
 
     /// <summary>A worker's <c>WorkStealingQueue</c>, with the items it holds counted; null when its fields cannot be read.</summary>
-    internal static WorkQueue? Local(int index, ClrObject queue, ClrThread? owner) =>
+    internal static WorkQueue? Local(int index, ClrObject queue, ClrThread? owner, int? exitedOwner) =>
         queue.TryReadField("m_headIndex", out int head) && queue.TryReadField("m_tailIndex", out int tail)
-            ? new WorkQueue(WorkQueueKind.Local, index, queue, owner, Math.Max(0, tail - head))
+            ? new WorkQueue(WorkQueueKind.Local, index, queue, owner, exitedOwner, Math.Max(0, tail - head))
             : null;
 
     private IEnumerable<QueuedWorkItem> SegmentItems()
@@ -622,7 +664,7 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
             return new WorkItemCallback(WorkItemKind.AsyncMethod, MoveNext(target, methods), @delegate, target, state);
         }
 
-        ClrMethod? method = first.IsValid ? first.AsDelegate().GetDelegateTarget()?.Method : null;
+        ClrMethod? method = first.IsValid ? ClrDelegates.Method(first) : null;
         return new WorkItemCallback(kind, method, @delegate, target, state);
     }
 

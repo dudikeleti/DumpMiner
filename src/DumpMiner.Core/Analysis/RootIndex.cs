@@ -42,10 +42,19 @@ public sealed class RootIndex : IDisposable
             return new RootIndex(session, dump, shortfall, index: null);
         }
 
-        var heap = new HeapGraph(session.Runtime!, cancellationToken);
-        using ReferenceGraph graph = ReferenceGraph.Build(heap, cancellationToken);
+        using ReferenceGraph graph = ReferenceGraph.Build(new HeapGraph(session.Runtime!, cancellationToken), cancellationToken);
+        return Build(session, graph, cancellationToken);
+    }
+
+    /// <summary>
+    /// The index of the reference graph of <paramref name="session"/>'s heap that the caller built, and keeps: the index
+    /// reverses its references and reads its heap's marks, so the heap must outlive the index.
+    /// </summary>
+    internal static RootIndex Build(DumpSession session, ReferenceGraph graph, CancellationToken cancellationToken)
+    {
         CompressedGraph referrers = graph.Graph.Reverse(cancellationToken);
-        return new RootIndex(session, dump, null, new SearchState(session.Runtime!.Heap, heap, [.. graph.Roots], graph.FirstObject, referrers));
+        DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
+        return new RootIndex(session, dump, null, new SearchState(session.Runtime!.Heap, graph.Heap, [.. graph.Roots], graph.FirstObject, referrers));
     }
 
     /// <summary>
@@ -326,7 +335,7 @@ public sealed class RootIndex : IDisposable
     private RootPath WithStackSlots(RootPath path, SearchState index, ClrThread thread, int target, ReadOnlySpan<int> toward, CancellationToken cancellationToken)
     {
         path = path with { Thread = ClrMapping.Thread(thread) };
-        StackWalk walk = StackWalk.Read(_session, _session.Runtime!, thread);
+        StackWalk walk = StackWalk.Read(_session, _session.Runtime!, thread, withRegisters: true);
         if (walk.Roots is null)
         {
             return path with { StackSlotsNote = walk.RootsNote };
@@ -360,8 +369,9 @@ public sealed class RootIndex : IDisposable
 
                 slots.Add(new StackRootSlot
                 {
-                    FrameIndex = i,
-                    Frame = ClrMapping.Frame(frame)!.Name,
+                    // Numbered as the stack report numbers it, native frames included.
+                    FrameIndex = walk.PositionOf(i, _session, cancellationToken),
+                    Frame = StackReport.FrameName(_session.Dac, frame),
                     Method = frame.Method is { } method ? ClrMapping.Method(method) : null,
                     StackPointer = Hex.Address(frame.StackPointer),
                     InstructionPointer = Hex.Address(frame.InstructionPointer),

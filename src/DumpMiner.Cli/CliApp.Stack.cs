@@ -37,7 +37,7 @@ internal sealed partial class CliApp
 
         var command = new Command(
             "stack",
-            "Show one thread's stack, by its managed or OS thread ID: each frame's method, stack pointer, IL offset and source line, and the objects it keeps alive.")
+            "Show one thread's stack, by its managed or OS thread ID, innermost first: each managed frame's method, stack pointer, IL offset and source line, and the objects it keeps alive; on x64 Windows and Linux dumps also the native frames between them, by module and exported function.")
         {
             dump,
             format,

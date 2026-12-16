@@ -52,10 +52,33 @@
     }
   },
   "frames": {
-    "total": 14,
-    "skip": 1,
+    "total": 16,
+    "skip": 0,
     "truncated": true,
     "items": [
+      {
+        "index": 0,
+        "kind": "native",
+        "name": "libc.so.6!pthread_cond_wait\u002B0x20d",
+        "module": "libc.so.6",
+        "instructionPointer": "0x7f4a1209b8ad",
+        "stackPointer": "0x7f3a24ffd740",
+        "method": null,
+        "ilOffset": null,
+        "ilOffsetNote": null,
+        "source": null,
+        "sourceNote": null,
+        "roots": [],
+        "arguments": null,
+        "locals": null,
+        "variablesNote": null,
+        "moduleOffset": "0x9b8ad",
+        "symbol": "pthread_cond_wait",
+        "symbolOffset": "0x20d",
+        "symbolIsExact": true,
+        "foundBy": "thread-context",
+        "unwindNote": null
+      },
       {
         "index": 1,
         "kind": "runtime",
@@ -71,7 +94,13 @@
         "roots": [],
         "arguments": null,
         "locals": null,
-        "variablesNote": null
+        "variablesNote": null,
+        "moduleOffset": null,
+        "symbol": null,
+        "symbolOffset": null,
+        "symbolIsExact": null,
+        "foundBy": null,
+        "unwindNote": null
       },
       {
         "index": 2,
@@ -224,6 +253,7 @@
                 "offset": 0,
                 "token": "0x04000a2b",
                 "kind": "value",
+                "structNote": null,
                 "value": "5249301628419072000",
                 "enumMember": null,
                 "address": null,
@@ -246,7 +276,13 @@
             "fields": null
           }
         ],
-        "variablesNote": null
+        "variablesNote": null,
+        "moduleOffset": null,
+        "symbol": null,
+        "symbolOffset": null,
+        "symbolIsExact": null,
+        "foundBy": null,
+        "unwindNote": null
       },
       {
         "index": 3,
@@ -269,12 +305,42 @@
         "roots": [],
         "arguments": [],
         "locals": null,
-        "variablesNote": "locals-not-read"
+        "variablesNote": "locals-not-read",
+        "moduleOffset": null,
+        "symbol": null,
+        "symbolOffset": null,
+        "symbolIsExact": null,
+        "foundBy": null,
+        "unwindNote": null
+      },
+      {
+        "index": 4,
+        "kind": "native",
+        "name": "libcoreclr.so\u002B0x3b1e69",
+        "module": "libcoreclr.so",
+        "instructionPointer": "0x7f4a11db1e69",
+        "stackPointer": "0x7f3a24ffde10",
+        "method": null,
+        "ilOffset": null,
+        "ilOffsetNote": null,
+        "source": null,
+        "sourceNote": null,
+        "roots": [],
+        "arguments": null,
+        "locals": null,
+        "variablesNote": null,
+        "moduleOffset": "0x3b1e69",
+        "symbol": null,
+        "symbolOffset": null,
+        "symbolIsExact": null,
+        "foundBy": "runtime-frame",
+        "unwindNote": null
       }
     ]
   },
   "rootsNote": null,
   "variablesNote": null,
+  "nativeFramesNote": null,
   "threadDetails": {
     "managedThreadId": 7,
     "osThreadId": 1526,

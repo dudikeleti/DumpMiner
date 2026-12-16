@@ -13,6 +13,7 @@ internal enum CollectionKind
     HashSet,
     Queue,
     Stack,
+    LinkedList,
 }
 
 /// <summary>
@@ -21,14 +22,20 @@ internal enum CollectionKind
 /// free slot for a removed item instead, and replacing a dictionary value changes nothing. So a version equal to the
 /// count, with no free slot, means every change added one item. The exception is <c>List&lt;T&gt;.AddRange</c>, which
 /// increments the version once for all its items, so a list filled that way can reach the same numbers after
-/// removals. <c>FreeSlots</c> counts the slots of removed items not reused yet, in dictionaries and sets.
+/// removals. A linked list has no such exception: each <c>Add*</c> increments both its count and its version, each
+/// <c>Remove*</c> decrements the count and increments the version, and <c>Clear</c> zeroes the count and increments
+/// the version, so its version equals its count only when nothing was removed. <c>FreeSlots</c> counts the slots of
+/// removed items not reused yet, in dictionaries and sets.
 /// </summary>
 internal readonly record struct CollectionHistory(int Count, int Version, int FreeSlots)
 {
     public bool NothingRemoved => FreeSlots == 0 && Version == Count;
 }
 
-/// <summary>The fields of a recognized collection type that hold its items and its history; <c>Free</c> is null for a list, queue or stack.</summary>
+/// <summary>
+/// The fields of a recognized collection type that hold its items and its history: <c>Storage</c> is the array of
+/// items, or the first node of a linked list; <c>Free</c> is null for a list, queue, stack or linked list.
+/// </summary>
 internal sealed record CollectionLayout(
     CollectionKind Kind,
     ClrInstanceField Storage,
@@ -82,11 +89,12 @@ internal static class ClrCollections
             "Stack" => Create(CollectionKind.Stack, "_array", "_size", free: null),
             "Dictionary" => Create(CollectionKind.Dictionary, "_entries", "_count", "_freeCount"),
             "HashSet" => Create(CollectionKind.HashSet, "_entries", "_count", "_freeCount"),
+            "LinkedList" => Create(CollectionKind.LinkedList, "head", "count", free: null, version: "version"),
             _ => null,
         };
 
-        CollectionLayout? Create(CollectionKind kind, string storage, string count, string? free) =>
-            (type.GetFieldByName(storage), type.GetFieldByName(count), type.GetFieldByName("_version"), free is null ? null : type.GetFieldByName(free)) is ({ } s, { } c, { } v, var f)
+        CollectionLayout? Create(CollectionKind kind, string storage, string count, string? free, string version = "_version") =>
+            (type.GetFieldByName(storage), type.GetFieldByName(count), type.GetFieldByName(version), free is null ? null : type.GetFieldByName(free)) is ({ } s, { } c, { } v, var f)
             && (free is null || f is not null)
                 ? new CollectionLayout(kind, s, c, v, f)
                 : null;
@@ -100,11 +108,17 @@ internal static class ClrCollections
     }
 
     /// <summary>
-    /// The most common type among the first <paramref name="sample"/> items: values for a dictionary, elements
-    /// otherwise. When the items are values, not objects, their declared type; null when no item could be read.
+    /// The most common type among the first <paramref name="sample"/> items: values for a dictionary, the values of the
+    /// nodes for a linked list, elements otherwise. When the items are values, not objects, their declared type; null
+    /// when no item could be read.
     /// </summary>
     public static string? MostCommonItemType(ClrObject collection, CollectionLayout layout, int sample)
     {
+        if (layout.Kind == CollectionKind.LinkedList)
+        {
+            return MostCommonNodeItemType(collection, layout, sample);
+        }
+
         if (layout.Storage.ReadObject(collection.Address, interior: false) is not { IsValid: true, IsArray: true } storage
             || storage.Type?.ComponentType is not { } component)
         {
@@ -117,11 +131,43 @@ internal static class ClrCollections
             return (value?.Type ?? component).Name;
         }
 
-        IEnumerable<ClrObject> items = value is null
+        return MostCommonType(value is null
             ? storage.EnumerateReferences(carefully: true, considerDependantHandles: false)
-            : DictionaryValues(storage.AsArray());
+            : DictionaryValues(storage.AsArray()), sample);
+    }
+
+    private static string? MostCommonType(IEnumerable<ClrObject> items, int sample)
+    {
         KeyValuePair<string, int>[] counts = [.. items.Take(sample).Select(static item => item.Type?.Name).OfType<string>().CountBy(static type => type)];
         return counts.Length > 0 ? counts.MaxBy(static c => c.Value).Key : null;
+    }
+
+    // A linked list's nodes form a ring from its head, each with one item.
+    private static string? MostCommonNodeItemType(ClrObject list, CollectionLayout layout, int sample)
+    {
+        if (layout.Storage.ReadObject(list.Address, interior: false) is not { IsValid: true, Type: { } nodeType } head
+            || nodeType.GetFieldByName("item") is not { } item
+            || nodeType.GetFieldByName("next") is not { } next)
+        {
+            return null;
+        }
+
+        return item.IsObjectReference ? MostCommonType(NodeItems(head, item, next), sample) : item.Type?.Name;
+
+        static IEnumerable<ClrObject> NodeItems(ClrObject head, ClrInstanceField item, ClrInstanceField next)
+        {
+            ClrObject node = head;
+            do
+            {
+                if (item.ReadObject(node.Address, interior: false) is { IsValid: true } value)
+                {
+                    yield return value;
+                }
+
+                node = next.ReadObject(node.Address, interior: false);
+            }
+            while (node.IsValid && node.Address != head.Address);
+        }
     }
 
     // ClrMD does not say which field of a struct array element a reference comes from, so values are read per entry.

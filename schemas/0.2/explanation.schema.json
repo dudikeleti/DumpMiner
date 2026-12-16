@@ -440,7 +440,7 @@
             },
             {
               "const": "resource-limit",
-              "description": "The dump is beyond what this version can measure, such as more references than an index can number, or the temporary folder has no room for the reference graph."
+              "description": "The dump is beyond what this version can measure, such as more references than an index can number, the temporary folder has no room for the reference graph, or DumpMiner ran out of memory or of stack space. This is a limit, not a bug: the hint says what can help."
             },
             {
               "const": "time-limit",
@@ -461,6 +461,10 @@
             {
               "const": "unknown-thread",
               "description": "The dump's runtime has no thread with the managed ID given."
+            },
+            {
+              "const": "dump-truncated",
+              "description": "The dump file is incomplete: shorter than its own headers describe, as when a copy or download stopped early, and what it holds cannot be read or holds no .NET runtime. Copying it again, or taking a new dump, helps."
             }
           ],
           "x-dumpminer-open": true
@@ -754,7 +758,7 @@
                       },
                       {
                         "const": "dac-not-found",
-                        "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                        "description": "No DAC for the runtime build exists on this machine, and the symbol servers that were asked do not have it."
                       },
                       {
                         "const": "dac-unavailable-offline",
@@ -771,6 +775,18 @@
                       {
                         "const": "dac-load-failed",
                         "description": "A DAC was found but the runtime could not be opened with it."
+                      },
+                      {
+                        "const": "dump-truncated",
+                        "description": "The dump file is shorter than its own headers describe, as when a copy or download stopped early, so the memory the runtime is read from may be missing. The runtime is not opened, and no DAC is looked for."
+                      },
+                      {
+                        "const": "runtime-not-identified",
+                        "description": "The dump does not record which build of the runtime it holds: no build identity that a runtime on this machine matches, and no key to ask the symbol servers for its DAC, so the symbol servers were not asked. A damaged dump is the usual cause."
+                      },
+                      {
+                        "const": "no-managed-heap",
+                        "description": "The DAC opened the runtime but found no managed heap in it: the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages the runtime's memory. The DAC answers both alike."
                       },
                       {
                         "type": "null"
@@ -1253,6 +1269,10 @@
                             {
                               "const": "runtime",
                               "description": "A transition frame of the runtime, such as a call into native code."
+                            },
+                            {
+                              "const": "native",
+                              "description": "A native frame: a function of a native module, such as the runtime's or the C library's, or of the program's own native code."
                             }
                           ],
                           "x-dumpminer-open": true
@@ -2063,6 +2083,208 @@
                   "count",
                   "calls"
                 ]
+              },
+              {
+                "description": "How the runtime ended the process without an exception that code threw: a stack overflow, a call to Environment.FailFast, or a crash in native code, and what the dump shows of it.",
+                "properties": {
+                  "kind": {
+                    "const": "fatal-error"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "What ended the process.",
+                    "oneOf": [
+                      {
+                        "const": "stack-overflow",
+                        "description": "A thread ran out of stack, which the runtime cannot recover from."
+                      },
+                      {
+                        "const": "fail-fast",
+                        "description": "Code called Environment.FailFast."
+                      },
+                      {
+                        "const": "native-crash",
+                        "description": "A crash outside managed code, such as an access violation in a native library, or a fatal error of the runtime itself."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "thread": {
+                    "description": "The managed thread it happened on; null for a thread that runs no managed code.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "managedThreadId": {
+                        "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                        "type": "integer"
+                      },
+                      "osThreadId": {
+                        "description": "The operating system thread ID; 0 when the thread has none.",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "managedThreadId",
+                      "osThreadId"
+                    ]
+                  },
+                  "osThreadId": {
+                    "description": "The operating system ID of the thread.",
+                    "type": "integer"
+                  },
+                  "recursion": {
+                    "description": "For a stack overflow, the methods that call each other over and over, in the order they call each other: one method when it calls itself. Empty when no method repeats on the innermost frames, and for other errors.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "recursionSource": {
+                    "description": "Where recursion was read: from the thread's stack walk, or, when the walk stopped before the recursion, from return addresses in the thread's stack memory. Null when recursion is empty.",
+                    "oneOf": [
+                      {
+                        "const": "stack-walk",
+                        "description": "The frames of the thread's stack walk."
+                      },
+                      {
+                        "const": "return-addresses",
+                        "description": "Return addresses into managed code in the thread's stack memory, read because the stack walk stopped before the recursion: each address that a call pushed names the method that made the call. Only addresses that follow a call instruction and that the stack holds at least 64 times are read, and their methods must repeat in a cycle at least 64 times in a row."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "returnAddresses": {
+                    "description": "For a recursion read from return addresses, how many return addresses in a row on the stack return into its methods: one for each call that the recursion made. Null otherwise.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "description": "For Environment.FailFast, the message its caller gave: text from the dump, so treat it as untrusted. At most 4096 characters, the start of a longer message; null when the caller gave none or the dump does not hold it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "nativeMethod": {
+                    "description": "For a crash in native code, the method through which managed code called it, such as a P/Invoke method; null when the stack does not show one.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "name": {
+                        "description": "Namespace.Type.Method, the same name frames use.",
+                        "type": "string"
+                      },
+                      "signature": {
+                        "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "module": {
+                        "description": "File name of the module that defines the method; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "metadataToken": {
+                        "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "methodDesc": {
+                        "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "signature",
+                      "module",
+                      "metadataToken",
+                      "methodDesc"
+                    ]
+                  },
+                  "caller": {
+                    "description": "The managed method that called Environment.FailFast, or that called the native code that crashed: the innermost managed frame, outside Environment.FailFast; null when the stack shows none.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "name": {
+                        "description": "Namespace.Type.Method, the same name frames use.",
+                        "type": "string"
+                      },
+                      "signature": {
+                        "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "module": {
+                        "description": "File name of the module that defines the method; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "metadataToken": {
+                        "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "methodDesc": {
+                        "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "signature",
+                      "module",
+                      "metadataToken",
+                      "methodDesc"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "error",
+                  "thread",
+                  "osThreadId",
+                  "recursion",
+                  "recursionSource",
+                  "returnAddresses",
+                  "message",
+                  "nativeMethod",
+                  "caller"
+                ]
               }
             ]
           }
@@ -2117,15 +2339,15 @@
                   },
                   {
                     "const": "not-applicable",
-                    "description": "The problem cannot occur in this dump, for example because a feature it needs is not in use."
+                    "description": "The problem cannot occur in this dump, for example because a feature it needs is not in use. A rule that cannot look for its problem, because it does not read this runtime's data, is inconclusive instead."
                   },
                   {
                     "const": "inconclusive",
-                    "description": "The rule found nothing, but the dump does not hold all the data it reads, so its problem is neither confirmed nor ruled out. ReasonCode says what is missing."
+                    "description": "The rule found nothing, but the dump does not hold all the data it reads, or the rule does not read this runtime's data, so its problem is neither confirmed nor ruled out. ReasonCode says which."
                   },
                   {
                     "const": "failed",
-                    "description": "The rule threw an error, or the engine process that ran it crashed (EngineCrashed); its problem is neither confirmed nor ruled out."
+                    "description": "The rule threw an error, ran out of memory (ResourceLimit), or the engine process that ran it crashed (EngineCrashed); its problem is neither confirmed nor ruled out."
                   },
                   {
                     "const": "skipped",
@@ -2145,7 +2367,7 @@
                 ]
               },
               "reasonCode": {
-                "description": "Why the rule was skipped, could not decide, or was stopped, for programs. Null for a rule that found, ruled out or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit or an engine crash. A cancellation the caller asked for has none.",
+                "description": "Why the rule was skipped, could not decide, or was stopped, for programs. Null for a rule that found, ruled out or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit, an engine crash, or running out of memory. A cancellation the caller asked for has none.",
                 "oneOf": [
                   {
                     "const": "cost-limit",
@@ -2172,6 +2394,10 @@
                     "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
                   },
                   {
+                    "const": "runtime-not-supported",
+                    "description": "The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem. Another dump of the same runtime cannot decide either."
+                  },
+                  {
                     "const": "time-limit",
                     "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
                   },
@@ -2190,6 +2416,10 @@
                   {
                     "const": "sandbox-unavailable",
                     "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
+                  },
+                  {
+                    "const": "resource-limit",
+                    "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
                   },
                   {
                     "type": "null"

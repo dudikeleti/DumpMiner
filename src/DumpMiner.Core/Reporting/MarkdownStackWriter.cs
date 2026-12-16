@@ -59,11 +59,11 @@ public static class MarkdownStackWriter
         {
             writer.WriteLine();
             writer.WriteLine(threadNote == StackThreadNote.NoRuntimeThread
-                ? "The runtime has no record of this thread, so it never ran .NET code: it is a thread the runtime started for itself or one of native code, and its frames are native ones, which a native debugger lists."
-                : $"No frames are listed: {Words(threadNote)}.");
+                ? "The runtime has no record of this thread, so it never ran .NET code: it is a thread the runtime started for itself or one of native code, and its frames are all native."
+                : $"The runtime lists no frames of it: {Words(threadNote)}.");
         }
 
-        if (report.Frames is not { } frames || report.ThreadNote is not null)
+        if (report.Frames is not { } frames)
         {
             WriteFooter(report, writer);
             return;
@@ -82,11 +82,36 @@ public static class MarkdownStackWriter
             foreach (ThreadFrame frame in frames.Items)
             {
                 // The signature tells overloads apart, such as Monitor.Enter(System.Object) and Monitor.Enter(System.Object, Boolean ByRef).
-                string name = frame.Kind == FrameKind.Runtime
-                    ? $"[{Escape(frame.Name)}]"
-                    : $"{Escape(frame.Method?.Signature ?? frame.Name)}{(frame.Module is { } module ? $" ({Escape(module)})" : string.Empty)}";
+                string name = frame.Kind switch
+                {
+                    FrameKind.Runtime => $"[{Escape(frame.Name)}]",
+                    FrameKind.Native => NativeName(frame),
+                    _ => $"{Escape(frame.Method?.Signature ?? frame.Name)}{(frame.Module is { } module ? $" ({Escape(module)})" : string.Empty)}",
+                };
                 writer.WriteLine(string.Create(Invariant, $"| {frame.Index:N0} | {name} | {frame.StackPointer} | {frame.Method?.MethodDesc} | {IlText(frame)} | {SourceText(frame)} |"));
             }
+        }
+
+        ThreadFrame[] stops = [.. frames.Items.Where(f => f.UnwindNote is not null)];
+        if (stops.Length > 0)
+        {
+            writer.WriteLine();
+            writer.WriteLine("Where native frames could not be followed further, so none is shown past it:");
+            writer.WriteLine();
+            foreach (ThreadFrame frame in stops)
+            {
+                writer.WriteLine(string.Create(Invariant, $"- Frame {frame.Index:N0}: {NoteText(frame.UnwindNote!.Value)}"));
+            }
+        }
+
+        if (report.NativeFramesNote is { } nativeNote)
+        {
+            writer.WriteLine();
+            writer.WriteLine(nativeNote switch
+            {
+                NativeFramesNote.UnsupportedPlatform => $"Native frames are not listed: DumpMiner unwinds native code on x64 Windows and Linux dumps, not on {report.Dump.OS} {report.Dump.Architecture}.",
+                _ => $"Native frames are not listed: {Words(nativeNote)}.",
+            });
         }
 
         if (report.RootsNote is { } note)
@@ -96,6 +121,7 @@ public static class MarkdownStackWriter
             {
                 StackRootsNote.ExceptionDispatch => "The objects the frames keep alive were not read: the thread is throwing an exception, and this runtime's data access library crashes the process that reads them for such a thread.",
                 StackRootsNote.NoThreadContext => "The stack was not walked: the dump holds no registers for this thread.",
+                StackRootsNote.NoFrames => "The runtime's stack walk found no .NET frame: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, `analyze` reads the methods that recursed from return addresses on the stack (DM0013).",
                 StackRootsNote.NoManagedCode => "The thread runs no managed code, so the garbage collector finds no references on its stack. A word there that holds an object's address is left from earlier work, and DumpMiner does not count it as a reference to the object.",
                 _ => $"The objects the frames keep alive were not read: {Words(note)}.",
             });
@@ -197,6 +223,30 @@ public static class MarkdownStackWriter
         }
     }
 
+    // "libc.so.6!pthread_cond_wait+0x20d", "ntdll.dll!NtWaitForSingleObject+0x14 (nearest exported name)",
+    // "libc.so.6+0x1a1e9c, where the thread was interrupted".
+    private static string NativeName(ThreadFrame frame)
+    {
+        string nearest = frame.SymbolIsExact is false ? " (nearest exported name)" : string.Empty;
+        string interrupted = frame.FoundBy is NativeFrameSource.InterruptedContext ? ", where the thread was interrupted" : string.Empty;
+        return $"{Escape(frame.Name)}{nearest}{interrupted}";
+    }
+
+    private static string NoteText(UnwindNote note) => note switch
+    {
+        UnwindNote.ImageNotFound => "its module is not in the dump, and no file of the same build was found, so its unwind information was not read.",
+        UnwindNote.NoUnwindInfo => "its module records no unwind information for its function.",
+        UnwindNote.UnwindInfoUnreadable => "its module's unwind information for its function could not be read.",
+        UnwindNote.NotInModule => "its code is in no module, such as code generated while the program ran, which records no unwind information.",
+        UnwindNote.StackUnreadable => "the dump lacks the stack memory its caller's registers were saved in.",
+        UnwindNote.NotProgressing => "unwinding did not move up the stack: the stack is damaged, or the unwind information does not match the code.",
+        UnwindNote.ManagedCodeNotListed => "its caller is managed code that the runtime's walk does not list.",
+        UnwindNote.PassedManagedFrame => "unwinding went past a managed frame without reaching managed code, so it does not match the runtime's walk.",
+        UnwindNote.NoCallerRegisters => "native code called it; the runtime kept no record of the caller's registers, and DumpMiner reads unwind information only for precompiled methods.",
+        UnwindNote.TooManyFrames => "the thread has more native frames than DumpMiner reads.",
+        _ => $"{Words(note)}.",
+    };
+
     private static string NoteText(FrameVariablesNote note) => note switch
     {
         FrameVariablesNote.NotWalked => "the runtime's data access library walked no frame here.",
@@ -239,7 +289,7 @@ public static class MarkdownStackWriter
     {
         ObjectValueKind.Reference => field.Address ?? "null",
         ObjectValueKind.Value => field.Value is { } value ? Escape(field.EnumMember is { } member ? $"{value} ({member})" : value) : "not read",
-        _ => "struct",
+        _ => MarkdownObjectWriter.StructText(field.StructNote),
     };
 
     private static void WriteFooter(StackReport report, TextWriter writer)

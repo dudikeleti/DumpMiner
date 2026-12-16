@@ -76,7 +76,20 @@ import {
     whatIfPlace,
     type Place,
 } from './places';
-import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, Stack, whereWords } from './StackView';
+import {
+    calleeOf,
+    foldWords,
+    foundByWords,
+    heldWords,
+    mapNotes,
+    nativeFramesNoteWords,
+    nativeWords,
+    rootsNoteWords,
+    sourceNotes,
+    Stack,
+    unwindNoteWords,
+    whereWords,
+} from './StackView';
 import { frameVariablesNoteWords, unnamedArgumentWords, unnamedWords, whereItLives } from './FrameVariables';
 import { lockCommands, ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
@@ -223,8 +236,8 @@ describe('ThreadsView', () => {
         expect(shown).not.toContain('ThreadOBJ');
         expect(shown).toContain('Shop.Banking.Account.Transfer(Account, Int32) Shop.dllAt IL_002a, line 28 of /src/Shop/Banking/Account.cs.');
         expect(shown).toContain('Keeps alive Banking.Account 0x7f3a29c0b088Keeps alive Banking.Account 0x7f3a29c0c100');
-        expect(shown).toContain('1 frame outside your code');
-        expect(shown).toContain('The first 3 frames of 14. Show all 14 frames');
+        expect(shown).toContain('2 frames outside your code');
+        expect(shown).toContain('The first 5 frames of 16. Show all 16 frames');
         expect(markup).toContain('<span tabindex="-1" class="here">5</span>');
         // The other threads of a group go to their own stacks.
         expect(render(<ThreadsView thread={null} />)).toMatch(/Threads <span>(<a|<span)[^>]*role="link"[^>]*>4</);
@@ -258,7 +271,7 @@ describe('ThreadsView', () => {
 
     it("folds the arguments and locals of frames outside the user's code behind a button that counts them", async () => {
         const items = goldenStack.frames.items.map((f, i) =>
-            i === 1 ? { ...f, module: 'System.Private.CoreLib.dll', name: 'System.Threading.Monitor.Enter' } : f,
+            i === 2 ? { ...f, module: 'System.Private.CoreLib.dll', name: 'System.Threading.Monitor.Enter' } : f,
         );
         const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 }, frames: { ...goldenStack.frames, items } } as StackReport;
         setExpert(true);
@@ -284,7 +297,7 @@ describe('ThreadsView', () => {
         expect(shown).toContain('Under a frame are the objects it keeps alive');
         expect(shown).not.toMatch(/(Show|Hide) its/);
 
-        const unwalked = goldenStack.frames.items.map((f, i) => (i === 1 ? { ...f, arguments: null, locals: null, variablesNote: 'not-walked' } : f));
+        const unwalked = goldenStack.frames.items.map((f, i) => (i === 2 ? { ...f, arguments: null, locals: null, variablesNote: 'not-walked' } : f));
         const other = { ...stack, variablesNote: null, frames: { ...goldenStack.frames, items: unwalked } } as StackReport;
         const again = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack: other });
         expect(again.text(<ThreadsView thread={5} />)).toContain(
@@ -294,7 +307,7 @@ describe('ThreadsView', () => {
     });
 
     it("says why a local has no name, where a variable lives, and why a struct's fields are not shown", async () => {
-        const frame = goldenStack.frames.items[1] as StackFrame;
+        const frame = goldenStack.frames.items[2] as StackFrame;
         const locals = (frame.locals ?? []) as FrameVariable[];
         // The stack says once for each module that its PDB was not read, and so names no local.
         expect(unnamedWords({ ...frame, sourceNote: 'pdb-not-found', source: null }, locals)).toBeNull();
@@ -322,7 +335,7 @@ describe('ThreadsView', () => {
         const generic = { ...startedAt, type: 'System.Collections.Generic.KeyValuePair<System.String, System.Int32>', fields: null };
         const structThis = { ...startedAt, name: 'this', value: '0x7f3a24ffdc40', home: '0x7f3a24ffdc08' };
         const variables = [inRegisters, generic, structThis, { ...startedAt, index: 5, fields: [] }].map((v, i) => ({ ...v, index: i }));
-        const items = goldenStack.frames.items.map((f, i) => (i === 1 ? { ...f, locals: variables } : f));
+        const items = goldenStack.frames.items.map((f, i) => (i === 2 ? { ...f, locals: variables } : f));
         const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 }, frames: { ...goldenStack.frames, items } } as StackReport;
         const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
         const shown = text(<ThreadsView thread={5} />);
@@ -338,9 +351,9 @@ describe('ThreadsView', () => {
 
     it('names the locks a frame keeps alive: the one the thread holds and the one it waits for', async () => {
         const [held, awaited] = (goldenLocks as unknown as LockReport).locks;
-        const roots = (goldenStack.frames.items[1] as StackFrame).roots ?? [];
+        const roots = (goldenStack.frames.items[2] as StackFrame).roots ?? [];
         const items = goldenStack.frames.items.map((f, i) =>
-            i === 1
+            i === 2
                 ? {
                       ...f,
                       roots: roots.map((r, k) => ({
@@ -359,8 +372,40 @@ describe('ThreadsView', () => {
         expect(text(<ThreadsView thread={5} />)).toContain('the lock this thread holds, which thread 4 waits for, in rbp-0x30');
     });
 
+    it('shows native frames by module and export, folded outside the user’s code, with how each was found in the expert view', async () => {
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const plain = text(<ThreadsView thread={5} />);
+        expect(plain).toContain('A native frame names its module and, where the module exports it, its function; names from debug symbols are not read.');
+        expect(plain).not.toContain('libc.so.6!pthread_cond_wait+0x20d');
+        setExpert(true);
+        const expert = text(<ThreadsView thread={5} />);
+        expect(expert).toContain(
+            'libc.so.6!pthread_cond_wait+0x20d, native code ip 0x7f4a1209b8ad sp 0x7f3a24ffd740, from the registers the dump saved for the thread',
+        );
+        expect(expert).toContain(
+            'libcoreclr.so+0x3b1e69, native code ip 0x7f4a11db1e69 sp 0x7f3a24ffde10, from the registers the runtime recorded where managed code was left',
+        );
+        expect(expert).not.toContain('libc.so.6!pthread_cond_wait+0x20d libc.so.6');
+    });
+
+    it('says what a native frame’s name leaves out and why unwinding stopped', () => {
+        const native = goldenStack.frames.items[0] as StackFrame;
+        expect(nativeWords(native)).toBe(', native code');
+        expect(nativeWords({ ...native, symbolIsExact: false, foundBy: 'interrupted-context' })).toBe(
+            ', native code, named by the nearest function its module exports before it, where the thread was interrupted, as by a signal or an exception',
+        );
+        expect(unwindNoteWords('no-caller-registers')).toBe(
+            'The native frames past this one are not shown: native code called it; the runtime kept no record of the caller’s registers, and DumpMiner reads unwind information only for precompiled methods.',
+        );
+        expect(unwindNoteWords('from-a-newer-engine')).toBe('The native frames past this one are not shown: native unwinding could not go on.');
+        expect(foundByWords('from-a-newer-engine')).toBe('found by native unwinding');
+        expect(nativeFramesNoteWords('unsupported-platform')).toContain('DumpMiner unwinds native code on x64 Windows and Linux dumps only');
+        expect(nativeFramesNoteWords('from-a-newer-engine')).toBe('Native frames are not shown.');
+    });
+
     it('says why a frame has no IL offset or source line, and where a frame holds an object', () => {
-        const frame = goldenStack.frames.items[1] as StackFrame;
+        const frame = goldenStack.frames.items[2] as StackFrame;
         expect(whereWords({ ...frame, ilOffset: null, ilOffsetNote: 'prolog', source: null, sourceNote: 'no-il-offset' })).toBe(
             'In the prolog, before the method’s first IL instruction.',
         );
@@ -368,7 +413,7 @@ describe('ThreadsView', () => {
         const enter: StackFrame = { ...frame, name: 'System.Threading.Monitor.Enter' };
         expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter)).toBe('At IL_002a, in its call to Monitor.Enter.');
         expect(whereWords(frame, enter)).toBe('At IL_002a, line 28 of /src/Shop/Banking/Account.cs, in its call to Monitor.Enter.');
-        const runtime = goldenStack.frames.items[0] as StackFrame;
+        const runtime = goldenStack.frames.items[1] as StackFrame;
         expect(calleeOf([runtime, frame, enter], enter)).toBe(frame);
         expect(calleeOf([runtime, frame, enter], frame)).toBeNull();
         expect(whereWords({ ...frame, source: null, sourceNote: 'no-sequence-point' })).toBe(
@@ -400,7 +445,7 @@ describe('ThreadsView', () => {
         ]);
         expect(whereWords({ ...unmapped, ilOffsetNote: 'other-code' })).toBe('At an IL offset that is not known.');
         expect(mapNotes([frame])).toEqual([]);
-        expect(whereWords(goldenStack.frames.items[0] as StackFrame)).toBe('');
+        expect(whereWords(goldenStack.frames.items[1] as StackFrame)).toBe('');
         const root: StackRoot = {
             slot: '0x7f3a24ffdc00',
             register: 'rbp-0x30',
@@ -521,6 +566,39 @@ describe('ThreadsView', () => {
         expect(text(<Stack report={report} onAll={vi.fn()} />)).toBe(
             'OS thread 0x6d2. The runtime has no record of this thread, so it never ran .NET code and has no .NET stack: it is a thread of native code, such as one the runtime or a native library started.',
         );
+    });
+
+    it('lists the native frames of an OS thread the runtime has no record of, unfolded', async () => {
+        const native = goldenStack.frames.items.filter((f) => f.kind === 'native').map((f, index) => ({ ...f, index }));
+        const report = {
+            ...goldenStack,
+            thread: null,
+            threadNote: 'no-runtime-thread',
+            threadDetails: { ...goldenStack.threadDetails, managedThreadId: null, osThreadId: 0x6d2, address: null, name: null, state: null, stateFlags: null },
+            frames: { total: 2, skip: 0, truncated: false, items: native },
+        } as StackReport;
+        const { text } = await explorer([]);
+        const shown = text(<Stack report={report} onAll={vi.fn()} />);
+        expect(shown).toContain(
+            'OS thread 0x6d2. The runtime has no record of this thread, so it never ran .NET code and has no .NET stack: it is a thread of native code, such as one the runtime or a native library started. A native frame names its module and, where the module exports it, its function; names from debug symbols are not read.',
+        );
+        expect(shown).not.toContain('Each frame says where it is in its method’s IL');
+        expect(shown).toContain('libc.so.6!pthread_cond_wait+0x20d');
+        expect(shown).toContain('libcoreclr.so+0x3b1e69');
+        expect(shown).toContain('Fold the frames outside your code');
+    });
+
+    it('says why the stack of an OS thread the runtime has no record of is not read', async () => {
+        const report = {
+            ...goldenStack,
+            thread: null,
+            threadNote: 'no-runtime-thread',
+            threadDetails: { ...goldenStack.threadDetails, managedThreadId: null, osThreadId: 0x6d2, address: null },
+            frames: { total: 0, skip: 0, truncated: false, items: [] },
+            nativeFramesNote: 'unsupported-platform',
+        } as StackReport;
+        const { text } = await explorer([]);
+        expect(text(<Stack report={report} onAll={vi.fn()} />)).toContain('DumpMiner unwinds native code on x64 Windows and Linux dumps only');
     });
 
     it('says what it is reading while the host works, and why it cannot read once the host stopped', async () => {
@@ -834,7 +912,7 @@ describe('HeapView', () => {
         const text = textOf(markup);
         expect(text).toContain('System.EventHandler<System.Decimal> (the delegate the event calls, which calls each subscriber in turn)');
         expect(text).toContain("System.EventHandler<System.Decimal> (one subscriber's own delegate, an entry of that list)");
-        expect(text).toContain('._target is the object whose method the delegate calls.');
+        expect(text).toContain('._target is the object the delegate calls its method on, or binds a static method to as its first argument.');
         expect(text).not.toContain('dumpobj');
         // Two boxes of one delegate type say which is the event and which one subscriber, in place of their addresses.
         expect(markup.match(/<span class="small clip role">the event<\/span>/g)).toHaveLength(1);
@@ -949,9 +1027,22 @@ describe('HeapView', () => {
                         index: 0,
                         delegate: '0x7f3a29c0e000',
                         method: { name: 'Shop.Orders.OnSaved', signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' },
+                        isStatic: false,
                         target: { address: '0x7f3a29c0b088', type: 'Shop.Orders' },
+                        methodNote: null,
+                        dynamicMethod: null,
+                        nativeFunction: null,
                     },
-                    { index: 1, delegate: '0x7f3a29c0e040', method: null, target: null },
+                    {
+                        index: 1,
+                        delegate: '0x7f3a29c0e040',
+                        method: null,
+                        isStatic: null,
+                        target: null,
+                        methodNote: 'not-named',
+                        dynamicMethod: null,
+                        nativeFunction: null,
+                    },
                 ],
             },
         } as ObjectReport;
@@ -960,7 +1051,10 @@ describe('HeapView', () => {
         const shown = text(<HeapView place={place} />);
         expect(shown).toContain('What it callsA multicast delegate: invoked, it calls 3 methods, in this order.');
         expect(shown).toContain('1. Orders.OnSaved on Shop.Orders 0x7f3a29c0b088 (held by the delegate 0x7f3a29c0e000)');
-        expect(shown).toContain('2. a method the runtime cannot name, a static method (held by the delegate 0x7f3a29c0e040)');
+        expect(shown).toContain(
+            '2. a method the runtime does not name: none is at the code its _methodPtr and _methodPtrAux fields point to, and the delegate records no method descriptor or DynamicMethod (held by the delegate 0x7f3a29c0e040)',
+        );
+        expect(shown).not.toContain(', a static method');
         expect(shown).not.toContain('listed here are');
         expect(shown).toContain('Methods 1 to 2 of 3.');
         expect(render(<HeapView place={place} />).indexOf('id="calls"')).toBeLessThan(render(<HeapView place={place} />).indexOf('id="fields"'));
@@ -971,12 +1065,104 @@ describe('HeapView', () => {
         expect(one).not.toContain('held by the delegate');
     });
 
+    it('says what each method a delegate calls is, and what its target is to it', async () => {
+        const method = (name: string) => ({ name, signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' });
+        const none = { methodNote: null, dynamicMethod: null, nativeFunction: null };
+        const invocations: DelegateInvocation[] = [
+            {
+                index: 0,
+                delegate: '0x7f3a29c0e000',
+                method: method('System.Linq.Enumerable.Take'),
+                isStatic: true,
+                target: { address: '0x7f3a29c0f000', type: 'System.Linq.Enumerable+RangeIterator<System.Int32>' },
+                ...none,
+            },
+            { index: 1, delegate: '0x7f3a29c0e040', method: method('Shop.Pricing.PriceRule.Round'), isStatic: true, target: null, ...none },
+            { index: 2, delegate: '0x7f3a29c0e080', method: method('Shop.Pricing.CodeFormatter.Format'), isStatic: false, target: null, ...none },
+            {
+                index: 3,
+                delegate: '0x7f3a29c0e0c0',
+                method: null,
+                isStatic: true,
+                target: { address: '0x7f3a29c0f040', type: 'System.Runtime.CompilerServices.Closure' },
+                methodNote: 'dynamic-method',
+                dynamicMethod: { address: '0x7f3a29c0f080', type: 'System.Reflection.Emit.DynamicMethod', name: 'lambda_method1' },
+                nativeFunction: null,
+            },
+            {
+                index: 4,
+                delegate: '0x7f3a29c0e100',
+                method: null,
+                isStatic: null,
+                target: null,
+                methodNote: 'native-function',
+                dynamicMethod: null,
+                nativeFunction: '0x7f3a3a2f0000',
+            },
+            {
+                index: 5,
+                delegate: '0x7f3a29c0e140',
+                method: null,
+                isStatic: null,
+                target: null,
+                methodNote: 'entry-not-read',
+                dynamicMethod: null,
+                nativeFunction: null,
+            },
+            {
+                index: 6,
+                delegate: '0x7f3a29c0e180',
+                method: method('Shop.Pricing.Rules.Apply'),
+                isStatic: null,
+                target: { address: '0x7f3a29c0f0c0', type: 'Shop.Pricing.Rules' },
+                ...none,
+            },
+        ];
+        const object = { ...goldenObject, delegate: { invocationCount: invocations.length, truncated: false, invocations } } as ObjectReport;
+        const { text } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
+        const shown = text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />);
+        expect(shown).toContain(
+            'The object after a method is the delegate’s Target: the object an instance method is called on, or the first argument a static method is bound to.',
+        );
+        expect(shown).toContain('1. static Enumerable.Take, bound to its first argument Linq.Enumerable+RangeIterator<System.Int32> 0x7f3a29c0f000 (held by');
+        expect(shown).toContain('2. static PriceRule.Round (held by');
+        expect(shown).toContain('3. CodeFormatter.Format, called on the object each call passes first (held by');
+        expect(shown).toContain(
+            '4. static lambda_method1, emitted at run time by the DynamicMethod 0x7f3a29c0f080, bound to its first argument CompilerServices.Closure 0x7f3a29c0f040 (held by',
+        );
+        expect(shown).toContain('5. the native function at 0x7f3a3a2f0000, called through a stub the runtime made (held by');
+        expect(shown).toContain('6. an entry the dump does not hold, so neither its method nor its target is known (held by');
+        expect(shown).toContain('7. Rules.Apply, with the target Pricing.Rules 0x7f3a29c0f0c0 (held by');
+        expect(shown).not.toContain(', a static method');
+    });
+
+    it("says why a struct's fields are not listed, where they are not", () => {
+        const struct = (structNote: ObjectField['structNote']) =>
+            ({ kind: 'struct', value: null, enumMember: null, address: null, objectType: null, structNote }) satisfies Partial<ObjectField>;
+        const said = (structNote: ObjectField['structNote']) => textOf(renderToStaticMarkup(<Value item={struct(structNote)} />));
+        expect(said('no-fields')).toBe('a struct with no fields: it holds nothing');
+        expect(said('too-deep')).toBe('a struct nested 4 levels deep: DumpMiner lists the fields of structs 3 levels deep, no deeper');
+        expect(said('type-not-described')).toBe('a struct of a type the dump does not describe, so its fields are not listed');
+        expect(said('not-located')).toBe('a struct whose fields are not read: the runtime does not say where the array’s elements start');
+        expect(said('unknown' as ObjectField['structNote'])).toBe('a struct whose fields are not listed');
+        expect(said(null)).toBe('a struct, its fields follow');
+    });
+
     it('says what the listed calls of a delegate have in common when they all call one method', () => {
-        const call = (index: number, target: string | null, type = 'Shop.Pricing.PriceWidget'): DelegateInvocation => ({
+        const call = (
+            index: number,
+            target: string | null,
+            type = 'Shop.Pricing.PriceWidget',
+            isStatic: boolean | null = target === null,
+        ): DelegateInvocation => ({
             index,
             delegate: `0x7f3a29c0e0${String(index)}0`,
             method: { name: 'Shop.Pricing.PriceWidget.OnPriceChanged', signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' },
+            isStatic,
             target: target === null ? null : { address: target, type },
+            methodNote: null,
+            dynamicMethod: null,
+            nativeFunction: null,
         });
         const summary = (invocations: DelegateInvocation[], invocationCount = invocations.length) =>
             textOf(renderToStaticMarkup(<CallsSummary calls={{ invocationCount, truncated: invocations.length < invocationCount, invocations }} />));
@@ -986,6 +1172,19 @@ describe('HeapView', () => {
         expect(summary([call(0, '0x1'), call(1, '0x1'), call(2, '0x2')])).toBe('All 3 are PriceWidget.OnPriceChanged, on 2 Pricing.PriceWidgets.');
         expect(summary([call(0, '0x1'), call(1, '0x2', 'Shop.Other')])).toBe('All 2 are PriceWidget.OnPriceChanged, each on a different object.');
         expect(summary([call(0, null), call(1, null)])).toBe('All 2 are PriceWidget.OnPriceChanged, a static method.');
+        expect(summary([call(0, null, undefined, false), call(1, null, undefined, false)])).toBe(
+            'All 2 are PriceWidget.OnPriceChanged, called on the object each call passes first.',
+        );
+        expect(summary([call(0, null, undefined, null), call(1, null, undefined, null)])).toBe('All 2 are PriceWidget.OnPriceChanged.');
+        expect(summary([call(0, '0x1', undefined, true), call(1, '0x2', undefined, true)])).toBe(
+            'All 2 are PriceWidget.OnPriceChanged, a static method bound each time to a different Pricing.PriceWidget as its first argument.',
+        );
+        expect(summary([call(0, '0x1', undefined, true), call(1, '0x1', undefined, true)])).toBe(
+            'All 2 are PriceWidget.OnPriceChanged, a static method bound to 1 Pricing.PriceWidget as its first argument.',
+        );
+        expect(summary([call(0, '0x1', undefined, null), call(1, '0x2', undefined, false)])).toBe(
+            'All 2 are PriceWidget.OnPriceChanged, each with a different Pricing.PriceWidget as its target.',
+        );
         expect(summary([call(0, '0x1')])).toBe('');
         expect(summary([call(0, '0x1'), { ...call(1, '0x2'), method: null }])).toBe('');
     });

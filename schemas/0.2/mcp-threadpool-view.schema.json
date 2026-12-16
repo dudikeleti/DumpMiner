@@ -59,6 +59,10 @@
           "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
         },
         {
+          "const": "runtime-not-supported",
+          "description": "The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem. Another dump of the same runtime cannot decide either."
+        },
+        {
           "const": "time-limit",
           "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
         },
@@ -77,6 +81,10 @@
         {
           "const": "sandbox-unavailable",
           "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
+        },
+        {
+          "const": "resource-limit",
+          "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
         },
         {
           "type": "null"
@@ -344,7 +352,7 @@
             "type": "string"
           },
           "owner": {
-            "description": "For a local queue, the worker that owns it; null for the other queues, and when no thread names the queue.",
+            "description": "For a local queue, the worker that owns it; null for the other queues, and when no live thread owns the queue.",
             "type": [
               "object",
               "null"
@@ -364,6 +372,13 @@
               "osThreadId"
             ]
           },
+          "exitedOwner": {
+            "description": "For a local queue whose worker has exited, the worker's managed ID: the runtime keeps the queue in its list until the finalizer of the worker's thread-local state runs, which moves the queue's items to the high priority queue. Null otherwise.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "count": {
             "description": "The work items it holds.",
             "type": "integer"
@@ -374,6 +389,7 @@
           "index",
           "address",
           "owner",
+          "exitedOwner",
           "count"
         ]
       }
@@ -573,6 +589,13 @@
               "osThreadId"
             ]
           },
+          "exitedOwner": {
+            "description": "For a local queue whose worker has exited, the worker's managed ID; null otherwise.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "address": {
             "description": "Address of the work item; null when its slot was still being filled when the dump was written.",
             "type": [
@@ -715,6 +738,7 @@
           "queue",
           "queueIndex",
           "owner",
+          "exitedOwner",
           "address",
           "type",
           "kind",

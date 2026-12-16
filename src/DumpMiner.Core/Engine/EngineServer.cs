@@ -241,6 +241,11 @@ public sealed class EngineServer : IDisposable
 
         try
         {
+            if (_environment(EngineProtocol.OutOfMemoryOnVariable) == method)
+            {
+                throw new InsufficientMemoryException($"{EngineProtocol.OutOfMemoryOnVariable} asked the engine to run out of memory on {method}.");
+            }
+
             switch (method)
             {
                 case EngineProtocol.Initialize:
@@ -376,6 +381,10 @@ public sealed class EngineServer : IDisposable
         {
             await Fail(id, ErrorCode.DumpNotFound, $"Dump not found: {ex.FileName ?? ex.Message}").ConfigureAwait(false);
         }
+        catch (DumpFileException ex) when (method == EngineProtocol.Open)
+        {
+            await Fail(id, ex.Code, ex.Message, ex.Hint).ConfigureAwait(false);
+        }
         catch (Exception ex) when (method == EngineProtocol.Open && DumpSession.IsUnreadable(ex))
         {
             await Fail(id, ErrorCode.DumpUnreadable, $"Cannot read the dump: {ex.Message}").ConfigureAwait(false);
@@ -384,6 +393,11 @@ public sealed class EngineServer : IDisposable
         {
             // A damaged part of an open dump, found while it is read; before the next catch, to keep ClrMD's message.
             await Fail(id, ErrorCode.DumpUnreadable, $"Cannot read the dump: {ex.Message}").ConfigureAwait(false);
+        }
+        catch (Exception ex) when (OutOfResources.Error(ex, $"it worked on the {method} request") is { } limit)
+        {
+            _log.WriteLine($"The {method} request ran out of resources: {ex}");
+            await Fail(id, limit.Code, limit.Message, limit.Hint).ConfigureAwait(false);
         }
         catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
         {
@@ -421,8 +435,10 @@ public sealed class EngineServer : IDisposable
         {
             session = DumpSession.Open(request.Path, options, cancellationToken);
         }
-        catch (ArgumentException ex) when (ex is not ArgumentNullException)
+        catch (ArgumentException ex) when (ex is not ArgumentNullException && DumpSession.ClrMDFailure(ex) is null)
         {
+            // A bad path; the same exception from ClrMD, such as for two entries of a damaged core's auxiliary vector
+            // with one type, is a dump that cannot be read.
             throw new JsonRpcParamsException(ex.Message);
         }
 
@@ -717,13 +733,13 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownMethodException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, ex.InDynamicMethod ? null : MethodReport.AddressHint));
         }
         catch (UnknownTypeException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint));
         }
-        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
         }
@@ -751,13 +767,13 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownMethodException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, ex.InDynamicMethod ? null : MethodReport.AddressHint));
         }
         catch (UnknownTypeException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint));
         }
-        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
         }
@@ -778,7 +794,7 @@ public sealed class EngineServer : IDisposable
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, ex.Hint ?? RuntimeReport.TypeHint));
         }
-        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
         }
@@ -790,7 +806,7 @@ public sealed class EngineServer : IDisposable
         {
             return WhatIsReport.Read(SessionOrFail(), request.Value, cancellationToken);
         }
-        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
         }
@@ -846,7 +862,8 @@ public sealed class EngineServer : IDisposable
         return SearchReferences(address, index => index.Referrers(address, options, cancellationToken), cancellationToken);
     }
 
-    // Roots and referrers share one index of who references each live object, built by the first of them.
+    // Roots and referrers share one index of who references each live object, built by the first of them; a heap that
+    // cannot be measured gets an index that says why.
     private T SearchReferences<T>(ulong address, Func<RootIndex, T> search, CancellationToken cancellationToken)
     {
         DumpSession session = SessionOrFail();
@@ -854,13 +871,8 @@ public sealed class EngineServer : IDisposable
         {
             return OrResourceLimit(() =>
             {
-                if (_roots is null)
-                {
-                    RootIndex.ThrowIfNoObjectAt(session, address);
-                    _roots = RootIndex.Build(session, cancellationToken);
-                }
-
-                return search(_roots);
+                RootIndex.ThrowIfNoObjectAt(session, address);
+                return search(RetainedAnalysis.Shortfall(session) is null ? Heap().Roots(cancellationToken) : _roots ??= RootIndex.Build(session, cancellationToken));
             });
         }
         catch (UnknownObjectException ex)
@@ -876,7 +888,6 @@ public sealed class EngineServer : IDisposable
         return OrResourceLimit(() => heap.Retained(options, cancellationToken));
     }
 
-    // Each request measures the heap again: the graph depends on the cuts.
     private ReproduceReport Reproduce(ReproduceRequest request, CancellationToken cancellationToken)
     {
         if (request.TimeLimitSeconds is < 1 or > 3600)
@@ -925,6 +936,7 @@ public sealed class EngineServer : IDisposable
         }
     }
 
+    // The cuts come off the kept graph: only the dominators of the heap without them are computed for each request.
     private WhatIfReport MeasureWhatIf(WhatIfRequest request, CancellationToken cancellationToken)
     {
         ThrowIfNegative(request.Top, request.MinBytes);
@@ -942,7 +954,10 @@ public sealed class EngineServer : IDisposable
         DumpSession session = SessionOrFail();
         try
         {
-            return OrResourceLimit(() => WhatIfAnalysis.Measure(session, cuts, new RetainedOptions { Top = request.Top, MinBytes = request.MinBytes }, cancellationToken));
+            var options = new RetainedOptions { Top = request.Top, MinBytes = request.MinBytes };
+            return OrResourceLimit(() => RetainedAnalysis.Shortfall(session) is null
+                ? Heap().WhatIf(cuts, options, cancellationToken)
+                : WhatIfAnalysis.Measure(session, cuts, options, cancellationToken));
         }
         catch (UnmatchedCutException ex)
         {
@@ -1009,7 +1024,7 @@ public sealed class EngineServer : IDisposable
         IEnumerable<AnalysisUpdate> updates;
         try
         {
-            updates = _runner.Run(session, options, cancellationToken);
+            updates = _runner.Run(session, Heap(), options, cancellationToken);
         }
         catch (ArgumentException ex)
         {

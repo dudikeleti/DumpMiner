@@ -330,7 +330,7 @@ public sealed class TimerSnapshot
             Target = ClrMapping.Reference(callback.Target),
             State = ClrMapping.Reference(timer.State),
             ElapsedHandlers = kind == TimerKind.TimersTimer
-                ? [.. ClrTimers.ElapsedHandlers(callback.Target).Select(static h => h.AsDelegate().GetDelegateTarget()?.Method).OfType<ClrMethod>().Select(ClrMapping.Method)]
+                ? [.. ClrTimers.ElapsedHandlers(callback.Target).Select(ClrDelegates.Method).OfType<ClrMethod>().Select(ClrMapping.Method)]
                 : null,
         };
     }

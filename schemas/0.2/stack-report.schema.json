@@ -225,7 +225,7 @@
                   },
                   {
                     "const": "dac-not-found",
-                    "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                    "description": "No DAC for the runtime build exists on this machine, and the symbol servers that were asked do not have it."
                   },
                   {
                     "const": "dac-unavailable-offline",
@@ -242,6 +242,18 @@
                   {
                     "const": "dac-load-failed",
                     "description": "A DAC was found but the runtime could not be opened with it."
+                  },
+                  {
+                    "const": "dump-truncated",
+                    "description": "The dump file is shorter than its own headers describe, as when a copy or download stopped early, so the memory the runtime is read from may be missing. The runtime is not opened, and no DAC is looked for."
+                  },
+                  {
+                    "const": "runtime-not-identified",
+                    "description": "The dump does not record which build of the runtime it holds: no build identity that a runtime on this machine matches, and no key to ask the symbol servers for its DAC, so the symbol servers were not asked. A damaged dump is the usual cause."
+                  },
+                  {
+                    "const": "no-managed-heap",
+                    "description": "The DAC opened the runtime but found no managed heap in it: the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages the runtime's memory. The DAC answers both alike."
                   },
                   {
                     "type": "null"
@@ -345,6 +357,10 @@
           "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
         },
         {
+          "const": "runtime-not-supported",
+          "description": "The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem. Another dump of the same runtime cannot decide either."
+        },
+        {
           "const": "time-limit",
           "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
         },
@@ -363,6 +379,10 @@
         {
           "const": "sandbox-unavailable",
           "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
+        },
+        {
+          "const": "resource-limit",
+          "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
         },
         {
           "type": "null"
@@ -390,7 +410,7 @@
           "type": "string"
         },
         "isAlive": {
-          "description": "Whether the thread was running when the dump was written; a thread that ended can keep its ID for a while.",
+          "description": "Whether the thread was running when the dump was written; a thread that ended can keep its ID for a while. A thread the runtime does not know is one the dump holds, so it was running.",
           "type": "boolean"
         },
         "isFinalizer": {
@@ -450,7 +470,7 @@
       ]
     },
     "frames": {
-      "description": "The thread's frames, innermost first, from the requested position; null when the stack was not read, and empty for a thread the runtime has no record of (ThreadNote).",
+      "description": "The thread's frames, innermost first, from the requested position; null when the stack was not read. A thread the runtime has no record of (ThreadNote) has native frames only, none where they are not read (NativeFramesNote).",
       "type": [
         "object",
         "null"
@@ -489,16 +509,20 @@
                   {
                     "const": "runtime",
                     "description": "A transition frame of the runtime, such as a call into native code."
+                  },
+                  {
+                    "const": "native",
+                    "description": "A native frame: a function of a native module, such as the runtime's or the C library's, or of the program's own native code."
                   }
                 ],
                 "x-dumpminer-open": true
               },
               "name": {
-                "description": "Namespace.Type.Method for a managed frame, as other reports name frames; the runtime's name for a runtime frame.",
+                "description": "Namespace.Type.Method for a managed frame, as other reports name frames; the runtime's name for a runtime frame; for a native frame, module!export+0x1d when the module exports the function that holds the instruction, else module+0x98e31, else the instruction's address.",
                 "type": "string"
               },
               "module": {
-                "description": "File name of the module that contains the method; null for runtime frames.",
+                "description": "File name of the module that contains the method, or for a native frame the instruction; null for runtime frames, for dynamic methods, which no module defines, and for a native frame in no module.",
                 "type": [
                   "string",
                   "null"
@@ -755,7 +779,7 @@
                         },
                         {
                           "const": "struct",
-                          "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                          "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
                         }
                       ],
                       "x-dumpminer-open": true
@@ -855,7 +879,32 @@
                               },
                               {
                                 "const": "struct",
-                                "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                                "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
+                              }
+                            ],
+                            "x-dumpminer-open": true
+                          },
+                          "structNote": {
+                            "description": "Why the fields of a struct field are not listed, for a field of kind struct; null for any other field. The fields of every other struct a field holds are listed in its place, as field.inner.",
+                            "oneOf": [
+                              {
+                                "const": "no-fields",
+                                "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+                              },
+                              {
+                                "const": "too-deep",
+                                "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+                              },
+                              {
+                                "const": "type-not-described",
+                                "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+                              },
+                              {
+                                "const": "not-located",
+                                "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+                              },
+                              {
+                                "type": "null"
                               }
                             ],
                             "x-dumpminer-open": true
@@ -896,6 +945,7 @@
                           "offset",
                           "token",
                           "kind",
+                          "structNote",
                           "value",
                           "enumMember",
                           "address",
@@ -955,6 +1005,112 @@
                   }
                 ],
                 "x-dumpminer-open": true
+              },
+              "moduleOffset": {
+                "description": "A native frame's instruction as an offset from its module's start, such as 0x98e31; null for other frames.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "symbol": {
+                "description": "The name under which a native frame's module exports the function that holds the instruction; null when it exports none there, for other frames, and when the module could not be read. Names from debug symbols (PDB, DWARF) are not read.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "symbolOffset": {
+                "description": "The instruction's offset from the start of Symbol, such as 0x1d; null when there is no symbol.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "symbolIsExact": {
+                "description": "Whether the module records that Symbol holds the instruction: an ELF symbol has a size, and a Windows module's function table says where the function starts. False when the symbol is the nearest export before the instruction, which is the function's only if the function between them is not exported; null when there is no symbol.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "foundBy": {
+                "description": "How a native frame was found; null for other frames.",
+                "oneOf": [
+                  {
+                    "const": "thread-context",
+                    "description": "The registers the dump saved for the thread: the frame the thread was stopped in."
+                  },
+                  {
+                    "const": "runtime-frame",
+                    "description": "The registers the runtime recorded where managed code was called from native code, or called into it, as its data access library reads them."
+                  },
+                  {
+                    "const": "unwind-table",
+                    "description": "Unwound from the frame inside it with the unwind information of that frame's module."
+                  },
+                  {
+                    "const": "leaf-function",
+                    "description": "Unwound from a frame whose module records no unwind information for its function, which on x64 Windows marks a function that calls nothing and keeps nothing on the stack: its return address is on top of the stack."
+                  },
+                  {
+                    "const": "interrupted-context",
+                    "description": "The registers the operating system saved when it interrupted the thread to run a signal handler or dispatch an exception: the frame stands at the instruction that was running, such as one that faulted, not after a call."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "unwindNote": {
+                "description": "Why the frames past this one, toward the thread's start, are not all shown: unwinding stopped here, and no frame is guessed. Null when they are, and on the frame that started the thread, which has no caller.",
+                "oneOf": [
+                  {
+                    "const": "image-not-found",
+                    "description": "The frame's module is not in the dump, and no file of the same build was found on this machine, in the symbol cache or on a symbol server asked, so its unwind information could not be read. The dump's symbol notes say what was asked."
+                  },
+                  {
+                    "const": "no-unwind-info",
+                    "description": "The frame's module records no unwind information for the frame's function."
+                  },
+                  {
+                    "const": "unwind-info-unreadable",
+                    "description": "The frame's module's unwind information for the frame's function could not be read, or is not valid."
+                  },
+                  {
+                    "const": "not-in-module",
+                    "description": "The frame's instruction is in no module, as in code the runtime generated while the program ran, which records no unwind information outside the runtime."
+                  },
+                  {
+                    "const": "stack-unreadable",
+                    "description": "The dump lacks the stack memory the frame's caller's registers were saved in."
+                  },
+                  {
+                    "const": "not-progressing",
+                    "description": "Unwinding did not move up the stack: the stack is damaged, or the unwind information does not match the code."
+                  },
+                  {
+                    "const": "managed-code-not-listed",
+                    "description": "Unwinding reached managed code where the runtime's walk of the thread lists no managed frame, so the frames past it are not shown."
+                  },
+                  {
+                    "const": "passed-managed-frame",
+                    "description": "Unwinding went past a managed frame the runtime lists without reaching managed code, so it does not match the runtime's walk: the frames past it are not shown."
+                  },
+                  {
+                    "const": "no-caller-registers",
+                    "description": "A managed frame whose caller is native code: the runtime keeps no record of the caller's registers there, and DumpMiner unwinds managed code only where its module holds precompiled unwind information, so the native frames past it are not shown."
+                  },
+                  {
+                    "const": "too-many-frames",
+                    "description": "The thread has more native frames than DumpMiner reads, as in runaway recursion."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [
@@ -972,7 +1128,13 @@
               "roots",
               "arguments",
               "locals",
-              "variablesNote"
+              "variablesNote",
+              "moduleOffset",
+              "symbol",
+              "symbolOffset",
+              "symbolIsExact",
+              "foundBy",
+              "unwindNote"
             ]
           }
         }
@@ -996,6 +1158,10 @@
           "description": "The dump holds no registers for the thread, so its stack cannot be walked: the report lists neither frames nor roots."
         },
         {
+          "const": "no-frames",
+          "description": "The runtime's walk from the registers the dump saved for the thread found no .NET frame, so the report lists no .NET frame and no roots: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods that recursed from return addresses on the stack (DM0013)."
+        },
+        {
           "const": "no-managed-code",
           "description": "The thread runs no managed code: it is in preemptive mode, its stack has no managed frame and no runtime frame that reports references, and, where the runtime publishes them (.NET 11), its native code protects no object for the thread, as for the garbage collector's background thread or an idle finalizer thread. The garbage collector finds no references on such a stack, so a word there that holds an object's address is left from earlier work, and DumpMiner does not count it as a reference to the object."
         },
@@ -1011,6 +1177,19 @@
         "string",
         "null"
       ]
+    },
+    "nativeFramesNote": {
+      "description": "Why the report lists no native frames; null when it lists them, and when the stack was not read. Native frames are unwound on x64 Windows and x64 Linux dumps.",
+      "oneOf": [
+        {
+          "const": "unsupported-platform",
+          "description": "DumpMiner unwinds native frames of x64 Windows and x64 Linux dumps only; the report lists the frames the runtime knows."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-dumpminer-open": true
     },
     "threadDetails": {
       "description": "The thread's row of the thread table: its name, roles, state and the rest SOS's clrthreads shows; null when the stack was not read.",
@@ -1059,7 +1238,7 @@
             "oneOf": [
               {
                 "const": "main",
-                "description": "The process's main thread, which ran Main: on Linux the thread whose ID is the process's; elsewhere, on .NET, the thread with managed ID 1, which started the runtime, unless it runs in the background, as Main's thread does not; and from .NET 11 on the thread whose stack starts in System.Environment.CallEntryPoint."
+                "description": "The process's main thread, which ran Main: on Linux the thread whose ID is the process's; elsewhere, on .NET, the thread in the foreground whose stack, read to its start, starts in a method named Main (or the compiler's <Main> and <Main>$), and from .NET 11 on the thread whose stack starts in System.Environment.CallEntryPoint."
               },
               {
                 "const": "finalizer",
@@ -1403,11 +1582,11 @@
       ]
     },
     "threadNote": {
-      "description": "Why Thread is null and Frames empty though a thread was found: an operating system thread the runtime has no record of; null otherwise.",
+      "description": "Why Thread is null though a thread was found: an operating system thread the runtime has no record of, whose frames are all native; null otherwise.",
       "oneOf": [
         {
           "const": "no-runtime-thread",
-          "description": "The operating system thread has no record in the runtime, so it never ran managed code: a thread the runtime started for itself, as its signal handler or event pipe, or one of native code. Its frames are all native, which a native debugger lists."
+          "description": "The operating system thread has no record in the runtime, so it never ran managed code: a thread the runtime started for itself, as its signal handler or event pipe, or one of native code. Its frames are all native."
         },
         {
           "type": "null"
@@ -1426,6 +1605,7 @@
     "frames",
     "rootsNote",
     "variablesNote",
+    "nativeFramesNote",
     "threadDetails",
     "threadNote"
   ]

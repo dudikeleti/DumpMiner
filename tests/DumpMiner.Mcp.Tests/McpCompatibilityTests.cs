@@ -526,10 +526,10 @@ public sealed class McpCompatibilityTests
                     Retained = null,
                     Fields =
                     [
-                        new ObjectField { Name = "Key", DeclaringType = null, Type = null, Offset = 8, Token = "0x04000081", Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
-                        new ObjectField { Name = "_state", DeclaringType = null, Type = "Shop.EntryState", Offset = 24, Token = "0x04000083", Kind = ObjectValueKind.Value, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
-                        new ObjectField { Name = "Created._dateData", DeclaringType = null, Type = "System.UInt64", Offset = 32, Token = "0x04000452", Kind = ObjectValueKind.Value, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
-                        new ObjectField { Name = "_next", DeclaringType = null, Type = null, Offset = 16, Token = "0x04000082", Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "Key", DeclaringType = null, Type = null, Offset = 8, Token = "0x04000081", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
+                        new ObjectField { Name = "_state", DeclaringType = null, Type = "Shop.EntryState", Offset = 24, Token = "0x04000083", Kind = ObjectValueKind.Value, StructNote = null, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
+                        new ObjectField { Name = "Created._dateData", DeclaringType = null, Type = "System.UInt64", Offset = 32, Token = "0x04000452", Kind = ObjectValueKind.Value, StructNote = null, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "_next", DeclaringType = null, Type = null, Offset = 16, Token = "0x04000082", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = null, ObjectType = null },
                     ],
                     Page = null,
                     Elements = null,
@@ -660,10 +660,41 @@ public sealed class McpCompatibilityTests
                             ],
                             Locals = [],
                             VariablesNote = null,
+                            ModuleOffset = null,
+                            Symbol = null,
+                            SymbolOffset = null,
+                            SymbolIsExact = null,
+                            FoundBy = null,
+                            UnwindNote = null,
+                        }),
+                        redactor.Frame(new ThreadFrame
+                        {
+                            Index = 1,
+                            Kind = FrameKind.Native,
+                            Name = "libcoreclr.so+0x3b1e69",
+                            Module = "libcoreclr.so",
+                            InstructionPointer = "0x7f4a11db1e69",
+                            StackPointer = "0x7f3a24ffdd10",
+                            Method = null,
+                            IlOffset = null,
+                            IlOffsetNote = null,
+                            Source = null,
+                            SourceNote = null,
+                            Roots = [],
+                            Arguments = null,
+                            Locals = null,
+                            VariablesNote = null,
+                            ModuleOffset = "0x3b1e69",
+                            Symbol = null,
+                            SymbolOffset = null,
+                            SymbolIsExact = null,
+                            FoundBy = NativeFrameSource.RuntimeFrame,
+                            UnwindNote = null,
                         }),
                     ],
                     RootsNote = null,
                     VariablesNote = null,
+                    NativeFramesNote = null,
                     Redactions = redactor.Redactions,
                     Next = [Next("get_stack", "More frames follow, toward the thread's start.", ("thread", 7), ("cursor", "c1"), ("maxItems", 1))],
                 },
@@ -1118,7 +1149,7 @@ public sealed class McpCompatibilityTests
         new() { Category = category, Bytes = bytes, Count = count, FreeBytes = freeBytes, WrittenBytes = null, MissingBytes = null, Children = children ?? [] };
 
     private static ArrayElement Byte(int index, string value) =>
-        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null };
+        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null, StructNote = null };
 
     private static NextCall Next(string tool, string reason, params (string Name, JsonNode? Value)[] arguments)
     {

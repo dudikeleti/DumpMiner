@@ -70,6 +70,12 @@ results; and rules that failed, were skipped or were cancelled are tool
 notifications. The role, confidence, subjects and `notChecked` of a finding
 are in its `properties`, and so is the `reasonCode` of a rule that has one.
 
+A process can load more than one .NET runtime, and the rules check only the
+first one that opens. The verdict then names it, and says of each other runtime
+that the rules do not check it or why it could not be opened. A runtime that
+could not be opened makes the report `partial` and the exit code 1, also when
+every rule decided.
+
 Ctrl+C cancels the analysis. The report is still written: the rules that did not
 finish are marked `cancelled`, and the exit code is 1. If the dump is still being
 opened, there is no report yet, and the command ends with the error `cancelled`.
@@ -340,12 +346,13 @@ Shows one thread's stack, innermost frame first: for each frame its method with
 its signature and method descriptor, the module, the stack pointer and
 instruction pointer, where the frame stands in its method's IL and source, its
 arguments and local variables with their values there, and the objects the frame
-keeps alive. Take the thread's managed ID from `threads`, `locks` or a finding,
+keeps alive; on x64 Windows and Linux dumps also the native frames between and
+around them. Take the thread's managed ID from `threads`, `locks` or a finding,
 or name the thread by its operating system ID with `--os-thread`, as `threads`,
 native debuggers and crash reports give it. The report starts with the thread's
 row of the thread table (`threadDetails`), as [`threads`](#threads-dump) lists
 it. An OS thread the runtime has no record of never ran .NET code: the report has
-its row, no frames, `thread` null and `threadNote` `no-runtime-thread`.
+its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
 
 - The IL offset is the runtime's own map from native code to IL, asked of the
   runtime's data access library for the frame's instruction, as SOS and debuggers
@@ -410,7 +417,11 @@ the report lists no roots, each frame's `roots` is null, and `rootsNote` is
 
 A stack is walked from the registers the dump saved for the thread. For a thread
 the dump holds no registers for, the report lists no frames and `rootsNote` is
-`no-thread-context`.
+`no-thread-context`. When the runtime's walk finds no .NET frame, `rootsNote` is
+`no-frames`: the thread runs no managed code, or it stopped in native code that
+the walk cannot get past, as a thread that overflowed its stack can on Windows.
+For a stack overflow, `analyze` then reads the methods that recursed from return
+addresses on the stack ([DM0013](rules/DM0013.md)).
 
 A thread that runs no managed code holds no references the garbage collector
 finds: its stack has no frame of a managed method, and the runtime frames on it
@@ -422,6 +433,51 @@ lists no roots for the thread and `rootsNote` is `no-managed-code`. `roots`,
 either. The runtime's own code can also protect objects for a thread; .NET 11
 records which, and a thread it protects any for is still counted.
 
+Native frames (`kind` `native`) are unwound on x64 Windows and x64 Linux dumps, as
+a native debugger unwinds them, and placed by stack address among the frames .NET
+lists, innermost first; on other platforms `nativeFramesNote` is
+`unsupported-platform` and the stack lists the frames .NET knows.
+
+- Native code is unwound from every point where its registers are known: the
+  registers the dump saved for the thread (`foundBy` `thread-context`), and those
+  the runtime recorded where managed code was left for native code, at its
+  transition frames (`runtime-frame`), such as the native code that started a
+  thread or that called a managed callback. From each, a frame's caller is found
+  with the unwind information of the frame's module: on Linux the `.eh_frame`
+  call frame information, which the runtime's dump writer keeps in the dump for
+  every module, and on Windows the module's function table and unwind codes
+  (`unwind-table`), or, for a function the table does not list, the return
+  address on top of the stack (`leaf-function`). The frame a signal handler or
+  the exception dispatcher interrupted stands at the instruction that was
+  running, such as the one that faulted (`interrupted-context`).
+- A module's unwind information is read from the dump, else from a file of the
+  same build: where the dump says the module was, in the symbol cache, and, for
+  the files of a .NET runtime only, on the symbol servers.
+- A native frame is named `module!function+0x1d` when the module exports the
+  function that holds the instruction, else `module+0x98e31` (`moduleOffset`),
+  else by its address when no module holds it. Names from debug symbols (PDB,
+  DWARF) are not read. An ELF symbol has a size, so its name is exact; on Windows
+  the function table says where a function starts, and a frame in a function the
+  module does not export is named by the nearest export before it only when no
+  other function starts between them, with `symbolIsExact` false.
+- The runtime keeps no record of the native code that called the outermost
+  managed frame, such as the runtime code that runs the program's entry point.
+  When that frame's method was precompiled, the unwind information its module
+  holds for the method finds the caller, and native frames go on from there.
+- Nothing is guessed: where unwinding cannot go on, the last frame it reached has
+  an `unwindNote` that says why, and no frame past it is shown. The outermost
+  managed frame has `no-caller-registers` when native code called it and neither
+  a transition frame nor precompiled unwind information gives the caller's
+  registers, as for an entry point compiled at run time.
+
+The corpus tests compare every native frame of every thread of every corpus dump
+with the platform's native debugger, by instruction and stack pointer: of Linux
+with gdb's, up to the first managed frame, which gdb does not unwind, and on a
+thread that runs no managed code, every frame; of Windows with cdb's, which
+unwinds managed code with the runtime's help, every frame. Another test unwinds
+every thread over the dump's memory with bytes changed: each walk ends with a
+note, and none fails.
+
 ```sh
 dumpminer stack app.dmp --thread 7
 dumpminer stack app.dmp --os-thread 0x1e58
@@ -431,7 +487,10 @@ The corpus tests check every thread of every corpus dump against SOS
 `clrstack -all`, with no symbol server: the same frames, stack pointers,
 instruction pointers, methods and source lines. The class of the runtime's IL
 stubs, which SOS calls `ILStubClass`, is `(dynamicClass)` here, as ClrMD names
-it. They also check
+it. A frame of a dynamic method, such as the code of a compiled regular
+expression, has the runtime's name, `DynamicClass.Regex1_Scan` as SOS prints
+it, and the method's descriptor; no module defines such a method, so the frame
+has no module or source line, and `method` reads no code of it. They also check
 that each root is one the runtime reports for the thread, that its slot holds
 the object's address, and that each ref to the stack the report leaves out is
 listed by the frame that owns the location. They check the arguments and locals of every frame
@@ -441,7 +500,7 @@ value.
 | Option | Meaning |
 |---|---|
 | `--thread`, `-t <id>` | The thread's managed ID. Give it or `--os-thread`. |
-| `--os-thread <id>` | Instead of `--thread`, the thread's operating system ID: `0x` and hexadecimal digits, or decimal digits. |
+| `--os-thread <id>` | Instead of `--thread`, the thread's operating system ID: `0x` and hexadecimal digits, or decimal digits. Any thread of the dump, also one the runtime has no record of, whose frames are then all native. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`stack-report.schema.json`](../schemas/0.2/stack-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -449,7 +508,8 @@ value.
 | `--skip <n>` | Leave out this many frames first, from the innermost. Default: 0. |
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 2, with
-the error `unknown-thread`, when the runtime has no thread with that managed ID; 1,
+the error `unknown-thread`, when the runtime has no thread with that managed ID or
+the dump no thread with that operating system ID; 1,
 with a `failed` report and the `reasonCode` `no-runtime`, when no runtime could be
 opened; and 1, with a `partial` report, when the stack was read but another
 runtime in the dump could not be opened.
@@ -580,8 +640,10 @@ gen0` what `dumpheap -mt <MT> -gen gen0` lists.
 | `--top <n>` | List at most this many objects; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many of the largest objects first. Default: 0. |
 
-It takes the same DAC and symbol options as `analyze`, and exits like
-`retained`.
+The command keeps only the objects up to the end of the page, `--skip` plus
+`--top`, however many the type has; `--top 0` keeps every one, in memory or,
+when many, in a temporary file as `retained` keeps its arrays. It takes the same
+DAC and symbol options as `analyze`, and exits like `retained`.
 
 ### `handles <dump>`
 
@@ -1014,7 +1076,10 @@ It takes the same DAC and symbol options as `analyze`, and exits like
 without the heap, and .NET Framework, whose queues this version does not read,
 list the counters and threads only, with status `partial`. SOS's `threadpool -wi`
 prints every item as `[Global]`; DumpMiner names the queue that holds it, and
-the worker that owns a local queue.
+the worker that owns a local queue. A worker that exited leaves its local queue
+listed until the finalizer of its thread-local state moves the queue's items to
+the high priority queue; such a queue has no owner, and `exitedOwner` gives the
+managed ID of the worker that made it.
 
 ### `timers <dump>`
 
@@ -1176,23 +1241,44 @@ metadata token (`0x02...`; none for an array), its header, and
   its metadata token (`0x04...`): a number, Boolean, character, enum or pointer
   as its value (an enum also by its member's name), a reference as the address
   and type of the object it references, and a struct held inline as its own
-  fields, `field.inner`;
-- for an array, its elements, in storage order;
+  fields, `field.inner`, through three structs held in one another. A struct
+  that is not listed as its fields is listed whole, `kind: struct`, with a
+  `structNote` that says why: `no-fields` (its type has none, as the
+  `VoidTaskResult` of a `Task` that returns nothing), `too-deep` (it lies inside
+  three other structs, `a.b.c.d`), or `type-not-described` (the dump does not
+  describe its type);
+- for an array, its elements, in storage order; an element of an array of
+  structs as its fields, none for a struct with no fields, or with a
+  `structNote` that says why they were not read: `type-not-described`, or
+  `not-located` when the runtime does not say where the elements start;
 - for a string, its text;
 - for an exception, also its type, message, HRESULT, the stack it was thrown
   through and its inner exceptions. An exception that was never thrown, such as
   the three the runtime preallocates, has no stack;
 - for a delegate, also the methods it calls, in the order it calls them (a
   multicast delegate, such as an event with several subscribers, calls one per
-  entry of its invocation list), each with the object it calls the method on:
-  `invocationCount`, then for each `index`, the `delegate` that holds the
-  method (the delegate itself, or the entry of the list), the `method` (name,
-  signature, module, metadata token and method descriptor) and the `target`.
-  A static method has no target, unless the delegate binds it to its first
-  argument. A method the runtime does not name, such as a dynamic method
-  (`System.Reflection.Emit.DynamicMethod`, see the delegate's `_methodBase`
-  field) or a stub, has `method: null`; the delegate's `_methodPtr` and
-  `_methodPtrAux` fields still say where its code is.
+  entry of its invocation list): `invocationCount`, then for each `index`, the
+  `delegate` that holds the method (the delegate itself, or the entry of the
+  list), the `method` (name, signature, module, metadata token and method
+  descriptor), `isStatic`, and the `target`, the object the delegate holds in
+  its `_target` field. An instance method is called on its target, or, with no
+  target, on the object each call passes first. A static method with a target is
+  bound to it as its first argument, as the extension method `Enumerable.Take`
+  is bound to the sequence it extends. `isStatic` is null when the dump does not
+  say, as for a method that is not named and for one the runtime made, which has
+  no metadata. A method that is not named has `method: null` and a `methodNote`
+  that says why: `dynamic-method`, a method emitted at run time, as by
+  `Expression.Compile`, with the `dynamicMethod` the delegate records (its
+  address, its type and the name the program gave it, such as
+  `lambda_method1`); `native-function`, a delegate made for a function pointer,
+  as by `Marshal.GetDelegateForFunctionPointer`, which calls the native function
+  at `nativeFunction` through a stub the runtime made; `not-named`, when the
+  runtime names no method at the code the delegate's `_methodPtr` and
+  `_methodPtrAux` fields point to, as for a stub a heap dump lacks, and the
+  delegate records no method; or `entry-not-read`, an entry of the invocation
+  list that the dump does not hold. The Markdown report gives each method's
+  name and module, `static` for a static one, and its target: the object it is
+  called on, or the object a static method is bound to as its first argument.
 
 The header is the 32-bit word the runtime keeps in front of the object, as
 `0x` and 8 digits, decoded:
@@ -1634,11 +1720,16 @@ would, and its findings are compared with the case's labels:
   (and ruled out wrongly if the rule ruled its problem out). Recall per problem
   and for all rules counts expected labels only, so a problem that is only ever
   tolerated has no recall there.
+- Several rules can look for different causes of one problem: `memory-growth`
+  is a collection that only grows, a memory cache without a size limit or a
+  database context that lives as long as the app. A label that one of them found
+  is not a miss of the others, in their recall or as ruled out wrongly.
 - A rule that does not repeat what an earlier rule's finding already reports
   cites that finding in its `findingIds`. A label of the rule's problem whose
   subjects the cited finding names counts as found by the rule.
 - A rule that could not decide because the dump lacks data it reads, such as the
-  heap, is not scored on that case; the report counts such cases per rule as
+  heap, or because it does not read the dump's runtime, such as .NET Framework,
+  is not scored on that case; the report counts such cases per rule as
   inconclusive.
 
 The report gives precision and recall, with their 95% Wilson intervals, for all
@@ -1663,7 +1754,9 @@ Output files cannot be in a case or series folder, which holds only the inputs.
 Progress, one line per case, goes to standard error. The exit code is 0 when
 every case was analysed and every series compared completely, whatever the
 accuracy, and 1 when one was not; each case's and series' `status` and `error`
-say which. The `timing`
+say which. A case whose rules only could not decide, as some cannot on .NET
+Framework, counts as analysed: its `status` is `partial`, but no rule failed
+or was cut short. The `timing`
 section differs from run to run; ignore it when comparing reports.
 
 When the corpus has series cases (dumps of one process over time, see the
@@ -1754,8 +1847,8 @@ is installed. The name is one of:
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `object`, `roots` or `referrers` reads, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report or reach a conclusion. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely. |
-| 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, or a dump beyond what this version can measure. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `object`, `roots` or `referrers` reads, a rule could not decide because the dump lacks part of the heap or because it does not read the dump's runtime (as on .NET Framework), the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report or reach a conclusion. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely; a case whose rules only could not decide, as on .NET Framework, still counts as analysed. |
+| 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, a dump beyond what this version can measure, or DumpMiner ran out of memory. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
 ## Errors
@@ -1782,7 +1875,8 @@ program that expects JSON always gets it:
 |---|---|
 | `invalid-arguments` | An unknown option, a missing argument or a malformed value, or fewer than two dumps for `diff`. |
 | `dump-not-found` | The dump file does not exist. |
-| `dump-unreadable` | The file is not a dump, or it is damaged or cannot be opened. This includes ClrMD failing while it reads the dump: the message names the exception and the ClrMD method that threw it, and standard error has the stack trace. |
+| `dump-unreadable` | The file is empty or not a dump (it does not start with a minidump, ELF core or Mach-O core header), or it is damaged or cannot be opened. This includes ClrMD failing while it reads the dump: the message names the exception and the ClrMD method that threw it, and standard error has the stack trace. |
+| `dump-truncated` | The dump file is shorter than its own headers describe, as when a copy or download stopped early, and even its headers are cut, or what is left holds no .NET runtime. The message gives the file's size and the size its headers describe. A cut file whose runtime is listed opens instead, with that runtime's `errorCode` `dump-truncated` and exit code 1; see [Opening dumps](dump-access.md#incomplete-and-other-files). |
 | `dac-not-found` | The file given with `--dac` does not exist. |
 | `unknown-rule` | A rule given with `--rule` does not exist in this version. |
 | `corpus-not-found` | The corpus folder given to `eval` does not exist. |
@@ -1795,7 +1889,7 @@ program that expects JSON always gets it:
 | `unknown-thread` | The runtime has no thread with the managed ID given to `stack`. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
-| `resource-limit` | `retained`, `whatif`, `roots` or `referrers` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |
+| `resource-limit` | `retained`, `whatif`, `roots` or `referrers` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. Any command fails with it when DumpMiner runs out of memory or of stack space; the hint says what helps. This is a limit of the machine, not a bug. |
 | `cancelled` | The command was cancelled before it had a result. Exit code 1. |
 | `time-limit` | Opening the dump took longer than `--time-limit`. Exit code 1. |
 | `engine-crashed` | The engine process crashed while it opened the dump, usually because the DAC crashed on a damaged dump. Exit code 2. |

@@ -112,10 +112,15 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
             Assert.DoesNotContain(Path.GetDirectoryName(source)!, text, StringComparison.OrdinalIgnoreCase);
             if (result.IsError == true)
             {
-                // A structured error is an answer; an internal error is a bug, damaged input or not.
+                // A structured error is an answer; an internal error is a bug, damaged input or not, and so is blaming
+                // the arguments of a call that names an existing dump.
                 ErrorReport error = JsonSerializer.Deserialize(text, AnalysisJsonContext.Default.ErrorReport)!;
                 TestContext.Current.TestOutputHelper?.WriteLine($"{tool}: {error.Error.Code}: {error.Error.Message}");
                 Assert.NotEqual(ErrorCode.InternalError, error.Error.Code);
+                if (tool == "open_dump")
+                {
+                    Assert.NotEqual(ErrorCode.InvalidArguments, error.Error.Code);
+                }
             }
             else
             {

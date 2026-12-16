@@ -278,6 +278,12 @@ public sealed record ObjectField
     public required ObjectValueKind Kind { get; init; }
 
     /// <summary>
+    /// Why the fields of a struct field are not listed, for a field of kind <c>struct</c>; null for any other field. The
+    /// fields of every other struct a field holds are listed in its place, as <c>field.inner</c>.
+    /// </summary>
+    public required StructNote? StructNote { get; init; }
+
+    /// <summary>
     /// A value field's value as invariant text: <c>true</c> or <c>false</c>, a decimal integer, a floating-point number
     /// that reads back to the same value, the character itself (<c>U+XXXX</c> for a control character or half of a
     /// surrogate pair), or <c>0x</c> hexadecimal for a pointer or native integer; null for a reference or a struct,
@@ -312,11 +318,40 @@ public enum ObjectValueKind
     Value,
 
     /// <summary>
-    /// A struct. An array element of this kind has the struct's fields in <see cref="ArrayElement.Fields"/>. A field of
-    /// this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe
-    /// its type; the fields of other structs a field holds are listed in its place, as <c>field.inner</c>.
+    /// A struct. An array element of this kind has the struct's fields in <see cref="ArrayElement.Fields"/>, unless its
+    /// <see cref="ArrayElement.StructNote"/> says why not. A field of this kind is a struct whose fields are not
+    /// listed, and its <see cref="ObjectField.StructNote"/> says why; the fields of other structs a field holds are
+    /// listed in its place, as <c>field.inner</c>.
     /// </summary>
     Struct,
+}
+
+/// <summary>
+/// Why the fields of a struct held inline are not listed. New values may be added; treat an unknown one as "not listed".
+/// </summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<StructNote>))]
+public enum StructNote
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>
+    /// The struct's type has no instance fields, as the runtime describes it, such as
+    /// <c>System.Threading.Tasks.VoidTaskResult</c>: there is nothing to list.
+    /// </summary>
+    NoFields,
+
+    /// <summary>
+    /// The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed:
+    /// <c>a.b.c.d</c>, where <c>a</c>, <c>b</c> and <c>c</c> are structs, lists no fields of <c>d</c>.
+    /// </summary>
+    TooDeep,
+
+    /// <summary>The dump does not describe the struct's type, so where its fields are and what they hold is not known.</summary>
+    TypeNotDescribed,
+
+    /// <summary>The runtime does not say where the elements of the array start, so the struct, an element, was not read.</summary>
+    NotLocated,
 }
 
 /// <summary>Elements of an array, in storage order, which for an array of several dimensions is row by row.</summary>
@@ -347,8 +382,18 @@ public sealed record ArrayElement
     /// <summary>The type of the object a reference element references; null when there is none.</summary>
     public required string? ObjectType { get; init; }
 
-    /// <summary>The fields of a struct element; null for other elements.</summary>
+    /// <summary>
+    /// The fields of a struct element, none for a struct without fields; null for other elements, and when
+    /// <see cref="StructNote"/> says why they were not read.
+    /// </summary>
     public required IReadOnlyList<ObjectField>? Fields { get; init; }
+
+    /// <summary>
+    /// Why <see cref="Fields"/> lists nothing, for a struct element: its type has no fields (<c>no-fields</c>, with
+    /// <see cref="Fields"/> empty), the dump does not describe its type, or the runtime does not say where the elements
+    /// are; null when the fields are listed, and for other elements.
+    /// </summary>
+    public required StructNote? StructNote { get; init; }
 }
 
 /// <summary>The text of a string.</summary>

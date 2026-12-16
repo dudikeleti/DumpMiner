@@ -10,7 +10,7 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// What completed rules have reported so far in one analysis, and the indexes they share. Dispose it to release the
-/// dominator tree's memory-mapped arrays.
+/// dominator tree's memory-mapped arrays, unless they are an engine's (<see cref="AnalysisState(DumpSummary, ClrRuntime, HeapMeasurements, CancellationToken)"/>).
 /// </summary>
 internal sealed class AnalysisState : IDisposable
 {
@@ -19,6 +19,7 @@ internal sealed class AnalysisState : IDisposable
     private readonly Lazy<LockTable> _locks;
     private readonly Lazy<CrashRecord> _crash;
     private readonly Lazy<IReadOnlyDictionary<ulong, DispatchedException>?> _dispatched;
+    private readonly Lazy<IReadOnlyList<FatalError>> _fatalErrors;
     private readonly Lazy<HeapGraph> _heap;
     private readonly Lazy<HeapInstances> _instances;
     private readonly Lazy<HeapDominators> _dominators;
@@ -28,6 +29,7 @@ internal sealed class AnalysisState : IDisposable
     private readonly Lazy<(MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed)> _memory;
     private readonly Lazy<DumpMemoryMap?> _memoryMap;
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
+    private readonly HeapMeasurements? _shared;
 
     public AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
         : this(dump, runtime, synchronizationContexts: null, cancellationToken)
@@ -35,11 +37,21 @@ internal sealed class AnalysisState : IDisposable
     }
 
     /// <summary>
+    /// An analysis that takes the marked heap and its dominators from <paramref name="heap"/>, which keeps them for the
+    /// requests that follow, and builds them there if no request has.
+    /// </summary>
+    public AnalysisState(DumpSummary dump, ClrRuntime runtime, HeapMeasurements heap, CancellationToken cancellationToken)
+        : this(dump, runtime, synchronizationContexts: null, cancellationToken, shared: heap)
+    {
+    }
+
+    /// <summary>
     /// A test seam: <paramref name="synchronizationContexts"/> can create an index that reads less of the dump, and
     /// <paramref name="traces"/> can supply activities without reading the dump.
     /// </summary>
-    internal AnalysisState(DumpSummary dump, ClrRuntime runtime, Func<SynchronizationContexts>? synchronizationContexts, CancellationToken cancellationToken, Func<ThreadTraces>? traces = null)
+    internal AnalysisState(DumpSummary dump, ClrRuntime runtime, Func<SynchronizationContexts>? synchronizationContexts, CancellationToken cancellationToken, Func<ThreadTraces>? traces = null, HeapMeasurements? shared = null)
     {
+        _shared = shared;
         Dump = dump;
         HeapState = HeapState.Of(dump);
         Runtime = runtime;
@@ -47,9 +59,10 @@ internal sealed class AnalysisState : IDisposable
         _locks = new(() => new LockTable(runtime, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
-        _heap = new(() => new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
+        _fatalErrors = new(() => Analysis.FatalErrors.Find(Crash, Stacks, ExceptionOf, cancellationToken), LazyThreadSafetyMode.None);
+        _heap = new(() => shared?.Heap(cancellationToken) ?? new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _instances = new(() => new HeapInstances(runtime.Heap, cancellationToken), LazyThreadSafetyMode.None);
-        _dominators = new(() => HeapDominators.Compute(_heap.Value, cancellationToken), LazyThreadSafetyMode.None);
+        _dominators = new(() => shared?.Dominators(cancellationToken) ?? HeapDominators.Compute(_heap.Value, cancellationToken), LazyThreadSafetyMode.None);
         _threadObjects = new(() => ThreadObjects.Read(runtime, runtime.EnumerateHandles(), cancellationToken), LazyThreadSafetyMode.None);
         _synchronizationContexts = new(
             synchronizationContexts ?? (() => new SynchronizationContexts(runtime, _threadObjects.Value, SynchronizationContexts.Waiters, cancellationToken)),
@@ -78,9 +91,13 @@ internal sealed class AnalysisState : IDisposable
 
     public LockTable Locks => _locks.Value;
 
-    public CrashRecord Crash => _crash.Value;
+    /// <summary>What the dump records of a crash: as the dump's file says, or, in a test, as the test says.</summary>
+    public CrashRecord Crash { get => _crash.Value; internal init => _crash = new(value); }
 
     public IReadOnlyDictionary<ulong, DispatchedException>? Dispatched => _dispatched.Value;
+
+    /// <summary>The threads on which the runtime ended the process without an exception that code threw; in a test, as the test says.</summary>
+    public IReadOnlyList<FatalError> FatalErrors { get => _fatalErrors.Value; internal init => _fatalErrors = new(value); }
 
     /// <summary>
     /// The exception a live thread is throwing, as one evidence instance however many rules cite it: the one the runtime
@@ -151,7 +168,7 @@ internal sealed class AnalysisState : IDisposable
 
     public void Dispose()
     {
-        if (_dominators.IsValueCreated)
+        if (_shared is null && _dominators.IsValueCreated)
         {
             _dominators.Value.Dispose();
         }
