@@ -361,15 +361,10 @@ public static class WhatIfAnalysis
             .Where(type => type.Bytes >= options.MinBytes)
             .OrderByDescending(type => type.Bytes)
             .ThenBy(type => type.Type, StringComparer.Ordinal)];
-        int total = types.Count;
-        if (options.Top > 0 && types.Count > options.Top)
-        {
-            types.RemoveRange(options.Top, types.Count - options.Top);
-        }
-
+        (List<FreedType> listed, ListPage page) = ListPage.Take(types, options.Skip, options.Top);
         return (
             new HeapTotals(cutting.Before.LiveObjects - freedObjects, after.LiveBytes),
-            new FreedObjects(freedObjects, freedBytes, new FreedTypes(total, types.Count < total, types)));
+            new FreedObjects(freedObjects, freedBytes, new FreedTypes(page.Total, page.Skip, page.Truncated, listed)));
     }
 
     private static bool Get(ulong[] bits, int index) => (bits[index >> 6] & (1UL << (index & 63))) != 0;

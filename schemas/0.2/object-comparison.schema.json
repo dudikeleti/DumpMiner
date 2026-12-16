@@ -870,6 +870,18 @@
           "description": "Number of elements of the second array.",
           "type": "integer"
         },
+        "total": {
+          "description": "Number of elements that differ or could not be compared, those before the element offset included.",
+          "type": "integer"
+        },
+        "skip": {
+          "description": "Number of them before the element offset, left out of Items; at most Total.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "Whether more of them follow Items.",
+          "type": "boolean"
+        },
         "nextElement": {
           "description": "The index the next differing element is at, to pass as the element offset; null when none follows Items.",
           "type": [
@@ -1226,6 +1238,9 @@
       "required": [
         "leftLength",
         "rightLength",
+        "total",
+        "skip",
+        "truncated",
         "nextElement",
         "items"
       ]

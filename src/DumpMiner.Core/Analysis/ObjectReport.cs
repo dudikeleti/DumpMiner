@@ -355,11 +355,12 @@ public enum StructNote
 }
 
 /// <summary>Elements of an array, in storage order, which for an array of several dimensions is row by row.</summary>
-/// <param name="Length">Number of elements.</param>
 /// <param name="ElementType">Full name of the element type; null when the dump does not describe it.</param>
+/// <param name="Total">Number of elements: the array's length.</param>
+/// <param name="Skip">Number of elements before the first of <see cref="Items"/>; at most <see cref="Total"/>.</param>
 /// <param name="Truncated">Whether elements follow the last of <see cref="Items"/>; false when they were withheld.</param>
 /// <param name="Items">The elements read; none when they were withheld.</param>
-public sealed record ArrayElements(int Length, string? ElementType, bool Truncated, IReadOnlyList<ArrayElement> Items);
+public sealed record ArrayElements(string? ElementType, int Total, int Skip, bool Truncated, IReadOnlyList<ArrayElement> Items);
 
 /// <summary>An element of an array.</summary>
 public sealed record ArrayElement

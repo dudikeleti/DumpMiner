@@ -47,7 +47,7 @@ const referrers = (
 const object = (fields: { name: string; address: string | null; objectType: string | null }[], elements: unknown[] | null = null, truncated = false) =>
     ({
         fields: fields.map((f) => ({ ...f, kind: 'reference' })),
-        elements: elements === null ? null : { length: elements.length, elementType: null, truncated, items: elements },
+        elements: elements === null ? null : { elementType: null, total: elements.length, skip: 0, truncated, items: elements },
     }) as unknown as ObjectReport;
 
 const edges = (graph: RefGraph) => graph.edges.map(({ edge }) => `${edge.from} > ${edge.to}${edge.label === null ? '' : ` ${edge.label}`}`);
