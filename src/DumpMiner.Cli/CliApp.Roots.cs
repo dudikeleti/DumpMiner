@@ -22,6 +22,7 @@ internal sealed partial class CliApp
         format.AcceptOnlyFromAmong(Markdown, JsonFormat);
         var json = new Option<bool>("--json") { Description = "Same as --format json." };
         var output = new Option<FileInfo?>("--output", "-o") { Description = "Write the report to this file instead of standard output." };
+        var skip = NonNegative("--skip", "Leave out this many of the nearest roots first.", 0);
         var maxPaths = NonNegative("--max-paths", "Show at most this many roots, each with its shortest chain; 0 shows all.", RootPathOptions.DefaultMaxPaths);
         var maxSteps = NonNegative("--max-steps", "Show at most this many steps of each chain, those nearest the root and the object; 0 shows all.", RootPathOptions.DefaultMaxSteps);
 
@@ -32,6 +33,7 @@ internal sealed partial class CliApp
             format,
             json,
             output,
+            skip,
             maxPaths,
             maxSteps,
         };
@@ -42,7 +44,7 @@ internal sealed partial class CliApp
 
         command.SetAction(parse =>
         {
-            var options = new RootPathOptions { MaxPaths = parse.GetValue(maxPaths), MaxSteps = parse.GetValue(maxSteps) };
+            var options = new RootPathOptions { Skip = parse.GetValue(skip), MaxPaths = parse.GetValue(maxPaths), MaxSteps = parse.GetValue(maxSteps) };
             ulong start = parse.GetValue(address);
             return ReadDump(
                 parse.GetRequiredValue(dump),

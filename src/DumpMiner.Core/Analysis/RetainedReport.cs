@@ -64,9 +64,10 @@ public sealed record RetainedHeap(long LiveObjects, long LiveBytes, int RootCoun
 
 /// <summary>Roots, largest retained size first.</summary>
 /// <param name="Total">Number of roots that retain at least the minimum.</param>
-/// <param name="Truncated">Whether <see cref="Items"/> holds fewer than <see cref="Total"/>.</param>
-/// <param name="Items">The roots.</param>
-public sealed record RetainedRoots(int Total, bool Truncated, IReadOnlyList<RetainedRoot> Items);
+/// <param name="Skip">Number of roots before the first of <see cref="Items"/>; at most <see cref="Total"/>.</param>
+/// <param name="Truncated">Whether roots follow the last of <see cref="Items"/>.</param>
+/// <param name="Items">The roots listed.</param>
+public sealed record RetainedRoots(int Total, int Skip, bool Truncated, IReadOnlyList<RetainedRoot> Items);
 
 /// <summary>A root and the bytes that it alone keeps alive.</summary>
 /// <param name="Kind">The kind of root.</param>
@@ -83,9 +84,10 @@ public sealed record RetainedRoot(RootKind Kind, string Name, long RetainedBytes
 /// How the signatures were computed. Signatures of two reports can be compared only when this is the same.
 /// </param>
 /// <param name="Total">Number of owners that retain at least the minimum.</param>
-/// <param name="Truncated">Whether <see cref="Items"/> holds fewer than <see cref="Total"/>.</param>
-/// <param name="Items">The owners. An owner's parent may be missing when the list is truncated.</param>
-public sealed record RetainedOwners(string SignatureVersion, int Total, bool Truncated, IReadOnlyList<RetainedOwner> Items);
+/// <param name="Skip">Number of owners before the first of <see cref="Items"/>; at most <see cref="Total"/>.</param>
+/// <param name="Truncated">Whether owners follow the last of <see cref="Items"/>.</param>
+/// <param name="Items">The owners listed. An owner's parent is listed before it, on this page or an earlier one.</param>
+public sealed record RetainedOwners(string SignatureVersion, int Total, int Skip, bool Truncated, IReadOnlyList<RetainedOwner> Items);
 
 /// <summary>
 /// A root and a chain of types by which it keeps objects alive, found by grouping the dominator tree of the heap by
@@ -132,6 +134,9 @@ public sealed record RetainedOptions
 
     /// <summary>Default <see cref="Top"/>.</summary>
     public const int DefaultTop = 50;
+
+    /// <summary>Roots and owners left out before those listed, the largest; as many of each.</summary>
+    public int Skip { get; init; }
 
     /// <summary>Most roots and most owners listed; 0 for all.</summary>
     public int Top { get; init; } = DefaultTop;

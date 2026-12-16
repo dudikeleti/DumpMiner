@@ -48,6 +48,7 @@
   "unscannedThreadStacks": 0,
   "roots": {
     "total": 2,
+    "skip": 0,
     "truncated": false,
     "items": [
       {

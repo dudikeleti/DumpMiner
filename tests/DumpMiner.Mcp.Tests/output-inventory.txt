@@ -28,7 +28,8 @@ ArrayElement.objectType                  dump-name
 ArrayElement.structNote                  generated
 ArrayElement.value                       dump-name        # the elements of arrays of numbers, characters and Booleans are withheld like dump-contents
 ArrayElements.elementType                dump-name
-ArrayElements.length                     dump-name
+ArrayElements.skip                       generated
+ArrayElements.total                      dump-name
 ArrayElements.truncated                  generated
 AsyncAwaiter.address                     dump-name
 AsyncAwaiter.field                       dump-name
@@ -134,13 +135,14 @@ DecompileView.status                     generated
 DecompileView.target                     generated        # the target the caller gave
 DecompilerInfo.name                      generated
 DecompilerInfo.version                   generated
-DelegateCalls.invocationCount            dump-name
-DelegateCalls.truncated                  generated
 DelegateInvocation.delegate              dump-name
 DelegateInvocation.index                 generated
 DelegateInvocation.isStatic              generated
 DelegateInvocation.methodNote            generated
 DelegateInvocation.nativeFunction        dump-name
+DelegateInvocations.skip                 generated
+DelegateInvocations.total                dump-name
+DelegateInvocations.truncated            generated
 DiffDumpView.compared                    generated
 DiffDumpView.handle                      generated
 DiffDumpView.liveBytes                   generated
@@ -175,6 +177,9 @@ DynamicMethodRef.type                    dump-name
 ElementComparison.leftLength             dump-name
 ElementComparison.nextElement            generated
 ElementComparison.rightLength            dump-name
+ElementComparison.skip                   generated
+ElementComparison.total                  dump-name
+ElementComparison.truncated              generated
 ElementDifference.equal                  generated
 ElementDifference.index                  generated
 ErrorDetail.code                         generated
@@ -286,6 +291,7 @@ FreedObjects.objects                     generated
 FreedType.bytes                          generated
 FreedType.objects                        generated
 FreedType.type                           dump-name
+FreedTypes.skip                          generated
 FreedTypes.total                         generated
 FreedTypes.truncated                     generated
 GCHandleEntry.address                    dump-name
@@ -718,6 +724,7 @@ RetainedOwner.retainedBytes              generated
 RetainedOwner.shallowBytes               generated
 RetainedOwner.signature                  generated
 RetainedOwners.signatureVersion          generated
+RetainedOwners.skip                      generated
 RetainedOwners.total                     generated
 RetainedOwners.truncated                 generated
 RetainedRoot.kind                        generated

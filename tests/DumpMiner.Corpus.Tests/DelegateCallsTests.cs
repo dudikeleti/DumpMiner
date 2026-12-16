@@ -31,17 +31,17 @@ public sealed class DelegateCallsTests
         foreach (ClrObject @delegate in delegates.GroupBy(d => d.Type!.MethodTable).SelectMany(g => g.Take(2)).Concat(multicast))
         {
             long count = OpenDump.InvocationCount(@delegate);
-            DelegateCalls all = Read(session, @delegate.Address, new ObjectOptions { MaxElements = 0 }).Delegate!;
-            Assert.Equal((count, false), (all.InvocationCount, all.Truncated));
-            Assert.Equal(Enumerable.Range(0, (int)count), all.Invocations.Select(i => i.Index));
+            DelegateInvocations all = Read(session, @delegate.Address, new ObjectOptions { MaxElements = 0 }).Delegate!.Invocations;
+            Assert.Equal((count, 0, false), (all.Total, all.Skip, all.Truncated));
+            Assert.Equal(Enumerable.Range(0, (int)count), all.Items.Select(i => i.Index));
             if (count == 1)
             {
-                Assert.Equal(Hex.Address(@delegate.Address), Assert.Single(all.Invocations).Delegate);
+                Assert.Equal(Hex.Address(@delegate.Address), Assert.Single(all.Items).Delegate);
             }
 
             // Every invocation names its own delegate, and a target only when the delegate holds another object. A
             // method that is not named comes with the reason, and the DynamicMethod or the native function it calls.
-            foreach (DelegateInvocation invocation in all.Invocations)
+            foreach (DelegateInvocation invocation in all.Items)
             {
                 ClrObject entry = session.Runtime!.Heap.GetObject(Convert.ToUInt64(invocation.Delegate, 16));
                 ClrObject held = entry.ReadObjectField("_target");
@@ -51,9 +51,9 @@ public sealed class DelegateCallsTests
                 Assert.True(invocation.MethodNote != DelegateMethodNote.DynamicMethod || invocation.DynamicMethod is not null, $"{invocation.Delegate} gives no DynamicMethod.");
             }
 
-            DelegateCalls page = Read(session, @delegate.Address, new ObjectOptions { ElementOffset = 1, MaxElements = 2 }).Delegate!;
-            Assert.Equal(all.Invocations.Skip(1).Take(2), page.Invocations);
-            Assert.Equal(count > 3, page.Truncated);
+            DelegateInvocations page = Read(session, @delegate.Address, new ObjectOptions { ElementOffset = 1, MaxElements = 2 }).Delegate!.Invocations;
+            Assert.Equal(all.Items.Skip(1).Take(2), page.Items);
+            Assert.Equal((count, (int)Math.Min(1, count), count > 3), (page.Total, page.Skip, page.Truncated));
         }
 
         ClrObject other = dump.AllObjects().First(o => o is { IsValid: true, IsFree: false, Type: { IsArray: false, IsString: false } type } && !OpenDump.IsDelegate(type));
@@ -75,13 +75,13 @@ public sealed class DelegateCallsTests
             ? dump.StaticObject(retainedBy)
             : dump.StaticObject(corpusCase.Facts["root"]!.GetValue<string>()).ReadObjectField(OpenDump.SplitMember(retainedBy).Member);
 
-        DelegateCalls calls = Read(session, @event.Address, new ObjectOptions { MaxElements = 0 }).Delegate!;
-        Assert.Equal(leaked, calls.InvocationCount);
+        DelegateInvocations calls = Read(session, @event.Address, new ObjectOptions { MaxElements = 0 }).Delegate!.Invocations;
+        Assert.Equal(leaked, calls.Total);
         HashSet<string> subscribers = [.. dump.Objects(leakedType).Select(o => Hex.Address(o.Address))];
-        Assert.Equal(subscribers, calls.Invocations.Select(i => i.Target!.Address).ToHashSet());
-        Assert.All(calls.Invocations, i => Assert.Equal(leakedType, i.Target!.Type));
+        Assert.Equal(subscribers, calls.Items.Select(i => i.Target!.Address).ToHashSet());
+        Assert.All(calls.Items, i => Assert.Equal(leakedType, i.Target!.Type));
         // Each subscriber handles the event with a method of its own type, and all with the same one.
-        MethodRef method = Assert.Single(calls.Invocations.Select(i => i.Method!).Distinct());
+        MethodRef method = Assert.Single(calls.Items.Select(i => i.Method!).Distinct());
         Assert.StartsWith(leakedType + ".", method.Name, StringComparison.Ordinal);
         Assert.Equal(leakedType, session.Runtime!.GetMethodByHandle(Convert.ToUInt64(method.MethodDesc, 16))!.Type.Name);
     }
@@ -100,9 +100,9 @@ public sealed class DelegateCallsTests
         {
             string field = held!["field"]!.GetValue<string>();
             JsonArray calls = held["calls"]!.AsArray();
-            DelegateCalls read = Read(session, dump.StaticObject(field).Address, new ObjectOptions { MaxElements = 0 }).Delegate!;
-            Assert.Equal(calls.Count, read.InvocationCount);
-            foreach ((JsonNode? call, DelegateInvocation invocation) in calls.Zip(read.Invocations))
+            DelegateInvocations read = Read(session, dump.StaticObject(field).Address, new ObjectOptions { MaxElements = 0 }).Delegate!.Invocations;
+            Assert.Equal(calls.Count, read.Total);
+            foreach ((JsonNode? call, DelegateInvocation invocation) in calls.Zip(read.Items))
             {
                 string? method = call!["method"]?.GetValue<string>();
                 (bool?, string?) expected = (call["isStatic"]?.GetValue<bool>(), call["targetType"]?.GetValue<string>());

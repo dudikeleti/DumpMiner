@@ -45,7 +45,8 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   `compare-objects`, `roots`, `referrers`, `handles`, `finalizer`, `segments`,
   `exceptions`, `runtime`, `whatis`, `modules` (and `--extract` to write them
   back as files), `method` (IL and native code), `decompile` (C#) and
-  `metadata` (`docs/cli.md`).
+  `metadata` (`docs/cli.md`). Every list that options page through has one
+  shape in JSON, its `items` with `total`, `skip` and `truncated`.
 - Memory: `memory` shows where the process's memory goes, each byte counted
   once; `retained` shows what keeps the heap alive, by root and by owner;
   `whatif` shows what removing some references would free; `diff` compares

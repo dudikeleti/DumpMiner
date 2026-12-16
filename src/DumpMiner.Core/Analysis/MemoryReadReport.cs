@@ -392,8 +392,8 @@ public sealed record MemoryReadReport
         DumpMemoryMap? map = session.MemoryMap;
         (ulong Base, ulong End, string File)[] images =
         [
-            .. session.Target.EnumerateModules().Where(static m => m.ImageSize > 0)
-                .Select(static m => (m.ImageBase, m.ImageBase + (ulong)m.ImageSize, ModuleExtractor.FileNameOf(m.FileName ?? Hex.Address(m.ImageBase)))),
+            .. session.Target.EnumerateModules().Select(m => (Module: m, Size: ModuleImage.Size(m, session.Target.DataReader))).Where(static m => m.Size > 0)
+                .Select(static m => (m.Module.ImageBase, m.Module.ImageBase + m.Size, ModuleExtractor.FileNameOf(m.Module.FileName ?? Hex.Address(m.Module.ImageBase)))),
         ];
         List<MemoryGap> described = [];
         foreach (AddressRange gap in gaps)

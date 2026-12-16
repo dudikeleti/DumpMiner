@@ -125,6 +125,24 @@ public sealed class RootsCommandTests
         Assert.Contains($"- Frame {holding[0].Index}, ", markdown, StringComparison.Ordinal);
     }
 
+    // Both threads of the deadlock hold its first lock on their stacks: two roots, at one step each.
+    [Fact]
+    public void Skip_leaves_out_the_nearest_roots_and_says_so()
+    {
+        string dump = CorpusDump("deadlock.net11.0");
+        var (_, locksJson, _) = Run("locks", dump, "--offline", "--json");
+        string lockObject = JsonSerializer.Deserialize(locksJson, AnalysisJsonContext.Default.LockReport)!.Locks.Items[0].LockObject.Address;
+
+        RootPaths all = Read(dump, lockObject, "--max-paths", "0", "--offline").Roots!;
+        RootPaths page = Read(dump, lockObject, "--skip", "1", "--max-paths", "1", "--offline").Roots!;
+        RootPaths past = Read(dump, lockObject, "--skip", "1000", "--offline").Roots!;
+
+        Assert.True(all.Total >= 2, $"{all.Total} roots");
+        Assert.Equal((all.Total, 1, all.Total > 2), (page.Total, page.Skip, page.Truncated));
+        Assert.Equal(all.Items.Skip(1).Take(1).Select(p => (p.Root, p.Signature)), page.Items.Select(p => (p.Root, p.Signature)));
+        Assert.Equal((all.Total, 0, false), (past.Skip, past.Items.Count, past.Truncated));
+    }
+
     private static RootPathReport Read(string dump, string address, params string[] options)
     {
         var (exitCode, json, error) = Run(["roots", dump, address, "--json", .. options]);
