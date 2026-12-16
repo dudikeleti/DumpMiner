@@ -53,7 +53,12 @@ internal static class NativeStack
         // ClrMD finds no method for the code of a dynamic method, such as a compiled regular expression's, which lies
         // outside every module; the runtime's walk lists its frames all the same, at that code.
         HashSet<ulong> managedInstructions = [.. frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => f.InstructionPointer)];
-        bool IsManaged(ulong address) => managedInstructions.Contains(address) || runtime?.GetMethodByInstructionPointer(address) is not null;
+        // A call to a method goes through its precode, a stub of the runtime in no module that jumps to the method's code,
+        // or to the runtime to compile it, and keeps nothing on the stack. ClrMD names the method at a precode's address
+        // as if it were the method's code, and its lookup there can crash the runtime's library, so a precode is told
+        // apart first.
+        bool IsManaged(ulong address) =>
+            managedInstructions.Contains(address) || runtime is not null && !ClrCode.InPrecodeHeap(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null;
 
         List<(X64Registers Registers, NativeFrameSource Source, int After)> starts = [];
         byte[] buffer = new byte[Marshal.SizeOf<AMD64Context>()];
@@ -148,19 +153,28 @@ internal static class NativeStack
                 {
                     signalStack = signalStack is (var low, var high) ? (Math.Min(low, sp), Math.Max(high, sp)) : (sp, sp);
                 }
-                if (module is null)
+
+                UnwindStep step;
+                if (module is null && runtime is not null && ClrCode.InPrecodeHeap(runtime, ip))
+                {
+                    // A thread stopped in a precode, as when it called a method that was not compiled yet.
+                    step = UnwindStep.ReturnAddress(registers.Clone(), stack, NativeFrameSource.LeafFunction);
+                }
+                else if (module is null)
                 {
                     Note(UnwindNote.NotInModule);
                     return;
                 }
-
-                if (module.Unwind is not { } table)
+                else if (module.Unwind is not { } table)
                 {
                     Note(module.FileMissing ? UnwindNote.ImageNotFound : UnwindNote.NoUnwindInfo);
                     return;
                 }
+                else
+                {
+                    step = table.Unwind(registers, stack);
+                }
 
-                UnwindStep step = table.Unwind(registers, stack);
                 if (step.EndOfStack)
                 {
                     return;
@@ -168,7 +182,7 @@ internal static class NativeStack
 
                 if (step.Caller is not { } caller)
                 {
-                    Note(step.Stop is UnwindNote.NoUnwindInfo or UnwindNote.UnwindInfoUnreadable && module.FileMissing ? UnwindNote.ImageNotFound : step.Stop ?? UnwindNote.UnwindInfoUnreadable);
+                    Note(step.Stop is UnwindNote.NoUnwindInfo or UnwindNote.UnwindInfoUnreadable && module is { FileMissing: true } ? UnwindNote.ImageNotFound : step.Stop ?? UnwindNote.UnwindInfoUnreadable);
                     return;
                 }
 
