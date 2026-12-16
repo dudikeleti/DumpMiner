@@ -231,7 +231,7 @@ function Fields({ fields }: { fields: readonly ObjectField[] }) {
     return (
         <section aria-labelledby="fields">
             <h3 id="fields">Fields</h3>
-            {fields.length === 0 ? <p className="mute">It has no fields.</p> : <FieldTable fields={fields} />}
+            {fields.length === 0 ? <p className="mute">It has no fields.</p> : <FieldTable fields={fields} label="Fields" />}
         </section>
     );
 }
@@ -240,10 +240,13 @@ function Fields({ fields }: { fields: readonly ObjectField[] }) {
  * The fields of an object, or of a struct in an array. A struct of the base library, such as a decimal or a DateTime,
  * reads as one value; Expert also lists its fields as the struct stores them.
  */
-function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
+function FieldTable({ fields, label }: { fields: readonly ObjectField[]; label?: string }) {
     const expert = useExpert();
+    // A table of its own scrolls sideways on a narrow window, so the keyboard reaches it; a struct's fields inside an
+    // element's row scroll with the elements.
+    const region = label === undefined ? {} : { role: 'region', 'aria-label': label, tabIndex: 0 };
     return (
-        <div className="table-wrap">
+        <div className="table-wrap" {...region}>
             <table className="changes explore-table fields">
                 <thead>
                     <tr>
@@ -435,7 +438,7 @@ function ElementTable({ items }: { items: readonly ArrayElement[] }) {
     }
 
     return (
-        <div className="table-wrap">
+        <div className="table-wrap" role="region" aria-label="Elements" tabIndex={0}>
             <table className="changes explore-table elements">
                 <thead>
                     <tr>

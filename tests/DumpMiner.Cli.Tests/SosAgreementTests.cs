@@ -328,8 +328,10 @@ public sealed partial class SosAgreementTests
                 {
                     Match parameter = SosParameter().Match(line);
                     // On a Windows heap dump SOS can name a parameter that the library reads no name for in DumpMiner.
+                    // A method emitted at run time (no module, as for hostile-names) can define a parameter without a
+                    // name: SOS then prints an empty name, or a stray one ("a" in one Linux run), and DumpMiner none.
                     Assert.True(
-                        parameter.Groups["name"].Value == (variable.Name ?? string.Empty) || variable.Name is null && windows,
+                        parameter.Groups["name"].Value == (variable.Name ?? string.Empty) || variable.Name is null && (windows || frame.Module is null),
                         $"{where}: SOS printed {line}, DumpMiner read {variable}");
                     AssertSame(where, line, parameter, variable);
                 }
