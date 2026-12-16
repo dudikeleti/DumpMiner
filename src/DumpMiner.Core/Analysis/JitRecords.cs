@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -59,7 +60,9 @@ internal sealed record JitRecords(
                 DacJitKind.Interpreter => NativeCodeMaker.Interpreter,
                 _ => null,
             },
-            Hex.Address(header.GCInfo));
+            Hex.Address(header.GCInfo),
+            StopPoints(session, dac, runtime, header, out string? stopPointsNote),
+            stopPointsNote);
         const string HeaderMissing = "The dump lacks the header the runtime keeps of the method's native code.";
         if (dac.ExceptionClauses(start) is not { } clauses)
         {
@@ -121,5 +124,43 @@ internal sealed record JitRecords(
         }
 
         return loaded.TryGetValue(clause.CatchToken, out ulong found) && runtime.Heap.GetTypeByMethodTable(found)?.Name is { } name ? name : ILNames.Token(clause.CatchToken);
+    }
+
+    // Where the code's GC information lets the runtime stop it, at addresses of the code: offsets count through it as if
+    // its rarely run part followed the rest at once, so a range across the end of the hot part is split in two.
+    private static GCStopPoints? StopPoints(DumpSession session, DacProcess dac, ClrRuntime runtime, DacCodeHeader header, out string? note)
+    {
+        Architecture architecture = runtime.DataTarget.DataReader.Architecture;
+        if (architecture is not (Architecture.X64 or Architecture.Arm64))
+        {
+            note = $"DumpMiner reads the GC information of x64 and Arm64 code, and this is {architecture} code.";
+            return null;
+        }
+
+        if (GcInfoHeader.VersionOf(session, runtime) is not { } version)
+        {
+            note = "The runtime's version, which sets the format of its GC information, is not known.";
+            return null;
+        }
+
+        GcInfoReading reading = GcInfoHeader.Read(dac.Read, header.GCInfo, architecture, version);
+        if (reading.Header is not { } gc)
+        {
+            note = reading.Missing
+                ? "Neither the dump nor the module's file holds the GC information."
+                : "The GC information does not read as GC information of this runtime's format.";
+            return null;
+        }
+
+        uint hotSize = header.HotSize > 0 ? header.HotSize : header.Size;
+        bool split = header.ColdSize > 0 && header.ColdStart != 0;
+        string At(uint offset) => Hex.Address(offset < hotSize || !split ? header.Start + offset : header.ColdStart + (offset - hotSize));
+        string End(uint offset) => Hex.Address(offset <= hotSize || !split ? header.Start + offset : header.ColdStart + (offset - hotSize));
+        note = null;
+        return new GCStopPoints(
+            [.. gc.SafePoints.Select(At)],
+            [.. gc.InterruptibleRanges.SelectMany(r => split && r.Start < hotSize && r.End > hotSize
+                ? (CodeRange[])[new CodeRange(At(r.Start), End(hotSize)), new CodeRange(Hex.Address(header.ColdStart), End(r.End))]
+                : [new CodeRange(At(r.Start), End(r.End))])]);
     }
 }

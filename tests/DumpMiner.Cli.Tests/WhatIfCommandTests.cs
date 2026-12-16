@@ -46,6 +46,26 @@ public sealed class WhatIfCommandTests
     }
 
     [Fact]
+    public void Skip_leaves_out_the_types_that_free_the_most()
+    {
+        WhatIfReport all = WhatIf("--min-bytes", "0", "--top", "0");
+        WhatIfReport page = WhatIf("--min-bytes", "0", "--skip", "1");
+
+        FreedTypes types = page.Freed!.Types;
+        Assert.True(all.Freed!.Types.Total > 1, $"{all.Freed.Types.Total} freed types");
+        Assert.Equal((all.Freed.Types.Total, 1), (types.Total, types.Skip));
+        Assert.Equal(all.Freed.Types.Items.Skip(1), types.Items);
+        Assert.Equal((all.Owners!.Total, Math.Min(1, all.Owners.Total)), (page.Owners!.Total, page.Owners.Skip));
+
+        static WhatIfReport WhatIf(params string[] options)
+        {
+            var (exitCode, json, _) = Run(["whatif", CorpusDump("dump.dmp"), "--cut", $"root:{CacheField}", "--json", .. options]);
+            Assert.Equal(CliApp.Success, exitCode);
+            return JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.WhatIfReport)!;
+        }
+    }
+
+    [Fact]
     public void The_markdown_report_shows_what_is_freed()
     {
         var (exitCode, markdown, _) = Run("whatif", CorpusDump("dump.dmp"), "--cut", $"root:{CacheField}");
@@ -83,6 +103,7 @@ public sealed class WhatIfCommandTests
     [InlineData("--cut", "Shop.Cache.Entries")]
     [InlineData("--cut", "owner:xyz")]
     [InlineData("--top", "-1")]
+    [InlineData("--skip", "-1")]
     public void A_malformed_option_is_a_usage_error(string option, string value)
     {
         var (exitCode, json, _) = Run("whatif", "missing.dmp", "--cut", "root:A.B", option, value, "--json");

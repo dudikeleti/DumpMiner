@@ -81,9 +81,10 @@ public sealed class HeapMeasurementsTests
         Assert.Equal(Wire(RetainedAnalysis.Measure(session, new RetainedOptions { Top = 0, MinBytes = 4 * RetainedOptions.DefaultMinBytes }, Cancellation) with { Timing = larger.Timing }), Wire(larger));
         Assert.Equal(Wire(TypeCensus.Take(session, Cancellation).Report(new TypeOptions { Top = 10 }) with { Timing = types.Timing }), Wire(types));
 
-        // A smaller minimum than the one kept measures again.
-        heap.Retained(new RetainedOptions { Top = 1, MinBytes = RetainedOptions.DefaultMinBytes / 2 }, Cancellation);
-        Assert.Equal(2, heap.Walks);
+        // A smaller minimum than the one kept lists again from the kept dominators, without a walk.
+        RetainedReport smaller = heap.Retained(new RetainedOptions { Top = 1, MinBytes = RetainedOptions.DefaultMinBytes / 2 }, Cancellation);
+        Assert.Equal(1, heap.Walks);
+        Assert.Equal(Wire(RetainedAnalysis.Measure(session, new RetainedOptions { Top = 1, MinBytes = RetainedOptions.DefaultMinBytes / 2 }, Cancellation) with { Timing = smaller.Timing }), Wire(smaller));
     }
 
     [Theory]
@@ -104,8 +105,8 @@ public sealed class HeapMeasurementsTests
         Assert.Equal(Wire(TypeCensus.Take(session, Cancellation).Report(new TypeOptions()) with { Timing = types.Timing }), Wire(types));
         Assert.Equal(Wire(HeapCensus.Take(session, owners: false, Cancellation) with { ElapsedMs = typesOnly.ElapsedMs }), Wire(typesOnly));
 
-        // Owners need the reference graph, so they walk again, once: the retained report of the default minimum comes
-        // with them. The census without owners stays the first count, and another type's objects walk again.
+        // Owners need the marked heap, which the objects' walk does not keep, so they walk again, once: the retained
+        // report of the default minimum comes with them. The census without owners stays the first count, and another type's objects walk again.
         HeapCensus withOwners = heap.Census(owners: true, Cancellation);
         heap.Retained(new RetainedOptions(), Cancellation);
         Assert.NotNull(withOwners.Heap?.Owners);
@@ -150,20 +151,57 @@ public sealed class HeapMeasurementsTests
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
 
-        // A smaller minimum is kept: the census does not replace it.
-        var smaller = new HeapMeasurements(session);
+        // A smaller minimum is kept: the census, measured from the same dominators, does not replace it.
+        using var smaller = new HeapMeasurements(session);
         RetainedReport first = smaller.Retained(new RetainedOptions { Top = 0, MinBytes = RetainedOptions.DefaultMinBytes / 2 }, Cancellation);
         smaller.Census(owners: true, Cancellation);
         RetainedReport again = smaller.Retained(new RetainedOptions { Top = 0, MinBytes = RetainedOptions.DefaultMinBytes / 2 }, Cancellation);
-        Assert.Equal((2, first.Timing), (smaller.Walks, again.Timing));
+        Assert.Equal((1, first.Timing), (smaller.Walks, again.Timing));
 
-        // A larger minimum is replaced by the census's, which then serves the default minimum without a walk.
-        var larger = new HeapMeasurements(session);
+        // A larger minimum is replaced by the census's, which then serves the default minimum.
+        using var larger = new HeapMeasurements(session);
         larger.Retained(new RetainedOptions { Top = 0, MinBytes = 4 * RetainedOptions.DefaultMinBytes }, Cancellation);
         larger.Census(owners: true, Cancellation);
         RetainedReport page = larger.Retained(new RetainedOptions(), Cancellation);
-        Assert.Equal(2, larger.Walks);
+        Assert.Equal(1, larger.Walks);
         Assert.Equal(Wire(RetainedAnalysis.Measure(session, new RetainedOptions(), Cancellation) with { Timing = page.Timing }), Wire(page));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void An_analysis_marks_the_heap_once_for_the_types_retained_reports_roots_referrers_and_what_ifs_that_follow(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
+        using var heap = new HeapMeasurements(session);
+        var runner = AnalysisRunner.CreateDefault();
+
+        AnalysisReport shared = Report(runner.Run(session, heap, new AnalysisOptions(), Cancellation));
+        TypeReport types = heap.Types(new TypeOptions { Top = 10 }, Cancellation);
+        RetainedReport page = heap.Retained(new RetainedOptions { Top = 5, MinBytes = 0 }, Cancellation);
+        ReferenceGraph graph = heap.Dominators(Cancellation).Graph;
+        ulong address = graph.Address(graph.FirstObject + ((graph.NodeCount - graph.FirstObject) / 2));
+        RootPathReport paths = heap.Roots(Cancellation).Find(address, new RootPathOptions { MaxPaths = 3 }, Cancellation);
+        ReferrerReport referrers = heap.Roots(Cancellation).Referrers(address, new ReferrerOptions(), Cancellation);
+        RetainedOwner owner = page.Owners!.Items[0];
+        HeapCut[] cuts = [new HeapCut(HeapCutKind.Owner, owner.Signature)];
+        WhatIfReport whatIf = heap.WhatIf(cuts, new RetainedOptions { Top = 3 }, Cancellation);
+
+        Assert.Equal(1, heap.Walks);
+        Assert.Equal(Wire(Report(runner.Run(session, new AnalysisOptions(), Cancellation)) with { Timing = shared.Timing }), Wire(shared));
+        Assert.Equal(Wire(TypeCensus.Take(session, Cancellation).Report(new TypeOptions { Top = 10 }) with { Timing = types.Timing }), Wire(types));
+        Assert.Equal(Wire(RetainedAnalysis.Measure(session, new RetainedOptions { Top = 5, MinBytes = 0 }, Cancellation) with { Timing = page.Timing }), Wire(page));
+        using (RootIndex alone = RootIndex.Build(session, Cancellation))
+        {
+            Assert.Equal(Wire(alone.Find(address, new RootPathOptions { MaxPaths = 3 }, Cancellation)), Wire(paths));
+            Assert.Equal(Wire(alone.Referrers(address, new ReferrerOptions(), Cancellation)), Wire(referrers));
+        }
+
+        Assert.Equal(Wire(WhatIfAnalysis.Measure(session, cuts, new RetainedOptions { Top = 3 }, Cancellation) with { Timing = whatIf.Timing }), Wire(whatIf));
+
+        // The kept dominators are as the analysis left them: a second what-if gives the same.
+        Assert.Equal(Wire(whatIf), Wire(heap.WhatIf(cuts, new RetainedOptions { Top = 3 }, Cancellation) with { Timing = whatIf.Timing }));
+        Assert.Equal(1, heap.Walks);
     }
 
     [Fact]
@@ -185,6 +223,17 @@ public sealed class HeapMeasurementsTests
             (OutcomeReason.HeapNotInDump, OutcomeReason.HeapNotInDump, OutcomeReason.HeapNotInDump, NotComparedReason.HeapNotInDump),
             (types.ReasonCode, objects.ReasonCode, retained.ReasonCode, census.Reason));
     }
+
+    private static AnalysisReport Report(IEnumerable<AnalysisUpdate> updates) =>
+        updates.Select(u => u.Value).OfType<AnalysisCompleted>().Single().Report;
+
+    private static string Wire(AnalysisReport report) => JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport);
+
+    private static string Wire(RootPathReport report) => JsonSerializer.Serialize(report, AnalysisJsonContext.Default.RootPathReport);
+
+    private static string Wire(ReferrerReport report) => JsonSerializer.Serialize(report, AnalysisJsonContext.Default.ReferrerReport);
+
+    private static string Wire(WhatIfReport report) => JsonSerializer.Serialize(report, AnalysisJsonContext.Default.WhatIfReport);
 
     private static string Wire(TypeReport report) => JsonSerializer.Serialize(report, AnalysisJsonContext.Default.TypeReport);
 

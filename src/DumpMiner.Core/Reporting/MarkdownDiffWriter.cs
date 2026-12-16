@@ -53,15 +53,19 @@ public static class MarkdownDiffWriter
 
     private static void WriteTypes(DiffReport report, TextWriter writer)
     {
-        if (report.Types.Items.Count == 0)
+        TypeChanges types = report.Types;
+        if (types.Items.Count == 0 && (types.Skip == 0 || types.Total == 0))
         {
             return;
         }
 
         writer.WriteLine();
-        writer.WriteLine(report.Types.Truncated
-            ? string.Create(Invariant, $"## Types that changed (the first {report.Types.Items.Count} of {report.Types.Total})")
-            : "## Types that changed");
+        writer.WriteLine(Heading("Types that changed", types.Skip, types.Items.Count, types.Total, types.Truncated));
+        if (types.Items.Count == 0)
+        {
+            return;
+        }
+
         writer.WriteLine();
         writer.WriteLine("| Type | Growing | Objects | Bytes | Objects gained | Bytes gained |");
         writer.WriteLine("|---|---|---|---|---|---|");
@@ -79,15 +83,18 @@ public static class MarkdownDiffWriter
     // is not listed starts a tree of its own and shows its whole chain.
     private static void WriteOwners(DiffReport report, TextWriter writer)
     {
-        if (report.Owners is not { Items.Count: > 0 } owners)
+        if (report.Owners is not { } owners || (owners.Items.Count == 0 && (owners.Skip == 0 || owners.Total == 0)))
         {
             return;
         }
 
         writer.WriteLine();
-        writer.WriteLine(owners.Truncated
-            ? string.Create(Invariant, $"## Owners that changed (the first {owners.Items.Count} of {owners.Total})")
-            : "## Owners that changed");
+        writer.WriteLine(Heading("Owners that changed", owners.Skip, owners.Items.Count, owners.Total, owners.Truncated));
+        if (owners.Items.Count == 0)
+        {
+            return;
+        }
+
         writer.WriteLine();
         writer.WriteLine("Each owner keeps alive its own objects and those of the owners below it. Bytes in each dump, then what the owner gained.");
         writer.WriteLine();
@@ -113,6 +120,15 @@ public static class MarkdownDiffWriter
             WriteOwner(child, children, depth + 1, writer);
         }
     }
+
+    // "## Types that changed (the first 50 of 312)", or on a later page "(51 to 100 of 312)".
+    private static string Heading(string what, int skip, int shown, int total, bool truncated) => (skip, shown) switch
+    {
+        (0, _) when !truncated => $"## {what}",
+        (0, _) => string.Create(Invariant, $"## {what} (the first {shown:N0} of {total:N0})"),
+        (_, 0) => string.Create(Invariant, $"## {what} ({total:N0}; none after the first {skip:N0})"),
+        _ => string.Create(Invariant, $"## {what} ({skip + 1:N0} to {skip + shown:N0} of {total:N0})"),
+    };
 
     private static string SignedBytes(long bytes) => bytes < 0 ? $"-{HeapFindings.Bytes(-bytes)}" : HeapFindings.Bytes(bytes);
 }

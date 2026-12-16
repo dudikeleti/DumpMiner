@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -182,27 +181,13 @@ public sealed class HeapExceptions
         }
 
         List<(ulong Address, ExceptionEntry Exception)> exceptions = [];
-        Dictionary<ulong, bool> isException = [];
-        foreach (ClrSegment segment in runtime.Heap.Segments)
+        ClrHeap heap = runtime.Heap;
+        foreach (ClrObject obj in new HeapInstances(heap, cancellationToken, InstanceKind.Exception).Of(InstanceKind.Exception))
         {
-            foreach (ClrObject obj in segment.EnumerateObjects(carefully: true))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (obj.AsException() is { } exception && heap.GetSegmentByAddress(obj.Address) is { } segment)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (obj is not { IsValid: true, IsFree: false, Type: { } type })
-                {
-                    continue;
-                }
-
-                ref bool known = ref CollectionsMarshal.GetValueRefOrAddDefault(isException, type.MethodTable, out bool seen);
-                if (!seen)
-                {
-                    known = type.IsException;
-                }
-
-                if (known && obj.AsException() is { } exception)
-                {
-                    exceptions.Add((obj.Address, Describe(exception, segment, graph.IsLive(obj.Address), throwing.GetValueOrDefault(obj.Address))));
-                }
+                exceptions.Add((obj.Address, Describe(exception, segment, graph.IsLive(obj.Address), throwing.GetValueOrDefault(obj.Address))));
             }
         }
 
@@ -220,8 +205,7 @@ public sealed class HeapExceptions
         ExceptionListOptions.Validate(options);
         bool walked = _reason is null;
         List<ExceptionEntry> kept = [.. _exceptions.Where(e => (!options.LiveOnly || e.Live) && (options.Type is null || string.Equals(e.Type, options.Type, StringComparison.Ordinal)))];
-        int skip = Math.Min(options.Skip, kept.Count);
-        int count = options.Top == 0 ? kept.Count - skip : Math.Min(options.Top, kept.Count - skip);
+        ListPage page = ListPage.Of(kept.Count, options.Skip, options.Top);
         return new ExceptionListReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -235,7 +219,7 @@ public sealed class HeapExceptions
                     .Select(g => new ExceptionTypeCount(g.Key, g.Count(), g.Count(e => e.Live)))
                     .OrderByDescending(t => t.Count).ThenBy(t => t.Type, StringComparer.Ordinal),
             ],
-            Exceptions = walked ? new HeapExceptionList(kept.Count, skip, skip + count < kept.Count, kept.GetRange(skip, count)) : null,
+            Exceptions = walked ? new HeapExceptionList(page.Total, page.Skip, page.Truncated, kept.GetRange(page.Skip, page.Count)) : null,
             Timing = new ObjectListTiming(_totalMs),
         };
     }

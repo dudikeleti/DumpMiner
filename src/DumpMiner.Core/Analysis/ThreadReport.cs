@@ -6,8 +6,9 @@ using DumpMiner.Dumps;
 namespace DumpMiner.Analysis;
 
 /// <summary>
-/// The live managed threads of a dump, grouped by identical stack, largest group first, as
-/// <c>dumpminer threads --json</c> writes it. The groups are those the rules cite as <see cref="ThreadGroupEvidence"/>.
+/// The threads of a dump, as <c>dumpminer threads --json</c> writes it: every thread in a table, as SOS's
+/// <c>clrthreads</c> lists them, and the live managed threads grouped by identical stack, largest group first. The
+/// groups are those the rules cite as <see cref="ThreadGroupEvidence"/>.
 /// </summary>
 public sealed record ThreadReport
 {
@@ -36,7 +37,14 @@ public sealed record ThreadReport
     /// <summary>Threads with identical stacks, most threads first; empty when the threads were not read.</summary>
     public required IReadOnlyList<ThreadGroupEvidence> Groups { get; init; }
 
-    /// <summary>Reads the stacks of the live managed threads of an open dump and groups identical ones.</summary>
+    /// <summary>
+    /// Every thread the runtime keeps a record of, running or ended, in the runtime's order, as SOS's <c>clrthreads</c>
+    /// lists them, then each operating system thread of the dump the runtime has no record of, in the dump's order;
+    /// empty when the threads were not read.
+    /// </summary>
+    public required IReadOnlyList<ThreadDetails> ThreadList { get; init; }
+
+    /// <summary>Reads the threads of an open dump, and the stacks of the live managed ones, and groups identical stacks.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="cancellationToken">Cancels reading the stacks.</param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
@@ -44,7 +52,9 @@ public sealed record ThreadReport
     {
         ArgumentNullException.ThrowIfNull(session);
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
-        IReadOnlyList<ThreadGroupEvidence> groups = session.Runtime is { } runtime ? new ThreadStacks(runtime, cancellationToken).Groups : [];
+        ThreadStacks? stacks = session.Runtime is { } runtime ? new ThreadStacks(runtime, session.Dac, cancellationToken) : null;
+        IReadOnlyList<ThreadGroupEvidence> groups = stacks?.Groups ?? [];
+        IReadOnlyList<ThreadDetails> threads = stacks is null ? [] : new ThreadTable(session.Runtime!, cancellationToken).Rows(stacks, cancellationToken);
         return new ThreadReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -54,6 +64,7 @@ public sealed record ThreadReport
             ReasonCode = session.Runtime is null ? OutcomeReason.NoRuntime : null,
             Threads = groups.Sum(g => g.Threads.Count),
             Groups = groups,
+            ThreadList = threads,
         };
     }
 }

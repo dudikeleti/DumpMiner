@@ -45,16 +45,27 @@ internal sealed class HostProcess : IAsyncDisposable
 
     public Process Process => _process;
 
-    public static HostProcess Start(IReadOnlyDictionary<string, string?>? environment = null, params string[] options)
+    public static HostProcess Start(IReadOnlyDictionary<string, string?>? environment = null, params string[] options) =>
+        Start(new ProcessStartInfo(Executable), environment, options);
+
+    /// <summary>
+    /// Starts the host through the dotnet launcher rather than its own executable, as a process macOS lets createdump
+    /// read: the launcher allows a debugger, and the apphost the SDK signs for the build does not.
+    /// </summary>
+    public static HostProcess StartWithLauncher()
     {
-        var start = new ProcessStartInfo(Executable)
-        {
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false),
-            StandardOutputEncoding = Encoding.UTF8,
-        };
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet");
+        start.ArgumentList.Add(Path.ChangeExtension(Executable, ".dll"));
+        return Start(start, null, []);
+    }
+
+    private static HostProcess Start(ProcessStartInfo start, IReadOnlyDictionary<string, string?>? environment, string[] options)
+    {
+        start.RedirectStandardInput = true;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        start.StandardInputEncoding = new UTF8Encoding(false);
+        start.StandardOutputEncoding = Encoding.UTF8;
         start.ArgumentList.Add("host");
         start.ArgumentList.Add("--offline");
         foreach (string option in options)

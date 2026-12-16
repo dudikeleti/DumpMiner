@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createInterface } from 'node:readline';
 import type { Connect, Plugin } from 'vite';
+import { LONGEST_TIME_LIMIT_SECONDS } from '../src/app/analysis-options.ts';
+import { parseHostSymbols } from '../src/host/symbol-options.ts';
 
 /** The longest line the page may send, as in the shell. */
 export const MAX_LINE_BYTES = 1024 * 1024;
@@ -16,7 +18,10 @@ const BASE = '/__dumpminer';
  * Serves `${BASE}/events` (server-sent events: `ready` with a token, a `message` per host line, `exit`) and
  * `${BASE}/send` (POST one line with the token). Each events stream starts its own host and ends the previous one, as
  * reloading the app's window does. DUMPMINER_HOST names the dumpminer executable; DUMPMINER_HOST_ARGS adds options
- * such as --offline. With DUMPMINER_RELAY_TEST_HOOKS=1, `${BASE}/kill` (POST) kills the host, for the page tests.
+ * such as --offline, and --call-time-limit in place of the longest time limit the page offers; the page's symbol
+ * options come after that time limit, as the shell passes them. With DUMPMINER_RELAY_TEST_HOOKS=1, `${BASE}/kill` (POST)
+ * kills the host and `${BASE}/args` (GET) returns the options it started with and how many hosts the relay started, for
+ * the page tests.
  */
 export function hostRelay(): Plugin {
     const relay = createRelay();
@@ -27,13 +32,25 @@ export function hostRelay(): Plugin {
     };
 }
 
+/** The host options for the symbol options the page sends, as the shell builds them (src-tauri/src/host.rs). */
+export function symbolArguments(json: string | null): string[] | null {
+    const symbols = json === null ? { offline: false, servers: [] } : parseHostSymbols(json);
+    if (symbols === null) {
+        return null;
+    }
+
+    return symbols.offline ? ['--offline'] : symbols.servers.flatMap((server) => ['--symbol-server', server]);
+}
+
 interface Host {
     token: string;
     process: ChildProcessWithoutNullStreams;
+    args: string[];
 }
 
 function createRelay(): Connect.NextHandleFunction {
     let current: Host | null = null;
+    let started = 0;
 
     const end = (host: Host) => {
         if (current === host) {
@@ -59,7 +76,7 @@ function createRelay(): Connect.NextHandleFunction {
             return;
         }
 
-        if (url === `${BASE}/events` && request.method === 'GET') {
+        if (url.split('?')[0] === `${BASE}/events` && request.method === 'GET') {
             const executable = process.env.DUMPMINER_HOST;
             if (!executable) {
                 reply(response, 503, 'Set DUMPMINER_HOST to the dumpminer executable to use the host from the page.');
@@ -70,9 +87,21 @@ function createRelay(): Connect.NextHandleFunction {
                 end(current);
             }
 
-            const args = ['host', ...(process.env.DUMPMINER_HOST_ARGS ?? '').split(' ').filter(Boolean)];
-            const host: Host = { token: randomUUID(), process: spawn(executable, args, { stdio: ['pipe', 'pipe', 'pipe'] }) };
+            const symbols = symbolArguments(new URLSearchParams(url.split('?')[1] ?? '').get('symbols'));
+            if (symbols === null) {
+                reply(response, 400, 'The symbol options are not valid.');
+                return;
+            }
+
+            // The host lets an analysis work as long as the longest time limit the page offers, as the shell starts it,
+            // unless the options say otherwise, as the tests of a hung engine do. The environment's options come last;
+            // an option they repeat, such as --offline for the tests, counts once.
+            const extra = (process.env.DUMPMINER_HOST_ARGS ?? '').split(' ').filter(Boolean);
+            const cap = extra.includes('--call-time-limit') ? [] : ['--call-time-limit', String(LONGEST_TIME_LIMIT_SECONDS)];
+            const args = ['host', ...cap, ...(extra.includes('--offline') ? symbols.filter((arg) => arg !== '--offline') : symbols), ...extra];
+            const host: Host = { token: randomUUID(), process: spawn(executable, args, { stdio: ['pipe', 'pipe', 'pipe'] }), args };
             current = host;
+            started += 1;
             response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
             response.write(`event: ready\ndata: ${JSON.stringify({ token: host.token })}\n\n`);
             createInterface({ input: host.process.stdout, crlfDelay: Infinity }).on('line', (line) => response.write(`data: ${line}\n\n`));
@@ -99,6 +128,19 @@ function createRelay(): Connect.NextHandleFunction {
 
             current.process.kill('SIGKILL');
             reply(response, 204);
+            return;
+        }
+
+        // Tests only: the options the running host started with, and how many hosts started, so that a test can check what
+        // the settings passed on and when.
+        if (url === `${BASE}/args` && request.method === 'GET' && process.env.DUMPMINER_RELAY_TEST_HOOKS === '1') {
+            if (current === null) {
+                reply(response, 409, 'No host is running.');
+                return;
+            }
+
+            response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+            response.end(JSON.stringify({ args: current.args, started }));
             return;
         }
 

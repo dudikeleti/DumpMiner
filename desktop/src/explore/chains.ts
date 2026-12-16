@@ -6,13 +6,16 @@ export const holderOf = (path: RootPath, i: number): string | null => (i === 0 |
 
 const DELEGATE = /^System\.(EventHandler|Action|Func|Delegate|MulticastDelegate)\b/;
 
+/** What a delegate's `_target` holds, which for a static method bound to its first argument is that argument. */
+const TARGET = 'the object the delegate calls its method on, or binds a static method to as its first argument';
+
 /** What a step of a chain is, for the steps whose runtime type or field names say little to someone who did not write .NET itself. */
 export function stepGloss(holder: string | null, step: Pick<RootPath['steps'][number], 'type' | 'field'>): string | null {
     if (step.type.endsWith('Delegate+Wrapper[]') || (holder !== null && DELEGATE.test(holder) && step.field === '_invocationList')) {
         return "the list of an event's subscribers, one entry for each +=";
     }
 
-    return holder !== null && DELEGATE.test(holder) && step.field === '_target' ? 'the object whose method the event calls' : null;
+    return holder !== null && DELEGATE.test(holder) && step.field === '_target' ? TARGET : null;
 }
 
 const isInvocationList = (step: RootPath['steps'][number]): boolean => step.type.endsWith('Delegate+Wrapper[]') || step.field === '_invocationList';
@@ -66,12 +69,23 @@ export function delegateRoles(
     return roles;
 }
 
-/** What the fields of .NET's own delegates that a reference graph labels arrows with hold, by label. */
-export const RUNTIME_LABELS: Readonly<Record<string, string>> = {
-    '._invocationList': "the list of an event's subscribers, one entry for each +=",
-    '._helperObject': "the list of an event's subscribers, one entry for each +=",
-    '._target': 'the object whose method the delegate calls',
-};
+/**
+ * What an arrow labelled with a field of .NET's own delegates holds, by its label and the type of the object it points
+ * to; null for other arrows. From .NET 11, `_helperObject` holds the list of a multicast delegate, and for a delegate of
+ * one method what it keeps of the method, such as a DynamicMethod.
+ */
+export function runtimeLabel(label: string, to: string | null): string | null {
+    switch (label) {
+        case '._invocationList':
+            return "the list of an event's subscribers, one entry for each +=";
+        case '._helperObject':
+            return to?.endsWith('Delegate+Wrapper[]') === true ? "the list of an event's subscribers, one entry for each +=" : null;
+        case '._target':
+            return TARGET;
+        default:
+            return null;
+    }
+}
 
 /** The cuts that would remove a chain's references: its root, when it has a name a cut can take, and each field on it. */
 export function chainCuts(path: RootPath): { cut: string; words: string }[] {

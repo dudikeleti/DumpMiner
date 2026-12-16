@@ -63,8 +63,23 @@ public sealed class DacLocatorTests : IDisposable
         var lookup = Locator(Path.Combine(_root, "install")).Locate(Request("/does/not/exist/libcoreclr.so"), TestContext.Current.CancellationToken);
 
         Assert.Null(lookup.Dac);
-        Assert.Equal(RuntimeOpenError.DacNotFound, lookup.Error);
-        Assert.Contains("No runtime build on this machine matches the dump.", lookup.Notes);
+        Assert.Equal(RuntimeOpenError.DacUnavailableOffline, lookup.Error);
+        Assert.Equal(["No runtime build on this machine matches the dump.", "Symbol servers are not used."], lookup.Notes.TakeLast(2));
+    }
+
+    [Fact]
+    public void A_dump_without_a_build_identity_or_a_symbol_server_key_is_not_identified_and_no_server_is_asked()
+    {
+        using var symbols = Symbols();
+
+        var lookup = Locator(symbols).Locate(Request("/nowhere/libcoreclr.so", new ModuleIdentity(null, 0, 0)), TestContext.Current.CancellationToken);
+
+        Assert.Null(lookup.Dac);
+        Assert.Equal(RuntimeOpenError.RuntimeNotIdentified, lookup.Error);
+        Assert.Equal(
+            ["The dump does not record a build identity for the runtime, so no local DAC can be verified.", "The dump records no symbol server key for this runtime's DAC, so the symbol servers were not asked."],
+            lookup.Notes);
+        Assert.Empty(_server.Requests);
     }
 
     [Fact]
@@ -144,6 +159,35 @@ public sealed class DacLocatorTests : IDisposable
 
         Assert.Equal(DacSource.SymbolServer, lookup.Dac?.Source);
         Assert.DoesNotContain(lookup.Notes, n => n.Contains(runtimeDirectory, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_dump_of_another_architecture_whose_dac_the_servers_lack_is_a_cross_architecture_error()
+    {
+        using var symbols = Symbols();
+        var request = Request("/nowhere/libcoreclr.so", RuntimeIdentity) with
+        {
+            Architecture = Architecture.X86,
+            SymbolIndexes = [RuntimeIndexedDac],
+            ReadRuntimeStamp = () => Stamp11,
+        };
+
+        var lookup = Locator(symbols).Locate(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(RuntimeOpenError.CrossArchitecture, lookup.Error);
+        Assert.Contains(lookup.Notes, n => n.Contains("reads this build's X86 runtime", StringComparison.Ordinal));
+        Assert.Single(_server.Requests);
+    }
+
+    [Fact]
+    public void A_dump_of_this_architecture_whose_dac_the_servers_lack_is_not_found()
+    {
+        using var symbols = Symbols();
+        var request = Request("/nowhere/libcoreclr.so", RuntimeIdentity) with { SymbolIndexes = [RuntimeIndexedDac], ReadRuntimeStamp = () => Stamp11 };
+
+        var lookup = Locator(symbols).Locate(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(RuntimeOpenError.DacNotFound, lookup.Error);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 import { Button } from 'react-aria-components';
+import { Breakable } from '../report/Breakable';
 import { useExpert } from '../app/expert';
 import type { ExceptionListReport, FinalizerQueueReport, HandleReport, SegmentReport } from '../host/protocol';
 import { Sos } from '../report/Evidence';
@@ -10,20 +11,26 @@ import { generationText, Pager } from './HeapParts';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { codePlace, heapListPlace, type HeapList, type HeapPlace } from './places';
 
-const LISTS: readonly { list: HeapList; name: string }[] = [
+/** The heap's lists; `expert` ones, of the runtime's own structures, only in Expert view. */
+const LISTS: readonly { list: HeapList; name: string; expert?: true }[] = [
     { list: 'types', name: 'Objects by type' },
     { list: 'exceptions', name: 'Exceptions' },
     { list: 'finalizer', name: 'Finalizer queue' },
     { list: 'handles', name: 'GC handles' },
     { list: 'segments', name: 'Segments' },
+    { list: 'strings', name: 'Duplicate strings' },
+    { list: 'sync-blocks', name: 'Sync blocks', expert: true },
+    { list: 'heap-check', name: 'Heap check' },
+    { list: 'out-of-memory', name: 'Out of memory' },
 ];
 
 /** The heap's lists, the one shown marked: each is a way into the heap's objects. */
 export function HeapNav({ current }: { current: HeapList }) {
+    const expert = useExpert();
     return (
         <nav aria-label="The heap's lists" className="heap-nav small">
             <ul className="plain">
-                {LISTS.map(({ list, name }) => (
+                {LISTS.filter((item) => expert || item.expert !== true || item.list === current).map(({ list, name }) => (
                     <li key={list} aria-current={list === current ? 'page' : undefined}>
                         {list === current ? <b>{name}</b> : <PlaceLink to={heapListPlace(list)}>{name}</PlaceLink>}
                     </li>
@@ -34,7 +41,7 @@ export function HeapNav({ current }: { current: HeapList }) {
 }
 
 /** Turns a page of a list without a step back, as the objects of a type do. */
-function useTurn(place: (skip: number) => HeapPlace): (skip: number) => void {
+export function useTurn(place: (skip: number) => HeapPlace): (skip: number) => void {
     const explorer = useExplorer();
     return (skip) => explorer?.replace({ tab: 'heap', heap: place(skip) });
 }
@@ -162,7 +169,7 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                                             </span>
                                         ) : item.throwSite.kind === 'managed' ? (
                                             <PlaceLink to={codePlace(item.throwSite.instructionPointer)} mono>
-                                                {shortName(item.throwSite.name)}
+                                                <Breakable text={shortName(item.throwSite.name)} />
                                             </PlaceLink>
                                         ) : (
                                             <span className="mono">{item.throwSite.name}</span>
@@ -366,7 +373,7 @@ function HandleTable({ report }: { report: HandleReport }) {
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {report.kinds.length > 0 && (
-                <div className="table-wrap">
+                <div className="table-wrap" role="region" aria-label="The GC handles by kind" tabIndex={0}>
                     <table className="changes explore-table handle-kinds">
                         <caption className="small mute">By kind, most first</caption>
                         <thead>
@@ -438,7 +445,7 @@ function HandleTable({ report }: { report: HandleReport }) {
     );
 }
 
-type SegmentKind = SegmentReport['segments'][number]['kind'];
+type SegmentKind = SegmentReport['segments']['items'][number]['kind'];
 
 const SEGMENT_KIND: Readonly<Record<SegmentKind, string>> = {
     gen0: 'generation 0',
@@ -480,7 +487,7 @@ export function SegmentsList() {
 function SegmentTables({ report }: { report: SegmentReport }) {
     const expert = useExpert();
     const [all, setAll] = useKept('segments.all', false);
-    const shown = all ? report.segments : report.segments.slice(0, SEGMENTS_SHOWN);
+    const shown = all ? report.segments.items : report.segments.items.slice(0, SEGMENTS_SHOWN);
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -492,7 +499,7 @@ function SegmentTables({ report }: { report: SegmentReport }) {
                 </p>
             )}
             {report.kinds.length > 0 && (
-                <div className="table-wrap">
+                <div className="table-wrap" role="region" aria-label={`The ${report.regions === true ? 'regions' : 'segments'} by kind`} tabIndex={0}>
                     <table className="changes explore-table segment-kinds">
                         <caption className="small mute">By kind</caption>
                         <thead>
@@ -526,10 +533,10 @@ function SegmentTables({ report }: { report: SegmentReport }) {
                     </table>
                 </div>
             )}
-            {report.segments.length > 0 && (
+            {report.segments.items.length > 0 && (
                 <details className="segment-list">
                     <summary>Every {report.regions === true ? 'region' : 'segment'}</summary>
-                    <div className="table-wrap">
+                    <div className="table-wrap" role="region" aria-label={`Every ${report.regions === true ? 'region' : 'segment'}`} tabIndex={0}>
                         <table className="changes explore-table segments">
                             <thead>
                                 <tr>
@@ -567,9 +574,9 @@ function SegmentTables({ report }: { report: SegmentReport }) {
                             </tbody>
                         </table>
                     </div>
-                    {shown.length < report.segments.length && (
+                    {shown.length < report.segments.items.length && (
                         <Button className="react-aria-Button quiet" onPress={() => setAll(true)}>
-                            Show all {count(report.segments.length)}
+                            Show all {count(report.segments.items.length)}
                         </Button>
                     )}
                 </details>

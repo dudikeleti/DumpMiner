@@ -41,6 +41,12 @@ public sealed record HostSettings
     /// </summary>
     public string? ShellToken { get; init; }
 
+    /// <summary>
+    /// The file in which the app's shell keeps what the host writes to standard error; null when no shell keeps one.
+    /// Errors that a person should report name it.
+    /// </summary>
+    public string? LogFile { get; init; }
+
     /// <summary>Default of <see cref="MaxOpenDumps"/>.</summary>
     public const int DefaultMaxOpenDumps = 8;
 
@@ -67,6 +73,6 @@ public sealed record HostSettings
         CallTimeLimit = CallTimeLimit,
         Owner = "app",
         UnknownHandleHint = HostSettings.UnknownHandleHint,
-        TimeLimitHint = "The runtime's DAC can loop on a damaged dump. The rules that finished before the limit still hold.",
+        TimeLimitHint = "The runtime's DAC can loop on a damaged dump. The checks that finished before the limit still hold.",
     };
 }

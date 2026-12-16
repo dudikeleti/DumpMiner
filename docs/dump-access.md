@@ -109,9 +109,35 @@ has `error` (a message) and `errorCode`:
 | errorCode | Meaning | What to do |
 |---|---|---|
 | `cross-platform` | The dump comes from another operating system. | Open it on that OS, for example in a container or VM. |
-| `cross-architecture` | The dumped process has another architecture, and no DAC for it runs in this process. | Run a DumpMiner built for that architecture. |
-| `dac-not-found` | No DAC for this build on this machine or on the servers. | Pass it with `--dac`, or add the server that has it with `--symbol-server`. |
+| `cross-architecture` | The dumped process has another architecture, and no DAC that runs in this process and reads it was found. | DumpMiner is published for x64 on Windows and Linux and for Arm64 on macOS. For a dump of another architecture, such as a 32-bit (x86) process, use dotnet-dump for that architecture, or a debugger of that architecture with SOS. |
+| `dac-not-found` | No DAC for this build on this machine, and the symbol servers that were asked do not have it. | Pass it with `--dac`, or add the server that has it with `--symbol-server`. |
+| `runtime-not-identified` | The dump records neither a build identity that a runtime on this machine matches nor a key to ask the symbol servers for the DAC, so they were not asked. A damaged dump is the usual cause. | Pass the DAC of the same .NET build with `--dac`. |
 | `dac-unavailable-offline` | Not on this machine or in the cache, and offline. | Run without `--offline`, or copy the file to the path in the notes. |
 | `dac-fetch-failed` | A server could not be reached or sent a file that failed verification, or a cached copy could not be trusted or replaced. | The notes say what failed; check the network or proxy, or the cache folder's permissions. |
 | `dac-signature-rejected` | The DAC failed the Windows signature check. | If it comes from a trusted source, use `--no-verify-dac-signature`. |
 | `dac-load-failed` | A DAC was found but the runtime could not be opened with it. | See the message and notes. |
+| `dump-truncated` | The dump file is shorter than its own headers describe. The runtime is not opened, and no DAC is looked for. | Copy the dump again, or take a new one. |
+| `no-managed-heap` | The DAC opened the runtime but found no managed heap in it: the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages its memory. The DAC answers both alike, so DumpMiner cannot tell which. A process can load a runtime it does not start: a dump of IIS Express hosting an ASP.NET Core app in process holds .NET Framework with no managed heap next to the app's .NET runtime. | Nothing, when the process never ran code in this runtime. If it did, capture the dump again. |
+
+### Incomplete and other files
+
+Before ClrMD reads a dump, DumpMiner checks the file against its own headers:
+where the last ELF program header's bytes end, the last minidump stream or
+memory range, or the last Mach-O segment. A file that is shorter was cut short,
+as when a copy or download stopped early, and its message says so: "This dump
+file is incomplete: it has 41,328,640 of the 82,657,280 bytes its headers
+describe." When the cut leaves the runtime listed, `info` reports it with
+`errorCode` `dump-truncated` and `analyze` reports the dump as not analysed;
+when it cuts the headers themselves, or leaves no runtime, the command fails
+with the error `dump-truncated` (exit code 2). Headers that contradict
+themselves, with ranges that overlap or leave large gaps, are damage rather than
+a measure of the file, and do not count as a cut.
+
+DumpMiner does not open the runtime of a cut dump, however little is missing.
+What remains can still open, and then answers wrongly: a deadlock dump without
+its last 1% opened, and its analysis named the wrong type as the lock that
+deadlocked.
+
+An empty file fails with `dump-unreadable` and "This file is empty.", and a
+file that does not start with a minidump, ELF core or Mach-O core header with
+"This file is not a memory dump", whose hint names the dumps DumpMiner reads.

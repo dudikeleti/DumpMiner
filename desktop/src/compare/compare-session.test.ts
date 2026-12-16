@@ -8,7 +8,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** What the host returns for an open dump: its handle, and where it came from as far as the dump records it. */
 const opened = (handle: string, capturedAt: string | null = null, entryAssembly: string | null = null): OpenResult =>
-    ({ handle, info: { schemaVersion: '0.2', dump: { capturedAt, entryAssembly } } }) as unknown as OpenResult;
+    ({ handle, info: { schemaVersion: '1.0', dump: { capturedAt, entryAssembly } } }) as unknown as OpenResult;
 
 /** The folder of the report's dump: the dump itself, then each other dump with when its file was written. */
 const folder = (others: Record<string, string>): DumpFolder => ({

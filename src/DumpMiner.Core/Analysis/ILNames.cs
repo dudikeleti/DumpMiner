@@ -69,28 +69,51 @@ internal sealed class ILNames(MetadataReader? metadata, int methodToken) : ISign
         }
     }
 
-    /// <summary>The local variables a local signature declares; empty when it cannot be read.</summary>
-    public IReadOnlyList<LocalVariable> Locals(StandaloneSignatureHandle handle)
+    /// <summary>
+    /// The local variables a local signature declares, each with its part of the signature's bytes, and the signature's
+    /// bytes in hexadecimal; empty, and null, when it cannot be read.
+    /// </summary>
+    public (IReadOnlyList<LocalVariable> Locals, string? Bytes) Locals(StandaloneSignatureHandle handle)
     {
         if (metadata is null)
         {
-            return [];
+            return ([], null);
         }
 
         try
         {
-            ImmutableArray<string> types = metadata.GetStandaloneSignature(handle).DecodeLocalSignature(this, null);
-            return [.. types.Select(static (type, index) =>
-            {
-                bool pinned = type.EndsWith(" pinned", StringComparison.Ordinal);
-                string unpinned = pinned ? type[..^" pinned".Length] : type;
-                return new LocalVariable(index, unpinned, pinned, unpinned.EndsWith('&'));
-            })];
+            BlobHandle blob = metadata.GetStandaloneSignature(handle).Signature;
+            byte[] bytes = metadata.GetBlobBytes(blob);
+            return (DecodeLocals(metadata.GetBlobReader(blob), bytes) ?? [], Convert.ToHexStringLower(bytes));
         }
         catch (BadImageFormatException)
         {
-            return [];
+            return ([], null);
         }
+    }
+
+    /// <summary>The local variables of a local signature's blob, each with its bytes; null when the blob is another signature.</summary>
+    /// <exception cref="BadImageFormatException">The blob is no signature.</exception>
+    public IReadOnlyList<LocalVariable>? DecodeLocals(BlobReader reader, byte[] bytes)
+    {
+        if (reader.ReadSignatureHeader().Kind != SignatureKind.LocalVariables)
+        {
+            return null;
+        }
+
+        var decoder = new SignatureDecoder<string, object?>(this, metadata!, null);
+        int count = reader.ReadCompressedInteger();
+        List<LocalVariable> locals = new(Math.Min(count, bytes.Length));
+        for (int index = 0; index < count; index++)
+        {
+            int start = reader.Offset;
+            string type = decoder.DecodeType(ref reader);
+            bool pinned = type.EndsWith(" pinned", StringComparison.Ordinal);
+            string unpinned = pinned ? type[..^" pinned".Length] : type;
+            locals.Add(new LocalVariable(index, unpinned, pinned, unpinned.EndsWith('&'), Convert.ToHexStringLower(bytes.AsSpan(start, reader.Offset - start))));
+        }
+
+        return locals;
     }
 
     /// <summary>The name of argument <paramref name="index"/> of the method, counting <c>this</c>, as IL assembly writes it.</summary>
@@ -118,6 +141,16 @@ internal sealed class ILNames(MetadataReader? metadata, int methodToken) : ISign
 
         return $"A_{index}";
     }
+
+    /// <summary>A property as IL assembly writes it: <c>instance int32 Namespace.Type::Name()</c>.</summary>
+    public string Property(PropertyDefinitionHandle handle, TypeDefinitionHandle declaringType)
+    {
+        PropertyDefinition property = metadata!.GetPropertyDefinition(handle);
+        return Method(property.DecodeSignature(this, null), DefinitionName(declaringType), metadata.GetString(property.Name), typeArguments: null);
+    }
+
+    /// <summary>A call-site signature, as <c>calli</c> takes it: <c>instance int32(string)</c>.</summary>
+    public string CallSite(StandaloneSignatureHandle handle) => CallSite(metadata!.GetStandaloneSignature(handle).DecodeMethodSignature(this, null));
 
     private bool IsField(EntityHandle handle) =>
         handle.Kind == HandleKind.MemberReference && metadata!.GetMemberReference((MemberReferenceHandle)handle).GetKind() == MemberReferenceKind.Field;

@@ -5,7 +5,10 @@ words: what happened, why it matters and what to check next. The rules still
 decide. The model only explains their report, and DumpMiner checks every
 statement it makes against the report's evidence before showing it.
 
-AI is optional. Every other command works without it.
+AI is optional. Every other command works without it. Explanations are
+checked against the report they explain; letting a model investigate on its
+own, with [`investigate`](investigate.md) or Ask AI in the desktop app, is
+experimental, with [measured results](investigate.md#measured-results).
 
 ```shell
 dumpminer explain crash.dmp                       # a model on this machine, through Ollama
@@ -83,17 +86,21 @@ contains:
   rule, including the problems it ruled out;
 - the evidence those findings and rules cite: thread groups, exceptions, lock
   tables, object paths, counters, GC state, crash details (the crashing
-  thread, signal and exception code) and activities (the trace and span IDs,
-  operation name and start time of the work a thread was doing). A stack keeps
-  its 12 innermost frames.
+  thread, signal and exception code), fatal errors (what ended the process,
+  the methods of a stack overflow's recursion and whether they were read from
+  return addresses on the stack, and the method that called
+  `Environment.FailFast` or native code, by name) and activities (the trace and
+  span IDs, operation name and start time of the work a thread was doing). A
+  stack keeps its 12 innermost frames.
 
 It never contains the dump, any memory that the report does not already
 describe, or the paths of the dump, its modules and the DAC. Unless you ask for
 them, it also leaves out:
 
-- exception messages, including those in the message of a rule that failed
-  (`--include-exception-messages`). A message is text from the process's memory
-  and can hold personal data or secrets.
+- exception messages, including those in the message of a rule that failed,
+  and the message given to `Environment.FailFast`, which a finding and the
+  verdict can quote (`--include-exception-messages`). A message is text from
+  the process's memory and can hold personal data or secrets.
 - file paths in the text that is sent (`--include-paths`): anything that looks
   like an absolute path becomes `<path>`, and so does your home directory. A
   path can hold user and machine names. Send paths when one is the point, such
@@ -177,7 +184,7 @@ evidence shows*, *What the model concludes from it* and *What to check or
 change next*, then the rejected ones, then how much was sent and what was
 withheld; a dry run also shows the messages. `--json` writes an explanation
 document
-([`explanation.schema.json`](../schemas/0.2/explanation.schema.json)):
+([`explanation.schema.json`](../schemas/1.0/explanation.schema.json)):
 
 | Property | Content |
 |---|---|

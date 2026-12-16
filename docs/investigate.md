@@ -1,5 +1,10 @@
 # Investigations by a language model
 
+> **Experimental.** Investigations, and Ask AI in the desktop app, which runs
+> the same loop, are a preview. The measured model diagnoses a problem that no
+> rule looks for in about one dump in three; see [Measured results](#measured-results).
+> The rules' verdict never depends on the model.
+
 `dumpminer investigate` lets a language model investigate a dump the way an
 agent does over [MCP](mcp.md): it starts from the analysis, calls DumpMiner's
 tools one at a time to tell its hypotheses apart, and concludes. DumpMiner checks
@@ -277,7 +282,7 @@ rejected ones struck through, what to capture next, for a question the
 questions to ask next with their places, the hypotheses the model held when it
 stopped, every tool call, and how much was sent. `--json` writes an
 investigation document
-([`investigation.schema.json`](../schemas/0.2/investigation.schema.json)):
+([`investigation.schema.json`](../schemas/1.0/investigation.schema.json)):
 
 | Property | Content |
 |---|---|
@@ -380,6 +385,26 @@ The measure has limits. The corpus is synthetic, from one OS and runtime, and
 each case is about one problem. Domain names, such as a `Ledger.Transfer` on
 the stacks of a deadlock, are hints a real program also gives, but a scenario
 written to show one problem gives them more plainly.
+
+### Measured results
+
+The scheduled run of 2026-12-13 (`Investigation accuracy`, commit `f247924`,
+`qwen3.5:9b` on the CPUs of GitHub's runners, Linux corpus with .NET 11: 25
+problem cases and 17 control and trap cases). Each share is followed by its
+count and its 95% interval.
+
+| Condition | `diagnosed` | `topThree` | `wrongDiagnosis` | `overclaim` |
+|---|---|---|---|---|
+| Every rule, 8 calls | 96% (24/25; 80-99%) | 100% (25/25; 87-100%) | 0% (0/25; 0-13%) | 12% (2/17; 3-34%) |
+| Rules held out, 8 calls | 32% (8/25; 17-52%) | 36% (9/25; 20-55%) | 24% (6/25; 12-43%) | 35% (6/17; 17-59%) |
+| Rules held out, opening calls only | 16% (4/25; 6-35%) | 32% (8/25; 17-52%) | 8% (2/25; 2-25%) | 18% (3/17; 6-41%) |
+
+With every rule the model mostly repeats the rules' verdict, which is already
+right on the corpus. Held out is the measure of the model's own investigation,
+as for a problem that no rule covers: it finds the problem in about one case in
+three and blames a problem on about one control or trap in three. That is why
+investigations and Ask AI are marked experimental. No larger model has been
+measured yet.
 
 ## In .NET
 

@@ -78,6 +78,7 @@ public sealed class ObjectComparisonTests
                 Assert.Equal(
                     (ComparedContent.Elements, (long)differing.Length, (long)unreadable.Length, listed.Length > Listed ? listed[Listed] : (int?)null),
                     (all.Compared, all.Differences, all.NotCompared, all.Elements!.NextElement));
+                Assert.Equal((listed.Length, 0, listed.Length > Listed), (all.Elements.Total, all.Elements.Skip, all.Elements.Truncated));
                 Assert.Equal(listed.Take(Listed), all.Elements.Items.Select(i => i.Index));
                 // An element only one array has is listed as the object report reads it: one the dump lacks reads as null.
                 HashSet<int> notRead = [.. unreadable];
@@ -90,6 +91,10 @@ public sealed class ObjectComparisonTests
                 int[] fromOne = [.. listed.Where(i => i >= 1)];
                 Assert.Equal(fromOne.Take(5), page.Elements!.Items.Select(i => i.Index));
                 Assert.Equal(fromOne.Length > 5 ? fromOne[5] : null, page.Elements.NextElement);
+                Assert.Equal((listed.Length, listed.Length - fromOne.Length, fromOne.Length > 5), (page.Elements.Total, page.Elements.Skip, page.Elements.Truncated));
+
+                ObjectComparison pastEnd = Compare(session, a, b, new ComparisonOptions { ElementOffset = int.MaxValue, MaxElements = 5 });
+                Assert.Equal((listed.Length, listed.Length, false, 0), (pastEnd.Elements!.Total, pastEnd.Elements.Skip, pastEnd.Elements.Truncated, pastEnd.Elements.Items.Count));
                 comparedElements += shared - unreadable.Length;
                 differingInBoth += differing.Count(i => i < shared);
             }

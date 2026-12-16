@@ -55,6 +55,28 @@ public sealed class GroundingContextTests
     }
 
     [Fact]
+    public void The_message_given_to_FailFast_is_withheld_from_findings_verdict_and_evidence_unless_asked_for()
+    {
+        AnalysisReport report = SampleReport.WithFailFast();
+
+        GroundingContext withheld = GroundingContext.Build(report, All);
+        GroundingContext included = GroundingContext.Build(report, All with { IncludeExceptionMessages = true });
+
+        Assert.DoesNotContain(SampleReport.FailFastMessage, withheld.Json, StringComparison.Ordinal);
+        JsonNode sent = JsonNode.Parse(withheld.Json)!;
+        Assert.Equal(
+            "Thread 4 ended the process: Shop.Ledger.Post called Environment.FailFast with the message \"(message withheld)\".",
+            sent["verdict"]!["text"]!.GetValue<string>());
+        Assert.True(sent["evidence"]!["E9"]!["messageWithheld"]!.GetValue<bool>());
+        Assert.Equal("Shop.Ledger.Post", sent["evidence"]!["E9"]!["caller"]!.GetValue<string>());
+
+        // The sample's exception message and failed rule, and the FailFast message in the finding, the verdict and the evidence.
+        Assert.Equal(5, withheld.WithheldExceptionMessages);
+        Assert.Contains(SampleReport.FailFastMessage, included.Json, StringComparison.Ordinal);
+        Assert.Equal(0, included.WithheldExceptionMessages);
+    }
+
+    [Fact]
     public void Only_the_innermost_frames_of_a_stack_are_sent()
     {
         Frame[] frames = [.. Enumerable.Range(0, 20).Select(i => new Frame { Kind = FrameKind.Managed, Name = $"Shop.Deep.Level{i}", Module = "Shop.dll", InstructionPointer = "0x1" })];
@@ -94,12 +116,12 @@ public sealed class GroundingContextTests
         AnalysisReport sample = SampleReport.Create();
         RuleRun crashed = sample.Rules.First(r => r.Outcome == RuleOutcome.Failed) with
         {
-            Message = "The analysis engine stopped while the rule ran (exit code 139).",
+            Message = "The analysis engine stopped while the check ran (exit code 139).",
             ReasonCode = OutcomeReason.EngineCrashed,
         };
         AnalysisReport report = sample with { Rules = [.. sample.Rules.Select(r => r.RuleId == crashed.RuleId ? crashed : r)] };
 
-        Assert.Contains("The analysis engine stopped while the rule ran (exit code 139).", GroundingContext.Build(report, All).Json, StringComparison.Ordinal);
+        Assert.Contains("The analysis engine stopped while the check ran (exit code 139).", GroundingContext.Build(report, All).Json, StringComparison.Ordinal);
     }
 
     // A new property in the report must not reach a model unnoticed: add it here only after deciding it may be sent.
@@ -108,22 +130,30 @@ public sealed class GroundingContextTests
     {
         string[] reviewed =
         [
-            "address", "architecture", "confidence", "doubt", "dump", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
+            "address", "architecture", "awaits", "call", "caller", "calls", "count", "confidence", "doubt", "dump", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
             "field", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
             "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "links", "lockObject", "locks",
-            "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "name", "notChecked", "operationName", "os", "osThreadId",
-            "outcome", "owner", "parentSpanId", "problem", "reasonCode", "relation", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
+            "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "method", "name", "nativeMethod", "notChecked", "operationName", "os", "osThreadId",
+            "outcome", "owner", "parentSpanId", "problem", "reasonCode", "recursion", "recursionSource", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
             "spanId", "startTime", "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
             "unit", "value", "verdict", "version", "waiters",
         ];
-        AnalysisReport sample = SampleReport.Create();
+        AnalysisReport sample = SampleReport.WithFailFast();
+        var fatal = (FatalErrorEvidence)sample.Evidence["E9"];
         AnalysisReport report = sample with
         {
             Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
             {
-                ["E8"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005" },
+                ["E9"] = fatal with
+                {
+                    NativeMethod = new MethodRef { Name = "Shop.Native.Memset" },
+                    Recursion = ["Shop.Menu.Trail"],
+                    RecursionSource = RecursionSource.ReturnAddresses,
+                    ReturnAddresses = 10_701,
+                },
+                ["E10"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005" },
             },
-            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9009", FindingIds = [], EvidenceIds = ["E8"] }],
+            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10"] }],
         };
         Assert.Equal(
             typeof(Evidence).GetCustomAttributes<JsonDerivedTypeAttribute>().Select(a => a.DerivedType).OrderBy(t => t.Name),
@@ -177,8 +207,8 @@ public sealed class GroundingContextTests
     {
         GroundingContext context = GroundingContext.Build(SampleReport.Create(), All);
 
-        Assert.All(["F1", "F2", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "DM9001", "DM9007"], id => Assert.True(context.Contains(id), id));
-        Assert.False(context.Contains("E8"));
+        Assert.All(["F1", "F2", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "DM9001", "DM9007"], id => Assert.True(context.Contains(id), id));
+        Assert.False(context.Contains("E9"));
         Assert.False(context.Contains("F3"));
     }
 

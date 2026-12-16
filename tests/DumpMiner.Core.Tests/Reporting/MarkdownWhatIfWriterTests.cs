@@ -17,8 +17,8 @@ public sealed class MarkdownWhatIfWriterTests
             Cuts = [new WhatIfCut("root:Shop.Cache.Entries", 1), new WhatIfCut("field:Shop.Tile._image", 1_200)],
             Before = new HeapTotals(10_000, 90 << 20),
             After = new HeapTotals(7_000, 10 << 20),
-            Freed = new FreedObjects(3_000, 80 << 20, new FreedTypes(3, true, [new FreedType("System.Byte[]", 1_200, 75 << 20), new FreedType("Shop.Tile", 1_800, 5 << 20)])),
-            Owners = new RetainedOwners(OwnerSignature.Version, 0, false, []),
+            Freed = new FreedObjects(3_000, 80 << 20, new FreedTypes(3, 0, true, [new FreedType("System.Byte[]", 1_200, 75 << 20), new FreedType("Shop.Tile", 1_800, 5 << 20)])),
+            Owners = new RetainedOwners(OwnerSignature.Version, 0, 0, false, []),
         });
 
         Assert.Contains("| root:Shop.Cache.Entries | 1 |\n| field:Shop.Tile.\\_image | 1,200 |\n", markdown, StringComparison.Ordinal);

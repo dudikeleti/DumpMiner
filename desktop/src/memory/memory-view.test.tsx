@@ -2,24 +2,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { MemoryReport, RetainedReport } from '../host/protocol';
-import goldenMemory from '../../../tests/golden/0.2/memory-report.json';
-import goldenRetained from '../../../tests/golden/0.2/retained-report.json';
+import goldenMemory from '../../../tests/golden/1.0/memory-report.json';
+import goldenRetained from '../../../tests/golden/1.0/retained-report.json';
 import { ExploreContext, PlaceContext } from '../explore/context';
 import type { Place } from '../explore/places';
 import type { MemorySession, MemoryState } from './memory-session';
 import { Composition, MemoryView, Owners } from './MemoryView';
+import { setExpert } from '../app/expert';
+import { textOf } from '../testing/text';
 
 const memory = () => structuredClone(goldenMemory) as unknown as MemoryReport;
 const retained = () => structuredClone(goldenRetained) as unknown as RetainedReport;
-
-const textOf = (markup: string): string =>
-    markup
-        .replace(/<[^>]*>/g, '')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&#x27;/g, "'")
-        .replace(/&amp;/g, '&');
 
 const MARKUP = '<img src=x onerror=alert(1)>';
 
@@ -27,7 +20,7 @@ const MARKUP = '<img src=x onerror=alert(1)>';
 const topLevelParts = (markup: string): string[] => {
     let depth = 0;
     const parts: string[] = [];
-    for (const [tag, category] of markup.matchAll(/<ul\b|<\/ul>|<li class="part ([^"]+)"/g)) {
+    for (const [tag, category] of markup.matchAll(/<ul\b|<\/ul>|<li class="part ([^" ]+)[^"]*"/g)) {
         if (tag === '</ul>') {
             depth--;
         } else if (tag.startsWith('<ul')) {
@@ -54,6 +47,20 @@ describe('Composition', () => {
         const windows = memory();
         windows.dump.os = 'windows';
         expect(textOf(renderToStaticMarkup(<Composition report={windows} />))).not.toContain('On Linux');
+    });
+
+    it('in the expert view, lists every category as the report stores it, to the byte, with the SOS commands that show the same', () => {
+        expect(renderToStaticMarkup(<Composition report={memory()} />)).not.toContain('As the report stores it');
+        setExpert(true);
+        try {
+            const text = textOf(renderToStaticMarkup(<Composition report={memory()} />));
+            expect(text).toContain("Read from the dump's elf-core: committed 389,849,088 bytes, private 327,614,464, reserved –, resident –.");
+            expect(text).toContain('native-unclaimed273,027,072––270,348,2880');
+            expect(text).toContain('└ managed-images');
+            expect(text).toContain('maddress -summaryeeheap -gc');
+        } finally {
+            setExpert(false);
+        }
     });
 
     it('says how much of the native memory holds data', () => {
@@ -104,19 +111,24 @@ const explored = (node: ReactNode, place: Place = { tab: 'memory' }): string =>
     );
 
 describe('the graphs of the memory view', () => {
-    it('draws the parts as one bar, in a fixed order, with the legend in the same order and the parts listed largest first below', () => {
+    it('draws the parts as one bar in the order of the list below it, largest first, each part in its color in the bar, the legend and the list', () => {
         const markup = renderToStaticMarkup(<Composition report={memory()} />);
-        expect([...markup.matchAll(/data-category="([^"]+)"/g)].map((m) => m[1])).toEqual([
-            'managed-heap',
-            'runtime',
-            'stacks',
-            'images',
-            'native-unclaimed',
-            'mapped-files',
-        ]);
-        expect(markup).toContain('aria-label="The parts of the memory: .NET objects (the managed heap), 404.0 KiB (0%); ');
+        const order = ['native-unclaimed', 'images', 'stacks', 'runtime', 'managed-heap', 'mapped-files'];
+        expect([...markup.matchAll(/data-category="([^"]+)"/g)].map((m) => m[1])).toEqual(order);
+        expect(markup).toContain('aria-label="The parts of the memory: Native memory nothing else accounts for, 260.4 MiB (70%); ');
         expect(markup).toContain('data-bytes="273027072" title="Native memory nothing else accounts for: 260.4 MiB (70%)"');
-        expect(topLevelParts(markup)).toEqual(['native-unclaimed', 'images', 'stacks', 'runtime', 'managed-heap', 'mapped-files']);
+        expect(topLevelParts(markup)).toEqual(order);
+        // The slot of a part is its color, the same in the bar's block, the legend's swatch and the list's row.
+        const slots = { 'managed-heap': 1, runtime: 2, stacks: 3, images: 4, 'native-unclaimed': 5, 'mapped-files': 6 } as const;
+        for (const [part, slot] of Object.entries(slots)) {
+            expect(markup).toContain(`class="segment slot-${String(slot)}" data-category="${part}"`);
+            expect(markup).toContain(`<li class="part ${part} slot-${String(slot)}">`);
+        }
+
+        expect([...markup.matchAll(/<span class="swatch slot-(\d)"( aria-hidden="true")?><\/span>/g)].map((m) => Number(m[1]))).toEqual([
+            ...order.map((part) => slots[part as keyof typeof slots]),
+            ...order.map((part) => slots[part as keyof typeof slots]),
+        ]);
     });
 
     it('draws what keeps the objects alive as a treemap in the views of a dump, and lists it on request', () => {
@@ -184,6 +196,18 @@ describe('Owners', () => {
         expect(indents).toEqual([0, 1.25, 2.5]);
     });
 
+    it("in the expert view, gives each owner's signature and its own objects' size, and what SOS has for owners", () => {
+        expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).not.toContain('its own objects');
+        setExpert(true);
+        try {
+            const text = textOf(renderToStaticMarkup(<Owners report={retained()} />));
+            expect(text).toContain('092af16a80b750c4 · its own objects: 80 bytes');
+            expect(text).toContain('dumpheap -stat -liveSOS has no view of what each owner keeps alive.');
+        } finally {
+            setExpert(false);
+        }
+    });
+
     it('says which owners are left out', () => {
         expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toContain(
             'Owners that keep less than 1.0 MiB alive are not listed, nor any past the first 3.',
@@ -235,7 +259,7 @@ describe('MemoryView', () => {
     it('shows a part that failed next to the part that was measured, and does not call the whole measured', () => {
         const markup = view({ compositionError: { message: `${MARKUP} The dump has no memory map.`, hint: 'Write a full dump.' }, retained: retained() });
         const text = textOf(markup);
-        expect(text).toContain('Done: part of it could not be measured.');
+        expect(text).toContain('Part of it could not be measured.');
         expect(text).not.toContain('Measured.');
         expect(text).not.toContain('Stop measuring');
         expect(text).toContain('Where the memory goes could not be measured. <img src=x onerror=alert(1)> The dump has no memory map.');
@@ -253,7 +277,8 @@ describe('MemoryView', () => {
         const owners = retained();
         Object.assign(owners, { status: 'failed', reasonCode: 'no-runtime', heap: null, roots: null, owners: null });
         const text = textOf(view({ composition, retained: owners }));
-        expect(text).toContain('Done: none of it could be measured.');
+        expect(text).toContain('Nothing could be measured.');
+        expect(text).not.toContain('Done');
         expect(text).not.toContain('Measured.');
     });
 });

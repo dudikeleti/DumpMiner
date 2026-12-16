@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 
 namespace DumpMiner.Tests.Dumps;
@@ -52,6 +53,54 @@ public sealed class FolderDumpsTests : IDisposable
         Assert.Equal(FolderDumps.MaxDumps, beside.Dumps.Count);
         Assert.Equal(next, beside.Dumps[^1].Path);
         Assert.DoesNotContain(beside.Dumps, d => d.Path.EndsWith("old-00.dmp", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_dumps_in_a_folder_are_listed_the_one_written_last_first()
+    {
+        var start = new DateTime(2026, 12, 13, 9, 0, 0, DateTimeKind.Utc);
+        string first = Write("step1.dmp", Minidump(), start);
+        string last = Write("core.4242", ElfCore(), start.AddMinutes(10));
+        Write("notes.txt", new byte[8192], start.AddMinutes(20));
+        Directory.CreateDirectory(Path.Combine(_folder, "inner"));
+        File.WriteAllBytes(Path.Combine(_folder, "inner", "inner.dmp"), Minidump());
+
+        DumpList list = FolderDumps.In(_folder);
+
+        Assert.Equal(_folder, list.Folder);
+        Assert.Equal([last, first], list.Dumps.Select(d => d.Path));
+        Assert.False(list.Truncated);
+    }
+
+    [Fact]
+    public void More_dumps_in_a_folder_than_are_listed_keep_those_written_last()
+    {
+        var start = new DateTime(2026, 12, 13, 9, 0, 0, DateTimeKind.Utc);
+        for (int i = 0; i < FolderDumps.MaxDumps + 5; i++)
+        {
+            Write($"dump-{i:00}.dmp", Minidump(), start.AddSeconds(i));
+        }
+
+        DumpList list = FolderDumps.In(_folder);
+
+        Assert.True(list.Truncated);
+        Assert.Equal(FolderDumps.MaxDumps, list.Dumps.Count);
+        Assert.EndsWith($"dump-{FolderDumps.MaxDumps + 4:00}.dmp", list.Dumps[0].Path, StringComparison.Ordinal);
+        Assert.DoesNotContain(list.Dumps, d => d.Path.EndsWith("dump-04.dmp", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_folder_named_as_a_dump_is_said_to_be_a_folder()
+    {
+        ErrorDetail folder = FolderDumps.NotFound(_folder);
+        ErrorDetail missing = FolderDumps.NotFound(Path.Combine(_folder, "missing.dmp"));
+
+        Assert.Equal(ErrorCode.DumpNotFound, folder.Code);
+        Assert.Equal($"This is a folder, not a dump: {_folder}", folder.Message);
+        Assert.Equal("Name a dump file in it.", folder.Hint);
+        Assert.Equal(ErrorCode.DumpNotFound, missing.Code);
+        Assert.StartsWith("Dump not found: ", missing.Message, StringComparison.Ordinal);
+        Assert.Null(missing.Hint);
     }
 
     [Fact]

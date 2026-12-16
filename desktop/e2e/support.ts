@@ -77,19 +77,36 @@ export async function openPage(page: Page): Promise<void> {
     await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible({ timeout: 60_000 });
 }
 
-/** Opens a dump by its path and waits until its analysis ended. */
+/**
+ * Opens a dump by its path and waits until its analysis ended. The open screen stays until the engine opened the dump,
+ * which can take longer than an assertion's usual 5 s on a Windows runner while the command-line tool reads the same
+ * dump in parallel, as the test of every dump does: it did for one dump in a Windows CI run.
+ */
 export async function analyze(page: Page, dump: string): Promise<void> {
     await openPage(page);
     await page.getByLabel('Full path of a dump on this machine').fill(dump);
     await page.getByRole('button', { name: 'Open', exact: true }).click();
 
-    await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
-    await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+    await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused({ timeout: 60_000 });
+    await analysisEnded(page);
+}
+
+/**
+ * Waits until the analysis on screen ended, however it ended: Stop turns into Open another dump then. The status line
+ * says Done only when every check ran.
+ */
+export async function analysisEnded(page: Page): Promise<void> {
+    await expect(page.getByRole('button', { name: 'Open another dump' })).toBeVisible({ timeout: 150_000 });
+    await expect(page.getByRole('status')).not.toBeEmpty();
 }
 
 export const WIDTHS = [1440, 720, 400];
 
-/** Fails if the page, or an open dialog, is wider than the window and so scrolls sideways. */
+/**
+ * Fails if the page, or an open dialog, is wider than the window and so scrolls sideways, or if a button, a tab or a
+ * table cell splits a word over two lines, as a squeezed "Close" or "Version" would. A name that breaks at its dots is
+ * several words here: Breakable puts each piece in a text node of its own.
+ */
 export async function expectNoOverflow(page: Page, state: string): Promise<void> {
     const wider = await page.evaluate(() =>
         [document.documentElement, ...document.querySelectorAll('[role="dialog"]')]
@@ -97,6 +114,37 @@ export async function expectNoOverflow(page: Page, state: string): Promise<void>
             .map((element) => `${element.tagName.toLowerCase()}.${element.className}`),
     );
     expect(wider, `elements wider than the window: ${state}`).toEqual([]);
+
+    const split = await page.evaluate(() => {
+        const found: string[] = [];
+        for (const element of document.querySelectorAll('button, [role="tab"], th, td')) {
+            if (!(element instanceof HTMLElement) || element.getClientRects().length === 0) {
+                continue;
+            }
+
+            const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+                // Text the page doesn't show, such as a closed details' content, takes no width, and the browser lays it
+                // out in whatever width is left.
+                if (node.parentElement?.checkVisibility() === false) {
+                    continue;
+                }
+
+                for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
+                    const range = document.createRange();
+                    range.setStart(node, word.index);
+                    range.setEnd(node, word.index + word[0].length);
+                    const lines = new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top)));
+                    if (lines.size > 1) {
+                        found.push(`${element.tagName.toLowerCase()}: ${word[0]}`);
+                    }
+                }
+            }
+        }
+
+        return found;
+    });
+    expect(split, `words split over lines: ${state}`).toEqual([]);
 }
 
 export const SCHEMES = ['light', 'dark'] as const;

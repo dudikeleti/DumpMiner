@@ -19,6 +19,8 @@ namespace DumpMiner.Analysis;
 [JsonDerivedType(typeof(GcStateEvidence), "gc-state")]
 [JsonDerivedType(typeof(CrashEvidence), "crash")]
 [JsonDerivedType(typeof(ActivityEvidence), "activity")]
+[JsonDerivedType(typeof(AsyncCallsEvidence), "async-calls")]
+[JsonDerivedType(typeof(FatalErrorEvidence), "fatal-error")]
 public abstract record Evidence
 {
     /// <summary>One line that describes the evidence, such as "2 threads blocked in Monitor.Enter".</summary>
@@ -120,6 +122,12 @@ public sealed record LockEntry
 
     /// <summary>Threads waiting to acquire the lock.</summary>
     public required IReadOnlyList<ThreadRef> Waiters { get; init; }
+
+    /// <summary>
+    /// Where and how the runtime keeps the lock's state, as SOS's <c>syncblk</c> shows it; read by the lock report, null in
+    /// an analysis report's evidence and when the dump does not say.
+    /// </summary>
+    public LockState? State { get; init; }
 }
 
 /// <summary>How a lock is implemented. New kinds may be added; treat an unknown kind as opaque.</summary>
@@ -221,6 +229,15 @@ public sealed record CounterEvidence : Evidence
 
     /// <summary>The unit of <see cref="Value"/>.</summary>
     public required CounterUnit Unit { get; init; }
+
+    /// <summary>
+    /// The objects the counter counts, the first 20 by address; null when it counts no objects or the
+    /// rule keeps none.
+    /// </summary>
+    public IReadOnlyList<ObjectRef>? Objects { get; init; }
+
+    /// <summary>The most objects a counter lists.</summary>
+    public const int MaxObjects = 20;
 }
 
 /// <summary>Units of a counter.</summary>
@@ -315,6 +332,59 @@ public sealed record CrashEvidence : Evidence
 }
 
 /// <summary>
+/// How the runtime ended the process without an exception that code threw: a stack overflow, a call to
+/// <c>Environment.FailFast</c>, or a crash in native code, and what the dump shows of it.
+/// </summary>
+public sealed record FatalErrorEvidence : Evidence
+{
+    /// <summary>What ended the process.</summary>
+    public required FatalErrorKind Error { get; init; }
+
+    /// <summary>The managed thread it happened on; null for a thread that runs no managed code.</summary>
+    public ThreadRef? Thread { get; init; }
+
+    /// <summary>The operating system ID of the thread.</summary>
+    public required uint OSThreadId { get; init; }
+
+    /// <summary>
+    /// For a stack overflow, the methods that call each other over and over, in the order they call each other, starting
+    /// where that order sorts first by name, so that every dump of the same recursion lists it the same way: one method
+    /// when it calls itself. Empty when no method repeats on the innermost frames, and for other errors.
+    /// </summary>
+    public required IReadOnlyList<string> Recursion { get; init; }
+
+    /// <summary>
+    /// Where <c>recursion</c> was read: from the thread's stack walk, or, when the walk stopped before the recursion,
+    /// from return addresses in the thread's stack memory. Null when <c>recursion</c> is empty.
+    /// </summary>
+    public RecursionSource? RecursionSource { get; init; }
+
+    /// <summary>
+    /// For a recursion read from return addresses, how many return addresses in a row on the stack return into its
+    /// methods: one for each call that the recursion made. Null otherwise.
+    /// </summary>
+    public int? ReturnAddresses { get; init; }
+
+    /// <summary>
+    /// For <c>Environment.FailFast</c>, the message its caller gave: text from the dump, so treat it as untrusted. At
+    /// most 4096 characters, the start of a longer message; null when the caller gave none or the dump does not hold it.
+    /// </summary>
+    public string? Message { get; init; }
+
+    /// <summary>
+    /// For a crash in native code, the method through which managed code called it, such as a P/Invoke method; null when
+    /// the stack does not show one.
+    /// </summary>
+    public MethodRef? NativeMethod { get; init; }
+
+    /// <summary>
+    /// The managed method that called <c>Environment.FailFast</c>, or that called the native code that crashed: the
+    /// innermost managed frame, outside <c>Environment.FailFast</c>; null when the stack shows none.
+    /// </summary>
+    public MethodRef? Caller { get; init; }
+}
+
+/// <summary>
 /// The <c>System.Diagnostics.Activity</c> that was current on a thread, which ties the thread's work to a distributed
 /// trace. Only activities with W3C IDs are reported.
 /// </summary>
@@ -340,6 +410,32 @@ public sealed record ActivityEvidence : Evidence
 
     /// <summary>The thread the activity was current on.</summary>
     public required ThreadRef Thread { get; init; }
+}
+
+/// <summary>Calls of an async method that wait for a task, each named by the object that holds it and the task it awaits.</summary>
+public sealed record AsyncCallsEvidence : Evidence
+{
+    /// <summary>The most calls listed; <see cref="Count"/> counts them all.</summary>
+    public const int MaxCalls = 100;
+
+    /// <summary><c>Namespace.Type.Method</c> of the async method, the same name frames use.</summary>
+    public required string Method { get; init; }
+
+    /// <summary>How many calls wait, which can be more than the calls listed.</summary>
+    public required int Count { get; init; }
+
+    /// <summary>The calls by address, at most the first 100.</summary>
+    public required IReadOnlyList<AsyncCall> Calls { get; init; }
+}
+
+/// <summary>One call of an async method that waits for a task.</summary>
+public sealed record AsyncCall
+{
+    /// <summary>The object that holds the call: the runtime's box of its state machine, or the state machine itself.</summary>
+    public required ObjectRef Call { get; init; }
+
+    /// <summary>The task the call awaits.</summary>
+    public required ObjectRef Awaits { get; init; }
 }
 
 /// <summary>A reference to a managed thread.</summary>
@@ -409,4 +505,7 @@ public enum FrameKind
 
     /// <summary>A transition frame of the runtime, such as a call into native code.</summary>
     Runtime,
+
+    /// <summary>A native frame: a function of a native module, such as the runtime's or the C library's, or of the program's own native code.</summary>
+    Native,
 }

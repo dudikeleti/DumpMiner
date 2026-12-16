@@ -61,6 +61,7 @@ public static class MarkdownMethodWriter
         if (report.IL is { } il)
         {
             writer.WriteLine(string.Create(Invariant, $"- IL: {il.SizeBytes:N0} bytes at {il.Address}, max stack {il.MaxStack}{(il.InitLocals ? ", locals zeroed" : string.Empty)}, read from {Source(il.Source)}"));
+            writer.WriteLine($"- Body header: {Words(il.Header.Format)}, `{il.Header.Bytes}`");
             if (il.MetadataSource is null)
             {
                 writer.WriteLine("- Names: the module's metadata could not be read, so tokens stand for the names.");
@@ -175,26 +176,47 @@ public static class MarkdownMethodWriter
         writer.WriteLine();
         writer.WriteLine("## Local variables");
         writer.WriteLine();
-        writer.WriteLine("| Index | Type |");
-        writer.WriteLine("| ---: | --- |");
+        if (il.LocalSignature is { } token)
+        {
+            writer.WriteLine($"Their signature is {token}{(il.LocalSignatureBytes is { } bytes ? $": `{bytes}`" : string.Empty)}.");
+            writer.WriteLine();
+        }
+
+        writer.WriteLine("| Index | Type | Bytes |");
+        writer.WriteLine("| ---: | --- | --- |");
         foreach (LocalVariable local in il.Locals)
         {
-            writer.WriteLine(string.Create(Invariant, $"| {local.Index} | {Escape(local.Type)}{(local.Pinned ? " (pinned)" : string.Empty)} |"));
+            writer.WriteLine(string.Create(Invariant, $"| {local.Index} | {Escape(local.Type)}{(local.Pinned ? " (pinned)" : string.Empty)} | `{local.Bytes}` |"));
         }
     }
 
+    // The instructions as IL assembly lists them, inside the blocks of their exception clauses.
     private static void WriteInstructions(MethodIL il, TextWriter writer)
     {
         var listing = new StringBuilder();
+        Stack<(int End, string Close)> open = [];
+        ILBlock[] blocks = ILBlock.Of(il.ExceptionClauses);
+        void Line(string text) => listing.Append(' ', open.Count * 2).Append(text).Append('\n');
         foreach (ILInstruction instruction in il.Instructions)
         {
-            listing.Append(ILDecoder.Label(instruction.Offset)).Append(": ").Append(instruction.OpCode);
-            if (instruction.Operand is { } operand)
+            while (open.TryPeek(out var block) && block.End <= instruction.Offset)
             {
-                listing.Append(' ').Append(operand);
+                open.Pop();
+                Line(block.Close);
             }
 
-            listing.Append('\n');
+            foreach (ILBlock block in blocks.Where(b => b.Start == instruction.Offset))
+            {
+                Line(block.Open);
+                open.Push((block.End, block.Close));
+            }
+
+            Line($"{ILDecoder.Label(instruction.Offset)}: {instruction.OpCode}{(instruction.Operand is { } operand ? $" {operand}" : string.Empty)}");
+        }
+
+        while (open.TryPop(out var block))
+        {
+            Line(block.Close);
         }
 
         string text = Visible(listing.ToString().TrimEnd('\n'));
@@ -239,6 +261,20 @@ public static class MarkdownMethodWriter
             // The compiled line above says whether the code was made ahead of time, the versions below its tier.
             string madeBy = header.MadeBy == NativeCodeMaker.Interpreter ? "made by the interpreter, " : string.Empty;
             writer.WriteLine($"- Code header: {madeBy}GC information at {header.GCInfo}");
+            if (header.StopPoints is { } stops)
+            {
+                string safePoints = stops.SafePoints.Count == 0
+                    ? "no safe point"
+                    : string.Create(Invariant, $"{stops.SafePoints.Count:N0} safe {(stops.SafePoints.Count == 1 ? "point" : "points")}, the returns of calls ({string.Join(", ", stops.SafePoints)})");
+                string ranges = stops.InterruptibleRanges.Count == 0
+                    ? "no interruptible range"
+                    : string.Create(Invariant, $"{stops.InterruptibleRanges.Count:N0} interruptible {(stops.InterruptibleRanges.Count == 1 ? "range" : "ranges")} ({string.Join(", ", stops.InterruptibleRanges.Select(r => $"from {r.Start} up to {r.End}"))})");
+                writer.WriteLine($"- Where a garbage collection can stop it: {safePoints}; {ranges}");
+            }
+            else if (header.StopPointsNote is { } stopsNote)
+            {
+                writer.WriteLine($"- Where a garbage collection can stop it: {Escape(stopsNote)}");
+            }
         }
         else if (report.CodeHeaderNote is { } headerNote)
         {

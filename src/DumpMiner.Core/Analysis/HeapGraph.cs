@@ -15,8 +15,9 @@ namespace DumpMiner.Analysis;
 /// <summary>
 /// The live objects of the managed heap, found once per analysis and shared by every heap rule. Objects are followed
 /// from static and thread-static fields, strong GC handles and the finalization queue, then from every register and
-/// stack word of a thread that holds the address of an object. For each live object it records whether more than one
-/// reference points to it, which proves what a single owner keeps alive. Not thread-safe: queries fill caches.
+/// stack word that holds the address of an object, of each thread that can hold references (see
+/// <see cref="HoldsNoReferences"/>). For each live object it records whether more than one reference points to it,
+/// which proves what a single owner keeps alive. Not thread-safe: queries fill caches.
 /// </summary>
 internal sealed class HeapGraph
 {
@@ -30,7 +31,7 @@ internal sealed class HeapGraph
 
     private const int CancellationInterval = 4096;
     private const int MaxPathSearch = 1_000_000;
-    private const ulong MaxStackBytes = 64 * 1024 * 1024;
+    internal const ulong MaxStackBytes = 64 * 1024 * 1024;
     private const int PageSize = 4096;
 
     // The smallest object of a program on the large object heap: an array of 1,000 doubles on 32-bit .NET Framework.
@@ -51,6 +52,10 @@ internal sealed class HeapGraph
     private const int Unvisited = -1;
     private const int Done = int.MaxValue;
 
+    // The runtime frame at the base of the stack of every thread the runtime starts to run managed code, such as the
+    // finalizer thread. It reports no references.
+    private const string ThreadStartFrame = "DebuggerU2MCatchHandlerFrame";
+
     private readonly ClrHeap _heap;
     private readonly IDataReader _reader;
     private readonly int _pointerSize;
@@ -64,6 +69,7 @@ internal sealed class HeapGraph
     private readonly HashSet<ulong> _staticStorage = [];
     private readonly HashSet<ulong> _threadStaticSlots = [];
     private readonly List<ClrThread> _unscannedThreads = [];
+    private readonly Dictionary<string, ClrThread> _stackThreads = new(StringComparer.Ordinal);
     private readonly Dictionary<ulong, Shape> _shapes = [];
     private readonly List<ClrType> _instantiations = [];
     private readonly Dictionary<ulong, HeapRetention> _retained = [];
@@ -73,9 +79,9 @@ internal sealed class HeapGraph
     private readonly Func<ClrType, bool>? _collect;
     private readonly ulong _collectMinSize;
     private readonly Dictionary<ulong, bool>? _collectedTypes;
-    private readonly List<(ulong Address, ulong Size)>? _collected;
+    private readonly CollectedObject? _collected;
     private readonly HashSet<ulong> _walkedSegments = [];
-    private readonly CancellationToken _cancellationToken;
+    private CancellationToken _cancellationToken;
     private readonly ThreadStaticDefinitions? _threadStatics;
     private ClrType? _lastType;
     private Shape _lastShape;
@@ -88,17 +94,25 @@ internal sealed class HeapGraph
     private int _rootedInstantiations;
 
     /// <param name="runtime">The runtime whose heap to follow.</param>
-    /// <param name="cancellationToken">Cancels the walk and later queries.</param>
+    /// <param name="cancellationToken">Cancels the walk and, until <see cref="CancelQueriesWith"/>, later queries.</param>
     /// <param name="takeCensus">Whether to count the live objects of each type, for <see cref="Census"/>.</param>
-    /// <param name="collect">Which types' live objects to keep, for <see cref="Collected"/>; null for none.</param>
-    /// <param name="collectMinSize">The size from which <paramref name="collect"/> keeps an object, in bytes.</param>
-    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken, bool takeCensus = false, Func<ClrType, bool>? collect = null, ulong collectMinSize = 0)
+    /// <param name="collect">Which types' live objects to hand to <paramref name="collected"/>; null for none.</param>
+    /// <param name="collectMinSize">The size from which <paramref name="collect"/> picks an object, in bytes.</param>
+    /// <param name="collected">
+    /// Receives each live object <paramref name="collect"/> picks, as the graph first reaches it; needed with it.
+    /// </param>
+    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken, bool takeCensus = false, Func<ClrType, bool>? collect = null, ulong collectMinSize = 0, CollectedObject? collected = null)
     {
+        if ((collect is null) != (collected is null))
+        {
+            throw new ArgumentException("A heap graph that collects objects needs both what to collect and where to hand them.", nameof(collected));
+        }
+
         _collectMinSize = collectMinSize;
         _heap = runtime.Heap;
         _census = takeCensus ? [] : null;
         _collect = collect;
-        (_collectedTypes, _collected) = collect is null ? (null, null) : (new Dictionary<ulong, bool>(), new List<(ulong, ulong)>());
+        (_collectedTypes, _collected) = collect is null ? (null, null) : (new Dictionary<ulong, bool>(), collected);
         _reader = runtime.DataTarget.DataReader;
         _pointerSize = _reader.PointerSize;
         _cancellationToken = cancellationToken;
@@ -127,14 +141,17 @@ internal sealed class HeapGraph
     /// <summary>Bytes of the live objects.</summary>
     public long LiveBytes { get; private set; }
 
+    /// <summary>
+    /// Makes later queries check <paramref name="cancellationToken"/> instead of the token the graph was built with: an
+    /// engine keeps the graph of an open dump and queries it for each request.
+    /// </summary>
+    internal void CancelQueriesWith(CancellationToken cancellationToken) => _cancellationToken = cancellationToken;
+
     /// <summary>Number of live objects.</summary>
     internal long LiveObjects { get; private set; }
 
     /// <summary>The number and bytes of the live objects of each type; null unless the graph was built to take a census.</summary>
     internal IEnumerable<TypeTally>? Census => _census?.Values;
-
-    /// <summary>The live objects of the types the graph was built to collect, in the order it reached them; null when it collects none.</summary>
-    internal List<(ulong Address, ulong Size)>? Collected => _collected;
 
     /// <summary>
     /// <see cref="Census"/> by full type name: types of the same name, such as one per application domain or load
@@ -158,6 +175,9 @@ internal sealed class HeapGraph
     /// they hold is missed, and an object they share can look owned by its other referrer.
     /// </summary>
     internal IReadOnlyList<ClrThread> UnscannedThreads => _unscannedThreads;
+
+    /// <summary>The thread of each stack root scanned, by the root's name.</summary>
+    internal IReadOnlyDictionary<string, ClrThread> StackThreads => _stackThreads;
 
     /// <summary>Threads the runtime still lists as live that had exited when the dump was written.</summary>
     internal int ExitedThreads { get; private set; }
@@ -195,6 +215,9 @@ internal sealed class HeapGraph
 
     /// <summary>True when the object is live: a root references it, directly or through other live objects.</summary>
     internal bool IsLive(ulong address) => _marks.IsReached(address);
+
+    /// <summary>The name of the type of the object at <paramref name="address"/>, or <see cref="UnknownType"/>.</summary>
+    internal string TypeOf(ulong address) => _heap.GetObjectType(address)?.Name ?? UnknownType;
 
     /// <summary>The root through which the marking first reached a live object of the large object heap; null for any other object.</summary>
     internal HeapRoot? LargeObjectOwner(ulong address) => _largeObjectOwners.GetValueOrDefault(address);
@@ -784,7 +807,7 @@ internal sealed class HeapGraph
 
                 if (_collected is not null && size >= _collectMinSize && Collects(type))
                 {
-                    _collected.Add((address, size));
+                    _collected(address, size, type, root);
                 }
 
                 Record(obj, size, type, root, frame.Referrer);
@@ -988,11 +1011,13 @@ internal sealed class HeapGraph
     }
 
     /// <summary>
-    /// Counts references from the registers and stack of every thread, and follows the objects only they reference.
-    /// Reading precise stack roots can crash the DAC on some dumps, so each stack is scanned for words that hold the
-    /// address of an object, from the thread's stack pointer up to the end of its stack (see <see cref="StackEnd"/>), or,
-    /// where that is not known, up to the first page the dump lacks. A stale word can only make an object look shared or
-    /// live, never owned by one referrer.
+    /// Counts references from the registers and stack of every thread that can hold references, and follows the objects
+    /// only they reference. Reading precise stack roots can crash the DAC on some dumps, so each stack is scanned for
+    /// words that hold the address of an object, from the thread's stack pointer up to the end of its stack (see
+    /// <see cref="StackEnd"/>), or, where that is not known, up to the first page the dump lacks. A stale word, one that
+    /// earlier work left behind, makes the object it points to look live and shared, so whatever owns that object seems
+    /// to keep less alive: the stack of a thread that holds no references (see <see cref="HoldsNoReferences"/>) has only
+    /// such words, and is not scanned.
     /// </summary>
     private void AddStackRoots(ClrRuntime runtime, Stack<MarkFrame> pending)
     {
@@ -1024,14 +1049,21 @@ internal sealed class HeapGraph
             stacks.Add((thread, stackPointer, registers));
         }
 
-        CachedStackBounds? cachedBounds = FindCachedStackBounds(runtime, [.. stacks.Select(static s => (s.Thread.Address, s.StackPointer))]);
+        CachedStackBounds? cachedBounds = FindCachedStackBounds(_reader, runtime, [.. stacks.Select(static s => (s.Thread.Address, s.StackPointer))]);
+        int? protectedObjectsOffset = ProtectedObjectsOffset(runtime);
         byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * PageSize);
         HashSet<ulong> referenced = [];
         try
         {
             foreach ((ClrThread thread, ulong stackPointer, ulong[] registers) in stacks)
             {
+                if (HoldsNoReferences(thread, thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth), protectedObjectsOffset))
+                {
+                    continue;
+                }
+
                 string rootName = StackRootName(thread.ManagedThreadId);
+                _stackThreads.TryAdd(rootName, thread);
                 referenced.Clear();
                 foreach (ulong register in registers)
                 {
@@ -1082,6 +1114,34 @@ internal sealed class HeapGraph
     }
 
     /// <summary>
+    /// True when the garbage collector finds no references on a thread's stack or in its registers, so a word there that
+    /// holds the address of an object is left from earlier work: the thread is in preemptive mode, in which it runs no
+    /// code that holds references, <paramref name="frames"/>, its stack, has no managed method and no runtime frame that
+    /// reports references, no exception is in flight on it, and the runtime's native code protects no object for it. A
+    /// thread that throws runs managed code even where its walk shows none, as on a stack that overflowed, which the .NET
+    /// 10 runtime on Windows walks no further than its handler's transition frame. Such are the garbage collector's
+    /// background thread and an idle finalizer or tiered compilation thread, which wait in the runtime's native code. The
+    /// collector reports a thread's references from its managed frames and runtime frames, as SOS's <c>gcroot</c> reads
+    /// them, and from the objects the runtime's native code protects in a chain of its own, which only .NET 11 publishes
+    /// where it starts (<paramref name="protectedObjectsOffset"/>, see <see cref="ProtectedObjectsOffset"/>). Where it is
+    /// not published, the chain is taken to be empty, as it is while such a thread waits for work.
+    /// </summary>
+    internal static bool HoldsNoReferences(ClrThread thread, IEnumerable<ClrStackFrame> frames, int? protectedObjectsOffset) =>
+        thread.GCMode == GCMode.Preemptive &&
+        frames.All(static frame => frame.Kind == ClrStackFrameKind.Runtime ? frame.FrameName == ThreadStartFrame : frame.Kind != ClrStackFrameKind.ManagedMethod && frame.Method is null) &&
+        thread.CurrentException is null &&
+        (protectedObjectsOffset is not { } offset ||
+            (thread.Runtime.DataTarget.DataReader.ReadPointer(thread.Address + (ulong)offset, out ulong chain) && chain == 0));
+
+    /// <summary>
+    /// Where the runtime's native thread object points to the chain of objects its native code protects from the garbage
+    /// collector (<c>GCPROTECT</c>); null when the runtime does not publish it, as before .NET 11.
+    /// </summary>
+    internal static int? ProtectedObjectsOffset(ClrRuntime runtime) =>
+        RuntimeDataDescriptor.TryRead(runtime.DataTarget.DataReader, runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
+        descriptor.TryGetOffset("Thread", "GCFrame", out int offset) ? offset : null;
+
+    /// <summary>
     /// Where the stack of <paramref name="thread"/> ends above <paramref name="stackPointer"/>; 0 when not known. A
     /// Windows dump records it in the thread's environment block. Other dumps do not, and memory past a thread's stack
     /// can be another mapping the kernel merged with it, such as a malloc arena that holds the finalization queue, so a
@@ -1115,16 +1175,16 @@ internal sealed class HeapGraph
     /// Where the runtime keeps the stack bounds it cached for each thread in its native thread object: where its data
     /// descriptor says, from .NET 11 on, else where <see cref="ScanCachedStackBounds"/> finds them.
     /// </summary>
-    private CachedStackBounds? FindCachedStackBounds(ClrRuntime runtime, IReadOnlyList<(ulong ThreadAddress, ulong StackPointer)> threads)
+    internal static CachedStackBounds? FindCachedStackBounds(IDataReader reader, ClrRuntime runtime, IReadOnlyList<(ulong ThreadAddress, ulong StackPointer)> threads)
     {
-        if (RuntimeDataDescriptor.TryRead(_reader, runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
+        if (RuntimeDataDescriptor.TryRead(reader, runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
             descriptor.TryGetOffset("Thread", "CachedStackBase", out int baseOffset) && descriptor.TryGetOffset("Thread", "CachedStackLimit", out int limitOffset))
         {
             return new CachedStackBounds(baseOffset, limitOffset);
         }
 
-        return runtime.ClrInfo.Flavor == ClrFlavor.Core && ScanCachedStackBounds(_reader, threads) is { } found
-            ? new CachedStackBounds(found, found + _pointerSize)
+        return runtime.ClrInfo.Flavor == ClrFlavor.Core && ScanCachedStackBounds(reader, threads) is { } found
+            ? new CachedStackBounds(found, found + reader.PointerSize)
             : null;
     }
 
@@ -1319,7 +1379,7 @@ internal sealed class HeapGraph
     private readonly record struct ThreadStorageLayout(int DataOffset, int ArrayOffset);
 
     /// <summary>Offsets of the stack base and limit the runtime caches in its native thread object.</summary>
-    private readonly record struct CachedStackBounds(int BaseOffset, int LimitOffset);
+    internal readonly record struct CachedStackBounds(int BaseOffset, int LimitOffset);
 
     // Next is Unvisited before the object is counted, Done after its last reference, and otherwise the next element
     // of an array of references, or 0 while References has more to yield. OwnedFrame uses the same encoding.
@@ -1370,6 +1430,9 @@ internal interface IChildVisitor
     /// <summary>The next references; the span is valid only during the call.</summary>
     void Visit(scoped ReadOnlySpan<ulong> children);
 }
+
+/// <summary>Receives a live object that a <see cref="HeapGraph"/> collects, with the root that first reached it.</summary>
+internal delegate void CollectedObject(ulong address, ulong size, ClrType type, HeapRoot root);
 
 /// <summary>A GC root the heap was followed from. <c>Name</c> is <c>Namespace.Type.Field</c> for a static or thread-static field.</summary>
 internal sealed record HeapRoot(RootKind Kind, string Name, ulong Object)

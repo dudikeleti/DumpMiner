@@ -35,7 +35,7 @@ public static class MarkdownRetainedWriter
             writer.WriteLine();
             writer.WriteLine("## Roots");
             writer.WriteLine();
-            writer.WriteLine(Listed(roots.Items.Count, roots.Total, "root", "roots", threshold));
+            writer.WriteLine(Listed(roots.Skip, roots.Items.Count, roots.Total, "root", "roots", threshold));
             if (roots.Items.Count > 0)
             {
                 writer.WriteLine();
@@ -53,7 +53,7 @@ public static class MarkdownRetainedWriter
             writer.WriteLine();
             writer.WriteLine("## Owners");
             writer.WriteLine();
-            writer.WriteLine(Listed(owners.Items.Count, owners.Total, "owner", "owners", threshold) + " Each owner retains its own objects and those of the owners below it.");
+            writer.WriteLine(Listed(owners.Skip, owners.Items.Count, owners.Total, "owner", "owners", threshold) + " Each owner retains its own objects and those of the owners below it.");
             WriteOwners(owners.Items, writer);
         }
 
@@ -62,11 +62,13 @@ public static class MarkdownRetainedWriter
         writer.WriteLine($"{report.Tool.Name} {report.Tool.Version}, report format {report.SchemaVersion}.{measured}");
     }
 
-    internal static string Listed(int shown, int total, string one, string many, string threshold, string verb = "retain") => (shown, total) switch
+    internal static string Listed(int skip, int shown, int total, string one, string many, string threshold, string verb = "retain") => (skip, shown, total) switch
     {
-        (_, 1) => $"1 {one} {verb}s {threshold}.",
-        _ when shown == total => string.Create(Invariant, $"{total:N0} {many} {verb} {threshold}."),
-        _ => string.Create(Invariant, $"The largest {shown:N0} of the {total:N0} {many} that {verb} {threshold}."),
+        (0, _, 1) => $"1 {one} {verb}s {threshold}.",
+        (0, _, _) when shown == total => string.Create(Invariant, $"{total:N0} {many} {verb} {threshold}."),
+        (0, _, _) => string.Create(Invariant, $"The largest {shown:N0} of the {total:N0} {many} that {verb} {threshold}."),
+        (_, 0, _) => string.Create(Invariant, $"No {one} after the largest {skip:N0} of the {total:N0} that {verb} {threshold}."),
+        _ => string.Create(Invariant, $"The {many} {skip + 1:N0} to {skip + shown:N0}, largest first, of the {total:N0} that {verb} {threshold}."),
     };
 
     // A tree: each owner under its parent when the parent is listed; an owner whose parent is not listed starts a

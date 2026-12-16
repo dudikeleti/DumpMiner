@@ -25,7 +25,7 @@ public sealed class HostAskTests(HostFixture fixture) : IClassFixture<HostFixtur
         string dump = HostCorpusTests.Dump("deadlock.net11.0");
         HostProcess host = fixture.Host;
         (string handle, JsonElement report) = await OpenAndAnalyzeAsync(host, dump);
-        string address = (await host.ResultAsync("locks", new { handle })).GetProperty("locks")[0].GetProperty("lockObject").GetProperty("address").GetString()!;
+        string address = (await host.ResultAsync("locks", new { handle })).GetProperty("locks").GetProperty("items")[0].GetProperty("lockObject").GetProperty("address").GetString()!;
 
         JsonElement preview = await host.ResultAsync("ask", new { handle, question = "Who holds this lock?", place = new { kind = "lock", value = address }, endpoint = Unreachable });
         JsonElement cli = await DryRunWithCliAsync(dump, "--question", "Who holds this lock?", "--about", $"lock:{address}");

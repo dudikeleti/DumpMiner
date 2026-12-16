@@ -1,0 +1,111 @@
+{
+  "schemaVersion": "1.0",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "count": 2,
+  "periodic": 2,
+  "queues": [
+    {
+      "index": 1,
+      "address": "0x7fe131c0b6a8",
+      "shortTimers": 0,
+      "longTimers": 2
+    }
+  ],
+  "callbacks": [
+    {
+      "kind": "timer",
+      "callback": {
+        "name": "Shop.Pricing.PriceWatcher.Refresh",
+        "signature": "Shop.Pricing.PriceWatcher.Refresh(System.Object)",
+        "module": "Shop.dll",
+        "metadataToken": "0x06000057",
+        "methodDesc": "0x7f49ac7f7c40"
+      },
+      "count": 1,
+      "periodic": 1,
+      "period": 60000
+    },
+    {
+      "kind": "timers-timer",
+      "callback": {
+        "name": "Shop.Audit.AuditFlusher.OnFlush",
+        "signature": "Shop.Audit.AuditFlusher.OnFlush(System.Object, System.Timers.ElapsedEventArgs)",
+        "module": "Shop.dll",
+        "metadataToken": "0x06000063",
+        "methodDesc": "0x7f49ac7f7d58"
+      },
+      "count": 1,
+      "periodic": 1,
+      "period": 10000
+    }
+  ],
+  "page": {
+    "total": 2,
+    "truncated": true,
+    "nextCursor": "c1"
+  },
+  "timers": [
+    {
+      "address": "0x7fe131c49040",
+      "kind": "timers-timer",
+      "queue": 1,
+      "list": "long-timers",
+      "dueTime": 10000,
+      "period": 10000,
+      "startTicks": 1294023,
+      "callback": {
+        "name": "System.Timers.Timer.MyTimerCallback",
+        "signature": "System.Timers.Timer.MyTimerCallback(System.Object)",
+        "module": "System.ComponentModel.TypeConverter.dll",
+        "metadataToken": "0x06000a1e",
+        "methodDesc": "0x7f49ac9e1e08"
+      },
+      "delegate": "0x7fe131c49010",
+      "target": {
+        "address": "0x7fe131c48fa0",
+        "type": "System.Timers.Timer"
+      },
+      "state": {
+        "address": "0x7fe131c48ff8",
+        "type": "System.Object"
+      },
+      "elapsedHandlers": [
+        {
+          "name": "Shop.Audit.AuditFlusher.OnFlush",
+          "signature": "Shop.Audit.AuditFlusher.OnFlush(System.Object, System.Timers.ElapsedEventArgs)",
+          "module": "Shop.dll",
+          "metadataToken": "0x06000063",
+          "methodDesc": "0x7f49ac7f7d58"
+        }
+      ]
+    }
+  ],
+  "notes": [],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "list_timers",
+      "arguments": {
+        "handle": "abcd-1",
+        "cursor": "c1",
+        "maxItems": 1
+      },
+      "reason": "More timers follow."
+    },
+    {
+      "tool": "get_object",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7fe131c48fa0"
+      },
+      "reason": "See the object the first timer's callback runs on."
+    }
+  ]
+}

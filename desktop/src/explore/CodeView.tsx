@@ -1,19 +1,19 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Button, Form, Input, Label, Tab, TabList, TabPanel, Tabs, TextField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { DecompileReport, ExceptionClause, ILInstruction, ILToNative, MethodRef, MethodReport, NativeInstruction } from '../host/protocol';
+import type { DecompileReport, ILInstruction, ILToNative, MethodReport, NativeInstruction } from '../host/protocol';
 import { Sos } from '../report/Evidence';
 import { count, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
+import { ilLabel, SHOWN, sourceOf } from './il';
+import { IL, type ILMark } from './ILView';
 import { JitView } from './JitView';
 import { useAnswer, useExplorer, useKept } from './context';
 import { lexCSharp, type CSharpKind } from './csharp';
 import { ask } from './explore-session';
-import { PlaceLink } from './links';
+import { MethodLink, PlaceLink } from './links';
 import { codePlace, isAddress } from './places';
-
-/** How many instructions a listing shows before the user asks for the rest. */
-const SHOWN = 1000;
+import { Breakable } from '../report/Breakable';
 
 /** A method's C#, IL and native code, or a type's C#, read from the dump. */
 export function CodeView({ target }: { target: string | null }) {
@@ -117,7 +117,7 @@ function MethodCode({ address }: { address: string }) {
     const answer = useAnswer(explorer?.session ?? null, query);
     return (
         <Answered answer={answer} query={query} doing="Reading the method">
-            {(report) => <Method report={report} address={address} />}
+            {(report) => <Method key={address} report={report} address={address} />}
         </Answered>
     );
 }
@@ -127,18 +127,6 @@ const COMPILED: Record<NonNullable<MethodReport['compilation']>, string> = {
     'ahead-of-time': 'ahead of time, before the process ran (ReadyToRun, or NGen on .NET Framework)',
     'not-compiled': 'not compiled: the method had not run, or its code is not in the dump',
 };
-
-const SOURCE: Record<string, string> = {
-    dump: "the dump's memory",
-    'local-file': "the module's file on this machine, the same build",
-    'symbol-cache': "the module's file in the symbol cache, the same build",
-    'symbol-server': "the module's file from a symbol server, the same build",
-};
-
-const sourceOf = (source: string): string => SOURCE[source] ?? source;
-
-/** IL offsets as IL assembly writes them. */
-export const ilLabel = (offset: number): string => `IL_${offset.toString(16).padStart(4, '0')}`;
 
 const toBig = (address: string): bigint => BigInt(address);
 
@@ -172,6 +160,7 @@ export function ilCallIn(il: readonly ILInstruction[], map: readonly ILToNative[
 function Method({ report, address }: { report: MethodReport; address: string }) {
     const expert = useExpert();
     const [chosen, setShow] = useKept<string | null>('code.show', null);
+    const [mark, setMark] = useState<ILMark | null>(null);
     // Until the user picks a tab, the method opens on its C#, or on its IL when there is no C# to read.
     const decompiled = useAnswer(useExplorer()?.session ?? null, ask.decompile(report.method?.methodDesc ?? address));
     const show = chosen ?? (decompiled.status === 'done' && decompiled.result.code === null ? 'il' : 'csharp');
@@ -190,6 +179,7 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
         call !== undefined && at?.kind === 'il' && report.il !== null
             ? ilCallIn(report.il.instructions, report.ilToNative, at.ilOffset ?? 0, callee)
             : undefined;
+    const ilHere = fromFrame ? (ilCall?.offset ?? (at?.kind === 'il' ? at.ilOffset : null)) : null;
     const hot = report.code.find((c) => c.kind === 'hot');
     const cold = report.code.find((c) => c.kind === 'cold');
     return (
@@ -229,7 +219,10 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                     {callee !== null && (
                                         <>
                                             {' '}
-                                            to <span className="mono">{shortName(callee)}</span>
+                                            to{' '}
+                                            <span className="mono">
+                                                <Breakable text={shortName(callee)} />
+                                            </span>
                                         </>
                                     )}
                                     {ilCall !== undefined ? ` at ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}, at{' '}
@@ -258,16 +251,43 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     <Tab id="jit">JIT</Tab>
                 </TabList>
                 <TabPanel id="csharp">
-                    <CSharp target={method.methodDesc ?? address} method />
+                    <CSharp
+                        target={method.methodDesc ?? address}
+                        method
+                        frame={
+                            fromFrame
+                                ? {
+                                      method: method.metadataToken,
+                                      il: ilHere,
+                                      inCall: call !== undefined,
+                                      noIL:
+                                          report.ilToNative.length === 0
+                                              ? 'the dump keeps no map from the method’s native code to its IL'
+                                              : `the frame is ${at === undefined ? 'outside the code the map covers' : mappingWords(at)}`,
+                                  }
+                                : null
+                        }
+                    />
                 </TabPanel>
                 <TabPanel id="il">
-                    <IL report={report} here={ilCall?.offset ?? (at?.kind === 'il' ? at.ilOffset : null)} />
+                    <IL report={report} here={ilHere} mark={mark} onMark={setMark} />
                 </TabPanel>
                 <TabPanel id="native">
                     <Native report={report} here={fromFrame ? where : null} />
                 </TabPanel>
                 <TabPanel id="jit">
-                    <JitView report={report} here={fromFrame ? where : null} />
+                    <JitView
+                        report={report}
+                        here={fromFrame ? where : null}
+                        recorded={fromFrame ? address : null}
+                        onILClause={(clause) => {
+                            const offset = report.il?.exceptionClauses[clause]?.tryOffset;
+                            if (offset !== undefined) {
+                                setMark({ clause, at: offset });
+                                setShow('il');
+                            }
+                        }}
+                    />
                 </TabPanel>
             </Tabs>
             {expert && (
@@ -302,248 +322,6 @@ function CallTarget({ target }: { target: NonNullable<NativeInstruction['target'
     }
 
     return <span className="mono">{target.helper ?? target.address}</span>;
-}
-
-export function MethodLink({ method }: { method: MethodRef }) {
-    if (method.methodDesc === null) {
-        return <span className="mono">{shortName(method.name)}</span>;
-    }
-
-    return (
-        <PlaceLink to={codePlace(method.methodDesc)} mono>
-            {shortName(method.name)}
-        </PlaceLink>
-    );
-}
-
-const CLAUSE: Record<ExceptionClause['kind'], string> = {
-    catch: 'catch',
-    filter: 'filter',
-    finally: 'finally',
-    fault: 'fault',
-};
-
-/** Which protected blocks and handlers an IL offset is in, as "try 1, finally 2". */
-export function blocksAt(clauses: readonly ExceptionClause[], offset: number): string {
-    const parts: string[] = [];
-    clauses.forEach((clause, i) => {
-        const n = String(i + 1);
-        if (offset >= clause.tryOffset && offset < clause.tryOffset + clause.tryLength) {
-            parts.push(`try ${n}`);
-        }
-
-        if (offset >= clause.handlerOffset && offset < clause.handlerOffset + clause.handlerLength) {
-            parts.push(`${CLAUSE[clause.kind]} ${n}`);
-        }
-    });
-    return parts.join(', ');
-}
-
-function IL({ report, here }: { report: MethodReport; here: number | null }) {
-    const [all, setAll] = useState(false);
-    const il = report.il;
-    if (il === null) {
-        return <p className="mute">{report.ilNote ?? 'The dump does not hold the method’s IL.'}</p>;
-    }
-
-    const shown = all ? il.instructions : il.instructions.slice(0, SHOWN);
-    return (
-        <>
-            <p>
-                IL is what the C# compiler made of the method; .NET compiles it to native code as the program runs. {plural(il.sizeBytes, 'byte')} of IL, read
-                from {sourceOf(il.source)}. At most {plural(il.maxStack, 'value')} on the evaluation stack;
-                {il.initLocals ? ' local variables start at zero.' : ' local variables are not cleared first.'}
-            </p>
-            {report.ilNote !== null && <p className="small mute">{report.ilNote}</p>}
-            <h4>Exception handlers</h4>
-            {il.exceptionClauses.length > 1 && <p className="small mute">Numbered as the compiler lists them: innermost first.</p>}
-            {il.exceptionClauses.length === 0 ? (
-                <p className="small mute">None: the method has no try block.</p>
-            ) : (
-                <>
-                    <ol className="clauses">
-                        {il.exceptionClauses.map((clause, i) => (
-                            <Clause key={i} clause={clause} number={i + 1} il={il} />
-                        ))}
-                    </ol>
-                    {here !== null && locksAt(il, here) !== null && <p className="small">{locksAt(il, here)}</p>}
-                </>
-            )}
-            <h4>Local variables</h4>
-            {il.locals.length === 0 ? (
-                <p className="small mute">None.</p>
-            ) : (
-                <>
-                    {il.localSignature !== null && <p className="small mute">Their signature&apos;s token is {il.localSignature}.</p>}
-                    <ul className="plain locals">
-                        {il.locals.map((local) => (
-                            <li key={local.index} className="mono">
-                                V_{local.index} {local.type}
-                                {local.byRef && ' (by reference)'}
-                                {local.pinned && ' (pinned)'}
-                            </li>
-                        ))}
-                    </ul>
-                </>
-            )}
-            <h4>Instructions</h4>
-            <div className="table-wrap">
-                <table className="changes explore-table il">
-                    <thead>
-                        <tr>
-                            <th scope="col">Offset</th>
-                            <th scope="col">Instruction</th>
-                            <th scope="col">Block</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {shown.map((instruction) => (
-                            <ILRow key={instruction.offset} instruction={instruction} clauses={il.exceptionClauses} here={instruction.offset === here} />
-                        ))}
-                    </tbody>
-                </table>
-            </div>
-            {shown.length < il.instructions.length && (
-                <Button className="react-aria-Button link" onPress={() => setAll(true)}>
-                    Show all {count(il.instructions.length)} instructions
-                </Button>
-            )}
-        </>
-    );
-}
-
-type MethodIL = NonNullable<MethodReport['il']>;
-
-/** The local variable an instruction stores to, as the listing names it: stloc.2 or stloc.s V_2 store to V_2. */
-const storedTo = (i: ILInstruction): string | undefined =>
-    /^stloc\.\d$/.test(i.opCode) ? `V_${i.opCode.slice(6)}` : /^stloc(\.s)?$/.test(i.opCode) ? (i.operand ?? undefined) : undefined;
-
-/** The argument an instruction loads, by its number or name in the listing: ldarg.1 loads argument 1. */
-const argumentOf = (i: ILInstruction | undefined): string | undefined =>
-    i === undefined ? undefined : /^ldarg\.\d$/.test(i.opCode) ? i.opCode.slice(6) : /^ldarg(\.s)?$/.test(i.opCode) ? (i.operand ?? undefined) : undefined;
-
-/**
- * A local variable by its name in the listing, with its type when the method's locals give it, and the argument it
- * copies when the method stores one argument in it and nothing else: V_2 (Banking.Account, a copy of argument 1).
- */
-function localName(il: MethodIL, local: string): string {
-    const type = il.locals.find((l) => `V_${l.index}` === local)?.type.replace(/^(class|valuetype) /, '');
-    const stores = il.instructions.flatMap((i, k) => (storedTo(i) === local ? [k] : []));
-    const argument = stores.length === 1 ? argumentOf(il.instructions[(stores[0] ?? 0) - 1]) : undefined;
-    const about = [...(type === undefined ? [] : [shortName(type)]), ...(argument === undefined ? [] : [`a copy of argument ${argument}`])];
-    return about.length === 0 ? local : `${local} (${about.join(', ')})`;
-}
-
-/** The number of the innermost other try block that holds a clause's try block, counted from 1; undefined at the top. */
-function outerOf(clauses: readonly ExceptionClause[], clause: ExceptionClause): number | undefined {
-    const end = clause.tryOffset + clause.tryLength;
-    const holders = clauses
-        .map((c, i) => ({ c, number: i + 1 }))
-        .filter(({ c }) => c !== clause && c.tryOffset <= clause.tryOffset && end <= c.tryOffset + c.tryLength && c.tryLength > clause.tryLength);
-    return holders.sort((a, b) => a.c.tryLength - b.c.tryLength)[0]?.number;
-}
-
-function Clause({ clause, number, il }: { clause: ExceptionClause; number: number; il: MethodIL }) {
-    const lock = lockOf(il.instructions, clause);
-    const outer = outerOf(il.exceptionClauses, clause);
-    return (
-        <li>
-            <b>
-                {CLAUSE[clause.kind]} {number}
-            </b>
-            {clause.catchType !== null && (
-                <>
-                    {' '}
-                    of <span className="mono">{clause.catchType}</span>
-                </>
-            )}
-            : the try block {span(il.instructions, clause.tryOffset, clause.tryLength)}
-            {outer !== undefined && `, inside try ${String(outer)}`}; the {clause.kind === 'filter' ? 'catch' : CLAUSE[clause.kind]} block{' '}
-            {span(il.instructions, clause.handlerOffset, clause.handlerLength)}
-            {clause.filterOffset !== null && <>, filtered from {ilLabel(clause.filterOffset)}</>}.
-            {lock !== undefined && ` A lock statement: it releases the lock on ${localName(il, lock.local)}, taken at ${ilLabel(lock.enter)}.`}
-        </li>
-    );
-}
-
-/** A range of IL from its first instruction to its last, as the listing shows them. */
-function span(il: readonly ILInstruction[], offset: number, length: number): string {
-    const last = il.findLast((i) => i.offset >= offset && i.offset < offset + length)?.offset ?? offset + length - 1;
-    return `${ilLabel(offset)} to ${ilLabel(last)}`;
-}
-
-/** The local variable an instruction loads, as the listing names it: ldloc.2 or ldloc.s V_2 load V_2. */
-const localOf = (i: ILInstruction | undefined): string | undefined =>
-    i === undefined
-        ? undefined
-        : /^ldloc\.\d$/.test(i.opCode)
-          ? `V_${i.opCode.slice(6)}`
-          : /^ldloc(\.s)?$/.test(i.opCode)
-            ? (i.operand ?? undefined)
-            : undefined;
-
-/**
- * The lock a finally releases when it is a lock statement's: the local whose object it passes to Monitor.Exit, and the
- * Monitor.Enter that takes it, in the try or just before it. Undefined for any other finally.
- */
-export function lockOf(il: readonly ILInstruction[], clause: ExceptionClause): { local: string; enter: number } | undefined {
-    if (clause.kind !== 'finally') {
-        return undefined;
-    }
-
-    const end = clause.handlerOffset + clause.handlerLength;
-    const handler = il.filter((i) => i.offset >= clause.handlerOffset && i.offset < end);
-    const exit = handler.findIndex((i) => i.opCode === 'call' && (i.operand ?? '').endsWith('.Monitor::Exit(object)'));
-    const local = localOf(handler[exit - 1]);
-    const enter = il.find(
-        (i) =>
-            i.offset >= clause.tryOffset - 8 &&
-            i.offset < clause.tryOffset + clause.tryLength &&
-            i.opCode === 'call' &&
-            (i.operand ?? '').includes('.Monitor::Enter('),
-    );
-    return local === undefined || enter === undefined ? undefined : { local, enter: enter.offset };
-}
-
-/** What the locks of a method's lock statements are at an IL offset: the ones it holds there, and the one it is taking. */
-function locksAt(il: MethodIL, here: number): string | null {
-    const locks = il.exceptionClauses
-        .flatMap((c) => (c.tryOffset <= here && here < c.tryOffset + c.tryLength ? [lockOf(il.instructions, c)] : []))
-        .filter((l) => l !== undefined);
-    const held = locks.filter((l) => l.enter < here).map((l) => `the lock on ${localName(il, l.local)}, taken at ${ilLabel(l.enter)},`);
-    const taking = locks.filter((l) => l.enter === here).map((l) => `the lock on ${localName(il, l.local)}`);
-    const parts = [...(held.length > 0 ? [`holds ${held.join(' and ')}`] : []), ...(taking.length > 0 ? [`is taking ${taking.join(' and ')}`] : [])];
-    return parts.length === 0 ? null : `At the frame, the method ${parts.join(' and ')}`.replace(/,$/, '') + '.';
-}
-
-/**
- * The class that colors an IL instruction's operand by what the engine says it is: a quoted string or a number; a branch
- * target, a local and what a token names keep the color of text.
- */
-export function ilOperandClass(instruction: ILInstruction): string | null {
-    const operand = instruction.operand ?? '';
-    return operand.startsWith('"') ? 'code-string' : instruction.token === null && /^-?\d/.test(operand) ? 'code-number' : null;
-}
-
-function ILRow({ instruction, clauses, here }: { instruction: ILInstruction; clauses: readonly ExceptionClause[]; here: boolean }) {
-    return (
-        <tr className={here ? 'here' : undefined}>
-            <th scope="row" className="mono">
-                <span className="code-punct">{ilLabel(instruction.offset)}</span>
-                {here && <span className="tag">The frame</span>}
-            </th>
-            <td className="mono">
-                {instruction.opCode}
-                {instruction.operand !== null && (
-                    <>
-                        {' '}
-                        <span className={ilOperandClass(instruction) ?? undefined}>{instruction.operand}</span>
-                    </>
-                )}
-            </td>
-            <td className="small">{blocksAt(clauses, instruction.offset)}</td>
-        </tr>
-    );
 }
 
 function Native({ report, here }: { report: MethodReport; here: string | null }) {
@@ -617,7 +395,9 @@ function NativeRow({ instruction, expert, here }: { instruction: NativeInstructi
                 {at && <span className="tag">The frame</span>}
             </th>
             {expert && <td className="mono small code-punct">{instruction.bytes}</td>}
-            <td className="mono">{instruction.text}</td>
+            <td className="mono">
+                <Breakable text={instruction.text} />
+            </td>
             <td>{instruction.target !== null && <CallTarget target={instruction.target} />}</td>
         </tr>
     );
@@ -636,18 +416,89 @@ function partName(mapping: ILToNative): string {
     }
 }
 
-function CSharp({ target, method = false }: { target: string; method?: boolean }) {
+/** The frame a method's code is read for. */
+export interface FrameAt {
+    /** The method's metadata token. */
+    method: string | null;
+    /** The frame's IL offset: the call it waits in, or the instruction it is at; null when its native code maps to none. */
+    il: number | null;
+    /** Whether the frame waits in a call. */
+    inCall: boolean;
+    /** Why the frame has no IL offset, in words that follow "No line is marked:". */
+    noIL: string;
+}
+
+function CSharp({ target, method = false, frame = null }: { target: string; method?: boolean; frame?: FrameAt | null }) {
     const explorer = useExplorer();
     const query = ask.decompile(target);
     const answer = useAnswer(explorer?.session ?? null, query);
     return (
         <Answered answer={answer} query={query} doing="Decompiling">
-            {(report) => <Decompiled report={report} method={method} />}
+            {(report) => <Decompiled report={report} method={method} frame={frame} />}
         </Answered>
     );
 }
 
-function Decompiled({ report, method }: { report: DecompileReport; method: boolean }) {
+type SequencePoint = DecompileReport['sequencePoints'][number];
+
+/**
+ * The range of a method's IL that holds the offset, or, where the offset is in IL the compiler added that no line holds,
+ * the nearest range before it; undefined when no range of that method starts at or before it.
+ */
+export function pointAt(points: readonly SequencePoint[], method: string, il: number): SequencePoint | undefined {
+    const own = points.filter((p) => p.method === method && p.ilOffset <= il);
+    return (
+        own.find((p) => il < p.endIlOffset) ??
+        own.reduce<SequencePoint | undefined>((best, p) => (best === undefined || p.ilOffset > best.ilOffset ? p : best), undefined)
+    );
+}
+
+/** Where lines line to endLine, counted from 1, start and end in code, the end after the last one's line break. */
+export function linesSpan(code: string, line: number, endLine: number): { start: number; end: number } | null {
+    let start = 0;
+    for (let n = 1; n < line; n++) {
+        const next = code.indexOf('\n', start);
+        if (next < 0) {
+            return null;
+        }
+
+        start = next + 1;
+    }
+
+    let end = start;
+    for (let n = line; n <= endLine; n++) {
+        const next = code.indexOf('\n', end);
+        end = next < 0 ? code.length : next + 1;
+    }
+
+    return { start, end };
+}
+
+/** What the marked lines of a frame's method are, and in the expert view the IL they were made from. */
+export function markedWords(point: SequencePoint, frame: FrameAt, expert: boolean): string {
+    const many = point.endLine > point.line;
+    const what = frame.inCall ? `make${many ? '' : 's'} the call the frame waits in` : `${many ? 'are' : 'is'} where the frame is`;
+    const from =
+        expert && frame.il !== null
+            ? `: the decompiler made ${many ? 'them' : 'it'} from ${ilLabel(point.ilOffset)} to the instruction before ${ilLabel(point.endIlOffset)}, and the frame is at ${ilLabel(frame.il)}`
+            : '';
+    return `The marked line${many ? 's' : ''} ${what}${from}.`;
+}
+
+function Decompiled({ report, method, frame }: { report: DecompileReport; method: boolean; frame: FrameAt | null }) {
+    const expert = useExpert();
+    const listing = useRef<HTMLPreElement>(null);
+    const marked = useRef<HTMLElement>(null);
+    const point = frame?.method != null && frame.il !== null ? pointAt(report.sequencePoints, frame.method, frame.il) : undefined;
+    const span = useMemo(() => (point !== undefined && report.code !== null ? linesSpan(report.code, point.line, point.endLine) : null), [point, report.code]);
+    // The listing scrolls to the marked lines by itself; the page stays where it is.
+    useLayoutEffect(() => {
+        const pre = listing.current;
+        const mark = marked.current;
+        if (pre !== null && mark !== null) {
+            pre.scrollTop += mark.getBoundingClientRect().top - pre.getBoundingClientRect().top - pre.clientHeight / 3;
+        }
+    }, [span?.start]);
     // With no code, the engine's notes say why more exactly than the reason's general text, so they take its place.
     const why = report.code === null ? report.notes : [];
     // A module made at run time has no file to put anywhere.
@@ -673,8 +524,16 @@ function Decompiled({ report, method }: { report: DecompileReport; method: boole
                         {report.source !== null && <> from {sourceOf(report.source)}</>}. Decompiled code reads like the source but is not it: names of local
                         variables and the shape of loops can differ. The IL is what ran.
                     </p>
-                    <pre className="code csharp" tabIndex={0}>
-                        <CSharpText code={report.code} links={report.links} />
+                    {frame !== null &&
+                        (span === null || point === undefined ? (
+                            <p className="small mute">
+                                No line is marked: {frame.il === null ? frame.noIL : 'the decompiler placed none of the IL before the frame’s'}.
+                            </p>
+                        ) : (
+                            <p className="small">{markedWords(point, frame, expert)}</p>
+                        ))}
+                    <pre ref={listing} className="code csharp" tabIndex={0}>
+                        <CSharpText code={report.code} links={report.links} marked={span} markRef={marked} />
                     </pre>
                 </>
             )}
@@ -703,45 +562,52 @@ function ReadOnThisMachine({ assemblies }: { assemblies: readonly LocalAssembly[
                 {assemblies.length === 1 ? 'The assembly' : `The ${count(assemblies.length)} assemblies`} read on this machine: where each came from and why the
                 module needs it
             </summary>
-            <table className="changes explore-table read-here">
-                <thead>
-                    <tr>
-                        <th scope="col">Assembly</th>
-                        <th scope="col">Version</th>
-                        <th scope="col">Why the module needs it</th>
-                        <th scope="col">Types it forwards</th>
-                        <th scope="col">Read from</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {ordered.map((assembly) => (
-                        <tr key={assembly.name}>
-                            <th scope="row" className="mono">
-                                {assembly.name}
-                            </th>
-                            <td>
-                                <span className="mono">{assembly.version ?? 'unknown'}</span>
-                                {assembly.requestedVersion !== null && assembly.version !== null && assembly.requestedVersion !== assembly.version && (
-                                    <span className="small mute"> {requested(assembly.requestedVersion, assembly.version)}</span>
-                                )}
-                            </td>
-                            <td>{why(assembly)}</td>
-                            <td>
-                                <Forwards assembly={assembly} />
-                            </td>
-                            <td>
-                                <span className="mono small">{assembly.path}</span>
-                                <span className="small mute">
-                                    {' '}
-                                    {assembly.folder === 'runtime'
-                                        ? "(the runtime's folder, the same build as the dump's runtime)"
-                                        : "(the folder of the module's file)"}
-                                </span>
-                            </td>
+            {/* A narrow window scrolls the table rather than the page: paths and versions do not break. */}
+            <div className="table-wrap" role="region" aria-label="The assemblies read on this machine" tabIndex={0}>
+                <table className="changes explore-table read-here">
+                    <thead>
+                        <tr>
+                            <th scope="col">Assembly</th>
+                            <th scope="col">Version</th>
+                            <th scope="col">Why the module needs it</th>
+                            <th scope="col">Types it forwards</th>
+                            <th scope="col">Read from</th>
                         </tr>
-                    ))}
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody>
+                        {ordered.map((assembly) => (
+                            <tr key={assembly.name}>
+                                <th scope="row" className="mono">
+                                    <Breakable text={assembly.name} />
+                                </th>
+                                <td>
+                                    <span className="mono nowrap">{assembly.version ?? 'unknown'}</span>
+                                    {assembly.requestedVersion !== null && assembly.version !== null && assembly.requestedVersion !== assembly.version && (
+                                        <span className="small mute"> {requested(assembly.requestedVersion, assembly.version)}</span>
+                                    )}
+                                </td>
+                                <td>
+                                    <Breakable text={why(assembly)} />
+                                </td>
+                                <td>
+                                    <Forwards assembly={assembly} />
+                                </td>
+                                <td>
+                                    <span className="mono small">
+                                        <Breakable text={assembly.path} />
+                                    </span>
+                                    <span className="small mute">
+                                        {' '}
+                                        {assembly.folder === 'runtime'
+                                            ? "(the runtime's folder, the same build as the dump's runtime)"
+                                            : "(the folder of the module's file)"}
+                                    </span>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
         </details>
     );
 }
@@ -788,14 +654,23 @@ function Forwards({ assembly }: { assembly: LocalAssembly }) {
     const to = assembly.forwardsTo.join(', ');
     return (
         <>
-            {plural(assembly.forwardedTypes, 'type')}, to <span className="mono">{to}</span>
+            {plural(assembly.forwardedTypes, 'type')}, to{' '}
+            <span className="mono">
+                <Breakable text={to} />
+            </span>
             {assembly.forwardedTypesUsed.length > 0 && (
                 <details>
                     <summary>{count(assembly.forwardedTypesUsed.length)} of them the module names</summary>
                     <ul className="small">
                         {assembly.forwardedTypesUsed.map((type) => (
                             <li key={type.type}>
-                                <span className="mono">{type.type}</span> lives in <span className="mono">{type.to}</span>
+                                <span className="mono">
+                                    <Breakable text={type.type} />
+                                </span>{' '}
+                                lives in{' '}
+                                <span className="mono">
+                                    <Breakable text={type.to} />
+                                </span>
                             </li>
                         ))}
                     </ul>
@@ -883,11 +758,70 @@ export function csharpPieces(code: string, links: readonly CodeLink[]): Piece[] 
     return pieces;
 }
 
-/** C#, colored by what each piece is, where the types it uses and the methods it calls open their own code. */
-function CSharpText({ code, links }: { code: string; links: readonly CodeLink[] }) {
+/** Cuts the pieces of some code at an offset in it: the pieces before it, and those from it on. */
+export function cutPieces(pieces: readonly Piece[], offset: number): [Piece[], Piece[]] {
+    const before: Piece[] = [];
+    const after: Piece[] = [];
+    let at = 0;
+    for (const piece of pieces) {
+        const end = at + piece.text.length;
+        if (end <= offset) {
+            before.push(piece);
+        } else if (at >= offset) {
+            after.push(piece);
+        } else {
+            before.push({ ...piece, text: piece.text.slice(0, offset - at) });
+            after.push({ ...piece, text: piece.text.slice(offset - at) });
+        }
+
+        at = end;
+    }
+
+    return [before, after];
+}
+
+/**
+ * C#, colored by what each piece is, where the types it uses and the methods it calls open their own code, with the
+ * lines from marked.start to marked.end marked as the frame's.
+ */
+function CSharpText({
+    code,
+    links,
+    marked = null,
+    markRef,
+}: {
+    code: string;
+    links: readonly CodeLink[];
+    marked?: { start: number; end: number } | null;
+    markRef?: Ref<HTMLElement>;
+}) {
+    const parts = useMemo(() => {
+        const pieces = csharpPieces(code, links);
+        if (marked === null) {
+            return { before: pieces, inside: [], after: [] };
+        }
+
+        const [before, rest] = cutPieces(pieces, marked.start);
+        const [inside, after] = cutPieces(rest, marked.end - marked.start);
+        return { before, inside, after };
+    }, [code, links, marked]);
+    return (
+        <>
+            <CSharpPieces pieces={parts.before} />
+            {parts.inside.length > 0 && (
+                <mark ref={markRef} className="code-here">
+                    <CSharpPieces pieces={parts.inside} />
+                </mark>
+            )}
+            <CSharpPieces pieces={parts.after} />
+        </>
+    );
+}
+
+function CSharpPieces({ pieces }: { pieces: readonly Piece[] }) {
     const groups = useMemo(() => {
         const joined: { link: CodeLink | null; pieces: Piece[] }[] = [];
-        for (const piece of csharpPieces(code, links)) {
+        for (const piece of pieces) {
             const last = joined.at(-1);
             if (last !== undefined && piece.link !== null && last.link === piece.link) {
                 last.pieces.push(piece);
@@ -897,7 +831,7 @@ function CSharpText({ code, links }: { code: string; links: readonly CodeLink[] 
         }
 
         return joined;
-    }, [code, links]);
+    }, [pieces]);
     return groups.map((group, i) => {
         const colored = group.pieces.map((piece, j) =>
             piece.className === null ? (

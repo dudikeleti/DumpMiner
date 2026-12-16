@@ -3,12 +3,13 @@ import { setExpert } from '../app/expert';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { DiffReport } from '../host/protocol';
-import golden from '../../../tests/golden/0.2/diff-report.json';
+import golden from '../../../tests/golden/1.0/diff-report.json';
 import { when } from '../report/format';
 import { ExploreContext, PlaceContext } from '../explore/context';
 import { growthPlot } from '../explore/graphs/growth';
 import type { Place } from '../explore/places';
 import { DiffResult } from './CompareView';
+import { wordsOf } from '../testing/text';
 
 /** Renders inside the views of a dump, at a place of the comparison. */
 const explored = (node: ReactNode, place: Place = { tab: 'compare' }): string =>
@@ -27,16 +28,6 @@ const charts = (markup: string, list: string): string[] => {
 
 const report = () => structuredClone(golden) as unknown as DiffReport;
 
-const textOf = (markup: string): string =>
-    markup
-        .replace(/<[^>]*>/g, ' ')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&#x27;/g, "'")
-        .replace(/&amp;/g, '&')
-        .replace(/\s+/g, ' ');
-
 /** The first cell of each row of the table the region of this name holds. */
 const rowNames = (markup: string, region: string): string[] => {
     const start = markup.indexOf(`aria-label="${region}"`);
@@ -45,7 +36,7 @@ const rowNames = (markup: string, region: string): string[] => {
     }
 
     const table = markup.slice(start, markup.indexOf('</table>', start));
-    return [...table.matchAll(/<th scope="row">(.*?)<\/th>/g)].map((m) => textOf(m[1] ?? '').trim());
+    return [...table.matchAll(/<th scope="row">(.*?)<\/th>/g)].map((m) => wordsOf(m[1] ?? '').trim());
 };
 
 const MARKUP = '<img src=x onerror=alert(1)>';
@@ -53,7 +44,7 @@ const MARKUP = '<img src=x onerror=alert(1)>';
 describe('DiffResult', () => {
     it('leads with the verdict, unchanged, and gives each dump its letter and live heap', () => {
         const markup = renderToStaticMarkup(<DiffResult report={report()} />);
-        const text = textOf(markup);
+        const text = wordsOf(markup);
         expect(text).toContain(golden.verdict.text);
         // Its first sentence is the headline.
         expect(markup).toContain(
@@ -69,7 +60,7 @@ describe('DiffResult', () => {
         const timed = report();
         const at = '2026-12-11T05:12:30+00:00';
         Object.assign(timed.dumps[0]?.dump ?? {}, { capturedAt: at });
-        const text = textOf(renderToStaticMarkup(<DiffResult report={timed} />));
+        const text = wordsOf(renderToStaticMarkup(<DiffResult report={timed} />));
         expect(text).toContain(`A shop-1.dmp (written ${when(at)}) : 3.3 MiB live in 6,565 objects.`);
         expect(text).toContain('B shop-2.dmp :');
     });
@@ -78,13 +69,13 @@ describe('DiffResult', () => {
         const markup = renderToStaticMarkup(<DiffResult report={report()} />);
         expect(rowNames(markup, 'Types that grew')).toEqual(['System.Byte[] Growing', 'Auditing.AuditEntry Growing']);
         expect(rowNames(markup, 'Types that changed without growing')).toEqual(['Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry>+Entry[]']);
-        expect(textOf(markup)).toContain('1 more type changed without growing from each dump to the next');
-        expect(textOf(markup)).toContain(
+        expect(wordsOf(markup)).toContain('1 more type changed without growing from each dump to the next');
+        expect(wordsOf(markup)).toContain(
             'A type or an owner counts as growing when it gains at least 512.0 KiB or 500 objects in each step, A to B and B to C: 1.0 MiB or 1,000 objects in all.',
         );
-        expect(textOf(markup)).toContain('Only the first 3 of 5 changed types are listed.');
-        expect(textOf(markup)).toContain('Only the first 3 of 8 changed owners are listed.');
-        expect(textOf(markup)).toContain('+6.0 MiB +6,000 objects');
+        expect(wordsOf(markup)).toContain('Only the first 3 of 5 changed types are listed.');
+        expect(wordsOf(markup)).toContain('Only the first 3 of 8 changed owners are listed.');
+        expect(wordsOf(markup)).toContain('+6.0 MiB +6,000 objects');
     });
 
     it('names the root of each top owner and puts an owner under the owner that holds it', () => {
@@ -111,7 +102,7 @@ describe('DiffResult', () => {
             item.counts[1] = null;
         }
 
-        const text = textOf(renderToStaticMarkup(<DiffResult report={changed} />));
+        const text = wordsOf(renderToStaticMarkup(<DiffResult report={changed} />));
         expect(text).toContain('B shop-2.dmp : not compared. The dump holds no heap.');
         expect(text).toContain('not compared');
         expect(text).toContain('Different processes');
@@ -120,7 +111,7 @@ describe('DiffResult', () => {
     it('says why owners are missing', () => {
         const changed = report();
         Object.assign(changed, { owners: null });
-        expect(textOf(renderToStaticMarkup(<DiffResult report={changed} />))).toContain('Owners were not measured in every compared dump');
+        expect(wordsOf(renderToStaticMarkup(<DiffResult report={changed} />))).toContain('Owners were not measured in every compared dump');
     });
 
     it('shows names from the dumps as text, never as markup', () => {
@@ -140,7 +131,7 @@ describe('DiffResult', () => {
 
         const markup = renderToStaticMarkup(<DiffResult report={changed} />);
         expect(markup).not.toContain('<img');
-        expect(textOf(markup)).toContain(`${MARKUP} grew.`);
+        expect(wordsOf(markup)).toContain(`${MARKUP} grew.`);
     });
 });
 
@@ -150,8 +141,8 @@ describe('the growth charts', () => {
         expect(charts(markup, 'Types that grew')).toEqual(['System.Byte[] 3015,6015,9015', 'Shop.Auditing.AuditEntry 3000,6000,9000']);
         // One chart per chain, its top's values, named from the root down to the chain's end, with the types on it that grew.
         expect(charts(markup, 'Owners that grew')).toEqual(['092af16a80b750c4 6003,12003,18003']);
-        expect(textOf(markup)).toContain('The type on it that grew in the heap: Auditing.AuditEntry +6,000 objects.');
-        expect(textOf(markup)).toContain(
+        expect(wordsOf(markup)).toContain('The type on it that grew in the heap: Auditing.AuditEntry +6,000 objects.');
+        expect(wordsOf(markup)).toContain(
             'static field AuditTrail.Entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry> ._entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry>+Entry[] → Auditing.AuditEntry ',
         );
         expect(markup).not.toContain('role="region" aria-label="Types that grew"');
@@ -170,10 +161,10 @@ describe('the growth charts', () => {
     });
 
     it('give the SOS commands to compare by hand in the expert view only', () => {
-        expect(textOf(explored(<DiffResult report={report()} />))).not.toContain('dumpheap');
+        expect(wordsOf(explored(<DiffResult report={report()} />))).not.toContain('dumpheap');
         setExpert(true);
         try {
-            const text = textOf(explored(<DiffResult report={report()} />));
+            const text = wordsOf(explored(<DiffResult report={report()} />));
             expect(text).toContain(
                 'The same in SOS (dotnet-dump analyze, or WinDbg with !), on each dump, to compare by hand: dumpheap -stat -live dumpheap -stat -live -type System.Byte[] dumpheap -stat -live -type Shop.Auditing.AuditEntry',
             );
@@ -202,10 +193,10 @@ describe('the growth charts', () => {
     it('share one scale across a list, so that heights compare, and say every value and the change in both measures', () => {
         expect(growthPlot([100, 200], 400).top).toBe(400);
         expect(growthPlot([100, 200], 400).points.at(-1)?.y).toBe(growthPlot([100, 200, 400]).points[1]?.y);
-        const counts = textOf(explored(<DiffResult report={report()} />));
+        const counts = wordsOf(explored(<DiffResult report={report()} />));
         expect(counts).toContain('A 3,015 · B 6,015 · C 9,015 objects +6,000 objects , +6.0 MiB');
         expect(counts).toContain('A 3,000 · B 6,000 · C 9,000 objects +6,000 objects , +187.5 KiB');
-        const sizes = textOf(explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' }));
+        const sizes = wordsOf(explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' }));
         expect(sizes).toContain('A 3.0 MiB · B 6.0 MiB · C 9.0 MiB +6.0 MiB , +6,000 objects');
         // AuditEntry's 187.5 KiB rise is a few pixels under System.Byte[]'s 9 MiB, so its chart has a scale of its own and says so.
         expect(sizes.match(/Drawn to its own scale, 0 to 281\.3 KiB: on the scale the other charts share, its rise would look flat\./g)).toHaveLength(1);

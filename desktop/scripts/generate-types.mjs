@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { compile } from 'json-schema-to-typescript';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const schemas = join(root, '..', 'schemas', '0.2');
+const schemas = join(root, '..', 'schemas', '1.0');
 const output = join(root, 'src', 'generated');
 
 // The documents the page reads, and the name of each one's type.
@@ -37,11 +37,19 @@ const documents = {
     'finalizer-queue-report': 'FinalizerQueueReport',
     'runtime-report': 'RuntimeReport',
     'whatis-report': 'WhatIsReport',
+    'memory-read-report': 'MemoryReadReport',
     'segment-report': 'SegmentReport',
     'exception-list-report': 'ExceptionListReport',
+    'threadpool-report': 'ThreadPoolReport',
+    'timer-report': 'TimerReport',
+    'async-report': 'AsyncReport',
     'object-comparison': 'ObjectComparison',
     'stack-report': 'StackReport',
     'reproduce-report': 'ReproduceReport',
+    'string-report': 'StringReport',
+    'sync-block-report': 'SyncBlockReport',
+    'heap-verification-report': 'HeapVerificationReport',
+    'out-of-memory-report': 'OutOfMemoryReport',
 };
 
 await mkdir(output, { recursive: true });
@@ -51,7 +59,7 @@ for (const [file, name] of Object.entries(documents)) {
     schema.title = name;
     const types = await compile(schema, name, {
         additionalProperties: false,
-        bannerComment: `// Generated from schemas/0.2/${file}.schema.json by scripts/generate-types.mjs. Do not edit.`,
+        bannerComment: `// Generated from schemas/1.0/${file}.schema.json by scripts/generate-types.mjs. Do not edit.`,
         declareExternallyReferenced: true,
         unknownAny: true,
         unreachableDefinitions: false,

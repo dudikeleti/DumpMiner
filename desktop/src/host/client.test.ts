@@ -27,7 +27,7 @@ class FakeHost implements Transport {
                 this.write({
                     jsonrpc: '2.0',
                     id: message.id,
-                    result: { hostVersion: '2.0.0', protocolVersion: this.protocolVersion, schemaVersion: '0.2', methods: [] },
+                    result: { hostVersion: '2.0.0', protocolVersion: this.protocolVersion, schemaVersion: '1.0', methods: [] },
                 });
             });
         }
@@ -225,6 +225,21 @@ describe('HostClient', () => {
         abort.abort();
         await new Promise((resolve) => setTimeout(resolve, 0));
 
+        expect(host.sent.some((m) => m.method === '$/cancelRequest')).toBe(false);
+    });
+
+    it('sends nothing once the host is stopped, not even a cancel that was on its way', async () => {
+        const host = new FakeHost();
+        const client = await HostClient.connect(host);
+        const abort = new AbortController();
+
+        const opening = client.open('/dumps/a.dmp', abort.signal).catch((error: unknown) => error);
+        await host.next('open');
+        abort.abort();
+        await client.stop();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(await opening).toBeInstanceOf(HostUnavailableError);
         expect(host.sent.some((m) => m.method === '$/cancelRequest')).toBe(false);
     });
 

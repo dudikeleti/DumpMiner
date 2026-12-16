@@ -39,6 +39,21 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     }
 
     /// <summary>
+    /// A thread's name withheld, unless object contents are included: the program can name a thread after the data it
+    /// works on. Its roles stay.
+    /// </summary>
+    public ThreadDetails? Thread(ThreadDetails? thread)
+    {
+        if (thread is not { Name.Length: > 0 } || includeObjectContents)
+        {
+            return thread;
+        }
+
+        _objectContents++;
+        return thread with { Name = null };
+    }
+
+    /// <summary>
     /// The elements of an array of numbers, characters or Booleans withheld, unless object contents are included: such
     /// arrays hold text, keys, big integers and buffers. The length stays. Arrays of references, enums and structs are
     /// sent.
@@ -75,6 +90,29 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     }
 
     /// <summary>
+    /// The text of string literals that metadata tokens name withheld, unless object contents are included, as the string
+    /// literals of IL instructions are. The token and the length in the description stay.
+    /// </summary>
+    public IReadOnlyList<WhatIsMeaning> Meanings(IReadOnlyList<WhatIsMeaning> meanings)
+    {
+        if (includeObjectContents)
+        {
+            return meanings;
+        }
+
+        return [.. meanings.Select(m =>
+        {
+            if (m.Text is not { Length: > 0 })
+            {
+                return m;
+            }
+
+            _objectContents++;
+            return m with { Text = null };
+        })];
+    }
+
+    /// <summary>
     /// The string literals of IL instructions withheld, unless object contents are included: a program's own strings can
     /// hold connection strings and keys. The token stays.
     /// </summary>
@@ -94,6 +132,29 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
 
             _objectContents++;
             return i with { Operand = null };
+        })];
+    }
+
+    /// <summary>
+    /// The text of string values withheld, unless object contents are included; each value's length, hash, count and
+    /// bytes stay, so values can still be told apart and matched across dumps.
+    /// </summary>
+    public IReadOnlyList<StringValue> Values(IReadOnlyList<StringValue> values)
+    {
+        if (includeObjectContents)
+        {
+            return values;
+        }
+
+        return [.. values.Select(v =>
+        {
+            if (v.Value is not { Length: > 0 })
+            {
+                return v;
+            }
+
+            _objectContents++;
+            return v with { Value = null };
         })];
     }
 
@@ -133,6 +194,34 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     /// <summary>The saved file reduced to its name, unless paths are included.</summary>
     public SavedObject Saved(SavedObject saved) => includePaths ? saved : saved with { Path = Redaction.FileNameOf(saved.Path) };
 
+    /// <summary>The saved range with its path reduced to the file name, unless paths are included.</summary>
+    public SavedMemory Saved(SavedMemory saved) => includePaths ? saved : saved with { Path = Redaction.FileNameOf(saved.Path) };
+
+    /// <summary>
+    /// The values and text of rows of memory withheld, unless object contents are included: any range can hold strings,
+    /// keys and buffers. A pointer that something of the dump is at stays, as references do elsewhere; a value the dump
+    /// does not hold stays null.
+    /// </summary>
+    public IReadOnlyList<MemoryRow> Rows(IReadOnlyList<MemoryRow> rows, IReadOnlyCollection<string> pointers)
+    {
+        if (includeObjectContents)
+        {
+            return rows;
+        }
+
+        return [.. rows.Select(row =>
+        {
+            string?[] values = [.. row.Values.Select(v => v is null || pointers.Contains(v) ? v : DecompileReport.WithheldString)];
+            if (row.Text is null && values.SequenceEqual(row.Values))
+            {
+                return row;
+            }
+
+            _objectContents++;
+            return row with { Values = values, Text = null };
+        })];
+    }
+
     /// <summary>A folder DumpMiner created, reduced to its name unless paths are included.</summary>
     public string Folder(string path) => includePaths ? path : Redaction.FileNameOf(path);
 
@@ -142,8 +231,8 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     /// </summary>
     public RuleRun Rule(RuleRun run)
     {
-        // The message of a rule that failed because the engine crashed is DumpMiner's own text.
-        if (run.Outcome != RuleOutcome.Failed || run.ReasonCode is OutcomeReason.EngineCrashed || includeExceptionMessages || run.Message is not { } message)
+        // The message of a rule that failed because the engine crashed or ran out of memory is DumpMiner's own text.
+        if (run.Outcome != RuleOutcome.Failed || run.ReasonCode is OutcomeReason.EngineCrashed or OutcomeReason.ResourceLimit || includeExceptionMessages || run.Message is not { } message)
         {
             return run;
         }
@@ -240,13 +329,52 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         return thrown with { Message = null };
     }
 
-    /// <summary>The evidence with exception messages withheld and each stack cut to <paramref name="maxFrames"/> innermost frames.</summary>
+    /// <summary>
+    /// The evidence with exception messages, and the message given to <c>Environment.FailFast</c>, withheld and each
+    /// stack cut to <paramref name="maxFrames"/> innermost frames.
+    /// </summary>
     public Evidence Evidence(Evidence evidence, int maxFrames) => evidence switch
     {
         ThreadGroupEvidence group => group with { Frames = Frames(group.Frames, maxFrames) },
         ExceptionEvidence exception => exception with { Exception = Exception(exception.Exception, maxFrames) },
+        FatalErrorEvidence { Message: not null } fatal when !includeExceptionMessages => Withheld(fatal),
         _ => evidence,
     };
+
+    /// <summary>
+    /// The finding with the message it quotes from the dumped program withheld, such as the message given to
+    /// <c>Environment.FailFast</c>, unless exception messages are included.
+    /// </summary>
+    public Finding Finding(Finding finding, AnalysisReport report)
+    {
+        if (includeExceptionMessages)
+        {
+            return finding;
+        }
+
+        Finding kept = Redaction.WithoutProgramText(finding, report.Evidence, out int withheld);
+        _exceptionMessages += withheld;
+        return kept;
+    }
+
+    /// <summary>The verdict with the messages it quotes from the dumped program withheld, unless exception messages are included.</summary>
+    public Verdict Verdict(AnalysisReport report)
+    {
+        if (includeExceptionMessages)
+        {
+            return report.Verdict;
+        }
+
+        Verdict kept = Redaction.WithoutProgramText(report.Verdict, report.Findings, report.Evidence, out bool withheld);
+        _exceptionMessages += withheld ? 1 : 0;
+        return kept;
+    }
+
+    private FatalErrorEvidence Withheld(FatalErrorEvidence fatal)
+    {
+        _exceptionMessages++;
+        return fatal with { Message = null };
+    }
 
     /// <summary>Removes paths from every string in <paramref name="node"/>, unless paths are included.</summary>
     public JsonNode Finish(JsonNode node)

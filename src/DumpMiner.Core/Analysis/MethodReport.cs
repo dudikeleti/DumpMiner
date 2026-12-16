@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json.Serialization;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
@@ -154,8 +155,8 @@ public sealed record MethodReport
         }
 
         (ClrMethod method, MethodFoundBy foundBy) = runtime.GetMethodByHandle(address) is { } byHandle ? (byHandle, MethodFoundBy.MethodDesc)
-            : runtime.GetMethodByInstructionPointer(address) is { } byCode ? (byCode, MethodFoundBy.InstructionPointer)
-            : throw new UnknownMethodException(address);
+            : ClrCode.MethodAt(runtime, address) is { } byCode ? (byCode, MethodFoundBy.InstructionPointer)
+            : throw UnknownMethodException.At(session, address);
         (MethodIL? il, string? ilNote) = MethodBodyReader.Read(session, method);
         HotColdRegions regions = method.HotColdInfo;
         (ulong Start, ulong Size)[] code = [
@@ -209,9 +210,80 @@ public sealed record MethodReport
             CodeHeaderNote = jit.HeaderNote,
             CodeVersions = jit.Versions,
             CodeVersionsNote = jit.VersionsNote,
-            NativeExceptionClauses = jit.Clauses,
+            NativeExceptionClauses = WithILClauses(jit.Clauses, il, map),
             NativeExceptionClausesNote = jit.ClausesNote,
         };
+    }
+
+    // Each native clause with the IL clause it was compiled from, when the IL-to-native map leads back to one.
+    private static NativeExceptionClause[]? WithILClauses(IReadOnlyList<NativeExceptionClause>? clauses, MethodIL? il, ILToNativeMap[] map) =>
+        clauses is null ? null
+        : il is not { ExceptionClauses.Count: > 0 } || map.Length == 0 ? [.. clauses]
+        : [.. clauses.Select(c => c with { ILClause = ILClauseOf(c, il.ExceptionClauses, map) })];
+
+    // The IL clause of the native clause's kind whose blocks hold the IL offsets the native blocks start at, the innermost
+    // when several do; null when neither start maps to IL, or when two clauses of one protected block both fit, as
+    // catches of different types do when the handler's start does not map. A finally the JIT compiler copied has an
+    // empty protected block, so only its handler is matched. A fault can be an IL finally: once the compiler copied the
+    // finally into every way out of the protected block, it keeps the clause as a fault, for an exception only.
+    private static int? ILClauseOf(NativeExceptionClause clause, IReadOnlyList<ExceptionClause> il, ILToNativeMap[] map)
+    {
+        int? tryAt = clause.TryStart == clause.TryEnd ? null : ILOffsetAt(map, clause.TryStart);
+        int? handlerAt = ILOffsetAt(map, clause.HandlerStart);
+        if (tryAt is null && handlerAt is null)
+        {
+            return null;
+        }
+
+        int? found = null;
+        bool tied = false;
+        for (int i = 0; i < il.Count; i++)
+        {
+            ExceptionClause candidate = il[i];
+            bool tries = tryAt is not { } t || (t >= candidate.TryOffset && t < candidate.TryOffset + candidate.TryLength);
+            bool handles = handlerAt is not { } h || (h >= (candidate.FilterOffset ?? candidate.HandlerOffset) && h < candidate.HandlerOffset + candidate.HandlerLength);
+            bool kind = candidate.Kind == clause.Kind || (clause.Kind == ExceptionClauseKind.Fault && candidate.Kind == ExceptionClauseKind.Finally);
+            if (!(kind && tries && handles))
+            {
+                continue;
+            }
+
+            if (found is not { } best || candidate.TryLength < il[best].TryLength)
+            {
+                (found, tied) = (i, false);
+            }
+            else if (candidate.TryOffset == il[best].TryOffset && candidate.TryLength == il[best].TryLength)
+            {
+                tied = true;
+            }
+        }
+
+        return tied ? null : found;
+    }
+
+    // The IL offset whose native code holds the address; for a handler compiled apart, whose code starts with a prolog
+    // of its own, the IL offset of the code right after that prolog. The runtime's map can list an entry twice.
+    private static int? ILOffsetAt(ILToNativeMap[] map, string address)
+    {
+        ulong at = ulong.Parse(address.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+        ILToNativeMap[] ordered = [.. map.Distinct().OrderBy(static e => e.StartAddress)];
+        for (int i = 0; i < ordered.Length; i++)
+        {
+            ILToNativeMap entry = ordered[i];
+            if (at < entry.StartAddress || at >= entry.EndAddress)
+            {
+                continue;
+            }
+
+            if (entry.ILOffset >= 0)
+            {
+                return entry.ILOffset;
+            }
+
+            return entry.ILOffset == PrologOffset && i + 1 < ordered.Length && ordered[i + 1].ILOffset >= 0 ? ordered[i + 1].ILOffset : null;
+        }
+
+        return null;
     }
 
     private static string? CodeNoteFor(ClrMethod method, (ulong Start, ulong Size)[] code, ulong? address)
@@ -314,6 +386,15 @@ public sealed record MethodIL
     /// <summary>The metadata token of the signature of the local variables (<c>0x11xxxxxx</c>); null when the method has none.</summary>
     public required string? LocalSignature { get; init; }
 
+    /// <summary>
+    /// The bytes of the signature of the local variables as the metadata stores them, in hexadecimal; null when the
+    /// method has none or the metadata could not be read.
+    /// </summary>
+    public required string? LocalSignatureBytes { get; init; }
+
+    /// <summary>The method body's header as the module stores it: tiny or fat, and its bytes.</summary>
+    public required MethodBodyHeader Header { get; init; }
+
     /// <summary>Where the names in operands, clauses and locals came from; null when the module's metadata could not be read, and they are tokens.</summary>
     public required ModuleFileSource? MetadataSource { get; init; }
 
@@ -335,7 +416,31 @@ public sealed record MethodIL
 /// type or signature a token names; the token itself when the metadata could not be read. Null when it has none.
 /// </param>
 /// <param name="Token">The metadata token of the operand (<c>0x0Axxxxxx</c>); null when the operand is not a token.</param>
-public sealed record ILInstruction(int Offset, string OpCode, string? Operand, string? Token);
+/// <param name="Bytes">Its bytes in hexadecimal, opcode then operand, as the method body stores them.</param>
+public sealed record ILInstruction(int Offset, string OpCode, string? Operand, string? Token, string Bytes);
+
+/// <summary>The header of a method body, as ECMA-335 II.25.4 lays it out.</summary>
+/// <param name="Format">Tiny, one byte, or fat, twelve.</param>
+/// <param name="Bytes">The header's bytes in hexadecimal, as the module stores them.</param>
+/// <param name="Flags">
+/// The fat header's flags, its first 12 bits: the format (0x3), whether exception sections follow the code
+/// (<c>MoreSects</c>, 0x8) and whether local variables start zeroed (<c>InitLocals</c>, 0x10); null for a tiny header.
+/// </param>
+public sealed record MethodBodyHeader(MethodBodyFormat Format, string Bytes, int? Flags);
+
+/// <summary>The formats of a method body's header.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<MethodBodyFormat>))]
+public enum MethodBodyFormat
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>One byte: code of at most 63 bytes, at most 8 stack values, no local variables, no exception clauses.</summary>
+    Tiny,
+
+    /// <summary>Twelve bytes: flags, the most stack values, the code's size and the local variables' signature.</summary>
+    Fat,
+}
 
 /// <summary>An exception handling clause of a method's IL.</summary>
 /// <param name="Kind">What the handler does.</param>
@@ -345,7 +450,15 @@ public sealed record ILInstruction(int Offset, string OpCode, string? Operand, s
 /// <param name="HandlerLength">The handler's length in bytes.</param>
 /// <param name="CatchType">The exception type a catch clause handles; null for other clauses.</param>
 /// <param name="FilterOffset">Where a filter clause's filter starts; null for other clauses.</param>
-public sealed record ExceptionClause(ExceptionClauseKind Kind, int TryOffset, int TryLength, int HandlerOffset, int HandlerLength, string? CatchType, int? FilterOffset);
+/// <param name="Flags">
+/// The clause's flags as stored: 0 for a catch, 1 for a filter (<c>COR_ILEXCEPTION_CLAUSE_FILTER</c>), 2 for a
+/// finally, 4 for a fault.
+/// </param>
+/// <param name="ClassToken">The metadata token of the type a catch clause handles, as stored; null for other clauses.</param>
+/// <param name="Fat">Whether the clause is stored in the fat form, 24 bytes, rather than the small one, 12.</param>
+/// <param name="Bytes">The clause's bytes in hexadecimal, as the method body stores them.</param>
+public sealed record ExceptionClause(
+    ExceptionClauseKind Kind, int TryOffset, int TryLength, int HandlerOffset, int HandlerLength, string? CatchType, int? FilterOffset, int Flags, string? ClassToken, bool Fat, string Bytes);
 
 /// <summary>Kinds of exception handling clause. New kinds may be added; treat an unknown one as opaque.</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<ExceptionClauseKind>))]
@@ -372,14 +485,38 @@ public enum ExceptionClauseKind
 /// <param name="Type">Its type, as IL assembly writes it; the signature's bytes in hexadecimal when it could not be read.</param>
 /// <param name="Pinned">Whether it pins what it references.</param>
 /// <param name="ByRef">Whether it is a managed reference (<c>ref</c>).</param>
-public sealed record LocalVariable(int Index, string Type, bool Pinned, bool ByRef);
+/// <param name="Bytes">Its part of the local variables' signature, in hexadecimal, as the metadata stores it.</param>
+public sealed record LocalVariable(int Index, string Type, bool Pinned, bool ByRef, string Bytes);
 
 /// <summary>The header the runtime keeps of a method's native code.</summary>
 /// <param name="Start">Where the code starts.</param>
 /// <param name="SizeBytes">Its size in bytes, the rarely run part included.</param>
 /// <param name="MadeBy">What made the code; null when the runtime did not say, or names a maker this version does not know.</param>
 /// <param name="GCInfo">Where the information is that tells the garbage collector which slots and registers hold references at each instruction.</param>
-public sealed record NativeCodeHeader(string Start, ulong SizeBytes, NativeCodeMaker? MadeBy, string GCInfo);
+/// <param name="StopPoints">
+/// Where that information lets the runtime stop the code for a garbage collection; null when it was not read, and
+/// <paramref name="StopPointsNote"/> says why.
+/// </param>
+/// <param name="StopPointsNote">Why <paramref name="StopPoints"/> was not read; null when it was.</param>
+public sealed record NativeCodeHeader(string Start, ulong SizeBytes, NativeCodeMaker? MadeBy, string GCInfo, GCStopPoints? StopPoints, string? StopPointsNote);
+
+/// <summary>
+/// Where the runtime can stop a method's native code for a garbage collection, as the code's GC information records it,
+/// which SOS's <c>gcinfo</c> prints as safe points and interruptible ranges. Only there does the runtime report exactly
+/// what a frame that runs the code holds; it never stops the code elsewhere, as in the prolog and the epilogs.
+/// </summary>
+/// <param name="SafePoints">
+/// The return addresses of the calls the code can be stopped at while the call runs, in order: a method without
+/// interruptible ranges is stopped only at these. The compiler lists only the calls across which a register or a slot
+/// it tracks holds a reference; at its other calls the runtime reports the slots it does not track.
+/// </param>
+/// <param name="InterruptibleRanges">The ranges of code compiled to be interruptible, which can be stopped at any of their instructions, in order.</param>
+public sealed record GCStopPoints(IReadOnlyList<string> SafePoints, IReadOnlyList<CodeRange> InterruptibleRanges);
+
+/// <summary>A range of native code.</summary>
+/// <param name="Start">Its first byte.</param>
+/// <param name="End">The byte after its last.</param>
+public sealed record CodeRange(string Start, string End);
 
 /// <summary>What made a method's native code. New kinds may be added; treat an unknown one as opaque.</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<NativeCodeMaker>))]
@@ -424,8 +561,15 @@ public sealed record CodeVersion(string Start, ulong? SizeBytes, CodeTier? Tier,
 /// before .NET 9 do, or for a <c>finally</c> the JIT compiler also copied into the protected code, whose own protected
 /// code is then empty and starts where its handler does.
 /// </param>
+/// <param name="ILClause">
+/// The IL clause it was compiled from, by its index in <see cref="MethodIL.ExceptionClauses"/>: the clause of that kind
+/// whose blocks hold the IL offsets the native blocks start at, the innermost when several do. A fault can come from a
+/// finally, which the JIT compiler copied into every way out of the protected block and kept for an exception only.
+/// Null when the IL was not read, the runtime kept no map from IL to native code, or no clause matches, as for a clause
+/// of an inlined method.
+/// </param>
 public sealed record NativeExceptionClause(
-    ExceptionClauseKind Kind, string TryStart, string TryEnd, string HandlerStart, string HandlerEnd, string? FilterStart, string? CatchType, bool CatchesAll, bool Duplicate);
+    ExceptionClauseKind Kind, string TryStart, string TryEnd, string HandlerStart, string HandlerEnd, string? FilterStart, string? CatchType, bool CatchesAll, bool Duplicate, int? ILClause = null);
 
 /// <summary>The native code one IL offset, or a part of the method without one, became.</summary>
 /// <param name="ILOffset">The IL offset; null for the other kinds.</param>
@@ -511,6 +655,17 @@ public sealed class UnknownMethodException : Exception
     {
     }
 
+    // ClrMD names no dynamic method, such as the code of a compiled regular expression; the runtime's library does.
+    internal static UnknownMethodException At(DumpSession session, ulong address) =>
+        session.Dac?.MethodAt(address) is { Name: { } name }
+            ? new UnknownMethodException(
+                address,
+                $"{Hex.Address(address)} is in the native code of {name[..(name.IndexOf('(') is >= 0 and var open ? open : name.Length)]}, a dynamic method the program made while it ran, such as a compiled regular expression's. No module defines it, so DumpMiner reads no metadata, IL or code of it.")
+            : new UnknownMethodException(address);
+
+    private UnknownMethodException(ulong address, string message)
+        : base(message) => (Address, InDynamicMethod) = (address, true);
+
     /// <inheritdoc/>
     public UnknownMethodException(string message)
         : base(message)
@@ -525,4 +680,7 @@ public sealed class UnknownMethodException : Exception
 
     /// <summary>The address asked for.</summary>
     public ulong Address { get; }
+
+    /// <summary>Whether the address is in the native code of a dynamic method, whose code DumpMiner does not read; another address will not help.</summary>
+    public bool InDynamicMethod { get; }
 }

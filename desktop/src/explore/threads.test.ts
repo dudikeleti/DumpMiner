@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { HeldLock, ThreadGroup } from '../host/protocol';
-import golden from '../../../tests/golden/0.2/thread-report.json';
-import { groupHeadline, groupMatches, lockCycles } from './threads';
+import type { HeldLock, ThreadGroup, ThreadReport } from '../host/protocol';
+import golden from '../../../tests/golden/1.0/thread-report.json';
+import { groupHeadline, groupMatches, groupRoles, lockCycles, methodTitle, roleWords, runningThreads } from './threads';
 
 const thread = (id: number) => ({ managedThreadId: id, osThreadId: 1000 + id });
 
@@ -10,6 +10,7 @@ const lock = (address: string, owner: number | null, ...waiters: number[]): Held
     kind: 'sync-block',
     owner: owner === null ? null : thread(owner),
     waiters: waiters.map(thread),
+    state: null,
 });
 
 describe('lockCycles', () => {
@@ -75,5 +76,53 @@ describe('groupHeadline', () => {
             headline: "2 threads with no .NET method on the stack: still .NET threads, the runtime's own or ones in native code",
             top: null,
         });
+    });
+});
+
+describe('the roles and names of threads', () => {
+    const report = golden as unknown as ThreadReport;
+    const running = runningThreads(report);
+    const [none, waiting, main] = report.groups;
+    if (none === undefined || waiting === undefined || main === undefined) {
+        throw new Error('The golden thread report changed: it has fewer than three groups.');
+    }
+
+    it('names each role in words, and leaves out a role of a newer engine', () => {
+        expect(roleWords('thread-pool-gate')).toBe('thread-pool gate');
+        expect(roleWords('finalizer')).toBe('finalizer');
+        expect(roleWords('from-a-newer-engine')).toBeNull();
+    });
+
+    it('takes the running threads the runtime knows, not those that ended or that it has no record of', () => {
+        expect([...running.keys()].sort()).toEqual([1, 2, 3, 4, 5]);
+    });
+
+    it('says a role or name once for a group whose threads all have it, and the rest for each thread', () => {
+        expect(groupRoles(main.threads, running)).toEqual({ shared: ['main thread'], name: null, own: new Map() });
+        expect(groupRoles(none.threads, running)).toEqual({ shared: [], name: null, own: new Map([[2, ['finalizer']]]) });
+        expect(groupRoles(waiting.threads, running).own).toEqual(
+            new Map([
+                [4, ['“Transfer-1”']],
+                [5, ['“Transfer-2”']],
+            ]),
+        );
+        const workers = new Map([...running].map(([id, t]) => [id, { ...t, name: '.NET TP Worker', roles: ['thread-pool-worker' as const] }]));
+        expect(groupRoles(waiting.threads, workers)).toEqual({ shared: ['thread-pool worker'], name: '.NET TP Worker', own: new Map() });
+    });
+
+    it('finds a group by a thread’s OS thread ID, name or role', () => {
+        const os = waiting.threads[0]?.osThreadId ?? 0;
+        expect(groupMatches(waiting, `0x${os.toString(16)}`, running)).toBe(true);
+        expect(groupMatches(none, `0x${os.toString(16)}`, running)).toBe(false);
+        expect(groupMatches(waiting, 'transfer-2', running)).toBe(true);
+        expect(groupMatches(none, 'FINALIZER', running)).toBe(true);
+        expect(groupMatches(none, 'finalizer')).toBe(false);
+    });
+
+    it('shortens the types of a method’s parameters, enough to tell overloads apart, unless the expert view wants all of it', () => {
+        const signature = 'Shop.Ledger.Transfer(Shop.Account, System.Collections.Generic.List`1<System.String>, Boolean ByRef)';
+        expect(methodTitle('Shop.Ledger.Transfer', signature, false)).toBe('Shop.Ledger.Transfer(Account, List`1<String>, Boolean ByRef)');
+        expect(methodTitle('Shop.Ledger.Transfer', signature, true)).toBe(signature);
+        expect(methodTitle('Shop.Ledger.Transfer', null, false)).toBe('Shop.Ledger.Transfer');
     });
 });

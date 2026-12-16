@@ -17,7 +17,9 @@ internal sealed class BatchInProgressScenario : Scenario
     public override string Title => "Large work in progress on a thread's stack, not a leak (trap)";
 
     public override string Description =>
-        "Thread StatementRun has rendered 20,000 statements of 1 KB and waits for the printer. Its locals hold a list of " +
+        "Thread StatementRun has rendered 20,000 statements of 1 KB and waits for the printer, holding the printer's " +
+        "lock, which no other thread waits for; the printer is in the static set PrintRoom.Busy, which took its hash code " +
+        "while the lock was held, so the lock is in the printer's sync block. Its locals hold a list of " +
         "the statements, which only grew and keeps most of the heap alive; the run's progress object, whose event " +
         "alone references 20,000 page counters; and a list of 500 statements open in preview, each subscribed to the " +
         "static Branding.Changed event. Only the thread's stack holds the two lists and the progress object, and all " +
@@ -35,8 +37,9 @@ internal sealed class BatchInProgressScenario : Scenario
 
         // Never set: the printer stays busy until the process is dumped.
         var printerFree = new ManualResetEventSlim();
+        var printer = new Statements.Printer("statements");
         var run = ScenarioContext.StartThread("StatementRun", () =>
-            Statements.StatementRun.Render(StatementCount, PreviewCount, rendered, printerFree));
+            Statements.StatementRun.Render(StatementCount, PreviewCount, printer, rendered, printerFree));
         rendered.Wait();
         ScenarioContext.WaitUntil(() => (run.ThreadState & ThreadState.WaitSleepJoin) != 0, "the statement run waits for the printer");
 
@@ -59,6 +62,8 @@ internal sealed class BatchInProgressScenario : Scenario
             ["previewType"] = typeof(Statements.StatementPreview).FullName,
             ["previewCount"] = PreviewCount,
             ["subscribedTo"] = "DumpMiner.Corpus.Scenarios.Statements.Branding.Changed",
+            ["printerType"] = typeof(Statements.Printer).FullName,
+            ["busyPrinters"] = "DumpMiner.Corpus.Scenarios.Statements.PrintRoom.Busy",
         };
     }
 }

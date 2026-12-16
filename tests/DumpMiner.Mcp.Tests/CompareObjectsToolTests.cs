@@ -20,8 +20,7 @@ public sealed class CompareObjectsToolTests
 
         McpClientTool tool = (await server.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken)).Single(t => t.Name == "compare_objects");
 
-        using var published = JsonDocument.Parse(McpSchemas.ObjectComparisonView.Open());
-        Assert.True(JsonElement.DeepEquals(published.RootElement, tool.ProtocolTool.OutputSchema!.Value));
+        ListedSchemaAssert.Equivalent(McpSchemas.ObjectComparisonView, tool.ProtocolTool.OutputSchema!.Value);
         Assert.True(tool.ProtocolTool.Annotations is { ReadOnlyHint: true, IdempotentHint: true });
     }
 
@@ -43,7 +42,7 @@ public sealed class CompareObjectsToolTests
         ObjectComparison cli = Cli(dump, arrays[0], arrays[1], "--max-elements", "3");
         AssertSame(cli, given, withheld: false);
         AssertSame(cli, withheld, withheld: true);
-        Assert.Equal(cli.Differences + cli.NotCompared, withheld.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Equal(cli.Elements!.Total, withheld.GetProperty("page").GetProperty("total").GetInt32());
 
         if (cli.Elements!.NextElement is { } nextElement)
         {

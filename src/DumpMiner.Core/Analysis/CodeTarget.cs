@@ -38,7 +38,7 @@ internal sealed record CodeTarget(ClrModule Module, CodeItem Item, EntityHandle?
         if (target.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
         {
             ulong address = ParseHex(target, "an address", 16);
-            ClrMethod method = runtime.GetMethodByHandle(address) ?? runtime.GetMethodByInstructionPointer(address) ?? throw new UnknownMethodException(address);
+            ClrMethod method = runtime.GetMethodByHandle(address) ?? ClrCode.MethodAt(runtime, address) ?? throw UnknownMethodException.At(session, address);
             MethodRef reference = ClrMapping.Method(method);
             if ((method.MetadataToken & 0xFFFFFF) == 0)
             {
@@ -161,7 +161,7 @@ internal sealed record CodeTarget(ClrModule Module, CodeItem Item, EntityHandle?
         {
             if (token == typeToken && runtime.GetTypeByMethodTable(methodTable) is { } type)
             {
-                return type.Methods.FirstOrDefault(m => m.MetadataToken == methodToken);
+                return type.DefinedMethod(methodToken);
             }
         }
 

@@ -1,9 +1,12 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Mcp;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -22,12 +25,20 @@ public sealed class ToolListTests
         ["list_locks"] = McpSchemas.LockList,
         ["list_types"] = McpSchemas.TypeList,
         ["list_objects"] = McpSchemas.ObjectListView,
+        ["list_strings"] = McpSchemas.StringListView,
+        ["list_sync_blocks"] = McpSchemas.SyncBlockListView,
+        ["verify_heap"] = McpSchemas.HeapVerificationView,
+        ["get_out_of_memory"] = McpSchemas.OutOfMemoryView,
         ["list_handles"] = McpSchemas.HandleListView,
         ["get_finalizer_queue"] = McpSchemas.FinalizerQueueView,
         ["list_segments"] = McpSchemas.SegmentListView,
         ["get_runtime"] = McpSchemas.RuntimeView,
         ["what_is"] = McpSchemas.WhatIsView,
+        ["read_memory"] = McpSchemas.MemoryReadView,
         ["list_exceptions"] = McpSchemas.ExceptionListView,
+        ["get_threadpool"] = McpSchemas.ThreadPoolView,
+        ["list_timers"] = McpSchemas.TimerListView,
+        ["list_async"] = McpSchemas.AsyncListView,
         ["get_object"] = McpSchemas.ObjectView,
         ["compare_objects"] = McpSchemas.ObjectComparisonView,
         ["get_stack"] = McpSchemas.StackView,
@@ -66,8 +77,7 @@ public sealed class ToolListTests
                 Assert.True(property.Value.TryGetProperty("description", out _), $"{tool.Name}.{property.Name} has no description.");
             }
 
-            using var published = JsonDocument.Parse(Outputs[tool.Name].Open());
-            Assert.True(JsonElement.DeepEquals(published.RootElement, tool.ProtocolTool.OutputSchema!.Value), tool.Name);
+            ListedSchemaAssert.Equivalent(Outputs[tool.Name], tool.ProtocolTool.OutputSchema!.Value);
             ToolAnnotations annotations = tool.ProtocolTool.Annotations!;
             bool readsDump = tool.Name is not ("list_rules" or "close_dump");
             Assert.Equal(readsDump, annotations.OpenWorldHint);
@@ -86,6 +96,63 @@ public sealed class ToolListTests
         Assert.Equal(
             Enum.GetValues<GCHandleKind>().Where(k => k != GCHandleKind.Unknown).Select(AnalysisJsonContext.Wire),
             kinds.GetProperty("items").GetProperty("enum").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    [Fact]
+    public async Task The_tool_list_stays_small()
+    {
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--allow-reproduce", "--write-files-to", Path.GetTempPath()]);
+
+        IList<McpClientTool> tools = await server.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        // 468 KB with every field's description in the output schemas; a client reads it on every start.
+        int size = JsonSerializer.SerializeToUtf8Bytes(tools.Select(t => t.ProtocolTool), McpJsonUtilities.DefaultOptions).Length;
+        Dictionary<string, int> read = tools.ToDictionary(t => t.Name, t => ReadByModel(t.ProtocolTool));
+        Assert.Equal(41, tools.Count);
+        Assert.InRange(size, 1, 265_000);
+        Assert.InRange(read.Values.Sum(), 1, 70_000);
+        Assert.DoesNotContain(read, static tool => tool.Value > 3_000);
+    }
+
+    // What a model reads of a tool: all of it but the output schema, which a client keeps to check results with. The tool
+    // definitions of the Anthropic and OpenAI APIs have no place for one.
+    private static int ReadByModel(Tool tool)
+    {
+        JsonObject json = JsonSerializer.SerializeToNode(tool, McpJsonUtilities.DefaultOptions)!.AsObject();
+        json.Remove("outputSchema");
+        return Encoding.UTF8.GetByteCount(json.ToJsonString(McpJsonUtilities.DefaultOptions));
+    }
+
+    [Fact]
+    public async Task The_documentation_and_the_skill_name_every_tool()
+    {
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--allow-reproduce", "--write-files-to", Path.GetTempPath()]);
+
+        IList<McpClientTool> tools = await server.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        string documentation = RepositoryFiles.ReadText("docs/mcp.md");
+        string skill = RepositoryFiles.ReadText("skills/dumpminer/SKILL.md");
+        Assert.All(tools, tool =>
+        {
+            Assert.Contains($"| `{tool.Name}` |", documentation, StringComparison.Ordinal);
+            Assert.Matches($"`{tool.Name}[`(]", skill);
+        });
+    }
+
+    [Fact]
+    public async Task Running_the_dumped_programs_code_is_neither_read_only_nor_closed_world()
+    {
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--allow-reproduce"]);
+
+        IList<McpClientTool> tools = await server.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        // A client that lets an agent call read-only tools without asking must ask before this one.
+        ToolAnnotations annotations = tools.Single(t => t.Name == "reproduce_exception").ProtocolTool.Annotations!;
+        Assert.False(annotations.ReadOnlyHint);
+        Assert.False(annotations.IdempotentHint);
+        Assert.True(annotations.OpenWorldHint);
+        Assert.False(annotations.DestructiveHint);
+        Assert.All(tools.Where(t => t.Name != "reproduce_exception"), t => Assert.True(t.ProtocolTool.Annotations!.ReadOnlyHint, t.Name));
     }
 
     [Fact]

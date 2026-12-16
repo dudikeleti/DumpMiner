@@ -1,21 +1,23 @@
 import { useState } from 'react';
 import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport } from '../host/protocol';
+import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport, StackRootSlot } from '../host/protocol';
 import { Frames, PathSignature, Sos } from '../report/Evidence';
 import { bytes, count, hresult, plural, rootKind, rootName, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
-import { MethodLink } from './CodeView';
 import { CompareWith } from './CompareView';
 import { Crumbs, generationText, Pager } from './HeapParts';
-import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
+import { MethodLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { ReferenceGraph } from './graphs/ReferenceGraph';
 import { ViewSwitch } from './graphs/ViewSwitch';
-import { codePlace, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
+import { codePlace, memoryPlace, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
+import { Breakable } from '../report/Breakable';
+import { methodTitle, rootsNoteWords } from './threads';
+import { fieldRows, knownElement, type FieldRow, type KnownStruct } from './known-structs';
 
 /** The most characters of a string the view asks for at once. */
 const TEXT_LIMIT = 1_048_576;
@@ -33,7 +35,14 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
         <section aria-labelledby="object">
             <Crumbs place={{ kind: 'object', address, elementOffset }} type={type} />
             <h2 id="object" tabIndex={-1}>
-                {type === null ? 'Object' : <span className="mono">{shortName(type)}</span>} at <span className="mono">{address}</span>
+                {type === null ? (
+                    'Object'
+                ) : (
+                    <span className="mono">
+                        <Breakable text={shortName(type)} />
+                    </span>
+                )}{' '}
+                at <span className="mono">{address}</span>
             </h2>
             {explorer !== null && (
                 <ViewSwitch
@@ -78,7 +87,11 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                         </>
                                     )}
                                     <dt>Size</dt>
-                                    <dd>{bytes(report.target.size)}: this object alone, with its header, not what it references</dd>
+                                    <dd>
+                                        {bytes(report.target.size)}: this object alone, with its header, not what it references
+                                        {' · '}
+                                        <PlaceLink to={memoryPlace(address)}>Raw bytes</PlaceLink>
+                                    </dd>
                                     <dt>Where</dt>
                                     <dd>{generationText(report.target.generation)}</dd>
                                     {expert && report.methodTable !== null && (
@@ -135,7 +148,30 @@ function TypeCode({ type, module }: { type: string; module: string | null }) {
 /** What a field or an element holds: a link to the object it references, or its value. */
 /** A value; with `quote`, a reference to a string also shows the string's start, read when the value shows. */
 /** What a field, an element or a frame's variable holds. */
-type Held = Pick<ObjectField | ArrayElement, 'kind' | 'value' | 'enumMember' | 'address' | 'objectType'>;
+type Held = Pick<ObjectField | ArrayElement, 'kind' | 'value' | 'enumMember' | 'address' | 'objectType'> & {
+    structNote?: ObjectField['structNote'];
+};
+
+/** How many levels deep the host lists the fields of structs held inline, as `structNote` `too-deep` says. */
+const STRUCT_DEPTH = 3;
+
+/** A struct a field or an element holds, and why its fields are not listed when they are not. */
+export function structWords(note: ObjectField['structNote']): string {
+    switch (note) {
+        case null:
+            return 'a struct, its fields follow';
+        case 'no-fields':
+            return 'a struct with no fields: it holds nothing';
+        case 'too-deep':
+            return `a struct nested ${String(STRUCT_DEPTH + 1)} levels deep: DumpMiner lists the fields of structs ${String(STRUCT_DEPTH)} levels deep, no deeper`;
+        case 'type-not-described':
+            return 'a struct of a type the dump does not describe, so its fields are not listed';
+        case 'not-located':
+            return 'a struct whose fields are not read: the runtime does not say where the array’s elements start';
+        default:
+            return 'a struct whose fields are not listed';
+    }
+}
 
 export function Value({ item, quote = false }: { item: Held; quote?: boolean }) {
     switch (item.kind) {
@@ -145,12 +181,17 @@ export function Value({ item, quote = false }: { item: Held; quote?: boolean }) 
             ) : (
                 <>
                     <ObjectLink address={item.address} />
-                    {item.objectType !== null && <span className="small mute mono"> {shortName(item.objectType)}</span>}
+                    {item.objectType !== null && (
+                        <span className="small mute mono">
+                            {' '}
+                            <Breakable text={shortName(item.objectType)} />
+                        </span>
+                    )}
                     {quote && item.objectType === 'System.String' && <Quoted address={item.address} />}
                 </>
             );
         case 'struct':
-            return <span className="mute">a struct, its fields follow</span>;
+            return <span className="mute">{structWords(item.structNote ?? null)}</span>;
         case 'value':
             return item.value === null ? (
                 <span className="mute">not in the dump</span>
@@ -173,7 +214,12 @@ export function Quoted({ address }: { address: string }) {
         return null;
     }
 
-    return <span className="mono quoted"> “{text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text}”</span>;
+    return (
+        <span className="mono quoted">
+            {' '}
+            “<Breakable text={text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text} />”
+        </span>
+    );
 }
 
 function Fields({ fields }: { fields: readonly ObjectField[] }) {
@@ -185,7 +231,10 @@ function Fields({ fields }: { fields: readonly ObjectField[] }) {
     );
 }
 
-/** The fields of an object, or of a struct in an array. */
+/**
+ * The fields of an object, or of a struct in an array. A struct of the base library, such as a decimal or a DateTime,
+ * reads as one value; Expert also lists its fields as the struct stores them.
+ */
 function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
     const expert = useExpert();
     return (
@@ -204,22 +253,62 @@ function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
                     </tr>
                 </thead>
                 <tbody>
-                    {fields.map((field, i) => (
-                        <tr key={`${field.declaringType ?? ''}.${field.name}.${String(i)}`}>
-                            <th scope="row" className="mono">
-                                {field.name}
-                                {field.declaringType !== null && <span className="small mute"> of {shortName(field.declaringType)}</span>}
-                            </th>
-                            {expert && <td className="num mono small">0x{field.offset.toString(16)}</td>}
-                            <td className="mono small">{field.type === null ? <span className="mute">reference</span> : shortName(field.type)}</td>
-                            <td>
-                                <Value item={field} quote />
-                            </td>
-                        </tr>
-                    ))}
+                    {fieldRows(fields).map((row, i) =>
+                        row.kind === 'field' ? (
+                            <FieldRow key={`${row.field.declaringType ?? ''}.${row.field.name}.${String(i)}`} field={row.field} />
+                        ) : (
+                            <KnownRows key={`${row.struct.name}.${String(i)}`} struct={row.struct} />
+                        ),
+                    )}
                 </tbody>
             </table>
         </div>
+    );
+}
+
+function FieldRow({ field, part = false }: { field: ObjectField; part?: boolean }) {
+    const expert = useExpert();
+    return (
+        <tr className={part ? 'part' : undefined}>
+            <th scope="row" className="mono">
+                <span>
+                    <Breakable text={field.name} />
+                </span>
+                {field.declaringType !== null && (
+                    <span className="small mute">
+                        {' '}
+                        of <Breakable text={shortName(field.declaringType)} />
+                    </span>
+                )}
+            </th>
+            {expert && <td className="num mono small">0x{field.offset.toString(16)}</td>}
+            <td className="mono small">{field.type === null ? <span className="mute">reference</span> : <Breakable text={shortName(field.type)} />}</td>
+            <td>
+                <Value item={field} quote />
+            </td>
+        </tr>
+    );
+}
+
+/** A struct read as one value, then, in Expert, the fields it is made of. */
+function KnownRows({ struct }: { struct: KnownStruct }) {
+    const expert = useExpert();
+    return (
+        <>
+            <tr>
+                <th scope="row" className="mono">
+                    <Breakable text={struct.name} />
+                </th>
+                {expert && <td className="num mono small">0x{struct.offset.toString(16)}</td>}
+                <td className="mono small">
+                    <Breakable text={shortName(struct.type)} />
+                </td>
+                <td className="mono">
+                    <Breakable text={struct.value} />
+                </td>
+            </tr>
+            {expert && struct.parts.map((part) => <FieldRow key={part.name} field={part} part />)}
+        </>
     );
 }
 
@@ -236,7 +325,7 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
             <h3 id="elements">Elements</h3>
             <p>
                 {elements.items.some((item) => item.kind === 'value' && item.value === null) && 'A question mark is a value the dump does not hold. '}
-                An array of {plural(elements.length, 'element')}
+                An array of {plural(elements.total, 'element')}
                 {elements.elementType !== null && (
                     <>
                         {' '}
@@ -246,38 +335,12 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
                 .
             </p>
             {elements.items.length > 0 && elements.items.every((item) => item.kind === 'value') && <ValueGrid items={elements.items} />}
-            {elements.items.length > 0 && !elements.items.every((item) => item.kind === 'value') && (
-                <div className="table-wrap">
-                    <table className="changes explore-table elements">
-                        <thead>
-                            <tr>
-                                <th scope="col" className="num">
-                                    Index
-                                </th>
-                                <th scope="col">Value</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {elements.items.map((item) => (
-                                <tr key={item.index}>
-                                    <th scope="row" className="num">
-                                        {count(item.index)}
-                                    </th>
-                                    <td>
-                                        <Value item={item} />
-                                        {item.fields !== null && item.fields.length > 0 && <FieldTable fields={item.fields} />}
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            )}
-            {elements.length > elements.items.length && (
+            {elements.items.length > 0 && !elements.items.every((item) => item.kind === 'value') && <ElementTable items={elements.items} />}
+            {elements.total > elements.items.length && (
                 <Pager
                     first={elementOffset}
                     shown={elements.items.length}
-                    total={elements.length}
+                    total={elements.total}
                     noun="elements"
                     hasNext={elements.truncated}
                     onTurn={(first) => explorer?.replace({ tab: 'heap', heap: { kind: 'object', address, elementOffset: first } })}
@@ -287,38 +350,152 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
     );
 }
 
-/** The methods a delegate calls when it is invoked, each with the object it is called on. */
+/** One struct element's cells: the element read as one value, or its fields, a struct of the base library as one. */
+type StructCells = { readonly known: KnownStruct } | { readonly rows: readonly FieldRow[] };
+
+/**
+ * The elements of an array of references or of structs. Plain sets structs of one shape in one table, a column for each
+ * field; Expert lists each struct's fields as it stores them, with their offsets.
+ */
+function ElementTable({ items }: { items: readonly ArrayElement[] }) {
+    const expert = useExpert();
+    const columns = expert ? null : structColumns(items);
+    if (columns !== null) {
+        return (
+            <div className="table-wrap" role="region" aria-label="Elements" tabIndex={0}>
+                <table className="changes explore-table elements">
+                    <thead>
+                        <tr>
+                            <th scope="col" className="num">
+                                Index
+                            </th>
+                            {columns.names.map((name) => (
+                                <th scope="col" key={name} className="mono">
+                                    <Breakable text={name} />
+                                </th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {columns.rows.map(({ item, cells }) => (
+                            <tr key={item.index}>
+                                <th scope="row" className="num">
+                                    {count(item.index)}
+                                </th>
+                                <StructCellsView cells={cells} />
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        );
+    }
+
+    return (
+        <div className="table-wrap">
+            <table className="changes explore-table elements">
+                <thead>
+                    <tr>
+                        <th scope="col" className="num">
+                            Index
+                        </th>
+                        <th scope="col">Value</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {items.map((item) => {
+                        const known = item.fields === null ? null : knownElement(item.fields);
+                        return (
+                            <tr key={item.index}>
+                                <th scope="row" className="num">
+                                    {count(item.index)}
+                                </th>
+                                <td>
+                                    {known === null ? (
+                                        <Value item={item} />
+                                    ) : (
+                                        <>
+                                            <span className="mono">{known.value}</span>
+                                            <span className="small mute mono"> {shortName(known.type)}</span>
+                                        </>
+                                    )}
+                                    {item.fields !== null && item.fields.length > 0 && <FieldTable fields={item.fields} />}
+                                </td>
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+function StructCellsView({ cells }: { cells: StructCells }) {
+    if ('known' in cells) {
+        return <td className="mono">{cells.known.value}</td>;
+    }
+
+    return cells.rows.map((row) =>
+        row.kind === 'known' ? (
+            <td key={row.struct.name} className="mono">
+                <Breakable text={row.struct.value} />
+            </td>
+        ) : (
+            <td key={row.field.name}>
+                <Value item={row.field} />
+            </td>
+        ),
+    );
+}
+
+/** The columns of struct elements that all have the same fields; null when any element is not a struct, or differs. */
+function structColumns(items: readonly ArrayElement[]): { names: readonly string[]; rows: readonly { item: ArrayElement; cells: StructCells }[] } | null {
+    const rows: { item: ArrayElement; cells: StructCells }[] = [];
+    for (const item of items) {
+        if (item.kind !== 'struct' || item.fields === null || item.fields.length === 0) {
+            return null;
+        }
+
+        const known = knownElement(item.fields);
+        rows.push({ item, cells: known === null ? { rows: fieldRows(item.fields) } : { known } });
+    }
+
+    const namesOf = (c: StructCells) => ('known' in c ? ['Value'] : c.rows.map((row) => (row.kind === 'known' ? row.struct.name : row.field.name)));
+    const names = rows[0] === undefined ? [] : namesOf(rows[0].cells);
+    return names.length > 0 && rows.every(({ cells }) => namesOf(cells).join('\n') === names.join('\n')) ? { names, rows } : null;
+}
+
+/** The methods a delegate calls when it is invoked, each with its target: the object it is called on, or bound to as the first argument. */
 function Calls({ report, elementOffset }: { report: ObjectReport; elementOffset: number }) {
     const explorer = useExplorer();
-    const calls = report.delegate;
+    const calls = report.delegate?.invocations ?? null;
     if (calls === null || report.target === null) {
         return null;
     }
 
     const address = report.target.address;
-    const multicast = calls.invocationCount > 1;
+    const multicast = calls.total > 1;
     return (
         <section aria-labelledby="calls">
             <h3 id="calls">What it calls</h3>
             <p>
-                {multicast
-                    ? `A multicast delegate: invoked, it calls ${plural(calls.invocationCount, 'method')}, in this order.`
-                    : 'Invoked, it calls one method.'}{' '}
-                A method is called on the object after it, the delegate’s Target; a static method has none. Press a method to read its code.
+                {multicast ? `A multicast delegate: invoked, it calls ${plural(calls.total, 'method')}, in this order.` : 'Invoked, it calls one method.'} The
+                object after a method is the delegate’s Target: the object an instance method is called on, or the first argument a static method is bound to.
+                Press a method to read its code.
             </p>
             {multicast && <CallsSummary calls={calls} />}
             <ol className="plain delegate-calls">
-                {calls.invocations.map((call) => (
+                {calls.items.map((call) => (
                     <li key={call.index}>
                         <Call call={call} multicast={multicast} />
                     </li>
                 ))}
             </ol>
-            {calls.invocationCount > calls.invocations.length && (
+            {calls.total > calls.items.length && (
                 <Pager
                     first={elementOffset}
-                    shown={calls.invocations.length}
-                    total={calls.invocationCount}
+                    shown={calls.items.length}
+                    total={calls.total}
                     noun="methods"
                     hasNext={calls.truncated}
                     onTurn={(first) => explorer?.replace({ tab: 'heap', heap: { kind: 'object', address, elementOffset: first } })}
@@ -329,8 +506,8 @@ function Calls({ report, elementOffset }: { report: ObjectReport; elementOffset:
 }
 
 /** What the listed calls have in common, when they all call one method: the pattern of a leaking event, one handler for each subscriber. */
-export function CallsSummary({ calls }: { calls: NonNullable<ObjectReport['delegate']> }) {
-    const { invocations, invocationCount } = calls;
+export function CallsSummary({ calls }: { calls: NonNullable<ObjectReport['delegate']>['invocations'] }) {
+    const { items: invocations, total: invocationCount } = calls;
     const method = invocations[0]?.method ?? null;
     if (invocations.length < 2 || method === null || invocations.some((c) => c.method?.name !== method.name)) {
         return null;
@@ -341,12 +518,22 @@ export function CallsSummary({ calls }: { calls: NonNullable<ObjectReport['deleg
     const first = targets[0]?.type;
     const type = first !== undefined && targets.every((t) => t.type === first) ? shortName(first) : null;
     const which = invocations.length === invocationCount ? `All ${count(invocationCount)}` : `The ${count(invocations.length)} listed here`;
+    // Whether the method is static says what the targets are to it: the objects it is called on, or its first argument.
+    const isStatic = invocations.every((c) => c.isStatic === true) ? true : invocations.every((c) => c.isStatic === false) ? false : null;
+    const each = distinct === invocations.length;
+    const objects = each ? `a different ${type ?? 'object'}` : plural(distinct, type ?? 'object');
     const on =
         targets.length === 0
-            ? ', a static method'
-            : distinct === invocations.length
-              ? `, each on a different ${type ?? 'object'}`
-              : `, on ${plural(distinct, type ?? 'object')}`;
+            ? isStatic === true
+                ? ', a static method'
+                : isStatic === false
+                  ? ', called on the object each call passes first'
+                  : ''
+            : isStatic === true
+              ? `, a static method bound ${each ? 'each time ' : ''}to ${objects} as its first argument`
+              : isStatic === false
+                ? `, ${each ? 'each ' : ''}on ${objects}`
+                : `, ${each ? 'each ' : ''}with ${objects} as its target`;
     return (
         <p className="small">
             {which} are <MethodLink method={method} />
@@ -359,15 +546,8 @@ function Call({ call, multicast }: { call: DelegateInvocation; multicast: boolea
     return (
         <>
             {multicast && <span className="mute">{count(call.index + 1)}. </span>}
-            {call.method === null ? <span className="mute">a method the runtime cannot name</span> : <MethodLink method={call.method} />}
-            {call.target === null ? (
-                <span className="mute">, a static method</span>
-            ) : (
-                <>
-                    {' '}
-                    on <TypeLink type={call.target.type} /> <ObjectLink address={call.target.address} />
-                </>
-            )}
+            <CalledMethod call={call} />
+            <CalledTarget call={call} />
             {multicast && (
                 <span className="small mute">
                     {' '}
@@ -376,6 +556,64 @@ function Call({ call, multicast }: { call: DelegateInvocation; multicast: boolea
             )}
         </>
     );
+}
+
+/** The method a delegate calls; when the runtime names none, what the dump shows instead, or why nothing. */
+function CalledMethod({ call }: { call: DelegateInvocation }) {
+    const prefix = call.isStatic === true ? 'static ' : '';
+    if (call.method !== null) {
+        return (
+            <>
+                {prefix}
+                <MethodLink method={call.method} />
+            </>
+        );
+    }
+
+    switch (call.methodNote) {
+        case 'dynamic-method':
+            return (
+                <>
+                    {prefix}
+                    <span className="mono">{call.dynamicMethod?.name ?? 'a method'}</span>
+                    <span className="mute">
+                        , emitted at run time by the DynamicMethod {call.dynamicMethod !== null && <ObjectLink address={call.dynamicMethod.address} />}
+                    </span>
+                </>
+            );
+        case 'native-function':
+            return (
+                <span className="mute">
+                    the native function at <span className="mono">{call.nativeFunction}</span>, called through a stub the runtime made
+                </span>
+            );
+        case 'entry-not-read':
+            return <span className="mute">an entry the dump does not hold, so neither its method nor its target is known</span>;
+        case 'not-named':
+            return (
+                <span className="mute">
+                    a method the runtime does not name: none is at the code its <span className="mono">_methodPtr</span> and{' '}
+                    <span className="mono">_methodPtrAux</span> fields point to, and the delegate records no method descriptor or DynamicMethod
+                </span>
+            );
+        default:
+            return <span className="mute">a method the runtime does not name</span>;
+    }
+}
+
+/** What a delegate's Target is to its method: the object it is called on, the first argument it is bound to, or none. */
+function CalledTarget({ call }: { call: DelegateInvocation }) {
+    const { target, isStatic } = call;
+    if (target === null) {
+        return isStatic === false ? <span className="mute">, called on the object each call passes first</span> : null;
+    }
+
+    const object = (
+        <>
+            <TypeLink type={target.type} /> <ObjectLink address={target.address} />
+        </>
+    );
+    return isStatic === true ? <>, bound to its first argument {object}</> : isStatic === false ? <> on {object}</> : <>, with the target {object}</>;
 }
 
 /** Elements that hold values, such as the bytes of a byte array: as many to a line as the window fits, each after its index. */
@@ -485,6 +723,8 @@ function Liveness({ report }: { report: RootPathReport }) {
                     {report.roots.total === 1 ? 'One root reaches it' : `${count(report.roots.total)} roots reach it`}: a root is where the garbage collector
                     starts, such as a static field, a thread’s local variable or a GC handle, and what it references stays alive. For each, the shortest chain
                     of references from the root to it:
+                    {report.roots.items.some((p) => p.root.kind === 'stack') &&
+                        ' a thread’s stack counts as one root, with the slots of its frames that lead to it listed under it, where SOS’s gcroot counts each slot as a root.'}
                 </p>
             ) : (
                 <p>
@@ -516,11 +756,21 @@ function RootChain({ path }: { path: RootPath }) {
     return (
         <li className="root-path">
             <p>
-                <span className="small mute">{rootKind(path.root.kind)}</span>
-                {rootName(path.root) !== null && (
+                {path.thread !== null ? (
                     <>
-                        {' '}
-                        <span className="mono">{rootName(path.root)}</span>
+                        <span className="small mute">the local variables of</span>{' '}
+                        <ThreadLink id={path.thread.managedThreadId}>thread {path.thread.managedThreadId}</ThreadLink>
+                        {expert && <span className="small mute mono"> (OS 0x{path.thread.osThreadId.toString(16)})</span>}
+                    </>
+                ) : (
+                    <>
+                        <span className="small mute">{rootKind(path.root.kind)}</span>
+                        {rootName(path.root) !== null && (
+                            <>
+                                {' '}
+                                <span className="mono">{rootName(path.root)}</span>
+                            </>
+                        )}
                     </>
                 )}
                 {ROOT_LIFE[path.root.kind] !== undefined && <span className="small mute">, which {ROOT_LIFE[path.root.kind]}</span>}
@@ -540,6 +790,7 @@ function RootChain({ path }: { path: RootPath }) {
                     );
                 })}
             </ol>
+            {path.thread !== null && <StackSlots path={path} />}
             {expert && <PathSignature signature={path.signature} />}
             {cuts.length > 0 && (
                 <details className="what-if" open>
@@ -556,6 +807,88 @@ function RootChain({ path }: { path: RootPath }) {
         </li>
     );
 }
+
+const SLOT_NOTES: Record<NonNullable<StackRootSlot['rootsNote']>, string> = {
+    'stopped-outside-safe-point':
+        'This slot may be wrong: the thread stopped in this frame where the runtime never stops a thread for a garbage collection, as in the method’s prolog or an epilog, where a slot listed can be part of the frame that called it, or between calls, where a register listed may no longer hold the reference.',
+    'gc-information-missing': 'This frame may hold more: neither the dump nor the module’s file holds all the GC information of its code.',
+};
+
+/** Why a frame's slot may not hold what the runtime reports; a note from a newer engine gets a plain sentence. */
+export function slotNoteWords(note: string): string {
+    return Object.hasOwn(SLOT_NOTES, note) ? SLOT_NOTES[note as keyof typeof SLOT_NOTES] : 'This slot may not hold what the runtime reports.';
+}
+
+/** The frames of a stack the runtime reports nothing of, as a clause; null when it reports every frame. */
+export function unreportedWords(frames: readonly number[]): string | null {
+    if (frames.length === 0) {
+        return null;
+    }
+
+    const which = frames.length === 1 ? `frame ${frames[0]}` : `frames ${frames.join(', ')}`;
+    return `the runtime reports nothing of ${which}, as neither the dump nor the module’s file holds the GC information of their code`;
+}
+
+/**
+ * The slots and registers of a stack root's frames that hold the object or one that leads to it, as SOS's gcroot lists
+ * them: the frame and its method, and how far from the object what the slot holds is.
+ */
+function StackSlots({ path }: { path: RootPath }) {
+    const expert = useExpert();
+    const slots = path.stackSlots;
+    if (slots === null) {
+        return path.stackSlotsNote === null ? null : <p className="small mute">{rootsNoteWords(path.stackSlotsNote)}</p>;
+    }
+
+    const unreported = unreportedWords(path.unreportedFrames ?? []);
+    if (slots.length === 0) {
+        return (
+            <p className="small mute">
+                {unreported === null
+                    ? 'No reference a frame reports leads to it: the stack holds it through a word no frame accounts for, such as one left from an earlier call.'
+                    : `No reference a frame reports leads to it, but ${unreported}: one of them may hold it, or the stack holds it through a word no frame accounts for, such as one left from an earlier call.`}
+            </p>
+        );
+    }
+
+    return (
+        <div className="small stack-slots">
+            <p>
+                {expert
+                    ? `${plural(slots.length, 'slot or register')} of its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it, each a root to gcroot:`
+                    : `${plural(slots.length, 'reference')} in its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it:`}
+            </p>
+            <ul className="plain">
+                {slots.map((slot) => (
+                    <li key={`${slot.stackPointer}-${slot.root.register ?? ''}-${slot.root.slot ?? ''}`}>
+                        Frame {slot.frameIndex}, <span className="mono">{methodTitle(slot.frame, slot.method?.signature ?? null, expert)}</span>
+                        {expert && (
+                            <span className="mute mono">
+                                {' '}
+                                sp {slot.stackPointer}, {slotPlace(slot)}
+                            </span>
+                        )}
+                        : {slotWords(slot)}
+                        {slot.length > 1 && slot.root.target !== null && (
+                            <>
+                                , <ObjectLink address={slot.root.target.address}>{shortName(slot.root.target.type)}</ObjectLink>
+                            </>
+                        )}
+                        {slot.rootsNote !== null && <div className="mute">{slotNoteWords(slot.rootsNote)}</div>}
+                    </li>
+                ))}
+            </ul>
+            {unreported !== null && <p className="mute">Other frames may hold it too: {unreported}.</p>}
+        </div>
+    );
+}
+
+/** Where a slot is: the register and offset it is addressed from, with its address, or the register that holds the reference. */
+const slotPlace = ({ root }: StackRootSlot): string =>
+    root.slot === null ? `register ${root.register ?? 'not named'}` : root.register === null ? `slot ${root.slot}` : `${root.register} (${root.slot})`;
+
+/** What a slot holds, as far as the object goes. */
+const slotWords = (slot: StackRootSlot): string => (slot.length === 1 ? 'the object itself' : `an object ${plural(slot.length - 1, 'reference')} away from it`);
 
 type ObjectException = NonNullable<ObjectReport['exception']>;
 
@@ -612,7 +945,7 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
     const { monitor } = header;
     // The threads that wait for its lock, once the Threads view has read the locks.
     const locks = useExplorer()?.session?.answer(ask.locks());
-    const waiters = locks?.status === 'done' ? (locks.result.locks.find((l) => l.lockObject.address === address)?.waiters ?? []) : [];
+    const waiters = locks?.status === 'done' ? (locks.result.locks.items.find((l) => l.lockObject.address === address)?.waiters ?? []) : [];
     // A Lock an object's own field refers to reads as its lock; the monitor's is another one when no field refers to it.
     const otherLocks = fields.filter((f) => f.objectType === 'System.Threading.Lock' && f.address !== null && f.address !== monitor?.lock).map((f) => f.name);
     const says = monitor !== null || header.hashCode !== null || !header.hashCodeKnown || header.finalizerSuppressed;

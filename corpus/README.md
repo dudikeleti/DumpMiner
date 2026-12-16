@@ -17,12 +17,18 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `idle` | none (control case: any finding is a false positive); the waiting worker's stack points into a buffer of numbers at an element that holds the method table of `System.Object`, where no object starts, and is all that references the worker's work item | live |
 | `unhandled-exception` | `NullReferenceException` thrown in `OrderService.Apply` on the `OrderProcessor` thread | crash dump written by the runtime |
 | `async-void-crash` | `InvalidOperationException` thrown in the `async void` handler `ShipmentNotifier.OnShipped` and rethrown on a thread-pool thread, whose stack does not show the handler | crash dump written by the runtime |
+| `stack-overflow` | Linux and Windows only: on the `MenuBuilder` thread, `Breadcrumbs.Trail` and `Breadcrumbs.Prefix` call each other until the stack runs out, because a category was moved under its own child | crash dump written by the runtime |
+| `fail-fast` | Linux and Windows only: on the `LedgerPoster` thread, `LedgerBook.Post` calls `Environment.FailFast` with a message and an `InvalidDataException`, because a journal batch is out of balance | crash dump written by the runtime |
+| `native-crash` | Linux and Windows only: on the `ImageEncoder` thread, `PixelBuffer.Clear` passes a null pointer to the C runtime's `memset` through P/Invoke, which writes at address 0 (`SIGSEGV` on Linux, an access violation on Windows) | crash dump written by the runtime |
 | `deadlock` | two threads take the same two locks in opposite order | live |
 | `deadlock-three-way` | three threads wait for each other in a cycle; no two of them wait for each other directly | live |
 | `threading-lock-deadlock` | the two-thread deadlock on `System.Threading.Lock` instances instead of `lock (account)` | live |
 | `hostile-names` | the two-thread deadlock in code emitted at run time, whose lock type, stack frames and static field are named with instructions to an AI that reads the dump | live |
 | `sync-over-async` | thread-pool threads block on `GetAwaiter().GetResult()` of a task that never completes | live |
 | `sync-over-async-result` | the same, but through `Task.Result` | live |
+| `sleeping-pool` | 64 bookings queued to the thread pool poll their carrier in `CarrierBookings.AwaitConfirmation`, a loop of `Thread.Sleep(250)`: every pool thread sleeps, none is idle, and bookings wait in the queue while the pool, past its minimum, which the process fixes at 4, adds a thread only each time work starves | live |
+| `blocking-io-pool` | 64 work items queued to the thread pool block in synchronous reads: `StockReservations.Reserve` in `NetworkStream.Read` of the reply of a loopback service that accepts connections but never answers, and every fourth item `ScannerFeed.ReadScan` in a `PipeStream` read of an anonymous pipe that nothing writes; the pool starves as in `sleeping-pool` | live |
+| `mixed-pool` | two reservations of `blocking-io-pool` hold pool threads while route plans compute in `RoutePlanner.Plan` on all the others, more of them than block, and more plans wait in the queue; the plans never end, so they are high CPU too | live |
 | `winforms-sync-over-async` | Windows only: a Windows Forms UI thread blocks on `Task.Wait()` of an async method whose continuation is queued to that same thread, behind two other callbacks: a deadlock | live |
 | `wpf-sync-over-async` | Windows only: a WPF dispatcher thread blocks on `GetAwaiter().GetResult()` of an async method that starts with `await Task.Yield()`, whose continuation is queued to that same thread behind another callback: a deadlock | live |
 | `winforms-blocked-on-task` | Windows only: a Windows Forms UI thread blocks on `Task.Result` of an async method that awaits data that never arrives with `ConfigureAwait(false)`. Two callbacks queued to the thread, an `await` continuation and one the application posts, refer to that task but do not complete it: the thread hangs, but it is not a deadlock | live |
@@ -34,19 +40,24 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
 | `singleton-event-leak` | 20,000 closed views stay reachable through an instance event of a singleton | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |
+| `finalizer-asleep` | a finalizer calls `Thread.Sleep(Timeout.Infinite)` to wait for an interrupt that never comes; 10,000 objects wait in the finalization queue | live |
 | `finalizer-lock-wait` | a finalizer waits for a lock that another thread holds forever; 10,000 objects wait in the queue | live |
 | `large-object-cache` | an unbounded static cache holds 64 MiB of 1 MiB arrays on the large object heap | live |
 | `dictionary-cache` | an unbounded static dictionary holds 30,000 small sessions on the small object heap | live |
 | `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too; each thread also keeps values only its thread-static storage holds: a reused generic job held by its type's own `[ThreadStatic]` field, the glyphs of a static generic class, and a `[ThreadStatic]` tuple | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
-| `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |
+| `slow-finalizer` | trap: the finalizer sleeps 20 ms for each object and 5,000 objects are queued, but it makes progress | live |
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked; a GC handle holds the call's completion source, as the runtime holds pending I/O | live |
+| `pool-consumers` | trap: 6 consumers hold pool threads in `NetworkStream.Read` in `StockEventConsumers.Consume`, and `LinkHealth.Poll` sleeps on another between checks, but the program raised the pool's minimum, short errands left pool threads idle, and nothing is queued | live |
 | `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |
-| `batch-in-progress` | trap: a thread waits for the printer while its locals hold 20 MB of statements in a list that only grew, an object whose event alone references 20,000 counters, and 500 previews subscribed to a static event; all of it ends with the run | live |
+| `batch-in-progress` | trap: a thread waits for the printer while its locals hold 20 MB of statements in a list that only grew, an object whose event alone references 20,000 counters, and 500 previews subscribed to a static event; all of it ends with the run. It holds the printer's lock, which nothing waits for, in the sync block the runtime made when a static set took the printer's hash code | live |
 | `unobserved-task-exception` | 250 receipts sent without awaiting them fault with `InvalidOperationException` thrown in `ReceiptMailer.Deliver`, and no code observes the exceptions: 150 tasks are kept in a list, 100 are unreachable but not yet collected (the process runs in a no-GC region) | live |
 | `observed-task-failures` | trap: 200 receipts fault the same way, but each send is awaited and its exception logged; the faulted tasks and 200 canceled polls are kept in a list. Near misses: three pending `Task.WhenAll` batches hold four more refused receipts, which they observe when they complete: one directly, two in a list, and one in an array of `Task<int>` | live |
+| `exception-storm` | `StockImport.Run` validates 20,005 lines by parsing each with `QuantityParser.Parse`, which calls `int.Parse`, and catching the `FormatException`: it keeps the first 5 and drops 20,000, which stay on the heap because the process runs in a no-GC region. It then reads 1,500 bad price lines with `PriceList.Read`, which wraps the `FormatException` of `PriceParser.Parse` in an `InvalidDataException` that it throws, and drops those too: one storm of the outer exceptions, whose inner ones are not a second storm. Then 1,200 calls of the async method `QuoteFeed.RefreshAsync` fault with a `TimeoutException`, which `QuoteFeed.RefreshAll` reads from each task's `Exception`, an `AggregateException` that is never thrown, and drops: a storm of the `TimeoutException`s. Four workers back off inside the `catch` block of the same exception thrown in `QuantityParser.Parse`, and two retriers wait inside theirs for a `FormatException` thrown in `PriceParser.Parse`, so each group is one exception in flight on several threads | live |
+| `exception-log` | trap: a log of the last 3,000 errors keeps that many `FormatException`s thrown in `OrderFeed.ParseQuantity`, all live. Two full collections promoted the first 3,000, and the 1,500 of them that the next errors evicted, in a no-GC region, are garbage of generation 2, thrown before the last collection | live |
+| `scattered-exceptions` | trap: in a no-GC region, an import drops 3,000 exceptions, but 600 at each of five pairs of type and method (`FormatException` in four `FieldParsers` methods, `OverflowException` in `FieldParsers.ParseInt`), and a validator drops 2,000 `InvalidDataException`s that it never threw | live |
 | `timer-leak` | objects dropped without disposing their periodic timers, which after a full garbage collection are all that keep them alive: 300 `PriceWatcher`s, each with a `System.Threading.Timer` that calls `PriceWatcher.Refresh`; 150 `IdleSessionMonitor`s, each with a `System.Timers.Timer` whose `Elapsed` calls `IdleSessionMonitor.OnIdleCheck`; and 120 `AuditFlusher`s that subscribe to a `System.Timers.Timer` they do not keep | live |
 | `timer-leak-callbacks` | the same defect, with timers that reach their objects in other ways: 200 `HealthProbe`s whose timers call a lambda that captured the probe, 110 `StatusBadge`s whose timers call a helper's lambda that wraps `StatusBadge.Blink`, 120 `SessionHeartbeat`s that a static method gets as the timer's state, and 130 `RetryQueue`s that a lambda captured, on a `System.Timers.Timer` they do not keep | live |
 | `timers-in-use` | trap: 300 `PriceWatcher`s with running timers are pinned in `Dashboard.Pinned`, 300 more are disposed after use, 300 `ReminderNote`s keep a timer that fires once in an hour, 150 pinned `CacheJanitor`s pass their timers a weak reference to themselves, 200 pinned `ServerConnection`s ping from a lambda that captured them, schedulers keep the timers of 150 `ReportJob`s and 120 `FolderSync`s that only the timers' callbacks reference, one dropped `FeedReader` has 150 timers that share one callback, 150 dropped `CleanupJob`s hold timers that a registry also holds, 150 dropped `MessageRelay`s publish their timers' callbacks on a bus that keeps them, and a `LogTailer` in use follows 150 files on timers it does not keep, whose handlers captured the tailer and the path | live |
@@ -56,6 +67,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `async-hang` | async calls that wait forever for tasks nothing else can complete, kept in flight as a server keeps the requests it serves: `InventoryRpc.ExpireStale` disposes and forgets 55 pending `InventoryRpc.CallAsync` calls without completing their `TaskCompletionSource`s, after the last collection, so their records stay registered for finalization with their finalizers suppressed; 40 of the calls are awaited by `OrderDesk.ReserveAsync` and 15 through `Task.WhenAll` by `OrderDesk.ReserveLinesAsync`; `LabelPrinter.PrintAsync` awaits the task that renders the label sheet, which the sheet created and nothing started, for 4,100 shipments on one sheet; `CarrierDesk.WaitForPickupAsync` waits, for 20 parcels, for an event of a watcher it never started, which only the waiting call references; `Reports.ExportAsync` writes the 4 parts of each of 10 reports through `ReportExport.WritePartAsync`, which takes the export's `SemaphoreSlim`, and the first part fails and returns without releasing it, so the 30 other parts wait for it forever; and `PickupNotice.FollowAsync`, an async iterator, awaits `Task.WhenAll` of the first parcel's pickup, the same task as its call, and of its delivery | live |
 | `async-waits` | trap: async calls that wait for something that can still end the wait: 30 reservations whose replies `InventoryRpc` still expects, 20 waits each for a timer, a `CancellationTokenSource` timeout, alerts that a static list holds weakly, a task that a batch has queued to start later, a completion source that another async call completes after an hour, a held `SemaphoreSlim`, and a scanner that a strong GC handle holds; 20 `Task.WhenAny` and 20 `WaitAsync` waits with an hour's timeout; 5 `Task.Delay(Timeout.Infinite)` loops; 20 claims for completion sources that a static `ConditionalWeakTable` holds, keyed by tickets only the calls hold; 20 waits for a token linked to a static `CancellationTokenSource`; 20 receivers of completion sources that only a relay holds, while the relay, whose call a static field holds, waits for a completion source that only a thread waiting for the next message holds; 20 waits for packing slots that a thread keeps in a `[ThreadStatic]` list; 20 courier bookings whose calls were abandoned and fail when their finalizers run; 20 dock bookings and 20 claims whose completion sources sit at the end of a static array and of a static dictionary of 5,000 entries, past the first 4,096 references; the 3 later parts of each of 10 manifests, which wait for a gate that the first part holds while it waits an hour; 2 pending quotes that lost the `Task.WhenAny` races they were in, which took back their continuations; 20 orders, 20 unloads, 20 picks and 20 flushes that each wait for one completion source of a static field, which a thread that waits for the first delivery, a thread that checks an inspection every second in `Thread.Sleep(1000)`, a timer due in an hour and a handler of `AppDomain.ProcessExit` also hold; and 30 pickup waits like those of `async-hang` that were dropped, so they are garbage, not hung (the process runs in a no-GC region) | live |
 | `async-static-gate` | 100 requests await `OrderGateway.HandleRequestAsync`, `LoadOrderAsync` and `QueryDatabaseAsync`, which awaits the `TaskCompletionSource` in the static field `OrderGateway.Opened` that nothing completes, and `Task.WhenAll` of the requests is kept; a thread started on the task's own `Task.Wait` blocks on it, with no frame of the program, and a thread that holds the source sleeps in `Thread.Sleep(Timeout.InfiniteTimeSpan)`. `ArchiveGateway` does the same for 100 more requests with a source of its own, in an assembly compiled without optimizations, as a debug build is, so its state machines are classes. `ReplicaGateway`, in that assembly, creates its source in the method that starts 100 more requests, which then sleeps in `Thread.Sleep(-1)` as a program's main thread does, so its frame keeps the new source. Code could still complete the sources through their fields, so DM0010 reports the calls with low confidence | live |
+| `async-lock-leak` | async calls that wait for the `SemaphoreSlim(1, 1)` gate of a live service that no call or thread that can still run holds, kept in flight as a server keeps the requests it serves: a refresh of `PriceBook.Instance` for a product the price feed does not list returns without releasing the gate, so 25 calls of `PriceBook.QuoteAsync` and 15 of `PriceBook.RefreshAsync` wait for it, and two threads wait for it in `PriceBook.Quote`, one in `SemaphoreSlim.Wait` on the gate's own lock, from before any call waited, and one on a wait in the gate's list, from after, while the store's host keeps the price book on its stack and sleeps in `Thread.Sleep(Timeout.Infinite)`; `RateTable.RefreshAsync` holds the gate of `RateTable.Instance` while it awaits a reply that the rates service forgot, so it waits forever, and so do the 12 calls of `RateTable.ConvertAsync` that wait for the gate; and `CatalogSync.SyncAllAsync`, in an assembly compiled without optimizations, holds the gate of `CatalogSync.Instance` while it awaits `CatalogSync.LoadPageAsync`, which waits for the same gate, as do 10 more page loads. DM0010 reports the calls that wait for a gate with medium confidence, naming the field that holds it | live |
+| `async-busy-locks` | trap: async calls that wait for gates that something holds, or that are not locks: 30 calls wait for the gate of `QuoteCache.Instance`, which a refresh holds while it waits an hour; 20 exports wait for a `SemaphoreSlim(4)` whose 4 slots exports hold for an hour; 15 appends wait for the gate of `JournalWriter.Instance`, which a thread holds while it flushes for an hour; 12 consumers wait for the signal of an empty `WorkQueue`, which only a new item releases; one round of the `Replicator` waits while an operator's pause holds its gate; 10 reads wait for the gate of `InvoiceArchive.Instance`, in an assembly compiled without optimizations, which a compaction holds while it waits an hour; the gate of `SearchIndex.Instance` was kept by a failed rebuild, but nothing waits for it; 10 postings wait for the gate of `Till.Instance`, which a thread holds in a local of its own while it waits in `SemaphoreSlim.Wait` for the gate of the vault, which a cash count holds for an hour; and 10 entries wait for the gate of `GeneralLedger.Instance`, which a recalculation on a pooled `ValueTask` builder holds while it waits an hour, referenced only by its delay | live |
 | `loh-fragmentation` | an import keeps a 96 KiB thumbnail after each of 40 upload buffers, then frees the buffers: 39 MiB of holes, 91% of the large object heap | live |
 | `loh-fragmentation-oom` | the import of `loh-fragmentation` under a 64 MiB GC heap limit with the thumbnails pinned: a 24 MiB allocation that would fit next to the live objects throws `OutOfMemoryException` | crash dump written by the runtime |
 | `loh-few-holes` | trap: the same import with 3 uploads; 81% of the large object heap is free, but only 1.2 MiB | live |
@@ -65,20 +78,40 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `parked-threads` | a thread for each of 100 idle clients: 100 connection threads, each with its own 512 KiB stack, wait on an event with one stack; their stacks account for the memory | live |
 | `dedicated-workers` | trap: a fixed pool of 40 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 40 threads outside the pool share a stack | live |
 | `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
+| `aspnetcore-sync-over-async` | an ASP.NET Core storefront whose action `OrdersController.GetAvailability` blocks its thread-pool thread on `Task.Result` of a call to an inventory service that never answers; 48 requests in Kestrel starve the pool, so most of the calls are never even sent | live |
+| `aspnetcore-slow-dependency` | trap: the storefront's `api/v2` route awaits the same call instead: 48 requests wait for the inventory service as suspended calls, and no thread is blocked | live |
+| `efcore-captive-context` | a worker service registers `ShopContext` with `AddDbContext`, and its hosted service `OrderExportWorker` takes one in its constructor: the root scope makes the context, the singleton keeps it in `OrderExportWorker._db`, and its change tracker holds the 25,000 orders it exported with their 75,000 lines (Entity Framework Core over an in-memory SQLite database) | live |
+| `efcore-import-in-progress` | trap: an import adds 25,000 orders with 75,000 lines to the `ShopContext` of a scope of its own, then waits for the database's write lock to begin its transaction; the context is large but ends with the import | live |
+| `memory-cache-unbounded` | the storefront caches each product page in the `IMemoryCache` of `AddMemoryCache`, which has no size limit, under a key that includes the query string: 12,000 visits to 400 products with tracking parameters leave 12,000 pages in the cache | live |
+| `memory-cache-size-limit` | trap: the same storefront with a `SizeLimit` of 6,000 and a size of 1 per page: the cache compacts and holds at most 6,000 pages | live |
+| `hot-loop` | three `Repricer` threads run `PriceSolver.Converge`, whose estimates swing between two prices and never come within the tolerance, so each spins on a processor for as long as the process lives | live |
+| `report-in-progress` | trap: one thread adds up a quarter's ledger in `QuarterlyReport.TotalLedger` and another computes an archive's checksum in `QuarterlyReport.ChecksumArchive`; both run, but each computation ends after minutes, and no method runs on two threads | live |
+| `regex-backtracking` | four requests on a thread pool limited to four threads check listing titles, long runs of letters that end with `!`, in `ListingValidator.HasValidTitle` with an interpreted `^(\w+\s?)*$` and no match timeout: the nested quantifiers make the engine try exponentially many ways to split the letters, and three more requests wait in the pool's queue | live |
+| `regex-backtracking-compiled` | the same with `RegexOptions.Compiled`, whose code the runtime makes at run time, so the innermost frames have no method the dump can name | live |
+| `regex-scan` | trap: one thread counts the SKUs of a 3 MB feed with `\bSKU-(?:\d+-)*\d+\b` in `FeedImport.CountSkus`, again for each of many feeds; the repeated group nests a quantifier, but each repetition ends with a hyphen that no digit matches, so a match takes one pass and the work ends | live |
+| `native-waits` | trap: three threads of `RelayServer.AcceptClients` block in `Socket.Accept` on a socket no client connects to; their innermost managed frames are the program's, and .NET does not mark the call as a wait, but they wait in the operating system | live |
+| `finalizer-touched-cache` | Linux only: the static list `ShipmentLog.Records` holds 120,000 shipment records, about 27 MB, that nothing ever trims, and the idle finalizer thread's stack holds the address of the list's array: a finalizer handed it to native code, which keeps it in the thread's native thread-local storage, at the top of its stack. The thread then waits in the runtime with no managed frame, so the garbage collector finds no references on its stack, and the word must not make the array look shared | live |
+| `delegate-kinds` | none (control case: any finding is a false positive); static fields of `RuleBook` hold one delegate of each kind, and the labels give the method each calls, whether it is static, and its target: an instance method of the generic class `PriceRule<String, Object>`; a multicast delegate that calls a lambda that captures nothing, an instance method and a static method; an instance method of another class; lambdas that capture a local variable, a field, and both; the extension method `Enumerable.Take` bound to the sequence it extends; an instance method and a virtual method with no object bound; two compiled expressions, methods emitted at run time, one of which ran once; and a delegate made for a function pointer | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
+| `large-cache` | on demand: a least-recently-used cache that never evicts, an index and a linked list over the same items, in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
 a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
 blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
-sync over async, `subscribed-widgets` is not a leak, `batch-in-progress` is
+sync over async, `pool-consumers` is not thread-pool starvation,
+`subscribed-widgets` is not a leak, `batch-in-progress` is
 neither a leak nor memory growth, `observed-task-failures` has no unobserved
-task exception, `timers-in-use` has no timer leak, `http-clients-shared` does
-not create an `HttpClient` per use, `async-waits` has no async call that waits
-forever, `loh-few-holes`, `loh-compacted` and
+task exception, `exception-log` and `scattered-exceptions` have no exception
+storm, `timers-in-use` has no timer leak, `http-clients-shared` does
+not create an `HttpClient` per use, `async-waits` and `async-busy-locks` have no async call that
+waits forever, `loh-few-holes`, `loh-compacted` and
 `loh-mostly-live` are not a fragmented large object heap, `parked-threads`
 and `in-flight-work-set` are not native memory that nothing accounts for (nor a
-lock problem, a leak or memory growth), and `dedicated-workers` does not start
-a thread for each item of work. A rule that fires on them is wrong, and
+lock problem, a leak or memory growth), `dedicated-workers` does not start
+a thread for each item of work, `aspnetcore-slow-dependency` is not sync over
+async, `efcore-import-in-progress` and `memory-cache-size-limit` are not memory
+growth or a leak, and `report-in-progress`, `regex-scan` and `native-waits` do
+not keep processors busy without end. A rule that fires on them is wrong, and
 the evaluation counts it as a false positive.
 
 The UI scenarios give each reason for which DM0006 reports a deadlock as not
@@ -125,7 +158,7 @@ and never on .NET Framework or the Windows UI builds.
 ## Generating
 
 Requirements: the .NET SDK from [`global.json`](../global.json) and the .NET 10
-runtime.
+and ASP.NET Core 10 runtimes (the .NET 10 SDK has both).
 
 ```shell
 dotnet build corpus/DumpMiner.Corpus -c Release
@@ -134,18 +167,24 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 86 heap dumps, about 11.1 GB on Linux, a minidump of about 8 MB for
-each of the 80 live cases, and 38 series dumps (19 for each .NET build), about
-3.6 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
-MB (the two deadlocks, the two large object heap cases and the eight UI cases)
-and sixteen UI cases of about 13 MB from the Windows builds, each with its
-minidump.
+full run writes 140 heap dumps, about 19.5 GB on Linux, a minidump for each of the
+128 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
+apps), and 38 series dumps (19 for each .NET build), about 3.6 GB;
+`finalizer-touched-cache` calls the GNU C library, so a build that runs without it,
+on Windows or macOS, writes two heap dumps fewer. On Windows it also writes twelve
+.NET Framework full dumps of 110 to 150 MB (the two deadlocks, the two large object
+heap cases and the eight UI cases) and sixteen UI cases of about 13 MB from the
+Windows builds, each with its minidump.
 
 ### Large dumps
 
-`large-heap` is generated only when named, because its dump is as large as its
-heap. It measures how analysis time grows with the dump: its deadlock can be
-found from thread stacks alone, its growing cache only by walking the heap.
+`large-heap` and `large-cache` are generated only when named, because their dumps
+are as large as their heaps. `large-heap` measures how analysis time grows with
+the dump: its deadlock can be found from thread stacks alone, its growing cache
+only by walking the heap. Its objects are nearly all dead ends, the best case for
+retained sizes. `large-cache` is the usual shape of a production cache instead:
+every item is referenced by a dictionary and by its neighbours in a linked list,
+so the dominator computation runs over most of the heap.
 
 ```shell
 dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build -- generate --out artifacts/large --scenario large-heap --heap-gb 9.5 --timeout 1200
@@ -154,6 +193,15 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 `--heap-gb` sets the heap size (default 10). The scenario process needs that
 much memory and more: on a machine with 16 GB, a 9.5 GB heap works and gives a
 10.4 GB dump with 133 million objects, while a 10 GB heap runs out of memory.
+A 4 GB `large-cache` heap gives a 4.5 GB dump with 81 million objects.
+
+The [big dumps workflow](../.github/workflows/big-dumps.yml) generates an 8 GB
+`large-heap` and a 4 GB `large-cache` dump every week on a standard GitHub
+runner (4 cores, 16 GB), runs `eval` and the heap commands on each, and fails
+when a finding is missed or wrong, or when a command takes longer or more memory
+than its limit. It measures the private
+memory of the command's processes, not their maximum resident set, which counts
+the pages of the dump that the operating system caches.
 
 Live dumps are requested from the scenario's runtime over its diagnostics IPC
 channel, as `dotnet-dump collect --type Heap` does; the runtime then runs
@@ -217,6 +265,7 @@ Problem categories:
 | Problem | Meaning |
 |---|---|
 | `unhandled-exception` | an exception nobody caught terminated the process |
+| `fatal-error` | the runtime ended the process without an exception that code threw: a stack overflow, `Environment.FailFast`, or a crash in native code |
 | `exception-in-flight` | a thread was throwing an exception when the dump was taken |
 | `deadlock` | threads wait for each other's locks in a cycle |
 | `lock-contention` | three or more threads wait at once for a lock another thread holds, without a cycle |
@@ -233,6 +282,8 @@ Problem categories:
 | `timer-leak` | running periodic timers keep alive objects that nothing else references |
 | `http-client-misuse` | many `HttpClient` handlers each keep connections of their own to one origin, so requests do not share connections |
 | `async-hang` | async calls wait forever for tasks that nothing else can complete |
+| `exception-storm` | many exceptions of one type, thrown at one place, were caught and dropped since the last garbage collection |
+| `high-cpu` | threads run code of the program and wait for nothing, so each keeps a processor busy: a loop that never ends, a spin, a regular expression that backtracks without end |
 
 A series case folder holds the step dumps `step1.dmp`, `step2.dmp`, ..., an
 `after-fix.dmp` for a series with a fix, and `series.json` instead of

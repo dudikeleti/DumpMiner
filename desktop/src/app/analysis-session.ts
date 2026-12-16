@@ -5,6 +5,7 @@ import { CompareSession } from '../compare/compare-session';
 import { ExploreSession } from '../explore/explore-session';
 import { MemorySession } from '../memory/memory-session';
 import { noteProgressReceived } from '../host/launch-test';
+import { DEFAULT_OPTIONS, type AnalysisOptions } from './analysis-options';
 
 /** `stopped`: the user stopped before the analysis started, so there is no report. */
 export type Phase = 'opening' | 'analyzing' | 'done' | 'stopped' | 'failed';
@@ -20,8 +21,17 @@ export interface AnalysisState {
     /** The verdict at the end of the last stage that completed, before the report arrives. */
     readonly firstVerdict: Verdict | null;
     readonly report: AnalysisReport | null;
-    readonly error: { readonly message: string; readonly hint: string | null } | null;
+    /** Why the dump could not be opened or analysed, with the host's error code, such as `dump-not-found`. */
+    readonly error: { readonly message: string; readonly hint: string | null; readonly code: string | null } | null;
     readonly stopping: boolean;
+    readonly options: AnalysisOptions;
+    /** When the user asked for the dump, in milliseconds since the epoch. */
+    readonly started: number;
+    /**
+     * When the check that runs now started: when the checks began, then when the last one completed, since the engine
+     * runs the checks one at a time in the catalog's order. Null before the checks begin.
+     */
+    readonly checkStarted: number | null;
 }
 
 /**
@@ -44,14 +54,27 @@ export class AnalysisSession {
     #ask: AskSession | null = null;
     #explore: ExploreSession | null = null;
 
-    private constructor(client: HostClient, path: string) {
+    private constructor(client: HostClient, path: string, options: AnalysisOptions) {
         this.#client = client;
-        this.#state = { path, phase: 'opening', info: null, runs: new Map(), findings: [], firstVerdict: null, report: null, error: null, stopping: false };
+        this.#state = {
+            path,
+            phase: 'opening',
+            info: null,
+            runs: new Map(),
+            findings: [],
+            firstVerdict: null,
+            report: null,
+            error: null,
+            stopping: false,
+            options,
+            started: Date.now(),
+            checkStarted: null,
+        };
         this.#opened = this.#run();
     }
 
-    static start(client: HostClient, path: string): AnalysisSession {
-        return new AnalysisSession(client, path);
+    static start(client: HostClient, path: string, options: AnalysisOptions = DEFAULT_OPTIONS): AnalysisSession {
+        return new AnalysisSession(client, path, options);
     }
 
     get state(): AnalysisState {
@@ -158,8 +181,13 @@ export class AnalysisSession {
                 return handle;
             }
 
-            this.#update({ phase: 'analyzing', info: opened.info });
-            const done = this.#client.analyze({ handle }, (progress) => this.#progress(progress), this.#stop.signal);
+            this.#update({ phase: 'analyzing', info: opened.info, checkStarted: Date.now() });
+            const { timeLimitSeconds, rules } = this.#state.options;
+            const done = this.#client.analyze(
+                { handle, timeLimitSeconds, ...(rules === null ? {} : { rules: [...rules] }) },
+                (progress) => this.#progress(progress),
+                this.#stop.signal,
+            );
             this.#update({ phase: 'done', report: await done, stopping: false });
         } catch (error) {
             this.#update({
@@ -167,8 +195,8 @@ export class AnalysisSession {
                 stopping: false,
                 error:
                     error instanceof HostError
-                        ? { message: error.message, hint: error.detail?.hint ?? null }
-                        : { message: error instanceof Error ? error.message : String(error), hint: null },
+                        ? { message: error.message, hint: error.detail?.hint ?? null, code: error.errorCode }
+                        : { message: error instanceof Error ? error.message : String(error), hint: null, code: null },
             });
         }
 
@@ -180,7 +208,7 @@ export class AnalysisSession {
             noteProgressReceived();
             const runs = new Map(this.#state.runs);
             runs.set(progress.run.ruleId, progress.run);
-            this.#update({ runs, findings: [...this.#state.findings, ...progress.findings] });
+            this.#update({ runs, findings: [...this.#state.findings, ...progress.findings], checkStarted: Date.now() });
         } else if (progress.verdict !== null) {
             this.#update({ firstVerdict: progress.verdict });
         }

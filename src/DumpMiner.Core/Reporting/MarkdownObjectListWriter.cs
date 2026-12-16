@@ -7,7 +7,7 @@ using static DumpMiner.Reporting.Markdown;
 
 namespace DumpMiner.Reporting;
 
-/// <summary>Writes an object list as Markdown, for people: a table of the largest live objects of one type.</summary>
+/// <summary>Writes an object list as Markdown, for people: a table of the largest objects of one type.</summary>
 public static class MarkdownObjectListWriter
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
@@ -18,9 +18,17 @@ public static class MarkdownObjectListWriter
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(writer);
 
-        string what = report.Type is { } type ? $"{Escape(type)} objects" : "objects";
-        string from = report.MinBytes > 0 ? string.Create(Invariant, $" of {report.MinBytes:N0} bytes or more") : string.Empty;
-        writer.WriteLine($"# Live {what}{from} of {Escape(Path.GetFileName(report.Dump.Path))}");
+        string what = report.Type is { } type ? $"{Escape(type)} objects" : report.MethodTable is { } methodTable ? $"objects of method table {methodTable}" : "objects";
+        string from = report.MaxBytes switch
+        {
+            { } max when report.MinBytes > 0 => string.Create(Invariant, $" of {report.MinBytes:N0} to {max:N0} bytes"),
+            null when report.MinBytes > 0 => string.Create(Invariant, $" of {report.MinBytes:N0} bytes or more"),
+            { } max => string.Create(Invariant, $" of {max:N0} bytes or less"),
+            null => string.Empty,
+        };
+        string liveness = report.Liveness switch { Liveness.Dead => "Dead", Liveness.All => "Live and dead", _ => "Live" };
+        string part = report.Generation is { } generation ? $" {MarkdownTypeWriter.Part(generation)}" : string.Empty;
+        writer.WriteLine($"# {liveness} {what}{from}{part} of {Escape(Path.GetFileName(report.Dump.Path))}");
         writer.WriteLine();
         writer.WriteLine($"- Dump: {Escape(report.Dump.Path)} ({report.Dump.OS}, {report.Dump.Architecture})");
         writer.WriteLine($"- Status: {Words(report.Status)}{(report.ReasonCode is { } reason ? $", {Words(reason)}" : string.Empty)}");
@@ -32,25 +40,32 @@ public static class MarkdownObjectListWriter
         if (report.Objects is { } objects)
         {
             writer.WriteLine();
-            writer.WriteLine(Listed(objects, report.Type is null ? "No live object is this large." : report.MinBytes > 0 ? "No live object of this type is this large." : "No live object of this type."));
-            if (objects.Items.Count > 0 && report.Type is null)
+            string noun = report.Liveness switch { Liveness.Dead => "dead object", Liveness.All => "object", _ => "live object" };
+            bool sized = report.MinBytes > 0 || report.MaxBytes is not null;
+            writer.WriteLine(Listed(objects, report.Type is null && report.MethodTable is null ? $"No {noun} is this large." : sized ? $"No {noun} of this type is this large." : $"No {noun} of this type."));
+            bool types = report.Type is null && report.MethodTable is null;
+            if (report.MethodTable is null && objects.MethodTables.Count > 0)
             {
                 writer.WriteLine();
-                writer.WriteLine("| Address | Type | Size |");
-                writer.WriteLine("| --- | --- | --- |");
-                foreach (HeapObject heapObject in objects.Items)
-                {
-                    writer.WriteLine($"| {heapObject.Address} | {Escape(heapObject.Type)} | {SizeAndPlace(heapObject)} |");
-                }
+                writer.WriteLine($"Method {(objects.MethodTables.Count == 1 ? "table" : "tables")}: {string.Join(", ", objects.MethodTables)}.");
             }
-            else if (objects.Items.Count > 0)
+
+            if (report.MethodTable is not null && objects.Items is [var first, ..])
             {
                 writer.WriteLine();
-                writer.WriteLine("| Address | Size |");
-                writer.WriteLine("| --- | --- |");
+                writer.WriteLine($"- Type: {Escape(first.Type)}");
+            }
+
+            bool live = report.Liveness == Liveness.All;
+            if (objects.Items.Count > 0)
+            {
+                writer.WriteLine();
+                writer.WriteLine($"| Address |{(types ? " Type |" : string.Empty)} Size |{(live ? " Live |" : string.Empty)}");
+                writer.WriteLine($"| --- |{(types ? " --- |" : string.Empty)} --- |{(live ? " --- |" : string.Empty)}");
                 foreach (HeapObject heapObject in objects.Items)
                 {
-                    writer.WriteLine($"| {heapObject.Address} | {SizeAndPlace(heapObject)} |");
+                    string reached = live ? (heapObject.Live == true ? " yes |" : " no |") : string.Empty;
+                    writer.WriteLine($"| {heapObject.Address} |{(types ? $" {Escape(heapObject.Type)} |" : string.Empty)} {SizeAndPlace(heapObject)} |{reached}");
                 }
             }
         }

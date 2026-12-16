@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs, ToggleButton, Tooltip, TooltipTrigger, type Key } from 'react-aria-components';
+import { useAiState } from '../ai/model-check';
 import { settingsProblem, showAiSettings, useAiSettings } from '../ai/settings';
 import type { InvestigationPlace, RuleCatalog, Verdict } from '../host/protocol';
 import { askWith, AskPanel } from '../ask/AskPanel';
@@ -16,19 +17,26 @@ import { CodeView } from '../explore/CodeView';
 import { describePlace, isTab, Navigation, type Place } from '../explore/places';
 import { exploreItems, lookUpQuery, queryItems } from '../explore/palette';
 import { ThreadsView } from '../explore/ThreadsView';
+import { ThreadsLists, ThreadsNav } from '../explore/AsyncViews';
 import '../explore/explore.css';
-import { evidenceTitle, type OpenEvidence } from '../report/Evidence';
+import { evidenceTitle, hasBody, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
+import { Breakable } from '../report/Breakable';
 import { Report } from '../report/Report';
 import { choiceName, setThemeChoice, THEME_CHOICES, useThemeChoice } from '../themes/theme';
 import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
-import { setExpert, useExpert, useShowCheckIds } from './expert';
+import { setExpert, useCheckIds, useExpert } from './expert';
 import { showSettings } from './SettingsDialog';
 import { Palette, type PaletteItem } from './Palette';
-import { checkLabel, checkSentences, fileName, kindLabel, sentenceSaysKind, verdictStatus } from './labels';
+import { checkLabel, checkSentences, fileName, kindLabel, reportStatus, sentenceSaysKind, verdictStatus } from './labels';
+import type { AnalysisOptions } from './analysis-options';
+import { elapsed } from '../report/format';
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator.userAgent);
+
+/** The views that read the dump through its .NET runtime: every one but the report. */
+const VIEWS_OF_THE_RUNTIME = ['memory', 'compare', 'threads', 'heap', 'modules', 'code'];
 
 export function AnalysisScreen({
     session,
@@ -39,8 +47,8 @@ export function AnalysisScreen({
     session: AnalysisSession;
     catalog: RuleCatalog;
     onDone: () => void;
-    /** Opens the same dump again. */
-    onAgain?: () => void;
+    /** Opens the same dump again and analyses it with the options given. */
+    onAgain?: (options: AnalysisOptions) => void;
 }) {
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const heading = useRef<HTMLHeadingElement>(null);
@@ -52,7 +60,9 @@ export function AnalysisScreen({
     // Measured on the first visit to the memory view: it walks the heap, which a large dump makes slow.
     const [memory, setMemory] = useState<MemorySession | null>(null);
     const [compare, setCompare] = useState<CompareSession | null>(null);
-    const explore = useMemo(() => (state.report === null ? null : session.explore()), [session, state.report]);
+    // A dump whose .NET runtime could not be read leaves the views nothing to read: only the report is offered.
+    const notRead = state.report?.verdict.kind === 'not-analyzed';
+    const explore = useMemo(() => (state.report === null || notRead ? null : session.explore()), [session, state.report, notRead]);
     // Starts what a view measures before the view shows, so that it never shows without it.
     const prepare = (to: Place) => {
         if (to.tab === 'memory') {
@@ -161,6 +171,7 @@ export function AnalysisScreen({
     );
     const report = state.report;
     const ai = useAiSettings();
+    const aiNow = useAiState(ai);
     // Ask AI: questions about the dump or what the views show, once the analysis has ended.
     const ask = useMemo(() => (report === null ? null : session.ask()), [session, report]);
     const [askOpen, setAskOpen] = useState(false);
@@ -192,10 +203,19 @@ export function AnalysisScreen({
             ? []
             : [
                   { id: 'view-report', label: 'Report', group: 'View', run: () => go({ tab: 'report' }) },
-                  { id: 'view-memory', label: 'Memory: where it goes and what keeps it', group: 'View', run: () => go({ tab: 'memory' }) },
-                  { id: 'view-compare', label: 'Compare with other dumps of this process', group: 'View', run: () => go({ tab: 'compare' }) },
+                  ...(notRead
+                      ? []
+                      : [
+                            { id: 'view-memory', label: 'Memory: where it goes and what keeps it', group: 'View', run: () => go({ tab: 'memory' }) },
+                            { id: 'view-compare', label: 'Compare with other dumps of this process', group: 'View', run: () => go({ tab: 'compare' }) },
+                        ]),
                   ...exploreItems(explore, go),
-                  ...Object.entries(report.evidence).map(([evidenceId, item]) => {
+                  // A count whose title says it all is a line of its finding's evidence, not a place to go.
+                  ...Object.entries(report.evidence).flatMap(([evidenceId, item]) => {
+                      if (!hasBody(item)) {
+                          return [];
+                      }
+
                       const finding = report.findings.find((f) => f.evidenceIds.includes(evidenceId));
                       return {
                           id: `evidence-${evidenceId}`,
@@ -234,7 +254,7 @@ export function AnalysisScreen({
             group: 'Setting',
             run: () => setThemeChoice(choice),
         })),
-        { id: 'ai-settings', label: `AI help settings (${ai.on ? 'on' : 'off'})`, group: 'Setting', run: () => showAiSettings(true) },
+        { id: 'ai-settings', label: `AI help settings (${aiNow.label})`, group: 'Setting', run: () => showAiSettings(true) },
         ...(running ? [] : [{ id: 'open', label: 'Open another dump', group: 'Dump', run: onDone }]),
     ];
 
@@ -258,11 +278,13 @@ export function AnalysisScreen({
     return (
         <main className={askOpen && state.report !== null ? 'screen analysis with-ask' : 'screen analysis'}>
             <header className="title">
-                <div>
+                <div className="title-name">
                     <h1 ref={heading} tabIndex={-1}>
                         {fileName(state.path)}
                     </h1>
-                    <p className="mute small path-text">{state.path}</p>
+                    <p className="mute small path-text">
+                        <Breakable text={state.path} />
+                    </p>
                 </div>
                 <div className="title-actions">
                     {state.report !== null && (
@@ -298,8 +320,9 @@ export function AnalysisScreen({
                 </div>
             </header>
             <p className="status" role="status">
-                {statusText(state)}
+                {statusText(state, catalog)}
             </p>
+            {running && <Elapsed state={state} catalog={catalog} />}
             {state.error !== null && (
                 <div className="banner error" role="alert">
                     <p>{state.error.message}</p>
@@ -310,19 +333,35 @@ export function AnalysisScreen({
                 <ExploreContext value={explorer}>
                     <PlaceContext value={place}>
                         <div className={askOpen ? 'with-panel' : undefined}>
-                            <Tabs selectedKey={place.tab} onSelectionChange={show}>
-                                <TabList aria-label="Views of this dump" className="views">
-                                    <Tab id="report">Report</Tab>
-                                    <Tab id="memory">Memory</Tab>
-                                    <Tab id="compare">Compare</Tab>
-                                    <Tab id="threads">Threads</Tab>
-                                    <Tab id="heap">Heap</Tab>
-                                    <Tab id="modules">Modules</Tab>
-                                    <Tab id="code">Code</Tab>
-                                </TabList>
+                            <Tabs selectedKey={place.tab} onSelectionChange={show} disabledKeys={notRead ? VIEWS_OF_THE_RUNTIME : []}>
+                                {/* The tab list drops aria-describedby, so a group around it carries why its tabs are disabled. */}
+                                <div {...(notRead ? { role: 'group', 'aria-describedby': 'views-not-read' } : {})}>
+                                    <TabList aria-label="Views of this dump" className="views">
+                                        <Tab id="report">Report</Tab>
+                                        <Tab id="memory">Memory</Tab>
+                                        <Tab id="compare">Compare</Tab>
+                                        <Tab id="threads">Threads</Tab>
+                                        <Tab id="heap">Heap</Tab>
+                                        <Tab id="modules">Modules</Tab>
+                                        <Tab id="code">Code</Tab>
+                                    </TabList>
+                                    {notRead && (
+                                        <p id="views-not-read" className="small mute">
+                                            Memory, Compare, Threads, Heap, Modules and Code read the dump through its .NET runtime, which DumpMiner could not
+                                            read, so they have nothing to show. The report says why, and what can help.
+                                        </p>
+                                    )}
+                                </div>
                                 <TabPanel id="report">
                                     <AskContext value={askContext}>
-                                        <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
+                                        <Report
+                                            report={state.report}
+                                            catalog={catalog}
+                                            open={evidence}
+                                            onOpenChange={closeEvidence}
+                                            options={state.options}
+                                            onAgain={onAgain}
+                                        />
                                     </AskContext>
                                     <Checks state={state} catalog={catalog} />
                                 </TabPanel>
@@ -341,12 +380,23 @@ export function AnalysisScreen({
                                     )}
                                 </TabPanel>
                                 <TabPanel id="threads">
-                                    {place.tab === 'threads' && <ThreadsView thread={place.thread} locksTable={place.locks === 'table'} />}
+                                    {place.tab === 'threads' && <ThreadsNav current={place.view ?? null} />}
+                                    {place.tab === 'threads' &&
+                                        (place.view === undefined ? (
+                                            <ThreadsView thread={place.thread} locksTable={place.locks === 'table'} />
+                                        ) : (
+                                            <ThreadsLists view={place.view} skip={place.skip ?? 0} />
+                                        ))}
                                 </TabPanel>
                                 <TabPanel id="heap">{place.tab === 'heap' && <HeapView place={place.heap} />}</TabPanel>
                                 <TabPanel id="modules">
                                     {place.tab === 'modules' && (
-                                        <ModulesView module={place.module} metadata={place.metadata ?? null} runtime={place.runtime ?? null} />
+                                        <ModulesView
+                                            module={place.module}
+                                            metadata={place.metadata ?? null}
+                                            runtime={place.runtime ?? null}
+                                            token={place.token ?? null}
+                                        />
                                     )}
                                 </TabPanel>
                                 <TabPanel id="code">{place.tab === 'code' && <CodeView target={place.target} />}</TabPanel>
@@ -407,7 +457,7 @@ function Move({ label, to, keys, shortcut, onPress }: { label: string; to: Place
     );
 }
 
-function statusText(state: AnalysisState): string {
+function statusText(state: AnalysisState, catalog: RuleCatalog): string {
     switch (state.phase) {
         case 'opening':
             return state.stopping ? 'Stopping once the dump is open…' : "Opening the dump and its runtime's debugging component…";
@@ -421,7 +471,12 @@ function statusText(state: AnalysisState): string {
                 ? 'Checking the threads…'
                 : `First verdict: ${verdictStatus(state.firstVerdict, state.findings)}. Checking the heap…`;
         case 'done':
-            return state.report === null ? '' : `Done. ${verdictStatus(state.report.verdict, state.report.findings)}.`;
+            return state.report === null
+                ? ''
+                : reportStatus(
+                      state.report,
+                      state.options.leftOut.map((id) => catalog.rules.find((rule) => rule.id === id)?.title ?? id),
+                  );
         case 'stopped':
             return 'Stopped before the checks started.';
         case 'failed':
@@ -438,9 +493,58 @@ function VerdictText({ verdict }: { verdict: Verdict }) {
     );
 }
 
-function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
+/**
+ * The check that runs now: the engine runs the checks one at a time, those that read the stacks before those that walk
+ * the heap and each group in the order of their IDs, so it is the first of them without a result. Null when none runs.
+ */
+export function runningCheck(state: AnalysisState, catalog: RuleCatalog): RuleCatalog['rules'][number] | null {
+    if (state.phase !== 'analyzing' || state.stopping) {
+        return null;
+    }
+
+    const order = (cost: string) => (cost === 'stacks' ? 0 : 1);
+    const ordered = [...catalog.rules].sort((a, b) => order(a.cost) - order(b.cost) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return ordered.find((rule) => !state.runs.has(rule.id)) ?? null;
+}
+
+/** Now, again every second while on. */
+function useNow(on: boolean): number {
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        if (!on) {
+            return;
+        }
+
+        const timer = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, [on]);
+    return now;
+}
+
+/**
+ * How long the dump has been opening or checked, and for how long the check that runs now has run, so that slow reads
+ * apart from stuck. Not a live region: the status above it announces the changes that matter, once each.
+ */
+export function Elapsed({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
+    const now = useNow(true);
+    const check = runningCheck(state, catalog);
+    return (
+        <p className="small mute elapsed">
+            {state.phase === 'opening' ? 'Opening' : 'Running'} for {elapsed(now - state.started)}.
+            {check !== null && state.checkStarted !== null && (
+                <>
+                    {' '}
+                    Now: {check.title}, for {elapsed(now - state.checkStarted)}.
+                </>
+            )}
+        </p>
+    );
+}
+
+export function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
     const titleOf = (ruleId: string) => catalog.rules.find((rule) => rule.id === ruleId)?.title;
-    const checkIds = useShowCheckIds();
+    const checkIds = useCheckIds();
+    const running = runningCheck(state, catalog);
     const groups = [
         { cost: 'stacks', title: 'Thread checks', note: 'run first, so a first verdict comes early' },
         { cost: 'heap', title: 'Heap checks', note: 'walk every object' },
@@ -460,9 +564,19 @@ function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog
                                 const run = state.report?.rules.find((r) => r.ruleId === rule.id) ?? state.runs.get(rule.id);
                                 const findings = (state.report?.findings ?? state.findings).filter((f) => run?.findingIds.includes(f.id) === true);
                                 return (
-                                    <li key={rule.id} className={run === undefined ? 'pending' : run.outcome} data-rule={rule.id}>
+                                    <li
+                                        key={rule.id}
+                                        className={run !== undefined ? run.outcome : rule.id === running?.id ? 'pending running' : 'pending'}
+                                        data-rule={rule.id}
+                                    >
                                         <span className="out">
-                                            {run === undefined ? (state.phase === 'analyzing' ? 'Waiting' : 'Not run') : checkLabel(run.outcome, findings)}
+                                            {run !== undefined
+                                                ? checkLabel(run.outcome, findings)
+                                                : rule.id === running?.id
+                                                  ? 'Running'
+                                                  : state.phase === 'analyzing'
+                                                    ? 'Waiting'
+                                                    : 'Not run'}
                                         </span>
                                         <span>
                                             {rule.title}

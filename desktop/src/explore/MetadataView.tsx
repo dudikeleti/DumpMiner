@@ -11,6 +11,7 @@ import { Pager } from './HeapParts';
 import { useLastDone, useSettled } from './HeapView';
 import { PlaceLink } from './links';
 import { codePlace, metadataPlace, moduleOf, runtimeTypePlace, typePlace } from './places';
+import { Breakable } from '../report/Breakable';
 
 /**
  * What a module defines and references, read from its metadata, or one type's members: the declarations, tokens and
@@ -150,9 +151,9 @@ function ModuleFacts({ report, children }: { report: MetadataReport; children: R
                                 {references.map((r) => (
                                     <tr key={r.token}>
                                         <th scope="row" className="mono">
-                                            {r.name}
+                                            <Breakable text={r.name} />
                                         </th>
-                                        <td className="mono">{r.version ?? <span className="mute">none</span>}</td>
+                                        <td className="mono nowrap">{r.version ?? <span className="mute">none</span>}</td>
                                         <td>{r.loaded ? 'yes' : <span className="mute">no</span>}</td>
                                         {expert && <td className="mono">{r.publicKeyToken ?? <span className="mute">none</span>}</td>}
                                     </tr>
@@ -327,9 +328,9 @@ function TypeFacts({ report }: { report: MetadataReport }) {
                     </>
                 )}
             </dl>
-            <Members title="Fields" id="metadata-fields" count={type.fields.length}>
+            <Members title="Fields" id="metadata-fields" count={type.members.fields.length}>
                 <ul className="members">
-                    {type.fields.map((f) => (
+                    {type.members.fields.map((f) => (
                         <li key={f.token}>
                             <Attributes attributes={f.attributes} />
                             <code>{f.declaration}</code>
@@ -340,10 +341,10 @@ function TypeFacts({ report }: { report: MetadataReport }) {
                     ))}
                 </ul>
             </Members>
-            <Members title="Methods" id="metadata-methods" count={type.methods.length}>
+            <Members title="Methods" id="metadata-methods" count={type.members.methods.length}>
                 <p className="small mute">A compiled method opens with its IL and native code; any other method opens with its C#.</p>
                 <ul className="members">
-                    {type.methods.map((m) => (
+                    {type.members.methods.map((m) => (
                         <li key={m.token}>
                             <Attributes attributes={m.attributes} />
                             <PlaceLink to={codePlace(methodCodeTarget(module, m))} mono>
@@ -360,9 +361,9 @@ function TypeFacts({ report }: { report: MetadataReport }) {
                     ))}
                 </ul>
             </Members>
-            <Members title="Properties" id="metadata-properties" count={type.properties.length}>
+            <Members title="Properties" id="metadata-properties" count={type.members.properties.length}>
                 <ul className="members">
-                    {type.properties.map((p) => (
+                    {type.members.properties.map((p) => (
                         <li key={p.token}>
                             <Attributes attributes={p.attributes} />
                             <code>{p.declaration}</code>
@@ -371,9 +372,9 @@ function TypeFacts({ report }: { report: MetadataReport }) {
                     ))}
                 </ul>
             </Members>
-            <Members title="Events" id="metadata-events" count={type.events.length}>
+            <Members title="Events" id="metadata-events" count={type.members.events.length}>
                 <ul className="members">
-                    {type.events.map((e) => (
+                    {type.members.events.map((e) => (
                         <li key={e.token}>
                             <Attributes attributes={e.attributes} />
                             <code>{e.declaration}</code>
@@ -382,9 +383,9 @@ function TypeFacts({ report }: { report: MetadataReport }) {
                     ))}
                 </ul>
             </Members>
-            <Members title="Nested types" id="metadata-nested" count={type.nestedTypes.length}>
+            <Members title="Nested types" id="metadata-nested" count={type.members.nestedTypes.length}>
                 <ul className="members">
-                    {type.nestedTypes.map((n) => (
+                    {type.members.nestedTypes.map((n) => (
                         <li key={n.token}>
                             <PlaceLink to={metadataPlace(`${module}!${n.name}`)} mono>
                                 {n.name}
@@ -402,7 +403,7 @@ function TypeFacts({ report }: { report: MetadataReport }) {
  * Where a method of the type view opens in the code view: by its descriptor when it has native code, so that its IL
  * and native code show; otherwise by its token, which gives its C#.
  */
-export const methodCodeTarget = (module: string, method: MetadataType['methods'][number]): string =>
+export const methodCodeTarget = (module: string, method: MetadataType['members']['methods'][number]): string =>
     method.methodDesc !== null && method.compiled === true ? method.methodDesc : `${module}!${method.token}`;
 
 function Members({ title, id, count: total, children }: { title: string; id: string; count: number; children: ReactNode }) {

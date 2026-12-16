@@ -208,17 +208,12 @@ public sealed class ReferrerReportTests
 
     // Where a field can be, a struct's field as outer.inner, from where the fields start; backing fields go by property.
     // A type can declare a field with the name of a base type's field, as PooledByteBufferWriter's _stream does, so a
-    // name can be at more than one offset.
-    private static IEnumerable<int> FieldOffsets(ClrType type, string path)
-    {
-        IEnumerable<(int Offset, ClrType? Type)> found = [(0, type)];
-        foreach (string name in path.Split('.'))
-        {
-            found = [.. found.SelectMany(at => at.Type?.Fields.Where(f => HeapGraph.FieldName(f.Name) == name).Select(f => (at.Offset + f.Offset, f.Type)) ?? [])];
-        }
-
-        return found.Select(at => at.Offset);
-    }
+    // name can be at more than one offset. A name can hold dots itself, as that of an explicitly implemented property,
+    // such as Http1Connection's IHostContextContainer<TContext>.HostContext, does.
+    private static IEnumerable<int> FieldOffsets(ClrType type, string path) =>
+        type.Fields.SelectMany(f => HeapGraph.FieldName(f.Name) is var name && name == path ? [f.Offset]
+            : path.StartsWith($"{name}.", StringComparison.Ordinal) && f.Type is { } inner ? FieldOffsets(inner, path[(name.Length + 1)..]).Select(o => f.Offset + o)
+            : []);
 
     private static ulong Read(ClrHeap heap, ulong address) =>
         heap.Runtime.DataTarget.DataReader.ReadPointer(address);

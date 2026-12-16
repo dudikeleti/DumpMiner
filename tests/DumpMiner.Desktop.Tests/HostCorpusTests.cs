@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Engine;
@@ -113,7 +114,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         Assert.True(JsonElement.DeepEquals(cli.GetProperty("code"), code.GetProperty("code")));
         Assert.Equal("unknown-method", unknown.GetProperty("data").GetProperty("code").GetString());
 
-        int thread = (await host.ResultAsync("locks", new { handle })).GetProperty("locks")[0].GetProperty("owner").GetProperty("managedThreadId").GetInt32();
+        int thread = (await host.ResultAsync("locks", new { handle })).GetProperty("locks").GetProperty("items")[0].GetProperty("owner").GetProperty("managedThreadId").GetInt32();
         JsonElement stack = await host.ResultAsync("stack", new { handle, thread });
         JsonElement cliStack = await RunCliAsync(["stack", dump, "--thread", thread.ToString(CultureInfo.InvariantCulture), "--json", "--offline"]);
         Assert.True(JsonElement.DeepEquals(cliStack.GetProperty("frames"), stack.GetProperty("frames")));
@@ -164,6 +165,45 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
             Assert.Equal(JsonRpc.InvalidParams, direct.GetProperty("code").GetInt32());
             Assert.False(File.Exists(Path.Combine(chosen, "x.bin")));
             Assert.Equal(JsonRpc.InvalidParams, relative.GetProperty("code").GetInt32());
+        }
+        finally
+        {
+            await host.ResultAsync("close", new { handle });
+            Directory.Delete(chosen, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Memory_is_read_as_the_cli_reads_it_and_saved_beside_the_dumps_objects()
+    {
+        string dump = Dump("deadlock.net11.0");
+        HostProcess host = fixture.Host;
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+        string chosen = Directory.CreateTempSubdirectory("dumpminer-host-memory-").FullName;
+        try
+        {
+            string address = (await host.ResultAsync("objects", new { handle, type = "System.String", top = 1 }))
+                .GetProperty("objects").GetProperty("items")[0].GetProperty("address").GetString()!;
+
+            JsonElement read = await host.ResultAsync("read-memory", new { handle, address, length = 48, unit = "pointers" });
+            JsonElement cli = await RunCliAsync(["read", dump, address, "--length", "48", "--unit", "pointers", "--json", "--offline"]);
+            Assert.True(JsonElement.DeepEquals(cli.GetProperty("rows"), read.GetProperty("rows")));
+            Assert.True(JsonElement.DeepEquals(cli.GetProperty("symbols"), read.GetProperty("symbols")));
+
+            JsonElement saved = await host.ResultAsync("saveMemory", new { handle, address, length = 48, folder = chosen });
+            JsonElement direct = await host.ErrorAsync("read-memory", new { handle, address, length = 48, save = new { path = Path.Combine(chosen, "x.bin") } });
+            JsonElement unreadable = await host.ErrorAsync("saveMemory", new { handle, address = "0x1000", length = 16, folder = chosen });
+            JsonElement filled = await host.ResultAsync("saveMemory", new { handle, address = "0x1000", length = 16, folder = chosen, fillUnreadable = true });
+
+            string file = saved.GetProperty("saved").GetProperty("path").GetString()!;
+            Assert.Equal(Path.Combine(chosen, "dump-objects", $"{address}-48-bytes.bin"), file);
+            Assert.Equal(
+                cli.GetProperty("rows").EnumerateArray().SelectMany(r => r.GetProperty("values").EnumerateArray()).SelectMany(v => Convert.FromHexString(v.GetString()!).Reverse()),
+                File.ReadAllBytes(file));
+            Assert.Equal(JsonRpc.InvalidParams, direct.GetProperty("code").GetInt32());
+            Assert.False(File.Exists(Path.Combine(chosen, "x.bin")));
+            Assert.Equal("invalid-arguments", unreadable.GetProperty("data").GetProperty("code").GetString());
+            Assert.Equal(new byte[16], File.ReadAllBytes(filled.GetProperty("saved").GetProperty("path").GetString()!));
         }
         finally
         {
@@ -336,6 +376,42 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         });
     }
 
+    [Fact]
+    public async Task Quick_requests_go_to_a_second_engine_while_the_first_runs_a_long_one()
+    {
+        string dump = Dump("deadlock.net11.0");
+        await using HostProcess host = HostProcess.Start(new Dictionary<string, string?> { [EngineProtocol.HangOnVariable] = EngineProtocol.Analyze });
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+
+        // While the dump's engine is free, a quick request runs on it.
+        JsonElement locks = await host.ResultAsync("locks", new { handle });
+        Assert.DoesNotContain(host.Errors, line => line.Contains("second engine", StringComparison.Ordinal));
+
+        // The engine hangs on the analysis, as a long heap stage keeps it busy; a long request waits behind it.
+        long analysis = await host.SendAsync("analyze", new { handle });
+        await host.ErrorLineAsync(EngineProtocol.HangOnVariable, TimeSpan.FromMinutes(1));
+        Task<JsonElement> types = host.AnswerAsync(await host.SendAsync("types", new { handle }));
+
+        int thread = locks.GetProperty("locks").GetProperty("items")[0].GetProperty("owner").GetProperty("managedThreadId").GetInt32();
+        JsonElement threads = await host.ResultAsync("threads", new { handle });
+        JsonElement stack = await host.ResultAsync("stack", new { handle, thread });
+        JsonElement locksAgain = await host.ResultAsync("locks", new { handle });
+        string address = locks.GetProperty("locks").GetProperty("items")[0].GetProperty("lockObject").GetProperty("address").GetString()!;
+        JsonElement lockObject = await host.ResultAsync("object", new { handle, address });
+
+        Assert.Equal("complete", threads.GetProperty("status").GetString());
+        Assert.NotEmpty(stack.GetProperty("frames").GetProperty("items").EnumerateArray());
+        Assert.True(JsonElement.DeepEquals(locks.GetProperty("locks"), locksAgain.GetProperty("locks")));
+        Assert.Equal(address, lockObject.GetProperty("target").GetProperty("address").GetString());
+        Assert.Single(host.Errors, line => line.Contains("Started a second engine", StringComparison.Ordinal));
+        Assert.False(types.IsCompleted);
+
+        // Closing ends both engines; the requests left on the first fail.
+        await host.ResultAsync("close", new { handle });
+        Assert.Equal("unknown-handle", (await host.AnswerAsync(analysis)).GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+        Assert.Equal("unknown-handle", (await types).GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+    }
+
     internal static IEnumerable<string> CorpusDumps() =>
         Environment.GetEnvironmentVariable(CorpusVariable) is { Length: > 0 } root
             ? Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
@@ -360,6 +436,8 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     private static IEnumerable<string> Outcomes(JsonElement report) =>
         report.GetProperty("rules").EnumerateArray().Select(r => $"{r.GetProperty("ruleId").GetString()} {r.GetProperty("outcome").GetString()}");
 
+    private static readonly TimeSpan CliTimeLimit = TimeSpan.FromMinutes(5);
+
     private static Task<JsonElement> AnalyzeWithCliAsync(string dump) => RunCliAsync(["analyze", dump, "--json", "--offline"]);
 
     private static async Task<JsonElement> RunCliAsync(string[] arguments)
@@ -371,18 +449,40 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         }
 
         using Process process = Process.Start(start)!;
+        var error = new StringBuilder();
+        process.ErrorDataReceived += (_, e) =>
+        {
+            lock (error)
+            {
+                error.AppendLine(e.Data);
+            }
+        };
+        process.BeginErrorReadLine();
+        string ErrorOutput()
+        {
+            lock (error)
+            {
+                return error.ToString();
+            }
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        timeout.CancelAfter(CliTimeLimit);
         try
         {
-            Task<string> error = process.StandardError.ReadToEndAsync(timeout.Token);
             string output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token);
             JsonElement report = JsonElement.Parse(output);
 
             // 0 for a complete report and 1 for a partial one; 2 and 3 mean the command could not run.
-            Assert.True(process.ExitCode == (report.GetProperty("status").GetString() == "complete" ? 0 : 1), $"{arguments[0]} exited with {process.ExitCode}: {await error}");
+            Assert.True(process.ExitCode == (report.GetProperty("status").GetString() == "complete" ? 0 : 1), $"{arguments[0]} exited with {process.ExitCode}: {ErrorOutput()}");
             return report;
+        }
+        catch (OperationCanceledException) when (!TestContext.Current.CancellationToken.IsCancellationRequested)
+        {
+            // Each case takes seconds; a command still running after minutes is stuck, and where it is stuck is the finding.
+            string threads = await HungProcess.DescribeAsync(process);
+            throw new TimeoutException($"dumpminer {string.Join(' ', arguments)} did not end within {CliTimeLimit.TotalMinutes} minutes.\nIts standard error:\n{ErrorOutput()}\n{threads}");
         }
         finally
         {

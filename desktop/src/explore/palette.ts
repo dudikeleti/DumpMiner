@@ -7,11 +7,15 @@ import {
     codePlace,
     comparePlace,
     heapListPlace,
+    isAddress,
+    memoryPlace,
     metadataPlace,
     objectPlace,
     runtimeTypePlace,
     tabStart,
     threadPlace,
+    threadsListPlace,
+    tokenPlace,
     typePlace,
     whatIfPlace,
     type Place,
@@ -23,6 +27,9 @@ export function exploreItems(session: ExploreSession | null, go: (place: Place) 
         ? []
         : [
               { id: 'view-threads', label: 'Threads: every stack, and the locks threads wait for', group: 'View', run: () => go(tabStart('threads')) },
+              { id: 'view-pool', label: 'Thread pool: its threads and queued work items', group: 'View', run: () => go(threadsListPlace('pool')) },
+              { id: 'view-timers', label: 'Timers: what each timer calls, and when', group: 'View', run: () => go(threadsListPlace('timers')) },
+              { id: 'view-async', label: 'Async calls: the chains of awaits in progress', group: 'View', run: () => go(threadsListPlace('async')) },
               { id: 'view-heap', label: 'Heap: the objects by type', group: 'View', run: () => go(tabStart('heap')) },
               { id: 'view-modules', label: 'Modules: the loaded assemblies and native modules', group: 'View', run: () => go(tabStart('modules')) },
               { id: 'view-whatif', label: 'What a fix would free', group: 'View', run: () => go(whatIfPlace([])) },
@@ -37,6 +44,10 @@ function heapListItems(go: (place: Place) => void): PaletteItem[] {
         { id: 'list-finalizer', label: 'Finalizer queue: objects whose finalizers are still to run', group: 'Heap', run: () => go(heapListPlace('finalizer')) },
         { id: 'list-handles', label: 'GC handles', group: 'Heap', run: () => go(heapListPlace('handles')) },
         { id: 'list-segments', label: "The heap's segments", group: 'Heap', run: () => go(heapListPlace('segments')) },
+        { id: 'list-strings', label: 'Duplicate strings: text the heap holds more than once', group: 'Heap', run: () => go(heapListPlace('strings')) },
+        { id: 'list-sync-blocks', label: 'The sync block table', group: 'Heap', run: () => go(heapListPlace('sync-blocks')) },
+        { id: 'list-heap-check', label: 'Heap check: corruption of the heap', group: 'Heap', run: () => go(heapListPlace('heap-check')) },
+        { id: 'list-out-of-memory', label: 'Out of memory: allocations that failed', group: 'Heap', run: () => go(heapListPlace('out-of-memory')) },
     ];
 }
 
@@ -130,6 +141,7 @@ export function queryItems(session: ExploreSession | null, query: string, go: (p
             : [
                   { id: `object-${address}`, label: `Open the object at ${address}`, group: 'Object', made: true, run: () => go(objectPlace(address)) },
                   { id: `code-${address}`, label: `Open the method whose code is at ${address}`, group: 'Code', made: true, run: () => go(codePlace(address)) },
+                  readMemoryItem(address, go),
               ];
         const looking =
             answer?.status === 'running' || (value !== null && answer === undefined)
@@ -159,34 +171,45 @@ export function queryItems(session: ExploreSession | null, query: string, go: (p
 
 /** What the dump says a value is, each meaning going to the view that shows it; a meaning no view shows says so and stays. */
 export function whatIsItems(report: WhatIsReport, go: (place: Place) => void): PaletteItem[] {
+    // A metadata token is not an address, though it is written as one.
+    const memory = isAddress(report.value) && !report.meanings.some((m) => m.kind === 'metadata-token') ? [readMemoryItem(report.value, go)] : [];
     if (report.meanings.length === 0) {
         const nothing = report.notes[0] ?? 'no object, method table, method, code, module, stack, GC handle or loader heap is at it.';
         return [
             {
                 id: `whatis-${report.value}`,
                 label: `Nothing of the dump is at ${report.value}: ${nothing}`,
-                group: 'Looking up',
+                group: 'Not in the dump',
                 made: true,
                 run: () => undefined,
             },
+            ...memory,
         ];
     }
 
-    return report.meanings.map((meaning, index) => {
-        const [group, place] = meaningPlace(meaning);
-        return {
-            id: `whatis-${report.value}-${String(index)}`,
-            label: `${report.value}: ${meaning.description}`,
-            group,
-            made: true,
-            run: () => (place === null ? undefined : go(place)),
-        };
-    });
+    return [
+        ...report.meanings.map((meaning, index) => {
+            const [group, place] = meaningPlace(meaning);
+            return {
+                id: `whatis-${report.value}-${String(index)}`,
+                label: `${report.value}: ${meaning.description}`,
+                group,
+                made: true,
+                run: () => (place === null ? undefined : go(place)),
+            };
+        }),
+        ...memory,
+    ];
+}
+
+function readMemoryItem(address: string, go: (place: Place) => void): PaletteItem {
+    return { id: `memory-${address}`, label: `Read the memory at ${address}`, group: 'Memory', made: true, run: () => go(memoryPlace(address)) };
 }
 
 type Meaning = WhatIsReport['meanings'][number];
 
-function meaningPlace(meaning: Meaning): [string, Place | null] {
+/** The view that shows what a value is, and the palette's group for it; null when no view shows it. */
+export function meaningPlace(meaning: Meaning): [string, Place | null] {
     switch (meaning.kind) {
         case 'object-start':
         case 'inside-object':
@@ -202,9 +225,9 @@ function meaningPlace(meaning: Meaning): [string, Place | null] {
                 ? ['Metadata', null]
                 : meaning.member === 'method'
                   ? ['Code', codePlace(`${meaning.module}!${meaning.token}`)]
-                  : meaning.member === 'field' && meaning.type !== null
-                    ? ['Metadata', metadataPlace(`${meaning.module}!${meaning.type}`)]
-                    : ['Metadata', metadataPlace(`${meaning.module}!${meaning.token}`)];
+                  : meaning.member === 'type'
+                    ? ['Metadata', metadataPlace(`${meaning.module}!${meaning.token}`)]
+                    : ['Metadata', tokenPlace(`${meaning.module}!${meaning.token}`)];
         case 'module-image':
         case 'runtime-module':
             return ['Module', { tab: 'modules', module: meaning.module }];
@@ -218,6 +241,6 @@ function meaningPlace(meaning: Meaning): [string, Place | null] {
         case 'loader-heap':
             return ['Runtime', { tab: 'modules', module: null }];
         default:
-            return ['Looking up', null];
+            return ['Found', null];
     }
 }

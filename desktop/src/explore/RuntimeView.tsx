@@ -6,7 +6,9 @@ import { Answered } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
 import { ObjectLink, PlaceLink } from './links';
+import { structWords } from './ObjectView';
 import { codePlace, runtimeTypePlace, threadPlace, typePlace } from './places';
+import { Breakable } from '../report/Breakable';
 
 type RuntimeType = NonNullable<RuntimeReport['type']>;
 type Domain = NonNullable<RuntimeReport['domains']>[number];
@@ -43,12 +45,33 @@ const SLOT_CODE: Record<Slot['code'], string> = {
     interpreter: 'run by the interpreter',
 };
 
-/** The runtime's application domains with the loader heaps each keeps, and the JIT compiler's heaps of code. */
+/**
+ * The runtime's application domains with the loader heaps each keeps, and the JIT compiler's heaps of code: open in the
+ * expert view, folded in the plain one, where only someone chasing the runtime's own memory needs them.
+ */
 export function Domains() {
     const session = useExplorer()?.session ?? null;
     const query = ask.runtime();
     const answer = useAnswer(session, query);
     const expert = useExpert();
+    const heaps = (
+        <Answered answer={answer} query={query} doing="Reading the domains and their loader heaps">
+            {(report) => (
+                <>
+                    {(report.domains ?? []).map((domain) => (
+                        <DomainPart key={`${domain.kind}-${domain.address}`} domain={domain} />
+                    ))}
+                    {(report.codeManagers ?? []).map((manager) => (
+                        <div key={manager.address}>
+                            <h3>The JIT compiler&apos;s code{expert && <span className="small mute mono"> · code manager {manager.address}</span>}</h3>
+                            <Heaps heaps={manager.heaps} />
+                        </div>
+                    ))}
+                    {expert && <Sos commands={['dumpdomain', 'eeheap -loader']} />}
+                </>
+            )}
+        </Answered>
+    );
     return (
         <section aria-labelledby="domains">
             <h2 id="domains" tabIndex={-1}>
@@ -59,22 +82,14 @@ export function Domains() {
                 domain; .NET has one application domain, .NET Framework can have several. It reserves each heap&apos;s span and commits it as the heap fills, so
                 the dump holds the part from its start that was used.
             </p>
-            <Answered answer={answer} query={query} doing="Reading the domains and their loader heaps">
-                {(report) => (
-                    <>
-                        {(report.domains ?? []).map((domain) => (
-                            <DomainPart key={`${domain.kind}-${domain.address}`} domain={domain} />
-                        ))}
-                        {(report.codeManagers ?? []).map((manager) => (
-                            <div key={manager.address}>
-                                <h3>The JIT compiler&apos;s code{expert && <span className="small mute mono"> · code manager {manager.address}</span>}</h3>
-                                <Heaps heaps={manager.heaps} />
-                            </div>
-                        ))}
-                        {expert && <Sos commands={['dumpdomain', 'eeheap -loader']} />}
-                    </>
-                )}
-            </Answered>
+            {expert ? (
+                heaps
+            ) : (
+                <details>
+                    <summary>Show the domains and their loader heaps</summary>
+                    {heaps}
+                </details>
+            )}
         </section>
     );
 }
@@ -326,7 +341,7 @@ function Value({ value }: { value: StaticValue }) {
                     {value.fields.map((f, i) => (
                         <span key={f.name}>
                             {i > 0 && ', '}
-                            {f.name} = {f.value ?? f.address ?? 'null'}
+                            {f.name} = {f.kind === 'struct' ? structWords(f.structNote) : (f.value ?? f.address ?? 'null')}
                         </span>
                     ))}
                 </span>
@@ -369,7 +384,9 @@ function Statics({ fields, perThread }: { fields: readonly StaticField[]; perThr
                                       <th scope="row" className="mono">
                                           {field.name}
                                       </th>
-                                      <td className="mono">{field.type ?? 'a reference'}</td>
+                                      <td className="mono">
+                                          <Breakable text={field.type ?? 'a reference'} />
+                                      </td>
                                       <td colSpan={2} className="mute">
                                           no thread has a value of it
                                       </td>
@@ -381,7 +398,9 @@ function Statics({ fields, perThread }: { fields: readonly StaticField[]; perThr
                                           {field.name}
                                           {expert && field.token !== null && <span className="small mute"> {field.token}</span>}
                                       </th>
-                                      <td className="mono">{field.type ?? 'a reference'}</td>
+                                      <td className="mono">
+                                          <Breakable text={field.type ?? 'a reference'} />
+                                      </td>
                                       {perThread ? (
                                           <td>
                                               {value.managedThreadId !== null && (
@@ -435,7 +454,11 @@ function Slots({ slots }: { slots: RuntimeType['slots'] }) {
                                 <td>{slot.slot ?? 'none (added by edit and continue)'}</td>
                                 <th scope="row" className="mono">
                                     {slot.methodDesc === null || slot.method === null ? (
-                                        (slot.method ?? <span className="mute">not described by the dump</span>)
+                                        slot.method === null ? (
+                                            <span className="mute">not described by the dump</span>
+                                        ) : (
+                                            <Breakable text={slot.method} />
+                                        )
                                     ) : (
                                         <PlaceLink to={codePlace(slot.methodDesc)} mono>
                                             {slot.method}
