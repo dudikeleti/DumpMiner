@@ -7,7 +7,7 @@ namespace DumpMiner.Analysis;
 /// Who keeps each live object alive: the dominators of a <see cref="ReferenceGraph"/> and each node's retained size,
 /// the bytes that would be freed if nothing else referenced it. The retained size of a root node is what that root
 /// alone keeps alive; objects that several roots reach are dominated by the virtual root. Dispose it to release the
-/// graph's memory-mapped arrays.
+/// memory-mapped arrays of the graph and of its dominators.
 /// </summary>
 internal sealed class HeapDominators : IDisposable
 {
@@ -68,5 +68,9 @@ internal sealed class HeapDominators : IDisposable
         }
     }
 
-    public void Dispose() => Graph.Dispose();
+    public void Dispose()
+    {
+        Index.Dispose();
+        Graph.Dispose();
+    }
 }
