@@ -291,7 +291,7 @@
                     },
                     {
                       "const": "other",
-                      "description": "Any other task."
+                      "description": "Any other task; or not a task: another object a continuation of the task before it ends at, as SOS's dumpasync prints it, such as the box of an async method that returns a pooled ValueTask (PoolingAsyncValueTaskMethodBuilder) or the target of a delegate."
                     }
                   ],
                   "x-dumpminer-open": true
