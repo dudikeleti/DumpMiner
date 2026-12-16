@@ -11,7 +11,10 @@ using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
 
-/// <summary>How a thread is blocked, judged from the core library frames at the top of its stack.</summary>
+/// <summary>
+/// How a thread is blocked, judged from the core library frames at the top of its stack and the synchronous I/O call
+/// they belong to.
+/// </summary>
 internal enum Blocking
 {
     /// <summary>Not blocked in a call the classifier knows: running, idle inside the runtime, or in native code.</summary>
@@ -28,6 +31,13 @@ internal enum Blocking
 
     /// <summary>Waiting for another thread to end.</summary>
     Join,
+
+    /// <summary>
+    /// In a synchronous I/O call, such as <c>Socket.Receive</c>, <c>FileStream.Read</c> or <c>HttpClient.Send</c>, that
+    /// does not wait for a lock or a signal of its own: in the operating system's read, write, accept, connect or poll,
+    /// which ends when a device or a peer answers.
+    /// </summary>
+    Io,
 }
 
 /// <summary>What one thread is doing, read from the innermost frames of its stack.</summary>
@@ -44,7 +54,9 @@ internal enum Blocking
 /// <param name="Frames">The innermost frames, innermost first.</param>
 /// <param name="CallerIndex">
 /// Index in <paramref name="Frames"/> of the first frame outside the core library above the blocking call, which is
-/// the code that called it; -1 when the stack holds only core library frames, as on an idle thread-pool thread.
+/// the code that called it; -1 when the stack holds only core library frames, as on an idle thread-pool thread. The
+/// frames of a synchronous I/O call outside the core library, such as <c>Socket.Receive</c>, are part of the blocking
+/// call, so its caller is the first frame of the program above them.
 /// </param>
 internal sealed record ThreadActivity(
     ClrThread Thread,
@@ -61,8 +73,11 @@ internal sealed record ThreadActivity(
     // A blocking call and its caller take a few kilobytes of stack; more than this is not a stack worth scanning.
     private const ulong MaxCallStackBytes = 64 << 10;
 
-    /// <summary>Whether the thread is blocked, other than sleeping.</summary>
+    /// <summary>Whether the thread is blocked, other than sleeping or in I/O.</summary>
     public bool IsBlocked => Blocking is Blocking.Lock or Blocking.Wait or Blocking.Join || WaitsForTask;
+
+    /// <summary>Whether the thread waits in a call instead of running code: blocked, sleeping or in synchronous I/O.</summary>
+    public bool IsWaiting => IsBlocked || Blocking is Blocking.Sleep or Blocking.Io;
 
     /// <summary>The method that made the blocking call; null when no frame outside the core library is on the stack.</summary>
     public ClrMethod? Caller => CallerIndex < 0 ? null : Frames[CallerIndex].Method;
@@ -81,13 +96,9 @@ internal sealed record ThreadActivity(
             return null;
         }
 
-        if (MethodBodyReader.Read(session, caller).IL is not { MetadataSource: { } names } il)
-        {
-            return new SleepCheck(Thread.ManagedThreadId, caller, ForGood: null, FileSource: null);
-        }
-
-        ModuleFileSource? outside = il.Source is not ModuleFileSource.Dump ? il.Source : names is not ModuleFileSource.Dump ? names : null;
-        return new SleepCheck(Thread.ManagedThreadId, caller, SleepsOnlyForever(il.Instructions), outside);
+        return MethodBodyReader.Read(session, caller).IL is { MetadataSource: not null } il
+            ? new SleepCheck(Thread.ManagedThreadId, caller, SleepsOnlyForever(il.Instructions), MethodBodyReader.ReadOutsideTheDump(il))
+            : new SleepCheck(Thread.ManagedThreadId, caller, ForGood: null, FileSource: null);
     }
 
     /// <summary>Whether <paramref name="il"/> calls <c>Thread.Sleep</c>, each time with an infinite timeout.</summary>
@@ -205,7 +216,9 @@ internal sealed record ThreadActivity(
     /// because a faulted task rethrows through the same frames without waiting. Frames without a method, such as
     /// runtime transition frames, are skipped. The innermost synchronization context's <c>Wait</c>, which the runtime
     /// calls inside the wait when the context asks for it, as WPF's does on .NET Framework, is skipped with the frames
-    /// above it, which are the context's own way of waiting.
+    /// above it, which are the context's own way of waiting. A synchronous I/O call, such as <c>Socket.Receive</c>,
+    /// adds .NET's frames to the blocking call (see <see cref="EndOfIoCall"/>), and is <see cref="Blocking.Io"/>
+    /// unless the frames inside it block in one of the other ways, as a socket in non-blocking mode waits for an event.
     /// </summary>
     internal static (Blocking Blocking, bool WaitsForTask, int CallerIndex) Classify(ReadOnlySpan<FrameDescription> frames)
     {
@@ -227,17 +240,18 @@ internal sealed record ThreadActivity(
             }
         }
 
+        int ioEnd = EndOfIoCall(frames, start);
         for (int i = start; i < frames.Length; i++)
         {
             FrameDescription frame = frames[i];
-            if (frame.Type is null)
+            if (frame.Type is null || (i < ioEnd && !frame.InCoreLibrary))
             {
                 continue;
             }
 
             if (!frame.InCoreLibrary)
             {
-                return (blocking, waitsForTask && blocking != Blocking.None, i);
+                return (InIo(blocking, ioEnd), waitsForTask && blocking != Blocking.None, i);
             }
 
             if (IsTaskWait(frame.Type, frame.Method))
@@ -250,8 +264,46 @@ internal sealed record ThreadActivity(
             }
         }
 
-        return (blocking, waitsForTask && blocking != Blocking.None, -1);
+        return (InIo(blocking, ioEnd), waitsForTask && blocking != Blocking.None, -1);
     }
+
+    private static Blocking InIo(Blocking blocking, int ioEnd) => blocking == Blocking.None && ioEnd >= 0 ? Blocking.Io : blocking;
+
+    /// <summary>
+    /// Where a synchronous I/O call at the top of the stack ends: the index of the first frame above it that is neither
+    /// the core library's nor .NET's, which is the program's frame that made the call; the length of
+    /// <paramref name="frames"/> when no such frame follows, and -1 when the stack does not start with an I/O call. The
+    /// call is every frame from <paramref name="start"/> on, up to the program's frame, when one of them is an I/O call
+    /// the classifier knows: .NET's frames inside it, such as <c>Interop+Sys.Receive</c> and
+    /// <c>SocketPal.Receive</c>, and around it, such as <c>NetworkStream.Read</c> around <c>Socket.Receive</c>.
+    /// </summary>
+    internal static int EndOfIoCall(ReadOnlySpan<FrameDescription> frames, int start)
+    {
+        bool io = false;
+        for (int i = start; i < frames.Length; i++)
+        {
+            if (frames[i] is not { Type: { } type } frame)
+            {
+                continue;
+            }
+
+            io |= IoCalls.TryGetValue(type, out var methods) && methods.Contains(frame.Method);
+            if (!frame.InCoreLibrary && !IsFramework(type))
+            {
+                return io ? i : -1;
+            }
+        }
+
+        return io ? frames.Length : -1;
+    }
+
+    /// <summary>
+    /// Whether a type outside the core library is .NET's own, by its name: in a namespace that is not the program's (see
+    /// <see cref="ClrTasks.IsProgramMethod"/>), or one of the <c>Interop</c> classes through which each library of .NET
+    /// calls the operating system.
+    /// </summary>
+    private static bool IsFramework(string type) =>
+        !ClrTasks.IsProgramMethod(type) || type == "Interop" || type.StartsWith("Interop+", StringComparison.Ordinal);
 
     /// <summary>
     /// Whether the outermost task wait above <paramref name="callerIndex"/>, the API the caller used, has no timeout and
@@ -331,6 +383,33 @@ internal sealed record ThreadActivity(
         ["System.Threading.ReaderWriterLockSlim"] = FrozenSet.Create(
             "EnterReadLock", "EnterWriteLock", "EnterUpgradeableReadLock", "TryEnterReadLock", "TryEnterWriteLock",
             "TryEnterUpgradeableReadLock", "TryEnterReadLockCore", "TryEnterWriteLockCore", "TryEnterUpgradeableReadLockCore", "WaitOnEvent"),
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    // Synchronous calls that wait for a device or a peer, by the API a program calls or one that API calls inside, as
+    // Console.ReadLine reads the console's stream. Calls made of them, such as TcpClient.Connect or SqlDataReader.Read,
+    // are known by a frame inside them.
+    private static readonly FrozenDictionary<string, FrozenSet<string>> IoCalls = new Dictionary<string, FrozenSet<string>>
+    {
+        ["System.IO.FileStream"] = FrozenSet.Create("Read", "ReadByte", "Write", "WriteByte", "Flush", "CopyTo"),
+        ["System.IO.RandomAccess"] = FrozenSet.Create("Read", "Write", "ReadAtOffset", "WriteAtOffset", "ReadScatterAtOffset", "WriteGatherAtOffset"),
+        ["System.IO.Pipes.PipeStream"] = FrozenSet.Create("Read", "ReadByte", "ReadCore", "Write", "WriteByte", "WriteCore", "WaitForPipeDrain"),
+        ["System.IO.Pipes.NamedPipeServerStream"] = FrozenSet.Create("WaitForConnection"),
+        ["System.IO.Pipes.NamedPipeClientStream"] = FrozenSet.Create("Connect"),
+        ["System.Net.Sockets.Socket"] = FrozenSet.Create(
+            "Receive", "ReceiveFrom", "ReceiveMessageFrom", "Send", "SendTo", "SendFile", "Accept", "Connect", "Disconnect", "Poll", "Select"),
+        ["System.Net.Sockets.NetworkStream"] = FrozenSet.Create("Read", "ReadByte", "Write", "WriteByte", "CopyTo"),
+        ["System.Net.Security.SslStream"] = FrozenSet.Create("Read", "ReadByte", "Write", "AuthenticateAsClient", "AuthenticateAsServer"),
+        ["System.Net.Dns"] = FrozenSet.Create("GetHostEntry", "GetHostAddresses"),
+        ["System.Net.Http.HttpClient"] = FrozenSet.Create("Send"),
+        ["System.Net.Http.HttpMessageInvoker"] = FrozenSet.Create("Send"),
+        ["System.Net.HttpWebRequest"] = FrozenSet.Create("GetResponse", "GetRequestStream"),
+        ["System.Console"] = FrozenSet.Create("Read", "ReadKey", "ReadLine"),
+        ["System.ConsolePal"] = FrozenSet.Create("Read", "Write", "ReadKey"),
+        ["System.ConsolePal+UnixConsoleStream"] = FrozenSet.Create("Read", "Write"),
+        ["System.ConsolePal+WindowsConsoleStream"] = FrozenSet.Create("Read", "Write"),
+        ["System.IO.StdInReader"] = FrozenSet.Create("Read", "ReadKey", "ReadLine"),
+        ["Microsoft.Data.SqlClient.TdsParserStateObject"] = FrozenSet.Create("ReadSniSyncOverAsync"),
+        ["System.Data.SqlClient.TdsParserStateObject"] = FrozenSet.Create("ReadSniSyncOverAsync"),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static readonly FrozenSet<string> AwaiterMethods = FrozenSet.Create("GetResult", "HandleNonSuccessAndDebuggerNotification", "ValidateEnd");

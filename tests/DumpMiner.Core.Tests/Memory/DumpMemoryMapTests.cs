@@ -199,6 +199,93 @@ public sealed class DumpMemoryMapTests : IDisposable
     }
 
     [Fact]
+    public void The_thread_information_list_gives_each_thread_its_cpu_time_and_start()
+    {
+        var started = new DateTimeOffset(2026, 3, 1, 8, 0, 0, TimeSpan.Zero);
+        Write(Minidump((Type: 17u, Data: ThreadInfoList(
+            (Id: 10, Flags: 0, Created: started.ToFileTime(), Kernel: TimeSpan.FromSeconds(2), User: TimeSpan.FromSeconds(8)),
+            (Id: 11, Flags: 1, Created: started.ToFileTime(), Kernel: TimeSpan.FromSeconds(1), User: TimeSpan.FromSeconds(1)),
+            (Id: 12, Flags: 8, Created: started.ToFileTime(), Kernel: TimeSpan.FromSeconds(1), User: TimeSpan.FromSeconds(1)),
+            (Id: 13, Flags: 0, Created: 0, Kernel: TimeSpan.Zero, User: TimeSpan.FromMilliseconds(5))))));
+
+        DumpMemoryMap map = DumpMemoryMap.Read(_file)!;
+
+        Assert.Equal(
+            [(10u, new ThreadCpuTime(TimeSpan.FromSeconds(10), started)), (13u, new ThreadCpuTime(TimeSpan.FromMilliseconds(5), null))],
+            map.ThreadTimes.OrderBy(static t => t.Key).Select(static t => (t.Key, t.Value)));
+    }
+
+    [Theory]
+    [InlineData(12u, 64u, 9u)]
+    [InlineData(12u, 40u, 1u)]
+    [InlineData(4u, 64u, 1u)]
+    public void A_damaged_thread_information_list_gives_no_times_but_keeps_the_map(uint headerBytes, uint entryBytes, uint count)
+    {
+        byte[] list = ThreadInfoList((Id: 10, Flags: 0, Created: 1, Kernel: TimeSpan.FromSeconds(2), User: TimeSpan.FromSeconds(8)));
+        BitConverter.TryWriteBytes(list.AsSpan(0), headerBytes);
+        BitConverter.TryWriteBytes(list.AsSpan(4), entryBytes);
+        BitConverter.TryWriteBytes(list.AsSpan(8), count);
+        Write(Minidump((Type: 5u, Data: MemoryList((0x1000, 0x1000))), (Type: 17u, Data: list)));
+
+        DumpMemoryMap map = DumpMemoryMap.Read(_file)!;
+
+        Assert.Empty(map.ThreadTimes);
+        Assert.Equal([(0x1000UL, 0x2000UL)], map.SavedRanges);
+    }
+
+    [Fact]
+    public void An_elf_core_gives_each_thread_but_the_main_one_its_cpu_time()
+    {
+        Write(ElfCore(
+            [(Start: 0x1000, Size: 0x1000, Flags: 4)],
+            ProcessInfo(processId: 100),
+            Status(threadId: 100, userTime: TimeSpan.FromSeconds(30)),
+            Status(threadId: 101, userTime: TimeSpan.FromSeconds(12.5), systemTime: TimeSpan.FromMilliseconds(250)),
+            Status(threadId: 102)));
+
+        DumpMemoryMap map = DumpMemoryMap.Read(_file)!;
+
+        Assert.Equal(
+            [(101u, new ThreadCpuTime(TimeSpan.FromSeconds(12.75), null)), (102u, new ThreadCpuTime(TimeSpan.Zero, null))],
+            map.ThreadTimes.OrderBy(static t => t.Key).Select(static t => (t.Key, t.Value)));
+    }
+
+    [Fact]
+    public void An_elf_core_whose_threads_all_used_no_cpu_records_no_times()
+    {
+        // As createdump writes a core.
+        Write(ElfCore([(Start: 0x1000, Size: 0x1000, Flags: 4)], ProcessInfo(processId: 100), Status(threadId: 100), Status(threadId: 101)));
+
+        Assert.Empty(DumpMemoryMap.Read(_file)!.ThreadTimes);
+    }
+
+    [Fact]
+    public void An_elf_core_without_the_process_id_records_no_times()
+    {
+        Write(ElfCore([(Start: 0x1000, Size: 0x1000, Flags: 4)], Status(threadId: 100, userTime: TimeSpan.FromSeconds(3)), Status(threadId: 101, userTime: TimeSpan.FromSeconds(2))));
+
+        Assert.Empty(DumpMemoryMap.Read(_file)!.ThreadTimes);
+    }
+
+    [Fact]
+    public void A_thread_status_with_an_impossible_time_leaves_that_thread_out()
+    {
+        byte[] damaged = Status(threadId: 101, userTime: TimeSpan.FromSeconds(1));
+        BitConverter.TryWriteBytes(damaged.AsSpan(20 + 56), 2_000_000L);
+        Write(ElfCore(
+            [(Start: 0x1000, Size: 0x1000, Flags: 4)],
+            ProcessInfo(processId: 100),
+            Status(threadId: 100, userTime: TimeSpan.FromSeconds(3)),
+            damaged,
+            Status(threadId: 102, userTime: TimeSpan.FromSeconds(2))));
+
+        DumpMemoryMap map = DumpMemoryMap.Read(_file)!;
+
+        Assert.Equal([102u], map.ThreadTimes.Keys);
+        Assert.Single(map.Regions);
+    }
+
+    [Fact]
     public void An_elf_core_with_a_damaged_note_has_no_map()
     {
         byte[] note = Note(0x4649_4C45, FileNote((Start: 0x1000, End: 0x2000, Name: "/a")));
