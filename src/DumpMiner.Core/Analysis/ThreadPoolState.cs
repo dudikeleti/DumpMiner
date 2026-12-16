@@ -664,7 +664,7 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
             return new WorkItemCallback(WorkItemKind.AsyncMethod, MoveNext(target, methods), @delegate, target, state);
         }
 
-        ClrMethod? method = first.IsValid ? first.AsDelegate().GetDelegateTarget()?.Method : null;
+        ClrMethod? method = first.IsValid ? ClrDelegates.Method(first) : null;
         return new WorkItemCallback(kind, method, @delegate, target, state);
     }
 
