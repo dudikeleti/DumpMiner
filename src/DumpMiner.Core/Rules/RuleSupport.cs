@@ -66,6 +66,20 @@ internal static class RuleSupport
         return first;
     }
 
+    /// <summary>
+    /// Whether a frame's method, named as <see cref="ClrMapping.MethodName"/> names it, is the program's: outside .NET's
+    /// namespaces and modules, which also hold methods outside those namespaces, such as System.Net.Sockets' Interop+Sys.
+    /// A method the dump cannot name, its type or its own name being "?", may be anyone's, and stacks that differ only in
+    /// such methods look the same, so it is not.
+    /// </summary>
+    public static bool IsProgramFrame(string method, string? module) =>
+        ClrTasks.IsProgramMethod(method) && !method.StartsWith("?.", StringComparison.Ordinal) && !method.EndsWith(".?", StringComparison.Ordinal) &&
+        (module is null || !IsDotNetModule(module));
+
+    private static bool IsDotNetModule(string module) =>
+        module.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || module.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
+        module.Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase) || module.Equals("netstandard.dll", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The managed thread ID as message text.</summary>
     public static string Id(ClrThread thread) => thread.ManagedThreadId.ToString(CultureInfo.InvariantCulture);
 

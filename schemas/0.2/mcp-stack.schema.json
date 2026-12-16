@@ -632,7 +632,7 @@
             "type": "string"
           },
           "module": {
-            "description": "File name of the module that contains the method, or for a native frame the instruction; null for runtime frames, and for a native frame in no module.",
+            "description": "File name of the module that contains the method, or for a native frame the instruction; null for runtime frames, for dynamic methods, which no module defines, and for a native frame in no module.",
             "type": [
               "string",
               "null"
