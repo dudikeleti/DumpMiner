@@ -245,6 +245,7 @@ public sealed record RuntimeReport
         }
 
         ModuleInfo self = runtime.ClrInfo.ModuleInfo;
+        ulong selfSize = ModuleImage.Size(self, runtime.DataTarget.DataReader);
         List<RuntimeSlot> listed = new(slots.Count);
         foreach (DacSlot slot in slots)
         {
@@ -259,7 +260,7 @@ public sealed record RuntimeReport
                     DacJitKind.Jit => SlotCode.Jit,
                     DacJitKind.Precompiled => SlotCode.ReadyToRun,
                     DacJitKind.Interpreter => SlotCode.Interpreter,
-                    _ when slot.NativeCode >= self.ImageBase && slot.NativeCode - self.ImageBase < (ulong)self.ImageSize => SlotCode.Runtime,
+                    _ when slot.NativeCode >= self.ImageBase && slot.NativeCode - self.ImageBase < selfSize => SlotCode.Runtime,
                     _ => SlotCode.None,
                 }));
         }
