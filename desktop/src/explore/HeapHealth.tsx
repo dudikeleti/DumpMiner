@@ -483,9 +483,12 @@ function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
                                 </th>
                                 <th scope="col">On the</th>
                                 <th scope="col">Why</th>
-                                <th scope="col" className="num">
-                                    During collection
-                                </th>
+                                {/* The number of the garbage collection, as SOS's analyzeoom prints it: a debugger's measure. */}
+                                {expert && (
+                                    <th scope="col" className="num">
+                                        During collection
+                                    </th>
+                                )}
                                 {expert && <th scope="col">As SOS prints it</th>}
                                 {expert && <th scope="col">Details</th>}
                                 {expert && (
@@ -504,7 +507,7 @@ function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
                                     <td className="num">{record.reason === 'budget' ? 'not recorded' : count(record.allocationBytes)}</td>
                                     <td>{heapOf(record)}</td>
                                     <td>{REASON[record.reason].words}</td>
-                                    <td className="num">{count(record.gcIndex)}</td>
+                                    {expert && <td className="num">{count(record.gcIndex)}</td>}
                                     {expert && <td>{REASON[record.reason].sos}</td>}
                                     {expert && (
                                         <td>

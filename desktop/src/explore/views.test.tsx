@@ -779,7 +779,9 @@ describe('HeapView', () => {
         const plain = text(<HeapView place={{ kind: 'out-of-memory' }} />);
         expect(plain).toContain('An allocation failed for lack of memory, of 1 GC heap.');
         // The runtime leaves the heap unrecorded without a failure to get memory: the size tells, and the page says so.
-        expect(plain).toContain('016,777,240large object heap, by its sizethe garbage collector could not commit more memory7');
+        expect(plain).toContain('016,777,240large object heap, by its sizethe garbage collector could not commit more memory');
+        // Which garbage collection it was is a debugger's measure.
+        expect(plain).not.toContain('During collection');
         expect(plain).toContain('By its size, an allocation of 85,000 bytes or more is for the large object heap');
         expect(plain).not.toContain('small object heap');
         setExpert(true);

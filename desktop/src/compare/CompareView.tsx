@@ -6,6 +6,7 @@ import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/prot
 import { isFullPath } from '../host/paths';
 import { inTauri } from '../host/tauri-transport';
 import { bytes, count, plural, rootKind, rootName, when } from '../report/format';
+import { Breakable } from '../report/Breakable';
 import { MemberName, TypeName } from '../report/names';
 import {
     MAX_DUMPS,
@@ -63,7 +64,7 @@ const ORDER_SAID: Record<ListOrder, string> = {
     recorded: 'DumpMiner lists them oldest first, by the time each dump records.',
     'file times':
         'These dumps do not record when they were written, so DumpMiner lists them oldest first by when their files were written: A is the first. Copying a file changes its time, so if these files are copies, check the order; Earlier and Later move a dump.',
-    names: 'These dumps do not record when they were written, and their file times cannot tell them apart, so DumpMiner lists them in the order of their names, numbers counted as numbers (2 before 10): A is the first. A name does not say when a dump was taken, so say the order before comparing: move a dump with Earlier or Later, or keep this order.',
+    names: 'These dumps do not record when they were written, so DumpMiner lists them in the order of their names, numbers counted as numbers (2 before 10): A is the first. A name does not say when a dump was taken, so say the order before comparing: move a dump with Earlier or Later, or keep this order.',
     yours: 'These dumps do not record when they were written, so they are in the order you put them, oldest first: A is the first dump taken. Earlier and Later move a dump.',
 };
 
@@ -415,14 +416,29 @@ function Verdict({ kind, text }: { kind: string; text: string }) {
     return (
         <p className={`diff-verdict ${kind}`}>
             {end < 0 ? (
-                <span className="lead">{text}</span>
+                <span className="lead">
+                    <NameBreaks text={text} />
+                </span>
             ) : (
                 <>
-                    <span className="lead">{text.slice(0, end + 1)}</span>
-                    {text.slice(end + 1)}
+                    <span className="lead">
+                        <NameBreaks text={text.slice(0, end + 1)} />
+                    </span>
+                    <NameBreaks text={text.slice(end + 1)} />
                 </>
             )}
         </p>
+    );
+}
+
+/**
+ * A sentence whose .NET names break at their dots rather than inside a word, as names do elsewhere; its other words,
+ * numbers such as 12,000 among them, keep the breaks of text.
+ */
+export function NameBreaks({ text }: { text: string }) {
+    return text.split(/( +)/).map((word, i) =>
+        // The words never move, so their position is their identity.
+        /[\w>\]]\.[A-Za-z_]/u.test(word) ? <Breakable key={i} text={word} /> : word,
     );
 }
 

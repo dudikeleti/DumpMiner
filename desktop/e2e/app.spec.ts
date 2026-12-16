@@ -1417,7 +1417,7 @@ test.describe('on the corpus', () => {
             await expect(page.getByText('Partial', { exact: true })).toBeVisible();
             await expectReport(page, expected);
             await expect(page.getByRole('status')).toHaveText(
-                `The analysis engine stopped: diagnosed, ${String(notRun(expected))} of ${String(expected.rules.length)} checks did not run.`,
+                `The analysis engine stopped: diagnosed, ${String(notRun(expected))} of ${String(expected.rules.length)} checks did not finish.`,
             );
             await expectAccessible(page);
 
@@ -1439,7 +1439,7 @@ test.describe('on the corpus', () => {
                 `Left out: the check “${title}”, because the analysis engine stopped while it ran when this dump was analysed before. Its problem is not ruled out.`,
             );
             const status = (await page.getByRole('status').textContent()) ?? '';
-            expect(status).toMatch(/^The analysis engine stopped: diagnosed, \d+ of \d+ checks did not run\. /);
+            expect(status).toMatch(/^The analysis engine stopped: diagnosed, \d+ of \d+ checks did not finish\. /);
             expect(status.endsWith(` The check “${title}” was left out.`)).toBe(true);
             await expect(page.getByRole('button', { name: /^Analyse again without “.+”$/ })).not.toHaveText(`Analyse again without “${title}”`);
             await expectAccessible(page);
@@ -1478,7 +1478,7 @@ test.describe('on the corpus', () => {
             await expect(page.getByText('Partial', { exact: true })).toBeVisible();
             await expectReport(page, expected);
             await expect(page.getByRole('status')).toHaveText(
-                `Cut off by the time limit: diagnosed, ${String(notRun(expected))} of ${String(expected.rules.length)} checks did not run.`,
+                `Cut off by the time limit: diagnosed, ${String(notRun(expected))} of ${String(expected.rules.length)} checks did not finish.`,
             );
             await expectAccessible(page);
         });
@@ -1515,7 +1515,7 @@ test.describe('on the corpus', () => {
             await page.getByRole('button', { name: 'Stop', exact: true }).click();
             await analysisEnded(page);
 
-            await expect(page.getByRole('status')).toHaveText(/^Stopped by you: diagnosed, \d+ of \d+ checks did not run\.$/);
+            await expect(page.getByRole('status')).toHaveText(/^Stopped by you: diagnosed, \d+ of \d+ checks did not finish\.$/);
             await expect(page.getByRole('button', { name: /Time limit/ })).toContainText('30 minutes (the default)');
             await expect(page.getByRole('button', { name: 'Analyse again', exact: true })).toBeVisible();
             await expectAccessible(page);

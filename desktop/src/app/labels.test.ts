@@ -126,21 +126,25 @@ describe('The status line of a finished analysis', () => {
         expect(reportStatus(report('no-findings', []))).toBe('Done. No known problem found.');
     });
 
-    it('says how an analysis cut short ended, what it found, and how many checks did not run', () => {
+    it('says how an analysis cut short ended, what it found, and how many checks did not finish', () => {
         const stopped = [...times(7, { outcome: 'cancelled' as const }), { outcome: 'cancelled' as const }];
-        expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...stopped], [cause]))).toBe('Stopped by you: diagnosed, 8 of 18 checks did not run.');
+        expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...stopped], [cause]))).toBe(
+            'Stopped by you: diagnosed, 8 of 18 checks did not finish.',
+        );
         const timedOut = times(8, { outcome: 'cancelled' as const, reasonCode: 'time-limit' as const });
         expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...timedOut], [cause]))).toBe(
-            'Cut off by the time limit: diagnosed, 8 of 18 checks did not run.',
+            'Cut off by the time limit: diagnosed, 8 of 18 checks did not finish.',
         );
         const crashed = [
             { outcome: 'failed' as const, reasonCode: 'engine-crashed' as const },
             ...times(7, { outcome: 'cancelled' as const, reasonCode: 'engine-crashed' as const }),
         ];
         expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...crashed], [cause]))).toBe(
-            'The analysis engine stopped: diagnosed, 8 of 18 checks did not run.',
+            'The analysis engine stopped: diagnosed, 8 of 18 checks did not finish.',
         );
-        expect(reportStatus(report('inconclusive', crashed))).toBe('The analysis engine stopped: no known problem found so far, 8 of 18 checks did not run.');
+        expect(reportStatus(report('inconclusive', crashed))).toBe(
+            'The analysis engine stopped: no known problem found so far, 8 of 18 checks did not finish.',
+        );
     });
 
     it('says a dump that was not read could not be analysed', () => {
