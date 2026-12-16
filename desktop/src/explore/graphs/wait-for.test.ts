@@ -9,6 +9,7 @@ const lock = (address: string, owner: number | null, waiters: readonly number[])
     kind: 'threading-lock',
     owner: owner === null ? null : thread(owner),
     waiters: waiters.map(thread),
+    state: null,
 });
 
 /** Every lock of a dump, as a report lists them when none is left out. */

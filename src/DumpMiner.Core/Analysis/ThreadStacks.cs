@@ -35,8 +35,7 @@ public sealed class ThreadStacks
             ThreadActivity activity = ThreadActivity.Create(thread, innermost);
             activities.Add(activity);
             _activityByThread.Add(thread.Address, activity);
-            hash.GetHashAndReset(digest);
-            string signature = Convert.ToHexStringLower(digest[..8]);
+            string signature = Signature(hash, digest);
             if (!groups.TryGetValue(signature, out var group))
             {
                 group = ([], [], stack);
@@ -85,6 +84,20 @@ public sealed class ThreadStacks
 
     /// <summary>What a live thread is doing; <see langword="null"/> for a thread that is not alive.</summary>
     internal ThreadActivity? ActivityOf(ClrThread thread) => _activityByThread.GetValueOrDefault(thread.Address);
+
+    /// <summary>The signature of a live thread's stack, as the group it is in has it.</summary>
+    internal static string SignatureOf(ClrThread thread)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        ClrMapping.ReadStack(thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1), hash);
+        return Signature(hash, stackalloc byte[SHA256.HashSizeInBytes]);
+    }
+
+    private static string Signature(IncrementalHash hash, Span<byte> digest)
+    {
+        hash.GetHashAndReset(digest);
+        return Convert.ToHexStringLower(digest[..8]);
+    }
 
     private static IEnumerable<ClrStackFrame> KeepInnermost(IEnumerable<ClrStackFrame> frames, List<ClrStackFrame> innermost)
     {

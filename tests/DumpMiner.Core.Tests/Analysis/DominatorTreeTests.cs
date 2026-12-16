@@ -14,7 +14,7 @@ public sealed class DominatorTreeTests
         // 0 -> 1 -> 2 -> 4, 1 -> 3 -> 4, 4 -> 5
         var graph = CompressedGraph.FromEdges(6, [(0, 1), (1, 2), (1, 3), (2, 4), (3, 4), (4, 5)]);
 
-        var tree = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
+        using var tree = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
 
         Assert.Equal([DominatorTree.None, 0, 1, 1, 1, 4], Enumerable.Range(0, 6).Select(tree.Dominator));
         Assert.True(tree.Dominates(1, 5));
@@ -35,7 +35,7 @@ public sealed class DominatorTreeTests
 
         edges.Add((1, Count));
 
-        var tree = DominatorTree.Compute(CompressedGraph.FromEdges(Count + 1, edges), TestContext.Current.CancellationToken);
+        using var tree = DominatorTree.Compute(CompressedGraph.FromEdges(Count + 1, edges), TestContext.Current.CancellationToken);
 
         Assert.All(Enumerable.Range(2, Count - 1), node => Assert.Equal(1, tree.Dominator(node)));
     }
@@ -45,7 +45,7 @@ public sealed class DominatorTreeTests
     {
         var graph = CompressedGraph.FromEdges(4, [(0, 1), (2, 3), (3, 1)]);
 
-        var tree = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
+        using var tree = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
 
         Assert.Equal(2, tree.ReachableCount);
         Assert.False(tree.IsReachable(2));
@@ -59,7 +59,7 @@ public sealed class DominatorTreeTests
         const int Count = 1_000_000;
         var graph = CompressedGraph.FromEdges(Count, Enumerable.Range(0, Count - 1).Select(static n => (n, n + 1)));
 
-        var tree = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
+        using var tree = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
 
         Assert.Equal(Count - 2, tree.Dominator(Count - 1));
     }
@@ -75,7 +75,7 @@ public sealed class DominatorTreeTests
             double density = random.NextDouble() * 3;
             var graph = RandomGraph(random, nodeCount, density);
 
-            var tree = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
+            using var tree = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
             int[] expected = DefinitionDominators(graph);
 
             for (int node = 0; node < nodeCount; node++)
@@ -99,7 +99,7 @@ public sealed class DominatorTreeTests
             int nodeCount = random.Next(10_000, 50_000);
             var graph = RandomGraph(random, nodeCount, density: 1 + (random.NextDouble() * 2));
 
-            var tree = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
+            using var tree = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
             int[] expected = IterativeDominators.Compute(graph);
 
             Assert.Equal(expected, Enumerable.Range(0, nodeCount).Select(tree.Dominator));

@@ -13,13 +13,15 @@ namespace DumpMiner.Analysis;
 /// </summary>
 public sealed class RootIndex : IDisposable
 {
+    private readonly DumpSession _session;
     private readonly DumpSummary _dump;
     private readonly OutcomeReason? _reason;
     private readonly SearchState? _index;
     private bool _disposed;
 
-    private RootIndex(DumpSummary dump, OutcomeReason? reason, SearchState? index)
+    private RootIndex(DumpSession session, DumpSummary dump, OutcomeReason? reason, SearchState? index)
     {
+        _session = session;
         _dump = dump;
         _reason = reason;
         _index = index;
@@ -37,13 +39,22 @@ public sealed class RootIndex : IDisposable
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         if (RetainedAnalysis.Shortfall(session) is { } shortfall)
         {
-            return new RootIndex(dump, shortfall, index: null);
+            return new RootIndex(session, dump, shortfall, index: null);
         }
 
-        var heap = new HeapGraph(session.Runtime!, cancellationToken);
-        using ReferenceGraph graph = ReferenceGraph.Build(heap, cancellationToken);
+        using ReferenceGraph graph = ReferenceGraph.Build(new HeapGraph(session.Runtime!, cancellationToken), cancellationToken);
+        return Build(session, graph, cancellationToken);
+    }
+
+    /// <summary>
+    /// The index of the reference graph of <paramref name="session"/>'s heap that the caller built, and keeps: the index
+    /// reverses its references and reads its heap's marks, so the heap must outlive the index.
+    /// </summary>
+    internal static RootIndex Build(DumpSession session, ReferenceGraph graph, CancellationToken cancellationToken)
+    {
         CompressedGraph referrers = graph.Graph.Reverse(cancellationToken);
-        return new RootIndex(dump, null, new SearchState(session.Runtime!.Heap, heap, [.. graph.Roots], graph.FirstObject, referrers));
+        DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
+        return new RootIndex(session, dump, null, new SearchState(session.Runtime!.Heap, graph.Heap, [.. graph.Roots], graph.FirstObject, referrers));
     }
 
     /// <summary>
@@ -144,7 +155,10 @@ public sealed class RootIndex : IDisposable
             List<RootPath> paths = new(listed.Length);
             foreach ((int root, int distance) in listed)
             {
-                paths.Add(Path(index, root, distance, node, toward, options.MaxSteps, cancellationToken));
+                RootPath path = Path(index, root, distance, node, toward, options.MaxSteps, cancellationToken);
+                paths.Add(index.Root(root) is { Kind: RootKind.Stack } stack && index.Heap.StackThreads.TryGetValue(stack.Name, out ClrThread? thread)
+                    ? WithStackSlots(path, index, thread, node, toward, cancellationToken)
+                    : path);
             }
 
             return Report(target, live: reaching.Count > 0, new RootPaths(reaching.Count, listed.Length < reaching.Count, paths));
@@ -313,6 +327,63 @@ public sealed class RootIndex : IDisposable
         return roots;
     }
 
+    /// <summary>
+    /// Adds to the path of a thread's stack each reference its frames hold, as the garbage collector reports them, that
+    /// reaches the target: the heap's index counts every word of the stack that holds an object's address, which finds
+    /// the thread but not the frame. A reference reaches the target when the search back from it met its object.
+    /// </summary>
+    private RootPath WithStackSlots(RootPath path, SearchState index, ClrThread thread, int target, ReadOnlySpan<int> toward, CancellationToken cancellationToken)
+    {
+        path = path with { Thread = ClrMapping.Thread(thread) };
+        StackWalk walk = StackWalk.Read(_session, _session.Runtime!, thread, withRegisters: true);
+        if (walk.Roots is null)
+        {
+            return path with { StackSlotsNote = walk.RootsNote };
+        }
+
+        List<StackRootSlot> slots = [];
+        HashSet<(ulong, ulong)> seen = [];
+        for (int i = 0; i < walk.Frames.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ClrStackFrame frame = walk.Frames[i];
+            // A frame the library walks twice at one place holds the same references.
+            if (!seen.Add((frame.StackPointer, frame.InstructionPointer)))
+            {
+                continue;
+            }
+
+            foreach (ClrStackRoot root in walk.RootsOf(frame)!.OrderBy(r => r.Address))
+            {
+                int node = root.Object.IsValid ? ReferenceGraph.NodeOf(index.Heap.Marks, index.FirstObject, root.Object.Address) : -1;
+                if (node < 0 || toward[node] == 0)
+                {
+                    continue;
+                }
+
+                int length = 1;
+                for (int next = node; next != target; next = toward[next] - 1)
+                {
+                    length++;
+                }
+
+                slots.Add(new StackRootSlot
+                {
+                    // Numbered as the stack report numbers it, native frames included.
+                    FrameIndex = walk.PositionOf(i, _session, cancellationToken),
+                    Frame = ClrMapping.Frame(frame)!.Name,
+                    Method = frame.Method is { } method ? ClrMapping.Method(method) : null,
+                    StackPointer = Hex.Address(frame.StackPointer),
+                    InstructionPointer = Hex.Address(frame.InstructionPointer),
+                    Root = StackReport.Root(root),
+                    Length = length,
+                });
+            }
+        }
+
+        return path with { StackSlots = slots };
+    }
+
     // Describes only the steps that are listed; the signature needs the type of every step.
     private static RootPath Path(SearchState index, int rootNode, int length, int target, ReadOnlySpan<int> toward, int maxSteps, CancellationToken cancellationToken)
     {
@@ -341,7 +412,7 @@ public sealed class RootIndex : IDisposable
         string signature = OwnerSignature.Compute(root.Kind, root.Name, types);
         if (maxSteps == 0 || length <= maxSteps)
         {
-            return new RootPath { Root = pathRoot, Length = length, Steps = index.Heap.DescribePath(root, chain, title: string.Empty).Steps, OmittedAfter = null, Signature = signature };
+            return new RootPath { Root = pathRoot, Length = length, Steps = index.Heap.DescribePath(root, chain, title: string.Empty).Steps, OmittedAfter = null, Signature = signature, Thread = null, StackSlots = null, StackSlotsNote = null };
         }
 
         // The step before the first one listed near the object names the field that references it; it is dropped.
@@ -349,7 +420,7 @@ public sealed class RootIndex : IDisposable
         int nearObject = maxSteps - nearRoot;
         IReadOnlyList<PathStep> fromRoot = index.Heap.DescribePath(root, chain.AsSpan(0, nearRoot).ToArray(), title: string.Empty).Steps;
         IReadOnlyList<PathStep> toObject = index.Heap.DescribePath(root, chain.AsSpan(length - nearObject - 1).ToArray(), title: string.Empty).Steps;
-        return new RootPath { Root = pathRoot, Length = length, Steps = [.. fromRoot, .. toObject.Skip(1)], OmittedAfter = nearRoot, Signature = signature };
+        return new RootPath { Root = pathRoot, Length = length, Steps = [.. fromRoot, .. toObject.Skip(1)], OmittedAfter = nearRoot, Signature = signature, Thread = null, StackSlots = null, StackSlotsNote = null };
     }
 
     // How the referrer holds the target: the first reference to it decides the kind, field and index; all count as slots.
