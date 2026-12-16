@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
+using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
@@ -963,7 +964,7 @@ public sealed class CorpusLabelTests
                     ClrObject[] runners = [.. dump.AllObjects().Where(static o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType))];
                     Assert.Equal(lengths, runners.Select(static r => r.ReadField<int>("runtextend")).Order());
                     Assert.All(runners, static r => Assert.False(r.ReadField<bool>("_checkTimeout")));
-                    Assert.All(walked, t => Assert.Contains(RegexRunnerOf(t).ReadField<int>("runtextend"), lengths));
+                    Assert.All(walked, t => AssertRunnerRead(corpusCase, t, length => Assert.Contains(length, lengths)));
                     AssertRegex(dump.StaticObject("DumpMiner.Corpus.Scenarios.Listings.ListingValidator._titleWords"), facts["pattern"]!.GetValue<string>(), facts["compiled"]!.GetValue<bool>());
                     Assert.Equal(facts["queuedRequests"]!.GetValue<int>(), ThreadPoolQueue.CountQueuedWorkItems(dump.Runtime));
                     AssertStaticValue(corpusCase, 0, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Listings.ListingService._published"));
@@ -978,7 +979,7 @@ public sealed class CorpusLabelTests
                     if (OpenDump.Frames(thread).Count > 0)
                     {
                         AssertInRegexMatch(thread, facts["scanMethod"]!.GetValue<string>());
-                        Assert.Equal(facts["inputLength"]!.GetValue<int>(), RegexRunnerOf(thread).ReadField<int>("runtextend"));
+                        AssertRunnerRead(corpusCase, thread, length => Assert.Equal(facts["inputLength"]!.GetValue<int>(), length));
                     }
 
                     Assert.Single(dump.AllObjects(), o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType) && o.ReadField<int>("runtextend") == facts["inputLength"]!.GetValue<int>());
@@ -1647,9 +1648,26 @@ public sealed class CorpusLabelTests
         Assert.Contains(frames[..caller], static f => f.Method?.Type.Name?.StartsWith("System.Text.RegularExpressions.", StringComparison.Ordinal) == true);
     }
 
-    /// <summary>The regular expression runner that a thread's frames reference: the one that runs its match.</summary>
-    private static ClrObject RegexRunnerOf(ClrThread thread) =>
-        thread.EnumerateStackRoots().Select(static r => r.Object).First(static o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType));
+    /// <summary>
+    /// Checks how far the regular expression runner a thread's frames reference, the one that runs its match, has read.
+    /// The runtime reports no runner only where it reports a frame of the engine, or of a compiled expression, inexactly or
+    /// not at all, as a frame it stopped outside a safe point, or one whose GC information a Windows heap dump lacks; the
+    /// stack report says so.
+    /// </summary>
+    private static void AssertRunnerRead(CorpusCase corpusCase, ClrThread thread, Action<int> assertEnd)
+    {
+        if (thread.EnumerateStackRoots().Select(static r => r.Object).FirstOrDefault(static o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType)) is { IsNull: false } runner)
+        {
+            assertEnd(runner.ReadField<int>("runtextend"));
+            return;
+        }
+
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { Offline = true } }, TestContext.Current.CancellationToken);
+        StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
+        Assert.True(
+            report.Frames?.Items.Any(static f => f.RootsNote is not null && (f.Name.StartsWith("System.Text.RegularExpressions.", StringComparison.Ordinal) || f.Name.StartsWith("DynamicClass.Regex", StringComparison.Ordinal))) == true,
+            $"The runtime reports no regular expression runner for thread {thread.ManagedThreadId}, yet reports each frame of its match exactly.");
+    }
 
     /// <summary>Asserts a regular expression's pattern, whether it is compiled, and that its matches have no timeout.</summary>
     private static void AssertRegex(ClrObject regex, string pattern, bool compiled)

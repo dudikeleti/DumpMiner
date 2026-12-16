@@ -25,6 +25,7 @@ public sealed class MarkdownRootPathWriterTests
             Thread = null,
             StackSlots = null,
             StackSlotsNote = null,
+            UnreportedFrames = null,
         };
 
         string markdown = Write(Report(Entry, live: true, new RootPaths(3, Truncated: true, [path])));
@@ -63,6 +64,7 @@ public sealed class MarkdownRootPathWriterTests
                 Slot(5, "Shop.Worker.Run()", new StackRoot(null, "rbx", new ObjectRef { Address = "0x50", Type = "Shop.Worker" }, Interior: false, Pinned: false), 2),
             ],
             StackSlotsNote = null,
+            UnreportedFrames = null,
         };
         RootPath unread = path with { Root = path.Root with { Name = "stack of thread 5" }, StackSlots = null, StackSlotsNote = StackRootsNote.ExceptionDispatch };
 
@@ -72,6 +74,37 @@ public sealed class MarkdownRootPathWriterTests
         Assert.Contains("- Frame 4, Shop.Ledger.Transfer(Shop.Account, Shop.Account), sp 0x7f00: 0x40 (Shop.CacheEntry) in slot 0x7f80 (rbp-0x30), the object itself", markdown, StringComparison.Ordinal);
         Assert.Contains("- Frame 5, Shop.Worker.Run(), sp 0x7f00: 0x50 (Shop.Worker) in register rbx, 2 objects on the chain", markdown, StringComparison.Ordinal);
         Assert.Contains("Which frames hold it was not read: the thread is throwing an exception", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_stack_root_whose_frames_report_none_of_it_names_the_frames_the_runtime_reports_nothing_of()
+    {
+        RootPath path = new()
+        {
+            Root = new PathRoot { Kind = RootKind.Stack, Name = "stack of thread 4" },
+            Length = 1,
+            Steps = [Step("0x40", "Shop.CacheEntry", null)],
+            OmittedAfter = null,
+            Signature = "9c696bb08c07918e",
+            Thread = new ThreadRef { ManagedThreadId = 4, OSThreadId = 0x6d5 },
+            StackSlots = [],
+            StackSlotsNote = null,
+            UnreportedFrames = [],
+        };
+        RootPath unreported = path with { UnreportedFrames = [3, 6] };
+        RootPath held = unreported with
+        {
+            StackSlots = [Slot(4, "Shop.Worker.Run()", new StackRoot(null, "rbx", new ObjectRef { Address = "0x40", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false), 1)],
+        };
+
+        string stale = Write(Report(Entry, live: true, new RootPaths(1, Truncated: false, [path])));
+        string missing = Write(Report(Entry, live: true, new RootPaths(1, Truncated: false, [unreported])));
+        string more = Write(Report(Entry, live: true, new RootPaths(1, Truncated: false, [held])));
+
+        Assert.Contains("No frame reports a reference that reaches it: the stack holds its address in a word that no frame uses any more, and a garbage collection can free it.", stale, StringComparison.Ordinal);
+        Assert.Contains("No frame reports a reference that reaches it, but the runtime reports nothing of frames 3, 6, as neither the dump nor the module's file holds the GC information of their code: one of them may hold it, or the stack holds its address in a word that no frame uses any more.", missing, StringComparison.Ordinal);
+        Assert.DoesNotContain("can free it", missing, StringComparison.Ordinal);
+        Assert.Contains("Other frames may hold it too: the runtime reports nothing of frames 3, 6, as neither", more, StringComparison.Ordinal);
     }
 
     private static StackRootSlot Slot(int frame, string signature, StackRoot root, int length, FrameRootsNote? note = null) => new()

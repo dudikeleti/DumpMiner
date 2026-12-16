@@ -813,11 +813,22 @@ function RootChain({ path }: { path: RootPath }) {
 const SLOT_NOTES: Record<NonNullable<StackRootSlot['rootsNote']>, string> = {
     'stopped-outside-safe-point':
         'This slot may be wrong: the thread stopped in this frame where the runtime never stops a thread for a garbage collection, as in the method’s prolog or an epilog, where a slot listed can be part of the frame that called it, or between calls, where a register listed may no longer hold the reference.',
+    'gc-information-missing': 'This frame may hold more: neither the dump nor the module’s file holds all the GC information of its code.',
 };
 
 /** Why a frame's slot may not hold what the runtime reports; a note from a newer engine gets a plain sentence. */
 export function slotNoteWords(note: string): string {
     return Object.hasOwn(SLOT_NOTES, note) ? SLOT_NOTES[note as keyof typeof SLOT_NOTES] : 'This slot may not hold what the runtime reports.';
+}
+
+/** The frames of a stack the runtime reports nothing of, as a clause; null when it reports every frame. */
+export function unreportedWords(frames: readonly number[]): string | null {
+    if (frames.length === 0) {
+        return null;
+    }
+
+    const which = frames.length === 1 ? `frame ${frames[0]}` : `frames ${frames.join(', ')}`;
+    return `the runtime reports nothing of ${which}, as neither the dump nor the module’s file holds the GC information of their code`;
 }
 
 /**
@@ -831,10 +842,13 @@ function StackSlots({ path }: { path: RootPath }) {
         return path.stackSlotsNote === null ? null : <p className="small mute">{rootsNoteWords(path.stackSlotsNote)}</p>;
     }
 
+    const unreported = unreportedWords(path.unreportedFrames ?? []);
     if (slots.length === 0) {
         return (
             <p className="small mute">
-                No reference a frame reports leads to it: the stack holds it through a word no frame accounts for, such as one left from an earlier call.
+                {unreported === null
+                    ? 'No reference a frame reports leads to it: the stack holds it through a word no frame accounts for, such as one left from an earlier call.'
+                    : `No reference a frame reports leads to it, but ${unreported}: one of them may hold it, or the stack holds it through a word no frame accounts for, such as one left from an earlier call.`}
             </p>
         );
     }
@@ -866,6 +880,7 @@ function StackSlots({ path }: { path: RootPath }) {
                     </li>
                 ))}
             </ul>
+            {unreported !== null && <p className="mute">Other frames may hold it too: {unreported}.</p>}
         </div>
     );
 }

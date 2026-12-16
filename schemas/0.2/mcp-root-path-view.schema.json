@@ -325,7 +325,7 @@
             ]
           },
           "stackSlots": {
-            "description": "For a thread's stack, each reference that a frame holds in a stack slot or a register, as the garbage collector reports it, to an object from which the object can be reached, innermost frame first, as SOS's gcroot lists them; the chain in Steps starts at the nearest. Empty when no frame reports one: the scan of the stack found the reference in a word no frame reports, such as a value a frame no longer uses, and a garbage collection can free the object. Null for other roots, and when the frames' references were not read, as StackSlotsNote says. On a stack the runtime's walk stopped at 4096 frames, as one that overflowed, only the slots of the frames read.",
+            "description": "For a thread's stack, each reference that a frame holds in a stack slot or a register, as the garbage collector reports it, to an object from which the object can be reached, innermost frame first, as SOS's gcroot lists them; the chain in Steps starts at the nearest. Empty when no frame reports one: the scan of the stack found the reference in a word no frame reports, such as a value a frame no longer uses, and a garbage collection can free the object, unless a frame of UnreportedFrames holds it. Null for other roots, and when the frames' references were not read, as StackSlotsNote says. On a stack the runtime's walk stopped at 4096 frames, as one that overflowed, only the slots of the frames read.",
             "type": [
               "array",
               "null"
@@ -462,6 +462,10 @@
                       "description": "The thread runs the frame's code at an instruction where the runtime never stops it for a garbage collection: neither in a range compiled to be interruptible nor at a safe point, as in the method's prolog or an epilog, or between the calls of code that is stopped only at calls. The runtime's report of the frame is not exact there: a reference held only for some instructions, as in a register, can be missing, or listed after it is gone; and in the prolog or an epilog, where the frame is not yet or no longer set up, a slot listed can be part of the frame that called it."
                     },
                     {
+                      "const": "gc-information-missing",
+                      "description": "Neither the dump nor the module's file holds the GC information of the frame's code, as a Windows heap dump holds little of that of code compiled while the process ran. The runtime reads it to find what a frame holds, so it reports nothing this frame holds, though the frame may hold references."
+                    },
+                    {
                       "type": "null"
                     }
                   ],
@@ -508,6 +512,16 @@
               }
             ],
             "x-dumpminer-open": true
+          },
+          "unreportedFrames": {
+            "description": "For a thread's stack, the frames the runtime reports nothing of, as neither the dump nor the module's file holds the GC information of their code, numbered as a stack report numbers them: any of them may hold a reference that reaches the object. Empty when the runtime reports every frame; null where StackSlots is.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer"
+            }
           }
         },
         "required": [
@@ -518,7 +532,8 @@
           "signature",
           "thread",
           "stackSlots",
-          "stackSlotsNote"
+          "stackSlotsNote",
+          "unreportedFrames"
         ]
       }
     },

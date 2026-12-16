@@ -99,9 +99,14 @@ public static class MarkdownRootPathWriter
         }
 
         writer.WriteLine();
+        string unreported = path.UnreportedFrames is { Count: > 0 } frames
+            ? $"the runtime reports nothing of frame{(frames.Count == 1 ? string.Empty : "s")} {string.Join(", ", frames.Select(i => i.ToString("N0", Invariant)))}, as neither the dump nor the module's file holds the GC information of their code"
+            : string.Empty;
         if (slots.Count == 0)
         {
-            writer.WriteLine("No frame reports a reference that reaches it: the stack holds its address in a word that no frame uses any more, and a garbage collection can free it.");
+            writer.WriteLine(unreported.Length == 0
+                ? "No frame reports a reference that reaches it: the stack holds its address in a word that no frame uses any more, and a garbage collection can free it."
+                : $"No frame reports a reference that reaches it, but {unreported}: one of them may hold it, or the stack holds its address in a word that no frame uses any more.");
             return;
         }
 
@@ -113,6 +118,12 @@ public static class MarkdownRootPathWriter
             string chain = slot.Length == 1 ? "the object itself" : string.Create(Invariant, $"{slot.Length:N0} objects on the chain");
             string slotNote = slot.RootsNote is { } rootsNote ? $". It may be wrong: {MarkdownStackWriter.RootsNoteText(rootsNote)}" : string.Empty;
             writer.WriteLine(string.Create(Invariant, $"- Frame {slot.FrameIndex:N0}, {Escape(method)}, sp {slot.StackPointer}: {MarkdownStackWriter.RootText(slot.Root)}, {chain}{slotNote}"));
+        }
+
+        if (unreported.Length > 0)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"Other frames may hold it too: {unreported}.");
         }
     }
 }

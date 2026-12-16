@@ -834,6 +834,13 @@ public enum FrameRootsNote
     /// that called it.
     /// </summary>
     StoppedOutsideSafePoint,
+
+    /// <summary>
+    /// Neither the dump nor the module's file holds the GC information of the frame's code, as a Windows heap dump holds
+    /// little of that of code compiled while the process ran. The runtime reads it to find what a frame holds, so it
+    /// reports nothing this frame holds, though the frame may hold references.
+    /// </summary>
+    GCInformationMissing,
 }
 
 /// <summary>Why a stack report found a thread but lists no frames of it. New values may be added; treat an unknown one as "no frames".</summary>
@@ -863,9 +870,9 @@ public enum StackThreadNote
 /// </param>
 /// <param name="RootsNote">Why the references were not read; null when they were.</param>
 /// <param name="Roots">The references by the stack pointer and instruction of the frame that holds them; null when not read.</param>
-/// <param name="StoppedOutsideSafePoint">
-/// The stack pointer and instruction of the frame the thread runs, where it runs the code at an instruction the runtime
-/// never stops it at for a garbage collection; null when it runs none such, or that is not known.
+/// <param name="FrameNotes">
+/// Why the references of a frame, by its stack pointer and instruction, may not be those it holds; null when the
+/// references were not read.
 /// </param>
 internal sealed record StackWalk(
     ClrThread Thread,
@@ -874,7 +881,7 @@ internal sealed record StackWalk(
     bool Cut,
     StackRootsNote? RootsNote,
     ILookup<(ulong StackPointer, ulong InstructionPointer), ClrStackRoot>? Roots,
-    (ulong StackPointer, ulong InstructionPointer)? StoppedOutsideSafePoint)
+    IReadOnlyDictionary<(ulong StackPointer, ulong InstructionPointer), FrameRootsNote>? FrameNotes)
 {
     private IReadOnlyList<StackEntry>? _entries;
 
@@ -905,19 +912,52 @@ internal sealed record StackWalk(
                 .Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, runtime.Heap, memory))
                 .ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
             : null;
-        // The frame the thread runs, at the instruction its registers hold, rather than one waiting for a call to return.
-        (ulong, ulong)? outside = roots is not null
-            && frames is [{ Kind: ClrStackFrameKind.ManagedMethod } running, ..]
-            && ThreadRegisters.Pointers(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) == (running.InstructionPointer, running.StackPointer)
-            && GcInfoHeader.Of(session, runtime, running.InstructionPointer) is var (gc, offset) && !gc.ReportsRunningCodeAt(offset)
-            ? (running.StackPointer, running.InstructionPointer)
-            : null;
-        return new StackWalk(thread, frames, withRegisters, cut, rootsNote, roots, outside);
+        return new StackWalk(thread, frames, withRegisters, cut, rootsNote, roots, roots is null ? null : NotesOf(session, runtime, thread, frames));
     }
 
     /// <summary>Why the references of <paramref name="frame"/> may not be exactly those it holds; null when they are, or were not read.</summary>
     public FrameRootsNote? RootsNoteOf(ClrStackFrame frame) =>
-        Roots is not null && StoppedOutsideSafePoint == (frame.StackPointer, frame.InstructionPointer) ? FrameRootsNote.StoppedOutsideSafePoint : null;
+        FrameNotes?.TryGetValue((frame.StackPointer, frame.InstructionPointer), out FrameRootsNote note) == true ? note : null;
+
+    // The frames whose GC information neither the dump nor the module's file holds, of which the runtime reports
+    // nothing; and the frame the thread runs, at the instruction its registers hold rather than waiting for a call to
+    // return, where that instruction is one the runtime never stops it at for a garbage collection.
+    private static Dictionary<(ulong, ulong), FrameRootsNote> NotesOf(DumpSession session, ClrRuntime runtime, ClrThread thread, ClrStackFrame[] frames)
+    {
+        Dictionary<(ulong, ulong), FrameRootsNote> notes = [];
+        // A recursion repeats one return address thousands of times.
+        Dictionary<ulong, (GcInfoReading, uint)?> read = [];
+        (ulong, ulong)? registers = ThreadRegisters.Pointers(runtime.DataTarget.DataReader, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]);
+        for (int i = 0; i < frames.Length; i++)
+        {
+            ClrStackFrame frame = frames[i];
+            if (frame.Kind != ClrStackFrameKind.ManagedMethod)
+            {
+                continue;
+            }
+
+            if (!read.TryGetValue(frame.InstructionPointer, out (GcInfoReading, uint)? found))
+            {
+                read[frame.InstructionPointer] = found = GcInfoHeader.Of(session, runtime, frame.InstructionPointer);
+            }
+
+            if (found is not var (reading, offset))
+            {
+                continue;
+            }
+
+            if (reading.Missing)
+            {
+                notes[(frame.StackPointer, frame.InstructionPointer)] = FrameRootsNote.GCInformationMissing;
+            }
+            else if (i == 0 && registers == (frame.InstructionPointer, frame.StackPointer) && reading.Header is { } gc && !gc.ReportsRunningCodeAt(offset))
+            {
+                notes[(frame.StackPointer, frame.InstructionPointer)] = FrameRootsNote.StoppedOutsideSafePoint;
+            }
+        }
+
+        return notes;
+    }
 
     /// <summary>The references a frame holds; null when they were not read.</summary>
     public IEnumerable<ClrStackRoot>? RootsOf(ClrStackFrame frame) => Roots?[(frame.StackPointer, frame.InstructionPointer)];

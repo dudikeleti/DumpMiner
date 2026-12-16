@@ -23,19 +23,22 @@ namespace DumpMiner.Dumps;
 internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint Start, uint End)[] InterruptibleRanges, bool RunningCodeStopsAtSafePoints)
 {
     // Header flags (GcInfoHeaderFlags).
+    private const uint HasSecurityObject = 0x2;
     private const uint HasGSCookie = 0x4;
     private const uint HasPspSym = 0x8;
     private const uint GenericsInstContextMask = 0x30;
     private const uint HasStackBaseRegister = 0x40;
     private const uint HasEditAndContinueInfo = 0x100;
     private const uint HasReversePInvokeFrame = 0x200;
-    private const int FlagBits = 10;
 
-    // The bytes read at first; more where the safe points need them.
+    // The bytes read at first; more where the safe points and slots need them.
     private const int FirstRead = 256;
 
     // A method's code is shorter than this; a longer length is not GC information.
     private const uint MaxCodeLength = 64 * 1024 * 1024;
+
+    // A method has fewer slots than this; more is not GC information.
+    private const uint MaxSlots = 1 << 20;
 
     /// <summary>
     /// Whether the runtime reports what a frame that runs the code at <paramref name="offset"/> holds as it would at a
@@ -49,25 +52,27 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
         || (RunningCodeStopsAtSafePoints && Array.BinarySearch(SafePoints, offset) >= 0);
 
     /// <summary>
-    /// Reads the safe points and interruptible ranges of the GC information at <paramref name="address"/>; null where
-    /// the dump lacks it, for an architecture other than x64 and Arm64, or where it does not decode as GC information.
+    /// Reads the safe points and interruptible ranges of the GC information at <paramref name="address"/>, and past
+    /// them its table of slots, which the runtime reads for every frame of the code it reports.
     /// </summary>
-    /// <param name="read">Reads the dump's memory.</param>
+    /// <param name="read">Reads the memory the information is in.</param>
     /// <param name="address">Where the GC information starts.</param>
-    /// <param name="architecture">The dumped process's architecture.</param>
-    /// <param name="returnKind">
-    /// Whether the headers hold the return kind and the PSP symbol, as those of GC information versions 2 and 3 do,
-    /// which runtimes before .NET 10 write, .NET Framework included; see <see cref="HoldsReturnKind(DumpSession, ClrRuntime)"/>.
-    /// </param>
-    public static GcInfoHeader? Read(ReadMemory read, ulong address, Architecture architecture, bool returnKind)
+    /// <param name="architecture">The dumped process's architecture; only x64 and Arm64 code is read.</param>
+    /// <param name="version">The version of the format, which the runtime sets; see <see cref="VersionOf(DumpSession, ClrRuntime)"/>.</param>
+    public static GcInfoReading Read(ReadMemory read, ulong address, Architecture architecture, int version)
     {
-        if (address == 0 || architecture is not (Architecture.X64 or Architecture.Arm64))
+        if (address == 0 || architecture is not (Architecture.X64 or Architecture.Arm64) || version is < 1 or > 5)
         {
-            return null;
+            return default;
         }
 
         bool arm64 = architecture == Architecture.Arm64;
+        // Versions 2 and 3 write the kind of value the method returns; versions before 4 record a safe point one byte
+        // before the return address, and write the slots of a security object and of the PSP symbol.
+        bool returnKind = version is 2 or 3;
+        bool before4 = version < 4;
         var bits = new BitReader(read, address);
+        GcInfoHeader? header = null;
         try
         {
             bool slim = bits.Read(1) == 0;
@@ -81,17 +86,24 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
             }
             else
             {
-                flags = bits.Read(FlagBits);
+                // Version 1 has no flag of a reverse P/Invoke frame.
+                flags = bits.Read(version == 1 ? 9 : 10);
                 bits.Skip(returnKind ? 4 : 0);
                 codeLength = Code(bits.Unsigned(8));
+                uint securityObject = before4 ? flags & HasSecurityObject : 0;
                 if ((flags & HasGSCookie) != 0)
                 {
                     bits.Unsigned(5); // prolog size
                     bits.Unsigned(3); // epilog size
                 }
-                else if ((flags & GenericsInstContextMask) != 0)
+                else if ((flags & GenericsInstContextMask) != 0 || securityObject != 0)
                 {
                     bits.Unsigned(5); // prolog size
+                }
+
+                if (securityObject != 0)
+                {
+                    bits.Signed(6);
                 }
 
                 if ((flags & HasGSCookie) != 0)
@@ -99,7 +111,7 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
                     bits.Signed(6);
                 }
 
-                if (returnKind && (flags & HasPspSym) != 0)
+                if (before4 && (flags & HasPspSym) != 0)
                 {
                     bits.Signed(6);
                 }
@@ -133,7 +145,7 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
 
             if (codeLength == 0 || codeLength > MaxCodeLength)
             {
-                return null;
+                return default;
             }
 
             uint safePointCount = bits.Unsigned(arm64 ? 3 : 2);
@@ -142,18 +154,17 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
             uint normalized = Offset(codeLength);
             if (safePointCount > normalized || rangeCount > normalized)
             {
-                return null;
+                return default;
             }
 
             int offsetBits = CeilingOfLog2(normalized);
             var safePoints = new uint[safePointCount];
             for (int i = 0; i < safePoints.Length; i++)
             {
-                // Versions 2 and 3 record a safe point one byte before the return address.
-                safePoints[i] = Code(offsetBits == 0 ? 0 : bits.Read(offsetBits)) + (returnKind ? 1u : 0u);
+                safePoints[i] = Code(offsetBits == 0 ? 0 : bits.Read(offsetBits)) + (before4 ? 1u : 0u);
                 if (i > 0 && safePoints[i] <= safePoints[i - 1])
                 {
-                    return null;
+                    return default;
                 }
             }
 
@@ -165,18 +176,23 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
                 uint end = checked(start + bits.Unsigned(6) + 1);
                 if (end > normalized)
                 {
-                    return null;
+                    return default;
                 }
 
                 ranges[i] = (Code(start), Code(end));
                 lastEnd = end;
             }
 
-            return new GcInfoHeader(codeLength, safePoints, ranges, RunningCodeStopsAtSafePoints: !returnKind);
+            header = new GcInfoHeader(codeLength, safePoints, ranges, RunningCodeStopsAtSafePoints: !before4);
+            return SkipSlotTable(bits, arm64) ? new GcInfoReading(header, Missing: false) : default;
         }
-        catch (Exception e) when (e is EndOfStreamException or OverflowException)
+        catch (EndOfStreamException)
         {
-            return null;
+            return new GcInfoReading(header, Missing: true);
+        }
+        catch (OverflowException)
+        {
+            return default;
         }
 
         uint Code(uint value) => arm64 ? value << 2 : value;
@@ -186,15 +202,14 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
     /// <summary>
     /// The GC information of the native code that holds <paramref name="address"/>, found through the runtime's data
     /// access library and read as it reads it, from the dump or from the module's file, and the address's offset in that
-    /// code; null where the address is in no managed method's code, neither holds the information, or its format is not
-    /// read (x86 code, or a runtime of unknown version).
+    /// code; null where the address is in no managed method's code, or the format of its information is not known.
     /// </summary>
     /// <param name="session">The open dump.</param>
     /// <param name="runtime">The runtime whose code it is.</param>
     /// <param name="address">An address in the code.</param>
-    public static (GcInfoHeader Header, uint Offset)? Of(DumpSession session, ClrRuntime runtime, ulong address)
+    public static (GcInfoReading Reading, uint Offset)? Of(DumpSession session, ClrRuntime runtime, ulong address)
     {
-        if (session.Dac is not { } dac || dac.CodeHeaderAt(address) is not { } code || HoldsReturnKind(session, runtime) is not { } returnKind)
+        if (session.Dac is not { } dac || dac.CodeHeaderAt(address) is not { } code || VersionOf(session, runtime) is not { } version)
         {
             return null;
         }
@@ -204,30 +219,95 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
         uint? offset = address >= code.Start && address - code.Start < hotSize ? (uint)(address - code.Start)
             : code.ColdSize > 0 && address >= code.ColdStart && address - code.ColdStart < code.ColdSize ? hotSize + (uint)(address - code.ColdStart)
             : null;
-        return offset is { } at && Read(dac.Read, code.GCInfo, runtime.DataTarget.DataReader.Architecture, returnKind) is { } header
-            ? (header, at)
-            : null;
+        return offset is { } at ? (Read(dac.Read, code.GCInfo, runtime.DataTarget.DataReader.Architecture, version), at) : null;
     }
 
     /// <summary>
-    /// Whether the runtime writes GC information whose headers hold the return kind, as runtimes before .NET 10 do (GC
-    /// information versions 2 and 3), or not, as .NET 10 (version 4) and .NET 11 (version 5) do; null when the runtime's
-    /// version is not known. A runtime runs only code precompiled with the GC information of its own format: .NET 10
-    /// loads ReadyToRun images of major version 16 and later, which hold version 4; .NET 11 those of 26 and later,
-    /// which hold version 5.
+    /// The version of the format of the GC information the runtime writes, which its version sets; null when that is
+    /// not known. A runtime runs only code precompiled with GC information of its own format: .NET 10 loads ReadyToRun
+    /// images of major version 16 and later, which hold version 4; .NET 11 those of 26 and later, which hold version 5.
     /// </summary>
-    public static bool? HoldsReturnKind(DumpSession session, ClrRuntime runtime) =>
+    public static int? VersionOf(DumpSession session, ClrRuntime runtime) =>
         session.Summary.Runtimes.FirstOrDefault(r => r.RuntimeModulePath == runtime.ClrInfo.ModuleInfo.FileName) is { } summary
-            ? HoldsReturnKind(summary.Kind, summary.Version)
+            ? VersionOf(summary.Kind, summary.Version)
             : null;
 
-    /// <summary>Whether a runtime of <paramref name="kind"/> and product <paramref name="version"/> writes the return kind in its headers; null when the version is not known.</summary>
-    internal static bool? HoldsReturnKind(RuntimeKind kind, string? version) => kind switch
+    /// <summary>
+    /// The version of the GC information a runtime of <paramref name="kind"/> and product <paramref name="version"/>
+    /// writes: 1 for .NET Core 1, 3 up to .NET 9 (version 2, of .NET Core 2, reads the same), 4 for .NET 10, 5 from
+    /// .NET 11; null when the version is not known, as for .NET Framework, whose format no published source records.
+    /// </summary>
+    internal static int? VersionOf(RuntimeKind kind, string? version) => kind switch
     {
-        RuntimeKind.Framework => true,
-        _ when Version.TryParse(version?.Split('-', 2)[0], out Version? parsed) && parsed.Major > 0 => parsed.Major < 10,
+        RuntimeKind.Framework => null,
+        _ when Version.TryParse(version?.Split('-', 2)[0], out Version? parsed) && parsed.Major > 0 => parsed.Major switch
+        {
+            1 => 1,
+            < 10 => 3,
+            10 => 4,
+            _ => 5,
+        },
         _ => null,
     };
+
+    // Reads past the table of the slots the information describes: the registers, the stack slots it tracks and those
+    // it does not, each written in full or as a step from the one before; false where it is not a table of slots.
+    private static bool SkipSlotTable(BitReader bits, bool arm64)
+    {
+        uint registers = bits.Read(1) == 1 ? bits.Unsigned(arm64 ? 3 : 2) : 0;
+        (uint stack, uint untracked) = bits.Read(1) == 1 ? (bits.Unsigned(2), bits.Unsigned(1)) : (0u, 0u);
+        if ((ulong)registers + stack + untracked > MaxSlots)
+        {
+            return false;
+        }
+
+        if (registers > 0)
+        {
+            bits.Unsigned(3);
+            uint flags = bits.Read(2);
+            for (uint i = 1; i < registers; i++)
+            {
+                if (flags != 0)
+                {
+                    bits.Unsigned(3);
+                    flags = bits.Read(2);
+                }
+                else
+                {
+                    bits.Unsigned(2);
+                }
+            }
+        }
+
+        SkipStackSlots(bits, stack);
+        SkipStackSlots(bits, untracked);
+        return true;
+
+        static void SkipStackSlots(BitReader bits, uint count)
+        {
+            if (count == 0)
+            {
+                return;
+            }
+
+            bits.Read(2); // base
+            bits.Signed(6);
+            uint flags = bits.Read(2);
+            for (uint i = 1; i < count; i++)
+            {
+                bits.Read(2);
+                if (flags != 0)
+                {
+                    bits.Signed(6);
+                    flags = bits.Read(2);
+                }
+                else
+                {
+                    bits.Unsigned(4);
+                }
+            }
+        }
+    }
 
     // CeilOfLog2 of the runtime: the bits of an offset below the normalized code length.
     private static int CeilingOfLog2(uint value) => value <= 1 ? 0 : 32 - System.Numerics.BitOperations.LeadingZeroCount(value - 1);
@@ -323,3 +403,11 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
         }
     }
 }
+
+/// <summary>What reading a method's GC information found.</summary>
+/// <param name="Header">Where the runtime can stop the code; null where it was not read.</param>
+/// <param name="Missing">
+/// Whether the memory read, the dump's and the module file's, ends before the information's table of slots does. The
+/// runtime reads that table for every frame of the code it reports, so it then reports nothing such a frame holds.
+/// </param>
+internal readonly record struct GcInfoReading(GcInfoHeader? Header, bool Missing);

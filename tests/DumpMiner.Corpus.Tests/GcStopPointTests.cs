@@ -29,7 +29,14 @@ public sealed class GcStopPointTests
             Assert.Skip($"DumpMiner reads the GC information of x64 and Arm64 code; this dump is of {runtime.DataTarget.DataReader.Architecture} code.");
         }
 
-        Assert.NotNull(GcInfoHeader.HoldsReturnKind(session, runtime));
+        // DumpMiner reads GC information through an instance of the runtime's data access library of its own, which it
+        // makes for .NET 5 and later.
+        if (session.Dac is null)
+        {
+            Assert.Skip($"DumpMiner made no instance of the runtime's data access library of its own: {session.DacFailure ?? "the runtime is older than .NET 5"}.");
+        }
+
+        Assert.NotNull(GcInfoHeader.VersionOf(session, runtime));
         IDataReader memory = runtime.DataTarget.DataReader;
         int atSafePoints = 0;
         List<string> unread = [];
@@ -45,13 +52,24 @@ public sealed class GcStopPointTests
             foreach (ThreadFrame frame in frames.Where(f => f.Kind == FrameKind.Managed && f.Method?.MethodDesc is not null))
             {
                 ulong at = Convert.ToUInt64(frame.InstructionPointer, 16);
-                // A Windows heap dump lacks the GC information of code compiled while the process ran, which no file holds.
-                if (GcInfoHeader.Of(session, runtime, at) is not var (gc, offset))
+                if (GcInfoHeader.Of(session, runtime, at) is not var (reading, offset))
                 {
-                    Assert.Null(frame.RootsNote);
+                    Assert.Fail($"The runtime finds no code of frame {frame.Index} ({frame.Name}).");
+                    continue;
+                }
+
+                // A Windows heap dump lacks the GC information of code compiled while the process ran, which no file holds;
+                // the runtime then reports nothing of the frame, and the report says why.
+                if (reading.Missing)
+                {
+                    Assert.Equal(report.RootsNote is null ? FrameRootsNote.GCInformationMissing : null, frame.RootsNote);
+                    Assert.True(frame.Roots is null or [], $"Frame {frame.Index} ({frame.Name}) lacks its GC information, yet the runtime reports {frame.Roots?.Count} references of it.");
                     unread.Add(frame.Name);
                     continue;
                 }
+
+                Assert.True(reading.Header is not null, $"The GC information of frame {frame.Index} ({frame.Name}) does not read as GC information.");
+                GcInfoHeader gc = reading.Header;
 
                 bool running = (at, Convert.ToUInt64(frame.StackPointer, 16)) == (ip, sp);
                 string where = $"thread {thread.ManagedThreadId}, frame {frame.Index} ({frame.Name}) at +0x{offset:x}: safe points [{string.Join(' ', gc.SafePoints.Select(p => p.ToString("x")))}], ranges [{string.Join(' ', gc.InterruptibleRanges.Select(r => $"{r.Start:x}-{r.End:x}"))}]";

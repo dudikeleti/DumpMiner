@@ -167,6 +167,8 @@ const ROOTS_NOTES: Record<NonNullable<StackReport['rootsNote']>, string> = {
 const FRAME_ROOTS_NOTES: Record<NonNullable<StackFrame['rootsNote']>, string> = {
     'stopped-outside-safe-point':
         'The objects listed for this frame may be wrong: the thread stopped in it where the runtime never stops a thread for a garbage collection, as in the method’s prolog or an epilog, or between the calls of code it stops only at calls. A reference held there only for some instructions, as in a register, can be missing, or listed after it is gone; and in the prolog or an epilog, where the frame is not yet or no longer set up, a slot listed can be part of the frame that called it.',
+    'gc-information-missing':
+        'The runtime reports nothing this frame holds, though it may hold objects: neither the dump nor the module’s file holds the GC information of its code, which the runtime reads to find them. A Windows heap dump holds little of it for code compiled while the process ran.',
 };
 
 /** Why the objects a frame lists may not be those it keeps alive; a note from a newer engine gets a plain sentence. */

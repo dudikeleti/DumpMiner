@@ -919,6 +919,7 @@ public sealed class McpCompatibilityTests
                             Thread = null,
                             StackSlots = null,
                             StackSlotsNote = null,
+                            UnreportedFrames = null,
                         },
                         new RootPath
                         {
@@ -943,6 +944,7 @@ public sealed class McpCompatibilityTests
                                 },
                             ],
                             StackSlotsNote = null,
+                            UnreportedFrames = [],
                         },
                     ],
                     Redactions = redactor.Redactions,

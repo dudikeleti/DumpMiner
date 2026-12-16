@@ -736,6 +736,7 @@ RootPath.length                          generated
 RootPath.omittedAfter                    generated
 RootPath.signature                       generated
 RootPath.stackSlotsNote                  generated
+RootPath.unreportedFrames                generated
 RootPathView.handle                      generated
 RootPathView.live                        generated
 RootPathView.reasonCode                  generated

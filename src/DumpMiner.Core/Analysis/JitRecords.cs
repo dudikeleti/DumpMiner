@@ -137,15 +137,18 @@ internal sealed record JitRecords(
             return null;
         }
 
-        if (GcInfoHeader.HoldsReturnKind(session, runtime) is not { } returnKind)
+        if (GcInfoHeader.VersionOf(session, runtime) is not { } version)
         {
             note = "The runtime's version, which sets the format of its GC information, is not known.";
             return null;
         }
 
-        if (GcInfoHeader.Read(dac.Read, header.GCInfo, architecture, returnKind) is not { } gc)
+        GcInfoReading reading = GcInfoHeader.Read(dac.Read, header.GCInfo, architecture, version);
+        if (reading.Header is not { } gc)
         {
-            note = "Neither the dump nor the module's file holds the GC information, or it does not read as GC information.";
+            note = reading.Missing
+                ? "Neither the dump nor the module's file holds the GC information."
+                : "The GC information does not read as GC information of this runtime's format.";
             return null;
         }
 

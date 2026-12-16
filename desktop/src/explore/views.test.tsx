@@ -56,7 +56,7 @@ import { HeapView } from './HeapView';
 import { ExploreLeads } from './Leads';
 import { ModulesView } from './ModulesView';
 import { Domains, RuntimeTypeView } from './RuntimeView';
-import { CallsSummary, slotNoteWords, Value } from './ObjectView';
+import { CallsSummary, slotNoteWords, unreportedWords, Value } from './ObjectView';
 import { chainCuts } from './chains';
 import { exploreItems, lookUpQuery, queryItems, whatIsItems, whatIsValue } from './palette';
 import {
@@ -485,6 +485,24 @@ describe('ThreadsView', () => {
         const shown = text(<ThreadsView thread={5} />);
         expect(shown.split('The objects listed for this frame may be wrong: the thread stopped in it where the runtime never stops a thread')).toHaveLength(2);
         expect(frameRootsNoteWords('from-a-newer-engine')).toBe('The objects listed for this frame may not be those it keeps alive.');
+    });
+
+    it('says under each frame whose GC information the dump lacks that the runtime reports nothing it holds', async () => {
+        const stack = {
+            ...goldenStack,
+            thread: { ...goldenStack.thread, managedThreadId: 5 },
+            frames: {
+                ...goldenStack.frames,
+                items: goldenStack.frames.items.map((f, i) => (i === 2 ? { ...f, roots: [], rootsNote: 'gc-information-missing' } : f)),
+            },
+        } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(
+            shown.split(
+                'The runtime reports nothing this frame holds, though it may hold objects: neither the dump nor the module’s file holds the GC information of its code',
+            ),
+        ).toHaveLength(2);
     });
 
     it("says when a thread's stack cannot be walked, without frames to describe", async () => {
@@ -973,6 +991,33 @@ describe('HeapView', () => {
             'an object 1 reference away from it, System.EventHandler<System.Decimal>This slot may be wrong: the thread stopped in this frame where the runtime never stops a thread for a garbage collection',
         );
         expect(slotNoteWords('from-a-newer-engine')).toBe('This slot may not hold what the runtime reports.');
+    });
+
+    it('names the frames the runtime reports nothing of where a stack root may hold the object through them', async () => {
+        const roots = structuredClone(goldenRoots);
+        const path = roots.roots.items.find((p) => p.stackSlots !== null);
+        expect(path).toBeDefined();
+        const held = {
+            ...GOLDEN,
+            roots: { ...roots, roots: { ...roots.roots, items: roots.roots.items.map((p) => (p === path ? { ...p, unreportedFrames: [3, 6] } : p)) } },
+        };
+        const none = {
+            ...GOLDEN,
+            roots: {
+                ...roots,
+                roots: { ...roots.roots, items: roots.roots.items.map((p) => (p === path ? { ...p, stackSlots: [], unreportedFrames: [3] } : p)) },
+            },
+        };
+        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 } as const;
+        const { render } = await explorer([ask.object('0x7f3a29c0b088'), ask.roots('0x7f3a29c0b088')], held);
+        expect(textOf(render(<HeapView place={place} />))).toContain(
+            'Other frames may hold it too: the runtime reports nothing of frames 3, 6, as neither the dump nor the module’s file holds the GC information of their code.',
+        );
+        const { render: renderNone } = await explorer([ask.object('0x7f3a29c0b088'), ask.roots('0x7f3a29c0b088')], none);
+        expect(textOf(renderNone(<HeapView place={place} />))).toContain(
+            'No reference a frame reports leads to it, but the runtime reports nothing of frame 3, as neither the dump nor the module’s file holds the GC information of their code: one of them may hold it',
+        );
+        expect(unreportedWords([])).toBeNull();
     });
 
     it("names the type's module and the way to its C#, which thread holds its lock, and in the expert view its method table and offsets", async () => {

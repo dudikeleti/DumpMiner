@@ -437,9 +437,15 @@ as SOS's `gcroot` shows it, but not exactly: a reference held only for some
 instructions, as in a register, can be missing, or listed after it is gone; and
 in the prolog or an epilog, a slot listed can be part of the frame that called
 it. The report keeps them,
-and that frame's `rootsNote` is `stopped-outside-safe-point`; for every other
-frame, and where the GC information of the code was not read, it is null.
-DumpMiner reads the GC information of x64 and Arm64 code.
+and that frame's `rootsNote` is `stopped-outside-safe-point`.
+
+The runtime finds what a frame holds in the GC information of its code. Where
+neither the dump nor the module's file holds it, as a Windows heap dump holds
+only the first bytes of it for most code compiled while the process ran, the
+runtime reports nothing the frame holds, and the frame's `rootsNote` is
+`gc-information-missing`: the frame may hold objects all the same. For every
+other frame `rootsNote` is null. DumpMiner reads the GC information of x64 and
+Arm64 code.
 
 The runtime's walk stops at 4,096 frames: a stack that overflowed holds hundreds
 of thousands, and the innermost show the recursion. The report then lists those
@@ -1670,12 +1676,15 @@ the objects on a shortest chain from that object to this one, both counted. The
 stack's own chain is the shortest of them. The slots are the references the
 runtime reports for the frames. The heap walk scans every word of a stack, so it
 can find that a stack reaches the object only through a word no frame reports,
-such as a stale one; that stack then lists no slots. When the
+such as a stale one; that stack then lists no slots. `unreportedFrames` lists
+the frames the runtime reports nothing of, whose `rootsNote` on `stack` is
+`gc-information-missing`: any of them may hold the object, so a stack with no
+slots may hold it through one of them rather than through a stale word. When the
 frames' references were not read, `stackSlotsNote` says why, as `rootsNote` of
-`stack` does. A slot of the frame the thread runs, stopped where the runtime
-never stops it for a garbage collection, has `rootsNote`
-`stopped-outside-safe-point`, as the frame on `stack` does: the slot may be
-wrong.
+`stack` does, and `unreportedFrames` is null. A slot of the frame the thread
+runs, stopped where the runtime never stops it for a garbage collection, has
+`rootsNote` `stopped-outside-safe-point`, as the frame on `stack` does: the slot
+may be wrong.
 
 The corpus tests check the slots against SOS `gcroot` for objects the frames of
 each corpus dump hold: every slot `gcroot` lists is listed, with a chain no

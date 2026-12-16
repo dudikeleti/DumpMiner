@@ -82,7 +82,8 @@
         "signature": "0638fcbf1b59c037",
         "thread": null,
         "stackSlots": null,
-        "stackSlotsNote": null
+        "stackSlotsNote": null,
+        "unreportedFrames": null
       },
       {
         "root": {
@@ -135,7 +136,8 @@
             "length": 2
           }
         ],
-        "stackSlotsNote": null
+        "stackSlotsNote": null,
+        "unreportedFrames": []
       }
     ]
   }

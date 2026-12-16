@@ -95,14 +95,21 @@ public sealed record RootPath
     /// reports it, to an object from which the object can be reached, innermost frame first, as SOS's <c>gcroot</c> lists
     /// them; the chain in <see cref="Steps"/> starts at the nearest. Empty when no frame reports one: the scan of the stack
     /// found the reference in a word no frame reports, such as a value a frame no longer uses, and a garbage collection
-    /// can free the object. Null for other roots, and when the frames' references were not read, as
-    /// <see cref="StackSlotsNote"/> says. On a stack the runtime's walk stopped at 4096 frames, as one that overflowed,
-    /// only the slots of the frames read.
+    /// can free the object, unless a frame of <see cref="UnreportedFrames"/> holds it. Null for other roots, and when the
+    /// frames' references were not read, as <see cref="StackSlotsNote"/> says. On a stack the runtime's walk stopped at
+    /// 4096 frames, as one that overflowed, only the slots of the frames read.
     /// </summary>
     public required IReadOnlyList<StackRootSlot>? StackSlots { get; init; }
 
     /// <summary>Why <see cref="StackSlots"/> is null for a thread's stack; null otherwise.</summary>
     public required StackRootsNote? StackSlotsNote { get; init; }
+
+    /// <summary>
+    /// For a thread's stack, the frames the runtime reports nothing of, as neither the dump nor the module's file holds
+    /// the GC information of their code, numbered as a stack report numbers them: any of them may hold a reference that
+    /// reaches the object. Empty when the runtime reports every frame; null where <see cref="StackSlots"/> is.
+    /// </summary>
+    public required IReadOnlyList<int>? UnreportedFrames { get; init; }
 }
 
 /// <summary>A reference to an object that a frame of a thread's stack holds, and how far the object it searched for is from it.</summary>

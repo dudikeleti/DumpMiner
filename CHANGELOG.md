@@ -49,7 +49,11 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
 - `method` reads where the GC information lets the runtime stop the code for a
   garbage collection (safe points and interruptible ranges), and `stack` and
   `roots` mark the frame a thread was stopped in elsewhere, as in a prolog or an
-  epilog, where the references the runtime reports for it may be wrong.
+  epilog, where the references the runtime reports for it may be wrong. They also
+  mark the frames whose GC information neither the dump nor the module's file
+  holds, as on a Windows heap dump, of which the runtime reports nothing, and
+  `roots` no longer says an object such a frame may hold can be freed. GC
+  information missing from a heap dump is read from the module's file.
 - Memory: `memory` shows where the process's memory goes, each byte counted
   once; `retained` shows what keeps the heap alive, by root and by owner;
   `whatif` shows what removing some references would free; `diff` compares
