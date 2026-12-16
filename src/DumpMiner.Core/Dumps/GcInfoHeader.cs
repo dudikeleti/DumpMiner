@@ -184,16 +184,17 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
     }
 
     /// <summary>
-    /// The GC information of the native code that holds <paramref name="address"/>, read through the runtime's data
-    /// access library, and the address's offset in that code; null where the address is in no managed method's code, the
-    /// dump lacks the information, or its format is not read (x86 code, or a runtime of unknown version).
+    /// The GC information of the native code that holds <paramref name="address"/>, found through the runtime's data
+    /// access library and read as it reads it, from the dump or from the module's file, and the address's offset in that
+    /// code; null where the address is in no managed method's code, neither holds the information, or its format is not
+    /// read (x86 code, or a runtime of unknown version).
     /// </summary>
     /// <param name="session">The open dump.</param>
     /// <param name="runtime">The runtime whose code it is.</param>
     /// <param name="address">An address in the code.</param>
     public static (GcInfoHeader Header, uint Offset)? Of(DumpSession session, ClrRuntime runtime, ulong address)
     {
-        if (session.Dac?.CodeHeaderAt(address) is not { } code || HoldsReturnKind(session, runtime) is not { } returnKind)
+        if (session.Dac is not { } dac || dac.CodeHeaderAt(address) is not { } code || HoldsReturnKind(session, runtime) is not { } returnKind)
         {
             return null;
         }
@@ -203,7 +204,7 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
         uint? offset = address >= code.Start && address - code.Start < hotSize ? (uint)(address - code.Start)
             : code.ColdSize > 0 && address >= code.ColdStart && address - code.ColdStart < code.ColdSize ? hotSize + (uint)(address - code.ColdStart)
             : null;
-        return offset is { } at && Read(runtime.DataTarget.DataReader.Read, code.GCInfo, runtime.DataTarget.DataReader.Architecture, returnKind) is { } header
+        return offset is { } at && Read(dac.Read, code.GCInfo, runtime.DataTarget.DataReader.Architecture, returnKind) is { } header
             ? (header, at)
             : null;
     }

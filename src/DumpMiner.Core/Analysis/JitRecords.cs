@@ -61,7 +61,7 @@ internal sealed record JitRecords(
                 _ => null,
             },
             Hex.Address(header.GCInfo),
-            StopPoints(session, runtime, header, out string? stopPointsNote),
+            StopPoints(session, dac, runtime, header, out string? stopPointsNote),
             stopPointsNote);
         const string HeaderMissing = "The dump lacks the header the runtime keeps of the method's native code.";
         if (dac.ExceptionClauses(start) is not { } clauses)
@@ -128,7 +128,7 @@ internal sealed record JitRecords(
 
     // Where the code's GC information lets the runtime stop it, at addresses of the code: offsets count through it as if
     // its rarely run part followed the rest at once, so a range across the end of the hot part is split in two.
-    private static GCStopPoints? StopPoints(DumpSession session, ClrRuntime runtime, DacCodeHeader header, out string? note)
+    private static GCStopPoints? StopPoints(DumpSession session, DacProcess dac, ClrRuntime runtime, DacCodeHeader header, out string? note)
     {
         Architecture architecture = runtime.DataTarget.DataReader.Architecture;
         if (architecture is not (Architecture.X64 or Architecture.Arm64))
@@ -143,9 +143,9 @@ internal sealed record JitRecords(
             return null;
         }
 
-        if (GcInfoHeader.Read(runtime.DataTarget.DataReader.Read, header.GCInfo, architecture, returnKind) is not { } gc)
+        if (GcInfoHeader.Read(dac.Read, header.GCInfo, architecture, returnKind) is not { } gc)
         {
-            note = "The dump lacks the GC information, or it does not read as GC information.";
+            note = "Neither the dump nor the module's file holds the GC information, or it does not read as GC information.";
             return null;
         }
 

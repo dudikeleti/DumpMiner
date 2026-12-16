@@ -32,6 +32,7 @@ public sealed class GcStopPointTests
         Assert.NotNull(GcInfoHeader.HoldsReturnKind(session, runtime));
         IDataReader memory = runtime.DataTarget.DataReader;
         int atSafePoints = 0;
+        List<string> unread = [];
         foreach (ClrThread thread in runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
         {
             if (ThreadRegisters.Pointers(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not var (ip, sp))
@@ -44,7 +45,14 @@ public sealed class GcStopPointTests
             foreach (ThreadFrame frame in frames.Where(f => f.Kind == FrameKind.Managed && f.Method?.MethodDesc is not null))
             {
                 ulong at = Convert.ToUInt64(frame.InstructionPointer, 16);
-                var (gc, offset) = GcInfoHeader.Of(session, runtime, at) ?? throw new Xunit.Sdk.XunitException($"Thread {thread.ManagedThreadId}, frame {frame.Index} ({frame.Name} at {frame.InstructionPointer}): no GC information read.");
+                // A Windows heap dump lacks the GC information of code compiled while the process ran, which no file holds.
+                if (GcInfoHeader.Of(session, runtime, at) is not var (gc, offset))
+                {
+                    Assert.Null(frame.RootsNote);
+                    unread.Add(frame.Name);
+                    continue;
+                }
+
                 bool running = (at, Convert.ToUInt64(frame.StackPointer, 16)) == (ip, sp);
                 string where = $"thread {thread.ManagedThreadId}, frame {frame.Index} ({frame.Name}) at +0x{offset:x}: safe points [{string.Join(' ', gc.SafePoints.Select(p => p.ToString("x")))}], ranges [{string.Join(' ', gc.InterruptibleRanges.Select(r => $"{r.Start:x}-{r.End:x}"))}]";
                 if (running)
@@ -72,6 +80,7 @@ public sealed class GcStopPointTests
         }
 
         // The safe points read are return addresses: frames that wait for a call stand at them.
-        Assert.True(atSafePoints > 0, "No frame waits at a safe point.");
+        Assert.True(atSafePoints > 0, $"No frame waits at a safe point; the GC information of {unread.Count} frames was not read: {string.Join(", ", unread.Distinct())}.");
+        Assert.True(unread.Count == 0 || OperatingSystem.IsWindows(), $"The GC information of {string.Join(", ", unread.Distinct())} was not read.");
     }
 }
