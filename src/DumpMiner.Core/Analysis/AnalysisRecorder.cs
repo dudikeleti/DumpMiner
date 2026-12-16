@@ -21,7 +21,6 @@ public sealed class AnalysisRecorder
     private readonly TimeProvider _time;
     private readonly long _started;
     private readonly double _openMs;
-    private readonly HeapState _heap;
     private readonly bool _hasRuntime;
     private readonly List<RuleRun> _runs = [];
     private readonly List<Finding> _findings = [];
@@ -41,7 +40,6 @@ public sealed class AnalysisRecorder
         _time = time;
         _started = started;
         _openMs = openMs;
-        _heap = HeapState.Of(dump);
         _hasRuntime = dump.Runtimes.Any(r => r.Error is null);
     }
 
@@ -95,7 +93,7 @@ public sealed class AnalysisRecorder
         }
 
         _firstVerdictMs ??= Elapsed();
-        return new StageCompleted(rule.Cost, VerdictBuilder.Build(_findings, _runs, _heap));
+        return new StageCompleted(rule.Cost, VerdictBuilder.Build(_findings, _runs, _dump));
     }
 
     /// <summary>The report, once every rule has an outcome.</summary>
@@ -114,7 +112,7 @@ public sealed class AnalysisRecorder
             Tool = ToolInfo.Current,
             Dump = _dump,
             Status = !_hasRuntime ? AnalysisStatus.Failed : partial ? AnalysisStatus.Partial : AnalysisStatus.Complete,
-            Verdict = _hasRuntime ? VerdictBuilder.Build(_findings, _runs, _heap) : VerdictBuilder.NotAnalyzed(_dump),
+            Verdict = _hasRuntime ? VerdictBuilder.Build(_findings, _runs, _dump) : VerdictBuilder.NotAnalyzed(_dump),
             Findings = _hasRuntime ? _findings : [],
             Links = _hasRuntime ? _links : [],
             Evidence = _hasRuntime ? _evidence : Empty,

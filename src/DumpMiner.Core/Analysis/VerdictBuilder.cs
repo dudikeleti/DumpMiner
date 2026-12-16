@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using DumpMiner.Dumps;
+using static DumpMiner.Reporting.MarkdownReportWriter;
 
 namespace DumpMiner.Analysis;
 
@@ -14,6 +15,9 @@ internal static class VerdictBuilder
     private const string Dac = "the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with";
 
     private const string NotTheDump = "This is not a problem with the dump.";
+
+    // The same for a runtime other than the one the rules analysed.
+    private const string ItsDac = "its DAC, the file DumpMiner reads it with,";
 
     public static Verdict NotAnalyzed(DumpSummary dump)
     {
@@ -37,6 +41,8 @@ internal static class VerdictBuilder
             { ErrorCode: RuntimeOpenError.DacSignatureRejected } => $"The dump was not analysed: {Dac}, failed the signature check, so DumpMiner did not load it. {NotTheDump}",
             { ErrorCode: RuntimeOpenError.CrossPlatform } => $"The dump was not analysed: it comes from another operating system, and {Dac}, runs only there. Analyse it on that operating system.",
             { ErrorCode: RuntimeOpenError.CrossArchitecture } runtime => CrossArchitecture(dump, runtime.Kind),
+            { ErrorCode: RuntimeOpenError.NoManagedHeap } =>
+                "The dump was not analysed: the .NET runtime in it has no managed heap that DumpMiner could read. Either the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages its memory; if the process was already running .NET code, capture the dump again.",
             { Error: var error } => $"The dump could not be analysed: no .NET runtime in it could be opened ({error!.TrimEnd('.')}).",
         };
         return new Verdict { Kind = VerdictKind.NotAnalyzed, Text = text, FindingIds = [] };
@@ -69,15 +75,17 @@ internal static class VerdictBuilder
         return $"The dump was not analysed: its process ran as {architecture}, and DumpMiner reads the .NET runtime in it only with a DAC, a file of the .NET build that runs as DumpMiner itself does and reads {architecture}; none was found for this build. {NotTheDump} {instead}";
     }
 
-    public static Verdict Build(IReadOnlyList<Finding> findings, IReadOnlyList<RuleRun> runs, HeapState heap)
+    /// <summary>The verdict on <paramref name="dump"/>, whose first runtime that opened the rules analysed.</summary>
+    public static Verdict Build(IReadOnlyList<Finding> findings, IReadOnlyList<RuleRun> runs, DumpSummary dump)
     {
-        Undecided? undecided = Undecided.Of(runs, heap);
+        Undecided? undecided = Undecided.Of(runs, HeapState.Of(dump));
+        string scope = Scope(dump);
         if (findings.Count == 0)
         {
             string tally = Tally(runs);
             return undecided is { Clause: var clause, Remedy: var remedy }
-                ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. No known problem was found, but {clause}. {tally}{remedy}", FindingIds = [] }
-                : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the checks look for were checked, so this does not show that the process is healthy.", FindingIds = [] };
+                ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. No known problem was found, but {clause}. {tally}{remedy}{scope}", FindingIds = [] }
+                : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the checks look for were checked, so this does not show that the process is healthy.{scope}", FindingIds = [] };
         }
 
         Finding best = findings
@@ -93,7 +101,7 @@ internal static class VerdictBuilder
             1 => " There is 1 other finding.",
             int n => string.Create(CultureInfo.InvariantCulture, $" There are {n} other findings."),
         };
-        string rest = undecided is { Clause: var undecidedClause, Remedy: var undecidedRemedy } ? $"{others} {undecidedClause}.{undecidedRemedy}" : others;
+        string rest = (undecided is { Clause: var undecidedClause, Remedy: var undecidedRemedy } ? $"{others} {undecidedClause}.{undecidedRemedy}" : others) + scope;
 
         return best switch
         {
@@ -124,6 +132,37 @@ internal static class VerdictBuilder
         string ruled = string.Create(CultureInfo.InvariantCulture, $"Ruled out {ruledOut} of {runs.Count} checks");
         return rest.Count == 0 ? $"{ruled}." : $"{ruled}; {string.Join(", and ", rest)}.";
     }
+
+    // The rules analyse one runtime, and a verdict that does not say which would pass for the whole process: with more
+    // than one, it names the one they checked and says what became of each other one.
+    private static string Scope(DumpSummary dump)
+    {
+        if (dump.Runtimes.Count < 2 || dump.Runtimes.Index().FirstOrDefault(r => r.Item.Error is null) is not (var analysed, { } checkedRuntime))
+        {
+            return string.Empty;
+        }
+
+        IEnumerable<string> others = dump.Runtimes.Index().Where(r => r.Index != analysed).Select(r => $" The process also loaded {RuntimeName(r.Item)}, {Unchecked(r.Item)}.");
+        return $" The rules checked only {RuntimeName(checkedRuntime)}.{string.Concat(others)}";
+    }
+
+    private static string Unchecked(RuntimeSummary runtime) => runtime switch
+    {
+        { Error: null } => "which they do not check",
+        // The DAC answers alike for a runtime that never started and for one whose memory the dump lacks, so the text
+        // gives both.
+        { ErrorCode: RuntimeOpenError.NoManagedHeap } =>
+            "which has no managed heap that DumpMiner could read: either it was loaded but not started, or not finished starting, when the dump was written, or the dump lacks or damages its memory",
+        { ErrorCode: RuntimeOpenError.CrossPlatform } => $"which DumpMiner could not read, because {ItsDac} runs only on the operating system the dump comes from",
+        { ErrorCode: RuntimeOpenError.CrossArchitecture } => $"which DumpMiner could not read, because {ItsDac} cannot run in this process, which has another architecture",
+        { ErrorCode: RuntimeOpenError.DacNotFound } => $"which DumpMiner could not read, because neither this machine nor the symbol servers have {ItsDac.TrimEnd(',')}",
+        { ErrorCode: RuntimeOpenError.DacUnavailableOffline } => $"which DumpMiner could not read, because this machine does not have {ItsDac} and downloads are off",
+        { ErrorCode: RuntimeOpenError.DacFetchFailed } => $"which DumpMiner could not read, because {ItsDac} could not be downloaded, or its downloaded copy could not be used",
+        { ErrorCode: RuntimeOpenError.DacSignatureRejected } => $"which DumpMiner could not read, because {ItsDac} failed the signature check",
+        { ErrorCode: RuntimeOpenError.RuntimeNotIdentified } => "which DumpMiner could not read, because the dump does not record its .NET build, so its DAC could not be found",
+        { ErrorCode: RuntimeOpenError.DumpTruncated } => "which DumpMiner did not read, because the dump file is shorter than its own headers describe",
+        { Error: var error } => $"which DumpMiner could not read: {ItsDac} could not open it ({error!.TrimEnd('.')})",
+    };
 
     private static bool SameSubjects(Finding a, Finding b) =>
         a.Subjects.Count > 0 && a.Subjects.ToHashSet().SetEquals(b.Subjects);
