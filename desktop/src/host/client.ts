@@ -546,9 +546,10 @@ export class HostClient {
         return { result, dispose };
     }
 
-    // Lines go out one at a time, so a cancel never overtakes the request it cancels.
+    // Lines go out one at a time, so a cancel never overtakes the request it cancels. A line whose turn comes after the
+    // host was stopped stays here: a host started after it, as for other settings, must not get it.
     #send(line: string): Promise<void> {
-        const sent = this.#sending.then(() => this.#transport.send(line));
+        const sent = this.#sending.then(() => (this.#closed === null ? this.#transport.send(line) : Promise.reject(this.#closed)));
         this.#sending = sent.catch(() => undefined);
         return sent;
     }

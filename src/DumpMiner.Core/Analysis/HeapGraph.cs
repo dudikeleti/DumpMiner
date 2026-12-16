@@ -1117,7 +1117,9 @@ internal sealed class HeapGraph
     /// True when the garbage collector finds no references on a thread's stack or in its registers, so a word there that
     /// holds the address of an object is left from earlier work: the thread is in preemptive mode, in which it runs no
     /// code that holds references, <paramref name="frames"/>, its stack, has no managed method and no runtime frame that
-    /// reports references, and the runtime's native code protects no object for it. Such are the garbage collector's
+    /// reports references, no exception is in flight on it, and the runtime's native code protects no object for it. A
+    /// thread that throws runs managed code even where its walk shows none, as on a stack that overflowed, which the .NET
+    /// 10 runtime on Windows walks no further than its handler's transition frame. Such are the garbage collector's
     /// background thread and an idle finalizer or tiered compilation thread, which wait in the runtime's native code. The
     /// collector reports a thread's references from its managed frames and runtime frames, as SOS's <c>gcroot</c> reads
     /// them, and from the objects the runtime's native code protects in a chain of its own, which only .NET 11 publishes
@@ -1127,6 +1129,7 @@ internal sealed class HeapGraph
     internal static bool HoldsNoReferences(ClrThread thread, IEnumerable<ClrStackFrame> frames, int? protectedObjectsOffset) =>
         thread.GCMode == GCMode.Preemptive &&
         frames.All(static frame => frame.Kind == ClrStackFrameKind.Runtime ? frame.FrameName == ThreadStartFrame : frame.Kind != ClrStackFrameKind.ManagedMethod && frame.Method is null) &&
+        thread.CurrentException is null &&
         (protectedObjectsOffset is not { } offset ||
             (thread.Runtime.DataTarget.DataReader.ReadPointer(thread.Address + (ulong)offset, out ulong chain) && chain == 0));
 

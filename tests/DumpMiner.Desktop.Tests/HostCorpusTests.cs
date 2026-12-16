@@ -392,11 +392,11 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         await host.ErrorLineAsync(EngineProtocol.HangOnVariable, TimeSpan.FromMinutes(1));
         Task<JsonElement> types = host.AnswerAsync(await host.SendAsync("types", new { handle }));
 
-        int thread = locks.GetProperty("locks")[0].GetProperty("owner").GetProperty("managedThreadId").GetInt32();
+        int thread = locks.GetProperty("locks").GetProperty("items")[0].GetProperty("owner").GetProperty("managedThreadId").GetInt32();
         JsonElement threads = await host.ResultAsync("threads", new { handle });
         JsonElement stack = await host.ResultAsync("stack", new { handle, thread });
         JsonElement locksAgain = await host.ResultAsync("locks", new { handle });
-        string address = locks.GetProperty("locks")[0].GetProperty("lockObject").GetProperty("address").GetString()!;
+        string address = locks.GetProperty("locks").GetProperty("items")[0].GetProperty("lockObject").GetProperty("address").GetString()!;
         JsonElement lockObject = await host.ResultAsync("object", new { handle, address });
 
         Assert.Equal("complete", threads.GetProperty("status").GetString());

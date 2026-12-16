@@ -609,6 +609,7 @@ public sealed class McpCompatibilityTests
                     }),
                     ThreadNote = null,
                     Page = new Page { Total = 14, Truncated = true, NextCursor = "c1" },
+                    TotalIsLowerBound = false,
                     Frames =
                     [
                         redactor.Frame(new ThreadFrame
