@@ -83,6 +83,10 @@
           "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
         },
         {
+          "const": "resource-limit",
+          "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
+        },
+        {
           "type": "null"
         }
       ],

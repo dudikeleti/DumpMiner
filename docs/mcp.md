@@ -451,15 +451,22 @@ inside an engine process, or make it loop. `analyze_dump` then returns a partial
 the rules that finished (see [rule outcomes](analysis-report.md#rule-outcomes)),
 other calls return `engine-crashed`, or `time-limit` for a loop, and the server
 keeps serving the other dumps. When ClrMD fails on a damaged part of the dump
-instead, the call returns `dump-unreadable`, and other calls may still work.
+instead, the call returns `dump-unreadable`, and other calls may still work. A
+dump file cut short opens with its runtime's `errorCode` `dump-truncated`, and
+`analyze_dump` reports it as not analysed; `open_dump` fails with
+`dump-truncated` when even the headers are cut (see
+[Opening dumps](dump-access.md#incomplete-and-other-files)). A call that runs out
+of memory returns `resource-limit`, whose hint says what helps: it is a limit of
+the machine, not a bug.
 `close_dump` ends a dump's engine without waiting for the request it serves,
-which then fails with `unknown-handle`. CI calls the tools on 53 truncated and
+which then fails with `unknown-handle`. CI calls the tools on 58 truncated and
 corrupted copies of corpus dumps through one server (`get_object` and
 `find_roots` on the first object of a cited path, `list_objects` of the largest
 type, `what_if` on the largest owner,
 `diff_dumps` of the dump with itself),
 and checks that each call returns a result or an error report other than
-`internal-error`, and that the server outlives them all.
+`internal-error`, that `open_dump` never blames its arguments
+(`invalid-arguments`), and that the server outlives them all.
 
 ## For agent authors
 

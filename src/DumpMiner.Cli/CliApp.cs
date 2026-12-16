@@ -61,6 +61,9 @@ internal sealed partial class CliApp
     private readonly Func<string, string?> _environment;
     private readonly AnalysisRunner _runner = AnalysisRunner.CreateDefault();
 
+    // The command being run, for the messages of errors that only the top level catches.
+    private string _command = string.Empty;
+
     private CliApp(TextWriter output, TextWriter error, Func<string, string?> environment, CancellationToken cancellationToken)
     {
         _output = output;
@@ -283,6 +286,7 @@ internal sealed partial class CliApp
 
         RuleCost MaxCost(ParseResult parse) => parse.GetRequiredValue(maxCostOption) == "stacks" ? RuleCost.Stacks : RuleCost.Heap;
 
+        _command = parsed.CommandResult.Command.Name;
         try
         {
             // DumpMiner's own Ctrl+C handling, in Program, lets a cancelled analysis finish writing its report.
@@ -293,6 +297,11 @@ internal sealed partial class CliApp
                 EnableDefaultExceptionHandler = false,
                 ProcessTerminationTimeout = null,
             });
+        }
+        catch (Exception ex) when (OutOfResources.Error(ex, $"it ran the {_command} command") is { } limit)
+        {
+            _error.WriteLine(ex);
+            return Fail(limit.Code, limit.Message, limit.Hint, json);
         }
         catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
         {
@@ -327,6 +336,7 @@ internal sealed partial class CliApp
         DumpSummary summary;
         try
         {
+            OutOfMemoryHook();
             summary = DumpInspector.Summarize(dump.FullName, options, _cancellationToken);
         }
         catch (Exception ex) when (IsOpenFailure(ex))
@@ -687,9 +697,21 @@ internal sealed partial class CliApp
 
     private bool IsOpenFailure(Exception ex) => ex is OperationCanceledException ? _cancellationToken.IsCancellationRequested : DumpSession.IsUnreadable(ex);
 
-    private int OpenFailed(FileInfo dump, Exception ex, bool json) => ex is OperationCanceledException
-        ? Fail(ErrorCode.Cancelled, "Cancelled while the dump was being opened.", null, json, Incomplete)
-        : Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json);
+    private int OpenFailed(FileInfo dump, Exception ex, bool json) => ex switch
+    {
+        OperationCanceledException => Fail(ErrorCode.Cancelled, "Cancelled while the dump was being opened.", null, json, Incomplete),
+        DumpFileException file => Fail(file.Code, $"Cannot read {dump.FullName}. {file.Message}", file.Hint, json),
+        _ => Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json),
+    };
+
+    /// <summary>Runs out of memory when the test hook <see cref="EngineProtocol.OutOfMemoryOnVariable"/> names this command.</summary>
+    private void OutOfMemoryHook()
+    {
+        if (_environment(EngineProtocol.OutOfMemoryOnVariable) == _command)
+        {
+            throw new InsufficientMemoryException($"{EngineProtocol.OutOfMemoryOnVariable} asked DumpMiner to run out of memory on {_command}.");
+        }
+    }
 
     private int Fail(ErrorCode code, string message, string? hint, bool json, int exitCode = UsageError)
     {
@@ -843,6 +865,8 @@ internal sealed partial class CliApp
         RuntimeOpenError.DacFetchFailed => "The notes below say which server failed, which file was rejected or which cached copy could not be used. Check the network or proxy, or pass the matching DAC with --dac.",
         RuntimeOpenError.DacSignatureRejected => "If the DAC comes from a trusted source, run again with --no-verify-dac-signature.",
         RuntimeOpenError.DacNotFound => "Pass the DAC of this exact runtime build with --dac, or add the symbol server that publishes it with --symbol-server.",
+        RuntimeOpenError.RuntimeNotIdentified => "The dump is probably damaged. Pass the DAC of the same .NET build with --dac to analyse it anyway.",
+        RuntimeOpenError.DumpTruncated => DumpFileException.TruncatedHint,
         _ => null,
     };
 
