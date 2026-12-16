@@ -345,7 +345,32 @@
                   },
                   {
                     "const": "struct",
-                    "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                    "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "structNote": {
+                "description": "Why the fields of a struct field are not listed, for a field of kind struct; null for any other field. The fields of every other struct a field holds are listed in its place, as field.inner.",
+                "oneOf": [
+                  {
+                    "const": "no-fields",
+                    "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+                  },
+                  {
+                    "const": "too-deep",
+                    "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+                  },
+                  {
+                    "const": "type-not-described",
+                    "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+                  },
+                  {
+                    "const": "not-located",
+                    "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+                  },
+                  {
+                    "type": "null"
                   }
                 ],
                 "x-dumpminer-open": true
@@ -386,6 +411,7 @@
               "offset",
               "token",
               "kind",
+              "structNote",
               "value",
               "enumMember",
               "address",
@@ -441,7 +467,32 @@
                   },
                   {
                     "const": "struct",
-                    "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                    "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "structNote": {
+                "description": "Why the fields of a struct field are not listed, for a field of kind struct; null for any other field. The fields of every other struct a field holds are listed in its place, as field.inner.",
+                "oneOf": [
+                  {
+                    "const": "no-fields",
+                    "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+                  },
+                  {
+                    "const": "too-deep",
+                    "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+                  },
+                  {
+                    "const": "type-not-described",
+                    "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+                  },
+                  {
+                    "const": "not-located",
+                    "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+                  },
+                  {
+                    "type": "null"
                   }
                 ],
                 "x-dumpminer-open": true
@@ -482,6 +533,7 @@
               "offset",
               "token",
               "kind",
+              "structNote",
               "value",
               "enumMember",
               "address",
@@ -591,7 +643,7 @@
                       },
                       {
                         "const": "struct",
-                        "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                        "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
                       }
                     ],
                     "x-dumpminer-open": true
@@ -625,7 +677,7 @@
                     ]
                   },
                   "fields": {
-                    "description": "The fields of a struct element; null for other elements.",
+                    "description": "The fields of a struct element, none for a struct without fields; null for other elements, and when StructNote says why they were not read.",
                     "type": [
                       "array",
                       "null"
@@ -676,7 +728,32 @@
                             },
                             {
                               "const": "struct",
-                              "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                              "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        },
+                        "structNote": {
+                          "description": "Why the fields of a struct field are not listed, for a field of kind struct; null for any other field. The fields of every other struct a field holds are listed in its place, as field.inner.",
+                          "oneOf": [
+                            {
+                              "const": "no-fields",
+                              "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+                            },
+                            {
+                              "const": "too-deep",
+                              "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+                            },
+                            {
+                              "const": "type-not-described",
+                              "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+                            },
+                            {
+                              "const": "not-located",
+                              "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+                            },
+                            {
+                              "type": "null"
                             }
                           ],
                           "x-dumpminer-open": true
@@ -717,12 +794,38 @@
                         "offset",
                         "token",
                         "kind",
+                        "structNote",
                         "value",
                         "enumMember",
                         "address",
                         "objectType"
                       ]
                     }
+                  },
+                  "structNote": {
+                    "description": "Why Fields lists nothing, for a struct element: its type has no fields (no-fields, with Fields empty), the dump does not describe its type, or the runtime does not say where the elements are; null when the fields are listed, and for other elements.",
+                    "oneOf": [
+                      {
+                        "const": "no-fields",
+                        "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+                      },
+                      {
+                        "const": "too-deep",
+                        "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+                      },
+                      {
+                        "const": "type-not-described",
+                        "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+                      },
+                      {
+                        "const": "not-located",
+                        "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
                   }
                 },
                 "required": [
@@ -732,7 +835,8 @@
                   "enumMember",
                   "address",
                   "objectType",
-                  "fields"
+                  "fields",
+                  "structNote"
                 ]
               },
               "right": {
@@ -759,7 +863,7 @@
                       },
                       {
                         "const": "struct",
-                        "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                        "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
                       }
                     ],
                     "x-dumpminer-open": true
@@ -793,8 +897,33 @@
                     ]
                   },
                   "fields": {
-                    "description": "The fields of a struct element; null for other elements.",
+                    "description": "The fields of a struct element, none for a struct without fields; null for other elements, and when StructNote says why they were not read.",
                     "$ref": "#/properties/elements/properties/items/items/properties/left/properties/fields"
+                  },
+                  "structNote": {
+                    "description": "Why Fields lists nothing, for a struct element: its type has no fields (no-fields, with Fields empty), the dump does not describe its type, or the runtime does not say where the elements are; null when the fields are listed, and for other elements.",
+                    "oneOf": [
+                      {
+                        "const": "no-fields",
+                        "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+                      },
+                      {
+                        "const": "too-deep",
+                        "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+                      },
+                      {
+                        "const": "type-not-described",
+                        "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+                      },
+                      {
+                        "const": "not-located",
+                        "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
                   }
                 },
                 "required": [
@@ -804,7 +933,8 @@
                   "enumMember",
                   "address",
                   "objectType",
-                  "fields"
+                  "fields",
+                  "structNote"
                 ]
               },
               "equal": {

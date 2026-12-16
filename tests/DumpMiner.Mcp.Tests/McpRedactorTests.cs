@@ -131,5 +131,5 @@ public sealed class McpRedactorTests
     }
 
     private static ArrayElement Element(int index, string value) =>
-        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null };
+        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null, StructNote = null };
 }

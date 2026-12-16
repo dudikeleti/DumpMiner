@@ -288,7 +288,7 @@ public static class MarkdownStackWriter
     {
         ObjectValueKind.Reference => field.Address ?? "null",
         ObjectValueKind.Value => field.Value is { } value ? Escape(field.EnumMember is { } member ? $"{value} ({member})" : value) : "not read",
-        _ => "struct",
+        _ => MarkdownObjectWriter.StructText(field.StructNote),
     };
 
     private static void WriteFooter(StackReport report, TextWriter writer)
