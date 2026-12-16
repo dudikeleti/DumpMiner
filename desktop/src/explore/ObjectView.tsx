@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport, StackRootSlot } from '../host/protocol';
-import { Frames, GcRootSos, PathSignature, Sos } from '../report/Evidence';
+import { EXCEPTION_FRAME_ADDRESSES, Frames, GcRootSos, PathSignature, Sos } from '../report/Evidence';
 import { bytes, count, hresult, plural, rootKind, rootName } from '../report/format';
 import { TypeName, useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
@@ -967,13 +967,7 @@ function ExceptionPart({ exception }: { exception: ObjectException }) {
                 <>
                     <h4>Where it was thrown</h4>
                     <Frames frames={exception.frames} total={exception.frameCount} lowerBound={exception.frameCountIsLowerBound} />
-                    {expert && (
-                        <p className="small mute">
-                            Each address is a byte before the one the runtime recorded, which SOS&apos;s pe prints, unless the runtime already moved it back:
-                            for a call, whose recorded address is where the frame goes on once it returns, that puts it inside the call, in the frame&apos;s own
-                            method.
-                        </p>
-                    )}
+                    {expert && <p className="small mute">{EXCEPTION_FRAME_ADDRESSES}</p>}
                 </>
             )}
             {inner.length > 0 && (

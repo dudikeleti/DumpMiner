@@ -94,6 +94,18 @@ describe('the expert view', () => {
         expect(staticRootSos({ kind: 'static-field', name: 'Shop.Registry<Shop.Order>.All' })?.commands).toEqual([]);
     });
 
+    it("says, under pe, that an exception's frame addresses are a byte before pe's", () => {
+        setExpert(true);
+        expect(body('E6')).toContain(
+            '<code>pe 0x7f5000</code><p class="mute">Each frame&#x27;s address is a byte before the one the runtime recorded, which SOS&#x27;s pe prints, unless the runtime already moved it back',
+        );
+        const unthrown = {
+            ...evidence('E6'),
+            exception: { ...(evidence('E6') as Extract<Evidence, { kind: 'exception' }>).exception, frames: [], innerException: null },
+        } as Evidence;
+        expect(renderToStaticMarkup(<EvidenceBody evidence={unthrown} />)).not.toContain('a byte before');
+    });
+
     it('shows the check IDs, with the expert view off, when their own setting is on', () => {
         setShowCheckIds(true);
         const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);

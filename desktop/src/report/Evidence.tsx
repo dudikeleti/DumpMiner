@@ -408,6 +408,10 @@ export function Sos({ commands, where, note }: { commands: readonly string[]; wh
 export const THREAD_STATIC_LIVE =
     "SOS's -live and -dead do not follow thread-static fields: an object that only a thread-static field keeps alive is live here and dead to SOS, so SOS can count fewer live objects and more dead ones.";
 
+/** How the frames of an exception's stack differ from those SOS's pe prints, for wherever the expert view shows them. */
+export const EXCEPTION_FRAME_ADDRESSES =
+    "Each frame's address is a byte before the one the runtime recorded, which SOS's pe prints, unless the runtime already moved it back: for a call, whose recorded address is where the frame goes on once it returns, that puts it inside the call, in the frame's own method.";
+
 interface Root {
     readonly kind: string;
     readonly name: string | null;
@@ -497,7 +501,9 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         </p>
                     )}
                     <ExceptionChain exception={evidence.exception} />
-                    {expert && <Sos commands={[`pe ${evidence.exception.address}`]} />}
+                    {expert && (
+                        <Sos commands={[`pe ${evidence.exception.address}`]} {...(hasFrames(evidence.exception) ? { note: EXCEPTION_FRAME_ADDRESSES } : {})} />
+                    )}
                 </>
             );
         case 'lock-table':
@@ -861,6 +867,9 @@ function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
 }
 
 type ExceptionInfo = Of<'exception'>['exception'];
+
+const hasFrames = (exception: ExceptionInfo['innerException']): boolean =>
+    exception !== null && (exception.frames.length > 0 || hasFrames(exception.innerException));
 
 function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
     const expert = useExpert();
