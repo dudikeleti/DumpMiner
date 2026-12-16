@@ -973,12 +973,16 @@ public sealed class CorpusLabelTests
             case "regex-scan":
                 {
                     // One thread runs the program's scan inside a match of the feed, which is as long as the facts say, unless its
-                    // stack stopped in a stub of the runtime.
+                    // stack stopped in a stub of the runtime. On Windows, the thread's stack roots name no runner in about one
+                    // snapshot in six, wherever in the match it stopped; the feed's runner on the heap is then checked alone.
                     ClrThread thread = dump.Thread(facts["scanThread"]!.GetValue<int>());
                     if (OpenDump.Frames(thread).Count > 0)
                     {
                         AssertInRegexMatch(thread, facts["scanMethod"]!.GetValue<string>());
-                        Assert.Equal(facts["inputLength"]!.GetValue<int>(), RegexRunnerOf(thread).ReadField<int>("runtextend"));
+                        if (RegexRunnersOf(thread).FirstOrDefault() is { IsNull: false } runner)
+                        {
+                            Assert.Equal(facts["inputLength"]!.GetValue<int>(), runner.ReadField<int>("runtextend"));
+                        }
                     }
 
                     Assert.Single(dump.AllObjects(), o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType) && o.ReadField<int>("runtextend") == facts["inputLength"]!.GetValue<int>());
@@ -1648,8 +1652,11 @@ public sealed class CorpusLabelTests
     }
 
     /// <summary>The regular expression runner that a thread's frames reference: the one that runs its match.</summary>
-    private static ClrObject RegexRunnerOf(ClrThread thread) =>
-        thread.EnumerateStackRoots().Select(static r => r.Object).First(static o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType));
+    private static ClrObject RegexRunnerOf(ClrThread thread) => RegexRunnersOf(thread).First();
+
+    /// <summary>The regular expression runners among a thread's stack roots.</summary>
+    private static IEnumerable<ClrObject> RegexRunnersOf(ClrThread thread) =>
+        thread.EnumerateStackRoots().Select(static r => r.Object).Where(static o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType));
 
     /// <summary>Asserts a regular expression's pattern, whether it is compiled, and that its matches have no timeout.</summary>
     private static void AssertRegex(ClrObject regex, string pattern, bool compiled)
