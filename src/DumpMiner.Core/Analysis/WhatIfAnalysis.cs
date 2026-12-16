@@ -56,8 +56,26 @@ public static class WhatIfAnalysis
     internal static WhatIfReport Measure(DumpSummary dump, HeapGraph heap, IReadOnlyList<HeapCut> cuts, RetainedOptions options, long start, CancellationToken cancellationToken)
     {
         Validate(cuts, options);
-        Cutting cutting = Cut(heap, cuts, start, cancellationToken);
-        using ReferenceGraph graph = cutting.Graph;
+        HeapDominators before = HeapDominators.Compute(heap, cancellationToken);
+        return Measure(dump, before, ownsBefore: true, RetainedAnalysis.Elapsed(start), cuts, options, cancellationToken);
+    }
+
+    /// <summary>
+    /// The what-if report of dominators computed earlier, in <paramref name="graphMs"/>, which count as graph time, such as
+    /// those an engine keeps for an open dump; <paramref name="before"/> and its graph stay usable.
+    /// </summary>
+    internal static WhatIfReport Measure(DumpSummary dump, HeapDominators before, double graphMs, IReadOnlyList<HeapCut> cuts, RetainedOptions options, CancellationToken cancellationToken)
+    {
+        Validate(cuts, options);
+        return Measure(dump, before, ownsBefore: false, graphMs, cuts, options, cancellationToken);
+    }
+
+    private static WhatIfReport Measure(DumpSummary dump, HeapDominators before, bool ownsBefore, double graphMs, IReadOnlyList<HeapCut> cuts, RetainedOptions options, CancellationToken cancellationToken)
+    {
+        long start = Stopwatch.GetTimestamp();
+        Cutting cutting = Cut(before, ownsBefore, cuts, graphMs, cancellationToken);
+        ReferenceGraph graph = cutting.Graph;
+        using ReferenceGraph? owned = ownsBefore ? graph : null;
         if (cuts.Where((_, i) => cutting.Matched[i] == 0).ToList() is [_, ..] unmatched)
         {
             throw new UnmatchedCutException(unmatched);
@@ -66,8 +84,8 @@ public static class WhatIfAnalysis
         // Declared after the graph, so disposed before it: it shares the graph's nodes.
         using HeapDominators after = HeapDominators.Compute(graph.Without(cutting.Removed, cancellationToken), cancellationToken);
         (HeapTotals afterTotals, FreedObjects freed) = Compare(cutting, after, options, cancellationToken);
-        RetainedOwners owners = RetainedAnalysis.ListOwners(HeapOwners.Compute(after, cancellationToken), heap, options, cancellationToken);
-        double totalMs = RetainedAnalysis.Elapsed(start);
+        RetainedOwners owners = RetainedAnalysis.ListOwners(HeapOwners.Compute(after, cancellationToken), graph.Heap, options, cancellationToken);
+        double totalMs = graphMs + RetainedAnalysis.Elapsed(start);
 
         return new WhatIfReport
         {
@@ -86,21 +104,19 @@ public static class WhatIfAnalysis
         };
     }
 
-    private static void Validate(IReadOnlyList<HeapCut> cuts, RetainedOptions options)
+    internal static void Validate(IReadOnlyList<HeapCut> cuts, RetainedOptions options)
     {
         ArgumentNullException.ThrowIfNull(cuts);
         ArgumentOutOfRangeException.ThrowIfZero(cuts.Count, nameof(cuts));
         RetainedAnalysis.Validate(options);
     }
 
-    // Builds the graph and its dominators, keeps what the comparison needs, and finds the cut edges. The dominators of
-    // the heap as it is are dropped on return, before the heap without the cuts is computed.
-    private static Cutting Cut(HeapGraph heap, IReadOnlyList<HeapCut> cuts, long start, CancellationToken cancellationToken)
+    // Keeps what the comparison needs from the dominators of the heap as it is, and finds the cut edges. Dominators the
+    // what-if owns are dropped on return, before the heap without the cuts is computed; its graph goes on.
+    private static Cutting Cut(HeapDominators before, bool ownsBefore, IReadOnlyList<HeapCut> cuts, double graphMs, CancellationToken cancellationToken)
     {
-        HeapDominators before = HeapDominators.Compute(ReferenceGraph.Build(heap, cancellationToken), cancellationToken);
         try
         {
-            double graphMs = RetainedAnalysis.Elapsed(start);
             ReferenceGraph graph = before.Graph;
             ulong[] live = new ulong[(graph.NodeCount + 63) >> 6];
             long liveObjects = 0;
@@ -123,9 +139,16 @@ public static class WhatIfAnalysis
             MatchFields(graph, cuts, removed, matched, cancellationToken);
             MatchRoots(graph, cuts, removed, matched);
             MatchOwners(before, cuts, removed, matched, cancellationToken);
-            return new Cutting(graph, live, new HeapTotals(liveObjects, before.LiveBytes), removed, matched, graphMs);
+            var cutting = new Cutting(graph, live, new HeapTotals(liveObjects, before.LiveBytes), removed, matched, graphMs);
+
+            if (ownsBefore)
+            {
+                before.Index.Dispose();
+            }
+
+            return cutting;
         }
-        catch
+        catch when (ownsBefore)
         {
             before.Dispose();
             throw;

@@ -121,6 +121,7 @@ public static class MarkdownStackWriter
             {
                 StackRootsNote.ExceptionDispatch => "The objects the frames keep alive were not read: the thread is throwing an exception, and this runtime's data access library crashes the process that reads them for such a thread.",
                 StackRootsNote.NoThreadContext => "The stack was not walked: the dump holds no registers for this thread.",
+                StackRootsNote.NoFrames => "The runtime's stack walk found no .NET frame: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, `analyze` reads the methods that recursed from return addresses on the stack (DM0013).",
                 StackRootsNote.NoManagedCode => "The thread runs no managed code, so the garbage collector finds no references on its stack. A word there that holds an object's address is left from earlier work, and DumpMiner does not count it as a reference to the object.",
                 _ => $"The objects the frames keep alive were not read: {Words(note)}.",
             });
@@ -288,7 +289,7 @@ public static class MarkdownStackWriter
     {
         ObjectValueKind.Reference => field.Address ?? "null",
         ObjectValueKind.Value => field.Value is { } value ? Escape(field.EnumMember is { } member ? $"{value} ({member})" : value) : "not read",
-        _ => "struct",
+        _ => MarkdownObjectWriter.StructText(field.StructNote),
     };
 
     private static void WriteFooter(StackReport report, TextWriter writer)

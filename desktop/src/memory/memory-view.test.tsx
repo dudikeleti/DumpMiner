@@ -259,7 +259,7 @@ describe('MemoryView', () => {
     it('shows a part that failed next to the part that was measured, and does not call the whole measured', () => {
         const markup = view({ compositionError: { message: `${MARKUP} The dump has no memory map.`, hint: 'Write a full dump.' }, retained: retained() });
         const text = textOf(markup);
-        expect(text).toContain('Done: part of it could not be measured.');
+        expect(text).toContain('Part of it could not be measured.');
         expect(text).not.toContain('Measured.');
         expect(text).not.toContain('Stop measuring');
         expect(text).toContain('Where the memory goes could not be measured. <img src=x onerror=alert(1)> The dump has no memory map.');
@@ -277,7 +277,8 @@ describe('MemoryView', () => {
         const owners = retained();
         Object.assign(owners, { status: 'failed', reasonCode: 'no-runtime', heap: null, roots: null, owners: null });
         const text = textOf(view({ composition, retained: owners }));
-        expect(text).toContain('Done: none of it could be measured.');
+        expect(text).toContain('Nothing could be measured.');
+        expect(text).not.toContain('Done');
         expect(text).not.toContain('Measured.');
     });
 });

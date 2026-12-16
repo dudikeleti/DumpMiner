@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RuleCatalog, RuleRun } from '../host/protocol';
 import goldenCatalog from '../../../tests/golden/0.2/rule-catalog.json';
 import type { AnalysisState } from './analysis-session';
+import { DEFAULT_OPTIONS } from './analysis-options';
 import { Checks, Elapsed, runningCheck } from './AnalysisScreen';
 import { elapsed } from '../report/format';
 import { textOf } from '../testing/text';
@@ -20,6 +21,7 @@ const state = (change: Partial<AnalysisState>): AnalysisState => ({
     report: null,
     error: null,
     stopping: false,
+    options: DEFAULT_OPTIONS,
     started: 0,
     checkStarted: 0,
     ...change,

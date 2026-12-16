@@ -82,6 +82,38 @@ public sealed class EvaluatorTests
         Assert.Equal(new Counts { FalseNegatives = 1 }, Assert.Single(report.Problems).Accuracy.Counts);
     }
 
+    // The corpus has .NET Framework cases on Windows only.
+    [Fact]
+    public void A_check_that_does_not_read_NET_Framework_is_counted_as_inconclusive_and_not_scored()
+    {
+        using var corpus = new TempCorpus();
+        var cases = new[]
+        {
+            corpus.Add(Labels("sync-over-async.net48", [Expect("thread-pool-starvation", Subject.Type("Shop.Worker"))], os: "windows", targetFramework: "net48")),
+        };
+
+        var report = Evaluator.Evaluate(
+            cases,
+            (_, _) => Report(
+                [Rule("DM0007", "thread-pool-starvation", RuleOutcome.Inconclusive) with { ReasonCode = OutcomeReason.RuntimeNotSupported }, Rule("DM0003", "deadlock", RuleOutcome.RuledOut)],
+                [],
+                AnalysisStatus.Partial),
+            Tool,
+            TestContext.Current.CancellationToken);
+
+        RuleAccuracy starvation = report.Rules.Single(r => r.RuleId == "DM0007");
+        Assert.Equal((0, 1, 1), (starvation.Cases, starvation.NotApplicable, starvation.Inconclusive));
+        Assert.Equal(new Counts(), starvation.Accuracy.Counts);
+        Assert.Empty(starvation.Slices);
+        RuleAccuracy deadlock = report.Rules.Single(r => r.RuleId == "DM0003");
+        Assert.Equal((1, 0, 0), (deadlock.Cases, deadlock.NotApplicable, deadlock.Inconclusive));
+        Assert.Equal(new Counts { FalseNegatives = 1 }, report.Problems.Single(p => p.Problem == "thread-pool-starvation").Accuracy.Counts);
+        CaseResult result = Assert.Single(report.Cases);
+        Assert.Empty(Assert.Single(result.Expected).MissedBy);
+        Assert.Equal(AnalysisStatus.Partial, result.Status);
+        Assert.True(result.Finished());
+    }
+
     [Fact]
     public void Problem_without_a_rule_is_reported_as_uncovered()
     {

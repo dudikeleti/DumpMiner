@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
 using System.Text.Json.Serialization;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
@@ -239,6 +240,14 @@ public static class EngineProtocol
     /// <summary>Closes the open dump, if any, so that the engine can open another: no parameters, an empty result.</summary>
     public const string Close = "close";
 
+    /// <summary>
+    /// The methods that every engine of a dump answers alike without walking its heap: <see cref="ReadObject"/> only
+    /// without <c>retained</c>. A host may send them to a second engine of the dump while the first runs a long request
+    /// (<see cref="DumpRegistry.UseAnyAsync{T}"/>).
+    /// </summary>
+    public static FrozenSet<string> QuickMethods { get; } = FrozenSet.Create(
+        StringComparer.Ordinal, Modules, Threads, Locks, SyncBlocks, OutOfMemory, Stack, Handles, Finalizer, Segments, ThreadPool, Timers, ReadObject, CompareObjects, ReadMethod, Decompile, Metadata, Runtime, WhatIs, ReadMemory);
+
     /// <summary>Notification from the engine while an analysis runs, with <see cref="AnalyzeProgress"/>.</summary>
     public const string AnalyzeProgressNotification = "analyze/progress";
 
@@ -262,6 +271,14 @@ public static class EngineProtocol
     /// variable's name, and names the engine's process ID as <c>(process 1234)</c>, to standard error.
     /// </summary>
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
+
+    /// <summary>
+    /// Environment variable that names a method on which the engine throws <see cref="InsufficientMemoryException"/>, a
+    /// kind of <see cref="OutOfMemoryException"/>, when it starts to serve it; a command that the command-line tool runs in
+    /// its own process, such as <c>retained</c>, does the same. Tests use it to check that running out of memory is
+    /// reported as a resource limit, not as a bug.
+    /// </summary>
+    public const string OutOfMemoryOnVariable = "DUMPMINER_OUT_OF_MEMORY_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
     public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Strings, SyncBlocks, VerifyHeap, OutOfMemory, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Reproduce, Census, Close];

@@ -1,4 +1,4 @@
-import type { Finding, RuleRun, Verdict } from '../host/protocol';
+import type { AnalysisReport, Finding, RuleRun, Verdict } from '../host/protocol';
 
 // Words the page shows for the report's codes. Codes a later version adds fall back to the code itself.
 
@@ -25,14 +25,20 @@ const ROLE: Record<string, string> = {
     symptom: 'What you see',
     contributing: 'Makes it worse',
     separate: 'Separate problem',
-    info: 'Context',
+    info: 'Fact worth knowing',
 };
+
+// The order in which the report picks its lead: role first, then how sure, then how bad.
+const ROLES: readonly Finding['role'][] = ['cause', 'mechanism', 'symptom', 'contributing', 'separate', 'info'];
+const CONFIDENCES: readonly Finding['confidence'][] = ['high', 'medium', 'low'];
+const SEVERITIES: readonly Finding['severity'][] = ['critical', 'high', 'medium', 'low', 'info'];
 
 export const kindLabel = (kind: Verdict['kind']): string => KIND[kind] ?? kind;
 
 /**
  * The verdict in the few words of a status line. An inconclusive verdict says which kind it is: a likely cause or another
- * lead that is not proven, as the verdict's text calls it, or no problem found while some checks could not decide.
+ * lead that is not proven, as the verdict's text calls it, a fact worth knowing with no cause, or no problem found while
+ * some checks could not decide.
  */
 export function verdictStatus(verdict: Verdict, findings: readonly Finding[]): string {
     if (verdict.kind === 'inconclusive') {
@@ -41,10 +47,126 @@ export function verdictStatus(verdict: Verdict, findings: readonly Finding[]): s
         }
 
         const lead = findings.find((f) => f.id === verdict.findingIds[0]);
-        return lead?.role === 'cause' ? 'Likely cause found, not proven' : 'Best lead found, not proven';
+        return lead?.role === 'cause'
+            ? 'Likely cause found, not proven'
+            : lead?.role === 'info'
+              ? 'No cause found, one fact worth knowing'
+              : 'Best lead found, not proven';
     }
 
     return kindLabel(verdict.kind);
+}
+
+/** Why the checks of a report that did not run stopped, from the strongest reason: the engine, the time limit, the user. */
+export type Cut = 'engine-crashed' | 'time-limit' | 'stopped';
+
+const CUT_WORDS: Record<Cut, string> = {
+    'engine-crashed': 'The analysis engine stopped',
+    'time-limit': 'Cut off by the time limit',
+    stopped: 'Stopped by you',
+};
+
+/** Reasons a dump that includes the heap decides; a full dump written during a garbage collection is taken again instead. */
+const FULL_DUMP_DECIDES = new Set(['memory-not-in-dump', 'memory-map-not-in-dump']);
+
+/**
+ * The status line of a finished analysis. It never says "Done" of a report that is not whole: it says how the analysis
+ * ended (the engine stopped, the time limit, the user), then the verdict, then how many checks did not run or could not
+ * decide, so that it never reads as more than the verdict says. `leftOut` names the checks this analysis was asked to
+ * leave out.
+ */
+export function reportStatus(report: AnalysisReport, leftOut: readonly string[] = []): string {
+    if (report.verdict.kind === 'not-analyzed') {
+        return 'Could not analyse this dump.';
+    }
+
+    const total = report.rules.length + leftOut.length;
+    const of = (n: number) => `${String(n)} of ${String(total)} checks`;
+    const words = verdictStatus(report.verdict, report.findings);
+    const left =
+        leftOut.length === 0
+            ? ''
+            : leftOut.length === 1
+              ? ` The check “${leftOut[0] ?? ''}” was left out.`
+              : ` ${String(leftOut.length)} checks were left out.`;
+    const cut = cutOf(report.rules);
+    if (cut !== null) {
+        const notRun = report.rules.filter((r) => r.outcome === 'cancelled' || (r.outcome === 'failed' && r.reasonCode !== null)).length;
+        // The checks that did not run are why nothing may have been found, so it is said of the checks that did.
+        const found = report.findings.length === 0 ? 'no known problem found so far' : lower(words);
+        return `${CUT_WORDS[cut]}: ${found}, ${of(notRun)} did not run.${left}`;
+    }
+
+    const failed = report.rules.filter((r) => r.outcome === 'failed').length;
+    if (failed > 0) {
+        return `${words}, but ${of(failed)} failed.${left}`;
+    }
+
+    const undecided = report.rules.filter((r) => r.outcome === 'inconclusive' || r.outcome === 'skipped');
+    if (undecided.length > 0) {
+        const coverage = report.dump.runtimes[0]?.managedHeapCoverage ?? null;
+        const fullDump = undecided.every(
+            (r) => r.reasonCode !== null && (FULL_DUMP_DECIDES.has(r.reasonCode) || (r.reasonCode === 'heap-not-in-dump' && coverage !== 1)),
+        );
+        const need = fullDump ? `${of(undecided.length)} need a full dump to decide` : `${of(undecided.length)} could not decide`;
+        // With no finding, "no known problem found" reads as a clean bill of health: what is missing comes first.
+        return report.findings.length === 0 ? `Not enough data: ${need}.${left}` : `${words}, but ${need}.${left}`;
+    }
+
+    return leftOut.length === 0 ? `Done. ${words}.` : `${words}.${left}`;
+}
+
+export function cutOf(rules: readonly RuleRun[]): Cut | null {
+    if (rules.some((r) => r.reasonCode === 'engine-crashed')) {
+        return 'engine-crashed';
+    }
+
+    if (rules.some((r) => r.reasonCode === 'time-limit')) {
+        return 'time-limit';
+    }
+
+    return rules.some((r) => r.outcome === 'cancelled' && r.reasonCode === null) ? 'stopped' : null;
+}
+
+const lower = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
+
+/**
+ * What a finding is to the report, the same for the lead and every other finding: a root cause only when its check is
+ * sure of it, a likely cause otherwise, and for the verdict's lead, which the verdict could not call a cause, a lead that
+ * is not proven, unless it is only a fact worth knowing.
+ */
+export function findingLabel(finding: Finding, isLead: boolean): string {
+    if (finding.role === 'cause') {
+        return finding.confidence === 'high' ? 'Root cause' : 'Likely cause, not proven';
+    }
+
+    return isLead && finding.role !== 'info' ? 'Best lead, not proven' : roleLabel(finding.role);
+}
+
+/** How a finding's label looks: a proven cause in the cause's color, an unproven lead or cause as a lead, others by role. */
+export function findingTone(finding: Finding, isLead: boolean): string {
+    if (finding.role === 'cause') {
+        return finding.confidence === 'high' ? 'cause' : 'lead';
+    }
+
+    return isLead && finding.role !== 'info' ? 'lead' : finding.role;
+}
+
+/** How sure the check is. A fact worth knowing is no problem, so its confidence is in what was measured. */
+export const confidenceWords = (finding: Finding): string =>
+    finding.role === 'info' ? `${finding.confidence} confidence in the measurement` : `${finding.confidence} confidence`;
+
+/** Orders findings as the report picks its lead: by role, then the surest, then the most severe. */
+export function byLeadOrder(a: Finding, b: Finding): number {
+    const rank = <T>(order: readonly T[], value: T) => {
+        const at = order.indexOf(value);
+        return at < 0 ? order.length : at;
+    };
+    return (
+        rank(ROLES, a.role) - rank(ROLES, b.role) ||
+        rank(CONFIDENCES, a.confidence) - rank(CONFIDENCES, b.confidence) ||
+        rank(SEVERITIES, a.severity) - rank(SEVERITIES, b.severity)
+    );
 }
 
 /** A check's outcome; a check that found only what it is not sure of says that it is not proven. */

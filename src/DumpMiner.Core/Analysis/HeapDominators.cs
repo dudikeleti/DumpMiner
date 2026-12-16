@@ -7,14 +7,17 @@ namespace DumpMiner.Analysis;
 /// Who keeps each live object alive: the dominators of a <see cref="ReferenceGraph"/> and each node's retained size,
 /// the bytes that would be freed if nothing else referenced it. The retained size of a root node is what that root
 /// alone keeps alive; objects that several roots reach are dominated by the virtual root. Dispose it to release the
-/// graph's memory-mapped arrays.
+/// memory-mapped arrays of the graph and of its dominators.
 /// </summary>
 internal sealed class HeapDominators : IDisposable
 {
-    private HeapDominators(ReferenceGraph graph, RetainedIndex index)
+    private readonly bool _ownsGraph;
+
+    private HeapDominators(ReferenceGraph graph, RetainedIndex index, bool ownsGraph)
     {
         Graph = graph;
         Index = index;
+        _ownsGraph = ownsGraph;
     }
 
     public ReferenceGraph Graph { get; }
@@ -59,7 +62,7 @@ internal sealed class HeapDominators : IDisposable
     {
         try
         {
-            return new HeapDominators(graph, RetainedIndex.Compute(graph.Graph, graph.Size, cancellationToken));
+            return new HeapDominators(graph, RetainedIndex.Compute(graph.Graph, graph.Size, cancellationToken), ownsGraph: true);
         }
         catch
         {
@@ -68,5 +71,16 @@ internal sealed class HeapDominators : IDisposable
         }
     }
 
-    public void Dispose() => Graph.Dispose();
+    /// <summary>Computes the dominators of <paramref name="graph"/>, which stays the caller's to dispose, after the result.</summary>
+    public static HeapDominators Over(ReferenceGraph graph, CancellationToken cancellationToken) =>
+        new(graph, RetainedIndex.Compute(graph.Graph, graph.Size, cancellationToken), ownsGraph: false);
+
+    public void Dispose()
+    {
+        Index.Dispose();
+        if (_ownsGraph)
+        {
+            Graph.Dispose();
+        }
+    }
 }

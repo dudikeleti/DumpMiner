@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { Breakable } from './Breakable';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
-import type { AnalysisReport, Finding } from '../host/protocol';
+import type { AnalysisReport, Finding, StackFrame } from '../host/protocol';
 import { useExpert } from '../app/expert';
 import { bytes, count, duration, hresult, isUserFrame, plural, rootKind, rootName, shortName } from './format';
 import { stepGloss } from '../explore/chains';
-import { ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
+import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
 import { codePlace, threadsListPlace } from '../explore/places';
+import { useAnswer, useExplorer } from '../explore/context';
+import { ask } from '../explore/explore-session';
 import { CountedObjects, counterSos, leadOf } from './counted';
 
 export type Evidence = AnalysisReport['evidence'][string];
@@ -52,6 +54,59 @@ export function whereItStopped(frames: readonly Frame[], title: string): string 
     const called = frames.slice(0, user).findLast((frame) => frame.kind === 'managed');
     const method = shortName(frames[user]?.name ?? '');
     return called === undefined ? `Your code at the top of the stack: ${method}.` : `Your code: ${method}, in a call to ${shortName(called.name)}.`;
+}
+
+/**
+ * The program's own frame a group of threads is in, with its source line as the first thread's stack reads it from the
+ * module's PDB; undefined while the stack is read, outside a dump's explorer, and where the PDB gives no line.
+ */
+export function useYourLine(evidence: Of<'thread-group'> | undefined): { frame: Frame; source: NonNullable<StackFrame['source']> } | undefined {
+    const user = evidence?.frames.find(isUserFrame);
+    const thread = evidence?.threads[0]?.managedThreadId;
+    const explorer = useExplorer();
+    // The same query as the thread's own stack, so that opening the thread asks the engine nothing more.
+    const answer = useAnswer(user === undefined || thread === undefined ? null : (explorer?.session ?? null), ask.stack(thread ?? 0));
+    if (user === undefined || answer.status !== 'done') {
+        return undefined;
+    }
+
+    const source = answer.result.frames?.items.find((f) => f.instructionPointer === user.instructionPointer && f.name === user.name)?.source;
+    return source == null ? undefined : { frame: user, source };
+}
+
+/** A source file by its name, or in the expert view by the path the PDB records. */
+export function sourceFile(file: string, expert: boolean): string {
+    return expert ? file : (file.split(/[\\/]/).at(-1) ?? file);
+}
+
+/** Where a group of threads is in the program's source, with the way to its C#, which marks the line; nothing when not known. */
+export function YourLine({ evidence, lead = false }: { evidence: Of<'thread-group'>; lead?: boolean }) {
+    const expert = useExpert();
+    const line = useYourLine(evidence);
+    if (line === undefined) {
+        return null;
+    }
+
+    const where = (
+        <>
+            line {String(line.source.line)} of{' '}
+            <span className="mono">
+                <Breakable text={sourceFile(line.source.file, expert)} />
+            </span>
+        </>
+    );
+    return (
+        <p className="small your-line">
+            {lead ? (
+                <>
+                    Where in your code: {shortName(line.frame.name)}, {where}.
+                </>
+            ) : (
+                <>At {where}.</>
+            )}{' '}
+            <PlaceLink to={codePlace(line.frame.instructionPointer)}>Read its C#</PlaceLink>
+        </p>
+    );
 }
 
 /** The evidence drawer: a dialog over the report that keeps the claim it came from in place for when it closes. */
@@ -217,6 +272,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         {evidence.threads.length > 40 && `, and ${count(evidence.threads.length - 40)} more`}.
                     </p>
                     <p className="small mute">{whereItStopped(evidence.frames, evidence.title)}</p>
+                    <YourLine evidence={evidence} />
                     {expert && (
                         <p className="small mute">
                             OS thread IDs:{' '}
@@ -362,6 +418,68 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     )}
                 </>
             );
+        case 'fatal-error':
+            return (
+                <dl className="facts">
+                    <dt>What ended the process</dt>
+                    <dd>{fatalError(evidence.error)}</dd>
+                    <dt>Thread</dt>
+                    <dd>
+                        {evidence.thread !== null ? (
+                            <ThreadName of={evidence.thread} expert={expert} />
+                        ) : (
+                            `OS thread 0x${evidence.osThreadId.toString(16)}, which runs no managed code`
+                        )}
+                    </dd>
+                    {evidence.recursion.length > 0 && (
+                        <>
+                            <dt>{evidence.recursion.length === 1 ? 'Method that called itself' : 'Methods that called each other, in order'}</dt>
+                            <dd>
+                                <ol className="path-steps">
+                                    {evidence.recursion.map((method) => (
+                                        <li key={method} className="mono" title={method}>
+                                            <Breakable text={shortName(method)} />
+                                        </li>
+                                    ))}
+                                </ol>
+                            </dd>
+                            {evidence.recursionSource === 'return-addresses' && evidence.returnAddresses !== null && (
+                                <>
+                                    <dt>Read from</dt>
+                                    <dd>
+                                        {evidence.returnAddresses.toLocaleString('en-US')} return addresses on the stack: the stack walk stopped before the
+                                        recursion
+                                    </dd>
+                                </>
+                            )}
+                        </>
+                    )}
+                    {evidence.caller !== null && (
+                        <>
+                            <dt>{evidence.error === 'fail-fast' ? 'Called Environment.FailFast' : 'Called native code'}</dt>
+                            <dd>
+                                <MethodLink method={evidence.caller} />
+                            </dd>
+                        </>
+                    )}
+                    {evidence.nativeMethod !== null && (
+                        <>
+                            <dt>Through</dt>
+                            <dd>
+                                <MethodLink method={evidence.nativeMethod} />
+                            </dd>
+                        </>
+                    )}
+                    {evidence.message !== null && (
+                        <>
+                            <dt>Message</dt>
+                            <dd>
+                                <Breakable text={evidence.message} />
+                            </dd>
+                        </>
+                    )}
+                </dl>
+            );
         case 'activity':
             return (
                 <dl className="facts">
@@ -392,6 +510,15 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
 }
 
 type Awaited = Of<'async-calls'>['calls'][number]['awaits'];
+
+const FATAL_ERROR: Record<string, string> = {
+    'stack-overflow': 'A stack overflow',
+    'fail-fast': 'A call to Environment.FailFast',
+    'native-crash': 'A crash in native code',
+};
+
+/** What ended the process, in words; an error a later version names is said to be unknown here. */
+const fatalError = (error: string): string => FATAL_ERROR[error] ?? 'A fatal error this version of DumpMiner does not name';
 
 /**
  * The calls of an async method that wait, each of which opens the object that holds it: its state machine, with the

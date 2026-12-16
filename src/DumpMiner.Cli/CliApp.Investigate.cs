@@ -183,7 +183,7 @@ internal sealed partial class CliApp
     {
         if (!dump.Exists)
         {
-            return Fail(ErrorCode.DumpNotFound, $"Dump not found: {dump.FullName}", null, json);
+            return NotFound(dump, json);
         }
 
         if (output is not null && string.Equals(output.FullName, dump.FullName, PathComparison))

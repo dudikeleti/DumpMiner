@@ -174,7 +174,7 @@ public static class MarkdownRuntimeWriter
         { Location: null } => "no storage yet",
         { Kind: ObjectValueKind.Reference, Address: null } => "null",
         { Kind: ObjectValueKind.Reference } => $"{value.Address} ({value.ObjectType})",
-        { Kind: ObjectValueKind.Struct, Fields: { } fields } => string.Join(", ", fields.Select(static f => $"{f.Name} = {f.Value ?? f.Address ?? "null"}")),
+        { Kind: ObjectValueKind.Struct, Fields: { } fields } => string.Join(", ", fields.Select(static f => $"{f.Name} = {(f.Kind == ObjectValueKind.Struct ? MarkdownObjectWriter.StructText(f.StructNote) : f.Value ?? f.Address ?? "null")}")),
         { Kind: ObjectValueKind.Struct } => $"a struct at {value.Location}",
         { Value: { } text } => value.EnumMember is { } member ? $"{text} ({member})" : text,
         _ => "unreadable",

@@ -195,7 +195,7 @@ public sealed record StackReport
             var (index, unwindNote) = (RuntimeEntry)entries[i];
             ClrStackFrame frame = frames[index];
             ThreadFrame described = Describe(i, index, frame, walk.RootsOf(frame), sources, session.Dac) with { UnwindNote = unwindNote };
-            if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method })
+            if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: var method })
             {
                 // The library walks a runtime frame that stands in a method, such as an InlinedCallFrame, at the method's own
                 // stack pointer and instruction; only the method's frame has arguments.
@@ -231,7 +231,7 @@ public sealed record StackReport
             RootsNote = walk.RootsNote,
             VariablesNote = variablesNote,
             NativeFramesNote = nativeFramesNote,
-            ThreadDetails = table.Row(thread, [.. frames.Select(f => ClrMapping.Frame(f)!)], outermostRead: true, thread.IsAlive ? ThreadStacks.SignatureOf(thread) : null),
+            ThreadDetails = table.Row(thread, [.. frames.Select(f => ClrMapping.Frame(f) ?? new Frame { Kind = FrameKind.Managed, Name = FrameName(session.Dac, f), InstructionPointer = Hex.Address(f.InstructionPointer) })], outermostRead: true, thread.IsAlive ? ThreadStacks.SignatureOf(thread) : null),
             ThreadNote = null,
         };
     }
@@ -254,19 +254,24 @@ public sealed record StackReport
     private const int FirstSafeMajorVersion = 11;
 
     // A ref to a location on the stack, such as the this of a struct's method, is reported as an interior root, and the
-    // runtime's data access library names the object that location references. The location is the root, and the frame
-    // that owns it reports it; the ref keeps nothing alive itself, so it is left out.
+    // runtime's data access library names the object that location references. The location is a root only when the
+    // frame that owns it reports it; the ref keeps nothing alive itself, so it is left out.
     internal static bool RefersToStack(ClrStackRoot root, ClrHeap heap, IDataReader memory) =>
         root is { IsInterior: true, Address: not 0 } && memory.ReadPointer(root.Address, out ulong value) && heap.GetSegmentByAddress(value) is null;
 
-    private static ThreadFrame Describe(int index, int walked, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DacProcess? ilOffsets)
+    private static ThreadFrame Describe(int index, int walked, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DacProcess? dac)
     {
+        // A caller's frame stands at the instruction after its call, which can belong to the next line.
+        ulong at = walked == 0 ? frame.InstructionPointer : frame.InstructionPointer - 1;
+        if (DynamicMethodAt(dac, frame) is { } dynamic)
+        {
+            return DynamicMethodFrame(index, frame, at, dynamic, roots, dac!);
+        }
+
         Frame mapped = ClrMapping.Frame(frame)!;
         // A runtime frame can name a method, such as the native method an InlinedCallFrame calls, but runs none of its IL.
         ClrMethod? running = frame.Kind == ClrStackFrameKind.ManagedMethod ? frame.Method : null;
-        // A caller's frame stands at the instruction after its call, which can belong to the next line.
-        ulong at = walked == 0 ? frame.InstructionPointer : frame.InstructionPointer - 1;
-        (int? ilOffset, IlOffsetNote? ilNote) = running is not null ? IlOffset(running, at, ilOffsets) : (null, null);
+        (int? ilOffset, IlOffsetNote? ilNote) = running is not null ? IlOffset(running, at, dac) : (null, null);
         (SourceLocation? source, SourceNote? sourceNote) = (running, ilOffset) switch
         {
             (null, _) => (null, null),
@@ -277,7 +282,8 @@ public sealed record StackReport
         {
             Index = index,
             Kind = mapped.Kind,
-            Name = mapped.Name,
+            // ClrMD can read a method made while the program ran yet not name its class, which the runtime names "DynamicClass".
+            Name = running is { Type.Name: null } && dac?.MethodAt(frame.InstructionPointer) is { Name: { } signature } ? DynamicMethodName(signature) : mapped.Name,
             Module = mapped.Module,
             InstructionPointer = mapped.InstructionPointer,
             StackPointer = Hex.Address(frame.StackPointer),
@@ -334,6 +340,58 @@ public sealed record StackReport
             UnwindNote = frame.Note,
         };
     }
+
+    // ClrMD names no dynamic method, such as the code of a compiled regular expression, whose class the runtime makes for
+    // it: the runtime's library finds the method whose code holds the frame's instruction, or the call it made for a
+    // caller's frame. ClrMD can report a frame of no method for a thread that runs no managed code, at instruction 0 or
+    // in native code: no method's code holds it, so it is no frame.
+    internal static (ulong MethodDesc, string? Name)? DynamicMethodAt(DacProcess? dac, ClrStackFrame frame) =>
+        frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: null, InstructionPointer: not 0 and var ip } && dac is not null
+            ? dac.MethodAt(ip) ?? dac.MethodAt(ip - 1)
+            : null;
+
+    // The runtime's library names a dynamic method as SOS's clrstack does, and maps its code to its IL; no module defines
+    // it, and no PDB has its lines.
+    private static ThreadFrame DynamicMethodFrame(int index, ClrStackFrame frame, ulong at, (ulong MethodDesc, string? Name) method, IEnumerable<ClrStackRoot>? roots, DacProcess dac)
+    {
+        (ulong methodDesc, string? signature) = method;
+        string name = DynamicMethodName(signature);
+        (int? ilOffset, IlOffsetNote? ilNote) = dac.IlOffset(at) is { } found ? Mapped(found) : (null, IlOffsetNote.MapNotRead);
+        return new ThreadFrame
+        {
+            Index = index,
+            Kind = FrameKind.Managed,
+            Name = name,
+            Module = null,
+            InstructionPointer = Hex.Address(frame.InstructionPointer),
+            StackPointer = Hex.Address(frame.StackPointer),
+            Method = new MethodRef { Name = name, Signature = signature, MethodDesc = Hex.Address(methodDesc) },
+            IlOffset = ilOffset,
+            IlOffsetNote = ilNote,
+            Source = null,
+            SourceNote = ilOffset is null ? SourceNote.NoIlOffset : SourceNote.NoPdb,
+            Roots = roots is null ? null : [.. roots.Select(Root)],
+            Arguments = null,
+            Locals = null,
+            VariablesNote = null,
+            ModuleOffset = null,
+            Symbol = null,
+            SymbolOffset = null,
+            SymbolIsExact = null,
+            FoundBy = null,
+            UnwindNote = null,
+        };
+    }
+
+    private const string UnnamedDynamicMethod = "(dynamic method)";
+
+    /// <summary>The name of a frame as the report gives it: that of its method or runtime frame, or of the dynamic method it runs.</summary>
+    internal static string FrameName(DacProcess? dac, ClrStackFrame frame) =>
+        ClrMapping.Frame(frame)?.Name ?? DynamicMethodName(DynamicMethodAt(dac, frame)?.Name);
+
+    // The runtime's name for a dynamic method up to its parameters, as frames are named.
+    private static string DynamicMethodName(string? signature) =>
+        signature is null ? UnnamedDynamicMethod : signature[..(signature.IndexOf('(', StringComparison.Ordinal) is >= 0 and var open ? open : signature.Length)];
 
     // The IL offset the runtime maps the instruction at ip to, read as debuggers read it: from the map of the native code
     // that holds the instruction. ClrMD reads the map of the method's current native code only, which a frame that still
@@ -451,7 +509,7 @@ public sealed record ThreadFrame
 
     /// <summary>
     /// File name of the module that contains the method, or for a native frame the instruction; null for runtime
-    /// frames, and for a native frame in no module.
+    /// frames, for dynamic methods, which no module defines, and for a native frame in no module.
     /// </summary>
     public required string? Module { get; init; }
 
@@ -711,6 +769,14 @@ public enum StackRootsNote
     NoThreadContext,
 
     /// <summary>
+    /// The runtime's walk from the registers the dump saved for the thread found no .NET frame, so the report lists no
+    /// .NET frame and no roots: the thread runs no managed code, or it stopped in native code that the walk cannot get
+    /// past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods
+    /// that recursed from return addresses on the stack (DM0013).
+    /// </summary>
+    NoFrames,
+
+    /// <summary>
     /// The thread runs no managed code: it is in preemptive mode, its stack has no managed frame and no runtime frame that
     /// reports references, and, where the runtime publishes them (.NET 11), its native code protects no object for the
     /// thread, as for the garbage collector's background thread or an idle finalizer thread. The garbage collector finds
@@ -758,8 +824,12 @@ internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool 
         // A stack is walked from the registers the dump saved for the thread. Without them the runtime's library walks
         // nothing, yet reports references for the thread from whatever registers it last read.
         bool hasRegisters = ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not null;
-        ClrStackFrame[] frames = hasRegisters ? [.. thread.EnumerateStackTrace(includeContext: withRegisters).Where(f => ClrMapping.Frame(f) is not null)] : [];
+        // ClrMD names no dynamic method, such as the code of a compiled regular expression; the runtime's library does.
+        ClrStackFrame[] frames = hasRegisters
+            ? [.. thread.EnumerateStackTrace(includeContext: withRegisters).Where(f => ClrMapping.Frame(f) is not null || StackReport.DynamicMethodAt(session.Dac, f) is not null)]
+            : [];
         StackRootsNote? rootsNote = !hasRegisters ? StackRootsNote.NoThreadContext
+            : frames.Length == 0 ? StackRootsNote.NoFrames
             : StackReport.DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch
             : HeapGraph.HoldsNoReferences(thread, frames, HeapGraph.ProtectedObjectsOffset(runtime)) ? StackRootsNote.NoManagedCode
             : null;
