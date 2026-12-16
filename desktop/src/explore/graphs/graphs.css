@@ -151,6 +151,11 @@
     white-space: nowrap;
 }
 
+/* Chrome breaks a line at <wbr> even where white-space is nowrap, so the break points of a name are taken out here. */
+.graph .clamp wbr {
+    display: none;
+}
+
 /* Which drawing of the same answer is shown: a graph or its table, after a caption that says what the choice is. */
 .view-switch {
     display: inline-flex;
