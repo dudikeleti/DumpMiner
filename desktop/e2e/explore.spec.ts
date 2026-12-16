@@ -139,6 +139,7 @@ interface CliStack {
             kind: string;
             method: { signature: string | null } | null;
             ilOffset: number | null;
+            source: { line: number } | null;
             roots: { target: { address: string } | null }[] | null;
             arguments: CliVariable[] | null;
             locals: CliVariable[] | null;
@@ -532,7 +533,11 @@ test.describe('the explorer', () => {
         await expect(panel.locator('ol.clauses > li')).toHaveCount(clauses.length);
         await expect(panel.locator('ol.clauses').getByText('The frame is in its protected code')).toHaveCount(clauses.length === 0 ? 0 : 2);
         if (method.codeHeader !== null) {
+            // Where the GC information is matters to someone reading gcinfo: only the expert view says it.
+            await expect(panel).not.toContainText('The GC information');
+            await expertView.click();
             await expect(panel).toContainText(`The GC information is at ${method.codeHeader.gcInfo}`);
+            await expertView.click();
         }
         await expectReadsWell(page, 'the JIT records of a method');
         // A handler as compiled leads to the IL clause it was compiled from, marked.
@@ -656,17 +661,26 @@ test.describe('the explorer', () => {
             await page.keyboard.press('Control+k');
             await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(lock);
             await page.getByRole('menuitem', { name: `Open the object at ${lock}` }).click();
-            await (await answered(page, 'Heap', 'object')).getByRole('link', { name: 'Raw bytes' }).click();
+            // Raw bytes are for the expert: the plain view offers no page of hexadecimal.
+            const object = await answered(page, 'Heap', 'object');
+            await expect(object.getByRole('link', { name: 'Raw bytes' })).toHaveCount(0);
+            const expertView = page.getByRole('button', { name: 'Expert view' });
+            await expertView.click();
+            await object.getByRole('link', { name: 'Raw bytes' }).click();
             let heap = await answered(page, 'Heap', 'memory');
             await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at ${lock}`);
             await expect(heap.locator('section[aria-labelledby="memory"] > p').first()).toHaveText(asBytes.meanings[0]?.description ?? '');
-            await expect(heap.locator('table')).toHaveCount(0);
-
-            await page.getByRole('button', { name: 'Expert view' }).click();
             const cells = () =>
                 heap.locator('table.memory-grid tbody tr').evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent)));
             const missing = (report: CliMemory) => '??'.repeat(report.unitSize);
-            expect(await cells()).toEqual(asBytes.rows.map((r) => [r.address, r.values.map((v) => v ?? missing(asBytes)).join(' '), r.text ?? '']));
+            const asRead = asBytes.rows.map((r) => [r.address, r.values.map((v) => v ?? missing(asBytes)).join(' '), r.text ?? '']);
+            expect(await cells()).toEqual(asRead);
+
+            // The page keeps its bytes in the plain view, which leaves out the other units and ranges.
+            await expertView.click();
+            await expect(heap.getByRole('button', { name: 'Next 256 bytes' })).toHaveCount(0);
+            expect(await cells()).toEqual(asRead);
+            await expertView.click();
             await expectReadsWell(page, "an object's raw bytes");
             await expectKeyboardReachesEverything(page);
 
@@ -855,7 +869,7 @@ test.describe('the explorer', () => {
 
         // One row per method table, with its module, as SOS lists them.
         await heap.getByText('One row per method table, with its module').click();
-        await expect(heap.locator('table.types tbody td:nth-child(2)')).toHaveText((byMethodTable.types?.items ?? []).map((t) => t.methodTable ?? 'not read'));
+        await expect(heap.locator('table.types tbody td.method-table')).toHaveText((byMethodTable.types?.items ?? []).map((t) => t.methodTable ?? 'not read'));
         await expectReadsWell(page, 'the objects of generation 0 by method table, live and dead, in the expert view');
 
         // The live objects only: SOS's -live does not follow thread-static fields, which the page says.
@@ -1054,7 +1068,7 @@ test.describe('the explorer', () => {
         }
 
         // Chains of tasks alone come in too, from the first page again.
-        await choose(panel.getByRole('radiogroup', { name: 'Chains to list' }), 'Also tasks alone');
+        await choose(panel.getByRole('radiogroup', { name: 'Chains to list' }), 'Also tasks no async method awaits');
         await expect(panel.locator('p.verdict-line')).toBeVisible();
         if ((chains.chains?.total ?? 0) > 100) {
             await expect(panel.locator('.pager [role="status"]')).toContainText('Chains 1 to');
@@ -1235,7 +1249,10 @@ test.describe('the explorer', () => {
             stack.frames.items.map((f) => (f.kind === 'managed' ? methodTitle(f.name, f.method?.signature ?? null, false) : f.name)),
         );
         for (const [i, frame] of stack.frames.items.entries()) {
-            if (frame.ilOffset !== null) {
+            // Outside the expert view a source line says where without the IL offset.
+            if (frame.source !== null) {
+                await expect(frames.nth(i)).toContainText(`At line ${String(frame.source.line)} of `);
+            } else if (frame.ilOffset !== null) {
                 await expect(frames.nth(i)).toContainText(`At IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
             }
         }

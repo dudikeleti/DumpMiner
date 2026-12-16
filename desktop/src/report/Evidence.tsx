@@ -322,12 +322,30 @@ const isLine = (evidence: Evidence): boolean => evidence.kind === 'counter' && (
  * lists the objects it counts or the explorer lists them.
  */
 export const hasBody = (evidence: Evidence): boolean =>
-    evidence.kind !== 'counter' || !evidence.title.includes(counterValue(evidence)) || (evidence.objects?.length ?? 0) > 0 || leadOf(evidence) !== undefined;
+    evidence.kind !== 'counter' || !statesValue(evidence) || (evidence.objects?.length ?? 0) > 0 || leadOf(evidence) !== undefined;
+
+/**
+ * Whether a counter's title states its value: the value as a whole, not as part of another number, so that "the last
+ * 200 changes" does not state a value of 2.
+ */
+export function statesValue(evidence: Of<'counter'>): boolean {
+    const value = counterValue(evidence);
+    const { title } = evidence;
+    // A digit, or a separator between digits, joins the text next to the value into a longer number.
+    const digit = (at: number) => /\d/u.test(title[at] ?? '');
+    const joins = (at: number, step: number) => digit(at) || (/[.,]/u.test(title[at] ?? '') && digit(at + step)) || title[at] === '%';
+    for (let at = title.indexOf(value); at !== -1; at = title.indexOf(value, at + 1)) {
+        if (!joins(at - 1, -1) && !joins(at + value.length, 1)) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 /** A counter as one line: its title, which states the value, or else the title and the value. */
 function counterFact(evidence: Of<'counter'>): string {
-    const value = counterValue(evidence);
-    return evidence.title.includes(value) ? `${evidence.title}.` : `${evidence.title}: ${value}.`;
+    return statesValue(evidence) ? `${evidence.title}.` : `${evidence.title}: ${counterValue(evidence)}.`;
 }
 
 // The OS thread ID is what a debugger names a thread by; the managed ID is what the program's logs do.
@@ -480,7 +498,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
             const sos = counterSos(evidence);
             return (
                 <>
-                    {!evidence.title.includes(counterValue(evidence)) && <p className="figure">{counterValue(evidence)}</p>}
+                    {!statesValue(evidence) && <p className="figure">{counterValue(evidence)}</p>}
                     <CountedObjects counter={evidence} />
                     {lead !== undefined && (
                         <p>

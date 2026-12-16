@@ -130,6 +130,14 @@ describe.each(themes)("$file's palette", ({ css }) => {
             expect(distance(color(part), color(meaning))).toBeGreaterThanOrEqual(12);
         });
 
+        // A part is a graphical object: WCAG 1.4.11 asks 3:1 against what is next to it, the page, from the part or from
+        // the edge the theme draws around every part.
+        it.each(PARTS)('draws %s, or its edge, at 3:1 against the page', (part) => {
+            const edged = tone('--viz-cat-edge') !== '--viz-cat-edge';
+            const page = color('--surface-page');
+            expect(Math.max(contrast(color(part), page), edged ? contrast(color('--viz-cat-edge'), page) : 0)).toBeGreaterThanOrEqual(3);
+        });
+
         it.each(PARTS)('reads the label on %s at 4.5:1', (part) => {
             expect(contrast(color(`${part}-label`), color(part))).toBeGreaterThanOrEqual(4.5);
         });

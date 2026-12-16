@@ -90,8 +90,12 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                     <dt>Size</dt>
                                     <dd>
                                         {bytes(report.target.size)}: this object alone, with its header, not what it references
-                                        {' · '}
-                                        <PlaceLink to={memoryPlace(address)}>Raw bytes</PlaceLink>
+                                        {expert && (
+                                            <>
+                                                {' · '}
+                                                <PlaceLink to={memoryPlace(address)}>Raw bytes</PlaceLink>
+                                            </>
+                                        )}
                                     </dd>
                                     <dt>Where</dt>
                                     <dd>{generationText(report.target.generation)}</dd>
@@ -1088,7 +1092,7 @@ function Retained({ address, elementOffset, textLength }: { address: string; ele
                         DumpMiner measures what the garbage collector would free if nothing referenced this object: the object and every object only it keeps
                         alive. The first measurement on a dump walks the whole heap, which can take a while on a large dump; later ones are quick.
                     </p>
-                    <Button className="react-aria-Button" onPress={() => setAsked(true)}>
+                    <Button className="react-aria-Button quiet" onPress={() => setAsked(true)}>
                         Measure what it keeps alive
                     </Button>
                 </>
@@ -1213,7 +1217,7 @@ function SaveObject({ report }: { report: ObjectReport }) {
                     </RadioField>
                 </RadioGroup>
             )}
-            <FolderChoice action="Save it" title="Save the object in a folder" isDisabled={saving.status === 'saving'} onFolder={save} />
+            <FolderChoice action="Save it" title="Save the object in a folder" isDisabled={saving.status === 'saving'} onFolder={save} quiet />
             <SaveOutcome saving={saving}>
                 {(saved) =>
                     saved.saved === null ? (

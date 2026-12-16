@@ -263,7 +263,17 @@ export class CompareSession {
         dumps.splice(index, 1);
         dumps.splice(to, 0, moved);
         this.#moved = true;
-        this.#update({ dumps, order: allTimed(dumps) ? 'recorded' : 'yours', stale: this.#state.report !== null });
+        this.#update({ dumps, order: allTimed(dumps) ? 'recorded' : 'yours', stale: this.#state.report !== null, addError: null });
+    }
+
+    /** Takes the list as it is as the order the dumps were taken, as a move would; for dumps listed only by their names. */
+    keepOrder(): void {
+        if (this.#state.phase !== 'idle' || this.#state.order !== 'names') {
+            return;
+        }
+
+        this.#moved = true;
+        this.#update({ order: 'yours', addError: null });
     }
 
     /** Removes a dump this view added, and closes it. */
@@ -279,8 +289,14 @@ export class CompareSession {
         }
     }
 
+    /** Whether the dumps can be compared now: two or more, and in an order known or said, never one guessed from their names. */
     get canCompare(): boolean {
-        return this.#state.phase === 'idle' && this.#state.dumps.length >= 2;
+        return this.#state.phase === 'idle' && this.#state.dumps.length >= 2 && !this.orderToSay;
+    }
+
+    /** Whether the list is ordered only by the dumps' names, which the user must check before a comparison. */
+    get orderToSay(): boolean {
+        return this.#state.dumps.length >= 2 && this.#state.order === 'names' && !allTimed(this.#state.dumps);
     }
 
     /** Compares the dumps in their order; a stop keeps the last report. */
@@ -292,7 +308,7 @@ export class CompareSession {
 
         const stop = new AbortController();
         this.#stop = stop;
-        this.#update({ phase: 'comparing', error: null, stopped: false });
+        this.#update({ phase: 'comparing', error: null, stopped: false, addError: null });
         try {
             const report = await this.#client.diff({ handles: handles as string[], top: TOP }, stop.signal);
             this.#update(stop.signal.aborted ? { stopped: true } : { report, stale: false });

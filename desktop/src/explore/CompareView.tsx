@@ -78,7 +78,9 @@ export function CompareWith({ address, type }: { address: string; type: string |
                     <SameType address={address} type={type} />
                 ) : (
                     <p>
-                        <Button onPress={() => setListed(true)}>List the other objects of its type</Button>{' '}
+                        <Button className="react-aria-Button quiet" onPress={() => setListed(true)}>
+                            List the other objects of its type
+                        </Button>{' '}
                         <span className="small mute">This walks the heap once, which takes a while on a large dump.</span>
                     </p>
                 ))}
@@ -101,7 +103,9 @@ export function CompareWith({ address, type }: { address: string; type: string |
                     <Label>Or paste the address of an object from elsewhere</Label>
                     <div className="row">
                         <Input spellCheck={false} autoComplete="off" />
-                        <Button type="submit">Compare</Button>
+                        <Button className="react-aria-Button quiet" type="submit">
+                            Compare
+                        </Button>
                     </div>
                     <FieldError />
                 </TextField>

@@ -1,6 +1,6 @@
 import type { PaletteItem } from '../app/Palette';
 import type { WhatIsReport } from '../host/protocol';
-import { csharpNames, type Names } from '../report/format';
+import { count, csharpNames, type Names } from '../report/format';
 import { ask, type ExploreSession } from './explore-session';
 import { groupHeadline } from './threads';
 import {
@@ -57,10 +57,23 @@ function namedItems(session: ExploreSession, go: (place: Place) => void, names: 
     const threads = session.answer(ask.threads());
     if (threads?.status === 'done') {
         for (const group of threads.result.groups) {
+            // The group's headline counts its threads ("2 threads in …"); for one thread of it, its fellows say so.
+            const { headline } = groupHeadline(group, names);
+            const where = /^(?:\d+ threads?|Thread \d+) (.+)$/u.exec(headline)?.[1];
             for (const thread of group.threads) {
+                const others = group.threads.filter((other) => other !== thread).map((other) => String(other.managedThreadId));
+                const fellows =
+                    others.length === 0
+                        ? ''
+                        : others.length <= 3
+                          ? ` (with ${others.length === 1 ? 'thread' : 'threads'} ${others.join(', ')})`
+                          : ` (with ${count(others.length)} other threads)`;
                 items.push({
                     id: `thread-${String(thread.managedThreadId)}`,
-                    label: `Thread ${String(thread.managedThreadId)}: ${groupHeadline(group, names).headline}`,
+                    label:
+                        where === undefined
+                            ? `Thread ${String(thread.managedThreadId)}: ${headline}`
+                            : `Thread ${String(thread.managedThreadId)}${fellows} ${where}`,
                     group: 'Thread',
                     run: () => go(threadPlace(thread.managedThreadId)),
                 });
