@@ -192,6 +192,7 @@ public sealed class MarkdownObjectWriterTests
         Delegate = null,
         Retained = null,
         Fields = null,
+        Structs = null,
         Elements = null,
         Text = null,
     };

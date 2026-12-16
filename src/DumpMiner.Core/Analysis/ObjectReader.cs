@@ -90,10 +90,11 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     /// size for a value, <see cref="EmptyStruct"/> for a struct that has no fields, and 0 for any other struct whose
     /// fields are not listed.
     /// </param>
-    public List<ObjectField> Fields(ClrType type, ulong address, bool interior, List<int>? sizes = null)
+    /// <param name="structs">When set, gets each field that holds a struct whose fields are listed, before them.</param>
+    public List<ObjectField> Fields(ClrType type, ulong address, bool interior, List<int>? sizes = null, List<InlineStruct>? structs = null)
     {
         List<ObjectField> fields = [];
-        AddFields(fields, sizes, type, address, interior, start: address, prefix: string.Empty, depth: 0);
+        AddFields(fields, sizes, structs, type, address, interior, start: address, prefix: string.Empty, depth: 0);
         return fields;
     }
 
@@ -194,7 +195,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     // declaredBy: for the fields of a struct held inline, the type that declares the field holding the struct, when the
     // object has another field of its name.
     // storedPrefix: prefix with the names of the struct fields as their metadata stores them.
-    private void AddFields(List<ObjectField> fields, List<int>? sizes, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth, string? declaredBy = null, string? storedPrefix = null)
+    private void AddFields(List<ObjectField> fields, List<int>? sizes, List<InlineStruct>? structs, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth, string? declaredBy = null, string? storedPrefix = null)
     {
         storedPrefix ??= prefix;
         // A field can hide a base type's field of the same name; then both say which type declares them, and so do the
@@ -232,7 +233,9 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                     : null;
                 if (note is null)
                 {
-                    AddFields(fields, sizes, fieldType!, at, interior: true, start, name + ".", depth + 1, declaringType, storedName + ".");
+                    ClrType? declared = IsGeneric(field.ContainingType) || IsGeneric(fieldType) ? null : fieldType;
+                    structs?.Add(new InlineStruct { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.Name, TypeMethodTable = MethodTableOf(declared), TypeModule = ClrMapping.FileName(fieldType!.Module?.Name), Offset = offset, Token = token, Address = Hex.Address(at) });
+                    AddFields(fields, sizes, structs, fieldType!, at, interior: true, start, name + ".", depth + 1, declaringType, storedName + ".");
                 }
                 else
                 {
