@@ -1399,9 +1399,19 @@ test.describe('the explorer', () => {
         await expect(selectedTab(page)).toHaveText('Threads');
         await expect(page.locator('.thread-group.focused .here')).toHaveText(String(thread));
 
-        // An address says what it is, as the command-line tool's whatis does, and goes to the view that shows it.
+        // An address says what it is, as the command-line tool's whatis does, and goes to the view that shows it. The answer
+        // replaces the items made from the address: the first new one is in focus, as the field says, and Enter runs it.
         const lock = locks.locks.items[0]?.lockObject.address ?? '';
-        await go(lock.toUpperCase().replace('0X', '0x'), `${lock}: An object of the type `);
+        await page.keyboard.press('Control+k');
+        await palette.fill(lock.toUpperCase().replace('0X', '0x'));
+        await expect(page.getByRole('menuitem').first()).toContainText(`${lock}: An object of the type `);
+        await expect(async () => {
+            const active = await palette.getAttribute('aria-activedescendant');
+            expect(active).not.toBeNull();
+            await expect(page.locator(`[id="${active ?? ''}"]`)).toContainText(`${lock}: An object of the type `, { timeout: 100 });
+        }).toPass();
+        await expectAccessible(page);
+        await page.keyboard.press('Enter');
         await expect(selectedTab(page)).toHaveText('Heap');
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText(lock);
 
