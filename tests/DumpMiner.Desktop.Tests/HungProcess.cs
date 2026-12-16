@@ -97,8 +97,20 @@ internal static class HungProcess
             return null;
         }
 
-        string executable = (await RunAsync("ps", ["-o", "comm=", "-p", id.ToString(CultureInfo.InvariantCulture)], cancellationToken)).Trim();
-        if (executable.Length == 0)
+        // The path of the executable itself: ps names only its first 16 characters, and a process started by name
+        // from the PATH, as dotnet often is, has no path in its arguments.
+        string? executable;
+        try
+        {
+            using Process process = Process.GetProcessById(id);
+            executable = process.MainModule?.FileName;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return null;
+        }
+
+        if (executable is null)
         {
             return null;
         }

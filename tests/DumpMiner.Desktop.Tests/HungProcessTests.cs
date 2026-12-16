@@ -18,7 +18,7 @@ public sealed class HungProcessTests
 
         string text = await HungProcess.DescribeAsync(host.Process);
 
-        Assert.Contains($"Threads of process {host.Process.Id}:", text, StringComparison.Ordinal);
+        Assert.True(text.Contains($"Threads of process {host.Process.Id}:", StringComparison.Ordinal), text);
         Assert.Contains("Live managed threads:", text, StringComparison.Ordinal);
         Assert.Contains("   at ", text, StringComparison.Ordinal);
     }
