@@ -215,8 +215,9 @@ Limits worth knowing before you start:
 - **Take dumps with the heap.** A mini or triage dump holds thread stacks but no
   objects. Rules that need objects then report *inconclusive*, never *ruled out*,
   and the heap views have nothing to show.
-- **Not yet.** Native code analysis, `.gcdump` files, and WinDbg and LLDB
-  extensions are on the [roadmap](docs/roadmap.md). Native code is disassembled for
+- **Not yet.** Native code analysis beyond the native frames in stacks,
+  `.gcdump` files, and WinDbg and LLDB extensions are on the
+  [roadmap](docs/roadmap.md). Native code is disassembled for
   x64 and x86 only.
 
 ## For AI agents
