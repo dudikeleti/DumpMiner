@@ -683,7 +683,16 @@ function AsyncView({ skip }: { skip: number }) {
             <Answered answer={answer} query={query} doing="Following the tasks on the heap: this walks the heap">
                 {(report) => <Async report={report} onTurn={turn} />}
             </Answered>
-            {expert && <Sos commands={[tasks ? 'dumpasync --tasks' : 'dumpasync', 'dumpasync --stats']} />}
+            {expert && (
+                <Sos
+                    commands={['dumpasync --tasks', 'dumpasync --stats']}
+                    {...(tasks
+                        ? {}
+                        : {
+                              note: 'The STACK numbers are those of dumpasync --tasks, which also lists the chains of tasks alone. dumpasync without --tasks leaves them out, so its numbers differ.',
+                          })}
+                />
+            )}
         </section>
     );
 }

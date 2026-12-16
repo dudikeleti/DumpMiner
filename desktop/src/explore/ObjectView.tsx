@@ -1004,7 +1004,7 @@ function StackSlots({ path }: { path: RootPath }) {
         <div className="small stack-slots">
             <p>
                 {expert
-                    ? `${plural(slots.length, 'slot or register')} of its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it, each a root to gcroot:`
+                    ? `${plural(slots.length, 'slot or register', 'slots or registers')} of its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it, each a root to gcroot:`
                     : `${plural(slots.length, 'reference')} in its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it:`}
             </p>
             <ul className="plain">

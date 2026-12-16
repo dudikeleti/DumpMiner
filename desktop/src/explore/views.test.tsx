@@ -95,7 +95,7 @@ import { lockCommands, ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
 import { programWords, sandboxWords } from './reproduce-words';
 import { cutProblem } from './WhatIfView';
-import { callBefore, CodeView, csharpPieces, cutPieces, ilCallIn, linesSpan, mappingAt, pointAt, withParts } from './CodeView';
+import { callBefore, CodeView, csharpPieces, cutPieces, ilCallIn, linesSpan, mappingAt, methodSos, pointAt, withParts } from './CodeView';
 import { clauseFields, headerFields, ilBlocks, ilLabel, ilLines, storedHex } from './il';
 import { ilOperandClass } from './ILView';
 import { partsOf, stopWords } from './JitView';
@@ -398,19 +398,19 @@ describe('ThreadsView', () => {
         expect(whereWords({ ...frame, ilOffset: null, ilOffsetNote: 'prolog', source: null, sourceNote: 'no-il-offset' })).toBe(
             'In the prolog, before the method’s first IL instruction.',
         );
-        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' })).toBe('At IL_002a.');
+        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' })).toBe('In the code for IL_002a.');
         const enter: StackFrame = { ...frame, name: 'System.Threading.Monitor.Enter' };
-        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter)).toBe('At IL_002a, in its call to Monitor.Enter.');
-        expect(whereWords(frame, enter)).toBe('At IL_002a, line 28 of /src/Shop/Banking/Account.cs, in its call to Monitor.Enter.');
+        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter)).toBe('In the code for IL_002a, in its call to Monitor.Enter.');
+        expect(whereWords(frame, enter)).toBe('In the code for IL_002a, line 28 of /src/Shop/Banking/Account.cs, in its call to Monitor.Enter.');
         expect(whereWords(frame, enter, csharpNames, false)).toBe('At line 28 of /src/Shop/Banking/Account.cs, in its call to Monitor.Enter.');
         expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter, csharpNames, false)).toBe(
-            'At IL_002a, in its call to Monitor.Enter.',
+            'In the code for IL_002a, in its call to Monitor.Enter.',
         );
         const runtime = goldenStack.frames.items[1] as StackFrame;
         expect(calleeOf([runtime, frame, enter], enter)).toBe(frame);
         expect(calleeOf([runtime, frame, enter], frame)).toBeNull();
         expect(whereWords({ ...frame, source: null, sourceNote: 'no-sequence-point' })).toBe(
-            'At IL_002a; no source line for this instruction, as for code the compiler generated.',
+            'In the code for IL_002a; no source line for this instruction, as for code the compiler generated.',
         );
         const without = (module: string, sourceNote: StackFrame['sourceNote']): StackFrame => ({ ...frame, module, source: null, sourceNote, locals: [] });
         expect(
@@ -789,7 +789,9 @@ describe('HeapView', () => {
     it('says which allocation failed for lack of memory and why, or that none did', async () => {
         const { render, text } = await explorer([ask.outOfMemory()]);
         const plain = text(<HeapView place={{ kind: 'out-of-memory' }} />);
-        expect(plain).toContain('An allocation failed for lack of memory, of 1 GC heap.');
+        expect(plain).toContain('An allocation failed for lack of memory, on the only GC heap.');
+        const servers = await explorer([ask.outOfMemory()], { ...GOLDEN, outOfMemory: { ...goldenOutOfMemory, heaps: 8 } });
+        expect(servers.text(<HeapView place={{ kind: 'out-of-memory' }} />)).toContain('An allocation failed for lack of memory, on 1 of the 8 GC heaps.');
         // The runtime leaves the heap unrecorded without a failure to get memory: the size tells, and the page says so.
         expect(plain).toContain('016,777,240large object heap, by its sizethe garbage collector could not commit more memory7');
         expect(plain).toContain('By its size, an allocation of 85,000 bytes or more is for the large object heap');
@@ -1047,6 +1049,18 @@ describe('HeapView', () => {
             'an object 1 reference away from it, EventHandler<decimal>This slot may be wrong: the thread stopped in this frame where the runtime never stops a thread for a garbage collection',
         );
         expect(slotNoteWords('from-a-newer-engine')).toBe('This slot may not hold what the runtime reports.');
+    });
+
+    it('counts the slots and registers that hold an object for an expert', async () => {
+        const roots = structuredClone(goldenRoots);
+        const path = roots.roots.items.find((p) => p.stackSlots !== null);
+        const slots = path?.stackSlots ?? [];
+        expect(slots).toHaveLength(1);
+        slots.push(...structuredClone(slots));
+        const { render } = await explorer([ask.object('0x7f3a29c0b088'), ask.roots('0x7f3a29c0b088')], { ...GOLDEN, roots });
+        setExpert(true);
+        const text = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />));
+        expect(text).toContain('2 slots or registers of its frames hold it or what leads to it, each a root to gcroot:');
     });
 
     it('names the frames the runtime reports nothing of where a stack root may hold the object through them', async () => {
@@ -2042,10 +2056,24 @@ describe('CodeView', () => {
         expect(shown).toContain(method.method?.signature);
         expect(shown).toContain('Compiledby the JIT, while the process ran');
         expect(shown).toContain(
-            'The framein the call to Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code. The stack records 0x7f49ac0c4562: not where the thread is, but where it goes on once the call returns.',
+            'The framein the call to Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code for IL_0016. The stack records 0x7f49ac0c4562: not where the thread is, but where it goes on once the call returns.',
         );
         expect(shown).toContain('Made by ICSharpCode.Decompiler 11.3.0.10298');
         expect(shown).toContain('public static');
+    });
+
+    it('gives ip2md the call a frame waits in, whose source line is the one the stack names, not the return address after it', async () => {
+        setExpert(true);
+        const { text } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')]);
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain('ip2md 0x7f49ac0c455cdumpmd');
+        expect(shown).not.toContain('ip2md 0x7f49ac0c4562');
+        expect(shown).not.toContain('where the call returns to, and ip2md');
+        // Without the native code the call is not known: the address stays, with what ip2md then gives.
+        expect(methodSos('0x1000', '0x2008', false, true)).toEqual({
+            commands: ['ip2md 0x2008', 'dumpmd 0x1000', 'dumpil 0x1000'],
+            note: 'If the frame waits in a call, its address is where the call returns to, and ip2md can give the source line after the call.',
+        });
     });
 
     it('marks the C# line of the call the frame waits in, the lock statement for the call that takes its lock', async () => {
@@ -2055,7 +2083,7 @@ describe('CodeView', () => {
         expect(text(<CodeView target={frame} />)).toContain('The marked line makes the call the frame waits in.');
         setExpert(true);
         expect(text(<CodeView target={frame} />)).toContain(
-            'The marked line makes the call the frame waits in: the decompiler made it from IL_0019 to the instruction before IL_001e, and the frame is at IL_0019.',
+            'The marked line makes the call the frame waits in: the decompiler made it from IL_0019 to the instruction before IL_001e, and the call is at IL_0019.',
         );
         // The code reads the same with its mark.
         expect(textOf(/<pre[^>]*>([\s\S]*?)<\/pre>/.exec(markup)?.[1] ?? '')).toBe(goldenDecompile.code);

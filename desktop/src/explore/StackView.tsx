@@ -294,7 +294,8 @@ export const frameTitle = (frame: StackFrame, expert: boolean): string => method
 
 /**
  * Where a frame is in its method's IL and source, and the call it is in, in words; empty for a runtime frame, which runs
- * no IL. Outside the expert view a source line says where without the IL offset.
+ * no IL. The IL offset is the one the method's IL-to-native map gives the frame's native code, which can start before
+ * the call instruction the frame waits in. Outside the expert view a source line says where without the IL offset.
  */
 export function whereWords(frame: StackFrame, callee: StackFrame | null = null, names: Names = csharpNames, expert = true): string {
     if (frame.kind !== 'managed') {
@@ -303,7 +304,7 @@ export function whereWords(frame: StackFrame, callee: StackFrame | null = null, 
 
     const il =
         frame.ilOffset !== null
-            ? `At ${ilLabel(frame.ilOffset)}`
+            ? `In the code for ${ilLabel(frame.ilOffset)}`
             : frame.ilOffsetNote === 'prolog'
               ? 'In the prolog, before the method’s first IL instruction'
               : frame.ilOffsetNote === 'epilog'
