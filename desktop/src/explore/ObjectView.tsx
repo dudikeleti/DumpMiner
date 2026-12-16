@@ -99,8 +99,12 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                     <dt>Size</dt>
                                     <dd>
                                         {bytes(report.target.size)}: this object alone, with its header, not what it references
-                                        {' · '}
-                                        <PlaceLink to={rawBytesPlace(report, address)}>Raw bytes</PlaceLink>
+                                        {expert && (
+                                            <>
+                                                {' · '}
+                                                <PlaceLink to={rawBytesPlace(report, address)}>Raw bytes</PlaceLink>
+                                            </>
+                                        )}
                                     </dd>
                                     <dt>Where</dt>
                                     <dd>{generationText(report.target.generation)}</dd>
@@ -236,7 +240,7 @@ function Fields({ fields }: { fields: readonly ObjectField[] }) {
     return (
         <section aria-labelledby="fields">
             <h3 id="fields">Fields</h3>
-            {fields.length === 0 ? <p className="mute">It has no fields.</p> : <FieldTable fields={fields} />}
+            {fields.length === 0 ? <p className="mute">It has no fields.</p> : <FieldTable fields={fields} label="Fields" />}
         </section>
     );
 }
@@ -245,10 +249,13 @@ function Fields({ fields }: { fields: readonly ObjectField[] }) {
  * The fields of an object, or of a struct in an array. A struct of the base library, such as a decimal or a DateTime,
  * reads as one value; Expert also lists its fields as the struct stores them.
  */
-function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
+function FieldTable({ fields, label }: { fields: readonly ObjectField[]; label?: string }) {
     const expert = useExpert();
+    // A table of its own scrolls sideways on a narrow window, so the keyboard reaches it; a struct's fields inside an
+    // element's row scroll with the elements.
+    const region = label === undefined ? {} : { role: 'region', 'aria-label': label, tabIndex: 0 };
     return (
-        <div className="table-wrap">
+        <div className="table-wrap" {...region}>
             <table className="changes explore-table fields">
                 <thead>
                     <tr>
@@ -440,7 +447,7 @@ function ElementTable({ items }: { items: readonly ArrayElement[] }) {
     }
 
     return (
-        <div className="table-wrap">
+        <div className="table-wrap" role="region" aria-label="Elements" tabIndex={0}>
             <table className="changes explore-table elements">
                 <thead>
                     <tr>
@@ -1097,7 +1104,7 @@ function Retained({ address, elementOffset, textLength }: { address: string; ele
                         DumpMiner measures what the garbage collector would free if nothing referenced this object: the object and every object only it keeps
                         alive. The first measurement on a dump walks the whole heap, which can take a while on a large dump; later ones are quick.
                     </p>
-                    <Button className="react-aria-Button" onPress={() => setAsked(true)}>
+                    <Button className="react-aria-Button quiet" onPress={() => setAsked(true)}>
                         Measure what it keeps alive
                     </Button>
                 </>
@@ -1222,7 +1229,7 @@ function SaveObject({ report }: { report: ObjectReport }) {
                     </RadioField>
                 </RadioGroup>
             )}
-            <FolderChoice action="Save it" title="Save the object in a folder" isDisabled={saving.status === 'saving'} onFolder={save} />
+            <FolderChoice action="Save it" title="Save the object in a folder" isDisabled={saving.status === 'saving'} onFolder={save} quiet />
             <SaveOutcome saving={saving}>
                 {(saved) =>
                     saved.saved === null ? (

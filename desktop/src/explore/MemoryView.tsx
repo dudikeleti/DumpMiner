@@ -36,9 +36,9 @@ export function addressAt(address: string, delta: number): string | null {
 }
 
 /**
- * A range of the process's memory: in the plain view, what is at its first address and how much of it the dump holds;
- * in the expert view, its values as a debugger prints them, each pointer with what it points to, and an object's bytes
- * marked when the view was opened from the object.
+ * A range of the process's memory: what is at its first address and its values as a debugger prints them, each pointer
+ * with what it points to, and an object's bytes marked when the view was opened from the object; the expert view adds
+ * other units, the ranges before and after, the gaps and the SOS command.
  */
 export function MemoryView({ address, unit, mark }: { address: string; unit: MemoryUnit; mark?: MemoryMark | undefined }) {
     const explorer = useExplorer();
@@ -83,8 +83,8 @@ export function MemoryView({ address, unit, mark }: { address: string; unit: Mem
                     <>
                         <Incomplete status={report.status} reasonCode={report.reasonCode} />
                         <WhatItIs report={report} all={expert} />
-                        {expert && mark !== undefined && <MarkNote mark={mark} report={report} />}
-                        {expert && <Grid report={report} mark={mark} />}
+                        {mark !== undefined && <MarkNote mark={mark} report={report} />}
+                        <Grid report={report} mark={mark} />
                         {expert && <Gaps report={report} />}
                         {expert && report.notes.length > 0 && (
                             <ul className="plain small mute">

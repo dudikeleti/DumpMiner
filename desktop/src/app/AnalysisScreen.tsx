@@ -32,7 +32,7 @@ import { showSettings } from './SettingsDialog';
 import { Palette, type PaletteItem } from './Palette';
 import { checkLabel, checkSentences, fileName, kindLabel, reportStatus, sentenceSaysKind, verdictStatus } from './labels';
 import type { AnalysisOptions } from './analysis-options';
-import { elapsed } from '../report/format';
+import { elapsed, plural } from '../report/format';
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator.userAgent);
 
@@ -552,51 +552,60 @@ export function Checks({ state, catalog }: { state: AnalysisState; catalog: Rule
         { cost: 'stacks', title: 'Thread checks', note: 'run first, so a first verdict comes early' },
         { cost: 'heap', title: 'Heap checks', note: 'walk every object' },
     ] as const;
+    const lists = groups.map(({ cost, title, note }) => (
+        <div key={cost}>
+            <h3>
+                {title} <span className="mute small">{note}</span>
+            </h3>
+            <ul className="plain checks">
+                {catalog.rules
+                    .filter((rule) => rule.cost === cost)
+                    .map((rule) => {
+                        const run = state.report?.rules.find((r) => r.ruleId === rule.id) ?? state.runs.get(rule.id);
+                        const findings = (state.report?.findings ?? state.findings).filter((f) => run?.findingIds.includes(f.id) === true);
+                        return (
+                            <li
+                                key={rule.id}
+                                className={run !== undefined ? run.outcome : rule.id === running?.id ? 'pending running' : 'pending'}
+                                data-rule={rule.id}
+                            >
+                                <span className="out">
+                                    {run !== undefined
+                                        ? checkLabel(run.outcome, findings, state.report?.findings ?? state.findings, run.reasonCode)
+                                        : rule.id === running?.id
+                                          ? 'Running'
+                                          : state.phase === 'analyzing'
+                                            ? 'Waiting'
+                                            : 'Not run'}
+                                </span>
+                                <span>
+                                    {rule.title}
+                                    {checkIds && <span className="mute small mono"> {rule.id}</span>}
+                                    {run !== undefined &&
+                                        checkSentences(run, findings, titleOf).map((sentence) => (
+                                            <span key={sentence} className="small mute found-text">
+                                                {sentence}
+                                            </span>
+                                        ))}
+                                </span>
+                            </li>
+                        );
+                    })}
+            </ul>
+        </div>
+    ));
+    // When none ran, the report says why once; a list of checks that all say Skipped would only repeat it.
     return (
         <section aria-labelledby="checks">
             <h2 id="checks">Checks</h2>
-            {groups.map(({ cost, title, note }) => (
-                <div key={cost}>
-                    <h3>
-                        {title} <span className="mute small">{note}</span>
-                    </h3>
-                    <ul className="plain checks">
-                        {catalog.rules
-                            .filter((rule) => rule.cost === cost)
-                            .map((rule) => {
-                                const run = state.report?.rules.find((r) => r.ruleId === rule.id) ?? state.runs.get(rule.id);
-                                const findings = (state.report?.findings ?? state.findings).filter((f) => run?.findingIds.includes(f.id) === true);
-                                return (
-                                    <li
-                                        key={rule.id}
-                                        className={run !== undefined ? run.outcome : rule.id === running?.id ? 'pending running' : 'pending'}
-                                        data-rule={rule.id}
-                                    >
-                                        <span className="out">
-                                            {run !== undefined
-                                                ? checkLabel(run.outcome, findings)
-                                                : rule.id === running?.id
-                                                  ? 'Running'
-                                                  : state.phase === 'analyzing'
-                                                    ? 'Waiting'
-                                                    : 'Not run'}
-                                        </span>
-                                        <span>
-                                            {rule.title}
-                                            {checkIds && <span className="mute small mono"> {rule.id}</span>}
-                                            {run !== undefined &&
-                                                checkSentences(run, findings, titleOf).map((sentence) => (
-                                                    <span key={sentence} className="small mute found-text">
-                                                        {sentence}
-                                                    </span>
-                                                ))}
-                                        </span>
-                                    </li>
-                                );
-                            })}
-                    </ul>
-                </div>
-            ))}
+            {state.report?.verdict.kind === 'not-analyzed' ? (
+                <details className="others">
+                    <summary>The {plural(catalog.rules.length, 'check')}, none of which ran</summary>
+                    {lists}
+                </details>
+            ) : (
+                lists
+            )}
         </section>
     );
 }

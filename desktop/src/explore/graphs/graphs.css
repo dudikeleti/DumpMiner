@@ -151,6 +151,11 @@
     white-space: nowrap;
 }
 
+/* Chrome breaks a line at <wbr> even where white-space is nowrap, so the break points of a name are taken out here. */
+.graph .clamp wbr {
+    display: none;
+}
+
 /* Which drawing of the same answer is shown: a graph or its table, after a caption that says what the choice is. */
 .view-switch {
     display: inline-flex;
@@ -362,6 +367,12 @@
 .composition .segment {
     background: var(--part);
     color: var(--part-label);
+}
+
+/* A theme whose parts do not all stand 3:1 on the page outlines them (WCAG 1.4.11). */
+.composition .segment,
+.swatch {
+    box-shadow: inset 0 0 0 1px var(--viz-cat-edge);
 }
 
 .composition .part-unmeasured {

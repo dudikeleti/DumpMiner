@@ -104,6 +104,8 @@
     --viz-cat-5-label: var(--tone-page);
     --viz-cat-6: var(--tone-chart-6);
     --viz-cat-6-label: var(--tone-page);
+    /* Every part stands 3:1 on the page by itself. */
+    --viz-cat-edge: transparent;
     --viz-other: var(--tone-other);
     --viz-ramp-1: color-mix(in oklab, var(--tone-ramp) 37%, var(--tone-page));
     --viz-ramp-2: color-mix(in oklab, var(--tone-ramp) 53%, var(--tone-page));

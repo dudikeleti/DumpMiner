@@ -192,9 +192,10 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                 <th scope="col" className="num">
                                     Size
                                 </th>
-                                <th scope="col">{expert ? 'ImageBase' : 'Loaded at'}</th>
+                                {/* Where a module was loaded matters to a debugger user; in the plain view the table fits 400 px without it. */}
                                 {expert && (
                                     <>
+                                        <th scope="col">ImageBase</th>
                                         <th scope="col" className="num">
                                             Runtime&apos;s size
                                         </th>
@@ -239,8 +240,12 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                         {expert && !m.inLoaderList && <span className="small mute"> · not in the loader's list</span>}
                                     </td>
                                     <td className={expert ? 'num mono small' : 'num'}>{expert ? hex(m.sizeBytes) : bytes(m.sizeBytes)}</td>
-                                    <td className="mono small">{m.imageBase}</td>
-                                    {expert && <RuntimeCells runtime={m.runtime} />}
+                                    {expert && (
+                                        <>
+                                            <td className="mono small">{m.imageBase}</td>
+                                            <RuntimeCells runtime={m.runtime} />
+                                        </>
+                                    )}
                                 </tr>
                             ))}
                         </tbody>
@@ -256,6 +261,8 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
             )}
             {expert && <Sos commands={native > 0 ? ['clrmodules -v', 'lm'] : ['clrmodules -v']} />}
             <SaveModules
+                // What was written belongs to the modules chosen then: another choice starts with no result shown.
+                key={chosen?.imageBase ?? (filter.trim() === '' ? 'all' : `shown:${shown.map((m) => m.imageBase).join(' ')}`)}
                 shown={filter.trim() === '' ? null : shown}
                 total={report.modules.length}
                 chosen={chosen}

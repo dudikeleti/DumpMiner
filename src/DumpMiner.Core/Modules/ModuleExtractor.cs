@@ -69,7 +69,8 @@ public sealed class ModuleExtractor
                             Hex.Address(module.ImageBase),
                             (long)module.Size,
                             InLoaderList: false,
-                            InRuntimeList: true) { Runtime = runtimeModule },
+                            InRuntimeList: true)
+                        { Runtime = runtimeModule },
                         module.ImageBase,
                         layout,
                         TimeStamp: 0,

@@ -238,6 +238,20 @@ describe('Report', () => {
         expect(text).toContain('Partial: 4 of the 8 checks could not finish or decide.');
         expect(text).toContain('Not ruled out');
         expect(text).toContain('Ruled out 1 of 8 checks');
+        expect(text).toContain('What was found is real; what was not found is not ruled out.');
+    });
+
+    it('does not count the checks that could not decide again when the verdict counts them, nor speak of findings when there are none', () => {
+        const report = sample();
+        Object.assign(report, {
+            findings: [],
+            verdict: { kind: 'inconclusive', text: 'Inconclusive. No known problem was found, but 4 of 8 checks could not decide.', findingIds: [] },
+        });
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text).toContain('Partial: we do not know whether the problems of those checks are there.');
+        expect(text).not.toContain('could not finish or decide');
+        expect(text).toContain('What was not found is not ruled out.');
+        expect(text).not.toContain('What was found is real');
     });
 
     it('says that a check which does not read the runtime could not decide, and that another dump cannot help', () => {
@@ -347,7 +361,7 @@ describe('Report', () => {
         Object.assign(report.verdict, {
             kind: 'inconclusive',
             findingIds: [other.id],
-            text: `No cause was found. A fact worth knowing: ${other.message.text}`,
+            text: `A fact worth knowing, to check: ${other.message.text}`,
         });
         const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
         const station = /<li class="station info">([\s\S]*?)<\/li>/.exec(markup)?.[1] ?? '';
