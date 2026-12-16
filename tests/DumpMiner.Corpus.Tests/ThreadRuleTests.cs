@@ -130,7 +130,7 @@ public sealed class ThreadRuleTests
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         AnalysisReport report = Analyze(corpusCase);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
-        ThreadActivity finalizer = Assert.Single(new ThreadStacks(session.Runtime!, cancellationToken).Activities, static a => a.Thread.IsFinalizer);
+        ThreadActivity finalizer = Assert.Single(new ThreadStacks(session.Runtime!, dac: null, cancellationToken).Activities, static a => a.Thread.IsFinalizer);
         SleepCheck sleep = Assert.IsType<SleepCheck>(finalizer.CheckSleep(session));
         RuleRun run = report.Rules.Single(r => r.RuleId == "DM0005");
         if (corpusCase.Scenario == "slow-finalizer")
@@ -669,7 +669,7 @@ public sealed class ThreadRuleTests
 
         using OpenDump dump = corpusCase.Open();
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
-        var stacks = new ThreadStacks(dump.Runtime, cancellationToken);
+        var stacks = new ThreadStacks(dump.Runtime, dac: null, cancellationToken);
         var contexts = new SynchronizationContexts(dump.Runtime, cancellationToken);
         string blockingMethod = corpusCase.Facts["blockingMethod"]!.GetValue<string>();
         List<ThreadActivity> blocked =
@@ -769,7 +769,7 @@ public sealed class ThreadRuleTests
         var corpusCase = CorpusCase.Load(id);
         using OpenDump dump = corpusCase.Open();
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
-        var stacks = new ThreadStacks(dump.Runtime, cancellationToken);
+        var stacks = new ThreadStacks(dump.Runtime, dac: null, cancellationToken);
         var rooted = new LockTable(dump.Runtime, stacks.Activities, cancellationToken);
         var rootless = new LockTable(dump.Runtime, stacks.Activities, static _ => [], cancellationToken);
 
@@ -816,7 +816,7 @@ public sealed class ThreadRuleTests
     {
         using OpenDump dump = corpusCase.Open();
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
-        var stacks = new ThreadStacks(dump.Runtime, cancellationToken);
+        var stacks = new ThreadStacks(dump.Runtime, dac: null, cancellationToken);
         HashSet<ulong> heldMonitors = [.. dump.Runtime.Heap.EnumerateSyncBlocks().Where(s => s.IsMonitorHeld).Select(s => s.Object)];
         Dictionary<ulong, ulong> callerStackPointers = stacks.Activities
             .Where(a => a.Blocking == Blocking.Lock && a.CallerIndex >= 0)

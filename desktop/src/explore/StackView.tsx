@@ -15,7 +15,7 @@ import { codePlace, memoryPlace } from './places';
 import { RunAgain } from './ReproduceView';
 import { methodTitle, roleWords, rootsNoteWords } from './threads';
 
-type HeldLock = LockReport['locks'][number];
+type HeldLock = LockReport['locks']['items'][number];
 
 /** The locks a thread holds and the one it waits for, named where its frames keep their objects alive. */
 export interface ThreadLocks {

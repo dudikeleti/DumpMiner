@@ -475,120 +475,121 @@
         ]
       }
     },
-    "page": {
-      "description": "Where Segments are among all the segments: total counts them all, skip those before the first one listed, and truncated says whether segments follow those listed. All 0 and false when they were not read.",
+    "segments": {
+      "description": "The segments, by heap, then in the runtime's order: all of them or the page asked for; none when they were not read.",
       "type": "object",
       "properties": {
         "total": {
-          "description": "Number of items in the whole list.",
+          "description": "Number of segments or regions.",
           "type": "integer"
         },
         "skip": {
-          "description": "Number of items before the first one listed; at most Total.",
+          "description": "Number of them before the first one listed; at most Total.",
           "type": "integer"
         },
         "truncated": {
-          "description": "Whether items follow those listed: Skip and the number listed add up to less than Total.",
+          "description": "Whether segments follow those listed.",
           "type": "boolean"
+        },
+        "items": {
+          "description": "The segments listed.",
+          "type": "array",
+          "items": {
+            "description": "A segment or region of the managed heap.",
+            "type": "object",
+            "properties": {
+              "address": {
+                "description": "Where the runtime keeps its description of the segment, which names it.",
+                "type": "string"
+              },
+              "heap": {
+                "description": "The heap it belongs to, from 0.",
+                "type": "integer"
+              },
+              "kind": {
+                "description": "What it holds.",
+                "oneOf": [
+                  {
+                    "const": "gen0",
+                    "description": "Generation 0, where small objects are allocated."
+                  },
+                  {
+                    "const": "gen1",
+                    "description": "Generation 1."
+                  },
+                  {
+                    "const": "gen2",
+                    "description": "Generation 2, where long-lived small objects end up."
+                  },
+                  {
+                    "const": "ephemeral",
+                    "description": "Generations 0 and 1, and possibly part of 2, in one segment, as the heap was before regions (.NET 6 and earlier)."
+                  },
+                  {
+                    "const": "large",
+                    "description": "The large object heap: objects of 85,000 bytes and more."
+                  },
+                  {
+                    "const": "pinned",
+                    "description": "The pinned object heap, of objects allocated pinned (.NET 5 and later)."
+                  },
+                  {
+                    "const": "frozen",
+                    "description": "A frozen segment, such as one of string literals, which the garbage collector never frees or moves."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "start": {
+                "description": "Where its first object starts.",
+                "type": "string"
+              },
+              "allocated": {
+                "description": "Where its objects end: the next object would be allocated here.",
+                "type": "string"
+              },
+              "committed": {
+                "description": "Where the memory it has committed ends.",
+                "type": "string"
+              },
+              "reserved": {
+                "description": "Where the address space it has reserved ends.",
+                "type": "string"
+              },
+              "allocatedBytes": {
+                "description": "Bytes from Start to Allocated, objects and free space between them.",
+                "type": "integer"
+              },
+              "committedBytes": {
+                "description": "Bytes of memory it has committed, which count in the process's memory use.",
+                "type": "integer"
+              },
+              "reservedBytes": {
+                "description": "Bytes of address space it has reserved, the committed ones included.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "address",
+              "heap",
+              "kind",
+              "start",
+              "allocated",
+              "committed",
+              "reserved",
+              "allocatedBytes",
+              "committedBytes",
+              "reservedBytes"
+            ]
+          }
         }
       },
       "required": [
         "total",
         "skip",
-        "truncated"
+        "truncated",
+        "items"
       ]
-    },
-    "segments": {
-      "description": "The segments, by heap, then in the runtime's order, those of the page asked for; empty when they were not read.",
-      "type": "array",
-      "items": {
-        "description": "A segment or region of the managed heap.",
-        "type": "object",
-        "properties": {
-          "address": {
-            "description": "Where the runtime keeps its description of the segment, which names it.",
-            "type": "string"
-          },
-          "heap": {
-            "description": "The heap it belongs to, from 0.",
-            "type": "integer"
-          },
-          "kind": {
-            "description": "What it holds.",
-            "oneOf": [
-              {
-                "const": "gen0",
-                "description": "Generation 0, where small objects are allocated."
-              },
-              {
-                "const": "gen1",
-                "description": "Generation 1."
-              },
-              {
-                "const": "gen2",
-                "description": "Generation 2, where long-lived small objects end up."
-              },
-              {
-                "const": "ephemeral",
-                "description": "Generations 0 and 1, and possibly part of 2, in one segment, as the heap was before regions (.NET 6 and earlier)."
-              },
-              {
-                "const": "large",
-                "description": "The large object heap: objects of 85,000 bytes and more."
-              },
-              {
-                "const": "pinned",
-                "description": "The pinned object heap, of objects allocated pinned (.NET 5 and later)."
-              },
-              {
-                "const": "frozen",
-                "description": "A frozen segment, such as one of string literals, which the garbage collector never frees or moves."
-              }
-            ],
-            "x-dumpminer-open": true
-          },
-          "start": {
-            "description": "Where its first object starts.",
-            "type": "string"
-          },
-          "allocated": {
-            "description": "Where its objects end: the next object would be allocated here.",
-            "type": "string"
-          },
-          "committed": {
-            "description": "Where the memory it has committed ends.",
-            "type": "string"
-          },
-          "reserved": {
-            "description": "Where the address space it has reserved ends.",
-            "type": "string"
-          },
-          "allocatedBytes": {
-            "description": "Bytes from Start to Allocated, objects and free space between them.",
-            "type": "integer"
-          },
-          "committedBytes": {
-            "description": "Bytes of memory it has committed, which count in the process's memory use.",
-            "type": "integer"
-          },
-          "reservedBytes": {
-            "description": "Bytes of address space it has reserved, the committed ones included.",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "address",
-          "heap",
-          "kind",
-          "start",
-          "allocated",
-          "committed",
-          "reserved",
-          "allocatedBytes",
-          "committedBytes",
-          "reservedBytes"
-        ]
-      }
     }
   },
   "required": [
@@ -601,7 +602,6 @@
     "regions",
     "heaps",
     "kinds",
-    "page",
     "segments"
   ]
 }

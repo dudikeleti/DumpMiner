@@ -348,9 +348,6 @@ ILToNative.start                         dump-name
 LegacyWorkRequestView.context            dump-name
 LegacyWorkRequestView.function           dump-name
 LegacyWorkRequestView.isTimerCallback    generated
-ListPage.skip                            generated
-ListPage.total                           generated
-ListPage.truncated                       generated
 LiveHeapTotals.liveBytes                 generated
 LiveHeapTotals.liveObjects               generated
 LiveHeapTotals.typeCount                 generated
@@ -448,6 +445,9 @@ MetadataField.token                      dump-name
 MetadataLayout.kind                      generated
 MetadataLayout.packing                   dump-name
 MetadataLayout.size                      dump-name
+MetadataMembers.skip                     generated
+MetadataMembers.total                    generated
+MetadataMembers.truncated                generated
 MetadataMethod.compiled                  generated
 MetadataMethod.declaration               dump-name
 MetadataMethod.methodDesc                dump-name

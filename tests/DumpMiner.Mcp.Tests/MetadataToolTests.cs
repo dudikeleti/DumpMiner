@@ -60,8 +60,8 @@ public sealed class MetadataToolTests
 
         Assert.Equal("type", first.GetProperty("item").GetProperty("kind").GetString());
         Assert.Equal(2, first.GetProperty("page").GetProperty("total").GetInt32());
-        Assert.Equal(["Transfer"], first.GetProperty("type").GetProperty("methods").EnumerateArray().Select(static m => m.GetProperty("name").GetString()));
-        Assert.Equal(["TransferGuarded"], second.GetProperty("type").GetProperty("methods").EnumerateArray().Select(static m => m.GetProperty("name").GetString()));
+        Assert.Equal(["Transfer"], first.GetProperty("type").GetProperty("members").GetProperty("methods").EnumerateArray().Select(static m => m.GetProperty("name").GetString()));
+        Assert.Equal(["TransferGuarded"], second.GetProperty("type").GetProperty("members").GetProperty("methods").EnumerateArray().Select(static m => m.GetProperty("name").GetString()));
         Assert.Contains(first.GetProperty("next").EnumerateArray(), static n => n.GetProperty("tool").GetString() == "decompile"
             && n.GetProperty("arguments").GetProperty("target").GetString() == $"{Module}!{Ledger}");
     }

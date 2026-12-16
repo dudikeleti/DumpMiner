@@ -38,57 +38,57 @@
   "status": "complete",
   "reasonCode": null,
   "waiting": 2,
-  "page": {
+  "locks": {
     "total": 2,
     "skip": 0,
-    "truncated": false
-  },
-  "locks": [
-    {
-      "lockObject": {
-        "address": "0x7f3a2c01e100",
-        "type": "Shop.Banking.Account"
-      },
-      "kind": "threading-lock",
-      "owner": {
-        "managedThreadId": 5,
-        "osThreadId": 6304
-      },
-      "waiters": [
-        {
-          "managedThreadId": 4,
-          "osThreadId": 6303
-        }
-      ],
-      "state": {
-        "storage": "sync-block",
-        "syncBlockIndex": 2,
-        "syncBlock": "0x55d0c1a42148",
-        "monitorHeld": 1,
-        "recursion": 1,
-        "waiting": 1,
-        "ownerThreadObject": "0x55d0c19e8b20",
-        "lock": "0x7f3a2c01f420"
-      }
-    },
-    {
-      "lockObject": {
-        "address": "0x7f3a2c01e0a8",
-        "type": "Shop.Banking.Account"
-      },
-      "kind": "threading-lock",
-      "owner": {
-        "managedThreadId": 4,
-        "osThreadId": 6303
-      },
-      "waiters": [
-        {
+    "truncated": false,
+    "items": [
+      {
+        "lockObject": {
+          "address": "0x7f3a2c01e100",
+          "type": "Shop.Banking.Account"
+        },
+        "kind": "threading-lock",
+        "owner": {
           "managedThreadId": 5,
           "osThreadId": 6304
+        },
+        "waiters": [
+          {
+            "managedThreadId": 4,
+            "osThreadId": 6303
+          }
+        ],
+        "state": {
+          "storage": "sync-block",
+          "syncBlockIndex": 2,
+          "syncBlock": "0x55d0c1a42148",
+          "monitorHeld": 1,
+          "recursion": 1,
+          "waiting": 1,
+          "ownerThreadObject": "0x55d0c19e8b20",
+          "lock": "0x7f3a2c01f420"
         }
-      ],
-      "state": null
-    }
-  ],
+      },
+      {
+        "lockObject": {
+          "address": "0x7f3a2c01e0a8",
+          "type": "Shop.Banking.Account"
+        },
+        "kind": "threading-lock",
+        "owner": {
+          "managedThreadId": 4,
+          "osThreadId": 6303
+        },
+        "waiters": [
+          {
+            "managedThreadId": 5,
+            "osThreadId": 6304
+          }
+        ],
+        "state": null
+      }
+    ]
+  },
   "unknownWaiters": []
 }
