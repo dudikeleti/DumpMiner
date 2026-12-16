@@ -378,6 +378,9 @@ public sealed record RootsRequest
     /// <summary>Where the object starts: <c>0x</c> and up to 16 hexadecimal digits.</summary>
     public required string Address { get; init; }
 
+    /// <summary>Roots left out before those listed, the nearest.</summary>
+    public int Skip { get; init; }
+
     /// <summary>Most roots listed, each with its chain; 0 for all.</summary>
     public int MaxPaths { get; init; } = RootPathOptions.DefaultMaxPaths;
 

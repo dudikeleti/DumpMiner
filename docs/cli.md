@@ -1657,13 +1657,15 @@ a collection of its generation frees, after running its finalizer if it has
 one. Objects in frozen segments, such as string literals, are the exception: the
 garbage collector never frees them. An object held only by the locals of a
 thread whose stack could not be read also reads as not live;
-`unscannedThreadStacks` counts such threads.
+`unscannedThreadStacks` counts such threads. `roots` is a
+[page](#pages-of-a-list) of every root that reaches the object, nearest first.
 
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`root-path-report.schema.json`](../schemas/0.2/root-path-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--skip <n>` | Leave out this many of the nearest roots first. Default: 0. |
 | `--max-paths <n>` | Show at most this many roots; 0 shows all. Default: 10. |
 | `--max-steps <n>` | Show at most this many steps of each chain, a third of them (rounded down) nearest the root and the rest nearest the object; 0 shows all. `omittedAfter` says where steps were left out. Default: 30. |
 
@@ -1851,13 +1853,13 @@ is installed. The name is one of:
 
 A list that an option can shorten is an object in a JSON report: `items` is
 the page, `total` the number of items in the whole list, after any filter such
-as `--name` or `--min-bytes`, `skip` the number left out before the page (`--skip`, or
-`--element-offset` for the elements of an array and the methods of a delegate
-in `object`; `total` when it is past the end), and `truncated` whether items
-follow the page. A type's members, in `metadata`, keep their kinds apart: the
-object holds `fields`, `methods`, `properties`, `events` and `nestedTypes` in
-place of `items`, paged as one list in that order. A list no option shortens is
-a plain array.
+as `--name` or `--min-bytes`, `skip` the number left out before the page
+(`--skip`, or `--element-offset` for the elements of an array and the methods
+of a delegate in `object`; `total` when it is past the end), and `truncated`
+whether items follow the page. A type's members, in `metadata`, keep their
+kinds apart: the object holds `fields`, `methods`, `properties`, `events` and
+`nestedTypes` in place of `items`, paged as one list in that order. A list no
+option shortens is a plain array.
 
 ## Exit codes
 

@@ -842,12 +842,13 @@ public sealed class EngineServer : IDisposable
     private RootPathReport FindRoots(RootsRequest request, CancellationToken cancellationToken)
     {
         ulong address = AddressOf(request.Address);
-        if (request.MaxPaths < 0 || request.MaxSteps < 0)
+        if (request.Skip < 0 || request.MaxPaths < 0 || request.MaxSteps < 0)
         {
-            throw new JsonRpcParamsException("maxPaths and maxSteps must be 0 or more.");
+            throw new JsonRpcParamsException("skip, maxPaths and maxSteps must be 0 or more.");
         }
 
-        return SearchReferences(address, index => index.Find(address, new RootPathOptions { MaxPaths = request.MaxPaths, MaxSteps = request.MaxSteps }, cancellationToken), cancellationToken);
+        var options = new RootPathOptions { Skip = request.Skip, MaxPaths = request.MaxPaths, MaxSteps = request.MaxSteps };
+        return SearchReferences(address, index => index.Find(address, options, cancellationToken), cancellationToken);
     }
 
     private ReferrerReport FindReferrers(ReferrersRequest request, CancellationToken cancellationToken)

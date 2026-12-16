@@ -1742,13 +1742,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         int maxSteps = arguments.MaxSteps;
         string query = string.Create(CultureInfo.InvariantCulture, $"find_roots\n{arguments.Handle}\n{address}\n{maxSteps}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        // The engine lists the roots up to the end of this page, and counts all of them.
-        var request = new RootsRequest { Address = address, MaxPaths = (int)Math.Min((long)offset + maxItems, int.MaxValue), MaxSteps = maxSteps };
+        // The engine lists the roots of this page, and counts all of them.
+        var request = new RootsRequest { Address = address, Skip = offset, MaxPaths = maxItems, MaxSteps = maxSteps };
         RootPathReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Roots, request, EngineJsonContext.Default.RootsRequest, AnalysisJsonContext.Default.RootPathReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        RootPath[] page = [.. (report.Roots?.Items ?? []).Skip(offset)];
+        RootPath[] page = [.. report.Roots?.Items ?? []];
         Page? position = report.Roots is { } roots ? Paging.PageOf(roots.Total, offset, page.Length, query) : null;
         var redactor = Redactor();
         var document = new RootPathView
