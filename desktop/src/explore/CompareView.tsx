@@ -33,7 +33,7 @@ export function CompareWith({ address, type }: { address: string; type: string |
 
     const session = explorer.session;
     const locks = session?.answer(ask.locks());
-    const locked = locks?.status === 'done' ? locks.result.locks : [];
+    const locked = locks?.status === 'done' ? locks.result.locks.items : [];
     const others = locked.some((l) => l.lockObject.address === address)
         ? locked.filter((l) => l.lockObject.address !== address && l.lockObject.type === type)
         : [];
@@ -400,6 +400,11 @@ function Elements({
                 </div>
             )}
             <div className="pager">
+                {elements.items.length > 0 && (elements.skip > 0 || elements.truncated) && (
+                    <p className="small" role="status">
+                        Elements that differ {count(elements.skip + 1)} to {count(elements.skip + elements.items.length)} of {count(elements.total)}.
+                    </p>
+                )}
                 {elementOffset > 0 && (
                     <Button className="react-aria-Button quiet" onPress={() => turn(0)}>
                         From the first element

@@ -45,15 +45,34 @@ public sealed record SegmentReport
     /// <summary>Number of heaps: 1 for the workstation garbage collector; 0 when not read.</summary>
     public required int Heaps { get; init; }
 
-    /// <summary>The segments added up by kind, in the order of <see cref="SegmentKind"/>; empty when they were not read.</summary>
+    /// <summary>
+    /// Every segment added up by kind, in the order of <see cref="SegmentKind"/>, whichever page <see cref="Segments"/>
+    /// lists; empty when they were not read.
+    /// </summary>
     public required IReadOnlyList<SegmentKindTotal> Kinds { get; init; }
 
-    /// <summary>The segments, by heap, then in the runtime's order; empty when they were not read.</summary>
-    public required IReadOnlyList<HeapSegment> Segments { get; init; }
+    /// <summary>
+    /// The segments, by heap, then in the runtime's order: all of them or the page asked for; none when they were not
+    /// read.
+    /// </summary>
+    public required HeapSegmentList Segments { get; init; }
+
+    /// <summary>Reads the segments of the managed heap of an open dump, and lists every one.</summary>
+    /// <param name="session">The open dump; it stays open.</param>
+    public static SegmentReport Read(DumpSession session) => Read(session, new SegmentOptions());
 
     /// <summary>Reads the segments of the managed heap of an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
-    public static SegmentReport Read(DumpSession session)
+    /// <param name="options">Which segments to list.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
+    public static SegmentReport Read(DumpSession session, SegmentOptions options)
+    {
+        SegmentOptions.Validate(options);
+        return ReadAll(session).PageOf(options);
+    }
+
+    /// <summary>Reads every segment of an open dump; <see cref="PageOf(SegmentOptions)"/> then lists them a page at a time.</summary>
+    internal static SegmentReport ReadAll(DumpSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
@@ -70,7 +89,7 @@ public sealed record SegmentReport
                 Regions = null,
                 Heaps = 0,
                 Kinds = [],
-                Segments = [],
+                Segments = new HeapSegmentList(0, 0, false, []),
             };
         }
 
@@ -91,8 +110,17 @@ public sealed record SegmentReport
                 .. segments.GroupBy(s => s.Kind).OrderBy(g => g.Key)
                     .Select(g => new SegmentKindTotal(g.Key, g.Count(), g.Sum(s => s.AllocatedBytes), g.Sum(s => s.CommittedBytes), g.Sum(s => s.ReservedBytes))),
             ],
-            Segments = segments,
+            Segments = new HeapSegmentList(segments.Length, 0, false, segments),
         };
+    }
+
+    /// <summary>The page of this report's segments that <paramref name="options"/> select; this report must list every segment.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
+    internal SegmentReport PageOf(SegmentOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        (List<HeapSegment> segments, ListPage page) = ListPage.Take(Segments.Items, options.Skip, options.Top);
+        return this with { Segments = new HeapSegmentList(page.Total, page.Skip, page.Truncated, segments) };
     }
 
     private static HeapSegment Describe(ClrSegment segment) => new()
@@ -120,6 +148,23 @@ public sealed record SegmentReport
     };
 }
 
+/// <summary>Which segments a <see cref="SegmentReport"/> lists.</summary>
+public sealed record SegmentOptions
+{
+    /// <summary>Number of segments to leave out first, in the report's order.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most segments listed; 0 for all.</summary>
+    public int Top { get; init; }
+
+    internal static void Validate(SegmentOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Skip);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Top);
+    }
+}
+
 /// <summary>The segments or regions of one kind, on every heap.</summary>
 /// <param name="Kind">What they hold.</param>
 /// <param name="Count">Number of segments or regions.</param>
@@ -127,6 +172,13 @@ public sealed record SegmentReport
 /// <param name="CommittedBytes">Bytes of memory they have committed.</param>
 /// <param name="ReservedBytes">Bytes of address space they have reserved, the committed ones included.</param>
 public sealed record SegmentKindTotal(SegmentKind Kind, int Count, long AllocatedBytes, long CommittedBytes, long ReservedBytes);
+
+/// <summary>Segments or regions of the managed heap.</summary>
+/// <param name="Total">Number of segments or regions.</param>
+/// <param name="Skip">Number of them before the first one listed; at most <see cref="Total"/>.</param>
+/// <param name="Truncated">Whether segments follow those listed.</param>
+/// <param name="Items">The segments listed.</param>
+public sealed record HeapSegmentList(int Total, int Skip, bool Truncated, IReadOnlyList<HeapSegment> Items);
 
 /// <summary>A segment or region of the managed heap.</summary>
 public sealed record HeapSegment

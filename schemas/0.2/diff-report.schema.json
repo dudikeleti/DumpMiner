@@ -301,7 +301,7 @@
                         },
                         {
                           "const": "dac-not-found",
-                          "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                          "description": "No DAC for the runtime build exists on this machine, and the symbol servers that were asked do not have it."
                         },
                         {
                           "const": "dac-unavailable-offline",
@@ -318,6 +318,18 @@
                         {
                           "const": "dac-load-failed",
                           "description": "A DAC was found but the runtime could not be opened with it."
+                        },
+                        {
+                          "const": "dump-truncated",
+                          "description": "The dump file is shorter than its own headers describe, as when a copy or download stopped early, so the memory the runtime is read from may be missing. The runtime is not opened, and no DAC is looked for."
+                        },
+                        {
+                          "const": "runtime-not-identified",
+                          "description": "The dump does not record which build of the runtime it holds: no build identity that a runtime on this machine matches, and no key to ask the symbol servers for its DAC, so the symbol servers were not asked. A damaged dump is the usual cause."
+                        },
+                        {
+                          "const": "no-managed-heap",
+                          "description": "The DAC opened the runtime but found no managed heap in it: the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages the runtime's memory. The DAC answers both alike."
                         },
                         {
                           "type": "null"
@@ -457,8 +469,12 @@
           "description": "Number of types whose live count or bytes changed between the compared dumps.",
           "type": "integer"
         },
+        "skip": {
+          "description": "Number of those types, in the order of items, before the first one listed; at most total.",
+          "type": "integer"
+        },
         "truncated": {
-          "description": "Whether items holds fewer than total types.",
+          "description": "Whether changed types follow those listed: skip and the number of items add up to less than total.",
           "type": "boolean"
         },
         "items": {
@@ -564,6 +580,7 @@
       },
       "required": [
         "total",
+        "skip",
         "truncated",
         "items"
       ]
@@ -583,8 +600,12 @@
           "description": "Number of owners whose retained count or bytes changed between the compared dumps.",
           "type": "integer"
         },
+        "skip": {
+          "description": "Number of those owners, in the order of items, before the first one listed; at most total.",
+          "type": "integer"
+        },
         "truncated": {
-          "description": "Whether items holds fewer than total owners.",
+          "description": "Whether changed owners follow those listed: skip and the number of items add up to less than total.",
           "type": "boolean"
         },
         "items": {
@@ -599,7 +620,7 @@
                 "type": "string"
               },
               "parent": {
-                "description": "The signature of the owner one step up; null for an owner a root holds directly. The parent is not listed when it did not change or the list was cut.",
+                "description": "The signature of the owner one step up; null for an owner a root holds directly. The parent is not listed when it did not change, or when it is on another page of the list or past its end; its signature names it on every page.",
                 "type": [
                   "string",
                   "null"
@@ -777,6 +798,7 @@
       "required": [
         "signatureVersion",
         "total",
+        "skip",
         "truncated",
         "items"
       ]

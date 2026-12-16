@@ -54,6 +54,36 @@ public sealed class MarkdownReportWriterTests
     }
 
     [Fact]
+    public void A_fatal_error_shows_what_ended_the_process_and_the_message_as_code()
+    {
+        AnalysisReport sample = SampleReport.WithFailFast();
+        var fatal = (FatalErrorEvidence)sample.Evidence["E9"];
+        AnalysisReport report = sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
+            {
+                ["E9"] = fatal with
+                {
+                    Message = "Out of *balance*",
+                    NativeMethod = new MethodRef { Name = "Shop.Native.Memset" },
+                    Recursion = ["Shop.Menu.Trail", "Shop.Menu.Prefix"],
+                    RecursionSource = RecursionSource.ReturnAddresses,
+                    ReturnAddresses = 10_701,
+                },
+            },
+        };
+
+        string markdown = Write(report);
+
+        Assert.Contains("Error: fail fast, on thread 4 (OS 0x4d2).", markdown, StringComparison.Ordinal);
+        Assert.Contains("Cycle of calls: Shop.Menu.Trail -\\> Shop.Menu.Prefix.", markdown, StringComparison.Ordinal);
+        Assert.Contains("Read from 10,701 return addresses on the stack: the stack walk stopped before the recursion.", markdown, StringComparison.Ordinal);
+        Assert.Contains("Caller: Shop.Ledger.Post.", markdown, StringComparison.Ordinal);
+        Assert.Contains("Native method: Shop.Native.Memset.", markdown, StringComparison.Ordinal);
+        Assert.Contains("```text\nMessage: Out of *balance*\n```", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_activity_shows_what_is_not_known()
     {
         AnalysisReport sample = SampleReport.Create();
@@ -66,6 +96,24 @@ public sealed class MarkdownReportWriterTests
         string markdown = Write(report);
 
         Assert.Contains("Span 00f067aa0ba902b7, no known parent span, operation unknown, on thread 4 (OS 0x4d2).", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_counter_of_objects_lists_them_and_says_when_it_lists_only_the_first()
+    {
+        AnalysisReport sample = SampleReport.Create();
+        var counter = (CounterEvidence)sample.Evidence["E4"];
+        ObjectRef[] objects = [new() { Address = "0x7f1000", Type = "Shop.Account" }, new() { Address = "0x7f2000", Type = "Shop.Account" }];
+        AnalysisReport Of(double value) => sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence) { ["E4"] = counter with { Value = value, Unit = CounterUnit.Count, Objects = objects } },
+        };
+
+        string some = Write(Of(300));
+        string all = Write(Of(2));
+
+        Assert.Contains("The first 2 by address:\n\n- Shop.Account at 0x7f1000\n- Shop.Account at 0x7f2000\n", some.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("Each of them:\n\n- Shop.Account at 0x7f1000\n", all.ReplaceLineEndings("\n"), StringComparison.Ordinal);
     }
 
     [Fact]

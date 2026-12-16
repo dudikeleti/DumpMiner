@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { HeldLock, LockReport, ThreadGroup, ThreadReport } from '../host/protocol';
+import type { HeldLock, LockReport, ThreadDetails, ThreadGroup, ThreadReport } from '../host/protocol';
 import { Frames, lockSos, Sos, StackSignature } from '../report/Evidence';
 import { count, plural } from '../report/format';
 import { Answered, Incomplete } from './Answered';
@@ -11,7 +11,7 @@ import { ViewSwitch } from './graphs/ViewSwitch';
 import { LockNameSaid, WaitForGraphs } from './graphs/WaitForGraph';
 import { ObjectLink, ThreadLink, TypeLink } from './links';
 import { ThreadStack } from './StackView';
-import { groupHeadline, groupMatches, lockCycles } from './threads';
+import { groupHeadline, groupMatches, groupRoles, lockCycles, roleWords, runningThreads } from './threads';
 
 /** How many thread IDs a group lists before the user asks for the rest. */
 const IDS_SHOWN = 100;
@@ -64,7 +64,7 @@ interface LockState {
 function lockState(report: LockReport | null): LockState {
     const waitsFor = new Map<number, HeldLock>();
     const holds = new Map<number, HeldLock[]>();
-    for (const lock of report?.locks ?? []) {
+    for (const lock of report?.locks.items ?? []) {
         for (const waiter of lock.waiters) {
             waitsFor.set(waiter.managedThreadId, lock);
         }
@@ -74,14 +74,14 @@ function lockState(report: LockReport | null): LockState {
         }
     }
 
-    return { waitsFor, holds, cycle: lockCycles(report?.locks ?? []).threads };
+    return { waitsFor, holds, cycle: lockCycles(report?.locks.items ?? []).threads };
 }
 
 function Locks({ report, table }: { report: LockReport; table: boolean }) {
     const expert = useExpert();
     const explorer = useExplorer();
     const place = useCurrentPlace();
-    const cycle = lockCycles(report.locks);
+    const cycle = lockCycles(report.locks.items);
     const ids = (threads: readonly { managedThreadId: number }[]) =>
         threads.map((t, i) => (
             <span key={t.managedThreadId}>
@@ -107,24 +107,44 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                             Threads {[...cycle.threads].sort((a, b) => a - b).join(', ')} wait for each other in a cycle: a deadlock, so none of them can go on.
                         </span>
                     )}
-                    {report.locks.length > 0 &&
+                    {report.locks.items.length > 0 &&
                         ' Press a lock’s address to open its object, compare it with another, or see what keeps it alive, and a thread’s ID for its own stack.'}
                 </p>
             )}
-            {report.locks.length > 0 && explorer !== null && <ViewSwitch graph={!table} onChange={show} label="Show the locks as" />}
-            {report.locks.length > 0 && !table && <WaitForGraphs report={report} />}
-            {report.locks.length > 0 && table && (
-                <div className="table-wrap">
-                    <table className="changes explore-table">
+            {report.locks.items.length > 0 && explorer !== null && <ViewSwitch graph={!table} onChange={show} label="Show the locks as" />}
+            {report.locks.items.length > 0 && !table && <WaitForGraphs report={report} />}
+            {report.locks.items.length > 0 && table && (
+                <div className="table-wrap" role="region" aria-label="The locks that threads wait for" tabIndex={0}>
+                    <table className="changes explore-table locks">
                         <thead>
                             <tr>
                                 <th scope="col">Lock</th>
                                 <th scope="col">Held by thread</th>
                                 <th scope="col">Waiting threads</th>
+                                {expert && <th scope="col">Kept in</th>}
+                                {expert && <th scope="col">SyncBlock</th>}
+                                {expert && (
+                                    <th scope="col" className="num">
+                                        MonitorHeld
+                                    </th>
+                                )}
+                                {expert && (
+                                    <th scope="col" className="num">
+                                        Recursion
+                                    </th>
+                                )}
+                                {expert && (
+                                    <th scope="col" className="num">
+                                        Waiting, as the runtime counts
+                                    </th>
+                                )}
+                                {expert && <th scope="col">Owner Thread object</th>}
+                                {expert && <th scope="col">Owner OS thread ID</th>}
+                                {expert && <th scope="col">System.Threading.Lock</th>}
                             </tr>
                         </thead>
                         <tbody>
-                            {report.locks.map((lock) => (
+                            {report.locks.items.map((lock) => (
                                 <tr key={lock.lockObject.address} className={cycle.locks.has(lock.lockObject.address) ? 'growing' : undefined}>
                                     <th scope="row">
                                         <ObjectLink address={lock.lockObject.address}>{lock.lockObject.address}</ObjectLink>
@@ -142,6 +162,7 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                                         )}
                                     </td>
                                     <td>{ids(lock.waiters)}</td>
+                                    {expert && <LockStateCells lock={lock} />}
                                 </tr>
                             ))}
                         </tbody>
@@ -159,17 +180,68 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                 which lock is read from the thread's stack. Events, semaphores, tasks and reader-writer locks record no holder, so a thread that waits for one
                 is not listed here: its stack below shows what it waits in.
             </p>
-            {expert && report.locks.length > 0 && <Sos commands={lockSos(report.locks)} />}
+            {expert && report.locks.items.length > 0 && <Sos commands={lockCommands(report.locks.items)} />}
         </>
     );
+}
+
+/** Where the runtime keeps a lock's state, in words. */
+const STORAGE: Readonly<Record<NonNullable<HeldLock['state']>['storage'], string>> = {
+    'thin-lock': 'the object’s header (thin lock)',
+    'sync-block': 'a sync block',
+    'lock-object': 'the System.Threading.Lock itself',
+};
+
+/** The runtime's state of a lock, as SOS's syncblk shows it: one cell for each column of the table's Expert view. */
+function LockStateCells({ lock }: { lock: HeldLock }) {
+    const state = lock.state;
+    if (state === null) {
+        return (
+            <td colSpan={8} className="mute">
+                not read: the dump does not say
+            </td>
+        );
+    }
+
+    return (
+        <>
+            <td>
+                {STORAGE[state.storage]}
+                {state.syncBlockIndex !== null && <span className="small mute"> {`index ${String(state.syncBlockIndex)}`}</span>}
+            </td>
+            <td className="mono">{state.syncBlock ?? 'none'}</td>
+            <td className="num">{state.monitorHeld === null ? 'not read' : count(state.monitorHeld)}</td>
+            <td className="num">{count(state.recursion)}</td>
+            <td className="num">{state.waiting === null ? 'not known' : count(state.waiting)}</td>
+            <td className="mono">{state.ownerThreadObject ?? 'none'}</td>
+            <td className="mono">{lock.owner === null ? 'none' : `0x${lock.owner.osThreadId.toString(16)}`}</td>
+            <td>{state.lock === null ? <span className="mute">none</span> : <ObjectLink address={state.lock} />}</td>
+        </>
+    );
+}
+
+/**
+ * The SOS commands that show the locks: syncblk with the index of each lock that has a sync block, or all of them, and
+ * dumpobj for a System.Threading.Lock, which keeps its state in its own fields.
+ */
+export function lockCommands(locks: readonly HeldLock[]): string[] {
+    const indexes = locks
+        .map((lock) => (lock.lockObject.type === 'System.Threading.Lock' ? null : (lock.state?.syncBlockIndex ?? null)))
+        .filter((index) => index !== null);
+    const direct = lockSos(locks).filter((command) => command !== 'syncblk');
+    return indexes.length === 0 ? lockSos(locks) : [...[...new Set(indexes)].sort((a, b) => a - b).map((index) => `syncblk ${String(index)}`), ...direct];
 }
 
 function Threads({ report, focus, locks }: { report: ThreadReport; focus: number | null; locks: LockReport | null }) {
     const expert = useExpert();
     const state = lockState(locks);
+    const details = runningThreads(report);
     const [filter, setFilter] = useKept('threads.filter', '');
     const focusGroup = focus === null ? -1 : report.groups.findIndex((g) => g.threads.some((t) => t.managedThreadId === focus));
-    const shown = report.groups.map((group, index) => ({ group, index })).filter(({ group, index }) => index === focusGroup || groupMatches(group, filter));
+    const shown = report.groups
+        .map((group, index) => ({ group, index }))
+        .filter(({ group, index }) => index === focusGroup || groupMatches(group, filter, details));
+    const unknown = report.threadList.filter((t) => t.managedThreadId === null).length;
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -179,14 +251,17 @@ function Threads({ report, focus, locks }: { report: ThreadReport; focus: number
                     {report.groups.length < report.threads && `, in ${plural(report.groups.length, 'group')}: the threads of a group have the same stack`}. Each
                     stack starts with the method the thread is in; the program's own code is marked. Press a method to read its code, at the point the thread is
                     at.
+                    {unknown > 0 &&
+                        ` The process had ${plural(unknown, 'other thread')} as well, which never ran .NET code: the runtime has no record of ${unknown === 1 ? 'it' : 'them'}, so ${unknown === 1 ? 'it has' : 'they have'} no .NET stack.`}
                 </p>
             )}
+            {expert && report.threadList.length > 0 && <ThreadTable threads={report.threadList} />}
             {focus !== null && focusGroup < 0 && report.status !== 'failed' && (
                 <p className="banner">Thread {focus} is not among the live .NET threads of this dump.</p>
             )}
             {report.groups.length > 1 && (
                 <SearchField className="filter" value={filter} onChange={setFilter}>
-                    <Label>Find threads by ID, method or module</Label>
+                    <Label>Find threads by ID, name, role, method or module</Label>
                     <Input />
                 </SearchField>
             )}
@@ -203,6 +278,7 @@ function Threads({ report, focus, locks }: { report: ThreadReport; focus: number
                         focus={index === focusGroup ? focus : null}
                         startOpen={report.groups.length <= OPEN_GROUPS}
                         locks={state}
+                        details={details}
                     />
                 ))}
             </ul>
@@ -211,8 +287,21 @@ function Threads({ report, focus, locks }: { report: ThreadReport; focus: number
     );
 }
 
-function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: number | null; startOpen: boolean; locks: LockState }) {
+function Group({
+    group,
+    focus,
+    startOpen,
+    locks,
+    details,
+}: {
+    group: ThreadGroup;
+    focus: number | null;
+    startOpen: boolean;
+    locks: LockState;
+    details: ReadonlyMap<number, ThreadDetails>;
+}) {
     const expert = useExpert();
+    const roles = groupRoles(group.threads, details);
     const [open, setOpen] = useState(startOpen || focus !== null);
     const [allIds, setAllIds] = useState(false);
     // A thread gone to opens its group, also when the group was shown before.
@@ -238,6 +327,11 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
             <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
                 <summary>
                     <span className="group-title">{headline}</span>{' '}
+                    {roles.shared.map((role) => (
+                        <span key={role} className="tag role">
+                            {role}
+                        </span>
+                    ))}
                     {group.threads.some((t) => locks.cycle.has(t.managedThreadId)) ? (
                         <span className="tag">In the deadlock</span>
                     ) : (
@@ -248,7 +342,8 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                 {open && (
                     <div className="group-body">
                         <p className="small">
-                            {group.threads.length === 1 ? 'Thread' : 'Threads'}{' '}
+                            {group.threads.length === 1 ? 'Thread' : 'Threads'}
+                            {roles.name !== null && <> named “{roles.name}”:</>}{' '}
                             {ids.map((t, i) => (
                                 <span key={t.managedThreadId}>
                                     {i > 0 && ', '}
@@ -259,6 +354,7 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                                     ) : (
                                         <ThreadLink id={t.managedThreadId} />
                                     )}
+                                    {roles.own.has(t.managedThreadId) && <> · {roles.own.get(t.managedThreadId)?.join(', ')}</>}
                                     {expert && <span className="mute mono"> (OS 0x{t.osThreadId.toString(16)})</span>}
                                 </span>
                             ))}
@@ -344,4 +440,152 @@ function LockObject({ lock }: { lock: HeldLock }) {
             <LockNameSaid address={lock.lockObject.address} />
         </>
     );
+}
+
+/** A column of the thread table: its header, and how its rows sort when the user sorts by it. */
+interface ThreadColumn {
+    readonly label: string;
+    readonly compare?: (a: ThreadDetails, b: ThreadDetails) => number;
+}
+
+/** Orders by a number, rows without one last. */
+const byNumber =
+    (value: (t: ThreadDetails) => number | null) =>
+    (a: ThreadDetails, b: ThreadDetails): number =>
+        (value(a) ?? Number.MAX_SAFE_INTEGER) - (value(b) ?? Number.MAX_SAFE_INTEGER);
+
+/** Orders by text, rows without any last. */
+const byText =
+    (value: (t: ThreadDetails) => string | null) =>
+    (a: ThreadDetails, b: ThreadDetails): number => {
+        const [x, y] = [value(a), value(b)];
+        return x === y ? 0 : x === null ? 1 : y === null ? -1 : x.localeCompare(y);
+    };
+
+const rolesSaid = (thread: ThreadDetails): string => thread.roles.flatMap((r) => roleWords(r) ?? []).join(', ');
+
+/** The columns of SOS's clrthreads, then the thread's name and roles, and the exception clrthreads ends with. */
+const THREAD_COLUMNS: readonly ThreadColumn[] = [
+    { label: 'DBG', compare: byNumber((t) => t.debuggerIndex) },
+    { label: 'ID', compare: byNumber((t) => t.managedThreadId) },
+    { label: 'OS ID', compare: byNumber((t) => (t.osThreadId === 0 ? null : t.osThreadId)) },
+    { label: 'ThreadOBJ' },
+    { label: 'State', compare: byNumber((t) => (t.state === null ? null : Number.parseInt(t.state, 16))) },
+    { label: 'GC mode', compare: byText((t) => t.gcMode) },
+    { label: 'GC alloc context' },
+    { label: 'Domain' },
+    { label: 'Lock count', compare: byNumber((t) => t.lockCount) },
+    { label: 'Apt', compare: byText((t) => t.apartment) },
+    { label: 'Name', compare: byText((t) => t.name) },
+    { label: 'Roles', compare: byText((t) => (t.roles.length === 0 ? null : rolesSaid(t))) },
+    { label: 'Exception', compare: byText((t) => t.currentException?.type ?? null) },
+];
+
+const APARTMENT: Record<NonNullable<ThreadDetails['apartment']>, string> = { none: 'none', sta: 'STA', mta: 'MTA', neutral: 'NTA' };
+
+/**
+ * Every thread of the dump in a row, as SOS's clrthreads lists them: the threads the runtime knows, running or ended,
+ * then the operating system threads it has no record of. A column's header sorts by it; pressed again, the other way.
+ */
+function ThreadTable({ threads }: { threads: readonly ThreadDetails[] }) {
+    const [sort, setSort] = useState<{ column: number; descending: boolean } | null>(null);
+    const column = sort === null ? undefined : THREAD_COLUMNS[sort.column];
+    const rows =
+        sort === null || column?.compare === undefined ? threads : [...threads].sort((a, b) => (sort.descending ? -1 : 1) * (column.compare?.(a, b) ?? 0));
+    const press = (index: number) => setSort(sort?.column === index ? { column: index, descending: !sort.descending } : { column: index, descending: false });
+    const ended = threads.filter((t) => t.managedThreadId !== null && !t.isAlive).length;
+    const unknown = threads.filter((t) => t.managedThreadId === null).length;
+    return (
+        <section aria-labelledby="thread-table" className="thread-table">
+            <h3 id="thread-table">Every thread</h3>
+            <p className="small">
+                {plural(threads.length - unknown, 'thread')} the runtime knows
+                {ended > 0 && `, ${count(ended)} of them ended and waiting for their Thread object to be collected`}
+                {unknown > 0 && `, and ${plural(unknown, 'operating system thread')} it has no record of`}. DBG is the thread’s number in the dump, as
+                dotnet-dump’s threads and setthread number them.
+                {threads.some((t) => t.lockCount === -1) &&
+                    ' A lock count of −1 means this runtime does not count the monitors a thread holds; the locks above say who holds what.'}
+            </p>
+            <div className="table-wrap" role="region" aria-label="Every thread, as clrthreads lists them" tabIndex={0}>
+                <table className="changes explore-table thread-rows">
+                    <thead>
+                        <tr>
+                            {THREAD_COLUMNS.map((c, i) => (
+                                <th
+                                    key={c.label}
+                                    scope="col"
+                                    aria-sort={c.compare === undefined ? undefined : sort?.column !== i ? 'none' : sort.descending ? 'descending' : 'ascending'}
+                                >
+                                    {c.compare === undefined ? (
+                                        c.label
+                                    ) : (
+                                        <Button className="react-aria-Button link sort" onPress={() => press(i)}>
+                                            {c.label}
+                                            <span aria-hidden="true">{sort?.column !== i ? '' : sort.descending ? ' ▼' : ' ▲'}</span>
+                                        </Button>
+                                    )}
+                                </th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.map((t) => (
+                            <ThreadRow key={`${String(t.managedThreadId)}-${String(t.osThreadId)}-${t.address ?? ''}`} thread={t} />
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+            <Sos commands={['clrthreads', 'threads']} />
+        </section>
+    );
+}
+
+function ThreadRow({ thread: t }: { thread: ThreadDetails }) {
+    const none = <span className="mute">none</span>;
+    const known = t.managedThreadId !== null;
+    const roles = [...(known ? (t.isAlive ? [] : ['ended']) : ['no .NET thread']), ...t.roles.flatMap((r) => roleWords(r) ?? [])];
+    return (
+        <tr className={t.isAlive ? undefined : 'mute'}>
+            <td className="num">{t.debuggerIndex ?? none}</td>
+            <th scope="row" className="num">
+                {t.managedThreadId === null ? none : t.isAlive ? <ThreadLink id={t.managedThreadId} /> : t.managedThreadId}
+            </th>
+            <td className="mono">{t.osThreadId === 0 ? none : `0x${t.osThreadId.toString(16)}`}</td>
+            <td className="mono">{t.address}</td>
+            <td>
+                {t.state !== null && <span className="mono">{t.state}</span>}
+                {t.stateFlags !== null && t.stateFlags.length > 0 && (
+                    <span className="small mute state-flags">
+                        <Words text={t.stateFlags.join(', ')} />
+                    </span>
+                )}
+            </td>
+            <td>{t.gcMode}</td>
+            <td className="mono small">{t.allocationContext === null ? known && none : `${t.allocationContext.start}:${t.allocationContext.end}`}</td>
+            <td className="mono">{t.domain}</td>
+            <td className="num">{t.lockCount === null ? null : t.lockCount < 0 ? `−${String(-t.lockCount)}` : t.lockCount}</td>
+            <td>{t.apartment === null ? null : APARTMENT[t.apartment]}</td>
+            <td>{t.name !== null && <Words text={t.name} />}</td>
+            <td>
+                <Words text={roles.join(', ')} />
+            </td>
+            <td>
+                {t.currentException !== null && (
+                    <>
+                        <TypeLink type={t.currentException.type} /> <ObjectLink address={t.currentException.address} />
+                    </>
+                )}
+            </td>
+        </tr>
+    );
+}
+
+/** Text that breaks only at its spaces, not at the hyphen in a word such as "fully-initialized" or "Transfer-1". */
+function Words({ text }: { text: string }) {
+    return text.split(' ').map((word, i) => (
+        <Fragment key={i}>
+            {i > 0 && ' '}
+            <span className="nowrap">{word}</span>
+        </Fragment>
+    ));
 }

@@ -50,6 +50,16 @@ The desktop app in [`desktop/`](desktop) also needs Node.js 22 and Rust, and on
 Linux the WebKitGTK development packages; [The desktop app](docs/desktop.md#building-and-running-the-app)
 says how to build, run and test it.
 
+`dotnet pack src/DumpMiner.Cli --configuration Release` makes the .NET tool's
+packages in `src/DumpMiner.Cli/bin/Release`: `dumpminer`, which lists the
+systems, and a self-contained package for each of `win-x64`, `linux-x64` and
+`osx-arm64`. Packing needs Node.js, which writes each package's third-party
+notices; `-p:ToolRuntimeIdentifiersToPack=linux-x64` packs that system's package
+only. To try one, install it from that folder, with the version `dotnet pack`
+gave it, so that nuget.org's own release of the tool is not taken instead:
+`dotnet tool install dumpminer --version 2.0.0-dev --add-source src/DumpMiner.Cli/bin/Release --tool-path <folder>`.
+[RELEASING.md](RELEASING.md) says how a release is made.
+
 ## Pull requests
 
 - Keep each pull request focused on one change. Split refactoring from behaviour

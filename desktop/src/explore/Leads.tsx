@@ -1,6 +1,6 @@
 import { useExplorer } from './context';
 import { PlaceLink } from './links';
-import { tabStart } from './places';
+import { tabStart, threadsListPlace } from './places';
 
 /**
  * Where to look when the checks found nothing, or could not decide: they find only the problems they know, and the dump
@@ -21,6 +21,11 @@ export function ExploreLeads() {
                     <PlaceLink to={tabStart('threads')}>Every thread's stack</PlaceLink>, and the locks threads wait for.
                 </li>
                 <li>
+                    <PlaceLink to={threadsListPlace('async')}>The async calls in progress</PlaceLink>, which no thread's stack shows,{' '}
+                    <PlaceLink to={threadsListPlace('pool')}>the work that waits for the thread pool</PlaceLink>, and{' '}
+                    <PlaceLink to={threadsListPlace('timers')}>the timers</PlaceLink>.
+                </li>
+                <li>
                     <PlaceLink to={tabStart('heap')}>The objects on the heap</PlaceLink> by type, each object's fields, and what keeps it alive.
                 </li>
                 <li>
@@ -39,7 +44,7 @@ export function ExploreLeads() {
 }
 
 /** Checks that find memory held on to, which one dump shows at one moment: whether it grows takes later dumps. */
-const GROWTH_RULES = new Set(['DM0100', 'DM0101', 'DM0102', 'DM0105']);
+const GROWTH_RULES = new Set(['DM0100', 'DM0101', 'DM0102', 'DM0105', 'DM0107', 'DM0108']);
 
 /** Under a verdict on memory held on to, where to see whether it grows; nothing outside the views of a dump. */
 export function CompareLead({ ruleId }: { ruleId: string | undefined }) {

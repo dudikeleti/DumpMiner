@@ -24,6 +24,16 @@ public sealed class StackScanTests
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
+    /// <summary>
+    /// Whether the dump saved the thread's registers outside its stack: on Linux the runtime handles the SIGSEGV of a
+    /// stack overflow or of a fault in native code on the thread's alternate signal stack, a small mapping of its own,
+    /// and writes the crash dump from there.
+    /// </summary>
+    private static bool OnItsSignalStack(CorpusCase corpusCase, ClrThread thread) =>
+        corpusCase.Scenario is "stack-overflow" or "native-crash"
+        && corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux"
+        && thread.ManagedThreadId == corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void The_runtime_publishes_where_each_thread_stack_ends(string id)
@@ -42,7 +52,7 @@ public sealed class StackScanTests
         Assert.True(descriptor.TryGetOffset("Thread", "CachedStackLimit", out int limitOffset));
 
         int threads = 0;
-        foreach (ClrThread thread in dump.Runtime.Threads.Where(static t => t.IsAlive && t.OSThreadId != 0))
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0 && !OnItsSignalStack(corpusCase, t)))
         {
             if (StackPointer(reader, thread.OSThreadId) is not { } stackPointer)
             {
@@ -76,7 +86,7 @@ public sealed class StackScanTests
         using OpenDump dump = corpusCase.Open();
         IDataReader reader = dump.Runtime.DataTarget.DataReader;
         List<(ulong Thread, ulong StackPointer)> threads = [];
-        foreach (ClrThread thread in dump.Runtime.Threads.Where(static t => t.IsAlive && t.OSThreadId != 0))
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0 && !OnItsSignalStack(corpusCase, t)))
         {
             if (StackPointer(reader, thread.OSThreadId) is { } stackPointer)
             {
@@ -120,20 +130,14 @@ public sealed class StackScanTests
         // the control block.
         using OpenDump dump = corpusCase.Open();
         IDataReader reader = dump.Runtime.DataTarget.DataReader;
-        int? published = RuntimeDataDescriptor.TryRead(reader, dump.Runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
-            descriptor.TryGetOffset("Thread", "CachedStackBase", out int offset) ? offset : null;
-        Assert.Equal(corpusCase.RuntimeMajorVersion >= 11, published is not null);
-        int? baseOffset = published ?? HeapGraph.ScanCachedStackBounds(reader, [.. dump.Runtime.Threads
-            .Where(static t => t.IsAlive && t.OSThreadId != 0)
-            .Select(t => (t.Address, StackPointer: StackPointer(reader, t.OSThreadId)))
-            .Where(static t => t.StackPointer is not null)
-            .Select(static t => (t.Address, t.StackPointer!.Value))]);
+        Assert.Equal(corpusCase.RuntimeMajorVersion >= 11, PublishedStackBaseOffset(dump) is not null);
+        int? baseOffset = CachedStackBaseOffset(corpusCase, dump);
         Assert.NotNull(baseOffset);
 
         int threads = 0;
         foreach (ClrThread thread in dump.Runtime.Threads)
         {
-            if (!thread.IsAlive || thread.OSThreadId == 0 || StackPointer(reader, thread.OSThreadId) is not { } stackPointer)
+            if (!thread.IsAlive || thread.OSThreadId == 0 || OnItsSignalStack(corpusCase, thread) || StackPointer(reader, thread.OSThreadId) is not { } stackPointer)
             {
                 continue;
             }
@@ -201,6 +205,115 @@ public sealed class StackScanTests
             HashSet<ulong> starts = [.. bySegment.Key.EnumerateObjects().Select(static o => o.Address)];
             Assert.All(bySegment, word => Assert.True(starts.Contains(word), $"No object starts at {word:x}."));
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_that_runs_no_managed_code_is_not_a_root(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        IDataReader reader = dump.Runtime.DataTarget.DataReader;
+        var heap = new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken);
+
+        // From .NET 11 the runtime publishes where each thread's chain of objects its native code protects starts.
+        int? protectedObjectsOffset = HeapGraph.ProtectedObjectsOffset(dump.Runtime);
+        Assert.Equal(corpusCase.RuntimeMajorVersion >= 11, protectedObjectsOffset is not null);
+
+        HashSet<string> idle = [.. dump.Runtime.Threads
+            .Where(t => t.IsAlive && t.OSThreadId != 0 && StackPointer(reader, t.OSThreadId) is not null && HeapGraph.HoldsNoReferences(t, t.EnumerateStackTrace(), protectedObjectsOffset))
+            .Select(static t => HeapGraph.StackRootName(t.ManagedThreadId))];
+        TestContext.Current.SendDiagnosticMessage($"{id}: {string.Join(", ", idle)}");
+
+        Assert.DoesNotContain(heap.RootReferences, r => r.Kind == RootKind.Stack && idle.Contains(r.Name));
+        Assert.DoesNotContain(heap.UnscannedThreads, t => idle.Contains(HeapGraph.StackRootName(t.ManagedThreadId)));
+    }
+
+    // A thread that throws runs managed code, even where its walk shows none, as on a stack that overflowed, which the
+    // .NET 10 runtime on Windows walks no further than its handler: its stack holds references and is scanned.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_with_an_exception_in_flight_is_a_root(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        int? protectedObjectsOffset = HeapGraph.ProtectedObjectsOffset(dump.Runtime);
+
+        Assert.All(
+            dump.Runtime.Threads.Where(t => t.IsAlive && t.CurrentException is not null),
+            t => Assert.False(HeapGraph.HoldsNoReferences(t, t.EnumerateStackTrace(), protectedObjectsOffset), $"Thread {t.ManagedThreadId} throws."));
+        if (corpusCase.Scenario == "stack-overflow")
+        {
+            // The overflowed stack holds the categories that the recursion walks.
+            var heap = new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken);
+            string name = HeapGraph.StackRootName(corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>());
+            Assert.Contains(heap.RootReferences, r => r.Kind == RootKind.Stack && r.Name == name);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void An_address_on_the_stack_of_a_thread_in_no_managed_code_does_not_make_its_object_shared(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["staleWord"] is not { } staleWord)
+        {
+            return;
+        }
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using OpenDump dump = corpusCase.Open();
+        IDataReader reader = dump.Runtime.DataTarget.DataReader;
+        ClrThread thread = dump.Thread(staleWord["managedThreadId"]!.GetValue<int>());
+        ulong address = staleWord["address"]!.GetValue<ulong>();
+
+        // The case still shows what it is built for: the thread runs no managed code, and a word between its stack pointer
+        // and the end of its stack holds the address of the object.
+        Assert.True(HeapGraph.HoldsNoReferences(thread, thread.EnumerateStackTrace(), HeapGraph.ProtectedObjectsOffset(dump.Runtime)));
+        ulong stackPointer = StackPointer(reader, thread.OSThreadId) ?? throw new InvalidOperationException($"No context for thread {thread.ManagedThreadId}.");
+        int baseOffset = CachedStackBaseOffset(corpusCase, dump) ?? throw new InvalidOperationException("The stack bounds the runtime caches were not found.");
+        Assert.True(reader.ReadPointer(thread.Address + (ulong)baseOffset, out ulong stackBase));
+        Assert.Contains(address, Words(reader, stackPointer, stackBase));
+
+        var heap = new HeapGraph(dump.Runtime, cancellationToken);
+        Assert.DoesNotContain(heap.RootReferences, r => r.Kind == RootKind.Stack && r.Object == address);
+        Assert.True(heap.HasSingleReferrer(address));
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
+        using RootIndex index = RootIndex.Build(session, cancellationToken);
+        RootPath path = Assert.Single(index.Find(address, new RootPathOptions(), cancellationToken).Roots!.Items);
+        Assert.Equal((RootKind.StaticField, corpusCase.Facts["retainedBy"]!.GetValue<string>()), (path.Root.Kind, path.Root.Name));
+    }
+
+    // The offset of the stack base the runtime caches in its native thread object: where .NET 11 publishes it, or where
+    // the heap graph finds it.
+    private static int? CachedStackBaseOffset(CorpusCase corpusCase, OpenDump dump)
+    {
+        IDataReader reader = dump.Runtime.DataTarget.DataReader;
+        return PublishedStackBaseOffset(dump) ?? HeapGraph.ScanCachedStackBounds(reader, [.. dump.Runtime.Threads
+            .Where(t => t.IsAlive && t.OSThreadId != 0 && !OnItsSignalStack(corpusCase, t))
+            .Select(t => (t.Address, StackPointer: StackPointer(reader, t.OSThreadId)))
+            .Where(static t => t.StackPointer is not null)
+            .Select(static t => (t.Address, t.StackPointer!.Value))]);
+    }
+
+    private static int? PublishedStackBaseOffset(OpenDump dump) =>
+        RuntimeDataDescriptor.TryRead(dump.Runtime.DataTarget.DataReader, dump.Runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
+        descriptor.TryGetOffset("Thread", "CachedStackBase", out int offset) ? offset : null;
+
+    // The words of the stack from its stack pointer up to where it ends.
+    private static List<ulong> Words(IDataReader reader, ulong stackPointer, ulong stackEnd)
+    {
+        List<ulong> words = [];
+        for (ulong address = stackPointer; address < stackEnd; address += (ulong)reader.PointerSize)
+        {
+            if (reader.ReadPointer(address, out ulong word))
+            {
+                words.Add(word);
+            }
+        }
+
+        return words;
     }
 
     // The thread's registers and the words of its stack up to 256 KiB above its stack pointer.

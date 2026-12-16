@@ -225,7 +225,7 @@
                   },
                   {
                     "const": "dac-not-found",
-                    "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                    "description": "No DAC for the runtime build exists on this machine, and the symbol servers that were asked do not have it."
                   },
                   {
                     "const": "dac-unavailable-offline",
@@ -242,6 +242,18 @@
                   {
                     "const": "dac-load-failed",
                     "description": "A DAC was found but the runtime could not be opened with it."
+                  },
+                  {
+                    "const": "dump-truncated",
+                    "description": "The dump file is shorter than its own headers describe, as when a copy or download stopped early, so the memory the runtime is read from may be missing. The runtime is not opened, and no DAC is looked for."
+                  },
+                  {
+                    "const": "runtime-not-identified",
+                    "description": "The dump does not record which build of the runtime it holds: no build identity that a runtime on this machine matches, and no key to ask the symbol servers for its DAC, so the symbol servers were not asked. A damaged dump is the usual cause."
+                  },
+                  {
+                    "const": "no-managed-heap",
+                    "description": "The DAC opened the runtime but found no managed heap in it: the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages the runtime's memory. The DAC answers both alike."
                   },
                   {
                     "type": "null"
@@ -345,6 +357,10 @@
           "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
         },
         {
+          "const": "runtime-not-supported",
+          "description": "The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem. Another dump of the same runtime cannot decide either."
+        },
+        {
           "const": "time-limit",
           "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
         },
@@ -363,6 +379,10 @@
         {
           "const": "sandbox-unavailable",
           "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
+        },
+        {
+          "const": "resource-limit",
+          "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
         },
         {
           "type": "null"
@@ -430,12 +450,16 @@
           "description": "Number of roots that retain at least the minimum.",
           "type": "integer"
         },
+        "skip": {
+          "description": "Number of roots before the first of Items; at most Total.",
+          "type": "integer"
+        },
         "truncated": {
-          "description": "Whether Items holds fewer than Total.",
+          "description": "Whether roots follow the last of Items.",
           "type": "boolean"
         },
         "items": {
-          "description": "The roots.",
+          "description": "The roots listed.",
           "type": "array",
           "items": {
             "description": "A root and the bytes that it alone keeps alive.",
@@ -494,6 +518,7 @@
       },
       "required": [
         "total",
+        "skip",
         "truncated",
         "items"
       ]
@@ -513,12 +538,16 @@
           "description": "Number of owners that retain at least the minimum.",
           "type": "integer"
         },
+        "skip": {
+          "description": "Number of owners before the first of Items; at most Total.",
+          "type": "integer"
+        },
         "truncated": {
-          "description": "Whether Items holds fewer than Total.",
+          "description": "Whether owners follow the last of Items.",
           "type": "boolean"
         },
         "items": {
-          "description": "The owners. An owner's parent may be missing when the list is truncated.",
+          "description": "The owners listed. An owner's parent is listed before it, on this page or an earlier one.",
           "type": "array",
           "items": {
             "description": "A root and a chain of types by which it keeps objects alive, found by grouping the dominator tree of the heap by path. Owners nest: the bytes of an owner include those of the owners below it.",
@@ -639,6 +668,7 @@
       "required": [
         "signatureVersion",
         "total",
+        "skip",
         "truncated",
         "items"
       ]

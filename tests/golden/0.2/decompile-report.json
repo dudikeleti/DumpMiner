@@ -100,6 +100,98 @@
       "target": "0x7f49ac7f7960"
     }
   ],
+  "sequencePoints": [
+    {
+      "method": "0x060004cc",
+      "ilOffset": 0,
+      "endIlOffset": 2,
+      "line": 7,
+      "column": 2,
+      "endLine": 7,
+      "endColumn": 13
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 2,
+      "endIlOffset": 7,
+      "line": 8,
+      "column": 2,
+      "endLine": 8,
+      "endColumn": 3
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 7,
+      "endIlOffset": 12,
+      "line": 7,
+      "column": 2,
+      "endLine": 7,
+      "endColumn": 13
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 12,
+      "endIlOffset": 18,
+      "line": 9,
+      "column": 3,
+      "endLine": 9,
+      "endColumn": 36
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 18,
+      "endIlOffset": 20,
+      "line": 10,
+      "column": 3,
+      "endLine": 10,
+      "endColumn": 12
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 20,
+      "endIlOffset": 25,
+      "line": 11,
+      "column": 3,
+      "endLine": 11,
+      "endColumn": 4
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 25,
+      "endIlOffset": 30,
+      "line": 10,
+      "column": 3,
+      "endLine": 10,
+      "endColumn": 12
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 30,
+      "endIlOffset": 47,
+      "line": 12,
+      "column": 4,
+      "endLine": 12,
+      "endColumn": 23
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 47,
+      "endIlOffset": 69,
+      "line": 13,
+      "column": 4,
+      "endLine": 13,
+      "endColumn": 21
+    },
+    {
+      "method": "0x060004cc",
+      "ilOffset": 69,
+      "endIlOffset": 76,
+      "line": 14,
+      "column": 3,
+      "endLine": 14,
+      "endColumn": 4
+    }
+  ],
   "readOnThisMachine": [
     {
       "name": "Microsoft.Extensions.Logging.Abstractions",

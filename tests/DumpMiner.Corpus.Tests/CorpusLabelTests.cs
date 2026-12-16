@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
@@ -27,14 +28,24 @@ public sealed class CorpusLabelTests
         "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
         "native-memory", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang", "excessive-threads",
+        "exception-storm",
+        "high-cpu",
+        "fatal-error",
     ];
 
     // Task.m_stateFlags: TASK_STATE_STARTED, and RAN_TO_COMPLETION | FAULTED | CANCELED.
     private const int TaskStarted = 0x10000;
     private const int TaskCompleted = 0x1600000;
 
+    // The scope type of Microsoft.Extensions.DependencyInjection; a provider's root scope is one too.
+    private const string RootScope = "Microsoft.Extensions.DependencyInjection.ServiceLookup.ServiceProviderEngineScope";
+
     // The namespace of the async-hang and async-waits programs, with its trailing dot.
     private const string Fulfillment = "DumpMiner.Corpus.Scenarios.Fulfillment.";
+
+    // The namespace of the async-busy-locks program, with its trailing dot.
+    private const string Backoffice = "DumpMiner.Corpus.Scenarios.Backoffice.";
+    private const string RegexRunnerType = "System.Text.RegularExpressions.RegexRunner";
 
     /// <summary>The app every corpus dump is of: the corpus program, by its assembly's file name.</summary>
     private const string CorpusProgram = "DumpMiner.Corpus";
@@ -161,6 +172,14 @@ public sealed class CorpusLabelTests
         Assert.True(inFull > 0 && inMini * 10 <= inFull, $"Scenario objects: {inMini} in the minidump, {inFull} in the full dump.");
     }
 
+    /// <summary>The thread pool's workers: its threads, without the ones it runs for itself, which never run a work item.</summary>
+    private static List<ClrThread> PoolWorkers(OpenDump dump) =>
+    [
+        .. dump.Runtime.Threads.Where(static t => t.IsAlive && (t.State & (ClrThreadState.TS_TPWorkerThread | ClrThreadState.TS_CompletionPortThread)) != 0 &&
+            !OpenDump.Frames(t).Any(static f => f is "System.Threading.PortableThreadPool+GateThread.GateThreadStart"
+                or "System.Threading.PortableThreadPool+WaitThread.WaitThreadStart" or "System.Threading.PortableThreadPool+IOCompletionPoller.Poll")),
+    ];
+
     private static int ScenarioObjects(OpenDump dump) =>
         dump.Heap.EnumerateObjects().Count(o => o.Type?.Name?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
 
@@ -261,6 +280,64 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "stack-overflow":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+
+                    // The runtime's own exception for the overflow, which it never threw.
+                    ClrException? overflow = thread.CurrentException;
+                    Assert.Equal(facts["exceptionType"]!.GetValue<string>(), overflow?.Type.Name);
+                    Assert.Empty(overflow!.StackTrace);
+                    if (!OnWindows(corpusCase))
+                    {
+                        // On Windows, the .NET 10 runtime can write the dump from where the stack walk stops at once.
+                        IReadOnlyList<string> frames = OpenDump.Frames(thread);
+                        Assert.All(facts["recursion"]!.AsArray(), method => Assert.True(frames.Count(f => f == method!.GetValue<string>()) > 100, $"{method} recurses."));
+                    }
+
+                    AssertSignal(corpusCase, thread, signal: 6);
+                    break;
+                }
+
+            case "fail-fast":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    IReadOnlyList<string> frames = OpenDump.Frames(thread);
+                    Assert.Equal("System.Environment.FailFast", frames[0]);
+                    Assert.Equal(facts["caller"]!.GetValue<string>(), frames.First(f => f != "System.Environment.FailFast"));
+
+                    // The runtime's own exception for the fatal error holds the exception the caller gave.
+                    ClrException? error = thread.CurrentException;
+                    Assert.Equal("System.ExecutionEngineException", error?.Type.Name);
+                    Assert.Equal(facts["innerExceptionType"]!.GetValue<string>(), error!.Inner?.Type.Name);
+
+                    // Environment.FailFast pins the message while it hands it to the runtime.
+                    Assert.Contains(
+                        thread.EnumerateStackRoots(),
+                        r => r is { IsPinned: true, StackFrame.Method.Name: "FailFast", Object: { IsValid: true, Type.IsString: true } text } && text.AsString() == facts["message"]!.GetValue<string>());
+                    AssertSignal(corpusCase, thread, signal: 6);
+                    break;
+                }
+
+            case "native-crash":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    ClrStackFrame[] stack = [.. thread.EnumerateStackTrace()];
+                    int managed = Array.FindIndex(stack, f => f.Kind == ClrStackFrameKind.ManagedMethod);
+                    Assert.Equal(facts["caller"]!.GetValue<string>(), OpenDump.SourceName(stack[managed].Method!));
+
+                    // The runtime marks the transition to native code with the P/Invoke method it calls.
+                    Assert.Contains(stack[..managed], f => f is { FrameName: "InlinedCallFrame", Method: { } m } && OpenDump.SourceName(m) == facts["nativeMethod"]!.GetValue<string>());
+                    if (!OnWindows(corpusCase))
+                    {
+                        // A fault in native code raises no exception on Linux.
+                        Assert.Null(thread.CurrentException);
+                    }
+
+                    AssertSignal(corpusCase, thread, signal: facts["signal"]?.GetValue<int>() ?? 0);
+                    break;
+                }
+
             case "handled-exception":
                 {
                     // Caught and done: the exception is only in the job's log, and nothing is in flight on the thread.
@@ -280,6 +357,102 @@ public sealed class CorpusLabelTests
                     Assert.Contains(retrier["catchingMethod"]!.GetValue<string>(), OpenDump.Frames(retrierThread));
 
                     Assert.Single(dump.Runtime.Threads, t => t.CurrentException is not null);
+                    break;
+                }
+
+            case "exception-storm":
+                {
+                    // Each group of workers is inside its catch block, so its exception is still in flight on it.
+                    string type = facts["exceptionType"]!.GetValue<string>();
+                    List<ClrThread> throwing = [];
+                    foreach (var group in new[] { facts["backingOff"]!, facts["retrying"]! })
+                    {
+                        foreach (int workerId in group["managedThreadIds"]!.AsArray().Select(node => node!.GetValue<int>()))
+                        {
+                            ClrThread worker = dump.Thread(workerId);
+                            Assert.Equal(type, worker.CurrentException?.Type.Name);
+                            Assert.Contains(group["throwingMethod"]!.GetValue<string>(), OpenDump.Frames(worker.CurrentException!.StackTrace));
+                            Assert.Contains(group["waitingMethod"]!.GetValue<string>(), OpenDump.Frames(worker));
+                            throwing.Add(worker);
+                        }
+                    }
+
+                    Assert.Equal(throwing.Count, dump.Runtime.Threads.Count(t => t.CurrentException is not null));
+
+                    // The import kept the first errors and dropped the rest: no list and no thread holds them, and the
+                    // no-GC region left them on the heap, in generation 0.
+                    ClrObject kept = dump.StaticObject(facts["keptIn"]!.GetValue<string>());
+                    Assert.Equal(facts["kept"]!.GetValue<int>(), kept.ReadField<int>("_size"));
+                    HashSet<ulong> held = [.. Enumerable.Range(0, kept.ReadField<int>("_size")).Select(i => kept.ReadObjectField("_items").AsArray().GetObjectValue(i).Address)];
+                    held.UnionWith(throwing.Select(t => t.CurrentException!.Address));
+                    List<ClrException> thrown = ThrownIn(dump, type, facts["throwingMethod"]!.GetValue<string>());
+                    List<ClrException> dropped = [.. thrown.Where(e => !held.Contains(e.Address))];
+                    Assert.Equal(facts["dropped"]!.GetValue<int>(), dropped.Count);
+                    // The workers' exceptions end in the method each backs off in; the import caught the others.
+                    Assert.All(dropped, e => Assert.Contains(facts["catchingMethod"]!.GetValue<string>(), OpenDump.Frames(e.StackTrace)));
+                    Assert.All(dropped, e => Assert.Equal(Generation.Generation0, GenerationOf(dump, e.Address)));
+
+                    // Each wrapped exception holds the parser's exception as its inner exception, and both were dropped.
+                    JsonNode wrapped = facts["wrapped"]!;
+                    List<ClrException> wrappers = ThrownIn(dump, wrapped["exceptionType"]!.GetValue<string>(), wrapped["throwingMethod"]!.GetValue<string>());
+                    Assert.Equal(wrapped["dropped"]!.GetValue<int>(), wrappers.Count);
+                    ulong[] inner = [.. wrappers.Select(e => e.Inner!.Address).Order()];
+                    Assert.Equal(
+                        inner,
+                        ThrownIn(dump, wrapped["innerType"]!.GetValue<string>(), wrapped["innerThrowingMethod"]!.GetValue<string>())
+                            .Select(e => e.Address)
+                            .Where(a => !held.Contains(a))
+                            .Order());
+                    Assert.All(wrappers.Select(e => e.Address).Concat(inner), a => Assert.Equal(Generation.Generation0, GenerationOf(dump, a)));
+
+                    // Each failed refresh's exception was thrown, and its task wrapped it in an exception never thrown.
+                    JsonNode timedOut = facts["timedOut"]!;
+                    List<ClrException> refreshes = ThrownIn(dump, timedOut["exceptionType"]!.GetValue<string>(), timedOut["throwingMethod"]!.GetValue<string>());
+                    Assert.Equal(timedOut["dropped"]!.GetValue<int>(), refreshes.Count);
+                    Assert.All(refreshes, e => Assert.Equal(Generation.Generation0, GenerationOf(dump, e.Address)));
+                    List<ClrException> readAs = [.. dump.Objects(timedOut["readAs"]!.GetValue<string>()).Select(o => o.AsException()!)];
+                    Assert.Equal(refreshes.Select(e => e.Address).Order(), readAs.Select(e => e.Inner!.Address).Order());
+                    Assert.All(readAs, e => Assert.Empty(e.StackTrace));
+                    Assert.True(facts["noGcRegion"]!.GetValue<bool>());
+                    break;
+                }
+
+            case "exception-log":
+                {
+                    // The log is full of live errors; those it evicted were thrown before the last collection, which
+                    // promoted them, and only the errors since then are in generation 0.
+                    ClrObject log = dump.StaticObject(facts["loggedIn"]!.GetValue<string>());
+                    ClrArray items = log.ReadObjectField("_array").AsArray();
+                    int logged = facts["logged"]!.GetValue<int>();
+                    Assert.Equal(logged, log.ReadField<int>("_size"));
+                    HashSet<ulong> inLog = [.. Enumerable.Range(0, items.Length).Select(i => items.GetObjectValue(i)).Where(o => !o.IsNull).Select(o => o.Address)];
+                    Assert.Equal(logged, inLog.Count);
+
+                    List<ClrException> thrown = ThrownIn(dump, facts["exceptionType"]!.GetValue<string>(), facts["throwingMethod"]!.GetValue<string>());
+                    Assert.Subset(thrown.Select(e => e.Address).ToHashSet(), inLog);
+                    Assert.Equal(logged + facts["evicted"]!.GetValue<int>(), thrown.Count);
+                    Assert.Equal(facts["loggedSinceCollection"]!.GetValue<int>(), thrown.Count(e => GenerationOf(dump, e.Address) == Generation.Generation0));
+                    Assert.All(thrown.Where(e => !inLog.Contains(e.Address)), e => Assert.Equal(Generation.Generation2, GenerationOf(dump, e.Address)));
+                    Assert.True(facts["noGcRegion"]!.GetValue<bool>());
+                    break;
+                }
+
+            case "scattered-exceptions":
+                {
+                    // Many exceptions, but no more than this many of one type thrown in one method.
+                    int perPlace = facts["thrownPerPlace"]!.GetValue<int>();
+                    Assert.All(facts["thrown"]!.AsArray(), place =>
+                    {
+                        List<ClrException> thrown = ThrownIn(dump, place!["exceptionType"]!.GetValue<string>(), place["throwingMethod"]!.GetValue<string>());
+                        Assert.Equal(perPlace, thrown.Count);
+                        Assert.All(thrown, e => Assert.Equal(Generation.Generation0, GenerationOf(dump, e.Address)));
+                    });
+
+                    // Objects that describe a problem without being thrown have no stack trace.
+                    List<ClrObject> unthrown = [.. dump.Objects(facts["unthrownType"]!.GetValue<string>())];
+                    Assert.Equal(facts["unthrown"]!.GetValue<int>(), unthrown.Count);
+                    Assert.All(unthrown, o => Assert.Empty(o.AsException()!.StackTrace));
+                    Assert.True(facts["noGcRegion"]!.GetValue<bool>());
                     break;
                 }
 
@@ -325,6 +498,19 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "large-cache":
+                {
+                    // Checked without walking the heap, which takes minutes at this size: the index and the list each
+                    // hold every item, since the cache never evicts.
+                    int items = facts["itemCount"]!.GetValue<int>();
+                    Assert.Equal(items, dump.StaticObject(facts["index"]!.GetValue<string>()).ReadField<int>("_count"));
+                    Assert.Equal(items, dump.StaticObject(facts["recency"]!.GetValue<string>()).ReadField<int>("count"));
+                    long heapBytes = dump.Heap.Segments.Sum(s => (long)s.ObjectRange.Length);
+                    long requested = facts["heapBytesRequested"]!.GetValue<long>();
+                    Assert.True(heapBytes >= requested, $"the heap holds {heapBytes:N0} bytes, less than the {requested:N0} requested");
+                    break;
+                }
+
             case "busy-lock":
                 {
                     var owner = facts["owner"]!;
@@ -351,6 +537,48 @@ public sealed class CorpusLabelTests
                     string blockingMethod = facts["blockingMethod"]!.GetValue<string>();
                     int blocked = dump.Runtime.Threads.Count(t => OpenDump.Frames(t).Contains(blockingMethod));
                     Assert.True(blocked >= facts["minimumBlockedThreads"]!.GetValue<int>(), $"only {blocked} threads are blocked in {blockingMethod}");
+                    break;
+                }
+
+            case "sleeping-pool" or "blocking-io-pool" or "mixed-pool":
+                {
+                    // The blocking methods hold pool workers, which the pool has as many of as its minimum or more, and
+                    // work waits in the queue that the program filled.
+                    var workers = PoolWorkers(dump);
+                    string[] blockingMethods = [.. facts["blockingMethods"]!.AsArray().Select(static m => m!.GetValue<string>())];
+                    var holding = workers.Where(t => OpenDump.Frames(t).Any(blockingMethods.Contains)).ToList();
+                    Assert.All(blockingMethods, m => Assert.Contains(holding, t => OpenDump.Frames(t).Contains(m)));
+                    int minimum = facts["minimumThreads"]!.GetValue<int>();
+                    Assert.Equal(minimum, Assert.IsType<ClrThreadPool>(dump.Runtime.ThreadPool).MinThreads);
+                    Assert.InRange(ThreadPoolQueue.CountQueuedWorkItems(dump.Runtime) ?? -1, 1, facts["queuedWorkItems"]!.GetValue<int>());
+                    if (facts["runningMethod"]?.GetValue<string>() is { } runningMethod)
+                    {
+                        // Fewer workers block than compute, and none is idle.
+                        int computing = workers.Count(t => OpenDump.Frames(t).Contains(runningMethod));
+                        Assert.Equal(facts["blockedThreads"]!.GetValue<int>(), holding.Count);
+                        Assert.True(computing >= facts["minimumRunningThreads"]!.GetValue<int>() && computing > holding.Count, $"{computing} workers compute");
+                        Assert.Equal(workers.Count, holding.Count + computing);
+                    }
+                    else
+                    {
+                        // Every worker holds its thread, and the pool went past its minimum.
+                        Assert.Equal(workers.Count, holding.Count);
+                        Assert.True(holding.Count >= facts["minimumBlockedThreads"]!.GetValue<int>() && holding.Count > minimum, $"only {holding.Count} workers hold their threads");
+                    }
+
+                    break;
+                }
+
+            case "pool-consumers":
+                {
+                    // The consumers and the poller hold pool workers, other workers are idle, and nothing is queued.
+                    var workers = PoolWorkers(dump);
+                    Assert.Equal(facts["consumers"]!.GetValue<int>(), workers.Count(t => OpenDump.Frames(t).Contains(facts["consumerMethod"]!.GetValue<string>())));
+                    Assert.Single(workers, t => OpenDump.Frames(t).Contains(facts["pollerMethod"]!.GetValue<string>()));
+                    int idle = workers.Count(t => !OpenDump.Frames(t).Any(static f => f.StartsWith(CorpusProgram + ".", StringComparison.Ordinal)));
+                    Assert.True(idle >= facts["minimumIdleThreads"]!.GetValue<int>(), $"only {idle} workers are idle");
+                    Assert.Equal(facts["minimumThreads"]!.GetValue<int>(), Assert.IsType<ClrThreadPool>(dump.Runtime.ThreadPool).MinThreads);
+                    Assert.Equal(0, ThreadPoolQueue.CountQueuedWorkItems(dump.Runtime));
                     break;
                 }
 
@@ -502,7 +730,7 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case "blocked-finalizer":
+            case "blocked-finalizer" or "finalizer-asleep":
                 {
                     ClrThread finalizer = Assert.Single(dump.Runtime.Threads, t => t.IsFinalizer);
                     Assert.Contains(facts["blockingMethod"]!.GetValue<string>(), OpenDump.Frames(finalizer));
@@ -545,6 +773,22 @@ public sealed class CorpusLabelTests
                     ClrObject sessions = dump.StaticObject(facts["retainedBy"]!.GetValue<string>());
                     Assert.Equal(entries, sessions.ReadField<int>("_count") - sessions.ReadField<int>("_freeCount"));
                     Assert.Equal(entries, dump.Objects(facts["entryType"]!.GetValue<string>()).Count());
+                    break;
+                }
+
+            case "finalizer-touched-cache":
+                {
+                    ClrObject records = dump.StaticObject(facts["retainedBy"]!.GetValue<string>());
+                    Assert.Equal(facts["minimumCount"]!.GetValue<int>(), records.ReadField<int>("_size"));
+                    Assert.Equal(facts["minimumCount"]!.GetValue<int>(), records.ReadField<int>("_version"));
+                    Assert.Equal(facts["minimumCount"]!.GetValue<int>(), dump.Objects(facts["entryType"]!.GetValue<string>()).Count());
+
+                    // The address the finalizer thread's native storage keeps is the list's array, which nothing else references.
+                    JsonNode staleWord = facts["staleWord"]!;
+                    ClrObject items = records.ReadObjectField("_items");
+                    Assert.Equal(staleWord["address"]!.GetValue<ulong>(), items.Address);
+                    Assert.Equal(staleWord["type"]!.GetValue<string>(), items.Type?.Name);
+                    Assert.True(dump.Thread(staleWord["managedThreadId"]!.GetValue<int>()).IsFinalizer);
                     break;
                 }
 
@@ -678,6 +922,120 @@ public sealed class CorpusLabelTests
                     Assert.Equal(facts["inspections"]!.GetValue<int>(), inspecting.Count);
                     Assert.All(inspecting, t => Assert.True((t.State & ClrThreadState.TS_TPWorkerThread) != 0, $"Thread {t.ManagedThreadId} is not a pool thread."));
                     Assert.Single(inspecting.Select(static t => string.Join('\n', OpenDump.Frames(t))).Distinct());
+                    break;
+                }
+
+            case "hot-loop":
+                {
+                    // Each repricer runs the method that never ends at the top of its stack, in managed code.
+                    string method = facts["hotMethod"]!.GetValue<string>();
+                    ClrThread[] threads = [.. facts["hotThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.Equal(3, threads.Length);
+                    Assert.All(threads, t => Assert.Equal(method, RunningMethod(t)));
+                    AssertStaticValue(corpusCase, threads.Length, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Pricing.PriceSolver._running"));
+                    break;
+                }
+
+            case "report-in-progress":
+                {
+                    // Two computations run, each in a method of its own.
+                    JsonArray running = facts["runningMethods"]!.AsArray();
+                    Assert.All(running, r => Assert.Equal(r!["method"]!.GetValue<string>(), RunningMethod(dump.Thread(r["thread"]!.GetValue<int>()))));
+                    Assert.Equal(2, running.Select(static r => r!["method"]!.GetValue<string>()).Distinct().Count());
+                    AssertStaticValue(corpusCase, running.Count, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Reporting.QuarterlyReport._running"));
+                    break;
+                }
+
+            case "regex-backtracking" or "regex-backtracking-compiled":
+                {
+                    // The stuck requests take every pool thread, each inside a match of the titles' regular expression, which has
+                    // no timeout; the other requests wait in the pool's queue, and none finished. A thread that calls often can
+                    // be stopped in a stub of the runtime, whose stack ClrMD cannot walk: it shows no method.
+                    ClrThread[] threads = [.. facts["hotThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.Equal(facts["poolThreads"]!.GetValue<int>(), threads.Length);
+                    Assert.All(threads, t => Assert.True((t.State & ClrThreadState.TS_TPWorkerThread) != 0, $"Thread {t.ManagedThreadId} is not a pool thread."));
+                    ClrThread[] walked = [.. threads.Where(static t => OpenDump.Frames(t).Count > 0)];
+                    Assert.InRange(walked.Length, HighCpuRule.MinThreads, threads.Length);
+                    Assert.All(walked, t => AssertInRegexMatch(t, facts["hotMethod"]!.GetValue<string>()));
+
+                    // A runner for each match, all in use, each on one title.
+                    int[] lengths = [.. facts["inputLengths"]!.AsArray().Select(static l => l!.GetValue<int>()).Order()];
+                    ClrObject[] runners = [.. dump.AllObjects().Where(static o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType))];
+                    Assert.Equal(lengths, runners.Select(static r => r.ReadField<int>("runtextend")).Order());
+                    Assert.All(runners, static r => Assert.False(r.ReadField<bool>("_checkTimeout")));
+                    Assert.All(walked, t => Assert.Contains(RegexRunnerOf(t).ReadField<int>("runtextend"), lengths));
+                    AssertRegex(dump.StaticObject("DumpMiner.Corpus.Scenarios.Listings.ListingValidator._titleWords"), facts["pattern"]!.GetValue<string>(), facts["compiled"]!.GetValue<bool>());
+                    Assert.Equal(facts["queuedRequests"]!.GetValue<int>(), ThreadPoolQueue.CountQueuedWorkItems(dump.Runtime));
+                    AssertStaticValue(corpusCase, 0, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Listings.ListingService._published"));
+                    break;
+                }
+
+            case "regex-scan":
+                {
+                    // One thread runs the program's scan inside a match of the feed, which is as long as the facts say, unless its
+                    // stack stopped in a stub of the runtime.
+                    ClrThread thread = dump.Thread(facts["scanThread"]!.GetValue<int>());
+                    if (OpenDump.Frames(thread).Count > 0)
+                    {
+                        AssertInRegexMatch(thread, facts["scanMethod"]!.GetValue<string>());
+                        Assert.Equal(facts["inputLength"]!.GetValue<int>(), RegexRunnerOf(thread).ReadField<int>("runtextend"));
+                    }
+
+                    Assert.Single(dump.AllObjects(), o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType) && o.ReadField<int>("runtextend") == facts["inputLength"]!.GetValue<int>());
+                    AssertRegex(dump.StaticObject("DumpMiner.Corpus.Scenarios.Listings.FeedImport.Skus"), facts["pattern"]!.GetValue<string>(), compiled: false);
+                    break;
+                }
+
+            case "native-waits":
+                {
+                    // Each acceptor is in the operating system's accept: a runtime frame for the call into native code is innermost.
+                    ClrThread[] threads = [.. facts["waitingThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.Equal(3, threads.Length);
+                    Assert.All(threads, t =>
+                    {
+                        Assert.Equal(ClrStackFrameKind.Runtime, t.EnumerateStackTrace().First().Kind);
+                        Assert.Equal(
+                            ["System.Net.Sockets.Socket.Accept", facts["waitingMethod"]!.GetValue<string>()],
+                            OpenDump.Frames(t).SkipWhile(static f => f != "System.Net.Sockets.Socket.Accept").Take(2));
+                    });
+                    break;
+                }
+
+            case "delegate-kinds":
+                {
+                    // Each delegate holds the labelled target, other than itself, in _target; one made for a function
+                    // pointer holds the function in _methodPtrAux; one of a compiled expression records its
+                    // DynamicMethod, which has the name the expression gave it.
+                    foreach (JsonNode? held in facts["delegates"]!.AsArray())
+                    {
+                        ClrObject @delegate = dump.StaticObject(held!["field"]!.GetValue<string>());
+                        JsonArray calls = held["calls"]!.AsArray();
+                        Assert.Equal(calls.Count, OpenDump.InvocationCount(@delegate));
+                        // From .NET 11 the invocation list is an array of structs that each wrap a delegate.
+                        bool net11 = @delegate.Type!.GetFieldByName("_invocationList") is null;
+                        ClrObject[] entries = calls.Count == 1
+                            ? [@delegate]
+                            : net11
+                                ? [.. Enumerable.Range(0, calls.Count).Select(i => @delegate.ReadObjectField("_helperObject").AsArray().GetStructValue(i).ReadObjectField("Value"))]
+                                : [.. Enumerable.Range(0, calls.Count).Select(i => @delegate.ReadObjectField("_invocationList").AsArray().GetObjectValue(i))];
+                        foreach ((JsonNode? call, ClrObject entry) in calls.Zip(entries))
+                        {
+                            ClrObject target = entry.ReadObjectField("_target");
+                            Assert.Equal(call!["targetType"]?.GetValue<string>(), target.IsNull || target.Address == entry.Address ? null : target.Type?.Name);
+                            if (call["nativeFunction"]?.GetValue<string>() is { } function)
+                            {
+                                Assert.Equal(function, string.Create(CultureInfo.InvariantCulture, $"0x{entry.ReadField<nuint>("_methodPtrAux"):x}"));
+                            }
+                            else if (call["dynamic"]!.GetValue<bool>())
+                            {
+                                ClrObject method = entry.ReadObjectField(net11 ? "_helperObject" : "_methodBase");
+                                // ClrMD may not know that _name is a string (.NET 10 on Windows), so it is read as an object.
+                                string? name = method.TryReadObjectField("_name", out ClrObject text) && text.Type?.IsString == true ? text.AsString() : null;
+                                Assert.Equal(("System.Reflection.Emit.DynamicMethod", call["method"]!.GetValue<string>()), (method.Type?.Name, name));
+                            }
+                        }
+                    }
+
                     break;
                 }
 
@@ -1063,10 +1421,243 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "aspnetcore-sync-over-async":
+                {
+                    // Kestrel runs each request on a pool thread, and the controller blocks that thread on the inventory call.
+                    string blockingMethod = facts["blockingMethod"]!.GetValue<string>();
+                    Assert.StartsWith(facts["controllerType"]!.GetValue<string>() + ".", blockingMethod, StringComparison.Ordinal);
+                    int blocked = dump.Runtime.Threads.Count(t => OpenDump.Frames(t).Contains(blockingMethod));
+                    Assert.True(blocked >= facts["minimumBlockedThreads"]!.GetValue<int>(), $"only {blocked} threads are blocked in {blockingMethod}");
+                    break;
+                }
+
+            case "aspnetcore-slow-dependency":
+                {
+                    // The async route frees its thread: every request waits as a suspended call, on no thread, for an answer
+                    // that the inventory service got the call for and never sends.
+                    string controller = facts["controllerType"]!.GetValue<string>();
+                    int requests = facts["requests"]!.GetValue<int>();
+                    Assert.Equal(requests, facts["callsTheServiceGot"]!.GetValue<int>());
+                    Assert.Equal(requests, dump.AsyncStateMachines($"{controller}.GetAvailabilityAsync").Count());
+                    Assert.DoesNotContain(dump.Runtime.Threads, t => OpenDump.Frames(t).Any(f => f.StartsWith(controller + ".", StringComparison.Ordinal)));
+                    break;
+                }
+
+            case "efcore-captive-context":
+                {
+                    // The hosted service, a singleton, holds the context that the root scope made for its constructor, and
+                    // the context tracks every order the worker exported, with its lines.
+                    var (workerType, field) = OpenDump.SplitMember(facts["heldBy"]!.GetValue<string>());
+                    ClrObject context = Assert.Single(dump.Objects(workerType)).ReadObjectField(field);
+                    Assert.Equal(facts["contextType"]!.GetValue<string>(), context.Type?.Name);
+                    Assert.Equal(facts["orders"]!.GetValue<int>(), facts["exported"]!.GetValue<int>());
+                    Assert.Equal(RootScope, facts["alsoHeldBy"]!.GetValue<string>());
+                    Assert.Contains(RootScopes(dump), scope => ListItems(scope.ReadObjectField("_disposables")).Any(s => s.Address == context.Address));
+                    AssertTracks(dump, context, facts);
+                    break;
+                }
+
+            case "efcore-import-in-progress":
+                {
+                    // The import's thread waits for the write lock to begin its transaction, before SaveChanges, with every
+                    // order added to the context of a scope of its own, which no root scope keeps.
+                    JsonObject import = facts["thread"]!.AsObject();
+                    IReadOnlyList<string> frames = OpenDump.Frames(dump.Thread(import["managedThreadId"]!.GetValue<int>()));
+                    Assert.Contains(import["method"]!.GetValue<string>(), frames);
+                    Assert.Contains("Microsoft.Data.Sqlite.SqliteConnection.BeginTransaction", frames);
+                    Assert.DoesNotContain(frames, static f => f.Contains("SaveChanges", StringComparison.Ordinal));
+                    ClrObject context = Assert.Single(dump.Objects(facts["contextType"]!.GetValue<string>()));
+                    Assert.DoesNotContain(RootScopes(dump), scope => ListItems(scope.ReadObjectField("_disposables")).Any(s => s.Address == context.Address));
+                    AssertTracks(dump, context, facts);
+                    break;
+                }
+
+            case "memory-cache-unbounded" or "memory-cache-size-limit":
+                {
+                    // Each request had a key of its own, so each rendered a page. Without a size limit the cache keeps an entry
+                    // for every page; with one, the compaction keeps it at the limit or under.
+                    var (holderType, field) = OpenDump.SplitMember(facts["heldBy"]!.GetValue<string>());
+                    ClrObject cache = Assert.Single(dump.Objects(holderType)).ReadObjectField(field);
+                    Assert.Equal(facts["cacheType"]!.GetValue<string>(), cache.Type?.Name);
+                    Assert.Equal(RootScope, facts["alsoHeldBy"]!.GetValue<string>());
+                    Assert.Contains(RootScopes(dump), scope => ListItems(scope.ReadObjectField("_disposables")).Any(s => s.Address == cache.Address));
+                    int requests = facts["requests"]!.GetValue<int>();
+                    Assert.Equal(requests, facts["pagesRendered"]!.GetValue<int>());
+                    var entries = dump.Objects("Microsoft.Extensions.Caching.Memory.CacheEntry").Where(e => e.ReadObjectField("_cache").Address == cache.Address).ToList();
+                    Assert.Equal(facts["entries"]!.GetValue<int>(), entries.Count);
+                    Assert.All(entries, e => Assert.Equal(facts["valueType"]!.GetValue<string>(), e.ReadObjectField("_value").Type?.Name));
+
+                    // MemoryCacheOptions keeps a negative size limit when none is set.
+                    long sizeLimit = cache.ReadObjectField("_options").ReadField<long>("_sizeLimit");
+                    if (facts["sizeLimit"] is { } limit)
+                    {
+                        Assert.Equal(limit.GetValue<int>(), sizeLimit);
+                        Assert.InRange(entries.Count, 1, (int)sizeLimit);
+                    }
+                    else
+                    {
+                        Assert.True(sizeLimit < 0, $"size limit {sizeLimit}");
+                        Assert.Equal(requests, entries.Count);
+                    }
+                    break;
+                }
+
+            case "async-lock-leak":
+                {
+                    // Every waiting call is alive after a full collection and waits. Each gate was taken whole, and its
+                    // list holds a wait for each call that waits for it and for each thread that waits on a wait in the
+                    // list rather than on the gate's own lock.
+                    string[] groups = [.. facts.Select(static fact => fact.Key).Where(static key => key.EndsWith("Method", StringComparison.Ordinal)).Select(static key => key[..^"Method".Length])];
+                    foreach (string group in groups)
+                    {
+                        Assert.Equal(facts[$"{group}Calls"]!.GetValue<int>(), dump.AsyncStateMachines(facts[$"{group}Method"]!.GetValue<string>()).Count());
+                    }
+
+                    int onItsLock = facts["threadOnItsLock"]!.GetValue<int>();
+                    List<int> waitingThreads = [];
+                    foreach (IGrouping<string, string> field in groups.Where(g => facts[$"{g}Field"] is not null).GroupBy(g => facts[$"{g}Field"]!.GetValue<string>()))
+                    {
+                        ClrObject gate = Gate(dump, field.Key);
+                        int[] threads = [.. (facts["waitingThreads"]![field.Key]?.AsArray() ?? []).Select(static t => t!.GetValue<int>())];
+                        int threadsOnItsLock = threads.Count(t => t == onItsLock);
+                        Assert.Equal(0, gate.ReadField<int>("m_currentCount"));
+                        Assert.Equal(threadsOnItsLock, gate.ReadField<int>("m_waitCount"));
+                        Assert.Equal(field.Sum(g => facts[$"{g}Calls"]!.GetValue<int>()) + threads.Length - threadsOnItsLock, AsyncWaiters(gate.ReadObjectField("m_asyncHead")));
+                        Assert.All(threads, t => Assert.Contains(OpenDump.Frames(dump.Thread(t)), static f => f.StartsWith("System.Threading.SemaphoreSlim.Wait", StringComparison.Ordinal)));
+                        waitingThreads.AddRange(threads);
+                    }
+
+                    // The store's host sleeps with the price book on its stack, as the heap graph's scan of the stack
+                    // finds it, and no other thread runs code of the store or of the catalog.
+                    int host = facts["quoteSleepingThread"]!.GetValue<int>();
+                    Assert.Contains("System.Threading.Thread.Sleep", OpenDump.Frames(dump.Thread(host)));
+                    ulong prices = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Storefront.PriceBook")).Address;
+                    Assert.Contains(
+                        new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken).RootReferences,
+                        r => r.Kind == RootKind.Stack && r.Name == HeapGraph.StackRootName(host) && r.Object == prices);
+                    Assert.Equal(
+                        waitingThreads.Append(host).Order(),
+                        dump.Runtime.Threads
+                            .Where(static t => OpenDump.Frames(t).Any(static f => f.StartsWith("DumpMiner.Corpus.Scenarios.Storefront.", StringComparison.Ordinal) || f.StartsWith("DumpMiner.UnoptimizedCorpus.CatalogSync.", StringComparison.Ordinal)))
+                            .Select(static t => t.ManagedThreadId)
+                            .Order());
+
+                    // The rate table's refresh, which holds its gate, awaits a reply that only it references; the
+                    // catalog's sync, which holds its gate, is the continuation of a page load that waits for the gate.
+                    ClrObject reply = Assert.Single(dump.Objects("System.Threading.Tasks.Task<System.Decimal>"));
+                    Assert.True(HeldOnlyBy(Holders(dump, "System.Threading.Tasks.Task<System.Decimal>")[reply.Address], "RateTable+<RefreshAsync>d__"));
+                    ClrObject sync = Assert.Single(dump.AsyncStateMachines("DumpMiner.UnoptimizedCorpus.CatalogSync.SyncAllAsync"));
+                    Assert.Single(dump.AsyncStateMachines(facts["loadMethod"]!.GetValue<string>()), load => load.ReadObjectField("m_continuationObject").Address == sync.Address);
+                    break;
+                }
+
+            case "async-busy-locks":
+                {
+                    // Each gate that calls wait for was taken whole, and its list holds a wait for each of them; no thread
+                    // waits on its own lock. These waits are all the tasks the rule checks.
+                    (string Gate, int Waits)[] gates =
+                    [
+                        ($"{Backoffice}QuoteCache._gate", facts["quoteCacheWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}ExportThrottle._slots", facts["exportWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}JournalWriter._gate", facts["journalWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}WorkQueue._ready", facts["workQueueWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}Replicator._gate", facts["replicatorWaits"]!.GetValue<int>()),
+                        ("DumpMiner.UnoptimizedCorpus.InvoiceArchive._gate", facts["archiveWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}Till._gate", facts["tillWaits"]!.GetValue<int>()),
+                        ($"{Backoffice}GeneralLedger._gate", facts["ledgerWaits"]!.GetValue<int>()),
+                    ];
+                    foreach ((string field, int waits) in gates)
+                    {
+                        ClrObject gate = Gate(dump, field);
+                        Assert.Equal((0, 0, waits), (gate.ReadField<int>("m_currentCount"), gate.ReadField<int>("m_waitCount"), AsyncWaiters(gate.ReadObjectField("m_asyncHead"))));
+                    }
+
+                    Assert.Equal(facts["checkedTasks"]!.GetValue<int>(), gates.Sum(static g => g.Waits));
+
+                    // The work queue's semaphore counts items, not callers inside a gate: it has no maximum.
+                    Assert.Equal(int.MaxValue, Gate(dump, $"{Backoffice}WorkQueue._ready").ReadField<int>("m_maxCount"));
+
+                    // What holds each gate is still pending: the quote cache's refresh, the 4 exports in their slots, the
+                    // archive's compaction and the vault's cash count, which wait an hour. The search index's gate was
+                    // kept, but nothing waits for it.
+                    foreach ((string method, int calls) in new[]
+                    {
+                        ($"{Backoffice}QuoteCache.RefreshAsync", 1),
+                        ($"{Backoffice}ExportThrottle.ExportAsync", facts["exportSlots"]!.GetValue<int>() + facts["exportWaits"]!.GetValue<int>()),
+                        ("DumpMiner.UnoptimizedCorpus.InvoiceArchive.CompactAsync", 1),
+                        ($"{Backoffice}Vault.CountAsync", 1),
+                    })
+                    {
+                        var boxes = dump.AsyncStateMachines(method).ToList();
+                        Assert.Equal(calls, boxes.Count);
+                        Assert.All(boxes, static box => Assert.Equal(0, box.ReadField<int>("m_stateFlags") & TaskCompleted));
+                    }
+
+                    // The ledger's recalculation, which holds its gate, is a box of a pooled ValueTask builder, not a
+                    // task, and only the delay it awaits references it, but for the box itself.
+                    ClrObject recalculation = Assert.Single(
+                        dump.AllObjects(),
+                        static o => o.Type?.Name is { } name && name.StartsWith("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder", StringComparison.Ordinal)
+                            && name.Contains("GeneralLedger+<RecalculateAsync>d__", StringComparison.Ordinal));
+                    Assert.Equal(
+                        ["System.Threading.Tasks.Task+DelayPromise"],
+                        Holders(dump, recalculation.Type!.Name!)[recalculation.Address].Where(holder => holder != recalculation.Type.Name));
+
+                    ClrObject searchGate = Gate(dump, $"{Backoffice}SearchIndex._gate");
+                    Assert.Equal((0, 0, true), (searchGate.ReadField<int>("m_currentCount"), searchGate.ReadField<int>("m_waitCount"), searchGate.ReadObjectField("m_asyncHead").IsNull));
+
+                    // The journal's flusher sleeps while it holds the gate; the till's closer holds the till's gate while
+                    // it waits for the vault's, as the one thread that waits on the vault's own lock.
+                    IReadOnlyList<string> flusher = OpenDump.Frames(dump.Thread(facts["journalFlusher"]!.GetValue<int>()));
+                    Assert.Contains("System.Threading.Thread.Sleep", flusher);
+                    Assert.Contains($"{Backoffice}JournalWriter.Flush", flusher);
+                    IReadOnlyList<string> closer = OpenDump.Frames(dump.Thread(facts["tillCloser"]!.GetValue<int>()));
+                    Assert.Contains(closer, static f => f.StartsWith("System.Threading.SemaphoreSlim.Wait", StringComparison.Ordinal));
+                    Assert.Equal(
+                        [$"{Backoffice}Vault.Deposit", $"{Backoffice}Till.Close"],
+                        closer.Where(static f => f.StartsWith(Backoffice, StringComparison.Ordinal)));
+                    Assert.Equal(1, Gate(dump, $"{Backoffice}Vault._gate").ReadField<int>("m_waitCount"));
+                    break;
+                }
+
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;
         }
+    }
+
+    /// <summary>The method at the top of a thread's stack, which must be managed code with a method the dump names.</summary>
+    private static string RunningMethod(ClrThread thread)
+    {
+        ClrStackFrame top = thread.EnumerateStackTrace().First();
+        Assert.Equal(ClrStackFrameKind.ManagedMethod, top.Kind);
+        return OpenDump.SourceName(Assert.IsType<ClrMethod>(top.Method, exactMatch: false));
+    }
+
+    /// <summary>
+    /// Asserts that a thread runs managed code inside a regular expression match that <paramref name="method"/> called: every
+    /// frame above it is managed, and one is the regular expression engine's.
+    /// </summary>
+    private static void AssertInRegexMatch(ClrThread thread, string method)
+    {
+        ClrStackFrame[] frames = [.. thread.EnumerateStackTrace()];
+        int caller = Array.FindIndex(frames, f => f.Method is { } m && OpenDump.SourceName(m) == method);
+        Assert.True(caller > 0, $"Thread {thread.ManagedThreadId} does not run {method}.");
+        Assert.All(frames[..caller], static f => Assert.Equal(ClrStackFrameKind.ManagedMethod, f.Kind));
+        Assert.Contains(frames[..caller], static f => f.Method?.Type.Name?.StartsWith("System.Text.RegularExpressions.", StringComparison.Ordinal) == true);
+    }
+
+    /// <summary>The regular expression runner that a thread's frames reference: the one that runs its match.</summary>
+    private static ClrObject RegexRunnerOf(ClrThread thread) =>
+        thread.EnumerateStackRoots().Select(static r => r.Object).First(static o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunnerType));
+
+    /// <summary>Asserts a regular expression's pattern, whether it is compiled, and that its matches have no timeout.</summary>
+    private static void AssertRegex(ClrObject regex, string pattern, bool compiled)
+    {
+        const int Compiled = 0x8;
+        Assert.Equal(pattern, StringField(regex, "pattern"));
+        Assert.Equal(compiled, (regex.ReadField<int>("roptions") & Compiled) != 0);
+        Assert.Equal(Timeout.InfiniteTimeSpan.Ticks, regex.ReadValueTypeField("internalMatchTimeout").ReadField<long>("_ticks"));
     }
 
     /// <summary>The type names of the objects that reference each object of <paramref name="typeName"/>, one per reference.</summary>
@@ -1109,6 +1700,33 @@ public sealed class CorpusLabelTests
         return reached;
     }
 
+    /// <summary>The root scopes of the dump's service providers, which keep what they made for as long as the provider lives.</summary>
+    private static IEnumerable<ClrObject> RootScopes(OpenDump dump) =>
+        dump.Objects(RootScope)
+            .Where(static s => s.TryReadField("<IsRootScope>k__BackingField", out bool root) ? root : s.ReadField<bool>("IsRootScope"));
+
+    /// <summary>
+    /// Checks that an Entity Framework Core context tracks the scenario's orders and their lines and nothing else, counted from the
+    /// change tracker's entries, each of which names its state manager and its entity.
+    /// </summary>
+    private static void AssertTracks(OpenDump dump, ClrObject context, JsonObject facts)
+    {
+        var tracked = dump.Objects("Microsoft.EntityFrameworkCore.ChangeTracking.Internal.InternalEntityEntry")
+            .Where(e => Property(Property(e, "StateManager"), "Context").Address == context.Address)
+            .CountBy(e => Property(e, "Entity").Type?.Name ?? "")
+            .ToDictionary();
+        string[] types = [.. facts["entityTypes"]!.AsArray().Select(static t => t!.GetValue<string>())];
+        int orders = facts["orders"]!.GetValue<int>();
+        int entities = facts["trackedEntities"]!.GetValue<int>();
+        Assert.Equal(types.Order(StringComparer.Ordinal), tracked.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(orders, tracked[types[0]]);
+        Assert.Equal(entities - orders, tracked[types[1]]);
+    }
+
+    /// <summary>A property's backing field, or a field of that name.</summary>
+    private static ClrObject Property(ClrObject obj, string name) =>
+        obj.TryReadObjectField($"<{name}>k__BackingField", out ClrObject value) ? value : obj.ReadObjectField(name);
+
     /// <summary>The length of a <c>SemaphoreSlim</c>'s list of asynchronous waiters, from its head.</summary>
     private static int AsyncWaiters(ClrObject node)
     {
@@ -1120,6 +1738,10 @@ public sealed class CorpusLabelTests
 
         return count;
     }
+
+    /// <summary>The <c>SemaphoreSlim</c> in a field, <c>Namespace.Type.field</c>, of the one object of that type.</summary>
+    private static ClrObject Gate(OpenDump dump, string field) =>
+        Assert.Single(dump.Objects(field[..field.LastIndexOf('.')])).ReadObjectField(field[(field.LastIndexOf('.') + 1)..]);
 
     /// <summary>How many of the tasks in a <c>List&lt;Task&gt;</c> have not completed. Fails if the list holds a completed task.</summary>
     private static int PendingTasks(ClrObject tasks)
@@ -1264,6 +1886,37 @@ public sealed class CorpusLabelTests
         for (int i = 0; i < threads.Count; i++)
         {
             AssertWaitsFor(dump, threads[i], threads[(i + 1) % threads.Count].ManagedThreadId, lockType);
+        }
+    }
+
+    /// <summary>The exceptions of <paramref name="type"/> on the heap that were thrown through <paramref name="method"/>.</summary>
+    private static List<ClrException> ThrownIn(OpenDump dump, string type, string method) =>
+        [.. dump.Objects(type).Select(o => o.AsException()!).Where(e => OpenDump.Frames(e.StackTrace).Contains(method))];
+
+    private static Generation? GenerationOf(OpenDump dump, ulong address) => dump.Heap.GetSegmentByAddress(address)?.GetGeneration(address);
+
+    private static bool OnWindows(CorpusCase corpusCase) => corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows";
+
+    /// <summary>
+    /// Asserts the value of a static field that is not a reference, where the dump holds it. Windows dumps of .NET 10 leave
+    /// out most of the runtime's loader heaps, which hold such values; the runtime keeps a type's static references on
+    /// the heap.
+    /// </summary>
+    private static void AssertStaticValue<T>(CorpusCase corpusCase, T expected, T? value)
+        where T : struct
+    {
+        if (value is not null || !(OnWindows(corpusCase) && corpusCase.RuntimeMajorVersion == 10))
+        {
+            Assert.Equal(expected, value);
+        }
+    }
+
+    /// <summary>Asserts that a Linux core records <paramref name="signal"/> pending on <paramref name="thread"/>; the dumps the runtime writes on Windows record no crash.</summary>
+    private static void AssertSignal(CorpusCase corpusCase, ClrThread thread, int signal)
+    {
+        if (corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux")
+        {
+            Assert.Equal(new CrashRecord(CrashRecordKind.Signal, thread.OSThreadId, (uint)signal), CrashRecord.Read(corpusCase.DumpPath));
         }
     }
 

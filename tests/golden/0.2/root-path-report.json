@@ -41,12 +41,14 @@
     "address": "0x7f3a29c0b088",
     "type": "Shop.Pricing.PriceWidget",
     "size": 40,
-    "generation": "gen2"
+    "generation": "gen2",
+    "live": null
   },
   "live": true,
   "unscannedThreadStacks": 0,
   "roots": {
-    "total": 1,
+    "total": 2,
+    "skip": 0,
     "truncated": false,
     "items": [
       {
@@ -78,7 +80,62 @@
           }
         ],
         "omittedAfter": null,
-        "signature": "0638fcbf1b59c037"
+        "signature": "0638fcbf1b59c037",
+        "thread": null,
+        "stackSlots": null,
+        "stackSlotsNote": null
+      },
+      {
+        "root": {
+          "kind": "stack",
+          "name": "stack of thread 4"
+        },
+        "length": 2,
+        "steps": [
+          {
+            "address": "0x7f3a29c0c0c8",
+            "type": "System.EventHandler\u003CSystem.Decimal\u003E",
+            "field": null
+          },
+          {
+            "address": "0x7f3a29c0b088",
+            "type": "Shop.Pricing.PriceWidget",
+            "field": "_target"
+          }
+        ],
+        "omittedAfter": null,
+        "signature": "5d0b1e8f2a6c4973",
+        "thread": {
+          "managedThreadId": 4,
+          "osThreadId": 6303
+        },
+        "stackSlots": [
+          {
+            "frameIndex": 3,
+            "frame": "Shop.Pricing.PriceFeed.Publish",
+            "method": {
+              "name": "Shop.Pricing.PriceFeed.Publish",
+              "signature": "Shop.Pricing.PriceFeed.Publish(System.Decimal)",
+              "module": "Shop.dll",
+              "metadataToken": "0x06000021",
+              "methodDesc": "0x7f3a8a738bd0"
+            },
+            "stackPointer": "0x7f3a0e119b10",
+            "instructionPointer": "0x7f3a8a0b4492",
+            "root": {
+              "slot": "0x7f3a0e119b80",
+              "register": "rbp-0x30",
+              "target": {
+                "address": "0x7f3a29c0c0c8",
+                "type": "System.EventHandler\u003CSystem.Decimal\u003E"
+              },
+              "interior": false,
+              "pinned": false
+            },
+            "length": 2
+          }
+        ],
+        "stackSlotsNote": null
       }
     ]
   }

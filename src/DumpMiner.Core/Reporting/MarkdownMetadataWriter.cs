@@ -65,13 +65,16 @@ public static class MarkdownMetadataWriter
             writer.WriteLine();
             writer.WriteLine("## Types");
             writer.WriteLine();
-            writer.WriteLine(string.Create(Invariant, $"{types.Items.Count:N0} of {types.Total:N0} types, in metadata order."));
-            writer.WriteLine();
-            writer.WriteLine("| Token | Declaration | Base type | Method table | Fields | Methods | Properties | Events | Nested |");
-            writer.WriteLine("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |");
-            foreach (MetadataTypeEntry type in types.Items)
+            writer.WriteLine(Listed(types));
+            if (types.Items.Count > 0)
             {
-                writer.WriteLine(string.Create(Invariant, $"| {type.Token} | {Escape(type.Name)}: {Escape(type.Declaration)} | {Escape(type.BaseType ?? "-")} | {type.MethodTable ?? "not loaded"} | {type.Fields} | {type.Methods} | {type.Properties} | {type.Events} | {type.NestedTypes} |"));
+                writer.WriteLine();
+                writer.WriteLine("| Token | Declaration | Base type | Method table | Fields | Methods | Properties | Events | Nested |");
+                writer.WriteLine("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |");
+                foreach (MetadataTypeEntry type in types.Items)
+                {
+                    writer.WriteLine(string.Create(Invariant, $"| {type.Token} | {Escape(type.Name)}: {Escape(type.Declaration)} | {Escape(type.BaseType ?? "-")} | {type.MethodTable ?? "not loaded"} | {type.Fields} | {type.Methods} | {type.Properties} | {type.Events} | {type.NestedTypes} |"));
+                }
             }
         }
 
@@ -91,75 +94,93 @@ public static class MarkdownMetadataWriter
         writer.WriteLine($"- Base type: {Escape(type.BaseType ?? "none")}{(type.Interfaces.Count > 0 ? $"; implements {Escape(string.Join(", ", type.Interfaces))}" : string.Empty)}");
         writer.WriteLine(string.Create(Invariant, $"- Layout: {Words(type.Layout.Kind)}{(type.Layout.Packing > 0 ? $", packing {type.Layout.Packing}" : string.Empty)}{(type.Layout.Size > 0 ? $", size {type.Layout.Size}" : string.Empty)}"));
         writer.WriteLine($"- Method table: {type.MethodTable ?? "none: the runtime never loaded the type"}");
+        MetadataMembers members = type.Members;
+        if (members.Skip > 0 || members.Truncated)
+        {
+            int shown = members.Fields.Count + members.Methods.Count + members.Properties.Count + members.Events.Count + members.NestedTypes.Count;
+            string which = shown == 0
+                ? string.Create(Invariant, $"{members.Total:N0}; none after the first {members.Skip:N0}")
+                : string.Create(Invariant, $"{members.Skip + 1:N0} to {members.Skip + shown:N0} of {members.Total:N0}");
+            writer.WriteLine($"- Members: {which}, counting the fields, methods, properties, events and nested types in that order");
+        }
+
         if (type.Attributes.Count > 0)
         {
             Attributes(writer, "Attributes", type.Attributes);
         }
 
-        if (type.Fields.Count > 0)
+        if (members.Fields.Count > 0)
         {
             writer.WriteLine();
             writer.WriteLine("## Fields");
             writer.WriteLine();
             writer.WriteLine("| Token | Declaration | Value | Offset |");
             writer.WriteLine("| --- | --- | --- | ---: |");
-            foreach (MetadataField field in type.Fields)
+            foreach (MetadataField field in members.Fields)
             {
                 writer.WriteLine(string.Create(Invariant, $"| {field.Token} | {Escape(WithAttributes(field.Declaration, field.Attributes))} | {Escape(field.Constant ?? "-")} | {(field.Offset is { } offset ? offset.ToString(Invariant) : "-")} |"));
             }
         }
 
-        if (type.Methods.Count > 0)
+        if (members.Methods.Count > 0)
         {
             writer.WriteLine();
             writer.WriteLine("## Methods");
             writer.WriteLine();
             writer.WriteLine("| Token | Declaration | RVA | Method descriptor | Compiled |");
             writer.WriteLine("| --- | --- | --- | --- | --- |");
-            foreach (MetadataMethod method in type.Methods)
+            foreach (MetadataMethod method in members.Methods)
             {
                 string compiled = method.Compiled switch { true => "yes", false => "no", null => "-" };
                 writer.WriteLine($"| {method.Token} | {Escape(WithAttributes(method.Declaration, method.Attributes))} | {method.Rva ?? "-"} | {method.MethodDesc ?? "-"} | {compiled} |");
             }
         }
 
-        if (type.Properties.Count > 0)
+        if (members.Properties.Count > 0)
         {
             writer.WriteLine();
             writer.WriteLine("## Properties");
             writer.WriteLine();
             writer.WriteLine("| Token | Declaration | Getter | Setter |");
             writer.WriteLine("| --- | --- | --- | --- |");
-            foreach (MetadataProperty property in type.Properties)
+            foreach (MetadataProperty property in members.Properties)
             {
                 writer.WriteLine($"| {property.Token} | {Escape(WithAttributes(property.Declaration, property.Attributes))} | {property.Getter ?? "-"} | {property.Setter ?? "-"} |");
             }
         }
 
-        if (type.Events.Count > 0)
+        if (members.Events.Count > 0)
         {
             writer.WriteLine();
             writer.WriteLine("## Events");
             writer.WriteLine();
             writer.WriteLine("| Token | Declaration | Add | Remove |");
             writer.WriteLine("| --- | --- | --- | --- |");
-            foreach (MetadataEvent @event in type.Events)
+            foreach (MetadataEvent @event in members.Events)
             {
                 writer.WriteLine($"| {@event.Token} | {Escape(WithAttributes(@event.Declaration, @event.Attributes))} | {@event.Adder ?? "-"} | {@event.Remover ?? "-"} |");
             }
         }
 
-        if (type.NestedTypes.Count > 0)
+        if (members.NestedTypes.Count > 0)
         {
             writer.WriteLine();
             writer.WriteLine("## Nested types");
             writer.WriteLine();
-            foreach (MetadataNestedType nested in type.NestedTypes)
+            foreach (MetadataNestedType nested in members.NestedTypes)
             {
                 writer.WriteLine($"- {nested.Token} {Escape(nested.Name)}");
             }
         }
     }
+
+    // "100 of 2,913 types, in metadata order." A later page says where it starts: "Types 101 to 200 of 2,913, in metadata order."
+    private static string Listed(MetadataTypeList types) => (types.Skip, types.Items.Count) switch
+    {
+        (0, var shown) => string.Create(Invariant, $"{shown:N0} of {types.Total:N0} types, in metadata order."),
+        (var skip, 0) => string.Create(Invariant, $"{types.Total:N0} types; none after the first {skip:N0}."),
+        var (skip, shown) => string.Create(Invariant, $"Types {skip + 1:N0} to {skip + shown:N0} of {types.Total:N0}, in metadata order."),
+    };
 
     private static void Attributes(TextWriter writer, string heading, IReadOnlyList<AttributeUse> attributes)
     {

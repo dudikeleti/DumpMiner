@@ -3,6 +3,8 @@
 
 using System.Collections;
 using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Modules;
@@ -26,8 +28,6 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
     // How many roots to search from for the path to a hung call of a method: each search can visit a million objects.
     private const int MaxPathRoots = 2;
-
-    private const string SemaphoreWait = "System.Threading.SemaphoreSlim+TaskNode";
 
     // What holds the continuations of a task that has more than one.
     private const string ContinuationList = "System.Collections.Generic.List<System.Object>";
@@ -63,11 +63,28 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     private static readonly CompositeFormat UnnamedStaticSourceCall =
         CompositeFormat.Parse("{0} of {1} may wait forever: it awaits the task of a TaskCompletionSource that only static fields of the program can reach.");
 
+    private static readonly CompositeFormat UnheldLockCalls =
+        CompositeFormat.Parse("{0} of {1} may wait forever: each awaits the lock {2}, a SemaphoreSlim that no call or thread that can still run holds.");
+
+    private static readonly CompositeFormat UnheldLockCall =
+        CompositeFormat.Parse("{0} of {1} may wait forever: it awaits the lock {2}, a SemaphoreSlim that no call or thread that can still run holds.");
+
     /// <summary>
     /// How many calls of the program must await one completion source that only the program's static fields can reach
     /// before the rule reports them: a few calls that wait for a signal, such as for the program to stop, are common.
     /// </summary>
     internal const int MinCallsOnStaticSource = 10;
+
+    /// <summary>
+    /// How many calls of the program must await one <c>SemaphoreSlim</c> that nothing holds before the rule reports them:
+    /// one call is what a lock looks like that a pause holds across calls by design, until a resume.
+    /// </summary>
+    internal const int MinCallsOnUnheldLock = 2;
+
+    // How many waits of one SemaphoreSlim the rule reads, and how many steps it follows through the state machines,
+    // delegates and closures of a call or a frame to the objects that its code uses.
+    private const int MaxLockWaits = 1_000_000;
+    private const int MaxCodeSteps = 3;
 
     public RuleDescriptor Descriptor { get; } = new()
     {
@@ -89,12 +106,17 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             + "program can reach, and no thread that can run again, handle, timer or call that can resume references it, "
             + "they are reported "
             + "with low confidence: they wait forever unless code reads such a field and completes it, which a dump cannot "
-            + $"show. One finding per method and kind of task it waits for, at most {MaxFindings} findings.",
+            + $"show. When {MinCallsOnUnheldLock} or more calls of the program await a SemaphoreSlim that callers have taken "
+            + "whole, that an object the calls use holds in a field, and that their code releases through that field, as a "
+            + "lock is used, and no pending call or thread that can still run references the semaphore or that object, "
+            + "except those that wait for it, they are reported with medium confidence: code that reaches the lock through "
+            + "a static field can still release it, which a dump cannot show either. One finding per method and kind of task "
+            + $"it waits for, at most {MaxFindings} findings.",
         MessageFormat = CompletionSourceCalls,
         OtherMessageFormats =
         [
             CompletionSourceCall, SemaphoreCalls, SemaphoreCall, NeverStartedCalls, NeverStartedCall,
-            StaticSourceCalls, StaticSourceCall, UnnamedStaticSourceCalls, UnnamedStaticSourceCall,
+            StaticSourceCalls, StaticSourceCall, UnnamedStaticSourceCalls, UnnamedStaticSourceCall, UnheldLockCalls, UnheldLockCall,
         ],
     };
 
@@ -107,9 +129,9 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
-        if (context.Runtime.ClrInfo.Flavor == ClrFlavor.Desktop)
+        if (context.IsNetFramework)
         {
-            return new NotApplicable(".NET Framework resumes async methods through MoveNextRunner objects, which this rule does not follow, so an async hang is not ruled out.");
+            return RuleContext.RuntimeNotSupported(".NET Framework resumes async methods through MoveNextRunner objects, which this check does not follow, so an async hang is not ruled out.");
         }
 
         // A completion source referenced from memory the dump lacks would look unreferenced.
@@ -160,26 +182,43 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         Marking marking = WaitsThatCanEnd(context.Runtime, heap, waits, skipRoot: null, cancellationToken);
         List<WaitGroup> groups = Groups(marking.Hung);
         List<SleepCheck> sleeps = [];
-        List<WaitGroup> staticGroups = groups.Count < MaxFindings ? Groups(OnlyStaticFieldsReach(context, heap, waits, marking, sleeps, cancellationToken)) : [];
-        if (groups.Count == 0 && staticGroups.Count == 0)
+        HashSet<string>? quietStacks = null;
+        List<LockGroup> lockGroups = [];
+        List<UncheckedLock> uncheckedLocks = [];
+        if (groups.Count < MaxFindings)
+        {
+            (List<UnheldLock> unheld, uncheckedLocks) = UnheldLocks(context, heap, waits, marking, QuietStacks, cancellationToken);
+            lockGroups = LockGroups(unheld);
+        }
+
+        List<WaitGroup> staticGroups = groups.Count + lockGroups.Count < MaxFindings
+            ? Groups(OnlyStaticFieldsReach(context, heap, waits, marking, QuietStacks, cancellationToken))
+            : [];
+        string[] locksNotCheckedIds = LocksNotChecked(context, uncheckedLocks, out string locksNotChecked);
+        if (groups.Count == 0 && lockGroups.Count == 0 && staticGroups.Count == 0)
         {
             string[] notCheckedIds = SleepsNotChecked(context, sleeps, out string notChecked);
             return new RuledOut((waits.Count == 1
                 ? "1 task that an async state machine of the program awaits can still be completed: something that does not wait for it can reach it."
-                : $"{Count(waits.Count)} tasks that async state machines of the program await can still be completed: something that does not wait for them can reach them.") + notFollowed + notChecked)
+                : $"{Count(waits.Count)} tasks that async state machines of the program await can still be completed: something that does not wait for them can reach them.") + notFollowed + notChecked + locksNotChecked)
             {
-                EvidenceIds = [.. notFollowedIds, .. notCheckedIds],
+                EvidenceIds = [.. notFollowedIds, .. notCheckedIds, .. locksNotCheckedIds],
             };
         }
 
-        string[] caveatIds = [.. StackGapEvidence(context, heap), .. notFollowedIds];
-        string[] sleepIds = staticGroups.Count > 0 ? [.. SleepsReadOutsideTheDump(context, sleeps), .. SleepsNotChecked(context, sleeps, out _)] : [];
+        string[] caveatIds = [.. StackGapEvidence(context, heap), .. notFollowedIds, .. locksNotCheckedIds];
+        string[] sleepIds = staticGroups.Count + lockGroups.Count > 0 ? [.. SleepEvidence.ReadOutsideTheDump(context, sleeps), .. SleepsNotChecked(context, sleeps, out _)] : [];
         Confidence confidence = GivenStackGaps(Confidence.High, heap.UnscannedThreads.Count);
         return new Detected(
         [
             .. groups.Select(g => Report(context, heap, marking, g.Method, g.Kind, g.Calls, caveatIds, confidence, cancellationToken)),
-            .. staticGroups.Take(MaxFindings - groups.Count).Select(g => ReportStaticSource(context, heap, marking, g.Method, g.Calls, [.. caveatIds, .. sleepIds], cancellationToken)),
+            .. lockGroups.Take(MaxFindings - groups.Count).Select(g => ReportUnheldLock(context, heap, marking, g, [.. caveatIds, .. sleepIds], cancellationToken)),
+            .. staticGroups.Take(MaxFindings - groups.Count - lockGroups.Count)
+                .Select(g => ReportStaticSource(context, heap, marking, g.Method, g.Calls, [.. caveatIds, .. sleepIds], cancellationToken)),
         ]);
+
+        // The stacks that cannot hold or complete anything, read once, when a check needs them.
+        HashSet<string> QuietStacks() => quietStacks ??= StacksThatRunNoCode(context, sleeps);
     }
 
     /// <summary>The calls of each method that wait, by the kind of task they wait for, the method with the most calls first, at most <see cref="MaxFindings"/>.</summary>
@@ -197,13 +236,13 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// <summary>
     /// The waits for a completion source that at least <see cref="MinCallsOnStaticSource"/> calls of the program await,
     /// and that code can still complete only through the program's own static fields: marked again without them as
-    /// roots, and without the stacks of threads that run no code of the program, nothing reaches their tasks. A thread
-    /// that runs code of the program, unless it sleeps for good, a handle, a timer, a work item, an event of .NET, such as
-    /// <c>AppDomain.ProcessExit</c>, or a call that can resume, would reach them through a root of its own. Adds to
-    /// <paramref name="sleeps"/> what the code of each thread in <c>Thread.Sleep</c> says about how long it sleeps.
+    /// roots, and without the stacks that <paramref name="quietStacks"/> gives (<see cref="StacksThatRunNoCode"/>),
+    /// nothing reaches their tasks. A thread that runs code of the program, unless it sleeps for good, a handle, a timer, a
+    /// work item, an event of .NET, such as <c>AppDomain.ProcessExit</c>, or a call that can resume, would reach them
+    /// through a root of its own.
     /// </summary>
     private static List<PendingWait> OnlyStaticFieldsReach(
-        RuleContext context, HeapGraph heap, List<PendingWait> waits, Marking marking, List<SleepCheck> sleeps, CancellationToken cancellationToken)
+        RuleContext context, HeapGraph heap, List<PendingWait> waits, Marking marking, Func<HashSet<string>> quietStacks, CancellationToken cancellationToken)
     {
         HashSet<ulong> hung = [.. marking.Hung.Select(static w => w.Task.Address)];
         List<PendingWait> candidates =
@@ -215,44 +254,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             return [];
         }
 
-        // A thread that runs no code of the program, such as an idle thread-pool thread, cannot complete the source until
-        // it is given work, which reaches it through a root of its own; a stale word on its stack would hide every call.
-        // Nor can a thread that sleeps for good, whatever its frames hold, as a program's main thread does in
-        // Thread.Sleep(Timeout.Infinite) under the frame that started the calls.
-        HashSet<string> idleStacks =
-        [
-            .. context.Stacks.Groups
-                .Where(static g => g.FrameCount == g.Frames.Count && !g.Frames.Any(static f => f.Kind == FrameKind.Managed && ClrTasks.IsProgramMethod(f.Name)))
-                .SelectMany(static g => g.Threads)
-                .Select(static t => HeapGraph.StackRootName(t.ManagedThreadId)),
-        ];
-        if (context.Session is { } session)
-        {
-            // Threads that one method made sleep share what its code says.
-            Dictionary<ulong, SleepCheck?> byCaller = [];
-            foreach (ThreadActivity activity in context.Stacks.Activities)
-            {
-                if (activity is not { Blocking: Blocking.Sleep, Caller: { } caller })
-                {
-                    continue;
-                }
-
-                if (!byCaller.TryGetValue(caller.MethodDesc, out SleepCheck? sleep))
-                {
-                    byCaller[caller.MethodDesc] = sleep = activity.CheckSleep(session);
-                }
-
-                if (sleep is not null)
-                {
-                    sleeps.Add(sleep with { ThreadId = activity.Thread.ManagedThreadId });
-                    if (sleep.ForGood is true)
-                    {
-                        idleStacks.Add(HeapGraph.StackRootName(activity.Thread.ManagedThreadId));
-                    }
-                }
-            }
-        }
-
+        HashSet<string> idleStacks = quietStacks();
         HashSet<ulong> unreached = [.. WaitsThatCanEnd(context.Runtime, heap, waits, Skip, cancellationToken).Hung.Select(static w => w.Task.Address)];
         return [.. candidates.Where(w => unreached.Contains(w.Task.Address))];
 
@@ -265,23 +267,374 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     }
 
     /// <summary>
-    /// Threads counted as asleep for good on code read outside the dump, as evidence: the same dump can be read
-    /// differently on a machine without that file.
+    /// The stacks, by root name, of the threads that can neither complete a task nor release a lock that their frames
+    /// hold. A thread that runs no code of the program, such as an idle thread-pool thread, cannot until it is given
+    /// work, which reaches what it needs through a root of its own; a stale word on its stack would hide every call. Nor
+    /// can a thread that sleeps for good, whatever its frames hold, as a program's main thread does in
+    /// Thread.Sleep(Timeout.Infinite) under the frame that started the calls. Adds to <paramref name="sleeps"/> what the
+    /// code of each thread in <c>Thread.Sleep</c> says about how long it sleeps.
     /// </summary>
-    private static string[] SleepsReadOutsideTheDump(RuleContext context, List<SleepCheck> sleeps) =>
-    [
-        .. sleeps
-            .Where(static s => s is { ForGood: true, FileSource: not null })
-            .GroupBy(static s => (Method: ClrMapping.MethodName(s.Caller), File: FileName(s.Caller), Where: s.FileSource!.Value))
-            .Select(g => context.AddEvidence(new CounterEvidence
+    private static HashSet<string> StacksThatRunNoCode(RuleContext context, List<SleepCheck> sleeps)
+    {
+        HashSet<string> quiet =
+        [
+            .. context.Stacks.Groups
+                .Where(static g => g.FrameCount == g.Frames.Count && !g.Frames.Any(static f => f.Kind == FrameKind.Managed && ClrTasks.IsProgramMethod(f.Name)))
+                .SelectMany(static g => g.Threads)
+                .Select(static t => HeapGraph.StackRootName(t.ManagedThreadId)),
+        ];
+        if (context.Session is not { } session)
+        {
+            return quiet;
+        }
+
+        // Threads that one method made sleep share what its code says.
+        Dictionary<ulong, SleepCheck?> byCaller = [];
+        foreach (ThreadActivity activity in context.Stacks.Activities)
+        {
+            if (activity is not { Blocking: Blocking.Sleep, Caller: { } caller })
             {
-                Title = $"{Threads(g, "sleeps", "sleep")} for good in Thread.Sleep, as the code of {g.Key.Method} shows; the dump lacks that code, "
-                    + $"so it was read from the same build of {g.Key.File} {Where(g.Key.Where)}",
-                Name = "sleeps-read-outside-the-dump",
-                Value = g.Count(),
+                continue;
+            }
+
+            if (!byCaller.TryGetValue(caller.MethodDesc, out SleepCheck? sleep))
+            {
+                byCaller[caller.MethodDesc] = sleep = activity.CheckSleep(session);
+            }
+
+            if (sleep is not null)
+            {
+                sleeps.Add(sleep with { ThreadId = activity.Thread.ManagedThreadId });
+                if (sleep.ForGood is true)
+                {
+                    quiet.Add(HeapGraph.StackRootName(activity.Thread.ManagedThreadId));
+                }
+            }
+        }
+
+        return quiet;
+    }
+
+    /// <summary>
+    /// The <c>SemaphoreSlim</c> locks that calls of the program wait for and that no call or thread that can still run
+    /// holds, and those that would be reported but whose code could not be read. A lock qualifies when callers have
+    /// taken it whole (its count is 0), when at least <see cref="MinCallsOnUnheldLock"/> calls await its waits, which
+    /// code that can still run reaches (those that nothing but hung calls reach are hung), and when an object that the
+    /// code of such a call uses holds it in a field. It is held when the code of a pending task reaches it or that
+    /// object, unless the task waits for the lock itself or is hung; or when the stack of a thread does, unless the
+    /// thread runs no code (<paramref name="quietStacks"/>) or waits for the lock in <c>SemaphoreSlim.Wait</c>: on a
+    /// wait in its list, or on its own lock, when no more threads do so than the semaphore counts. An unheld lock is
+    /// reported when the code of each method whose calls wait for it releases it through that field, as a lock is
+    /// used; a semaphore that its waiters do not release is a signal, which code that has not run yet releases.
+    /// </summary>
+    private static (List<UnheldLock> Unheld, List<UncheckedLock> Unchecked) UnheldLocks(
+        RuleContext context, HeapGraph heap, List<PendingWait> waits, Marking marking, Func<HashSet<string>> quietStacks, CancellationToken cancellationToken)
+    {
+        HashSet<ulong> hung = [.. marking.Hung.Select(static w => w.Task.Address)];
+        Dictionary<ulong, PendingWait> lockWaits = waits
+            .Where(w => w.Kind == WaitKind.Semaphore && !hung.Contains(w.Task.Address))
+            .ToDictionary(static w => w.Task.Address);
+        if (lockWaits.Count == 0)
+        {
+            return ([], []);
+        }
+
+        ClrHeap clrHeap = context.Runtime.Heap;
+        List<LockCandidate> candidates = [];
+        foreach (ClrObject semaphore in context.Instances.Of(InstanceKind.SemaphoreSlim))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!heap.IsLive(semaphore.Address) || SemaphoreWaiters.CurrentCount(semaphore) != 0)
+            {
+                continue;
+            }
+
+            HashSet<ulong> nodes = [.. SemaphoreWaiters.Waits(semaphore, MaxLockWaits).Select(static n => n.Address)];
+            List<PendingWait> lockCalls = [.. nodes.Select(lockWaits.GetValueOrDefault).OfType<PendingWait>()];
+            if (lockCalls.SelectMany(static w => w.Chain.Calls).DistinctBy(static c => c.Address).Count() >= MinCallsOnUnheldLock
+                && OwnerField(clrHeap, heap, semaphore.Address, lockCalls) is { } field)
+            {
+                candidates.Add(new LockCandidate(semaphore, field, nodes, lockCalls));
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            return ([], []);
+        }
+
+        // Which candidate locks each object that code works on is, or holds.
+        HashSet<ulong> locks = [.. candidates.Select(static c => c.Lock.Address)];
+        Dictionary<ulong, ulong[]> locksOf = [];
+
+        // The pending tasks that can still run whose code reaches each lock: a completed task no longer references its
+        // state machine or delegate.
+        HashSet<ulong> cannotRun = [.. marking.Hung.SelectMany(static w => w.Chain.Objects)];
+        Dictionary<ulong, List<ulong>> tasksReaching = [];
+        foreach (ClrObject task in context.Instances.Of(InstanceKind.Task))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (cannotRun.Contains(task.Address) || ClrTasks.State(task) is not { } state || (state & ClrTasks.Completed) != 0)
+            {
+                continue;
+            }
+
+            foreach (ulong reached in DataOfCode(clrHeap, task).SelectMany(LocksOf).Distinct())
+            {
+                (CollectionsMarshal.GetValueRefOrAddDefault(tasksReaching, reached, out _) ??= []).Add(task.Address);
+            }
+        }
+
+        // The threads whose stacks reach each lock, refer to it, or refer to one of its waits.
+        Dictionary<ulong, LockCandidate> byWait = [];
+        foreach (LockCandidate candidate in candidates)
+        {
+            foreach (ulong node in candidate.Nodes)
+            {
+                byWait.TryAdd(node, candidate);
+            }
+        }
+
+        HashSet<string> quiet = quietStacks();
+        Dictionary<(ulong Lock, string Stack), StackTouch> touches = [];
+        foreach (HeapRoot root in heap.RootReferences)
+        {
+            if (root.Kind != RootKind.Stack || quiet.Contains(root.Name))
+            {
+                continue;
+            }
+
+            if (byWait.TryGetValue(root.Object, out LockCandidate? waited))
+            {
+                CollectionsMarshal.GetValueRefOrAddDefault(touches, (waited.Lock.Address, root.Name), out _) |= StackTouch.Wait;
+            }
+
+            ClrObject obj = clrHeap.GetObject(root.Object);
+            if (obj.Type is not { } type || ClrTasks.IsTask(type))
+            {
+                continue;
+            }
+
+            foreach (ulong reached in IsCode(obj, type) ? DataOfCode(clrHeap, obj).SelectMany(LocksOf).Distinct() : LocksOf(obj))
+            {
+                CollectionsMarshal.GetValueRefOrAddDefault(touches, (reached, root.Name), out _) |= reached == root.Object ? StackTouch.Lock : StackTouch.Reaches;
+            }
+        }
+
+        Dictionary<string, ThreadActivity> activities = context.Stacks.Activities.ToDictionary(static a => HeapGraph.StackRootName(a.Thread.ManagedThreadId));
+        Dictionary<string, LockCheck> checks = [];
+        List<UnheldLock> unheld = [];
+        List<UncheckedLock> notChecked = [];
+        foreach (LockCandidate candidate in candidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            HashSet<ulong> waiting = [.. candidate.Waits.SelectMany(static w => w.Chain.Objects)];
+            if (tasksReaching.GetValueOrDefault(candidate.Lock.Address)?.Exists(task => !waiting.Contains(task)) == true ||
+                ThreadsWaiting(candidate, touches, activities) is not { } threads)
+            {
+                continue;
+            }
+
+            List<LockCheck> lockChecks = [];
+            foreach (Call call in candidate.Waits.SelectMany(static w => w.Chain.Calls).DistinctBy(static c => c.Method))
+            {
+                string key = $"{call.Method} {candidate.Field}";
+                if (!checks.TryGetValue(key, out LockCheck? check))
+                {
+                    checks[key] = check = CheckLock(context, clrHeap, call, candidate.OwnerField);
+                }
+
+                lockChecks.Add(check);
+            }
+
+            if (lockChecks.TrueForAll(static c => c.Releases == true))
+            {
+                unheld.Add(new UnheldLock(candidate, threads, lockChecks));
+            }
+            else if (!lockChecks.Exists(static c => c.Releases == false))
+            {
+                notChecked.Add(new UncheckedLock(candidate, [.. lockChecks.Where(static c => c.Releases is null)]));
+            }
+        }
+
+        return (unheld, notChecked);
+
+        ulong[] LocksOf(ClrObject data)
+        {
+            if (!locksOf.TryGetValue(data.Address, out ulong[]? found))
+            {
+                locksOf[data.Address] = found = locks.Contains(data.Address)
+                    ? [data.Address]
+                    : [.. data.EnumerateReferenceAddresses(carefully: true, considerDependantHandles: false).Where(locks.Contains).Distinct()];
+            }
+
+            return found;
+        }
+    }
+
+    /// <summary>
+    /// The managed IDs of the threads that wait for the lock in <c>SemaphoreSlim.Wait</c>; null when the stack of a
+    /// thread that does not reaches the lock, so the thread may hold it. A thread waits for the lock when it blocks in
+    /// <c>SemaphoreSlim.Wait</c> and its stack refers to a wait in the lock's list, which such a wait makes when the list
+    /// is not empty, or else to the lock itself, which it waits on when the list is empty: then no more such threads can
+    /// wait than the semaphore counts, and if more refer to it, which is which cannot be told.
+    /// </summary>
+    private static List<int>? ThreadsWaiting(
+        LockCandidate candidate, Dictionary<(ulong Lock, string Stack), StackTouch> touches, Dictionary<string, ThreadActivity> activities)
+    {
+        List<int> waiting = [];
+        List<int> onItsLock = [];
+        foreach (((ulong lockAddress, string stack), StackTouch touch) in touches)
+        {
+            if (lockAddress != candidate.Lock.Address)
+            {
+                continue;
+            }
+
+            bool inWait = activities.TryGetValue(stack, out ThreadActivity? activity) && WaitsInSemaphore(activity);
+            if (inWait && (touch & StackTouch.Wait) != 0)
+            {
+                waiting.Add(activity!.Thread.ManagedThreadId);
+            }
+            else if (inWait && (touch & StackTouch.Lock) != 0)
+            {
+                onItsLock.Add(activity!.Thread.ManagedThreadId);
+            }
+            else if ((touch & (StackTouch.Lock | StackTouch.Reaches)) != 0)
+            {
+                return null;
+            }
+        }
+
+        return onItsLock.Count <= (SemaphoreWaiters.ThreadsWaiting(candidate.Lock) ?? 0) ? [.. waiting, .. onItsLock] : null;
+    }
+
+    /// <summary>Whether the thread blocks in <c>SemaphoreSlim.Wait</c>.</summary>
+    private static bool WaitsInSemaphore(ThreadActivity activity) =>
+        activity.IsBlocked && activity.Frames.Take(activity.CallerIndex).Any(static f => f.Method?.Type.Name == SemaphoreWaiters.SemaphoreType);
+
+    /// <summary>
+    /// The field that holds the lock in an object that the code of a call that waits for it uses
+    /// (<see cref="DataOfCode"/>); null when there is none, as for a lock in a static field or in a local.
+    /// </summary>
+    private static ClrInstanceField? OwnerField(ClrHeap clrHeap, HeapGraph heap, ulong lockAddress, List<PendingWait> waits)
+    {
+        foreach (Call call in waits.SelectMany(static w => w.Chain.Calls))
+        {
+            foreach (ClrObject data in DataOfCode(clrHeap, clrHeap.GetObject(call.Address)))
+            {
+                if (heap.FieldTo(data.Address, lockAddress) is { } field)
+                {
+                    return field;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The objects that the code of a call or a frame works on: those that <paramref name="start"/> references, and
+    /// those that the state machines, delegates and closures among them reference, through at most
+    /// <see cref="MaxCodeSteps"/> such steps; but not other tasks, which are calls of their own.
+    /// </summary>
+    private static IEnumerable<ClrObject> DataOfCode(ClrHeap heap, ClrObject start)
+    {
+        HashSet<ulong> seen = [start.Address];
+        List<ClrObject> code = [start];
+        for (int step = 0; step < MaxCodeSteps && code.Count > 0; step++)
+        {
+            List<ClrObject> next = [];
+            foreach (ClrObject current in code)
+            {
+                foreach (ulong reference in current.EnumerateReferenceAddresses(carefully: true, considerDependantHandles: false))
+                {
+                    if (!seen.Add(reference) || heap.GetObject(reference) is not { IsValid: true, Type: { } type } obj || ClrTasks.IsTask(type))
+                    {
+                        continue;
+                    }
+
+                    if (IsCode(obj, type))
+                    {
+                        next.Add(obj);
+                    }
+                    else
+                    {
+                        yield return obj;
+                    }
+                }
+            }
+
+            code = next;
+        }
+    }
+
+    /// <summary>
+    /// Whether an object is code that a call runs rather than data it works on: a delegate, or an object whose type name
+    /// holds a type that the compiler nests in the type it compiles, whose name starts with <c>&lt;</c>: a closure, an
+    /// async method's state machine of its own, or a box made for a state machine that is not a task, such as that of a
+    /// pooled <c>ValueTask</c> builder.
+    /// </summary>
+    private static bool IsCode(ClrObject obj, ClrType type) => obj.IsDelegate || type.Name?.Contains("+<", StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// Whether the code of the async method that <paramref name="call"/> runs releases the lock through the field that
+    /// holds it, read from the dump or, where the dump lacks it, from the same build of its module's file.
+    /// </summary>
+    private static LockCheck CheckLock(RuleContext context, ClrHeap heap, Call call, ClrInstanceField field)
+    {
+        ClrType? machine = call.StateMachine != 0 ? heap.GetObjectType(call.StateMachine) : heap.GetObjectType(call.Address)?.GetFieldByName("StateMachine")?.Type;
+        if (context.Session is not { } session || machine is null)
+        {
+            return new LockCheck(call.Method, null, Releases: null, FileSource: null);
+        }
+
+        // ClrMD lists no method whose native code it cannot describe, as when a heap dump lacks the code's GC information;
+        // the module's metadata still defines MoveNext, and its IL needs no native code.
+        MethodIL? il = machine.Methods.FirstOrDefault(static m => m.Name == "MoveNext") is { } moveNext
+            ? MethodBodyReader.Read(session, moveNext).IL
+            : MethodBodyReader.ReadDefined(session, machine, "MoveNext")?.IL;
+        return il is { MetadataSource: not null }
+            ? new LockCheck(call.Method, machine.Module, SemaphoreWaiters.ReleasesField(il.Instructions, field.ContainingType.Name ?? "", field.Name ?? ""), MethodBodyReader.ReadOutsideTheDump(il))
+            : new LockCheck(call.Method, machine.Module, Releases: null, FileSource: null);
+    }
+
+    /// <summary>The calls of each method that wait for unheld locks of one field, the method with the most calls first, at most <see cref="MaxFindings"/>.</summary>
+    private static List<LockGroup> LockGroups(List<UnheldLock> locks) =>
+        [
+            .. locks
+                .SelectMany(static l => l.Candidate.Waits.SelectMany(w => w.Chain.Calls.Select(call => (Call: call, Wait: w, Lock: l))))
+                .GroupBy(static c => (c.Call.Method, c.Lock.Candidate.Field))
+                .Select(static g => new LockGroup(g.Key.Method, g.Key.Field, [.. g.DistinctBy(static c => c.Call.Address)]))
+                .OrderByDescending(static g => g.Calls.Count)
+                .ThenBy(static g => g.Method, StringComparer.Ordinal)
+                .Take(MaxFindings),
+        ];
+
+    /// <summary>
+    /// The locks that no call or thread that can still run holds, but whose waiters' code neither the dump nor this
+    /// machine has, so whether they are locks or signals is not known: as a sentence for a message and as evidence.
+    /// </summary>
+    private static string[] LocksNotChecked(RuleContext context, List<UncheckedLock> locks, out string sentence)
+    {
+        int calls = locks.Sum(static l => l.Calls);
+        sentence = locks.Count == 0
+            ? string.Empty
+            : $" {(calls == 1 ? "1 call awaits" : $"{Count(calls)} calls await")} a SemaphoreSlim that no call or thread that can still run holds, but neither the dump nor this machine "
+                + $"has the code that would show whether {(locks.Count == 1 ? "it is a lock" : "each is a lock")} its waiters release, so {(calls == 1 ? "it is" : "they are")} not reported.";
+        return
+        [
+            .. locks.Select(l => context.AddEvidence(new CounterEvidence
+            {
+                Title = $"{(l.Calls == 1 ? "1 call" : $"{Count(l.Calls)} calls")} that {(l.Calls == 1 ? "awaits" : "await")} {l.Candidate.Field}, a SemaphoreSlim that no call or thread that can still run holds, "
+                    + $"{(l.Calls == 1 ? "is" : "are")} not reported: neither the dump nor this machine has the code of {RuleSupport.List([.. l.Unread.Select(static c => c.Method)])}, "
+                    + $"which would show whether {(l.Unread.Count == 1 ? "it releases" : "they release")} the semaphore as a lock",
+                Name = "locks-not-checked",
+                Value = l.Calls,
                 Unit = CounterUnit.Count,
             })),
-    ];
+        ];
+    }
 
     /// <summary>Threads in <c>Thread.Sleep</c> whose code neither the dump nor this machine has, as a sentence for a message and as evidence.</summary>
     private static string[] SleepsNotChecked(RuleContext context, List<SleepCheck> sleeps, out string sentence)
@@ -289,38 +642,22 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         List<SleepCheck> notChecked = [.. sleeps.Where(static s => s.ForGood is null)];
         sentence = notChecked.Count == 0
             ? string.Empty
-            : $" {Threads(notChecked, "is", "are")} in Thread.Sleep, and neither the dump nor this machine has the code that made {(notChecked.Count == 1 ? "it" : "them")} sleep, "
+            : $" {SleepEvidence.Threads(notChecked, "is", "are")} in Thread.Sleep, and neither the dump nor this machine has the code that made {(notChecked.Count == 1 ? "it" : "them")} sleep, "
                 + $"so whether {(notChecked.Count == 1 ? "it sleeps" : "they sleep")} for good was not checked.";
         return
         [
             .. notChecked
-                .GroupBy(static s => (Method: ClrMapping.MethodName(s.Caller), File: FileName(s.Caller)))
+                .GroupBy(static s => (Method: ClrMapping.MethodName(s.Caller), File: SleepEvidence.FileName(s.Caller)))
                 .Select(g => context.AddEvidence(new CounterEvidence
                 {
-                    Title = $"{Threads(g, "sleeps", "sleep")} in Thread.Sleep, but neither the dump nor this machine has the code of {g.Key.Method} in {g.Key.File}, "
-                        + $"so whether {(g.Count() == 1 ? "it sleeps" : "they sleep")} for good was not checked, and {(g.Count() == 1 ? "its stack counts" : "their stacks count")} as code that can still complete a TaskCompletionSource",
+                    Title = $"{SleepEvidence.Threads(g, "sleeps", "sleep")} in Thread.Sleep, but neither the dump nor this machine has the code of {g.Key.Method} in {g.Key.File}, "
+                        + $"so whether {(g.Count() == 1 ? "it sleeps" : "they sleep")} for good was not checked, and {(g.Count() == 1 ? "its stack counts" : "their stacks count")} as code that can still complete a TaskCompletionSource or release a lock",
                     Name = "sleeps-not-checked",
                     Value = g.Count(),
                     Unit = CounterUnit.Count,
                 })),
         ];
     }
-
-    private static string Threads(IEnumerable<SleepCheck> sleeps, string verb, string pluralVerb) => sleeps.ToList() switch
-    {
-        [var one] => $"Thread {one.ThreadId} {verb}",
-        var many => $"{Count(many.Count)} threads {pluralVerb}",
-    };
-
-    private static string FileName(ClrMethod method) => Path.GetFileName(method.Type.Module.Name ?? method.Type.Module.AssemblyName) is { Length: > 0 } name ? name : "its module";
-
-    private static string Where(ModuleFileSource source) => source switch
-    {
-        ModuleFileSource.LocalFile => "on this machine",
-        ModuleFileSource.SymbolCache => "in the symbol cache",
-        ModuleFileSource.SymbolServer => "from a symbol server",
-        _ => "outside the dump",
-    };
 
     /// <summary>The waits the rule did not follow, as a sentence for a message and as evidence.</summary>
     private string[] NotFollowed(RuleContext context, int runtimeAsync, int pastLimit, out string sentences)
@@ -374,7 +711,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         if ((state & ClrTasks.Promise) != 0)
         {
             return name == ClrTasks.TaskType || name.StartsWith($"{ClrTasks.TaskType}<", StringComparison.Ordinal) ? WaitKind.CompletionSource
-                : name == SemaphoreWait ? WaitKind.Semaphore
+                : name == SemaphoreWaiters.WaitType ? WaitKind.Semaphore
                 : null;
         }
 
@@ -769,6 +1106,84 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     };
 
     /// <summary>
+    /// The calls of a method that wait for locks of one field that no call or thread that can still run holds: with
+    /// medium confidence, since code that reaches a lock only through a static field can still release it. The evidence
+    /// is the calls, the chain from the root the marking reached a wait of the lock from, through the lock, to that wait,
+    /// the threads that wait for the lock in <c>SemaphoreSlim.Wait</c>, and the code read outside the dump that shows
+    /// that the method releases the lock.
+    /// </summary>
+    private static Finding ReportUnheldLock(RuleContext context, HeapGraph heap, Marking marking, LockGroup group, string[] caveatIds, CancellationToken cancellationToken)
+    {
+        bool one = group.Calls.Count == 1;
+        string count = one ? "1 call" : $"{Count(group.Calls.Count)} calls";
+        string countId = context.AddEvidence(Calls(
+            heap,
+            group.Method,
+            [.. group.Calls.Select(static c => (c.Call, c.Wait))],
+            $"{count} of {group.Method} that {(one ? "awaits" : "await")} the lock {group.Field}, a SemaphoreSlim that no call or thread that can still run holds"));
+
+        List<UnheldLock> locks = [.. group.Calls.Select(static c => c.Lock).Distinct()];
+        HeapRoot? root = null;
+        string? pathId = null;
+        foreach (UnheldLock held in locks)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            HashSet<ulong> lockWaits = [.. held.Candidate.Waits.Select(static w => w.Task.Address)];
+            if (lockWaits.Select(marking.TasksReachedFrom.GetValueOrDefault).FirstOrDefault(static r => r is not null) is { } from &&
+                heap.FindPath(from.Object, lockWaits) is { } path)
+            {
+                root = from;
+                pathId = context.AddEvidence(heap.DescribePath(from, path, $"How a root reaches the lock {group.Field} and a wait for it"));
+                break;
+            }
+        }
+
+        int[] threads = [.. locks.SelectMany(static l => l.Threads).Distinct().Order()];
+        string? threadsId = threads.Length == 0
+            ? null
+            : context.AddEvidence(new CounterEvidence
+            {
+                Title = $"{(threads.Length == 1 ? "Thread" : "Threads")} {RuleSupport.List([.. threads.Select(static t => t.ToString(CultureInfo.InvariantCulture))])} "
+                    + $"{(threads.Length == 1 ? "waits" : "wait")} for {group.Field} in SemaphoreSlim.Wait, so {(threads.Length == 1 ? "it does" : "they do")} not hold it",
+                Name = "threads-waiting-for-the-lock",
+                Value = threads.Length,
+                Unit = CounterUnit.Count,
+            });
+        string[] outsideIds =
+        [
+            .. locks.SelectMany(static l => l.Checks)
+                .Where(c => c is { FileSource: not null, Module: not null } && c.Method == group.Method)
+                .DistinctBy(static c => c.Method)
+                .Select(c => context.AddEvidence(new CounterEvidence
+                {
+                    Title = $"The code of {c.Method}, which shows that it releases {group.Field} as a lock, was read from the same build of {SleepEvidence.FileName(c.Module!)} "
+                        + $"{SleepEvidence.Where(c.FileSource!.Value)}: the dump lacks it",
+                    Name = "lock-code-read-outside-the-dump",
+                    Value = group.Calls.Count,
+                    Unit = CounterUnit.Count,
+                })),
+        ];
+
+        string staticField = root is { Kind: RootKind.StaticField } && ClrTasks.IsProgramMethod(root.Name) ? $", such as {root.Name}," : "";
+        string doubt = $"Code that reaches the lock only through a static field{staticField} can still release it, and so can code that releases a lock it did not take, "
+            + "as a resume after a pause does; the dump cannot show such code.";
+        return context.CreateFinding(
+            FindingRole.Cause,
+            Severity.High,
+            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            arguments:
+            [
+                new MessageArgument { Text = count, EvidenceId = countId },
+                new MessageArgument { Text = group.Method, EvidenceId = countId },
+                new MessageArgument { Text = group.Field, EvidenceId = pathId ?? countId },
+            ],
+            subjects: [Subject.Method(group.Method), Subject.Field(group.Field)],
+            evidenceIds: [countId, .. new[] { pathId, threadsId }.OfType<string>(), .. outsideIds, .. caveatIds],
+            messageFormat: one ? UnheldLockCall : UnheldLockCalls,
+            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedThreads.Count));
+    }
+
+    /// <summary>
     /// A chain of references from a root through one of <paramref name="calls"/> to the task it waits for. It starts at
     /// the root the marking reached the call from, or its state machine, or else one of the objects that wait with it,
     /// and searches once from each such root for the nearest of the calls it reached. Null when the walk from the roots
@@ -855,4 +1270,41 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
     /// <summary>The calls of one method that wait for one kind of task.</summary>
     private sealed record WaitGroup(string Method, WaitKind Kind, List<(Call Call, PendingWait Wait)> Calls);
+
+    /// <summary>
+    /// A <c>SemaphoreSlim</c> that callers have taken whole: the field of an object that holds it, the waits in its list,
+    /// and the waits of calls of the program among them.
+    /// </summary>
+    private sealed record LockCandidate(ClrObject Lock, ClrInstanceField OwnerField, HashSet<ulong> Nodes, List<PendingWait> Waits)
+    {
+        /// <summary>The field that holds the lock, as a field subject names it.</summary>
+        public string Field { get; } = $"{OwnerField.ContainingType.Name}.{HeapGraph.FieldName(OwnerField.Name)}";
+    }
+
+    /// <summary>A lock that no call or thread that can still run holds, the threads that wait for it in <c>SemaphoreSlim.Wait</c>, and what the code of its waiters shows.</summary>
+    private sealed record UnheldLock(LockCandidate Candidate, List<int> Threads, List<LockCheck> Checks);
+
+    /// <summary>A lock that no call or thread that can still run holds, whose waiters' code could not be read.</summary>
+    private sealed record UncheckedLock(LockCandidate Candidate, List<LockCheck> Unread)
+    {
+        public int Calls { get; } = Candidate.Waits.SelectMany(static w => w.Chain.Calls).DistinctBy(static c => c.Address).Count();
+    }
+
+    /// <summary>
+    /// Whether the code of a method whose calls wait for a lock releases it through the field that holds it; null when
+    /// neither the dump nor this machine has the code. Also where the code was read outside the dump, if it was.
+    /// </summary>
+    private sealed record LockCheck(string Method, ClrModule? Module, bool? Releases, ModuleFileSource? FileSource);
+
+    /// <summary>The calls of one method that wait for unheld locks of one field.</summary>
+    private sealed record LockGroup(string Method, string Field, List<(Call Call, PendingWait Wait, UnheldLock Lock)> Calls);
+
+    /// <summary>How a thread's stack touches a lock: it reaches it through the code of a frame, refers to the lock itself, or to one of its waits.</summary>
+    [Flags]
+    private enum StackTouch
+    {
+        Reaches = 1,
+        Lock = 2,
+        Wait = 4,
+    }
 }

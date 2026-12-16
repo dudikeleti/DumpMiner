@@ -225,7 +225,7 @@
                   },
                   {
                     "const": "dac-not-found",
-                    "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                    "description": "No DAC for the runtime build exists on this machine, and the symbol servers that were asked do not have it."
                   },
                   {
                     "const": "dac-unavailable-offline",
@@ -242,6 +242,18 @@
                   {
                     "const": "dac-load-failed",
                     "description": "A DAC was found but the runtime could not be opened with it."
+                  },
+                  {
+                    "const": "dump-truncated",
+                    "description": "The dump file is shorter than its own headers describe, as when a copy or download stopped early, so the memory the runtime is read from may be missing. The runtime is not opened, and no DAC is looked for."
+                  },
+                  {
+                    "const": "runtime-not-identified",
+                    "description": "The dump does not record which build of the runtime it holds: no build identity that a runtime on this machine matches, and no key to ask the symbol servers for its DAC, so the symbol servers were not asked. A damaged dump is the usual cause."
+                  },
+                  {
+                    "const": "no-managed-heap",
+                    "description": "The DAC opened the runtime but found no managed heap in it: the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages the runtime's memory. The DAC answers both alike."
                   },
                   {
                     "type": "null"
@@ -345,6 +357,10 @@
           "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
         },
         {
+          "const": "runtime-not-supported",
+          "description": "The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem. Another dump of the same runtime cannot decide either."
+        },
+        {
           "const": "time-limit",
           "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
         },
@@ -365,6 +381,10 @@
           "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
         },
         {
+          "const": "resource-limit",
+          "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
+        },
+        {
           "type": "null"
         }
       ],
@@ -375,102 +395,210 @@
       "type": "integer"
     },
     "locks": {
-      "description": "The locks that at least one thread waits for, by the lowest waiting managed thread ID; empty when there are none or they were not read.",
-      "type": "array",
-      "items": {
-        "description": "One lock in a lock table.",
-        "type": "object",
-        "properties": {
-          "lockObject": {
-            "description": "The object that is locked, or the lock object itself.",
+      "description": "The locks that at least one thread waits for, by the lowest waiting managed thread ID: all of them or the page asked for; none when there are none or they were not read.",
+      "type": "object",
+      "properties": {
+        "total": {
+          "description": "Number of locks that at least one thread waits for.",
+          "type": "integer"
+        },
+        "skip": {
+          "description": "Number of locks before the first one listed; at most Total.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "Whether locks follow those listed.",
+          "type": "boolean"
+        },
+        "items": {
+          "description": "The locks listed.",
+          "type": "array",
+          "items": {
+            "description": "One lock in a lock table.",
             "type": "object",
             "properties": {
-              "address": {
-                "description": "The object's address.",
-                "type": "string"
-              },
-              "type": {
-                "description": "Full name of the object's type.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "address",
-              "type"
-            ]
-          },
-          "kind": {
-            "description": "How the lock is implemented.",
-            "oneOf": [
-              {
-                "const": "sync-block",
-                "description": "A monitor (lock statement) inflated to a sync block, as on .NET 10 and earlier."
-              },
-              {
-                "const": "threading-lock",
-                "description": "A System.Threading.Lock, used directly or, from .NET 11, behind Monitor and the lock statement."
-              }
-            ],
-            "x-dumpminer-open": true
-          },
-          "owner": {
-            "description": "The thread that holds the lock; null when it is free or the owner is unknown.",
-            "type": [
-              "object",
-              "null"
-            ],
-            "properties": {
-              "managedThreadId": {
-                "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
-                "type": "integer"
-              },
-              "osThreadId": {
-                "description": "The operating system thread ID; 0 when the thread has none.",
-                "type": "integer"
-              }
-            },
-            "required": [
-              "managedThreadId",
-              "osThreadId"
-            ]
-          },
-          "waiters": {
-            "description": "Threads waiting to acquire the lock.",
-            "type": "array",
-            "items": {
-              "description": "A reference to a managed thread.",
-              "type": "object",
-              "properties": {
-                "managedThreadId": {
-                  "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
-                  "type": "integer"
+              "lockObject": {
+                "description": "The object that is locked, or the lock object itself.",
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "description": "The object's address.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "description": "Full name of the object's type.",
+                    "type": "string"
+                  }
                 },
-                "osThreadId": {
-                  "description": "The operating system thread ID; 0 when the thread has none.",
-                  "type": "integer"
+                "required": [
+                  "address",
+                  "type"
+                ]
+              },
+              "kind": {
+                "description": "How the lock is implemented.",
+                "oneOf": [
+                  {
+                    "const": "sync-block",
+                    "description": "A monitor (lock statement) inflated to a sync block, as on .NET 10 and earlier."
+                  },
+                  {
+                    "const": "threading-lock",
+                    "description": "A System.Threading.Lock, used directly or, from .NET 11, behind Monitor and the lock statement."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "owner": {
+                "description": "The thread that holds the lock; null when it is free or the owner is unknown.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "managedThreadId": {
+                    "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                    "type": "integer"
+                  },
+                  "osThreadId": {
+                    "description": "The operating system thread ID; 0 when the thread has none.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "managedThreadId",
+                  "osThreadId"
+                ]
+              },
+              "waiters": {
+                "description": "Threads waiting to acquire the lock.",
+                "type": "array",
+                "items": {
+                  "description": "A reference to a managed thread.",
+                  "type": "object",
+                  "properties": {
+                    "managedThreadId": {
+                      "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                      "type": "integer"
+                    },
+                    "osThreadId": {
+                      "description": "The operating system thread ID; 0 when the thread has none.",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "managedThreadId",
+                    "osThreadId"
+                  ]
                 }
               },
-              "required": [
-                "managedThreadId",
-                "osThreadId"
-              ]
-            }
+              "state": {
+                "description": "Where and how the runtime keeps the lock's state, as SOS's syncblk shows it; read by the lock report, null in an analysis report's evidence and when the dump does not say.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "storage": {
+                    "description": "Where the state is kept.",
+                    "oneOf": [
+                      {
+                        "const": "thin-lock",
+                        "description": "The object's header, which holds the holder's managed thread ID and recursion while no thread waits (a thin lock, which SOS's dumpheap -thinlock lists)."
+                      },
+                      {
+                        "const": "sync-block",
+                        "description": "The object's sync block, which SOS's syncblk lists, and from .NET 11 the System.Threading.Lock it points to."
+                      },
+                      {
+                        "const": "lock-object",
+                        "description": "A System.Threading.Lock used directly, which keeps its own state and has no sync block."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "syncBlockIndex": {
+                    "description": "The index of the object's entry in the sync block table, for SOS's syncblk <index>; null without one.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "syncBlock": {
+                    "description": "The address of the runtime's SyncBlock; null without one, or when the data access library could not read it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "monitorHeld": {
+                    "description": "MonitorHeld as SOS prints it: 1 while a thread holds the monitor, plus 2 for each waiting thread up to .NET 10; from .NET 11, where a System.Threading.Lock keeps the waiters, 1 or 0. Null without a sync block read through the data access library.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "recursion": {
+                    "description": "How many times the holder entered the lock without leaving it, as SOS prints Recursion: 1 when entered once; 0 when free.",
+                    "type": "integer"
+                  },
+                  "waiting": {
+                    "description": "Number of threads waiting to take the lock as the runtime counts them, from MonitorHeld up to .NET 10 and from the System.Threading.Lock's state after; null when it does not say. It can differ from the waiters found on stacks, which wait in a frame the runtime names.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "ownerThreadObject": {
+                    "description": "The runtime's native Thread object of the holder, as SOS prints it in Owning Thread Info; null when free or unknown.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "lock": {
+                    "description": "The System.Threading.Lock behind a monitor (.NET 11, once the monitor needed more than the header); null when there is none, and for a lock that is itself a System.Threading.Lock.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "storage",
+                  "syncBlockIndex",
+                  "syncBlock",
+                  "monitorHeld",
+                  "recursion",
+                  "waiting",
+                  "ownerThreadObject",
+                  "lock"
+                ]
+              }
+            },
+            "required": [
+              "lockObject",
+              "kind",
+              "owner",
+              "waiters",
+              "state"
+            ]
           }
-        },
-        "required": [
-          "lockObject",
-          "kind",
-          "owner",
-          "waiters"
-        ]
-      }
+        }
+      },
+      "required": [
+        "total",
+        "skip",
+        "truncated",
+        "items"
+      ]
     },
     "unknownWaiters": {
-      "description": "Threads blocked acquiring a lock that could not be identified from their stack.",
+      "description": "Threads blocked acquiring a lock that could not be identified from their stack, all of them on every page.",
       "type": "array",
       "items": {
         "description": "A reference to a managed thread.",
-        "$ref": "#/properties/locks/items/properties/waiters/items"
+        "$ref": "#/properties/locks/properties/items/items/properties/waiters/items"
       }
     }
   },

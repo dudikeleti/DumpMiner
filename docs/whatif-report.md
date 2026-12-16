@@ -59,7 +59,7 @@ handlers of the open tiles, which the fix keeps.
 | `thresholds` | `top` and `minBytes` of the freed types and owners listed. |
 | `cuts` | Each cut as given, with `matchedReferences`: the references it names, the roots of that name for a root cut (null when the heap was not measured). |
 | `before`, `after` | `liveObjects` and `liveBytes` of the heap as the dump has it, and without the cut references. |
-| `freed` | `objects` and `bytes` freed, and `types`: the types with the most freed bytes (`type`, `objects`, `bytes`), with `total`, `truncated` and `items`. |
+| `freed` | `objects` and `bytes` freed, and `types`: the types with the most freed bytes (`type`, `objects`, `bytes`), a [page](cli.md#pages-of-a-list) of them with `total`, `skip`, `truncated` and `items`. |
 | `owners` | The owners of the heap without the cut references, in the shape of a retained report's `owners`. |
 | `timing` | `graphMs` (heap walk, reference graph and its dominators), `whatIfMs` (matching the cuts and computing the heap without them), `totalMs`; the first two are null when the heap was not measured. Not deterministic. |
 
@@ -68,15 +68,14 @@ handlers of the open tiles, which the fix keeps.
 ## Cost
 
 A what-if costs a little more than a retained report: the dominators are
-computed before and after the cuts. Memory is that of a retained report and,
-mapped to a temporary file when large, a copy of the reference graph without
-the cut references (4 bytes per node and per reference that is left), plus 4
-bytes per node while owner cuts are matched. The dominators of the heap as the
-dump has it are released before those of the heap without the cuts are
-computed.
+computed before and after the cuts. Memory is that of a retained report and, in
+memory or a temporary file as a retained report's arrays are, a copy of the
+reference graph without the cut references (4 bytes per node and per reference
+that is left), plus 4 bytes per node while owner cuts are matched. The
+dominators of the heap as the dump has it are released before those of the heap
+without the cuts are computed.
 
 On the 10.4 GB dump of the corpus's large heap (131.9 million live objects),
-read from the page cache on 4 cores, a root cut took 66 s, of which 59 s for
-the heap as the dump has it, and an owner cut 78 s; private memory peaked at
-0.44 GB, as for a retained report. An owner signature taken from a 2.3 GB dump
-of the same program matched there.
+read from the page cache on 4 cores, a root cut took 66 s, of which 59 s for the
+heap as the dump has it, and an owner cut 78 s. An owner signature taken from a
+2.3 GB dump of the same program matched there.

@@ -33,6 +33,12 @@ public enum HeapAccess
 /// <param name="Walkable">Whether a heap walk sees every object and every reference; null when unknown.</param>
 public sealed record HeapState(double? Coverage, bool? Walkable)
 {
+    /// <summary>
+    /// How to take a dump that holds the whole heap, as a clause that fits after "To check them," or "To measure it,".
+    /// Every surface gives this one instruction, word for word, the desktop app's open screen too.
+    /// </summary>
+    public const string FullDumpInstruction = "take a full dump: dotnet-dump collect --type Full -p <pid>, or on Windows procdump -ma <pid> or Task Manager's Create dump file";
+
     /// <summary>The heap state of <paramref name="runtime"/>.</summary>
     public static HeapState Of(RuntimeSummary runtime)
     {
@@ -57,7 +63,7 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     internal OutcomeReason? Shortfall(HeapAccess access) =>
         Holds(access) ? null : Walkable == true ? OutcomeReason.HeapContentsPartial : OutcomeReason.HeapNotInDump;
 
-    /// <summary>What is missing, for the heap or for the process's memory, as a clause that fits after "because".</summary>
+    /// <summary>What is missing, for the heap, the process's memory or the code a check reads, as a clause that fits after "because".</summary>
     internal string Explain(OutcomeReason shortfall) => shortfall switch
     {
         OutcomeReason.HeapNotInDump when Coverage == 1 => "the dump was written during a garbage collection, so a heap walk can miss objects",
@@ -65,6 +71,7 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
         OutcomeReason.HeapContentsPartial => "the dump lacks the contents of some objects, such as parts of large arrays that were never written",
         OutcomeReason.MemoryMapNotInDump => "the dump does not describe the process's address space, only the memory it saved",
         OutcomeReason.MemoryNotInDump => "the dump leaves out the process's private memory",
+        OutcomeReason.ImageNotFound => "neither the dump nor a file of the same build on this machine holds the code a check reads",
         _ => throw new ArgumentOutOfRangeException(nameof(shortfall), shortfall, null),
     };
 
@@ -72,8 +79,9 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     internal string? Remedy(OutcomeReason shortfall) => shortfall switch
     {
         OutcomeReason.HeapNotInDump when Coverage == 1 => "To check them, capture the dump again.",
-        OutcomeReason.HeapNotInDump or OutcomeReason.MemoryNotInDump or OutcomeReason.MemoryMapNotInDump =>
-            "To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
+        OutcomeReason.HeapNotInDump or OutcomeReason.MemoryNotInDump or OutcomeReason.MemoryMapNotInDump => $"To check them, {FullDumpInstruction}.",
+        OutcomeReason.ImageNotFound =>
+            "To check them, analyse the dump where the program's files of the same build are, or capture a full dump, which holds the modules.",
         _ => null,
     };
 

@@ -73,13 +73,21 @@ public sealed class MetadataReportTests
             TypeDefinition definition = metadata.GetTypeDefinition(MetadataTokens.TypeDefinitionHandle(MetadataTokens.GetRowNumber(MetadataTokens.EntityHandle(Value(entry.Token)))));
             Assert.Equal(entry.Name, type.Name);
             Assert.Equal(entry.MethodTable, type.MethodTable);
-            Assert.Equal(definition.GetFields().Select(static h => Token(MetadataTokens.GetToken(h))), type.Fields.Select(static f => f.Token));
-            Assert.Equal(definition.GetMethods().Select(static h => Token(MetadataTokens.GetToken(h))), type.Methods.Select(static m => m.Token));
-            Assert.Equal(definition.GetProperties().Select(static h => Token(MetadataTokens.GetToken(h))), type.Properties.Select(static p => p.Token));
-            Assert.Equal(definition.GetEvents().Select(static h => Token(MetadataTokens.GetToken(h))), type.Events.Select(static e => e.Token));
-            Assert.Equal(definition.GetNestedTypes().Select(static h => Token(MetadataTokens.GetToken(h))), type.NestedTypes.Select(static n => n.Token));
-            Assert.Equal((entry.Fields, entry.Methods, entry.Properties, entry.Events, entry.NestedTypes), (type.Fields.Count, type.Methods.Count, type.Properties.Count, type.Events.Count, type.NestedTypes.Count));
-            Assert.All(type.Methods, method =>
+            Assert.Equal(definition.GetFields().Select(static h => Token(MetadataTokens.GetToken(h))), type.Members.Fields.Select(static f => f.Token));
+            Assert.Equal(definition.GetMethods().Select(static h => Token(MetadataTokens.GetToken(h))), type.Members.Methods.Select(static m => m.Token));
+            Assert.Equal(definition.GetProperties().Select(static h => Token(MetadataTokens.GetToken(h))), type.Members.Properties.Select(static p => p.Token));
+            Assert.Equal(definition.GetEvents().Select(static h => Token(MetadataTokens.GetToken(h))), type.Members.Events.Select(static e => e.Token));
+            Assert.Equal(definition.GetNestedTypes().Select(static h => Token(MetadataTokens.GetToken(h))), type.Members.NestedTypes.Select(static n => n.Token));
+            Assert.Equal((entry.Fields, entry.Methods, entry.Properties, entry.Events, entry.NestedTypes), (type.Members.Fields.Count, type.Members.Methods.Count, type.Members.Properties.Count, type.Members.Events.Count, type.Members.NestedTypes.Count));
+
+            // A page of the members takes them as one list, fields first, and says where it is in that list.
+            string[] tokens = [.. Tokens(type)];
+            MetadataType page = MetadataReport.Read(session, $"{FileName(module)}!{entry.Token}", new MetadataOptions { MemberSkip = 1, MemberTop = 2 }, TestContext.Current.CancellationToken).Type!;
+            int skipped = Math.Min(1, tokens.Length);
+            Assert.Equal((tokens.Length, 0, false), (type.Members.Total, type.Members.Skip, type.Members.Truncated));
+            Assert.Equal((tokens.Length, skipped, skipped + 2 < tokens.Length), (page.Members.Total, page.Members.Skip, page.Members.Truncated));
+            Assert.Equal(tokens.Skip(1).Take(2), Tokens(page));
+            Assert.All(type.Members.Methods, method =>
             {
                 MethodDefinition defined = metadata.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(MetadataTokens.GetRowNumber(MetadataTokens.EntityHandle(Value(method.Token)))));
                 Assert.Equal(metadata.GetString(defined.Name), method.Name);
@@ -97,10 +105,13 @@ public sealed class MetadataReportTests
         MetadataType ledger = MetadataReport.Read(session, $"{FileName(module)}!{Ledger}", cancellationToken: TestContext.Current.CancellationToken).Type!;
         ClrMethod transfer = runtime.Threads.SelectMany(static t => t.EnumerateStackTrace()).Select(static f => f.Method)
             .First(static m => m?.Name == "Transfer" && m.Type.Name == Ledger)!;
-        MetadataMethod reported = Assert.Single(ledger.Methods, static m => m.Name == "Transfer");
+        MetadataMethod reported = Assert.Single(ledger.Members.Methods, static m => m.Name == "Transfer");
         Assert.Equal(Hex.Address(transfer.MethodDesc), reported.MethodDesc);
         Assert.True(reported.Compiled);
     }
+
+    private static IEnumerable<string> Tokens(MetadataType type) =>
+        [.. type.Members.Fields.Select(static f => f.Token), .. type.Members.Methods.Select(static m => m.Token), .. type.Members.Properties.Select(static p => p.Token), .. type.Members.Events.Select(static e => e.Token), .. type.Members.NestedTypes.Select(static n => n.Token)];
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -117,7 +128,7 @@ public sealed class MetadataReportTests
 
         Assert.Equal(byName.Item, byToken.Item);
         Assert.Equal(byName.Code, byToken.Code);
-        MetadataMethod transfer = Assert.Single(ledger.Methods, static m => m.Name == "Transfer");
+        MetadataMethod transfer = Assert.Single(ledger.Members.Methods, static m => m.Name == "Transfer");
         Assert.Equal(
             DecompileReport.Read(session, transfer.MethodDesc!, cancellationToken: TestContext.Current.CancellationToken).Code,
             DecompileReport.Read(session, $"{module}!{transfer.Token}", cancellationToken: TestContext.Current.CancellationToken).Code);

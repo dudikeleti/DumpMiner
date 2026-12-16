@@ -27,7 +27,8 @@ public static class MarkdownReport
         output.WriteLine();
         output.WriteLine(
             "Precision counts tolerated findings as correct. A rule's recall counts every label of its problem, because a " +
-            "tolerated label is true but not required; recall per problem and for all rules counts expected findings only. " +
+            "tolerated label is true but not required, and leaves out a label that another rule of the problem found, because " +
+            "rules of one problem look for different causes of it; recall per problem and for all rules counts expected findings only. " +
             "Ranges are 95% Wilson intervals: with few cases they are wide, and the range is what the corpus supports, not " +
             "the percentage.");
         output.WriteLine();

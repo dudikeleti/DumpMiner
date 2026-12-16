@@ -5,6 +5,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Mcp;
 using DumpMiner.Modules;
+using DumpMiner.Tests.Analysis;
 
 namespace DumpMiner.Tests.Mcp;
 
@@ -68,6 +69,28 @@ public sealed class McpRedactorTests
         Assert.Equal(new Redactions { Paths = false, ExceptionMessages = 0, Frames = 0, ObjectContents = 0 }, redactor.Redactions);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_message_given_to_FailFast_is_withheld_from_the_finding_the_verdict_and_the_evidence(bool include)
+    {
+        AnalysisReport report = SampleReport.WithFailFast();
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: include);
+
+        Finding finding = redactor.Finding(report.Findings[^1], report);
+        Verdict verdict = redactor.Verdict(report);
+        var evidence = Assert.IsType<FatalErrorEvidence>(redactor.Evidence(report.Evidence["E9"], maxFrames: 2));
+
+        string shown = include ? SampleReport.FailFastMessage : "(message withheld)";
+        string sentence = $"Thread 4 ended the process: Shop.Ledger.Post called Environment.FailFast with the message \"{shown}\".";
+        Assert.Equal(sentence, finding.Message.Text);
+        Assert.Equal(shown, finding.Message.Arguments[2].Text);
+        Assert.Equal(sentence, verdict.Text);
+        Assert.Equal(include ? SampleReport.FailFastMessage : null, evidence.Message);
+        Assert.Equal("Shop.Ledger.Post", evidence.Caller?.Name);
+        Assert.Equal(include ? 0 : 3, redactor.Redactions.ExceptionMessages);
+    }
+
     [Fact]
     public void String_text_and_the_elements_of_primitive_arrays_are_withheld_and_counted()
     {
@@ -78,7 +101,7 @@ public sealed class McpRedactorTests
         Assert.Equal(new StringText(9, null, false), redactor.Text(new StringText(9, "hunt", true)));
         foreach (string type in (string[])["System.Byte", "System.SByte", "System.Char", "System.UInt16", "System.Int32", "System.UInt32", "System.Int64", "System.Double", "System.Boolean", "System.IntPtr"])
         {
-            Assert.Equal(new ArrayElements(9, type, false, []), redactor.Elements(new ArrayElements(9, type, true, values)));
+            Assert.Equal(new ArrayElements(type, 9, 0, false, []), redactor.Elements(new ArrayElements(type, 9, 0, true, values)));
         }
 
         Assert.Equal(new StringText(0, string.Empty, false), redactor.Text(new StringText(0, string.Empty, false)));
@@ -93,7 +116,7 @@ public sealed class McpRedactorTests
 
         foreach (string? type in (string?[])["System.String", "System.Threading.Tasks.TaskStatus", "System.Collections.Generic.Dictionary<System.String, System.Int32>+Entry", null])
         {
-            Assert.Equal(values, redactor.Elements(new ArrayElements(1, type, false, values))!.Items);
+            Assert.Equal(values, redactor.Elements(new ArrayElements(type, 1, 0, false, values))!.Items);
         }
 
         Assert.Equal(0, redactor.Redactions.ObjectContents);
@@ -106,7 +129,7 @@ public sealed class McpRedactorTests
         ArrayElement[] bytes = [Element(0, "112")];
 
         Assert.Equal("hunter2", redactor.Text(new StringText(7, "hunter2", false))!.Value);
-        Assert.Equal(bytes, redactor.Elements(new ArrayElements(1, "System.Byte", false, bytes))!.Items);
+        Assert.Equal(bytes, redactor.Elements(new ArrayElements("System.Byte", 1, 0, false, bytes))!.Items);
         Assert.Equal(0, redactor.Redactions.ObjectContents);
     }
 
@@ -121,7 +144,7 @@ public sealed class McpRedactorTests
     [Theory]
     [InlineData(RuleOutcome.Failed, null, "System.NullReferenceException: Object at /home/jane/x", "System.NullReferenceException: (message withheld)")]
     [InlineData(RuleOutcome.Failed, OutcomeReason.HeapNotInDump, "System.NullReferenceException: Object at /home/jane/x", "System.NullReferenceException: (message withheld)")]
-    [InlineData(RuleOutcome.Failed, OutcomeReason.EngineCrashed, "The analysis engine stopped while the rule ran (exit code 139).", "The analysis engine stopped while the rule ran (exit code 139).")]
+    [InlineData(RuleOutcome.Failed, OutcomeReason.EngineCrashed, "The analysis engine stopped while the check ran (exit code 139).", "The analysis engine stopped while the check ran (exit code 139).")]
     [InlineData(RuleOutcome.RuledOut, null, "No thread waits on a lock.", "No thread waits on a lock.")]
     public void A_failed_rule_keeps_its_exception_type_but_not_its_message(RuleOutcome outcome, OutcomeReason? reason, string message, string expected)
     {
@@ -131,5 +154,5 @@ public sealed class McpRedactorTests
     }
 
     private static ArrayElement Element(int index, string value) =>
-        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null };
+        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null, StructNote = null };
 }

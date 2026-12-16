@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Finding, RuleRun, Verdict } from '../host/protocol';
-import { checkLabel, checkSentences, verdictStatus } from './labels';
+import type { AnalysisReport, Finding, RuleRun, Verdict } from '../host/protocol';
+import { byLeadOrder, checkLabel, checkSentences, confidenceWords, findingLabel, findingTone, reportStatus, verdictStatus } from './labels';
 
 const verdict = (kind: Verdict['kind'], findingIds: string[] = []): Verdict => ({ kind, text: '', findingIds });
 const finding = (confidence: Finding['confidence']): Finding => ({ confidence }) as Finding;
@@ -11,6 +11,7 @@ describe('Labels', () => {
         expect(verdictStatus(verdict('diagnosed', ['F1']), lead('cause'))).toBe('Diagnosed');
         expect(verdictStatus(verdict('inconclusive', ['F1']), lead('cause'))).toBe('Likely cause found, not proven');
         expect(verdictStatus(verdict('inconclusive', ['F1']), lead('symptom'))).toBe('Best lead found, not proven');
+        expect(verdictStatus(verdict('inconclusive', ['F1']), lead('info'))).toBe('No cause found, one fact worth knowing');
         expect(verdictStatus(verdict('inconclusive', ['F1']), [])).toBe('Best lead found, not proven');
         expect(verdictStatus(verdict('inconclusive'), [])).toBe('No known problem found, but some checks could not decide');
         expect(verdictStatus(verdict('no-findings'), [])).toBe('No known problem found');
@@ -43,5 +44,117 @@ describe('Labels', () => {
             root.message.text,
             'F1.Items keeps 9 MiB alive by itself through Shop.F1, which the check “Event subscribers kept alive only by the event” already reports.',
         ]);
+    });
+
+    it('labels the lead and every other finding by one rule: a cause is a root cause only when its check is sure of it', () => {
+        const of = (role: Finding['role'], confidence: Finding['confidence']) => ({ role, confidence }) as Finding;
+        expect(findingLabel(of('cause', 'high'), false)).toBe('Root cause');
+        expect(findingLabel(of('cause', 'medium'), false)).toBe('Likely cause, not proven');
+        expect(findingLabel(of('cause', 'low'), true)).toBe('Likely cause, not proven');
+        expect(findingLabel(of('symptom', 'high'), true)).toBe('Best lead, not proven');
+        expect(findingLabel(of('symptom', 'high'), false)).toBe('What you see');
+        // A fact worth knowing is never a lead to a problem, nor is its confidence about one.
+        expect(findingLabel(of('info', 'high'), true)).toBe('Fact worth knowing');
+        expect(confidenceWords(of('info', 'high'))).toBe('high confidence in the measurement');
+        expect(confidenceWords(of('cause', 'low'))).toBe('low confidence');
+        // Only a proven cause takes the cause's color; an unproven one looks like a lead.
+        expect([findingTone(of('cause', 'high'), false), findingTone(of('cause', 'low'), false), findingTone(of('symptom', 'low'), true)]).toEqual([
+            'cause',
+            'lead',
+            'lead',
+        ]);
+        expect(findingTone(of('info', 'high'), true)).toBe('info');
+    });
+
+    it('orders findings as the verdict picks its lead: role, then confidence, then severity', () => {
+        const of = (id: string, role: Finding['role'], confidence: Finding['confidence'], severity: Finding['severity']) =>
+            ({ id, role, confidence, severity }) as Finding;
+        const findings = [
+            of('a', 'contributing', 'high', 'critical'),
+            of('b', 'cause', 'low', 'critical'),
+            of('c', 'cause', 'high', 'medium'),
+            of('d', 'cause', 'high', 'high'),
+            of('e', 'info', 'high', 'info'),
+        ];
+        expect(findings.toSorted(byLeadOrder).map((f) => f.id)).toEqual(['d', 'c', 'b', 'a', 'e']);
+    });
+});
+
+/** A report of `total` rules: the runs given, and the rest ruled out. */
+function report(kind: Verdict['kind'], runs: Partial<RuleRun>[], findings: Partial<Finding>[] = [], coverage = 1): AnalysisReport {
+    const rules = [...runs, ...Array.from({ length: 18 - runs.length }, () => ({ outcome: 'ruled-out', reasonCode: null }))].map(
+        (run, i) => ({ ruleId: `DM${String(i)}`, reasonCode: null, ...run }) as RuleRun,
+    );
+    return {
+        verdict: { kind, text: '', findingIds: findings.map((f) => f.id ?? '') },
+        rules,
+        findings: findings as Finding[],
+        dump: { runtimes: [{ managedHeapCoverage: coverage }] },
+    } as unknown as AnalysisReport;
+}
+
+const times = <T>(n: number, value: T): T[] => Array.from({ length: n }, () => value);
+
+describe('The status line of a finished analysis', () => {
+    const cause = { id: 'F1', role: 'cause', confidence: 'high' } as const;
+
+    it('says Done only of an analysis that ran every check to its end', () => {
+        expect(reportStatus(report('diagnosed', [{ outcome: 'found' }], [cause]))).toBe('Done. Diagnosed.');
+        expect(reportStatus(report('no-findings', []))).toBe('Done. No known problem found.');
+    });
+
+    it('says how an analysis cut short ended, what it found, and how many checks did not run', () => {
+        const stopped = [...times(7, { outcome: 'cancelled' as const }), { outcome: 'cancelled' as const }];
+        expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...stopped], [cause]))).toBe('Stopped by you: diagnosed, 8 of 18 checks did not run.');
+        const timedOut = times(8, { outcome: 'cancelled' as const, reasonCode: 'time-limit' as const });
+        expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...timedOut], [cause]))).toBe(
+            'Cut off by the time limit: diagnosed, 8 of 18 checks did not run.',
+        );
+        const crashed = [
+            { outcome: 'failed' as const, reasonCode: 'engine-crashed' as const },
+            ...times(7, { outcome: 'cancelled' as const, reasonCode: 'engine-crashed' as const }),
+        ];
+        expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...crashed], [cause]))).toBe(
+            'The analysis engine stopped: diagnosed, 8 of 18 checks did not run.',
+        );
+        expect(reportStatus(report('inconclusive', crashed))).toBe('The analysis engine stopped: no known problem found so far, 8 of 18 checks did not run.');
+    });
+
+    it('says a dump that was not read could not be analysed', () => {
+        expect(reportStatus(report('not-analyzed', times(18, { outcome: 'skipped' as const, reasonCode: 'no-runtime' as const })))).toBe(
+            'Could not analyse this dump.',
+        );
+    });
+
+    it('says a dump without the heap gave not enough data, never that no problem was found', () => {
+        const minidump = report(
+            'inconclusive',
+            [
+                ...times(13, { outcome: 'inconclusive' as const, reasonCode: 'heap-not-in-dump' as const }),
+                { outcome: 'inconclusive', reasonCode: 'memory-not-in-dump' as const },
+            ],
+            [],
+            0.066,
+        );
+        const status = reportStatus(minidump);
+        expect(status).toBe('Not enough data: 14 of 18 checks need a full dump to decide.');
+        expect(status).not.toContain('Done');
+        expect(status).not.toContain('No known problem');
+        // A whole heap written during a garbage collection is taken again, not taken in full.
+        expect(reportStatus(report('inconclusive', [{ outcome: 'inconclusive', reasonCode: 'heap-not-in-dump' as const }]))).toBe(
+            'Not enough data: 1 of 18 checks could not decide.',
+        );
+        expect(
+            reportStatus(report('diagnosed', [{ outcome: 'found' }, { outcome: 'inconclusive', reasonCode: 'heap-not-in-dump' as const }], [cause], 0.5)),
+        ).toBe('Diagnosed, but 1 of 18 checks need a full dump to decide.');
+    });
+
+    it('follows the verdict of a fact worth knowing, and says which checks were left out', () => {
+        const fact = { id: 'F1', role: 'info', confidence: 'high' } as const;
+        expect(reportStatus(report('inconclusive', [{ outcome: 'found' }], [fact]))).toBe('Done. No cause found, one fact worth knowing.');
+        const rerun = report('diagnosed', [{ outcome: 'found' }], [cause]);
+        rerun.rules.pop();
+        expect(reportStatus(rerun, ['Native memory outside the runtime'])).toBe('Diagnosed. The check “Native memory outside the runtime” was left out.');
+        expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, { outcome: 'failed' }], [cause]))).toBe('Diagnosed, but 1 of 18 checks failed.');
     });
 });

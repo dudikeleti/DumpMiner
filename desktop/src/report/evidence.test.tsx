@@ -1,8 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { AnalysisReport } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/analysis-report.json';
+import { setExpert } from '../app/expert';
 import { EvidenceBody, hasBody, lockSos, RestOfFinding, whereItStopped } from './Evidence';
+import { textOf } from '../testing/text';
 
 type Evidence = AnalysisReport['evidence'][string];
 type Frame = Extract<Evidence, { kind: 'thread-group' }>['frames'][number];
@@ -16,13 +18,6 @@ const evidence = (id: string): Evidence => {
 
     return found;
 };
-
-const textOf = (markup: string): string =>
-    markup
-        .replace(/<[^>]*>/g, '')
-        .replace(/&#x27;/g, "'")
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>');
 
 const frame = (name: string, module: string | null, kind = 'managed'): Frame => ({ kind, name, module, instructionPointer: '0x1' }) as Frame;
 
@@ -86,6 +81,77 @@ describe('the calls of an async hang', () => {
         expect(text).toContain('The first 2 of the 150 calls, by address, of Checkout.PayAsync, each with the task it awaits.');
         expect(text).toContain('CallAwaits0x7f7000Tasks.Task<System.Int32> 0x7f80000x7f9000Threading.SemaphoreSlim+TaskNode 0x7fa000');
     });
+
+    it('leads to every chain of async calls, and gives dumpasync for the first call in the expert view', () => {
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={calls} />))).toContain('Every chain of async calls, with the state of each call and task');
+        setExpert(true);
+        const markup = renderToStaticMarkup(<EvidenceBody evidence={calls} />);
+        setExpert(false);
+        expect(markup).toContain('<code>dumpasync</code>');
+        expect(markup).toContain('<code>dumpasync --address 0x7f7000 --fields</code>');
+    });
+});
+
+describe('a fatal error', () => {
+    const method = (name: string) => ({ name, signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: null });
+    const fatal = (fields: Partial<Extract<Evidence, { kind: 'fatal-error' }>>): Evidence => ({
+        kind: 'fatal-error',
+        title: 'Fatal error on thread 4',
+        error: 'stack-overflow',
+        thread: { managedThreadId: 4, osThreadId: 0x4d2 },
+        osThreadId: 0x4d2,
+        recursion: [],
+        recursionSource: null,
+        returnAddresses: null,
+        message: null,
+        nativeMethod: null,
+        caller: null,
+        ...fields,
+    });
+
+    it('lists the methods of a stack overflow in the order they call each other', () => {
+        const text = textOf(
+            renderToStaticMarkup(<EvidenceBody evidence={fatal({ recursion: ['Shop.Menu.Trail', 'Shop.Menu.Prefix'], recursionSource: 'stack-walk' })} />),
+        );
+        expect(text).toContain('What ended the processA stack overflow');
+        expect(text).toContain('Methods that called each other, in orderMenu.TrailMenu.Prefix');
+        expect(text).not.toContain('Read from');
+    });
+
+    it('says when the methods of a stack overflow were read from return addresses', () => {
+        const text = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody evidence={fatal({ recursion: ['Shop.Menu.Walk'], recursionSource: 'return-addresses', returnAddresses: 10701 })} />,
+            ),
+        );
+        expect(text).toContain('Method that called itselfMenu.Walk');
+        expect(text).toContain('Read from10,701 return addresses on the stack: the stack walk stopped before the recursion');
+    });
+
+    it('names the caller of Environment.FailFast and its message, and the native method a crash went through', () => {
+        const failFast = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody evidence={fatal({ error: 'fail-fast', caller: method('Shop.Ledger.Post'), message: 'Ledger out of balance.' })} />,
+            ),
+        );
+        expect(failFast).toContain('Called Environment.FailFastLedger.Post');
+        expect(failFast).toContain('MessageLedger out of balance.');
+        const native = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={fatal({ error: 'native-crash', thread: null, caller: method('Shop.Pixels.Clear'), nativeMethod: method('Shop.Pixels.Memset') })}
+                />,
+            ),
+        );
+        expect(native).toContain('OS thread 0x4d2, which runs no managed code');
+        expect(native).toContain('Called native codePixels.ClearThroughPixels.Memset');
+    });
+
+    it('says when a later version names an error this one does not know', () => {
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'out-of-stack-space' as 'stack-overflow' })} />))).toContain(
+            'A fatal error this version of DumpMiner does not name',
+        );
+    });
 });
 
 describe('a counter', () => {
@@ -97,6 +163,95 @@ describe('a counter', () => {
         const said = { ...counter, title: '64.0 MiB in Shop.Cache' };
         expect(hasBody(said)).toBe(false);
         expect(renderToStaticMarkup(<EvidenceBody evidence={said} />)).toBe('');
+    });
+});
+
+describe('a counter of objects', () => {
+    afterEach(() => setExpert(false));
+    const base = evidence('E4') as Extract<Evidence, { kind: 'counter' }>;
+    const timers = {
+        ...base,
+        title: '300 objects, most of them Shop.PriceWatcher, that only periodic timers calling Shop.PriceWatcher.Poll keep alive',
+        name: 'objects-kept-alive-by-timers',
+        value: 300,
+        unit: 'count',
+        objects: [
+            { address: '0x7f1000', type: 'Shop.PriceWatcher' },
+            { address: '0x7f2000', type: 'Shop.PriceWatcher' },
+        ],
+    } as typeof base;
+
+    it('opens even when its title states the value: it lists the first objects, each a link, and where the explorer lists them all', () => {
+        expect(hasBody(timers)).toBe(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={timers} />));
+        expect(text).toContain('The first 2 of the 300 by address, each a Shop.PriceWatcher. Each opens its object');
+        expect(text).toContain('0x7f10000x7f2000');
+        expect(text).toContain('The timers: what each one calls, when it is due and how often');
+        expect(text).not.toContain('300 objects');
+        expect(text).not.toContain('timerinfo');
+    });
+
+    it('gives the SOS command that lists them and the one that opens the first, in the expert view', () => {
+        setExpert(true);
+        const markup = renderToStaticMarkup(<EvidenceBody evidence={timers} />);
+        expect(markup).toContain('<code>timerinfo</code>');
+        expect(markup).toContain('<code>dumpobj 0x7f1000</code>');
+    });
+
+    it('names the type of each object when they differ, and says when it lists them all', () => {
+        const mixed = { ...timers, value: 2, objects: [timers.objects?.[0], { address: '0x7f3000', type: 'Shop.AuditFlusher' }] } as typeof base;
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={mixed} />));
+        expect(text).toContain('All 2. Each opens its object');
+        expect(text).toContain('0x7f1000 Shop.PriceWatcher');
+        expect(text).toContain('0x7f3000 Shop.AuditFlusher');
+    });
+
+    it('leads a thread pool counter to the thread pool and threadpool -wi, and native memory to a command only WinDbg runs', () => {
+        setExpert(true);
+        const queued = {
+            ...base,
+            title: '23 work items in the thread pool',
+            name: 'queued-work-items',
+            value: 23,
+            unit: 'count',
+            objects: null,
+        } as typeof base;
+        const pool = textOf(renderToStaticMarkup(<EvidenceBody evidence={queued} />));
+        expect(pool).toContain('The thread pool: its counters, its threads and every queued work item');
+        expect(pool).toContain('threadpool -wi');
+        const native = { ...base, name: 'unclaimed-native-bytes', objects: null } as typeof base;
+        const memory = textOf(renderToStaticMarkup(<EvidenceBody evidence={native} />));
+        expect(memory).toContain('maddress -summary');
+        expect(memory).toContain('maddress runs in WinDbg and cdb, not in dotnet-dump.');
+    });
+
+    it('leads exceptions to the exceptions on the heap, live or dropped as dumpexceptions takes them, and threads with one stack to the stacks', () => {
+        setExpert(true);
+        const read = (name: string) => textOf(renderToStaticMarkup(<EvidenceBody evidence={{ ...base, name, objects: null }} />));
+        const dropped = read('dropped-exceptions');
+        expect(dropped).toContain('The exceptions on the heap: those that threads are throwing first, then the live ones, then garbage');
+        expect(dropped).toContain('dumpexceptions -dead');
+        expect(read('live-exceptions')).toContain('dumpexceptions -live');
+        expect(read('threads-throwing')).toContain('clrthreads names the exception each thread throws in its last column.');
+        for (const name of ['threads-with-one-stack', 'threads-waiting-for-the-lock']) {
+            const stacks = read(name);
+            expect(stacks).toContain('The threads, grouped by identical stacks');
+            expect(stacks).toContain('pstacks');
+        }
+    });
+});
+
+describe('a crash', () => {
+    afterEach(() => setExpert(false));
+    const crash = { kind: 'crash', title: 'SIGSEGV on thread 0xa4b', osThreadId: 0xa4b, signal: 11, exceptionCode: null, unhandled: null } as Evidence;
+
+    it('gives the commands that show the crashing thread, with the OS thread ID in decimal as setthread takes it', () => {
+        setExpert(true);
+        const markup = renderToStaticMarkup(<EvidenceBody evidence={crash} />);
+        expect(markup).toContain('<code>setthread -t 2635</code>');
+        expect(markup).toContain('<code>clrstack -f</code>');
+        expect(markup).toContain('<code>pe -nested</code>');
+        expect(textOf(markup)).toContain('~~[0xa4b]s');
     });
 });
 

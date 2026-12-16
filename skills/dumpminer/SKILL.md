@@ -28,10 +28,12 @@ without claiming more than the evidence shows.
 ## Workflow
 
 1. `open_dump(path)`. If it fails, report the error `code` and `hint` and stop;
-   `dump-unreadable` means the file is not a dump, or is damaged or cut short; a
-   later call returns it when it reads a damaged part, and other calls may still
-   work. If a runtime in `dump.runtimes` has an `errorCode`, such as
-   `dac-not-found`, it could not be opened and its rules will not run: tell the
+   `dump-unreadable` means the file is not a dump, or is damaged; a later call
+   returns it when it reads a damaged part, and other calls may still work.
+   `dump-truncated` means the file is cut short: ask for a new copy.
+   `resource-limit` means DumpMiner ran out of memory, a limit and not a bug. If
+   a runtime in `dump.runtimes` has an `errorCode`, such as `dac-not-found` or
+   `dump-truncated`, it could not be opened and its rules will not run: tell the
    user, with its `error` and `dacNotes` (where DumpMiner looked for the DAC).
 2. `analyze_dump(handle)`. Read `status` and `verdict` first.
 3. For each finding in `verdict.findingIds`, call `get_finding` and read its
@@ -41,9 +43,13 @@ without claiming more than the evidence shows.
    check. Say so instead of calling the process healthy. `get_evidence` reads
    evidence items by ID, and `list_rules` says what each rule looks for and
    how it decides, without a dump. A rule's `reasonCode`
-   `time-limit` means the analysis ran out of time, and `engine-crashed` means
-   the process that read the dump stopped, usually on a damaged dump; the rules
-   that finished still count. Read and cite their findings first: a new
+   `runtime-not-supported` means it does not read this runtime's data, as on
+   .NET Framework: it did not look, and no other dump of the process will let it.
+   A rule's `reasonCode`
+   `time-limit` means the analysis ran out of time, `engine-crashed` means
+   the process that read the dump stopped, usually on a damaged dump, and
+   `resource-limit` means DumpMiner ran out of memory; the rules that finished
+   still count. Read and cite their findings first: a new
    `analyze_dump` replaces the result that `get_finding` reads, and its IDs
    start again. Then you may run `analyze_dump` once more with `rules` set to the
    rules that were `cancelled`, leaving out a rule that `failed` with
@@ -56,12 +62,21 @@ without claiming more than the evidence shows.
    are blocked acquiring a lock (`Monitor.Enter`, `Lock.Enter`), call
    `list_locks(handle)`: who holds each lock and who waits for it. Threads that
    each hold the lock the next one waits for are in a cycle; many waiters
-   behind one owner that is busy are queued, not stuck. To see one thread in
-   detail, call `get_stack(handle, thread)` with its managed ID: each frame's
+   behind one owner that is busy are queued, not stuck. `list_sync_blocks`
+   gives the whole sync block table, as SOS `syncblk -all`, monitors no thread
+   waits for included. To tell which thread is
+   the finalizer, the thread pool's or a timer's, or to find a thread by the OS
+   ID a native debugger or crash report gives, call `list_threads(handle,
+   view: "table")`: every thread with its OS ID, roles and state, as SOS's
+   `clrthreads` lists them. To see one thread in
+   detail, call `get_stack(handle, thread)` with its managed ID, or
+   `get_stack(handle, osThread)` with its OS ID: each frame's
    source line (from the program's PDB, when the build left it on this
    machine), IL offset, and the objects the frame keeps alive, which
    `get_object` reads. `rootsNote` `exception-dispatch` means the roots of a
-   thread throwing on .NET 10 or earlier were not read, not that it holds none.
+   thread throwing on .NET 10 or earlier were not read, not that it holds none;
+   `no-managed-code` means the thread holds none, and an address on its stack
+   is left from earlier work.
 6. When the user asks what takes the memory, call `get_memory(handle)` first:
    where the process's memory goes among the managed heap, the runtime,
    thread stacks, images, mapped files and native memory that nothing accounts
@@ -73,7 +88,12 @@ without claiming more than the evidence shows.
    first. Use `nameContains` to find a type, and cite the counts and bytes as
    returned. `list_objects(handle, type)` lists the live objects of one type,
    largest first, with the addresses that steps 7 and 8 take, and
-   `list_objects(handle, minBytes)` the largest objects of every type.
+   `list_objects(handle, minBytes)` the largest objects of every type. With
+   `liveness` `dead` or `all`, `generation` or `byMethodTable`, `list_types`
+   counts as SOS `dumpheap -stat` and `dumpgen` do; DumpMiner counts objects
+   that only a thread-static field keeps alive as live and SOS `-live` does not,
+   so SOS can count fewer live objects. `list_strings` gives the text kept more
+   than once and the bytes its extra copies take.
    `list_segments` shows how much memory each part of the managed heap has
    committed, `list_handles` the GC handles (pinned ones keep objects from
    moving), and `get_finalizer_queue` the objects waiting for their finalizers:
@@ -81,7 +101,14 @@ without claiming more than the evidence shows.
    `list_exceptions` lists the exception objects on the heap, also those no rule
    reports; the runtime allocates an `OutOfMemoryException`, a
    `StackOverflowException` and an `ExecutionEngineException` at startup, so
-   every dump has them, never thrown.
+   every dump has them, never thrown. `get_out_of_memory` says which allocation
+   each GC heap could not make, and why; `verify_heap` checks the heap for
+   corruption, as SOS `verifyheap`.
+   `get_threadpool` shows the pool's workers and the work items waiting in its
+   queues with the method each will run: many waiting items while every worker
+   runs mean starvation; `list_timers` lists the timers with what they call and
+   how often; `list_async` lists the chains of async calls with each state
+   machine's state, what it awaits, and the threads that block on a task.
 7. To look inside an object that a finding, a path, `list_objects` or another
    object names, call `get_object(handle, address)`: its fields with their
    values and the objects they reference, an array's elements, or a string's
@@ -109,7 +136,8 @@ without claiming more than the evidence shows.
    `--write-files-to`, `extract_modules(handle, names)` writes modules as
    files, such as the program's own assemblies to decompile elsewhere, and
    `save_object(handle, address)` writes one object, such as a byte array
-   that holds a file, to a file; tell the user the folder the result names. `get_metadata(handle, target)` with a
+   that holds a file, to a file, and `save_memory(handle, address, length)` a
+   range of memory; tell the user the folder the result names. `get_metadata(handle, target)` with a
    module's file name lists its references and types, and with a type's full
    name its members with their tokens, C# declarations and attributes, and
    which methods the runtime compiled. `get_runtime(handle, type)` with a
@@ -120,6 +148,14 @@ without claiming more than the evidence shows.
    what an address from a log or a native debugger is (an object or a field
    inside one, a method table, a method descriptor, native code, a module, a
    stack, a GC handle), or what a metadata token names in each module.
+   `read_memory(handle, address)` reads the memory there, as WinDbg's `db`,
+   `dd`, `dq` or with `unit` `pointers` `dps` prints it, each pointer named as
+   `what_is` names it: use it for a frame's stack slots from its
+   `stackPointer`, a pointer that is no object, or a native structure. A byte
+   the dump does not hold is `null`, never zero, and `unreadable` says why; the
+   values are withheld unless the user started the server with
+   `--include-object-contents`, but for pointers that something of the dump is
+   at.
    `compare_objects(handle, left, right)` says what sets two objects apart:
    two instances of a leaking type field by field, two arrays element by
    element, or two strings by length and first difference. Its `next` calls

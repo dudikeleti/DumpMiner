@@ -31,6 +31,9 @@
   "elements": {
     "leftLength": 4096,
     "rightLength": 4096,
+    "total": 1204,
+    "skip": 0,
+    "truncated": true,
     "nextElement": 17,
     "items": [
       {
@@ -42,7 +45,8 @@
           "enumMember": null,
           "address": null,
           "objectType": null,
-          "fields": null
+          "fields": null,
+          "structNote": null
         },
         "right": {
           "index": 3,
@@ -51,7 +55,8 @@
           "enumMember": null,
           "address": null,
           "objectType": null,
-          "fields": null
+          "fields": null,
+          "structNote": null
         },
         "equal": false
       },
@@ -64,7 +69,8 @@
           "enumMember": null,
           "address": null,
           "objectType": null,
-          "fields": null
+          "fields": null,
+          "structNote": null
         },
         "right": {
           "index": 9,
@@ -73,7 +79,8 @@
           "enumMember": null,
           "address": null,
           "objectType": null,
-          "fields": null
+          "fields": null,
+          "structNote": null
         },
         "equal": false
       }

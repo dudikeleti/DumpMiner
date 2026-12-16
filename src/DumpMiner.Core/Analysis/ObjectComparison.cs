@@ -212,12 +212,15 @@ public sealed record FieldComparison
 /// <summary>Two arrays compared.</summary>
 /// <param name="LeftLength">Number of elements of the first array.</param>
 /// <param name="RightLength">Number of elements of the second array.</param>
+/// <param name="Total">Number of elements that differ or could not be compared, those before the element offset included.</param>
+/// <param name="Skip">Number of them before the element offset, left out of <see cref="Items"/>; at most <see cref="Total"/>.</param>
+/// <param name="Truncated">Whether more of them follow <see cref="Items"/>.</param>
 /// <param name="NextElement">The index the next differing element is at, to pass as the element offset; null when none follows <see cref="Items"/>.</param>
 /// <param name="Items">
 /// The elements that differ or could not be compared, from the element offset asked for, in index order. An element
 /// of an index only one array has is null in the other.
 /// </param>
-public sealed record ElementComparison(int LeftLength, int RightLength, int? NextElement, IReadOnlyList<ElementDifference> Items);
+public sealed record ElementComparison(int LeftLength, int RightLength, int Total, int Skip, bool Truncated, int? NextElement, IReadOnlyList<ElementDifference> Items);
 
 /// <summary>An index at which two arrays differ, or could not be compared.</summary>
 /// <param name="Index">The index, in storage order.</param>
@@ -358,6 +361,8 @@ internal sealed class ObjectComparer(ClrHeap heap, ComparisonOptions options, Ca
 
         long differences = 0;
         long notCompared = 0;
+        int listed = 0;
+        int skip = 0;
         List<ElementDifference> items = [];
         int? next = null;
         void Note(int index, bool? equal)
@@ -367,6 +372,7 @@ internal sealed class ObjectComparer(ClrHeap heap, ComparisonOptions options, Ca
                 return;
             }
 
+            listed++;
             if (equal is null)
             {
                 notCompared++;
@@ -376,7 +382,13 @@ internal sealed class ObjectComparer(ClrHeap heap, ComparisonOptions options, Ca
                 differences++;
             }
 
-            if (index < options.ElementOffset || next is not null)
+            if (index < options.ElementOffset)
+            {
+                skip++;
+                return;
+            }
+
+            if (next is not null)
             {
                 return;
             }
@@ -422,6 +434,7 @@ internal sealed class ObjectComparer(ClrHeap heap, ComparisonOptions options, Ca
         // Each index only one array has differs; list them up to the page's end without walking the rest.
         int longer = Math.Max(leftLength, rightLength);
         differences += longer - common;
+        skip += Math.Max(0, Math.Min(options.ElementOffset, longer) - common);
         for (int index = Math.Max(common, options.ElementOffset); index < longer && next is null; index++)
         {
             if (options.MaxElements != 0 && items.Count == options.MaxElements)
@@ -433,7 +446,9 @@ internal sealed class ObjectComparer(ClrHeap heap, ComparisonOptions options, Ca
             items.Add(new ElementDifference(index, index < leftLength ? _reader.Element(left, index) : null, index < rightLength ? _reader.Element(right, index) : null, Equal: false));
         }
 
-        return (differences, notCompared, null, new ElementComparison(leftLength, rightLength, next, items), null);
+        // Not differences + notCompared: the elements of a type with no component size count as not compared but are not listed.
+        int total = listed + longer - common;
+        return (differences, notCompared, null, new ElementComparison(leftLength, rightLength, total, skip, next is not null, next, items), null);
     }
 
     // One element read on its own, when a chunk could not be read whole; null when either side's memory is missing.

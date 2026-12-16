@@ -57,12 +57,19 @@ internal sealed class SyncOverAsyncScenario(
             ThreadPool.QueueUserWorkItem(_ => _handleRequest(downstream.Task));
         }
 
-        ScenarioContext.WaitUntil(() => Quotes.QuoteClient.Blocked >= MinimumBlocked, $"{MinimumBlocked} pool threads are blocked");
+        // A thread is listed before it blocks, so the dump waits until each listed one waits: one caught in between
+        // would be a running worker that no task holds.
+        Thread[] blocked = [];
+        ScenarioContext.WaitUntil(
+            () => (blocked = [.. Quotes.QuoteClient.Blocked]).Length >= MinimumBlocked && blocked.All(Waits),
+            $"{MinimumBlocked} pool threads are blocked");
         return new JsonObject
         {
             ["blockingMethod"] = _blockingMethod,
             ["queuedWorkItems"] = WorkItems,
-            ["minimumBlockedThreads"] = Quotes.QuoteClient.Blocked,
+            ["minimumBlockedThreads"] = blocked.Length,
         };
     }
+
+    private static bool Waits(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
 }
