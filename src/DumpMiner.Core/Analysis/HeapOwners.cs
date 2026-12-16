@@ -139,8 +139,8 @@ internal sealed class HeapOwners
             // Kept nodes in search order, which visits every dominator before the nodes it dominates; the dead ends
             // below each one follow.
             DominatorTree tree = _index.Tree;
-            int[] keptOwners = new int[_index.KeptCount];
-            List<DeadFrame> path = [];
+            using var keptOwnerStorage = LargeArray<int>.Create(_index.KeptCount);
+            using var path = new LargeList<DeadFrame>();
             int visited = 0;
             foreach (int number in tree.Preorder)
             {
@@ -149,6 +149,7 @@ internal sealed class HeapOwners
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
+                Span<int> keptOwners = keptOwnerStorage.Span;
                 int node = _index.KeptNode(number);
                 int owner = None;
                 if (_graph.IsObject(node))
@@ -164,7 +165,7 @@ internal sealed class HeapOwners
         }
 
         // The dead ends below a kept node form trees in which each node is dominated by its only referrer.
-        private void AddDeadEnds(int node, int owner, List<DeadFrame> path, CancellationToken cancellationToken)
+        private void AddDeadEnds(int node, int owner, LargeList<DeadFrame> path, CancellationToken cancellationToken)
         {
             ReadOnlySpan<int> offsets = _graph.Graph.Offsets;
             ReadOnlySpan<int> targets = _graph.Graph.Targets;
@@ -177,7 +178,7 @@ internal sealed class HeapOwners
                 DeadFrame frame = path[top];
                 if (frame.Next == frame.End)
                 {
-                    path.RemoveAt(top);
+                    path.RemoveLast();
                     continue;
                 }
 

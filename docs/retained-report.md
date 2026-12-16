@@ -93,35 +93,43 @@ computed the same way.
 | `thresholds` | `top` (most roots and owners listed, 0 for all) and `minBytes`. |
 | `heap` | `liveObjects`, `liveBytes`, `rootCount` and `sharedBytes`; null when the heap was not measured. Handles of the same kind to the same object count as one root. |
 | `roots` | Roots that retain at least `minBytes`, largest first, then by kind and name: `kind`, `name`, `retainedBytes`. Names are not unique: a static field of each application domain, a `thread-static` field's value on each thread, and handles of the same kind to objects of the same type, share one. |
-| `owners` | `signatureVersion`, and the owners that retain at least `minBytes`, largest first, then by signature: `signature`, `parent` (the signature one step up, or null), `root` {`kind`, `name`}, `steps` [{`type`, `field`}], `retainedBytes`, `shallowBytes`, `objectCount`. A parent comes before its children. When the list is truncated, an owner's parent may be missing from it. |
+| `owners` | `signatureVersion`, and the owners that retain at least `minBytes`, largest first, then by signature: `signature`, `parent` (the signature one step up, or null), `root` {`kind`, `name`}, `steps` [{`type`, `field`}], `retainedBytes`, `shallowBytes`, `objectCount`. A parent comes before its children. A parent retains at least as much as each of its children, so an owner's parent is on the same page or an earlier one. |
 | `timing` | `graphMs` (heap walk and reference graph), `dominatorsMs` (dominators, retained sizes and owners), `totalMs`, in milliseconds; `graphMs` and `dominatorsMs` are null when the heap was not measured. Not deterministic. |
 
-`roots` and `owners` give `total`, `truncated` and `items`. A root's `kind` is
+`roots` and `owners` are [pages](cli.md#pages-of-a-list) of the whole list: `total`, `skip`, `truncated` and `items`. A root's `kind` is
 never `multiple`: that kind appears only in an owner's `root`, and never in an
 analysis report's `object-path`.
 
 ## Cost
 
-The graph takes 12 bytes per live object and 4 per reference; above 64 MiB its
-arrays are memory-mapped files in the temporary folder, deleted when the report
-is done. The space is reserved up front, so a full disk fails the command with
-`resource-limit` instead of crashing it. On a temporary folder held in memory,
-such as `tmpfs`, mapping saves no memory. The dominator computation itself
-takes about 56 bytes of process memory per object that is not a dead end.
+The graph takes 12 bytes per live object and 4 per reference; the dominator
+computation adds about 60 bytes per object that is not a dead end and 8 per
+reference between such objects, which matters on a heap whose objects are
+shared, such as a cache that a dictionary and a list both hold. An array of
+64 MiB or more stays in the process's memory while it takes at most half of the
+memory left: the lesser of what the .NET runtime can still allocate and what the
+operating system has free within the limits of a container, less the open dump,
+whose pages the measurement reads again and again from the operating system's
+cache. Otherwise the array is a memory-mapped file in the temporary folder,
+which the operating system can page out, deleted when the report is done. A dump
+whose measurement needs more memory than the machine has free is then measured
+instead of failing, at the cost of writing those arrays to disk. The space is
+reserved up front, so a full disk fails the command with `resource-limit`
+instead of crashing it. On a temporary folder held in memory, such as `tmpfs`,
+mapping saves no memory.
 
-Measured with `dumpminer retained` on Linux x64 (4 cores, 15 GB of memory),
-counting the process's private memory, not the dump's pages that the operating
-system caches; "from disk" is after the operating system dropped its cache:
+Measured with `dumpminer retained` on Linux x64 (4 cores, 16 GB of memory), the
+dump in the operating system's cache, counting the process's private memory, not
+the dump's pages that the operating system caches, and the mapped files apart:
 
-| Dump file | Live objects | Time, from disk | Time, cached | Private memory, peak |
-|---|---:|---:|---:|---:|
-| 2.3 GB | 27.8 million | 20 s | 10 s | 0.2 GB |
-| 10.4 GB | 131.9 million | 70 s | 51 s | 0.4 GB |
+| Heap | Dump file | Live objects | Time | Private memory, peak | Mapped, peak |
+|---|---:|---:|---:|---:|---:|
+| Small objects, nearly all dead ends | 8.9 GB | 111.1 million | 26 s | 2.2 GB | 0 |
+| A cache held by a dictionary and a linked list | 4.5 GB | 81.0 million | 32 s | 7.4 GB | 0 |
+| The same, limited to 3 GB of memory, the dump not cached | 4.5 GB | 81.0 million | 52 s | 1.0 GB | 5.2 GB |
 
-Most of the time is the heap walk. It takes longer when free memory is short:
-with the cache full of other files, the 10.4 GB dump took 172 s. The work runs
-on one thread; on the 2.3 GB dump, 2 or 4 cores take 11 s, and a single core,
-shared with the runtime's own threads, 22 s.
+Most of the time is the heap walk, which takes longer when free memory is short
+and the dump's pages are read from disk again. The work runs on one thread.
 
 A heap of more than about 2.1 billion live objects, or with more than about 2.1
 billion references between live objects, is not supported: the command fails

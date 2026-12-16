@@ -1,7 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Mcp;
 using ModelContextProtocol;
@@ -23,12 +25,20 @@ public sealed class ToolListTests
         ["list_locks"] = McpSchemas.LockList,
         ["list_types"] = McpSchemas.TypeList,
         ["list_objects"] = McpSchemas.ObjectListView,
+        ["list_strings"] = McpSchemas.StringListView,
+        ["list_sync_blocks"] = McpSchemas.SyncBlockListView,
+        ["verify_heap"] = McpSchemas.HeapVerificationView,
+        ["get_out_of_memory"] = McpSchemas.OutOfMemoryView,
         ["list_handles"] = McpSchemas.HandleListView,
         ["get_finalizer_queue"] = McpSchemas.FinalizerQueueView,
         ["list_segments"] = McpSchemas.SegmentListView,
         ["get_runtime"] = McpSchemas.RuntimeView,
         ["what_is"] = McpSchemas.WhatIsView,
+        ["read_memory"] = McpSchemas.MemoryReadView,
         ["list_exceptions"] = McpSchemas.ExceptionListView,
+        ["get_threadpool"] = McpSchemas.ThreadPoolView,
+        ["list_timers"] = McpSchemas.TimerListView,
+        ["list_async"] = McpSchemas.AsyncListView,
         ["get_object"] = McpSchemas.ObjectView,
         ["compare_objects"] = McpSchemas.ObjectComparisonView,
         ["get_stack"] = McpSchemas.StackView,
@@ -97,8 +107,20 @@ public sealed class ToolListTests
 
         // 468 KB with every field's description in the output schemas; a client reads it on every start.
         int size = JsonSerializer.SerializeToUtf8Bytes(tools.Select(t => t.ProtocolTool), McpJsonUtilities.DefaultOptions).Length;
-        Assert.Equal(32, tools.Count);
-        Assert.InRange(size, 1, 200_000);
+        Dictionary<string, int> read = tools.ToDictionary(t => t.Name, t => ReadByModel(t.ProtocolTool));
+        Assert.Equal(41, tools.Count);
+        Assert.InRange(size, 1, 265_000);
+        Assert.InRange(read.Values.Sum(), 1, 70_000);
+        Assert.DoesNotContain(read, static tool => tool.Value > 3_000);
+    }
+
+    // What a model reads of a tool: all of it but the output schema, which a client keeps to check results with. The tool
+    // definitions of the Anthropic and OpenAI APIs have no place for one.
+    private static int ReadByModel(Tool tool)
+    {
+        JsonObject json = JsonSerializer.SerializeToNode(tool, McpJsonUtilities.DefaultOptions)!.AsObject();
+        json.Remove("outputSchema");
+        return Encoding.UTF8.GetByteCount(json.ToJsonString(McpJsonUtilities.DefaultOptions));
     }
 
     [Fact]

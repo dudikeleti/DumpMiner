@@ -35,6 +35,23 @@ public sealed class DecompileToolTests
         Assert.Contains("lock (from)", code, StringComparison.Ordinal);
         Assert.Contains("lock (to)", code, StringComparison.Ordinal);
         Assert.Contains(view.GetProperty("next").EnumerateArray(), static n => n.GetProperty("tool").GetString() == "get_method");
+
+        // Each page lists the ranges of IL that became its lines, counted from its own first line.
+        JsonElement first = await server.CallOkAsync("decompile", new { handle, target = address, maxLines = 9 });
+        string cursor = first.GetProperty("page").GetProperty("nextCursor").GetString()!;
+        JsonElement second = await server.CallOkAsync("decompile", new { handle, target = address, maxLines = 9, cursor });
+        string[] marked = [.. new[] { first, second }.SelectMany(static page =>
+        {
+            string[] lines = page.GetProperty("code").GetString()!.Split('\n');
+            return page.GetProperty("sequencePoints").EnumerateArray().Select(p => p.GetProperty("line").GetInt32()).Select(line =>
+            {
+                Assert.InRange(line, 1, lines.Length);
+                return lines[line - 1].Trim();
+            }).ToArray();
+        })];
+        Assert.Contains("lock (from)", marked);
+        Assert.Contains("lock (to)", marked);
+        Assert.Contains("allHoldFirstLock.SignalAndWait();", marked);
     }
 
     [Fact]

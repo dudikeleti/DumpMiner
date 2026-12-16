@@ -1,0 +1,294 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Runtime.InteropServices;
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Native;
+
+/// <summary>
+/// A thread's whole stack: the frames the runtime's walk lists, with the native frames between and around them, as a
+/// native debugger's <c>k</c> shows them with SOS's <c>clrstack -f</c>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Native code is unwound from every point where its registers are known: the registers the dump saved for the
+/// thread, those the runtime recorded at each of its transition frames, where managed code returns to native code,
+/// and those of the native caller of the outermost managed frame, where the module that holds the frame's precompiled
+/// code has its unwind information. Each run of native frames ends where unwinding reaches managed code, which the
+/// runtime's walk lists, or at the stack's first frame.
+/// </para>
+/// <para>
+/// Frames are ordered by stack address, innermost first; the runtime's frames keep their order. The frames of a signal
+/// handler that runs on a stack of its own come first, whichever of the thread's stack that stack lies above. Where
+/// unwinding cannot go on, no frame is guessed: the last frame found says why with an <see cref="UnwindNote"/>.
+/// </para>
+/// </remarks>
+internal static class NativeStack
+{
+    /// <summary>Most native frames read in one run.</summary>
+    public const int MaxNativeFrames = 1024;
+
+    // CONTEXT_AMD64 | CONTEXT_CONTROL | CONTEXT_INTEGER
+    private const uint ControlAndInteger = 0x100003;
+
+    /// <summary>Whether native frames of a dump of <paramref name="reader"/>'s platform are unwound.</summary>
+    public static bool Supports(IDataReader reader) =>
+        reader.Architecture == Architecture.X64 && reader.TargetPlatform is var os && (os == OSPlatform.Windows || os == OSPlatform.Linux);
+
+    /// <summary>The entries of the thread's stack, innermost first.</summary>
+    /// <param name="modules">The dump's modules.</param>
+    /// <param name="memory">The dump's memory.</param>
+    /// <param name="runtime">The runtime, which knows managed code; null when none was opened.</param>
+    /// <param name="osThreadId">The thread's operating system ID.</param>
+    /// <param name="frames">The frames the runtime's walk lists, innermost first, read with their registers.</param>
+    /// <param name="cut">Whether the runtime's walk stopped before the outermost frame, so managed code called the last of <paramref name="frames"/>.</param>
+    /// <param name="cancellationToken">Cancels the walk.</param>
+    public static IReadOnlyList<StackEntry> Read(
+        NativeModuleSet modules, IDataReader memory, ClrRuntime? runtime, uint osThreadId, IReadOnlyList<ClrStackFrame> frames, bool cut, CancellationToken cancellationToken)
+    {
+        var stack = new StackMemory(memory);
+        HashSet<ulong> managedStackPointers = [.. frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => f.StackPointer)];
+        // ClrMD finds no method for the code of a dynamic method, such as a compiled regular expression's, which lies
+        // outside every module; the runtime's walk lists its frames all the same, at that code.
+        HashSet<ulong> managedInstructions = [.. frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => f.InstructionPointer)];
+        // A call to a method goes through its precode, a stub of the runtime in no module that jumps to the method's code,
+        // or to the runtime to compile it, and keeps nothing on the stack. ClrMD names the method at a precode's address
+        // as if it were the method's code, and its lookup there can crash the runtime's library, so a precode is told
+        // apart first.
+        bool IsManaged(ulong address) =>
+            managedInstructions.Contains(address) || runtime is not null && !ClrCode.InPrecodeHeap(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null;
+
+        List<(X64Registers Registers, NativeFrameSource Source, int After)> starts = [];
+        byte[] buffer = new byte[Marshal.SizeOf<AMD64Context>()];
+        if (memory.GetThreadContext(osThreadId, ControlAndInteger, buffer))
+        {
+            starts.Add((X64Registers.From(MemoryMarshal.Read<AMD64Context>(buffer)), NativeFrameSource.ThreadContext, -1));
+        }
+
+        for (int i = 0; i < frames.Count; i++)
+        {
+            if (frames[i].Kind == ClrStackFrameKind.Runtime && frames[i].Context.Length >= buffer.Length)
+            {
+                X64Registers registers = X64Registers.From(MemoryMarshal.Read<AMD64Context>(frames[i].Context));
+                // Where the runtime's walk left managed code: the native code that called it, after the call.
+                registers.RipIsExact = false;
+                if (registers.Rip != 0 && !IsManaged(registers.Rip) && !starts.Any(s => s.Registers.Rip == registers.Rip && s.Registers.StackPointer == registers.StackPointer))
+                {
+                    starts.Add((registers, NativeFrameSource.RuntimeFrame, i));
+                }
+            }
+        }
+
+        // The outermost frame the runtime lists, when managed, was called by native code the runtime kept no record of.
+        // A method precompiled into a module has unwind information there, which finds that caller.
+        if (!cut && frames.Count > 0 && frames[^1] is { Kind: ClrStackFrameKind.ManagedMethod } outermost && outermost.Context.Length >= buffer.Length
+            && modules.Find(outermost.InstructionPointer) is { Unwind: { } precompiled })
+        {
+            X64Registers registers = X64Registers.From(MemoryMarshal.Read<AMD64Context>(outermost.Context));
+            registers.RipIsExact = starts is [{ Source: NativeFrameSource.ThreadContext, Registers: var thread }, ..] && thread.Rip == registers.Rip && thread.StackPointer == registers.StackPointer;
+            if (precompiled.Unwind(registers, stack) is { Caller: { Rip: not 0 } caller } step && caller.StackPointer > registers.StackPointer && !IsManaged(caller.Rip))
+            {
+                starts.Add((caller, step.Source, frames.Count - 1));
+            }
+        }
+
+        List<NativeEntry> native = [];
+        HashSet<(ulong, ulong)> seen = [];
+        // The stack addresses of frames on a stack of their own, such as a signal handler's alternate stack, innermost.
+        (ulong Low, ulong High)? signalStack = null;
+        foreach (var (registers, source, after) in starts)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // The managed frame a run must reach first, if any: it may not go past it.
+            Walk(registers, source, frames.Skip(after + 1).FirstOrDefault(f => f.Kind == ClrStackFrameKind.ManagedMethod));
+        }
+
+        void Walk(X64Registers registers, NativeFrameSource source, ClrStackFrame? next)
+        {
+            NativeEntry? last = null;
+            bool crossedSignal = false;
+            ulong? bound = next?.StackPointer;
+            // A walk that starts above the managed frame it must reach first runs on another stack, as a signal handler
+            // on its alternate stack does, until it crosses back to the interrupted code.
+            bool otherStack = bound is { } first && registers.StackPointer > first;
+            for (int count = 0; ; count++)
+            {
+                if (count == MaxNativeFrames)
+                {
+                    Note(UnwindNote.TooManyFrames);
+                    return;
+                }
+
+                ulong ip = registers.Rip, sp = registers.StackPointer;
+                if (IsManaged(ip))
+                {
+                    // The runtime's signal handler can describe the code it interrupted as its caller without leaving its
+                    // own stack: that code is the managed frame the runtime lists next.
+                    if (!managedStackPointers.Contains(sp) && !(otherStack && ip == next?.InstructionPointer))
+                    {
+                        Note(UnwindNote.ManagedCodeNotListed);
+                    }
+
+                    return;
+                }
+
+                if (bound is { } managedSp && sp > managedSp && !otherStack)
+                {
+                    Note(UnwindNote.PassedManagedFrame);
+                    return;
+                }
+
+                if (!seen.Add((ip, sp)))
+                {
+                    // Another run, from the runtime's registers or the thread's, already went on from here.
+                    return;
+                }
+
+                NativeModule? module = modules.Find(ip);
+                last = new NativeEntry(ip, sp, registers.RipIsExact, module, source, null);
+                native.Add(last);
+                if (otherStack)
+                {
+                    signalStack = signalStack is (var low, var high) ? (Math.Min(low, sp), Math.Max(high, sp)) : (sp, sp);
+                }
+
+                UnwindStep step;
+                if (module is null && runtime is not null && ClrCode.InPrecodeHeap(runtime, ip))
+                {
+                    // A thread stopped in a precode, as when it called a method that was not compiled yet.
+                    step = UnwindStep.ReturnAddress(registers.Clone(), stack, NativeFrameSource.LeafFunction);
+                }
+                else if (module is null)
+                {
+                    Note(UnwindNote.NotInModule);
+                    return;
+                }
+                else if (module.Unwind is not { } table)
+                {
+                    Note(module.FileMissing ? UnwindNote.ImageNotFound : UnwindNote.NoUnwindInfo);
+                    return;
+                }
+                else
+                {
+                    step = table.Unwind(registers, stack);
+                }
+
+                if (step.EndOfStack)
+                {
+                    return;
+                }
+
+                if (step.Caller is not { } caller)
+                {
+                    Note(step.Stop is UnwindNote.NoUnwindInfo or UnwindNote.UnwindInfoUnreadable && module is { FileMissing: true } ? UnwindNote.ImageNotFound : step.Stop ?? UnwindNote.UnwindInfoUnreadable);
+                    return;
+                }
+
+                // A signal handler can run on its own stack, below or above the thread's: crossing back is allowed once.
+                if (caller.StackPointer <= sp && !(caller.RipIsExact && !crossedSignal))
+                {
+                    Note(UnwindNote.NotProgressing);
+                    return;
+                }
+
+                crossedSignal |= caller.StackPointer <= sp;
+                otherStack &= caller.StackPointer > sp;
+                registers = caller;
+                source = step.Source;
+            }
+
+            void Note(UnwindNote note)
+            {
+                if (last is not null)
+                {
+                    native[^1] = last with { Note = note };
+                }
+            }
+        }
+
+        // Frames on the signal handler's stack, whichever of the thread's they lie above, are innermost: they are ordered
+        // among themselves, and before the thread's own, by their offset into that stack.
+        ulong Order(ulong sp) => signalStack is (var low, var high) && sp >= low && sp <= high ? sp - low : sp;
+        return Merge(frames, native, Order, cut);
+    }
+
+    // Native frames go before the first runtime frame whose stack address is above theirs. The runtime's frames are not
+    // sorted by stack address (a transition frame lives in its caller's frame, above the callee it stands for), so a
+    // native frame waits for every remaining runtime frame to be above it.
+    private static List<StackEntry> Merge(IReadOnlyList<ClrStackFrame> frames, List<NativeEntry> native, Func<ulong, ulong> order, bool cut)
+    {
+        native.Sort((a, b) => order(a.StackPointer).CompareTo(order(b.StackPointer)));
+        var lowestFrom = new ulong[frames.Count + 1];
+        lowestFrom[frames.Count] = ulong.MaxValue;
+        for (int i = frames.Count - 1; i >= 0; i--)
+        {
+            lowestFrom[i] = Math.Min(lowestFrom[i + 1], order(frames[i].StackPointer));
+        }
+
+        List<StackEntry> merged = new(frames.Count + native.Count);
+        int next = 0;
+        for (int i = 0; i < frames.Count; i++)
+        {
+            while (next < native.Count && order(native[next].StackPointer) < lowestFrom[i])
+            {
+                merged.Add(native[next++]);
+            }
+
+            merged.Add(new RuntimeEntry(i, null));
+        }
+
+        merged.AddRange(native.Skip(next));
+
+        // A managed frame that the runtime lists last, or that only a frame of the runtime follows, was called by
+        // native code whose registers nothing recorded, unless the walk stopped before its caller.
+        for (int i = merged.Count - 1; i >= 0 && !cut; i--)
+        {
+            if (merged[i] is RuntimeEntry { Index: var index } entry && frames[index].Kind == ClrStackFrameKind.ManagedMethod)
+            {
+                if (i == merged.Count - 1)
+                {
+                    merged[i] = entry with { Note = UnwindNote.NoCallerRegisters };
+                }
+
+                break;
+            }
+
+            if (merged[i] is NativeEntry)
+            {
+                break;
+            }
+        }
+
+        return merged;
+    }
+}
+
+/// <summary>An entry of a thread's whole stack.</summary>
+internal abstract record StackEntry;
+
+/// <summary>A frame the runtime's walk lists.</summary>
+/// <param name="Index">Its position in the runtime's walk.</param>
+/// <param name="Note">Why the native frames past it are not shown; null when there are none or they are.</param>
+internal sealed record RuntimeEntry(int Index, UnwindNote? Note) : StackEntry;
+
+/// <summary>A native frame.</summary>
+/// <param name="InstructionPointer">Where the frame was stopped, or for every frame but the first of a run, where its call returns to.</param>
+/// <param name="StackPointer">The frame's stack pointer.</param>
+/// <param name="InstructionPointerIsExact">Whether <paramref name="InstructionPointer"/> is where the frame stopped rather than a return address.</param>
+/// <param name="Module">The module that holds the instruction; null when none does.</param>
+/// <param name="Source">How the frame's registers were found.</param>
+/// <param name="Note">Why the frames past it were not found; null when they were, or it started the thread.</param>
+internal sealed record NativeEntry(ulong InstructionPointer, ulong StackPointer, bool InstructionPointerIsExact, NativeModule? Module, NativeFrameSource Source, UnwindNote? Note) : StackEntry
+{
+    /// <summary>The exported function that holds the frame's instruction, with the instruction's offset in it; null when not known.</summary>
+    public ExportSymbol? Symbol()
+    {
+        // A return address can be the first byte after its function, when the call is the function's last instruction.
+        ulong lookup = InstructionPointerIsExact ? InstructionPointer : InstructionPointer - 1;
+        return Module?.Exports?.Find(lookup, Module.Unwind) is { } found
+            ? found with { Offset = found.Offset + (InstructionPointer - lookup) }
+            : null;
+    }
+}

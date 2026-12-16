@@ -53,6 +53,20 @@ public sealed class MarkdownRetainedWriterTests
     }
 
     [Fact]
+    public void A_later_page_says_where_it_starts()
+    {
+        RetainedReport report = Measured(truncated: true);
+        string markdown = Write(report with
+        {
+            Roots = report.Roots! with { Skip = 10 },
+            Owners = report.Owners! with { Skip = 12, Truncated = false, Items = [] },
+        });
+
+        Assert.Contains("The roots 11 to 14, largest first, of the 40 that retain at least 1.0 MiB.", markdown, StringComparison.Ordinal);
+        Assert.Contains("No owner after the largest 12 of the 12 that retain at least 1.0 MiB.", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_report_without_a_heap_says_why_and_lists_nothing()
     {
         string markdown = Write(Report() with
@@ -73,6 +87,7 @@ public sealed class MarkdownRetainedWriterTests
         Heap = new RetainedHeap(1_000, 90 << 20, 40, 1 << 20),
         Roots = new RetainedRoots(
             truncated ? 40 : 4,
+            0,
             truncated,
             [
                 new RetainedRoot(RootKind.StaticField, Cache, 80 << 20),
@@ -80,7 +95,7 @@ public sealed class MarkdownRetainedWriterTests
                 new RetainedRoot(RootKind.Stack, "stack of thread 7", 2 << 20),
                 new RetainedRoot(RootKind.ThreadStatic, "Shop.Printer.t_pages", 1 << 20),
             ]),
-        Owners = new RetainedOwners(OwnerSignature.Version, truncated ? 12 : 3, truncated, [List, Items, Orphan]),
+        Owners = new RetainedOwners(OwnerSignature.Version, truncated ? 12 : 3, 0, truncated, [List, Items, Orphan]),
     };
 
     private static RetainedReport Report() => new()

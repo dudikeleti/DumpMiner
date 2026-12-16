@@ -71,6 +71,14 @@ public sealed record DecompileReport
     public IReadOnlyList<CodeLink> Links { get; init; } = [];
 
     /// <summary>
+    /// For a method, the lines of <see cref="Code"/> that each piece of its IL became, in the order of the IL, so that a
+    /// frame's IL offset finds its line. The IL the compiler added that no line holds is left out. The call that takes a
+    /// lock statement's lock, which the C# does not write, is on the lock statement. Empty for a type, and when there is
+    /// no code.
+    /// </summary>
+    public IReadOnlyList<CodeSequencePoint> SequencePoints { get; init; } = [];
+
+    /// <summary>
     /// The assemblies the decompiler needed that the process had not loaded, read on this machine instead: where each
     /// was read, why the module needs it, and the types it forwards. Empty when every assembly came from the dump.
     /// </summary>
@@ -165,12 +173,86 @@ public sealed record DecompileReport
                 Source = source,
                 Code = code,
                 Links = links,
+                SequencePoints = item.Kind == CodeItemKind.Method ? SequencePointsOf(decompiler, tree, file, code) : [],
                 ReadOnThisMachine = references.ReadOnThisMachine(file),
                 WithheldStrings = withheld.Count,
                 Notes = references.Notes(),
             };
         }
     }
+
+    // The writer has placed every node of the tree, so the decompiler can say where each piece of IL went. The body of an
+    // async method or an iterator is its state machine's MoveNext, whose IL the offsets are in.
+    private static List<CodeSequencePoint> SequencePointsOf(CSharpDecompiler decompiler, SyntaxTree tree, PEFile file, string code)
+    {
+        List<CodeSequencePoint> points =
+        [
+            .. from function in decompiler.CreateSequencePoints(tree)
+               let method = function.Key.MoveNextMethod ?? function.Key.Method
+               where method is not null && !method.MetadataToken.IsNil
+               let token = MetadataTokens.GetToken(method.MetadataToken)
+               from point in function.Value
+               where !point.IsHidden
+               orderby token, point.Offset
+               select new CodeSequencePoint(ILNames.Token(token), point.Offset, point.EndOffset, point.StartLine, point.StartColumn, point.EndLine, point.EndColumn),
+        ];
+        string[] lines = code.Split('\n');
+        foreach (int token in points.Select(static p => int.Parse(p.Method.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)).Distinct().ToArray())
+        {
+            if (MetadataTokens.EntityHandle(token) is { Kind: HandleKind.MethodDefinition } handle
+                && file.Metadata.GetMethodDefinition((MethodDefinitionHandle)handle).RelativeVirtualAddress is > 0 and var rva)
+            {
+                IReadOnlyList<ILInstruction> il = ILDecoder.Decode(file.Reader.GetMethodBody(rva).GetILBytes() ?? [], new ILNames(file.Metadata, token));
+                LocksOnTheirStatements(points, ILNames.Token(token), il, lines);
+            }
+        }
+
+        return points;
+    }
+
+    // C# writes no call where a lock statement takes its lock, so the decompiler gives that call to the first statement
+    // inside the lock, and a thread waiting for the lock would show on a line it has not reached. The call goes to its
+    // lock statement instead: the nearest before it, since the IL evaluates the statement's object just before the call.
+    private static void LocksOnTheirStatements(List<CodeSequencePoint> points, string method, IReadOnlyList<ILInstruction> il, string[] lines)
+    {
+        for (int i = 0; i < il.Count; i++)
+        {
+            if (LockTaken(il[i]) is not { } call)
+            {
+                continue;
+            }
+
+            int start = il[i].Offset;
+            int end = i + 1 < il.Count ? il[i + 1].Offset : start + 1;
+            int holding = points.FindIndex(p => p.Method == method && p.IlOffset <= start && start < p.EndIlOffset);
+            CodeSequencePoint? statement = points.LastOrDefault(p => p.Method == method && p.EndIlOffset <= start && LineOf(p).TrimStart().StartsWith("lock (", StringComparison.Ordinal));
+            // Where the C# makes the call itself, as in a using statement over Lock.EnterScope, the decompiler is right.
+            if (holding < 0 || statement is null || LineOf(points[holding]).Contains(call, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            CodeSequencePoint inside = points[holding];
+            end = Math.Min(end, inside.EndIlOffset);
+            points.RemoveAt(holding);
+            points.InsertRange(holding, [
+                .. start > inside.IlOffset ? [inside with { EndIlOffset = start }] : Array.Empty<CodeSequencePoint>(),
+                statement with { IlOffset = start, EndIlOffset = end },
+                .. end < inside.EndIlOffset ? [inside with { IlOffset = end }] : Array.Empty<CodeSequencePoint>(),
+            ]);
+        }
+
+        string LineOf(CodeSequencePoint point) => point.Line <= lines.Length ? lines[point.Line - 1] : "";
+    }
+
+    // The C# a call that takes a lock is written as when the code makes it; null for any other instruction.
+    private static string? LockTaken(ILInstruction instruction) =>
+        instruction.OpCode is not ("call" or "callvirt") || instruction.Operand is not { } callee ? null
+        : callee.Contains("System.Threading.Monitor::Enter(", StringComparison.Ordinal) ? "Enter("
+        : callee.Contains("System.Threading.Monitor::ReliableEnter(", StringComparison.Ordinal) ? "ReliableEnter("
+        : callee.Contains("System.Threading.Lock::Enter(", StringComparison.Ordinal) ? "Enter("
+        : callee.Contains("System.Threading.Lock::EnterScope(", StringComparison.Ordinal) ? "EnterScope("
+        : null;
 
     private static DecompileReport WriteProject(DecompileReport report, DumpSession session, ClrRuntime runtime, PEFile file, ModuleFile? moduleFile, string folder, DecompilerSettings settings, CodeItem item, ModuleFileSource? source, CancellationToken cancellationToken)
     {
@@ -298,6 +380,16 @@ public enum CodeItemKind
 /// its place.
 /// </param>
 public sealed record CodeLink(int Start, int Length, CodeLinkKind Kind, string Target);
+
+/// <summary>The lines of decompiled C# that a piece of a method's IL became.</summary>
+/// <param name="Method">The metadata token of the method whose IL it is: the decompiled method, a lambda or local function in it, or the MoveNext of its state machine.</param>
+/// <param name="IlOffset">Where the IL starts.</param>
+/// <param name="EndIlOffset">Where the IL ends: the offset of the first instruction after it.</param>
+/// <param name="Line">The first line of the code, counted from 1.</param>
+/// <param name="Column">The column the code starts at on its first line, counted from 1.</param>
+/// <param name="EndLine">The last line of the code.</param>
+/// <param name="EndColumn">The column just after the code on its last line.</param>
+public sealed record CodeSequencePoint(string Method, int IlOffset, int EndIlOffset, int Line, int Column, int EndLine, int EndColumn);
 
 /// <summary>What a name in decompiled code names. New kinds may be added; treat an unknown one as opaque.</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<CodeLinkKind>))]

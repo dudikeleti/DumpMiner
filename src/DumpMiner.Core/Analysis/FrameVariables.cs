@@ -27,9 +27,9 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
 
     /// <summary>
     /// Why no frame of the thread has its arguments and locals read; null when they are read. Sets <paramref name="walk"/>
-    /// to the library's frames of the thread.
+    /// to the library's frames of the thread, up to <paramref name="outermost"/> when given.
     /// </summary>
-    public static string? WhyNotRead(DumpSession session, ClrThread thread, out IReadOnlyList<DacFrame>? walk)
+    public static string? WhyNotRead(DumpSession session, ClrThread thread, ClrStackFrame? outermost, out IReadOnlyList<DacFrame>? walk)
     {
         walk = null;
         if (session.Dac is not { } dac)
@@ -42,16 +42,19 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
             return "DumpMiner reads arguments and local variables from dumps of x64 processes only.";
         }
 
-        walk = dac.Frames(thread.OSThreadId);
+        walk = dac.Frames(thread.OSThreadId, outermost is null ? null : (outermost.StackPointer, outermost.InstructionPointer));
         return walk is null ? "The runtime's data access library could not walk this thread's stack, so no arguments or local variables were read." : null;
     }
 
     /// <summary>The arguments and locals of a frame that runs <paramref name="method"/>, as <paramref name="walked"/> holds them.</summary>
-    /// <param name="method">The method the frame runs.</param>
+    /// <param name="method">
+    /// The method the frame runs; null for a dynamic method, which ClrMD does not name and no metadata declares: its
+    /// variables have the library's names and no declared types.
+    /// </param>
     /// <param name="ilOffset">The IL offset the frame stands at, which chooses the PDB's names of locals; null when not known.</param>
     /// <param name="walked">The library's frames of methods at the same stack pointer and instruction.</param>
     public (IReadOnlyList<FrameVariable>? Arguments, IReadOnlyList<FrameVariable>? Locals, FrameVariablesNote? Note) Read(
-        ClrMethod method, int? ilOffset, IReadOnlyList<DacFrame> walked)
+        ClrMethod? method, int? ilOffset, IReadOnlyList<DacFrame> walked)
     {
         if (walked is [])
         {
@@ -68,15 +71,15 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
             return (null, null, FrameVariablesNote.SignatureNotRead);
         }
 
-        MetadataReader? metadata = MetadataOf(method.Type.Module);
+        MetadataReader? metadata = method is null ? null : MetadataOf(method.Type.Module);
         // A header without a local signature gives its token's table and row 0; no header in the dump gives no IL info.
-        uint? localSignature = method.GetILInfo() is { } il ? il.LocalVarSignatureToken & RowMask : null;
+        uint? localSignature = method?.GetILInfo() is { } il ? il.LocalVarSignatureToken & RowMask : null;
         // A method without metadata, such as an IL stub, has no attributes to say whether it is static; the library names its this.
-        bool isStatic = (method.MetadataToken & RowMask) != 0 ? (method.Attributes & MethodAttributes.Static) != 0 : arguments is not [{ Name: "this" }, ..];
-        bool ofStruct = method.Type is { IsValueType: true };
+        bool isStatic = method is not null && (method.MetadataToken & RowMask) != 0 ? (method.Attributes & MethodAttributes.Static) != 0 : arguments is not [{ Name: "this" }, ..];
+        bool ofStruct = method?.Type is { IsValueType: true };
         ImmutableArray<DeclaredType> parameters = [];
         ImmutableArray<DeclaredType> locals = [];
-        if (metadata is not null && MetadataTokens.EntityHandle(method.MetadataToken) is { Kind: HandleKind.MethodDefinition } handle)
+        if (metadata is not null && MetadataTokens.EntityHandle(method!.MetadataToken) is { Kind: HandleKind.MethodDefinition } handle)
         {
             try
             {
@@ -99,9 +102,9 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
         {
             int parameter = isStatic ? i : i - 1;
             DeclaredType? declared = parameter < 0 ? null : parameter < parameters.Length ? parameters[parameter] : null;
-            string? type = parameter < 0 ? method.Type.Name : declared?.Name;
+            string? type = parameter < 0 ? method?.Type.Name : declared?.Name;
             string? name = arguments[i].Name is { Length: > 0 } known ? known : null;
-            args.Add(Variable(i, name, type, declared, arguments[i], thisOfStruct: parameter < 0 && ofStruct ? method.Type : null));
+            args.Add(Variable(i, name, type, declared, arguments[i], thisOfStruct: parameter < 0 && ofStruct ? method!.Type : null));
         }
 
         if (found.Locals is not { } slots)
@@ -111,7 +114,7 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
             return localSignature == 0 ? (args, [], null) : (args, null, FrameVariablesNote.LocalsNotRead);
         }
 
-        IReadOnlyDictionary<int, string>? names = sources.LocalNames(method, ilOffset);
+        IReadOnlyDictionary<int, string>? names = method is null ? null : sources.LocalNames(method, ilOffset);
         List<FrameVariable> read = new(slots.Count);
         for (int i = 0; i < slots.Count; i++)
         {

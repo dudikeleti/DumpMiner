@@ -63,6 +63,29 @@ public sealed class ObjectReportTests
                 }
             }
 
+            // A struct field is listed whole only where its fields are not, and says why: its type has none or is not
+            // described, or it lies deeper in structs than they are listed.
+            foreach (ObjectField field in report.Fields ?? [])
+            {
+                Assert.Equal(field.Kind == ObjectValueKind.Struct, field.StructNote is not null);
+                Assert.True(field.StructNote != StructNote.TooDeep || field.Name.Count(c => c == '.') == ObjectReader.MaxStructDepth, $"{field.Name} is not too deep.");
+            }
+
+            foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is not { IsEnum: true }))
+            {
+                string name = HeapGraph.FieldName(field.Name);
+                StructNote? expected = field.Type is null or { MethodTable: 0 } ? StructNote.TypeNotDescribed : field.Type.Fields.Length == 0 ? StructNote.NoFields : null;
+                ObjectField[] whole = [.. report.Fields!.Where(f => f.Name == name && (f.DeclaringType ?? field.ContainingType?.Name) == field.ContainingType?.Name)];
+                Assert.Equal(expected, whole is [{ } one] ? one.StructNote : null);
+            }
+
+            // An element of structs gives its fields, none for a struct that has none, or says why they were not read.
+            foreach (ArrayElement element in report.Elements?.Items ?? [])
+            {
+                Assert.Equal(element.Kind == ObjectValueKind.Struct && element.StructNote is null or StructNote.NoFields, element.Fields is not null);
+                Assert.True(element.Kind == ObjectValueKind.Struct || element.StructNote is null, $"Element {element.Index} is not a struct.");
+            }
+
             foreach (ClrInstanceField field in obj.Type.Fields.Where(f => f.IsObjectReference))
             {
                 ClrObject target = field.ReadObject(obj.Address, interior: false);
@@ -162,6 +185,28 @@ public sealed class ObjectReportTests
         Assert.Contains(fields, f => f.Name == "_maxResponseContentBufferSize" && f.Value == int.MaxValue.ToString(CultureInfo.InvariantCulture));
     }
 
+    [Theory]
+    [InlineData("async-hang.net11.0")]
+    [InlineData("async-hang.net10.0")]
+    public void A_struct_field_whose_fields_are_not_listed_says_why(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrHeap heap = session.Runtime!.Heap;
+
+        // The result a Task that returns nothing keeps is a struct with no fields.
+        ClrObject task = heap.EnumerateObjects().First(o => o.Type?.Name == "System.Threading.Tasks.Task<System.Threading.Tasks.VoidTaskResult>");
+        ObjectField result = Assert.Single(Read(session, task).Fields!, f => f.Name == "m_result");
+        Assert.Equal(("System.Threading.Tasks.VoidTaskResult", ObjectValueKind.Struct, StructNote.NoFields), (result.Type, result.Kind, result.StructNote));
+
+        // The bitmap of a SearchValues holds vectors of vectors: the innermost lie deeper than structs are listed.
+        ClrObject search = heap.EnumerateObjects().First(o => o.Type?.Name?.StartsWith("System.Buffers.ProbabilisticWithAsciiCharSearchValues<", StringComparison.Ordinal) == true);
+        ObjectField[] deep = [.. Read(session, search).Fields!.Where(f => f.Name.StartsWith("_asciiState.Bitmap.", StringComparison.Ordinal))];
+        Assert.Equal(["_asciiState.Bitmap._lower._lower", "_asciiState.Bitmap._lower._upper", "_asciiState.Bitmap._upper._lower", "_asciiState.Bitmap._upper._upper"], deep.Select(f => f.Name).Order(StringComparer.Ordinal));
+        Assert.All(deep, f => Assert.Equal((ObjectValueKind.Struct, StructNote.TooDeep), (f.Kind, f.StructNote)));
+        Assert.All(deep, f => Assert.StartsWith("System.Runtime.Intrinsics.Vector64<", f.Type, StringComparison.Ordinal));
+    }
+
     // In the deadlock scenario two threads each hold one account's monitor and wait for the other's; in busy-lock one
     // thread holds the warehouse's. .NET 10 keeps a contended monitor in the sync block, .NET 11 in a
     // System.Threading.Lock that the sync block references.
@@ -203,7 +248,7 @@ public sealed class ObjectReportTests
         // The lock report finds the same owners by its own means.
         LockReport locks = LockReport.Read(session, TestContext.Current.CancellationToken);
         Assert.Subset(
-            locks.Locks.Where(l => l.Owner is not null).Select(l => (l.LockObject.Address, l.Owner!.ManagedThreadId)).ToHashSet(),
+            locks.Locks.Items.Where(l => l.Owner is not null).Select(l => (l.LockObject.Address, l.Owner!.ManagedThreadId)).ToHashSet(),
             monitors.Select(r => (r.Target!.Address, r.Header!.Monitor!.Owner!.ManagedThreadId)).ToHashSet());
     }
 
@@ -223,6 +268,9 @@ public sealed class ObjectReportTests
         Assert.Contains(read, e => e.FrameCount > 0);
         Assert.Contains(read, e => e is { Type: "System.OutOfMemoryException", FrameCount: 0 });
     }
+
+    private static ObjectReport Read(DumpSession session, ClrObject obj) =>
+        ObjectReport.Read(session, obj.Address, new ObjectOptions(), TestContext.Current.CancellationToken);
 
     // Without the runtimes, which say how each session opened them rather than anything about the object.
     private static string Json(ObjectReport report) =>

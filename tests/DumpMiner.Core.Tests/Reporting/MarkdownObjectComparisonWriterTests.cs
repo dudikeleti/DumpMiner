@@ -25,7 +25,8 @@ public sealed class MarkdownObjectComparisonWriterTests
         Assert.Contains("- Result: 2 differences (same type), 1 not compared because the dump lacks their memory or the fields of a struct are not listed", markdown, StringComparison.Ordinal);
         Assert.Contains("| \\_buffer | 0x10 (System.Byte\\[\\]) | 0x20 (System.Byte\\[\\]) | no |", markdown, StringComparison.Ordinal);
         Assert.Contains("| \\_count | 3 | (none) | no |", markdown, StringComparison.Ordinal);
-        Assert.Contains("| \\_inner (of Shop.Base) | (struct) | (struct) | unknown |", markdown, StringComparison.Ordinal);
+        const string Deep = "(struct nested 4 levels deep: the fields of structs are listed 3 levels deep)";
+        Assert.Contains($"| \\_inner (of Shop.Base) | {Deep} | {Deep} | unknown |", markdown, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -37,17 +38,22 @@ public sealed class MarkdownObjectComparisonWriterTests
             new(9, Element(9, "1"), null, false),
         ];
 
-        string markdown = Write(Comparison("System.Byte[]", "System.Byte[]") with
+        ObjectComparison comparison = Comparison("System.Byte[]", "System.Byte[]") with
         {
             Compared = ComparedContent.Elements,
             Equal = false,
             Differences = 40,
             NotCompared = 0,
-            Elements = new ElementComparison(10, 9, 12, items),
-        });
+            Elements = new ElementComparison(10, 9, 40, 0, true, 12, items),
+        };
+        string markdown = Write(comparison);
+        string whole = Write(comparison with { Elements = new ElementComparison(10, 9, 2, 0, false, null, items) });
+        string later = Write(comparison with { Elements = new ElementComparison(10, 9, 40, 5, true, 12, items) });
 
         Assert.Contains("The left array has 10 elements, the right 9.", markdown, StringComparison.Ordinal);
-        Assert.Contains("Elements that differ, 3 to 9; more from index 12:", markdown, StringComparison.Ordinal);
+        Assert.Contains("Elements that differ, 1 to 2 of 40, at indexes 3 to 9; more from index 12:", markdown, StringComparison.Ordinal);
+        Assert.Contains("Elements that differ, 3 to 9:", whole, StringComparison.Ordinal);
+        Assert.Contains("Elements that differ, 6 to 7 of 40, at indexes 3 to 9; more from index 12:", later, StringComparison.Ordinal);
         Assert.Contains("| 3 | 0 | 7 | no |", markdown, StringComparison.Ordinal);
         Assert.Contains("| 9 | 1 | (none) | no |", markdown, StringComparison.Ordinal);
     }
@@ -89,6 +95,7 @@ public sealed class MarkdownObjectComparisonWriterTests
         Offset = 8,
         Token = null,
         Kind = kind ?? (address is null ? ObjectValueKind.Value : ObjectValueKind.Reference),
+        StructNote = kind == ObjectValueKind.Struct ? StructNote.TooDeep : null,
         Value = value,
         EnumMember = null,
         Address = address,
@@ -96,7 +103,7 @@ public sealed class MarkdownObjectComparisonWriterTests
     };
 
     private static ArrayElement Element(int index, string value) =>
-        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null };
+        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null, StructNote = null };
 
     private static string Write(ObjectComparison comparison)
     {

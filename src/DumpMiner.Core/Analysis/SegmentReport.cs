@@ -52,14 +52,10 @@ public sealed record SegmentReport
     public required IReadOnlyList<SegmentKindTotal> Kinds { get; init; }
 
     /// <summary>
-    /// Where <see cref="Segments"/> are among all the segments: <c>total</c> counts them all, <c>skip</c> those before the
-    /// first one listed, and <c>truncated</c> says whether segments follow those listed. All 0 and false when they were
-    /// not read.
+    /// The segments, by heap, then in the runtime's order: all of them or the page asked for; none when they were not
+    /// read.
     /// </summary>
-    public required ListPage Page { get; init; }
-
-    /// <summary>The segments, by heap, then in the runtime's order, those of the page asked for; empty when they were not read.</summary>
-    public required IReadOnlyList<HeapSegment> Segments { get; init; }
+    public required HeapSegmentList Segments { get; init; }
 
     /// <summary>Reads the segments of the managed heap of an open dump, and lists every one.</summary>
     /// <param name="session">The open dump; it stays open.</param>
@@ -93,8 +89,7 @@ public sealed record SegmentReport
                 Regions = null,
                 Heaps = 0,
                 Kinds = [],
-                Page = new ListPage(0, 0, false),
-                Segments = [],
+                Segments = new HeapSegmentList(0, 0, false, []),
             };
         }
 
@@ -115,8 +110,7 @@ public sealed record SegmentReport
                 .. segments.GroupBy(s => s.Kind).OrderBy(g => g.Key)
                     .Select(g => new SegmentKindTotal(g.Key, g.Count(), g.Sum(s => s.AllocatedBytes), g.Sum(s => s.CommittedBytes), g.Sum(s => s.ReservedBytes))),
             ],
-            Page = new ListPage(segments.Length, 0, false),
-            Segments = segments,
+            Segments = new HeapSegmentList(segments.Length, 0, false, segments),
         };
     }
 
@@ -124,9 +118,9 @@ public sealed record SegmentReport
     /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
     internal SegmentReport PageOf(SegmentOptions options)
     {
-        SegmentOptions.Validate(options);
-        List<HeapSegment> segments = ListPage.Take(Segments, options.Skip, options.Top, out ListPage page);
-        return this with { Page = page, Segments = segments };
+        ArgumentNullException.ThrowIfNull(options);
+        (List<HeapSegment> segments, ListPage page) = ListPage.Take(Segments.Items, options.Skip, options.Top);
+        return this with { Segments = new HeapSegmentList(page.Total, page.Skip, page.Truncated, segments) };
     }
 
     private static HeapSegment Describe(ClrSegment segment) => new()
@@ -178,6 +172,13 @@ public sealed record SegmentOptions
 /// <param name="CommittedBytes">Bytes of memory they have committed.</param>
 /// <param name="ReservedBytes">Bytes of address space they have reserved, the committed ones included.</param>
 public sealed record SegmentKindTotal(SegmentKind Kind, int Count, long AllocatedBytes, long CommittedBytes, long ReservedBytes);
+
+/// <summary>Segments or regions of the managed heap.</summary>
+/// <param name="Total">Number of segments or regions.</param>
+/// <param name="Skip">Number of them before the first one listed; at most <see cref="Total"/>.</param>
+/// <param name="Truncated">Whether segments follow those listed.</param>
+/// <param name="Items">The segments listed.</param>
+public sealed record HeapSegmentList(int Total, int Skip, bool Truncated, IReadOnlyList<HeapSegment> Items);
 
 /// <summary>A segment or region of the managed heap.</summary>
 public sealed record HeapSegment

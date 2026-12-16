@@ -204,7 +204,8 @@
               "managedThreadId": 5,
               "osThreadId": 1235
             }
-          ]
+          ],
+          "state": null
         },
         {
           "lockObject": {
@@ -213,7 +214,8 @@
           },
           "kind": "threading-lock",
           "owner": null,
-          "waiters": []
+          "waiters": [],
+          "state": null
         }
       ]
     },
@@ -243,7 +245,8 @@
       "title": "64 MB in Shop.Cache",
       "name": "retained-bytes",
       "value": 67108864,
-      "unit": "bytes"
+      "unit": "bytes",
+      "objects": null
     },
     "E5": {
       "kind": "gc-state",

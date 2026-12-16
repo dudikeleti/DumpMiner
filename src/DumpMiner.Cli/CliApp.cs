@@ -61,6 +61,9 @@ internal sealed partial class CliApp
     private readonly Func<string, string?> _environment;
     private readonly AnalysisRunner _runner = AnalysisRunner.CreateDefault();
 
+    // The command being run, for the messages of errors that only the top level catches.
+    private string _command = string.Empty;
+
     private CliApp(TextWriter output, TextWriter error, Func<string, string?> environment, CancellationToken cancellationToken)
     {
         _output = output;
@@ -254,16 +257,24 @@ internal sealed partial class CliApp
         FormattedCommand handles = CreateHandles(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand finalizer = CreateFinalizer(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand segments = CreateSegments(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand strings = CreateStrings(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand syncBlocks = CreateSyncBlocks(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand verifyHeap = CreateVerifyHeap(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand outOfMemory = CreateOutOfMemory(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand runtime = CreateRuntime(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand whatIs = CreateWhatIs(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand read = CreateRead(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand exceptions = CreateExceptions(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand threadPool = CreateThreadPool(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand timers = CreateTimers(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand asyncCalls = CreateAsync(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand reproduce = CreateReproduce(dumpArgument, dumpOptions, OpenOptions);
 
         Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
         Command host = CreateHost(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, locks.Command, types.Command, objects.Command, heapObject.Command, compareObjects.Command, stack.Command, method.Command, decompile.Command, metadata.Command, roots.Command, referrers.Command, handles.Command, finalizer.Command, segments.Command, runtime.Command, whatIs.Command, exceptions.Command, reproduce.Command, rules, schema, eval, evalInvestigate.Command, mcp, host, CreateEngine(), CreateRerun() };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, locks.Command, types.Command, objects.Command, heapObject.Command, compareObjects.Command, stack.Command, method.Command, decompile.Command, metadata.Command, roots.Command, referrers.Command, handles.Command, finalizer.Command, segments.Command, strings.Command, syncBlocks.Command, verifyHeap.Command, outOfMemory.Command, runtime.Command, whatIs.Command, read.Command, exceptions.Command, threadPool.Command, timers.Command, asyncCalls.Command, reproduce.Command, rules, schema, eval, evalInvestigate.Command, mcp, host, CreateEngine(), CreateRerun() };
         ParseResult parsed = root.Parse(args);
-        FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, locks, types, objects, heapObject, compareObjects, stack, method, decompile, metadata, roots, referrers, handles, finalizer, segments, runtime, whatIs, exceptions, reproduce];
+        FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, locks, types, objects, heapObject, compareObjects, stack, method, decompile, metadata, roots, referrers, handles, finalizer, segments, strings, syncBlocks, verifyHeap, outOfMemory, runtime, whatIs, read, exceptions, threadPool, timers, asyncCalls, reproduce];
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)
             || GivenMachineFormat(parsed, evalFormatOption) || formatted.Any(c => Given(parsed, c.Json) || GivenMachineFormat(parsed, c.Format));
         if (parsed.Errors.Count > 0)
@@ -275,6 +286,7 @@ internal sealed partial class CliApp
 
         RuleCost MaxCost(ParseResult parse) => parse.GetRequiredValue(maxCostOption) == "stacks" ? RuleCost.Stacks : RuleCost.Heap;
 
+        _command = parsed.CommandResult.Command.Name;
         try
         {
             // DumpMiner's own Ctrl+C handling, in Program, lets a cancelled analysis finish writing its report.
@@ -285,6 +297,11 @@ internal sealed partial class CliApp
                 EnableDefaultExceptionHandler = false,
                 ProcessTerminationTimeout = null,
             });
+        }
+        catch (Exception ex) when (OutOfResources.Error(ex, $"it ran the {_command} command") is { } limit)
+        {
+            _error.WriteLine(ex);
+            return Fail(limit.Code, limit.Message, limit.Hint, json);
         }
         catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
         {
@@ -319,6 +336,7 @@ internal sealed partial class CliApp
         DumpSummary summary;
         try
         {
+            OutOfMemoryHook();
             summary = DumpInspector.Summarize(dump.FullName, options, _cancellationToken);
         }
         catch (Exception ex) when (IsOpenFailure(ex))
@@ -582,7 +600,7 @@ internal sealed partial class CliApp
         _error.WriteLine(series.Count == 0
             ? string.Create(CultureInfo.InvariantCulture, $"{report.Corpus.Analyzed} of {report.Corpus.Cases} cases analysed.")
             : string.Create(CultureInfo.InvariantCulture, $"{report.Corpus.Analyzed} of {report.Corpus.Cases} cases analysed, {report.Series?.Compared ?? 0} of {series.Count} series compared in full."));
-        return report.Cases.All(c => c.Status == AnalysisStatus.Complete) && (report.Series?.Results.All(r => r.Status == AnalysisStatus.Complete) ?? true) ? Success : Incomplete;
+        return report.Cases.All(static c => c.Finished()) && (report.Series?.Results.All(r => r.Status == AnalysisStatus.Complete) ?? true) ? Success : Incomplete;
     }
 
     private int? Save(FileInfo file, string text, bool json) =>
@@ -673,15 +691,34 @@ internal sealed partial class CliApp
     };
 
     private int? CheckInputs(FileInfo dump, DumpOpenOptions options, bool json) =>
-        !dump.Exists ? Fail(ErrorCode.DumpNotFound, $"Dump not found: {dump.FullName}", null, json)
+        !dump.Exists ? NotFound(dump, json)
         : options.DacPath is { } dac && !File.Exists(dac) ? Fail(ErrorCode.DacNotFound, $"DAC not found: {dac}", null, json)
         : null;
 
+    // A folder is not a dump, and the error says so rather than that nothing is there.
+    private int NotFound(FileInfo dump, bool json)
+    {
+        ErrorDetail error = FolderDumps.NotFound(dump.FullName);
+        return Fail(error.Code, error.Message, error.Hint, json);
+    }
+
     private bool IsOpenFailure(Exception ex) => ex is OperationCanceledException ? _cancellationToken.IsCancellationRequested : DumpSession.IsUnreadable(ex);
 
-    private int OpenFailed(FileInfo dump, Exception ex, bool json) => ex is OperationCanceledException
-        ? Fail(ErrorCode.Cancelled, "Cancelled while the dump was being opened.", null, json, Incomplete)
-        : Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json);
+    private int OpenFailed(FileInfo dump, Exception ex, bool json) => ex switch
+    {
+        OperationCanceledException => Fail(ErrorCode.Cancelled, "Cancelled while the dump was being opened.", null, json, Incomplete),
+        DumpFileException file => Fail(file.Code, $"Cannot read {dump.FullName}. {file.Message}", file.Hint, json),
+        _ => Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json),
+    };
+
+    /// <summary>Runs out of memory when the test hook <see cref="EngineProtocol.OutOfMemoryOnVariable"/> names this command.</summary>
+    private void OutOfMemoryHook()
+    {
+        if (_environment(EngineProtocol.OutOfMemoryOnVariable) == _command)
+        {
+            throw new InsufficientMemoryException($"{EngineProtocol.OutOfMemoryOnVariable} asked DumpMiner to run out of memory on {_command}.");
+        }
+    }
 
     private int Fail(ErrorCode code, string message, string? hint, bool json, int exitCode = UsageError)
     {
@@ -835,6 +872,9 @@ internal sealed partial class CliApp
         RuntimeOpenError.DacFetchFailed => "The notes below say which server failed, which file was rejected or which cached copy could not be used. Check the network or proxy, or pass the matching DAC with --dac.",
         RuntimeOpenError.DacSignatureRejected => "If the DAC comes from a trusted source, run again with --no-verify-dac-signature.",
         RuntimeOpenError.DacNotFound => "Pass the DAC of this exact runtime build with --dac, or add the symbol server that publishes it with --symbol-server.",
+        RuntimeOpenError.RuntimeNotIdentified => "The dump is probably damaged. Pass the DAC of the same .NET build with --dac to analyse it anyway.",
+        RuntimeOpenError.DumpTruncated => DumpFileException.TruncatedHint,
+        RuntimeOpenError.NoManagedHeap => "A runtime the process loaded but had not started has no heap; if this one was already running .NET code, the dump lacks or damages its memory: capture it again.",
         _ => null,
     };
 

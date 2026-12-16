@@ -59,6 +59,38 @@ public sealed class McpCompatibilityTests
         });
     }
 
+    // The first page of the CLI's golden range, with contents withheld but for the pointers that something is at.
+    private static MemoryReadView MemoryReadSample(MemoryReadReport range, McpRedactor redactor)
+    {
+        MemoryRow[] rows = [.. range.Rows.Take(2)];
+        string[] named = [.. rows.SelectMany(static r => r.Values).OfType<string>().Where(v => range.Symbols!.Any(s => s.Value == $"0x{v.TrimStart('0')}"))];
+        return new MemoryReadView
+        {
+            SchemaVersion = range.SchemaVersion,
+            Handle = Handle,
+            Status = range.Status,
+            ReasonCode = range.ReasonCode,
+            Address = range.Address,
+            Length = range.Length,
+            Unit = range.Unit,
+            UnitSize = range.UnitSize,
+            HeldBytes = range.HeldBytes,
+            Meanings = redactor.Meanings(range.Meanings),
+            Page = new Page { Total = range.Rows.Count, Truncated = true, NextCursor = "c2" },
+            Rows = redactor.Rows(rows, named),
+            Unreadable = range.Unreadable,
+            Symbols = [.. range.Symbols!.Select(s => s with { Meanings = redactor.Meanings(s.Meanings) })],
+            Notes = range.Notes,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                Next("read_memory", "More rows follow.", ("address", range.Address), ("length", range.Length), ("unit", "pointers"), ("cursor", "c2"), ("maxItems", 2)),
+                Next("get_stack", "The thread's stack.", ("thread", 1)),
+                Next("get_object", "Read the object's fields.", ("address", "0x7f3a2c4e1000")),
+            ],
+        };
+    }
+
     // The CLI's golden document of the same data, which the tool's result pages through.
     private static T CliGolden<T>(string name) =>
         (T)JsonSerializer.Deserialize(RepositoryFiles.ReadText($"{Golden}/{AnalysisReport.CurrentSchemaVersion}/{name}.json"), AnalysisJsonContext.Default.GetTypeInfo(typeof(T))!)!;
@@ -166,8 +198,10 @@ public sealed class McpCompatibilityTests
                     Status = report.Status,
                     ReasonCode = null,
                     Threads = 3,
+                    View = "groups",
                     Page = new Page { Total = 2, Truncated = true, NextCursor = "c1" },
                     Groups = [(ThreadGroupEvidence)redactor.Evidence(report.Evidence["E1"], maxFrames: 2)],
+                    Rows = null,
                     Redactions = redactor.Redactions,
                     Next = [Next("list_threads", "More groups of threads follow.", ("cursor", "c1"), ("maxItems", 1), ("maxFrames", 2))],
                 },
@@ -219,8 +253,8 @@ public sealed class McpCompatibilityTests
                     Page = new Page { Total = 4_096, Truncated = true, NextCursor = "c3" },
                     Objects =
                     [
-                        new HeapObject("0x7f3a1c02d6e8", "Shop.CacheEntry", 48, ObjectGeneration.Gen2),
-                        new HeapObject("0x7f3a1c02d718", "Shop.CacheEntry", 48, ObjectGeneration.Gen2),
+                        new HeapObject("0x7f3a1c02d6e8", "Shop.CacheEntry", 48, ObjectGeneration.Gen2) { Live = true },
+                        new HeapObject("0x7f3a1c02d718", "Shop.CacheEntry", 48, ObjectGeneration.Gen2) { Live = true },
                     ],
                     Redactions = redactor.Redactions,
                     Next =
@@ -270,6 +304,82 @@ public sealed class McpCompatibilityTests
                     ],
                 },
                 McpJsonContext.Default.FinalizerQueueView),
+            "mcp-string-list" => Serialize(
+                new StringListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Thresholds = CliGolden<StringReport>("string-report").Thresholds with { MaxLength = 0 },
+                    Heap = CliGolden<StringReport>("string-report").Heap,
+                    Strings = CliGolden<StringReport>("string-report").Strings,
+                    Page = new Page { Total = 205, Truncated = true, NextCursor = "c2" },
+                    Values = new McpRedactor(includePaths: false, includeExceptionMessages: false).Values(CliGolden<StringReport>("string-report").Values!.Items),
+                    Redactions = redactor.Redactions with { ObjectContents = 2 },
+                    Next =
+                    [
+                        Next("list_strings", "More values follow.", ("liveness", "live"), ("minCount", 2), ("maxLength", 100), ("cursor", "c2"), ("maxItems", 2)),
+                        Next("find_roots", "Find what keeps the first copy of the value that wastes the most bytes alive.", ("address", "0x7f3a2c020a18")),
+                    ],
+                },
+                McpJsonContext.Default.StringListView),
+            "mcp-sync-block-list" => Serialize(
+                new SyncBlockListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Source = SyncBlockSource.DataAccessLibrary,
+                    Total = 3,
+                    Free = 1,
+                    Held = 1,
+                    HeldOnly = false,
+                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    Entries = [.. CliGolden<SyncBlockReport>("sync-block-report").Entries!.Items.Take(2)],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_sync_blocks", "More entries follow.", ("heldOnly", false), ("cursor", "c2"), ("maxItems", 2)),
+                        Next("list_locks", "See which threads wait for the monitors held."),
+                    ],
+                },
+                McpJsonContext.Default.SyncBlockListView),
+            "mcp-heap-verification" => Serialize(
+                new HeapVerificationView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Objects = 1_702,
+                    Segments = 6,
+                    SyncBlocks = 2,
+                    SyncBlockSource = SyncBlockSource.DataAccessLibrary,
+                    Page = new Page { Total = 2, Truncated = false, NextCursor = null },
+                    Corruptions = CliGolden<HeapVerificationReport>("heap-verification-report").Corruptions!.Items,
+                    Redactions = redactor.Redactions,
+                    Next = [Next("what_is", "See what is at the first corrupt object's address.", ("value", "0x7f3a2c0122b8"))],
+                },
+                McpJsonContext.Default.HeapVerificationView),
+            "mcp-out-of-memory" => Serialize(
+                new OutOfMemoryView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Heaps = 1,
+                    Records = CliGolden<OutOfMemoryReport>("out-of-memory-report").Records,
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_segments", "See how much memory each part of the heap had committed."),
+                        Next("get_memory", "See where the process's memory went."),
+                    ],
+                },
+                McpJsonContext.Default.OutOfMemoryView),
             "mcp-segment-list" => Serialize(
                 new SegmentListView
                 {
@@ -282,7 +392,7 @@ public sealed class McpCompatibilityTests
                     Heaps = 1,
                     Kinds = CliGolden<SegmentReport>("segment-report").Kinds,
                     Page = new Page { Total = 7, Truncated = true, NextCursor = "c2" },
-                    Segments = [.. CliGolden<SegmentReport>("segment-report").Segments.Take(2)],
+                    Segments = [.. CliGolden<SegmentReport>("segment-report").Segments.Items.Take(2)],
                     Redactions = redactor.Redactions,
                     Next = [Next("list_segments", "More segments follow.", ("cursor", "c2"), ("maxItems", 2))],
                 },
@@ -317,6 +427,9 @@ public sealed class McpCompatibilityTests
                     Next = [Next("get_method", "The method's IL, exception clauses and native code.", ("address", "0x7f49ac7f7960"))],
                 },
                 McpJsonContext.Default.WhatIsView),
+            "mcp-memory-read-view" => Serialize(
+                MemoryReadSample(CliGolden<MemoryReadReport>("memory-read-report"), redactor),
+                McpJsonContext.Default.MemoryReadView),
             "mcp-exception-list" => Serialize(
                 new ExceptionListView
                 {
@@ -335,6 +448,67 @@ public sealed class McpCompatibilityTests
                     ],
                 },
                 McpJsonContext.Default.ExceptionListView),
+            "mcp-threadpool-view" => Serialize(
+                new ThreadPoolView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Counters = CliGolden<ThreadPoolReport>("threadpool-report").Counters,
+                    Threads = CliGolden<ThreadPoolReport>("threadpool-report").Threads,
+                    Queues = CliGolden<ThreadPoolReport>("threadpool-report").Queues,
+                    QueuedWorkItems = 3,
+                    Callbacks = CliGolden<ThreadPoolReport>("threadpool-report").Callbacks,
+                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    WorkItems = [.. CliGolden<ThreadPoolReport>("threadpool-report").WorkItems!.Items.Take(2)],
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("get_threadpool", "More work items follow.", ("cursor", "c2"), ("maxItems", 2)),
+                        Next("list_threads", "See what the running workers are doing."),
+                    ],
+                },
+                McpJsonContext.Default.ThreadPoolView),
+            "mcp-timer-list" => Serialize(
+                new TimerListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Count = 2,
+                    Periodic = 2,
+                    Queues = CliGolden<TimerReport>("timer-report").Queues,
+                    Callbacks = CliGolden<TimerReport>("timer-report").Callbacks,
+                    Page = new Page { Total = 2, Truncated = true, NextCursor = "c1" },
+                    Timers = [.. CliGolden<TimerReport>("timer-report").Timers!.Items.Take(1)],
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_timers", "More timers follow.", ("cursor", "c1"), ("maxItems", 1)),
+                        Next("get_object", "See the object the first timer's callback runs on.", ("address", "0x7fe131c48fa0")),
+                    ],
+                },
+                McpJsonContext.Default.TimerListView),
+            "mcp-async-list" => Serialize(
+                new AsyncListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Counts = CliGolden<AsyncReport>("async-report").Counts,
+                    Methods = CliGolden<AsyncReport>("async-report").Methods,
+                    Page = new Page { Total = 1, Truncated = false, NextCursor = null },
+                    Chains = CliGolden<AsyncReport>("async-report").Chains!.Items,
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("find_roots", "See what keeps the first chain's first task alive.", ("address", "0x7f16a9c108b0"))],
+                },
+                McpJsonContext.Default.AsyncListView),
             "mcp-object-view" => Serialize(
                 new ObjectView
                 {
@@ -352,10 +526,10 @@ public sealed class McpCompatibilityTests
                     Retained = null,
                     Fields =
                     [
-                        new ObjectField { Name = "Key", DeclaringType = null, Type = null, Offset = 8, Token = "0x04000081", Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
-                        new ObjectField { Name = "_state", DeclaringType = null, Type = "Shop.EntryState", Offset = 24, Token = "0x04000083", Kind = ObjectValueKind.Value, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
-                        new ObjectField { Name = "Created._dateData", DeclaringType = null, Type = "System.UInt64", Offset = 32, Token = "0x04000452", Kind = ObjectValueKind.Value, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
-                        new ObjectField { Name = "_next", DeclaringType = null, Type = null, Offset = 16, Token = "0x04000082", Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "Key", DeclaringType = null, Type = null, Offset = 8, Token = "0x04000081", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
+                        new ObjectField { Name = "_state", DeclaringType = null, Type = "Shop.EntryState", Offset = 24, Token = "0x04000083", Kind = ObjectValueKind.Value, StructNote = null, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
+                        new ObjectField { Name = "Created._dateData", DeclaringType = null, Type = "System.UInt64", Offset = 32, Token = "0x04000452", Kind = ObjectValueKind.Value, StructNote = null, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "_next", DeclaringType = null, Type = null, Offset = 16, Token = "0x04000082", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = null, ObjectType = null },
                     ],
                     Page = null,
                     Elements = null,
@@ -381,7 +555,7 @@ public sealed class McpCompatibilityTests
                     Fields = null,
                     Page = new Page { Total = 1_204, Truncated = true, NextCursor = "c2" },
                     Elements = redactor.Elements(
-                        new ElementComparison(4_096, 4_096, 17,
+                        new ElementComparison(4_096, 4_096, 1_204, 0, true, 17,
                         [
                             new ElementDifference(3, Byte(3, "0"), Byte(3, "128"), false),
                             new ElementDifference(9, Byte(9, "17"), Byte(9, "0"), false),
@@ -411,7 +585,31 @@ public sealed class McpCompatibilityTests
                         StackLimit = null,
                         CurrentException = null,
                     },
+                    ThreadDetails = redactor.Thread(new ThreadDetails
+                    {
+                        ManagedThreadId = 7,
+                        OSThreadId = 1_526,
+                        DebuggerIndex = 9,
+                        Address = "0x55c41f503050",
+                        Name = ".NET TP Worker",
+                        Roles = [ThreadRole.ThreadPoolWorker],
+                        IsAlive = true,
+                        State = "0x3021220",
+                        StateFlags = [ThreadStateBit.LegalToJoin, ThreadStateBit.Background, ThreadStateBit.ClrOwns, ThreadStateBit.FullyInitialized, ThreadStateBit.ThreadPoolWorker, ThreadStateBit.Interruptible],
+                        GcMode = ThreadGcMode.Preemptive,
+                        LockCount = -1,
+                        Apartment = ThreadApartment.None,
+                        IsBackground = true,
+                        CurrentException = null,
+                        StackBase = null,
+                        StackLimit = null,
+                        AllocationContext = new ThreadAllocationContext("0x7f16a9c174f0", "0x7f16a9c19050"),
+                        Domain = "0x55dd81f5a5b0",
+                        StackSignature = "0f1e2d3c4b5a6978",
+                    }),
+                    ThreadNote = null,
                     Page = new Page { Total = 14, Truncated = true, NextCursor = "c1" },
+                    TotalIsLowerBound = false,
                     Frames =
                     [
                         redactor.Frame(new ThreadFrame
@@ -463,10 +661,41 @@ public sealed class McpCompatibilityTests
                             ],
                             Locals = [],
                             VariablesNote = null,
+                            ModuleOffset = null,
+                            Symbol = null,
+                            SymbolOffset = null,
+                            SymbolIsExact = null,
+                            FoundBy = null,
+                            UnwindNote = null,
+                        }),
+                        redactor.Frame(new ThreadFrame
+                        {
+                            Index = 1,
+                            Kind = FrameKind.Native,
+                            Name = "libcoreclr.so+0x3b1e69",
+                            Module = "libcoreclr.so",
+                            InstructionPointer = "0x7f4a11db1e69",
+                            StackPointer = "0x7f3a24ffdd10",
+                            Method = null,
+                            IlOffset = null,
+                            IlOffsetNote = null,
+                            Source = null,
+                            SourceNote = null,
+                            Roots = [],
+                            Arguments = null,
+                            Locals = null,
+                            VariablesNote = null,
+                            ModuleOffset = "0x3b1e69",
+                            Symbol = null,
+                            SymbolOffset = null,
+                            SymbolIsExact = null,
+                            FoundBy = NativeFrameSource.RuntimeFrame,
+                            UnwindNote = null,
                         }),
                     ],
                     RootsNote = null,
                     VariablesNote = null,
+                    NativeFramesNote = null,
                     Redactions = redactor.Redactions,
                     Next = [Next("get_stack", "More frames follow, toward the thread's start.", ("thread", 7), ("cursor", "c1"), ("maxItems", 1))],
                 },
@@ -484,6 +713,19 @@ public sealed class McpCompatibilityTests
                     Next = [],
                 },
                 McpJsonContext.Default.SavedObjectView),
+            "mcp-saved-memory" => Serialize(
+                new SavedMemoryView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Address = "0x7ffd5e3a1f80",
+                    Length = 32,
+                    Unreadable = CliGolden<MemoryReadReport>("memory-read-report").Unreadable,
+                    Saved = redactor.Saved(new SavedMemory("/srv/saved/app-objects/0x7ffd5e3a1f80-32-bytes.bin", 32, 8)),
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.SavedMemoryView),
             "mcp-method-view" => Serialize(
                 new MethodView
                 {
@@ -557,6 +799,7 @@ public sealed class McpCompatibilityTests
                     Decompiler = new DecompilerInfo("ICSharpCode.Decompiler", "11.3.0.10298"),
                     Page = new Page { Total = 14, Truncated = true, NextCursor = "c5" },
                     Code = "public void Refresh(int attempts)\n{\n\ttry\n\t{\n\t\tConsole.WriteLine(\"<withheld>\");",
+                    SequencePoints = [new CodeSequencePoint("0x0600002a", 0, 11, 5, 3, 5, 35)],
                     Notes = ["Neither the dump nor this machine holds the assembly Shop.Pricing, which the module needs, so its types are known only by the names the module gives them, and declarations and code that use them may read less well."],
                     ReadOnThisMachine =
                     [
@@ -605,31 +848,34 @@ public sealed class McpCompatibilityTests
                         Attributes = [new AttributeUse("System.Diagnostics.DebuggerDisplayAttribute", "\"<withheld>\"")],
                         Layout = new MetadataLayout(MetadataLayoutKind.Auto, 0, 0),
                         MethodTable = "0x7f3a80a1c450",
-                        Members = new ListPage(9, 0, true),
-                        Fields =
-                        [
-                            new MetadataField { Token = "0x04000031", Name = "Prefix", Declaration = "public const string Prefix", Constant = "\"<withheld>\"", Offset = null, Attributes = [] },
-                            new MetadataField { Token = "0x04000032", Name = "_value", Declaration = "private byte[] _value", Constant = null, Offset = null, Attributes = [] },
-                        ],
-                        Methods =
-                        [
-                            new MetadataMethod
-                            {
-                                Token = "0x0600002a",
-                                Name = "Refresh",
-                                Declaration = "public void Refresh(int attempts)",
-                                Rva = "0x2104",
-                                Attributes = [],
-                                MethodDesc = "0x7f3a80a1c3d8",
-                                Compiled = true,
-                            },
-                        ],
-                        Properties =
-                        [
-                            new MetadataProperty { Token = "0x17000009", Name = "Size", Declaration = "public int Size { get; }", Getter = "0x0600002c", Setter = null, Attributes = [] },
-                        ],
-                        Events = [],
-                        NestedTypes = [],
+                        Members = new MetadataMembers(
+                            Total: 9,
+                            Skip: 0,
+                            Truncated: true,
+                            Fields:
+                            [
+                                new MetadataField { Token = "0x04000031", Name = "Prefix", Declaration = "public const string Prefix", Constant = "\"<withheld>\"", Offset = null, Attributes = [] },
+                                new MetadataField { Token = "0x04000032", Name = "_value", Declaration = "private byte[] _value", Constant = null, Offset = null, Attributes = [] },
+                            ],
+                            Methods:
+                            [
+                                new MetadataMethod
+                                {
+                                    Token = "0x0600002a",
+                                    Name = "Refresh",
+                                    Declaration = "public void Refresh(int attempts)",
+                                    Rva = "0x2104",
+                                    Attributes = [],
+                                    MethodDesc = "0x7f3a80a1c3d8",
+                                    Compiled = true,
+                                },
+                            ],
+                            Properties:
+                            [
+                                new MetadataProperty { Token = "0x17000009", Name = "Size", Declaration = "public int Size { get; }", Getter = "0x0600002c", Setter = null, Attributes = [] },
+                            ],
+                            Events: [],
+                            NestedTypes: []),
                     },
                     Notes = [],
                     Redactions = redactor.Redactions with { ObjectContents = 2 },
@@ -665,6 +911,32 @@ public sealed class McpCompatibilityTests
                             ],
                             OmittedAfter = null,
                             Signature = "05a8be1074ad9528",
+                            Thread = null,
+                            StackSlots = null,
+                            StackSlotsNote = null,
+                        },
+                        new RootPath
+                        {
+                            Root = new PathRoot { Kind = RootKind.Stack, Name = "stack of thread 4" },
+                            Length = 1,
+                            Steps = [new PathStep { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry", Field = null }],
+                            OmittedAfter = null,
+                            Signature = "9c696bb08c07918e",
+                            Thread = new ThreadRef { ManagedThreadId = 4, OSThreadId = 0x6d5 },
+                            StackSlots =
+                            [
+                                new StackRootSlot
+                                {
+                                    FrameIndex = 4,
+                                    Frame = "Shop.Ledger.Transfer",
+                                    Method = new MethodRef { Name = "Shop.Ledger.Transfer", Signature = "Shop.Ledger.Transfer(Shop.Account, Shop.Account)", Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f2baa738bd0" },
+                                    StackPointer = "0x7f1eee119b10",
+                                    InstructionPointer = "0x7f2baa0b4492",
+                                    Root = new StackRoot("0x7f1eee119b80", "rbp-0x30", new ObjectRef { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false),
+                                    Length = 1,
+                                },
+                            ],
+                            StackSlotsNote = null,
                         },
                     ],
                     Redactions = redactor.Redactions,
@@ -781,8 +1053,8 @@ public sealed class McpCompatibilityTests
                     Cuts = [new WhatIfCut("owner:05a8be1074ad9528", 1)],
                     Before = new HeapTotals(LiveObjects: 1_200_000, LiveBytes: 96_000_000),
                     After = new HeapTotals(LiveObjects: 1_148_000, LiveBytes: 32_000_000),
-                    Freed = new FreedObjects(52_000, 64_000_000, new FreedTypes(3, true, [new FreedType("System.Byte[]", 1_998, 61_000_000), new FreedType("Shop.CacheEntry", 50_000, 2_400_000)])),
-                    Owners = new RetainedOwners("dumpminer-owner-1", 1, false,
+                    Freed = new FreedObjects(52_000, 64_000_000, new FreedTypes(3, 0, true, [new FreedType("System.Byte[]", 1_998, 61_000_000), new FreedType("Shop.CacheEntry", 50_000, 2_400_000)])),
+                    Owners = new RetainedOwners("dumpminer-owner-1", 1, 0, false,
                     [
                         new RetainedOwner(
                             "1b7c0e5f2a9d4c61",
@@ -881,7 +1153,7 @@ public sealed class McpCompatibilityTests
         new() { Category = category, Bytes = bytes, Count = count, FreeBytes = freeBytes, WrittenBytes = null, MissingBytes = null, Children = children ?? [] };
 
     private static ArrayElement Byte(int index, string value) =>
-        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null };
+        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null, StructNote = null };
 
     private static NextCall Next(string tool, string reason, params (string Name, JsonNode? Value)[] arguments)
     {

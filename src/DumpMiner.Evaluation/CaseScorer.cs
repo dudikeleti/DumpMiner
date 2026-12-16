@@ -85,8 +85,9 @@ internal static class CaseScorer
     };
 
     /// <summary>
-    /// Whether a rule's run on a dump is scored: the rule decided, failed or was cancelled. A rule that does not apply
-    /// or was not selected says nothing about the dump, and neither does an outcome this version does not know.
+    /// Whether a rule's run on a dump is scored: the rule decided, failed or was cancelled. A rule that does not apply,
+    /// could not decide or was not selected says nothing about the dump, and neither does an outcome this version does
+    /// not know.
     /// </summary>
     public static bool Applies(RuleOutcome outcome) =>
         outcome is RuleOutcome.Found or RuleOutcome.RuledOut or RuleOutcome.Failed or RuleOutcome.Cancelled;
@@ -151,9 +152,9 @@ internal static class CaseScorer
         HashSet<(string RuleId, int Tolerated)> toleratedHits)
     {
         int truePositives = hits.Count(h => h.RuleId == rule.RuleId);
-        int falseNegatives = labels.Expected.Count(e => e.Problem == rule.Problem) - truePositives;
+        int falseNegatives = Missed(labels.Expected, rule, hits);
         int toleratedFound = toleratedHits.Count(h => h.RuleId == rule.RuleId);
-        int toleratedMissed = labels.Tolerated.Count(t => t.Problem == rule.Problem) - toleratedFound;
+        int toleratedMissed = Missed(labels.Tolerated, rule, toleratedHits);
         var own = findings.Where(f => f.RuleId == rule.RuleId).ToList();
         return new Counts
         {
@@ -167,5 +168,23 @@ internal static class CaseScorer
             RuledOutWrongly = rule.Outcome == RuleOutcome.RuledOut ? falseNegatives + toleratedMissed : 0,
             Failures = rule.Outcome is RuleOutcome.Failed or RuleOutcome.Cancelled ? 1 : 0,
         };
+    }
+
+    /// <summary>
+    /// Labels of the rule's problem that no rule found. Rules of one problem look for different causes of it, such as a
+    /// collection that only grows and a cache without a size limit, so a label that another of them found is not a miss of this one.
+    /// </summary>
+    private static int Missed(IReadOnlyList<LabelledFinding> labels, RuleRun rule, HashSet<(string RuleId, int Label)> found)
+    {
+        int missed = 0;
+        for (int i = 0; i < labels.Count; i++)
+        {
+            if (labels[i].Problem == rule.Problem && !found.Any(h => h.Label == i))
+            {
+                missed++;
+            }
+        }
+
+        return missed;
     }
 }

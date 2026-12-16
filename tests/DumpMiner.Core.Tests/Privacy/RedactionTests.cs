@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
 using DumpMiner.Privacy;
+using DumpMiner.Tests.Analysis;
 
 namespace DumpMiner.Tests.Privacy;
 
@@ -72,5 +74,38 @@ public sealed class RedactionTests
         Assert.Equal("ok", (string?)node["list"]![0]);
         Assert.Equal("at <path>", (string?)node["list"]![1]!["inner"]);
         Assert.Equal(3, (int)node["n"]!);
+    }
+
+    [Fact]
+    public void The_message_given_to_FailFast_is_withheld_from_the_finding_that_quotes_it_and_from_the_verdict()
+    {
+        AnalysisReport report = SampleReport.WithFailFast();
+
+        Finding finding = Redaction.WithoutProgramText(report.Findings[^1], report.Evidence, out int withheld);
+        Verdict verdict = Redaction.WithoutProgramText(report.Verdict, report.Findings, report.Evidence, out bool verdictWithheld);
+
+        const string expected = "Thread 4 ended the process: Shop.Ledger.Post called Environment.FailFast with the message \"(message withheld)\".";
+        Assert.Equal(expected, finding.Message.Text);
+        Assert.Equal(["4", "Shop.Ledger.Post", Redaction.MessagePlaceholder], finding.Message.Arguments.Select(a => a.Text));
+        Assert.Equal(1, withheld);
+        Assert.Equal(expected, verdict.Text);
+        Assert.True(verdictWithheld);
+    }
+
+    [Fact]
+    public void A_finding_that_quotes_no_text_of_the_program_is_kept_as_it_is()
+    {
+        AnalysisReport report = SampleReport.WithFailFast();
+        Finding quoting = report.Findings[^1];
+
+        // The same words, cited from evidence that does not hold them as the program's message.
+        Finding other = quoting with { Message = quoting.Message with { Arguments = [.. quoting.Message.Arguments.Select(a => a with { EvidenceId = "E1" })] } };
+
+        Assert.Same(report.Findings[0], Redaction.WithoutProgramText(report.Findings[0], report.Evidence, out int none));
+        Assert.Same(other, Redaction.WithoutProgramText(other, report.Evidence, out int notQuoted));
+        Assert.Equal((0, 0), (none, notQuoted));
+        Verdict verdict = SampleReport.Create().Verdict;
+        Assert.Same(verdict, Redaction.WithoutProgramText(verdict, report.Findings, report.Evidence, out bool withheld));
+        Assert.False(withheld);
     }
 }

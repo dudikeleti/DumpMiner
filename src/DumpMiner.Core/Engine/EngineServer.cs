@@ -38,7 +38,13 @@ public sealed class EngineServer : IDisposable
     private HandleTable? _handles;
     private FinalizationQueues? _finalizer;
     private SegmentReport? _segments;
+    private SyncBlockTable? _syncBlocks;
+    private HeapVerification? _verification;
+    private OutOfMemoryReport? _outOfMemory;
     private HeapExceptions? _exceptions;
+    private ThreadPoolSnapshot? _threadPool;
+    private TimerSnapshot? _timers;
+    private AsyncSnapshot? _async;
     private RootIndex? _roots;
     private (JsonElement Id, CancellationTokenSource Cancellation)? _current;
 
@@ -235,6 +241,11 @@ public sealed class EngineServer : IDisposable
 
         try
         {
+            if (_environment(EngineProtocol.OutOfMemoryOnVariable) == method)
+            {
+                throw new InsufficientMemoryException($"{EngineProtocol.OutOfMemoryOnVariable} asked the engine to run out of memory on {method}.");
+            }
+
             switch (method)
             {
                 case EngineProtocol.Initialize:
@@ -264,6 +275,18 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Objects:
                     await _rpc.WriteResultAsync(id, ListObjects(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ObjectListOptions), cancellationToken), AnalysisJsonContext.Default.ObjectListReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Strings:
+                    await _rpc.WriteResultAsync(id, CountStrings(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.StringOptions), cancellationToken), AnalysisJsonContext.Default.StringReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.SyncBlocks:
+                    await _rpc.WriteResultAsync(id, ListSyncBlocks(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.SyncBlockOptions)), AnalysisJsonContext.Default.SyncBlockReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.VerifyHeap:
+                    await _rpc.WriteResultAsync(id, VerifyHeap(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.HeapVerificationOptions), cancellationToken), AnalysisJsonContext.Default.HeapVerificationReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.OutOfMemory:
+                    await _rpc.WriteResultAsync(id, _outOfMemory ??= OutOfMemoryReport.Read(SessionOrFail()), AnalysisJsonContext.Default.OutOfMemoryReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Handles:
                     await _rpc.WriteResultAsync(id, ListHandles(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.HandleOptions), cancellationToken), AnalysisJsonContext.Default.HandleReport).ConfigureAwait(false);
                     break;
@@ -275,6 +298,15 @@ public sealed class EngineServer : IDisposable
                     break;
                 case EngineProtocol.Exceptions:
                     await _rpc.WriteResultAsync(id, ListExceptions(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ExceptionListOptions), cancellationToken), AnalysisJsonContext.Default.ExceptionListReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.ThreadPool:
+                    await _rpc.WriteResultAsync(id, ReadThreadPool(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ThreadPoolOptions), cancellationToken), AnalysisJsonContext.Default.ThreadPoolReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Timers:
+                    await _rpc.WriteResultAsync(id, ListTimers(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.TimerOptions), cancellationToken), AnalysisJsonContext.Default.TimerReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Async:
+                    await _rpc.WriteResultAsync(id, ListAsync(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.AsyncOptions), cancellationToken), AnalysisJsonContext.Default.AsyncReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.ReadObject:
                     await _rpc.WriteResultAsync(id, ReadObject(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
@@ -299,6 +331,9 @@ public sealed class EngineServer : IDisposable
                     break;
                 case EngineProtocol.WhatIs:
                     await _rpc.WriteResultAsync(id, WhatIs(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.WhatIsRequest), cancellationToken), AnalysisJsonContext.Default.WhatIsReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.ReadMemory:
+                    await _rpc.WriteResultAsync(id, ReadMemory(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MemoryReadRequest), cancellationToken), AnalysisJsonContext.Default.MemoryReadReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
@@ -346,6 +381,10 @@ public sealed class EngineServer : IDisposable
         {
             await Fail(id, ErrorCode.DumpNotFound, $"Dump not found: {ex.FileName ?? ex.Message}").ConfigureAwait(false);
         }
+        catch (DumpFileException ex) when (method == EngineProtocol.Open)
+        {
+            await Fail(id, ex.Code, ex.Message, ex.Hint).ConfigureAwait(false);
+        }
         catch (Exception ex) when (method == EngineProtocol.Open && DumpSession.IsUnreadable(ex))
         {
             await Fail(id, ErrorCode.DumpUnreadable, $"Cannot read the dump: {ex.Message}").ConfigureAwait(false);
@@ -354,6 +393,11 @@ public sealed class EngineServer : IDisposable
         {
             // A damaged part of an open dump, found while it is read; before the next catch, to keep ClrMD's message.
             await Fail(id, ErrorCode.DumpUnreadable, $"Cannot read the dump: {ex.Message}").ConfigureAwait(false);
+        }
+        catch (Exception ex) when (OutOfResources.Error(ex, $"it worked on the {method} request") is { } limit)
+        {
+            _log.WriteLine($"The {method} request ran out of resources: {ex}");
+            await Fail(id, limit.Code, limit.Message, limit.Hint).ConfigureAwait(false);
         }
         catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
         {
@@ -391,8 +435,10 @@ public sealed class EngineServer : IDisposable
         {
             session = DumpSession.Open(request.Path, options, cancellationToken);
         }
-        catch (ArgumentException ex) when (ex is not ArgumentNullException)
+        catch (ArgumentException ex) when (ex is not ArgumentNullException && DumpSession.ClrMDFailure(ex) is null)
         {
+            // A bad path; the same exception from ClrMD, such as for two entries of a damaged core's auxiliary vector
+            // with one type, is a dump that cannot be read.
             throw new JsonRpcParamsException(ex.Message);
         }
 
@@ -425,7 +471,13 @@ public sealed class EngineServer : IDisposable
         _handles = null;
         _finalizer = null;
         _segments = null;
+        _syncBlocks = null;
+        _verification = null;
+        _outOfMemory = null;
         _exceptions = null;
+        _threadPool = null;
+        _timers = null;
+        _async = null;
     }
 
     // A host pages through the groups with one request per page, so the stacks are read once per dump.
@@ -452,18 +504,55 @@ public sealed class EngineServer : IDisposable
             throw new JsonRpcParamsException("skip, top and minBytes must be 0 or more.");
         }
 
+        if (options.Generation is ObjectGeneration.Unknown)
+        {
+            throw new JsonRpcParamsException("generation must be gen0, gen1, gen2, large, pinned or frozen.");
+        }
+
         return Heap().Types(options, cancellationToken);
     }
 
     private ObjectListReport ListObjects(ObjectListOptions options, CancellationToken cancellationToken)
     {
-        if (options.Type is { Length: 0 } || (options.Type is null && options.MinBytes <= 0) || options.MinBytes < 0 || options.Skip < 0 || options.Top < 0)
+        try
         {
-            throw new JsonRpcParamsException("type must name a type, minBytes must be above 0 without one, and minBytes, skip and top must be 0 or more.");
+            ObjectListOptions.Validate(options);
+        }
+        catch (ArgumentException e)
+        {
+            throw new JsonRpcParamsException(
+                $"Name a type, or a method table as {ObjectReport.AddressFormat}, or a minBytes above 0; not a type and a method table; maxBytes at least minBytes; minBytes, skip and top 0 or more; a generation of gen0, gen1, gen2, large, pinned or frozen. {e.Message}");
         }
 
         return Heap().Objects(options, cancellationToken);
     }
+
+    // The strings are counted once per liveness, the sync block table read and the heap checked once per dump; every
+    // request pages through them with its own options.
+    private StringReport CountStrings(StringOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        if (options.MinCount < 1 || options.MaxLength is < 0 or > StringOptions.MaxMaxLength)
+        {
+            throw new JsonRpcParamsException(string.Create(CultureInfo.InvariantCulture, $"minCount must be 1 or more, and maxLength from 0 to {StringOptions.MaxMaxLength}."));
+        }
+
+        return Heap().Strings(options, cancellationToken);
+    }
+
+    private SyncBlockReport ListSyncBlocks(SyncBlockOptions options)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        return SyncBlockTable().Report(options);
+    }
+
+    private HeapVerificationReport VerifyHeap(HeapVerificationOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        return (_verification ??= HeapVerification.Take(SessionOrFail(), SyncBlockTable(), cancellationToken)).Report(options);
+    }
+
+    private SyncBlockTable SyncBlockTable() => _syncBlocks ??= Analysis.SyncBlockTable.Read(SessionOrFail());
 
     // The handle table, the finalization queues and the exceptions are each read once per dump, and every request pages
     // through them with its own filters.
@@ -489,6 +578,46 @@ public sealed class EngineServer : IDisposable
         ThrowIfNegativePage(options.Skip, options.Top);
         DumpSession session = SessionOrFail();
         return (_exceptions ??= OrResourceLimit(() => HeapExceptions.Take(session, cancellationToken))).Report(options);
+    }
+
+    // The thread pool, the timers and the async chains are each read once per dump, and every request pages through them.
+    private ThreadPoolReport ReadThreadPool(ThreadPoolOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        if (options.Queue == WorkQueueKind.Unknown)
+        {
+            throw new JsonRpcParamsException("queue must name a queue of the thread pool.");
+        }
+
+        return (_threadPool ??= ThreadPoolSnapshot.Take(SessionOrFail(), cancellationToken)).Report(options);
+    }
+
+    private TimerReport ListTimers(TimerOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        if (options.Kind == TimerKind.Unknown)
+        {
+            throw new JsonRpcParamsException("kind must name a kind of timer.");
+        }
+
+        return (_timers ??= TimerSnapshot.Take(SessionOrFail(), cancellationToken)).Report(options);
+    }
+
+    private AsyncReport ListAsync(AsyncOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        if (options.MaxFrames < 0)
+        {
+            throw new JsonRpcParamsException("maxFrames must be 0 or more.");
+        }
+
+        if (options.Address is { } address && !ObjectReport.TryParseAddress(address, out _))
+        {
+            throw new JsonRpcParamsException($"address must be {ObjectReport.AddressFormat}.");
+        }
+
+        DumpSession session = SessionOrFail();
+        return (_async ??= OrResourceLimit(() => AsyncSnapshot.Take(session, cancellationToken))).Report(options);
     }
 
     private static void ThrowIfNegativePage(int skip, int top)
@@ -554,9 +683,17 @@ public sealed class EngineServer : IDisposable
             throw new JsonRpcParamsException("skip and top must be 0 or more.");
         }
 
+        if ((request.Thread is null) == (request.OSThread is null))
+        {
+            throw new JsonRpcParamsException("Give either thread or osThread.");
+        }
+
         try
         {
-            return StackReport.Read(SessionOrFail(), request.Thread, new StackOptions { Skip = request.Skip, Top = request.Top }, cancellationToken);
+            var options = new StackOptions { Skip = request.Skip, Top = request.Top };
+            return request.Thread is { } managed
+                ? StackReport.Read(SessionOrFail(), managed, options, cancellationToken)
+                : StackReport.ReadOSThread(SessionOrFail(), request.OSThread!.Value, options, cancellationToken);
         }
         catch (UnknownThreadException ex)
         {
@@ -596,13 +733,13 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownMethodException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, ex.InDynamicMethod ? null : MethodReport.AddressHint));
         }
         catch (UnknownTypeException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint));
         }
-        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
         }
@@ -630,13 +767,13 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownMethodException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, ex.InDynamicMethod ? null : MethodReport.AddressHint));
         }
         catch (UnknownTypeException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint));
         }
-        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
         }
@@ -657,7 +794,7 @@ public sealed class EngineServer : IDisposable
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, ex.Hint ?? RuntimeReport.TypeHint));
         }
-        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
         }
@@ -669,6 +806,32 @@ public sealed class EngineServer : IDisposable
         {
             return WhatIsReport.Read(SessionOrFail(), request.Value, cancellationToken);
         }
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
+        {
+            throw new JsonRpcParamsException(ex.Message);
+        }
+    }
+
+    private MemoryReadReport ReadMemory(MemoryReadRequest request, CancellationToken cancellationToken)
+    {
+        ulong address = AddressOf(request.Address);
+        if (request.Save is { } save && !Path.IsPathFullyQualified(save.Path))
+        {
+            throw new JsonRpcParamsException("save.path must be a full path: the engine's working folder is not the host's.");
+        }
+
+        try
+        {
+            return MemoryReadReport.Read(SessionOrFail(), address, new MemoryReadOptions { Length = request.Length, Unit = request.Unit, Save = request.Save }, cancellationToken);
+        }
+        catch (UnreadableMemoryException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, ex.Message, "Set fillUnreadable to write zeros for the bytes the dump does not hold, or save a range it holds."));
+        }
+        catch (ObjectSaveException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, ex.Message));
+        }
         catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
         {
             throw new JsonRpcParamsException(ex.Message);
@@ -679,12 +842,13 @@ public sealed class EngineServer : IDisposable
     private RootPathReport FindRoots(RootsRequest request, CancellationToken cancellationToken)
     {
         ulong address = AddressOf(request.Address);
-        if (request.MaxPaths < 0 || request.MaxSteps < 0)
+        if (request.Skip < 0 || request.MaxPaths < 0 || request.MaxSteps < 0)
         {
-            throw new JsonRpcParamsException("maxPaths and maxSteps must be 0 or more.");
+            throw new JsonRpcParamsException("skip, maxPaths and maxSteps must be 0 or more.");
         }
 
-        return SearchReferences(address, index => index.Find(address, new RootPathOptions { MaxPaths = request.MaxPaths, MaxSteps = request.MaxSteps }, cancellationToken), cancellationToken);
+        var options = new RootPathOptions { Skip = request.Skip, MaxPaths = request.MaxPaths, MaxSteps = request.MaxSteps };
+        return SearchReferences(address, index => index.Find(address, options, cancellationToken), cancellationToken);
     }
 
     private ReferrerReport FindReferrers(ReferrersRequest request, CancellationToken cancellationToken)
@@ -699,7 +863,8 @@ public sealed class EngineServer : IDisposable
         return SearchReferences(address, index => index.Referrers(address, options, cancellationToken), cancellationToken);
     }
 
-    // Roots and referrers share one index of who references each live object, built by the first of them.
+    // Roots and referrers share one index of who references each live object, built by the first of them; a heap that
+    // cannot be measured gets an index that says why.
     private T SearchReferences<T>(ulong address, Func<RootIndex, T> search, CancellationToken cancellationToken)
     {
         DumpSession session = SessionOrFail();
@@ -707,13 +872,8 @@ public sealed class EngineServer : IDisposable
         {
             return OrResourceLimit(() =>
             {
-                if (_roots is null)
-                {
-                    RootIndex.ThrowIfNoObjectAt(session, address);
-                    _roots = RootIndex.Build(session, cancellationToken);
-                }
-
-                return search(_roots);
+                RootIndex.ThrowIfNoObjectAt(session, address);
+                return search(RetainedAnalysis.Shortfall(session) is null ? Heap().Roots(cancellationToken) : _roots ??= RootIndex.Build(session, cancellationToken));
             });
         }
         catch (UnknownObjectException ex)
@@ -724,12 +884,11 @@ public sealed class EngineServer : IDisposable
 
     private RetainedReport MeasureRetained(RetainedOptions options, CancellationToken cancellationToken)
     {
-        ThrowIfNegative(options.Top, options.MinBytes);
+        ThrowIfNegative(options.Skip, options.Top, options.MinBytes);
         HeapMeasurements heap = Heap();
         return OrResourceLimit(() => heap.Retained(options, cancellationToken));
     }
 
-    // Each request measures the heap again: the graph depends on the cuts.
     private ReproduceReport Reproduce(ReproduceRequest request, CancellationToken cancellationToken)
     {
         if (request.TimeLimitSeconds is < 1 or > 3600)
@@ -778,9 +937,10 @@ public sealed class EngineServer : IDisposable
         }
     }
 
+    // The cuts come off the kept graph: only the dominators of the heap without them are computed for each request.
     private WhatIfReport MeasureWhatIf(WhatIfRequest request, CancellationToken cancellationToken)
     {
-        ThrowIfNegative(request.Top, request.MinBytes);
+        ThrowIfNegative(request.Skip, request.Top, request.MinBytes);
         if (request.Cuts is not { Count: > 0 } texts || texts.Any(string.IsNullOrWhiteSpace))
         {
             throw new JsonRpcParamsException("cuts lists no cut or an empty one.");
@@ -795,7 +955,10 @@ public sealed class EngineServer : IDisposable
         DumpSession session = SessionOrFail();
         try
         {
-            return OrResourceLimit(() => WhatIfAnalysis.Measure(session, cuts, new RetainedOptions { Top = request.Top, MinBytes = request.MinBytes }, cancellationToken));
+            var options = new RetainedOptions { Skip = request.Skip, Top = request.Top, MinBytes = request.MinBytes };
+            return OrResourceLimit(() => RetainedAnalysis.Shortfall(session) is null
+                ? Heap().WhatIf(cuts, options, cancellationToken)
+                : WhatIfAnalysis.Measure(session, cuts, options, cancellationToken));
         }
         catch (UnmatchedCutException ex)
         {
@@ -827,11 +990,11 @@ public sealed class EngineServer : IDisposable
         }
     }
 
-    private static void ThrowIfNegative(int top, long minBytes)
+    private static void ThrowIfNegative(int skip, int top, long minBytes)
     {
-        if (top < 0 || minBytes < 0)
+        if (skip < 0 || top < 0 || minBytes < 0)
         {
-            throw new JsonRpcParamsException("top and minBytes must be 0 or more.");
+            throw new JsonRpcParamsException("skip, top and minBytes must be 0 or more.");
         }
     }
 
@@ -862,7 +1025,7 @@ public sealed class EngineServer : IDisposable
         IEnumerable<AnalysisUpdate> updates;
         try
         {
-            updates = _runner.Run(session, options, cancellationToken);
+            updates = _runner.Run(session, Heap(), options, cancellationToken);
         }
         catch (ArgumentException ex)
         {

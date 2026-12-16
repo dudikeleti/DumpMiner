@@ -207,8 +207,7 @@ public sealed class HandleTable
         List<GCHandleEntry> kept = [.. _handles.Where(h =>
             (options.Kinds.Count == 0 || options.Kinds.Contains(h.Kind)) &&
             (options.Type is null || string.Equals(h.Target?.Type, options.Type, StringComparison.Ordinal)))];
-        int skip = Math.Min(options.Skip, kept.Count);
-        int count = options.Top == 0 ? kept.Count - skip : Math.Min(options.Top, kept.Count - skip);
+        ListPage page = ListPage.Of(kept.Count, options.Skip, options.Top);
         return new HandleReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -217,7 +216,7 @@ public sealed class HandleTable
             Status = RetainedAnalysis.StatusOf(_dump, measured: read),
             ReasonCode = _reason,
             Kinds = [.. _handles.GroupBy(h => h.Kind).Select(g => new HandleKindCount(g.Key, g.Count())).OrderByDescending(k => k.Count).ThenBy(k => k.Kind)],
-            Handles = read ? new HandleList(kept.Count, skip, skip + count < kept.Count, kept.GetRange(skip, count)) : null,
+            Handles = read ? new HandleList(page.Total, page.Skip, page.Truncated, kept.GetRange(page.Skip, page.Count)) : null,
         };
     }
 

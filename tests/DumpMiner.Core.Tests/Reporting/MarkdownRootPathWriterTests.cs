@@ -22,9 +22,12 @@ public sealed class MarkdownRootPathWriterTests
             Steps = [Step("0x10", "Shop.Cache", null), Step("0x30", "Shop.Node", "_next"), Step("0x40", "Shop.CacheEntry", "_value")],
             OmittedAfter = 1,
             Signature = "05a8be1074ad9528",
+            Thread = null,
+            StackSlots = null,
+            StackSlotsNote = null,
         };
 
-        string markdown = Write(Report(Entry, live: true, new RootPaths(3, Truncated: true, [path])));
+        string markdown = Write(Report(Entry, live: true, new RootPaths(3, Skip: 0, Truncated: true, [path])));
 
         Assert.Contains("- Live: yes, 3 roots reach it; the 1 nearest are shown.", markdown, StringComparison.Ordinal);
         Assert.Contains("## 1. static field Shop.Cache.Entries, 4 steps\n\n1. Shop.Cache at 0x10\n- (1 step left out)\n3. Shop.Node at 0x30, referenced by field \\_next\n4. Shop.CacheEntry at 0x40, referenced by field \\_value\n", markdown.ReplaceLineEndings("\n"), StringComparison.Ordinal);
@@ -32,16 +35,78 @@ public sealed class MarkdownRootPathWriterTests
     }
 
     [Fact]
+    public void A_later_page_numbers_its_roots_on_from_those_before_it()
+    {
+        RootPath path = new()
+        {
+            Root = new PathRoot { Kind = RootKind.StaticField, Name = "Shop.Cache.Entries" },
+            Length = 1,
+            Steps = [Step("0x40", "Shop.CacheEntry", null)],
+            OmittedAfter = null,
+            Signature = "05a8be1074ad9528",
+            Thread = null,
+            StackSlots = null,
+            StackSlotsNote = null,
+        };
+
+        string markdown = Write(Report(Entry, live: true, new RootPaths(12, Skip: 10, Truncated: true, [path])));
+        string past = Write(Report(Entry, live: true, new RootPaths(12, Skip: 12, Truncated: false, [])));
+
+        Assert.Contains("- Live: yes, 12 roots reach it; roots 11 to 11, nearest first, are shown.", markdown, StringComparison.Ordinal);
+        Assert.Contains("## 11. static field Shop.Cache.Entries, 1 step", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Live: yes, 12 roots reach it; none is shown after the 12 nearest.", past, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_object_no_root_reaches_is_garbage_unless_it_is_frozen()
     {
-        string garbage = Write(Report(Entry, live: false, new RootPaths(0, Truncated: false, [])) with { UnscannedThreadStacks = 2 });
-        string frozen = Write(Report(Entry with { Generation = ObjectGeneration.Frozen }, live: false, new RootPaths(0, Truncated: false, [])));
+        string garbage = Write(Report(Entry, live: false, new RootPaths(0, Skip: 0, Truncated: false, [])) with { UnscannedThreadStacks = 2 });
+        string frozen = Write(Report(Entry with { Generation = ObjectGeneration.Frozen }, live: false, new RootPaths(0, Skip: 0, Truncated: false, [])));
 
         Assert.Contains("- Live: no. No root reaches it: it is garbage, which a collection of its generation frees, after running its finalizer if it has one.", garbage, StringComparison.Ordinal);
         Assert.Contains("- Unscanned threads: 2.", garbage, StringComparison.Ordinal);
         Assert.Contains("- Live: no root reaches it, but it is in a frozen segment, which the garbage collector never frees.", frozen, StringComparison.Ordinal);
         Assert.DoesNotContain("## ", garbage, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void A_stack_root_lists_each_slot_of_its_frames_and_says_the_stack_counts_once()
+    {
+        RootPath path = new()
+        {
+            Root = new PathRoot { Kind = RootKind.Stack, Name = "stack of thread 4" },
+            Length = 1,
+            Steps = [Step("0x40", "Shop.CacheEntry", null)],
+            OmittedAfter = null,
+            Signature = "9c696bb08c07918e",
+            Thread = new ThreadRef { ManagedThreadId = 4, OSThreadId = 0x6d5 },
+            StackSlots =
+            [
+                Slot(4, "Shop.Ledger.Transfer(Shop.Account, Shop.Account)", new StackRoot("0x7f80", "rbp-0x30", new ObjectRef { Address = "0x40", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false), 1),
+                Slot(5, "Shop.Worker.Run()", new StackRoot(null, "rbx", new ObjectRef { Address = "0x50", Type = "Shop.Worker" }, Interior: false, Pinned: false), 2),
+            ],
+            StackSlotsNote = null,
+        };
+        RootPath unread = path with { Root = path.Root with { Name = "stack of thread 5" }, StackSlots = null, StackSlotsNote = StackRootsNote.ExceptionDispatch };
+
+        string markdown = Write(Report(Entry, live: true, new RootPaths(2, Skip: 0, Truncated: false, [path, unread])));
+
+        Assert.Contains("- A thread's stack counts as one root: the 2 stack slots and registers of the frames listed hold it or an object that leads to it, each of which SOS's gcroot counts as a root.", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Frame 4, Shop.Ledger.Transfer(Shop.Account, Shop.Account), sp 0x7f00: 0x40 (Shop.CacheEntry) in slot 0x7f80 (rbp-0x30), the object itself", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Frame 5, Shop.Worker.Run(), sp 0x7f00: 0x50 (Shop.Worker) in register rbx, 2 objects on the chain", markdown, StringComparison.Ordinal);
+        Assert.Contains("Which frames hold it was not read: the thread is throwing an exception", markdown, StringComparison.Ordinal);
+    }
+
+    private static StackRootSlot Slot(int frame, string signature, StackRoot root, int length) => new()
+    {
+        FrameIndex = frame,
+        Frame = signature[..signature.IndexOf('(', StringComparison.Ordinal)],
+        Method = new MethodRef { Name = signature[..signature.IndexOf('(', StringComparison.Ordinal)], Signature = signature, MethodDesc = "0x7f2baa738bd0" },
+        StackPointer = "0x7f00",
+        InstructionPointer = "0x7f2baa0b4492",
+        Root = root,
+        Length = length,
+    };
 
     [Fact]
     public void A_dump_without_the_heap_says_why_and_lists_nothing()

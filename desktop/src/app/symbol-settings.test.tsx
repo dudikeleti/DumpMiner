@@ -1,10 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SYMBOLS, MICROSOFT_SYMBOL_SERVER, type HostSymbols } from '../host/symbol-options';
+import { textOf } from '../testing/text';
 
 const OWN = 'https://symbols.example.com/store';
 const MICROSOFT: HostSymbols = { offline: false, servers: [] };
-const textOf = (markup: string) => markup.replace(/<[^>]*>/g, '').replaceAll('&#x27;', "'");
 
 const storage = (store: Map<string, string>) => ({
     getItem: (key: string) => store.get(key) ?? null,

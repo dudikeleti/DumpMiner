@@ -35,14 +35,14 @@ public sealed class AnalysisStopTests
         Assert.Equal(
             [
                 (RuleOutcome.RuledOut, null, "Not here."),
-                (RuleOutcome.Cancelled, OutcomeReason.TimeLimit, "The analysis ran past its time limit, so the rule was stopped."),
-                (RuleOutcome.Cancelled, OutcomeReason.TimeLimit, "The analysis ran past its time limit before the rule started."),
+                (RuleOutcome.Cancelled, OutcomeReason.TimeLimit, "The analysis ran past its time limit, so the check was stopped."),
+                (RuleOutcome.Cancelled, OutcomeReason.TimeLimit, "The analysis ran past its time limit before the check started."),
             ],
             report.Rules.Select(r => (r.Outcome, r.ReasonCode, r.Message)));
         Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 2 of 3 problems were not checked, because the analysis ran past its time limit. "
-            + "Ruled out 1 of 3 problems; 2 not checked. To check them, analyse the dump again with a larger time limit, or with only the rules that were cut off.",
+            "Inconclusive. No known problem was found, but 2 of 3 checks did not finish, because the analysis ran past its time limit. "
+            + "Ruled out 1 of 3 checks. A longer time limit can check them.",
             report.Verdict.Text);
     }
 
@@ -123,13 +123,13 @@ public sealed class AnalysisStopTests
             ],
             report.Rules.Select(r => (r.Outcome, r.ReasonCode)));
         Assert.Equal(
-            "The analysis engine stopped while the rule ran (exit code 134), usually because the runtime's DAC crashed on a damaged dump.",
+            "The analysis engine stopped while the check ran (exit code 134), usually because the runtime's DAC crashed on a damaged dump.",
             report.Rules[1].Message);
-        Assert.Equal("The analysis engine stopped before the rule started (exit code 134).", report.Rules[2].Message);
+        Assert.Equal("The analysis engine stopped before the check started (exit code 134).", report.Rules[2].Message);
         Assert.Equal(first.Findings, report.Findings);
         Assert.Equal(first.Evidence.Keys, report.Evidence.Keys);
         Assert.Equal(AnalysisStatus.Partial, report.Status);
-        Assert.Contains("2 of 4 problems were not checked, because the analysis engine stopped", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.Contains("2 of 4 checks did not finish, because the analysis engine stopped", report.Verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public sealed class AnalysisStopTests
 
         AnalysisReport report = recorder.Stop(AnalysisStop.TimeLimit(), ruleWasRunning: false);
 
-        Assert.All(report.Rules, r => Assert.Equal("The analysis ran past its time limit before the rule started.", r.Message));
+        Assert.All(report.Rules, r => Assert.Equal("The analysis ran past its time limit before the check started.", r.Message));
     }
 
     [Fact]

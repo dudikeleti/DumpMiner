@@ -38,10 +38,14 @@ internal static class SleepEvidence
     };
 
     /// <summary>The file name of the module that defines <paramref name="method"/>.</summary>
-    public static string FileName(ClrMethod method) =>
-        Path.GetFileName(method.Type.Module.Name ?? method.Type.Module.AssemblyName) is { Length: > 0 } name ? name : "its module";
+    public static string FileName(ClrMethod method) => FileName(method.Type.Module);
 
-    private static string Where(ModuleFileSource source) => source switch
+    /// <summary>The file name of <paramref name="module"/>.</summary>
+    public static string FileName(ClrModule module) =>
+        Path.GetFileName(module.Name ?? module.AssemblyName) is { Length: > 0 } name ? name : "its module";
+
+    /// <summary>Where a module file that the dump lacks was read from, as words that follow "read".</summary>
+    public static string Where(ModuleFileSource source) => source switch
     {
         ModuleFileSource.LocalFile => "on this machine",
         ModuleFileSource.SymbolCache => "in the symbol cache",

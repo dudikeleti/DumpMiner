@@ -3,7 +3,9 @@ import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { FrameVariable, ObjectField, StackFrame } from '../host/protocol';
 import { plural, shortName } from '../report/format';
+import { PlaceLink } from './links';
 import { Value } from './ObjectView';
+import { memoryPlace } from './places';
 import { Breakable } from '../report/Breakable';
 import { fieldRows, knownElement } from './known-structs';
 
@@ -133,7 +135,15 @@ function VariableTable({ frame, args, locals }: { frame: StackFrame; args: reado
                                 <td>
                                     <VariableValue variable={variable} />
                                 </td>
-                                {expert && <td className="mono">{whereItLives(variable)}</td>}
+                                {expert && (
+                                    <td className="mono">
+                                        {variable.available && variable.home !== null ? (
+                                            <PlaceLink to={memoryPlace(variable.home, 'pointers')}>{variable.home}</PlaceLink>
+                                        ) : (
+                                            whereItLives(variable)
+                                        )}
+                                    </td>
+                                )}
                             </tr>
                         ))}
                     </tbody>
