@@ -20,14 +20,14 @@ public sealed class LocksCommandTests
         LockReport report = Locks(CorpusDump(corpusCase));
 
         Assert.Equal((AnalysisReport.CurrentSchemaVersion, AnalysisStatus.Complete, null), (report.SchemaVersion, report.Status, report.ReasonCode));
-        Assert.Equal((threads, threads), (report.Waiting, report.Locks.Count));
+        Assert.Equal((threads, threads), (report.Waiting, report.Locks.Items.Count));
         Assert.Empty(report.UnknownWaiters);
-        Assert.All(report.Locks, l => Assert.Single(l.Waiters));
-        int[] owners = [.. report.Locks.Select(l => l.Owner!.ManagedThreadId).Order()];
-        int[] waiters = [.. report.Locks.Select(l => l.Waiters[0].ManagedThreadId).Order()];
+        Assert.All(report.Locks.Items, l => Assert.Single(l.Waiters));
+        int[] owners = [.. report.Locks.Items.Select(l => l.Owner!.ManagedThreadId).Order()];
+        int[] waiters = [.. report.Locks.Items.Select(l => l.Waiters[0].ManagedThreadId).Order()];
         Assert.Equal(owners, waiters);
-        Assert.All(report.Locks, l => Assert.NotEqual(l.Owner!.ManagedThreadId, l.Waiters[0].ManagedThreadId));
-        Assert.Equal(report.Locks.Select(l => l.Waiters[0].ManagedThreadId).Order(), report.Locks.Select(l => l.Waiters[0].ManagedThreadId));
+        Assert.All(report.Locks.Items, l => Assert.NotEqual(l.Owner!.ManagedThreadId, l.Waiters[0].ManagedThreadId));
+        Assert.Equal(report.Locks.Items.Select(l => l.Waiters[0].ManagedThreadId).Order(), report.Locks.Items.Select(l => l.Waiters[0].ManagedThreadId));
     }
 
     [Theory]
@@ -46,9 +46,9 @@ public sealed class LocksCommandTests
 
         LockEntry[] cited = [.. analysis.Evidence.Values.OfType<LockTableEvidence>().SelectMany(t => t.Locks)];
         Assert.NotEmpty(cited);
-        Assert.All(report.Locks, l => Assert.NotNull(l.State));
+        Assert.All(report.Locks.Items, l => Assert.NotNull(l.State));
         Assert.All(cited, entry => Assert.Null(entry.State));
-        Dictionary<string, string> locks = report.Locks.ToDictionary(l => l.LockObject.Address, l => Serialize(l with { State = null }));
+        Dictionary<string, string> locks = report.Locks.Items.ToDictionary(l => l.LockObject.Address, l => Serialize(l with { State = null }));
         Assert.All(cited, entry => Assert.Equal(locks[entry.LockObject.Address], Serialize(entry)));
     }
 
@@ -62,18 +62,18 @@ public sealed class LocksCommandTests
         LockReport rest = Locks(dump, "--skip", "2");
         LockReport past = Locks(dump, "--skip", "3", "--top", "2");
 
-        Assert.Equal(new ListPage(3, 0, false), all.Page);
-        Assert.Equal((new ListPage(3, 0, true), new ListPage(3, 2, false), new ListPage(3, 3, false)), (first.Page, rest.Page, past.Page));
-        Assert.Equal(all.Locks.Select(Serialize), [.. first.Locks.Select(Serialize), .. rest.Locks.Select(Serialize)]);
-        Assert.Empty(past.Locks);
+        Assert.Equal((3, 0, false), Where(all.Locks));
+        Assert.Equal(((3, 0, true), (3, 2, false), (3, 3, false)), (Where(first.Locks), Where(rest.Locks), Where(past.Locks)));
+        Assert.Equal(all.Locks.Items.Select(Serialize), [.. first.Locks.Items.Select(Serialize), .. rest.Locks.Items.Select(Serialize)]);
+        Assert.Empty(past.Locks.Items);
         Assert.All([first, rest, past], page => Assert.Equal((all.Waiting, all.UnknownWaiters.Count), (page.Waiting, page.UnknownWaiters.Count)));
 
         var (exitCode, markdown, _) = Run("locks", dump, "--skip", "2");
         Assert.Equal(CliApp.Success, exitCode);
         Assert.Contains($"- Threads waiting for a lock: {all.Waiting}, for 3 locks", markdown, StringComparison.Ordinal);
         Assert.Contains("Locks 3 to 3 of 3.", markdown, StringComparison.Ordinal);
-        Assert.Contains($"| {all.Locks[2].LockObject.Type} at {all.Locks[2].LockObject.Address} |", markdown, StringComparison.Ordinal);
-        Assert.DoesNotContain($" at {all.Locks[0].LockObject.Address} |", markdown, StringComparison.Ordinal);
+        Assert.Contains($"| {all.Locks.Items[2].LockObject.Type} at {all.Locks.Items[2].LockObject.Address} |", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain($" at {all.Locks.Items[0].LockObject.Address} |", markdown, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -93,7 +93,7 @@ public sealed class LocksCommandTests
         LockReport report = Locks(CorpusDump("idle.net11.0"));
 
         Assert.Equal((AnalysisStatus.Complete, 0), (report.Status, report.Waiting));
-        Assert.Empty(report.Locks);
+        Assert.Empty(report.Locks.Items);
         Assert.Empty(report.UnknownWaiters);
     }
 
@@ -108,7 +108,7 @@ public sealed class LocksCommandTests
         Assert.Equal(CliApp.Incomplete, exitCode);
         LockReport report = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.LockReport)!;
         Assert.Equal((AnalysisStatus.Failed, OutcomeReason.HeapNotInDump, 0), (report.Status, report.ReasonCode, report.Waiting));
-        Assert.Empty(report.Locks);
+        Assert.Empty(report.Locks.Items);
         Assert.Contains("- Status: failed, heap not in dump", markdown, StringComparison.Ordinal);
         Assert.DoesNotContain("Threads waiting", markdown, StringComparison.Ordinal);
     }
@@ -123,7 +123,7 @@ public sealed class LocksCommandTests
 
         Assert.Equal(CliApp.Success, exitCode);
         Assert.StartsWith("# Locks of dump.dmp", markdown, StringComparison.Ordinal);
-        LockEntry busiest = Assert.Single(report.Locks);
+        LockEntry busiest = Assert.Single(report.Locks.Items);
         Assert.Contains($"- Threads waiting for a lock: {busiest.Waiters.Count}, for 1 lock", markdown, StringComparison.Ordinal);
         Assert.Contains("| Lock | Kind | Owner | Waiters |", markdown, StringComparison.Ordinal);
         Assert.Contains($"| {busiest.LockObject.Type} at {busiest.LockObject.Address} |", markdown, StringComparison.Ordinal);
@@ -144,4 +144,6 @@ public sealed class LocksCommandTests
         Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
         return Path.Combine(root, corpusCase, file);
     }
+
+    private static (int Total, int Skip, bool Truncated) Where(LockEntryList locks) => (locks.Total, locks.Skip, locks.Truncated);
 }

@@ -41,7 +41,7 @@ public static class MarkdownWhatIfWriter
             if (freed.Types.Total > 0)
             {
                 writer.WriteLine();
-                writer.WriteLine(MarkdownRetainedWriter.Listed(freed.Types.Items.Count, freed.Types.Total, "type", "types", threshold, verb: "free"));
+                writer.WriteLine(MarkdownRetainedWriter.Listed(freed.Types.Skip, freed.Types.Items.Count, freed.Types.Total, "type", "types", threshold, verb: "free"));
                 writer.WriteLine();
                 writer.WriteLine("| Freed | Objects | Type |");
                 writer.WriteLine("| ---: | ---: | --- |");
@@ -57,7 +57,7 @@ public static class MarkdownWhatIfWriter
             writer.WriteLine();
             writer.WriteLine("## Owners without these references");
             writer.WriteLine();
-            writer.WriteLine(MarkdownRetainedWriter.Listed(owners.Items.Count, owners.Total, "owner", "owners", string.Create(Invariant, $"at least {HeapFindings.Bytes(report.Thresholds.MinBytes)}")));
+            writer.WriteLine(MarkdownRetainedWriter.Listed(owners.Skip, owners.Items.Count, owners.Total, "owner", "owners", string.Create(Invariant, $"at least {HeapFindings.Bytes(report.Thresholds.MinBytes)}")));
             MarkdownRetainedWriter.WriteOwners(owners.Items, writer);
         }
 

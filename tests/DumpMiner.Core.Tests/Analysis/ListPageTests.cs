@@ -19,10 +19,10 @@ public sealed class ListPageTests
     [InlineData(9, 0, new int[0], 5, false)]
     public void A_page_says_where_it_starts_and_whether_items_follow_it(int skip, int top, int[] expected, int start, bool truncated)
     {
-        List<int> page = ListPage.Take(Items, skip, top, out ListPage where);
+        (List<int> page, ListPage where) = ListPage.Take(Items, skip, top);
 
         Assert.Equal(expected, page);
-        Assert.Equal(new ListPage(Items.Length, start, truncated), where);
+        Assert.Equal((Items.Length, start, expected.Length, truncated), (where.Total, where.Skip, where.Count, where.Truncated));
         Assert.Equal(where, ListPage.Of(Items.Length, skip, top));
     }
 
@@ -32,7 +32,8 @@ public sealed class ListPageTests
         List<int> joined = [];
         for (int skip = 0; ; skip += 2)
         {
-            joined.AddRange(ListPage.Take(Items, skip, 2, out ListPage where));
+            (List<int> page, ListPage where) = ListPage.Take(Items, skip, 2);
+            joined.AddRange(page);
             if (!where.Truncated)
             {
                 break;
@@ -46,5 +47,5 @@ public sealed class ListPageTests
     [InlineData(-1, 0)]
     [InlineData(0, -1)]
     public void A_negative_skip_or_top_is_rejected(int skip, int top) =>
-        Assert.Throws<ArgumentOutOfRangeException>(() => ListPage.Take(Items, skip, top, out _));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ListPage.Take(Items, skip, top));
 }

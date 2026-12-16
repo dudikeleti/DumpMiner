@@ -154,14 +154,14 @@ public sealed partial class SosAgreementTests
 
         foreach ((ObjectReport report, string output) in reports.Zip(outputs))
         {
-            DelegateCalls calls = report.Delegate!;
-            Assert.Equal(calls.InvocationCount, calls.Invocations.Count);
+            DelegateInvocations calls = report.Delegate!.Invocations;
+            Assert.Equal(calls.Total, calls.Items.Count);
             // SOS names the delegate itself as the target of a static method that is bound to no argument, and lists the
             // methods of a multicast delegate last first. It prints "(unknown)" for a method it cannot name, as when a heap
             // dump of Windows lacks the stub the delegate calls through: then only the target is compared.
             (ulong Target, ulong? Method)[] sosRows = [.. DelegateRow().Matches(output)
                 .Select(m => (Parse(m.Groups["target"].Value), m.Groups["method"].Value == UnknownMethod ? (ulong?)null : Parse(m.Groups["method"].Value))).Reverse()];
-            (ulong Target, ulong Method)[] rows = [.. calls.Invocations.Select(i => (Address(i.Target?.Address ?? i.Delegate), i.Method?.MethodDesc is { } md ? Address(md) : 0UL))];
+            (ulong Target, ulong Method)[] rows = [.. calls.Items.Select(i => (Address(i.Target?.Address ?? i.Delegate), i.Method?.MethodDesc is { } md ? Address(md) : 0UL))];
             Assert.True(
                 sosRows.Length == rows.Length && sosRows.Zip(rows).All(r => r.First.Target == r.Second.Target && (r.First.Method ?? r.Second.Method) == r.Second.Method),
                 $"{report.Target!.Address} ({report.Target.Type}): SOS printed\n{output}\nDumpMiner read\n{string.Join('\n', rows.Select(r => $"{r.Target:x16} {r.Method:x16}"))}");
@@ -735,7 +735,7 @@ public sealed partial class SosAgreementTests
         Assert.NotEmpty(printed);
         Assert.Equal(
             printed.Order(),
-            report.Segments.Select(s => (Address(s.Address), s.Kind.ToString(), Address(s.Start), Address(s.Allocated), Address(s.Committed))).Order());
+            report.Segments.Items.Select(s => (Address(s.Address), s.Kind.ToString(), Address(s.Start), Address(s.Allocated), Address(s.Committed))).Order());
     }
 
     // pe: the exception's type, message, HRESULT and inner exception, and the frames of the stack it was thrown through.

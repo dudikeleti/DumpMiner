@@ -573,8 +573,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Locks, request, EngineJsonContext.Default.LockOptions, AnalysisJsonContext.Default.LockReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<LockEntry> page = report.Locks;
-        Page position = Paging.PageOf(report.Page.Total, offset, page.Count, query);
+        IReadOnlyList<LockEntry> page = report.Locks.Items;
+        Page position = Paging.PageOf(report.Locks.Total, offset, page.Count, query);
         var redactor = Redactor();
         var document = new LockList
         {
@@ -1149,8 +1149,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Segments, request, EngineJsonContext.Default.SegmentOptions, AnalysisJsonContext.Default.SegmentReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<HeapSegment> page = report.Segments;
-        Page position = Paging.PageOf(report.Page.Total, offset, page.Count, query);
+        IReadOnlyList<HeapSegment> page = report.Segments.Items;
+        Page position = Paging.PageOf(report.Segments.Total, offset, page.Count, query);
         var redactor = Redactor();
         var document = new SegmentListView
         {
@@ -1372,12 +1372,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         {
             null => null,
             // Withheld elements have no pages to follow.
-            _ when !ReferenceEquals(elements, report.Elements) => new Page { Total = elements.Length, Truncated = false },
-            _ => Paging.PageOf(elements.Length, offset, elements.Items.Count, query),
+            _ when !ReferenceEquals(elements, report.Elements) => new Page { Total = elements.Total, Truncated = false },
+            _ => Paging.PageOf(elements.Total, offset, elements.Items.Count, query),
         };
-        if (report.Delegate is { } calls)
+        if (report.Delegate?.Invocations is { } calls)
         {
-            position = Paging.PageOf((int)Math.Min(calls.InvocationCount, int.MaxValue), offset, calls.Invocations.Count, query);
+            position = Paging.PageOf((int)Math.Min(calls.Total, int.MaxValue), offset, calls.Items.Count, query);
         }
 
         var document = new ObjectView
@@ -1404,7 +1404,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 .. position?.NextCursor is { } cursor
                     ? [Next("get_object", arguments.Handle, report.Delegate is null ? "More elements follow." : "More methods follow.", ("address", address), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                     : Array.Empty<NextCall>(),
-                .. (report.Delegate?.Invocations ?? []).Where(i => i.Target is not null).Take(1)
+                .. (report.Delegate?.Invocations.Items ?? []).Where(i => i.Target is not null).Take(1)
                     .Select(i => Next("get_object", arguments.Handle, TargetReason(i), ("address", i.Target!.Address))),
                 .. report.Retained?.Dominator is { } dominator
                     ? [Next("get_object", arguments.Handle, "See the object that keeps this one alive, and what keeps it alive.", ("address", dominator.Address), ("retained", true))]
@@ -1435,7 +1435,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             cancellationToken).ConfigureAwait(false);
         var redactor = Redactor();
         Page? position = comparison.Elements is { } elements
-            ? Paging.PageAt((int)Math.Min((comparison.Differences ?? 0) + (comparison.NotCompared ?? 0), int.MaxValue), elements.NextElement, query)
+            ? Paging.PageAt(elements.Total, elements.NextElement, query)
             : null;
         var document = new ObjectComparisonView
         {
@@ -1697,8 +1697,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         else if (report.Type is { } type)
         {
             // One page of the members, as the engine lists them: fields, methods, properties, events, nested types.
-            int listed = type.Fields.Count + type.Methods.Count + type.Properties.Count + type.Events.Count + type.NestedTypes.Count;
-            position = Paging.PageOf(type.Members.Total, offset, listed, query);
+            MetadataMembers members = type.Members;
+            int listed = members.Fields.Count + members.Methods.Count + members.Properties.Count + members.Events.Count + members.NestedTypes.Count;
+            position = Paging.PageOf(members.Total, offset, listed, query);
         }
 
         List<NextCall> next = [];
@@ -1742,13 +1743,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         int maxSteps = arguments.MaxSteps;
         string query = string.Create(CultureInfo.InvariantCulture, $"find_roots\n{arguments.Handle}\n{address}\n{maxSteps}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        // The engine lists the roots up to the end of this page, and counts all of them.
-        var request = new RootsRequest { Address = address, MaxPaths = (int)Math.Min((long)offset + maxItems, int.MaxValue), MaxSteps = maxSteps };
+        // The engine lists the roots of this page, and counts all of them.
+        var request = new RootsRequest { Address = address, Skip = offset, MaxPaths = maxItems, MaxSteps = maxSteps };
         RootPathReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Roots, request, EngineJsonContext.Default.RootsRequest, AnalysisJsonContext.Default.RootPathReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        RootPath[] page = [.. (report.Roots?.Items ?? []).Skip(offset)];
+        RootPath[] page = [.. report.Roots?.Items ?? []];
         Page? position = report.Roots is { } roots ? Paging.PageOf(roots.Total, offset, page.Length, query) : null;
         var redactor = Redactor();
         var document = new RootPathView
@@ -1905,14 +1906,14 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string list = roots ? "roots" : "owners";
         string query = string.Create(CultureInfo.InvariantCulture, $"get_retained\n{arguments.Handle}\n{list}\n{minBytes}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        // The engine lists up to the end of this page, and counts all that retain the minimum.
-        var request = new RetainedOptions { Top = (int)Math.Min((long)offset + maxItems, int.MaxValue), MinBytes = minBytes };
+        // The engine lists this page, and counts all that retain the minimum.
+        var request = new RetainedOptions { Skip = offset, Top = maxItems, MinBytes = minBytes };
         RetainedReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Retained, request, EngineJsonContext.Default.RetainedOptions, AnalysisJsonContext.Default.RetainedReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
-        RetainedOwner[]? owners = roots ? null : report.Owners is { } listedOwners ? [.. listedOwners.Items.Skip(offset)] : null;
-        RetainedRoot[]? rootPage = roots && report.Roots is { } listedRoots ? [.. listedRoots.Items.Skip(offset)] : null;
+        RetainedOwner[]? owners = roots ? null : report.Owners is { } listedOwners ? [.. listedOwners.Items] : null;
+        RetainedRoot[]? rootPage = roots && report.Roots is { } listedRoots ? [.. listedRoots.Items] : null;
         int? total = roots ? report.Roots?.Total : report.Owners?.Total;
         Page? position = total is { } count ? Paging.PageOf(count, offset, owners?.Length ?? rootPage?.Length ?? 0, query) : null;
         List<NextCall> next = [];

@@ -137,7 +137,7 @@ public sealed class RootIndex : IDisposable
         int node = ReferenceGraph.NodeOf(index.Heap.Marks, index.FirstObject, address);
         if (node < 0)
         {
-            return Report(target, live: false, new RootPaths(0, Truncated: false, []));
+            return Report(target, live: false, new RootPaths(0, Skip: 0, Truncated: false, []));
         }
 
         Span<int> toward = index.Toward.Span;
@@ -146,12 +146,14 @@ public sealed class RootIndex : IDisposable
         try
         {
             List<(int Node, int Distance)> reaching = RootsReaching(index.Referrers, index.FirstObject, node, toward, queue, ref visited, cancellationToken);
+            ListPage page = ListPage.Of(reaching.Count, options.Skip, options.MaxPaths);
             (int Node, int Distance)[] listed = [.. reaching
                 .OrderBy(r => r.Distance)
                 .ThenBy(r => index.Root(r.Node).Kind)
                 .ThenBy(r => index.Root(r.Node).Name, StringComparer.Ordinal)
                 .ThenBy(r => r.Node)
-                .Take(options.MaxPaths == 0 ? int.MaxValue : options.MaxPaths)];
+                .Skip(page.Skip)
+                .Take(page.Count)];
             List<RootPath> paths = new(listed.Length);
             foreach ((int root, int distance) in listed)
             {
@@ -161,7 +163,7 @@ public sealed class RootIndex : IDisposable
                     : path);
             }
 
-            return Report(target, live: reaching.Count > 0, new RootPaths(reaching.Count, listed.Length < reaching.Count, paths));
+            return Report(target, live: reaching.Count > 0, new RootPaths(page.Total, page.Skip, page.Truncated, paths));
         }
         finally
         {
@@ -250,9 +252,9 @@ public sealed class RootIndex : IDisposable
             .Where(r => options.Type is null || string.Equals(r.Type, options.Type, StringComparison.Ordinal))
             .OrderBy(r => rank[r.Type])
             .ThenBy(r => r.Address)];
-        IEnumerable<(ulong Address, string Type)> page = matching.Skip(options.Skip);
-        Referrer[] items = [.. (options.Top == 0 ? page : page.Take(options.Top)).Select(r => DescribeReferrer(index.ClrHeap, r.Address, r.Type, address))];
-        var list = new ReferrerList(referrers.Count, byType, options.Type, matching.Length, options.Skip, options.Skip + items.Length < matching.Length, items);
+        ListPage page = ListPage.Of(matching.Length, options.Skip, options.Top);
+        Referrer[] items = [.. matching.Skip(page.Skip).Take(page.Count).Select(r => DescribeReferrer(index.ClrHeap, r.Address, r.Type, address))];
+        var list = new ReferrerList(referrers.Count, byType, options.Type, page.Total, page.Skip, page.Truncated, items);
         return ReferrerReport(target, live: true, roots, list);
     }
 

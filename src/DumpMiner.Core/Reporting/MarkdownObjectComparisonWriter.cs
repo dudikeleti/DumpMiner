@@ -51,9 +51,12 @@ public static class MarkdownObjectComparisonWriter
                 : string.Create(Invariant, $"The left array has {elements.LeftLength:N0} elements, the right {elements.RightLength:N0}."));
             if (elements.Items.Count > 0)
             {
+                string page = elements.Skip > 0 || elements.Truncated
+                    ? string.Create(Invariant, $"{elements.Skip + 1:N0} to {elements.Skip + elements.Items.Count:N0} of {elements.Total:N0}, at indexes ")
+                    : string.Empty;
                 string more = elements.NextElement is { } next ? string.Create(Invariant, $"; more from index {next:N0}") : string.Empty;
                 writer.WriteLine();
-                writer.WriteLine(string.Create(Invariant, $"Elements that differ, {elements.Items[0].Index:N0} to {elements.Items[^1].Index:N0}{more}:"));
+                writer.WriteLine(string.Create(Invariant, $"Elements that differ, {page}{elements.Items[0].Index:N0} to {elements.Items[^1].Index:N0}{more}:"));
                 writer.WriteLine();
                 writer.WriteLine("| Index | Left | Right | Same |");
                 writer.WriteLine("| ---: | --- | --- | --- |");

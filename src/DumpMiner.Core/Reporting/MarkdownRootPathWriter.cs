@@ -31,7 +31,13 @@ public static class MarkdownRootPathWriter
 
         if (report.Roots is { } roots)
         {
-            string shown = roots.Truncated ? string.Create(Invariant, $"; the {roots.Items.Count:N0} nearest are shown") : string.Empty;
+            string shown = (roots.Skip, roots.Items.Count) switch
+            {
+                (0, _) when !roots.Truncated => string.Empty,
+                (0, var count) => string.Create(Invariant, $"; the {count:N0} nearest are shown"),
+                (var skip, 0) => string.Create(Invariant, $"; none is shown after the {skip:N0} nearest"),
+                (var skip, var count) => string.Create(Invariant, $"; roots {skip + 1:N0} to {skip + count:N0}, nearest first, are shown"),
+            };
             writer.WriteLine(report.Live == true
                 ? string.Create(Invariant, $"- Live: yes, {roots.Total:N0} {(roots.Total == 1 ? "root reaches" : "roots reach")} it{shown}.")
                 : report.Target?.Generation == ObjectGeneration.Frozen
@@ -49,7 +55,8 @@ public static class MarkdownRootPathWriter
             writer.WriteLine(string.Create(Invariant, $"- Unscanned threads: {unscanned:N0}. Their stacks could not be read, so an object only their locals hold reads as not live."));
         }
 
-        int number = 0;
+        // A later page numbers its roots on from those before it.
+        int number = report.Roots?.Skip ?? 0;
         foreach (RootPath path in report.Roots?.Items ?? [])
         {
             writer.WriteLine();

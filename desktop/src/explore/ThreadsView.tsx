@@ -64,7 +64,7 @@ interface LockState {
 function lockState(report: LockReport | null): LockState {
     const waitsFor = new Map<number, HeldLock>();
     const holds = new Map<number, HeldLock[]>();
-    for (const lock of report?.locks ?? []) {
+    for (const lock of report?.locks.items ?? []) {
         for (const waiter of lock.waiters) {
             waitsFor.set(waiter.managedThreadId, lock);
         }
@@ -74,14 +74,14 @@ function lockState(report: LockReport | null): LockState {
         }
     }
 
-    return { waitsFor, holds, cycle: lockCycles(report?.locks ?? []).threads };
+    return { waitsFor, holds, cycle: lockCycles(report?.locks.items ?? []).threads };
 }
 
 function Locks({ report, table }: { report: LockReport; table: boolean }) {
     const expert = useExpert();
     const explorer = useExplorer();
     const place = useCurrentPlace();
-    const cycle = lockCycles(report.locks);
+    const cycle = lockCycles(report.locks.items);
     const ids = (threads: readonly { managedThreadId: number }[]) =>
         threads.map((t, i) => (
             <span key={t.managedThreadId}>
@@ -107,13 +107,13 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                             Threads {[...cycle.threads].sort((a, b) => a - b).join(', ')} wait for each other in a cycle: a deadlock, so none of them can go on.
                         </span>
                     )}
-                    {report.locks.length > 0 &&
+                    {report.locks.items.length > 0 &&
                         ' Press a lock’s address to open its object, compare it with another, or see what keeps it alive, and a thread’s ID for its own stack.'}
                 </p>
             )}
-            {report.locks.length > 0 && explorer !== null && <ViewSwitch graph={!table} onChange={show} label="Show the locks as" />}
-            {report.locks.length > 0 && !table && <WaitForGraphs report={report} />}
-            {report.locks.length > 0 && table && (
+            {report.locks.items.length > 0 && explorer !== null && <ViewSwitch graph={!table} onChange={show} label="Show the locks as" />}
+            {report.locks.items.length > 0 && !table && <WaitForGraphs report={report} />}
+            {report.locks.items.length > 0 && table && (
                 <div className="table-wrap" role="region" aria-label="The locks that threads wait for" tabIndex={0}>
                     <table className="changes explore-table locks">
                         <thead>
@@ -144,7 +144,7 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                             </tr>
                         </thead>
                         <tbody>
-                            {report.locks.map((lock) => (
+                            {report.locks.items.map((lock) => (
                                 <tr key={lock.lockObject.address} className={cycle.locks.has(lock.lockObject.address) ? 'growing' : undefined}>
                                     <th scope="row">
                                         <ObjectLink address={lock.lockObject.address}>{lock.lockObject.address}</ObjectLink>
@@ -180,7 +180,7 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                 which lock is read from the thread's stack. Events, semaphores, tasks and reader-writer locks record no holder, so a thread that waits for one
                 is not listed here: its stack below shows what it waits in.
             </p>
-            {expert && report.locks.length > 0 && <Sos commands={lockCommands(report.locks)} />}
+            {expert && report.locks.items.length > 0 && <Sos commands={lockCommands(report.locks.items)} />}
         </>
     );
 }

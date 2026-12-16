@@ -55,11 +55,12 @@ public sealed record RootPathReport
 /// Number of roots that reach it. A thread's stack and the finalization queue count as one root each: the stack slots and
 /// registers of a thread that reach it are in its path's <c>stackSlots</c>, as SOS's <c>gcroot</c> lists each of them.
 /// </param>
+/// <param name="Skip">Number of roots before the first of <see cref="Items"/>; at most <see cref="Total"/>.</param>
 /// <param name="Truncated">Whether roots follow the last of <see cref="Items"/>.</param>
 /// <param name="Items">
 /// For each root listed, a shortest chain from it to the object: shortest first, then by root kind and name.
 /// </param>
-public sealed record RootPaths(int Total, bool Truncated, IReadOnlyList<RootPath> Items);
+public sealed record RootPaths(int Total, int Skip, bool Truncated, IReadOnlyList<RootPath> Items);
 
 /// <summary>A shortest chain of references from a root to an object.</summary>
 public sealed record RootPath
@@ -149,6 +150,9 @@ public sealed record RootPathOptions
     /// <summary>Default <see cref="MaxSteps"/>.</summary>
     public const int DefaultMaxSteps = 30;
 
+    /// <summary>Roots left out before those listed, the nearest.</summary>
+    public int Skip { get; init; }
+
     /// <summary>Most roots listed, each with its chain; 0 for all.</summary>
     public int MaxPaths { get; init; } = DefaultMaxPaths;
 
@@ -158,6 +162,7 @@ public sealed record RootPathOptions
     internal static void Validate(RootPathOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Skip);
         ArgumentOutOfRangeException.ThrowIfNegative(options.MaxPaths);
         ArgumentOutOfRangeException.ThrowIfNegative(options.MaxSteps);
     }

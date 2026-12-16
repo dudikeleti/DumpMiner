@@ -156,7 +156,8 @@ public sealed record StackReport
             NativeEntry[] native = nativeFramesNote is null && hasRegisters
                 ? [.. NativeStack.Read(session.NativeModules, memory, runtime, os, [], cut: false, cancellationToken).Cast<NativeEntry>()]
                 : [];
-            ThreadFrame[] nativeItems = [.. native.Index().Skip(options.Skip).Take(options.Top == 0 ? int.MaxValue : options.Top).Select(e => Describe(e.Index, e.Item, rootsRead: true))];
+            ListPage nativePage = ListPage.Of(native.Length, options.Skip, options.Top);
+            ThreadFrame[] nativeItems = [.. native.Index().Skip(nativePage.Skip).Take(nativePage.Count).Select(e => Describe(e.Index, e.Item, rootsRead: true))];
             return new StackReport
             {
                 SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -166,7 +167,7 @@ public sealed record StackReport
                 Status = RetainedAnalysis.StatusOf(dump, measured: true),
                 ReasonCode = null,
                 Thread = null,
-                Frames = new StackFrames(native.Length, TotalIsLowerBound: false, options.Skip, options.Skip + nativeItems.Length < native.Length, nativeItems),
+                Frames = new StackFrames(nativePage.Total, TotalIsLowerBound: false, nativePage.Skip, nativePage.Truncated, nativeItems),
                 RootsNote = hasRegisters ? null : StackRootsNote.NoThreadContext,
                 VariablesNote = null,
                 NativeFramesNote = nativeFramesNote,
@@ -184,8 +185,9 @@ public sealed record StackReport
         ClrStackFrame? outermost = walk.Cut ? frames.LastOrDefault(f => f.Kind == ClrStackFrameKind.ManagedMethod) : null;
         string? variablesNote = frames.Length == 0 ? null : FrameVariables.WhyNotRead(session, thread, outermost, out dacWalk);
         using var variables = variablesNote is null ? new FrameVariables(session, runtime, sources, cancellationToken) : null;
-        var items = new List<ThreadFrame>();
-        for (int i = options.Skip; i < entries.Count && (options.Top == 0 || items.Count < options.Top); i++)
+        ListPage page = ListPage.Of(entries.Count, options.Skip, options.Top);
+        var items = new List<ThreadFrame>(page.Count);
+        for (int i = page.Skip; i < page.Skip + page.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (entries[i] is NativeEntry nativeFrame)
@@ -229,17 +231,15 @@ public sealed record StackReport
                 StackLimit = thread.StackLimit == 0 ? null : Hex.Address(thread.StackLimit),
                 CurrentException = thread.CurrentException is { } exception ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.Name ?? HeapGraph.UnknownType } : null,
             },
-            Frames = new StackFrames(entries.Count, walk.Cut, options.Skip, options.Skip + items.Count < entries.Count, items),
+            Frames = new StackFrames(page.Total, walk.Cut, page.Skip, page.Truncated, items),
             RootsNote = walk.RootsNote,
             VariablesNote = variablesNote,
             NativeFramesNote = nativeFramesNote,
             ThreadDetails = table.Row(
                 thread,
-                [.. frames.Select(f => ClrMapping.Frame(f) is { } mapped
-                    ? mapped with { Name = FrameName(session.Dac, f) }
-                    : new Frame { Kind = FrameKind.Managed, Name = FrameName(session.Dac, f), InstructionPointer = Hex.Address(f.InstructionPointer) })],
+                [.. frames.Select(f => MappedFrame(session.Dac, f)).OfType<Frame>()],
                 outermostRead: true,
-                thread.IsAlive ? ThreadStacks.SignatureOf(thread) : null),
+                thread.IsAlive ? ThreadStacks.SignatureOf(thread, session.Dac) : null),
             ThreadNote = null,
         };
     }
@@ -410,8 +410,16 @@ public sealed record StackReport
     private const string UnnamedDynamicMethod = "(dynamic method)";
 
     /// <summary>The name of a frame as the report gives it: that of its method or runtime frame, or of the dynamic method it runs.</summary>
-    internal static string FrameName(DacProcess? dac, ClrStackFrame frame) =>
-        DynamicMethodAt(dac, frame) is { } dynamic ? DynamicMethodName(dynamic.Name) : ClrMapping.Frame(frame)?.Name ?? UnnamedDynamicMethod;
+    internal static string FrameName(DacProcess? dac, ClrStackFrame frame) => MappedFrame(dac, frame)?.Name ?? UnnamedDynamicMethod;
+
+    /// <summary>
+    /// A frame as reports list it: as <see cref="ClrMapping.Frame"/> maps it, or the dynamic method it runs, named as a
+    /// stack's frame names it and in no module; null for what is no frame.
+    /// </summary>
+    internal static Frame? MappedFrame(DacProcess? dac, ClrStackFrame frame) =>
+        DynamicMethodAt(dac, frame) is { } dynamic
+            ? new Frame { Kind = FrameKind.Managed, Name = DynamicMethodName(dynamic.Name), InstructionPointer = Hex.Address(frame.InstructionPointer) }
+            : ClrMapping.Frame(frame);
 
     // The runtime's name for a dynamic method up to its parameters, as frames are named.
     private static string DynamicMethodName(string? signature) =>
@@ -514,7 +522,7 @@ public sealed record StackThread
 /// True when the runtime's walk of the stack stopped at 4096 frames, as in runaway recursion or a corrupt stack: the
 /// thread has more frames than <see cref="Total"/>, and the outermost ones are not listed.
 /// </param>
-/// <param name="Skip">Number of frames left out before <see cref="Items"/>.</param>
+/// <param name="Skip">Number of frames left out before <see cref="Items"/>; at most <see cref="Total"/>.</param>
 /// <param name="Truncated">Whether frames follow <see cref="Items"/>.</param>
 /// <param name="Items">The frames, innermost first.</param>
 public sealed record StackFrames(int Total, bool TotalIsLowerBound, int Skip, bool Truncated, IReadOnlyList<ThreadFrame> Items);

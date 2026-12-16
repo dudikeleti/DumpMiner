@@ -40,7 +40,7 @@ export function WaitForGraphs({ report }: { report: Pick<LockReport, 'locks' | '
     const graphs = waitForGraphs(report);
     // The OS thread of each .NET thread, which the expert view gives as SOS's syncblk does.
     const os = new Map(
-        [...report.locks.flatMap((lock) => [...(lock.owner === null ? [] : [lock.owner]), ...lock.waiters]), ...report.unknownWaiters].map((t) => [
+        [...report.locks.items.flatMap((lock) => [...(lock.owner === null ? [] : [lock.owner]), ...lock.waiters]), ...report.unknownWaiters].map((t) => [
             t.managedThreadId,
             t.osThreadId,
         ]),

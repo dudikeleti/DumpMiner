@@ -45,7 +45,8 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   `compare-objects`, `roots`, `referrers`, `handles`, `finalizer`, `segments`,
   `exceptions`, `runtime`, `whatis`, `modules` (and `--extract` to write them
   back as files), `method` (IL and native code), `decompile` (C#) and
-  `metadata` (`docs/cli.md`).
+  `metadata` (`docs/cli.md`). Every list that options page through has one
+  shape in JSON, its `items` with `total`, `skip` and `truncated`.
 - `method` reads where the GC information lets the runtime stop the code for a
   garbage collection (safe points and interruptible ranges), and `stack` and
   `roots` mark the frame a thread was stopped in elsewhere, as in a prolog or an

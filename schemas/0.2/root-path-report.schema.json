@@ -483,6 +483,10 @@
           "description": "Number of roots that reach it. A thread's stack and the finalization queue count as one root each: the stack slots and registers of a thread that reach it are in its path's stackSlots, as SOS's gcroot lists each of them.",
           "type": "integer"
         },
+        "skip": {
+          "description": "Number of roots before the first of Items; at most Total.",
+          "type": "integer"
+        },
         "truncated": {
           "description": "Whether roots follow the last of Items.",
           "type": "boolean"
@@ -824,6 +828,7 @@
       },
       "required": [
         "total",
+        "skip",
         "truncated",
         "items"
       ]

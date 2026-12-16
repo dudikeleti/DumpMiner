@@ -343,7 +343,7 @@ describe('ThreadsView', () => {
     });
 
     it('names the locks a frame keeps alive: the one the thread holds and the one it waits for', async () => {
-        const [held, awaited] = (goldenLocks as unknown as LockReport).locks;
+        const [held, awaited] = (goldenLocks as unknown as LockReport).locks.items;
         const roots = (goldenStack.frames.items[2] as StackFrame).roots ?? [];
         const items = goldenStack.frames.items.map((f, i) =>
             i === 2
@@ -1078,11 +1078,51 @@ describe('HeapView', () => {
         expect(shown).toContain('A reference field differs when the two refer to two objects');
     });
 
+    it('says which of the elements that differ a later page of two arrays shows, and where the next ones start', async () => {
+        const golden = goldenComparison as unknown as ObjectComparison;
+        const [left, right] = [golden.left?.address ?? '', golden.right?.address ?? ''];
+        const element = (index: number, value: string) => ({
+            index,
+            kind: 'value',
+            value,
+            enumMember: null,
+            address: null,
+            objectType: null,
+            fields: null,
+            structNote: null,
+        });
+        const comparison = {
+            ...golden,
+            compared: 'elements',
+            differences: 7,
+            notCompared: 0,
+            fields: null,
+            elements: {
+                leftLength: 10,
+                rightLength: 10,
+                total: 7,
+                skip: 2,
+                truncated: true,
+                nextElement: 8,
+                items: [
+                    { index: 4, left: element(4, '1'), right: element(4, '2'), equal: false },
+                    { index: 6, left: element(6, '3'), right: element(6, '4'), equal: false },
+                ],
+            },
+        };
+        const { text } = await explorer([ask.compare(left, right, 4)], { ...GOLDEN, compareObjects: comparison });
+        const shown = text(<HeapView place={{ kind: 'compare', left, right, elementOffset: 4 }} />);
+        expect(shown).toContain('The elements that differ from index 4 on:');
+        expect(shown).toContain('Elements that differ 3 to 4 of 7.');
+        expect(shown).toContain('From the first element');
+        expect(shown).toContain('Next elements that differ');
+    });
+
     it('offers the other locked object of the same type to compare a locked object with, once the locks are read', async () => {
-        const [first, second] = (goldenLocks as unknown as LockReport).locks;
+        const [first, second] = (goldenLocks as unknown as LockReport).locks.items;
         expect(second).toBeDefined();
         const locks = structuredClone(goldenLocks) as unknown as LockReport;
-        for (const lock of locks.locks) {
+        for (const lock of locks.locks.items) {
             lock.lockObject.type = 'Shop.Banking.Account';
         }
         const { text } = await explorer([ask.locks()], { ...GOLDEN, locks });
@@ -1095,30 +1135,33 @@ describe('HeapView', () => {
         const object = {
             ...goldenObject,
             delegate: {
-                invocationCount: 3,
-                truncated: true,
-                invocations: [
-                    {
-                        index: 0,
-                        delegate: '0x7f3a29c0e000',
-                        method: { name: 'Shop.Orders.OnSaved', signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' },
-                        isStatic: false,
-                        target: { address: '0x7f3a29c0b088', type: 'Shop.Orders' },
-                        methodNote: null,
-                        dynamicMethod: null,
-                        nativeFunction: null,
-                    },
-                    {
-                        index: 1,
-                        delegate: '0x7f3a29c0e040',
-                        method: null,
-                        isStatic: null,
-                        target: null,
-                        methodNote: 'not-named',
-                        dynamicMethod: null,
-                        nativeFunction: null,
-                    },
-                ],
+                invocations: {
+                    total: 3,
+                    skip: 0,
+                    truncated: true,
+                    items: [
+                        {
+                            index: 0,
+                            delegate: '0x7f3a29c0e000',
+                            method: { name: 'Shop.Orders.OnSaved', signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' },
+                            isStatic: false,
+                            target: { address: '0x7f3a29c0b088', type: 'Shop.Orders' },
+                            methodNote: null,
+                            dynamicMethod: null,
+                            nativeFunction: null,
+                        },
+                        {
+                            index: 1,
+                            delegate: '0x7f3a29c0e040',
+                            method: null,
+                            isStatic: null,
+                            target: null,
+                            methodNote: 'not-named',
+                            dynamicMethod: null,
+                            nativeFunction: null,
+                        },
+                    ],
+                },
             },
         } as ObjectReport;
         const { text, render } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
@@ -1133,7 +1176,10 @@ describe('HeapView', () => {
         expect(shown).not.toContain('listed here are');
         expect(shown).toContain('Methods 1 to 2 of 3.');
         expect(render(<HeapView place={place} />).indexOf('id="calls"')).toBeLessThan(render(<HeapView place={place} />).indexOf('id="fields"'));
-        const single = { ...object, delegate: { invocationCount: 1, truncated: false, invocations: object.delegate?.invocations.slice(0, 1) } } as ObjectReport;
+        const single = {
+            ...object,
+            delegate: { invocations: { total: 1, skip: 0, truncated: false, items: object.delegate?.invocations.items.slice(0, 1) } },
+        } as ObjectReport;
         const one = (await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object: single })).text(<HeapView place={place} />);
         expect(one).toContain('Invoked, it calls one method.');
         expect(one).toContain('Orders.OnSaved on Shop.Orders 0x7f3a29c0b088');
@@ -1193,7 +1239,10 @@ describe('HeapView', () => {
                 ...none,
             },
         ];
-        const object = { ...goldenObject, delegate: { invocationCount: invocations.length, truncated: false, invocations } } as ObjectReport;
+        const object = {
+            ...goldenObject,
+            delegate: { invocations: { total: invocations.length, skip: 0, truncated: false, items: invocations } },
+        } as ObjectReport;
         const { text } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
         const shown = text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />);
         expect(shown).toContain(
@@ -1240,7 +1289,11 @@ describe('HeapView', () => {
             nativeFunction: null,
         });
         const summary = (invocations: DelegateInvocation[], invocationCount = invocations.length) =>
-            textOf(renderToStaticMarkup(<CallsSummary calls={{ invocationCount, truncated: invocations.length < invocationCount, invocations }} />));
+            textOf(
+                renderToStaticMarkup(
+                    <CallsSummary calls={{ total: invocationCount, skip: 0, truncated: invocations.length < invocationCount, items: invocations }} />,
+                ),
+            );
         expect(summary([call(0, '0x1'), call(1, '0x2')], 20000)).toBe(
             'The 2 listed here are PriceWidget.OnPriceChanged, each on a different Pricing.PriceWidget.',
         );
@@ -1281,7 +1334,7 @@ describe('HeapView', () => {
 
     it('names the threads that wait for an object’s lock, once the Threads view has read the locks', async () => {
         const locks = structuredClone(goldenLocks) as unknown as LockReport;
-        const [first] = locks.locks;
+        const [first] = locks.locks.items;
         if (first === undefined) {
             throw new Error('The golden lock report changed: it has no lock.');
         }
@@ -2337,31 +2390,37 @@ describe('MetadataView', () => {
                 attributes: [attribute],
                 layout: { kind: 'auto', packing: 0, size: 0 },
                 methodTable: '0x7f49ac7f6e90',
-                members: { total: 4, skip: 0, truncated: false },
-                fields: [{ token: '0x04000020', name: '_gate', declaration: 'private readonly object _gate', constant: null, offset: null, attributes: [] }],
-                methods: [
-                    {
-                        token: '0x06000040',
-                        name: 'Transfer',
-                        declaration: 'public static void Transfer(Account from, Account to, decimal amount)',
-                        rva: '0x2050',
-                        attributes: [],
-                        methodDesc: '0x7f49ac7f6f00',
-                        compiled: true,
-                    },
-                    {
-                        token: '0x06000041',
-                        name: 'Audit',
-                        declaration: 'private void Audit()',
-                        rva: '0x2090',
-                        attributes: [],
-                        methodDesc: '0x7f49ac7f6f18',
-                        compiled: false,
-                    },
-                ],
-                properties: [],
-                events: [],
-                nestedTypes: [{ token: '0x02000012', name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry' }],
+                members: {
+                    total: 4,
+                    skip: 0,
+                    truncated: false,
+                    fields: [
+                        { token: '0x04000020', name: '_gate', declaration: 'private readonly object _gate', constant: null, offset: null, attributes: [] },
+                    ],
+                    methods: [
+                        {
+                            token: '0x06000040',
+                            name: 'Transfer',
+                            declaration: 'public static void Transfer(Account from, Account to, decimal amount)',
+                            rva: '0x2050',
+                            attributes: [],
+                            methodDesc: '0x7f49ac7f6f00',
+                            compiled: true,
+                        },
+                        {
+                            token: '0x06000041',
+                            name: 'Audit',
+                            declaration: 'private void Audit()',
+                            rva: '0x2090',
+                            attributes: [],
+                            methodDesc: '0x7f49ac7f6f18',
+                            compiled: false,
+                        },
+                    ],
+                    properties: [],
+                    events: [],
+                    nestedTypes: [{ token: '0x02000012', name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry' }],
+                },
             },
         };
     }
@@ -2395,7 +2454,7 @@ describe('MetadataView', () => {
         expect(shown).toContain('public static void Transfer(Account from, Account to, decimal amount) · compiled');
         expect(shown).toContain('private void Audit() · not compiled');
         expect(shown).toContain('Nested types (1)DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry');
-        const [transfer, audit] = report.type?.methods ?? [];
+        const [transfer, audit] = report.type?.members.methods ?? [];
         expect(transfer && methodCodeTarget(module, transfer)).toBe('0x7f49ac7f6f00');
         expect(audit && methodCodeTarget(module, audit)).toBe(`${module}!0x06000041`);
         setExpert(true);

@@ -392,7 +392,7 @@ public sealed class McpCompatibilityTests
                     Heaps = 1,
                     Kinds = CliGolden<SegmentReport>("segment-report").Kinds,
                     Page = new Page { Total = 7, Truncated = true, NextCursor = "c2" },
-                    Segments = [.. CliGolden<SegmentReport>("segment-report").Segments.Take(2)],
+                    Segments = [.. CliGolden<SegmentReport>("segment-report").Segments.Items.Take(2)],
                     Redactions = redactor.Redactions,
                     Next = [Next("list_segments", "More segments follow.", ("cursor", "c2"), ("maxItems", 2))],
                 },
@@ -555,7 +555,7 @@ public sealed class McpCompatibilityTests
                     Fields = null,
                     Page = new Page { Total = 1_204, Truncated = true, NextCursor = "c2" },
                     Elements = redactor.Elements(
-                        new ElementComparison(4_096, 4_096, 17,
+                        new ElementComparison(4_096, 4_096, 1_204, 0, true, 17,
                         [
                             new ElementDifference(3, Byte(3, "0"), Byte(3, "128"), false),
                             new ElementDifference(9, Byte(9, "17"), Byte(9, "0"), false),
@@ -856,31 +856,34 @@ public sealed class McpCompatibilityTests
                         Attributes = [new AttributeUse("System.Diagnostics.DebuggerDisplayAttribute", "\"<withheld>\"")],
                         Layout = new MetadataLayout(MetadataLayoutKind.Auto, 0, 0),
                         MethodTable = "0x7f3a80a1c450",
-                        Members = new ListPage(9, 0, true),
-                        Fields =
-                        [
-                            new MetadataField { Token = "0x04000031", Name = "Prefix", Declaration = "public const string Prefix", Constant = "\"<withheld>\"", Offset = null, Attributes = [] },
-                            new MetadataField { Token = "0x04000032", Name = "_value", Declaration = "private byte[] _value", Constant = null, Offset = null, Attributes = [] },
-                        ],
-                        Methods =
-                        [
-                            new MetadataMethod
-                            {
-                                Token = "0x0600002a",
-                                Name = "Refresh",
-                                Declaration = "public void Refresh(int attempts)",
-                                Rva = "0x2104",
-                                Attributes = [],
-                                MethodDesc = "0x7f3a80a1c3d8",
-                                Compiled = true,
-                            },
-                        ],
-                        Properties =
-                        [
-                            new MetadataProperty { Token = "0x17000009", Name = "Size", Declaration = "public int Size { get; }", Getter = "0x0600002c", Setter = null, Attributes = [] },
-                        ],
-                        Events = [],
-                        NestedTypes = [],
+                        Members = new MetadataMembers(
+                            Total: 9,
+                            Skip: 0,
+                            Truncated: true,
+                            Fields:
+                            [
+                                new MetadataField { Token = "0x04000031", Name = "Prefix", Declaration = "public const string Prefix", Constant = "\"<withheld>\"", Offset = null, Attributes = [] },
+                                new MetadataField { Token = "0x04000032", Name = "_value", Declaration = "private byte[] _value", Constant = null, Offset = null, Attributes = [] },
+                            ],
+                            Methods:
+                            [
+                                new MetadataMethod
+                                {
+                                    Token = "0x0600002a",
+                                    Name = "Refresh",
+                                    Declaration = "public void Refresh(int attempts)",
+                                    Rva = "0x2104",
+                                    Attributes = [],
+                                    MethodDesc = "0x7f3a80a1c3d8",
+                                    Compiled = true,
+                                },
+                            ],
+                            Properties:
+                            [
+                                new MetadataProperty { Token = "0x17000009", Name = "Size", Declaration = "public int Size { get; }", Getter = "0x0600002c", Setter = null, Attributes = [] },
+                            ],
+                            Events: [],
+                            NestedTypes: []),
                     },
                     Notes = [],
                     Redactions = redactor.Redactions with { ObjectContents = 2 },
@@ -1061,8 +1064,8 @@ public sealed class McpCompatibilityTests
                     Cuts = [new WhatIfCut("owner:05a8be1074ad9528", 1)],
                     Before = new HeapTotals(LiveObjects: 1_200_000, LiveBytes: 96_000_000),
                     After = new HeapTotals(LiveObjects: 1_148_000, LiveBytes: 32_000_000),
-                    Freed = new FreedObjects(52_000, 64_000_000, new FreedTypes(3, true, [new FreedType("System.Byte[]", 1_998, 61_000_000), new FreedType("Shop.CacheEntry", 50_000, 2_400_000)])),
-                    Owners = new RetainedOwners("dumpminer-owner-1", 1, false,
+                    Freed = new FreedObjects(52_000, 64_000_000, new FreedTypes(3, 0, true, [new FreedType("System.Byte[]", 1_998, 61_000_000), new FreedType("Shop.CacheEntry", 50_000, 2_400_000)])),
+                    Owners = new RetainedOwners("dumpminer-owner-1", 1, 0, false,
                     [
                         new RetainedOwner(
                             "1b7c0e5f2a9d4c61",

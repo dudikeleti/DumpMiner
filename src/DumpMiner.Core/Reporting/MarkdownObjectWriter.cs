@@ -68,20 +68,20 @@ public static class MarkdownObjectWriter
             }
         }
 
-        if (report.Delegate is { } calls)
+        if (report.Delegate?.Invocations is { } calls)
         {
             writer.WriteLine();
-            string count = calls.InvocationCount == 1 ? "Calls 1 method" : string.Create(Invariant, $"Calls {calls.InvocationCount:N0} methods, in this order");
-            string shown = calls.Invocations.Count == calls.InvocationCount
+            string count = calls.Total == 1 ? "Calls 1 method" : string.Create(Invariant, $"Calls {calls.Total:N0} methods, in this order");
+            string shown = calls.Items.Count == calls.Total
                 ? string.Empty
-                : calls.Invocations.Count == 0 ? ", none shown" : string.Create(Invariant, $", {calls.Invocations[0].Index:N0} to {calls.Invocations[^1].Index:N0} shown");
+                : calls.Items.Count == 0 ? ", none shown" : string.Create(Invariant, $", {calls.Items[0].Index:N0} to {calls.Items[^1].Index:N0} shown");
             writer.WriteLine($"{count}{shown}.");
-            if (calls.Invocations.Count > 0)
+            if (calls.Items.Count > 0)
             {
                 writer.WriteLine();
                 writer.WriteLine("| # | Method | Target |");
                 writer.WriteLine("| ---: | --- | --- |");
-                foreach (DelegateInvocation invocation in calls.Invocations)
+                foreach (DelegateInvocation invocation in calls.Items)
                 {
                     writer.WriteLine(string.Create(Invariant, $"| {invocation.Index:N0} | {MethodText(invocation)} | {TargetText(invocation)} |"));
                 }
@@ -99,10 +99,10 @@ public static class MarkdownObjectWriter
         {
             writer.WriteLine();
             string of = elements.ElementType is { } type ? $" of {Escape(type)}" : string.Empty;
-            string shown = elements.Items.Count == elements.Length
+            string shown = elements.Items.Count == elements.Total
                 ? string.Empty
                 : elements.Items.Count == 0 ? ", none shown" : string.Create(Invariant, $", {elements.Items[0].Index:N0} to {elements.Items[^1].Index:N0} shown");
-            writer.WriteLine(string.Create(Invariant, $"{elements.Length:N0} elements{of}{shown}."));
+            writer.WriteLine(string.Create(Invariant, $"{elements.Total:N0} elements{of}{shown}."));
             if (elements.Items.Count > 0)
             {
                 writer.WriteLine();

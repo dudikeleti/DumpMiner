@@ -83,6 +83,20 @@ internal static class ClrDelegates
             type.GetFieldByName(field) is { } f ? runtime.DataTarget.DataReader.ReadPointer(f.GetAddress(@delegate.Address)) : 0;
     }
 
+    /// <summary>The code addresses a delegate that is not multicast holds: <c>_methodPtrAux</c>, then <c>_methodPtr</c>, each when set.</summary>
+    public static IEnumerable<ulong> CodeAddresses(ClrObject @delegate)
+    {
+        if (ReadPointer(@delegate, "_methodPtrAux") is { } aux)
+        {
+            yield return aux;
+        }
+
+        if (ReadPointer(@delegate, "_methodPtr") is { } code)
+        {
+            yield return code;
+        }
+    }
+
     /// <summary>
     /// The object the delegate holds in <c>_target</c>: the object an instance method is called on, or the first argument
     /// a static method is bound to; null when it holds none, or itself, as an open delegate does.

@@ -77,7 +77,8 @@ public sealed class ObjectCommandTests
 
         // Nothing was removed, so the entries are in insertion order: session i has the ID i in hex.
         ObjectReport page = Read(dump, entries.Address!, "--element-offset", "1", "--max-elements", "2");
-        Assert.True(page.Elements!.Length >= sessions);
+        Assert.True(page.Elements!.Total >= sessions);
+        Assert.Equal(1, page.Elements.Skip);
         Assert.Equal([1, 2], page.Elements.Items.Select(e => e.Index));
         Assert.True(page.Elements.Truncated);
         ArrayElement second = page.Elements.Items[0];
@@ -95,12 +96,12 @@ public sealed class ObjectCommandTests
         Assert.Contains(session.Fields!, f => f.Name == "Id" && f.Address == key.Address);
         ObjectField payload = Assert.Single(session.Fields!, f => f.Name == "Payload");
         ObjectReport bytes = Read(dump, payload.Address!, "--max-elements", "3");
-        Assert.Equal(("System.Byte", 2048, 3), (bytes.Elements!.ElementType, bytes.Elements.Length, bytes.Elements.Items.Count));
+        Assert.Equal(("System.Byte", 2048, 3), (bytes.Elements!.ElementType, bytes.Elements.Total, bytes.Elements.Items.Count));
         Assert.All(bytes.Elements.Items, e => Assert.Equal((ObjectValueKind.Value, "0"), (e.Kind, e.Value)));
 
-        // An offset past the end reads nothing, and nothing follows.
+        // An offset past the end reads nothing, skips no more than the array holds, and nothing follows.
         ObjectReport past = Read(dump, payload.Address!, "--element-offset", "5000");
-        Assert.Equal((2048, 0, false), (past.Elements!.Length, past.Elements.Items.Count, past.Elements.Truncated));
+        Assert.Equal((2048, 2048, 0, false), (past.Elements!.Total, past.Elements.Skip, past.Elements.Items.Count, past.Elements.Truncated));
     }
 
     [Fact]

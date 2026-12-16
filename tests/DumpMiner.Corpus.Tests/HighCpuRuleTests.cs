@@ -111,7 +111,23 @@ public sealed class HighCpuRuleTests
         Assert.Equal(threads.Length, counters["regex-matches-without-timeout"]);
         Assert.Contains((int)counters["regex-input-length"], corpusCase.Facts["inputLengths"]!.AsArray().Select(static l => l!.GetValue<int>()));
         Assert.Equal(corpusCase.Facts["queuedRequests"]!.GetValue<int>(), counters["queued-work-items"]);
-        Assert.InRange(counters["thread-pool-cpu-utilization"], 1, 100);
+        // The pool keeps the CPU use it measured last, 0 before it first measures, which on macOS it may not have done.
+        int measured;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            measured = dump.Runtime.ThreadPool?.CpuUtilization ?? 0;
+        }
+
+        if (measured > 0)
+        {
+            Assert.InRange(counters["thread-pool-cpu-utilization"], 1, 100);
+            Assert.Equal(measured, counters["thread-pool-cpu-utilization"]);
+        }
+        else
+        {
+            Assert.DoesNotContain("thread-pool-cpu-utilization", counters.Keys);
+        }
+
         Assert.Equal(cpu, counters.Where(static c => c.Key.StartsWith("cpu-", StringComparison.Ordinal)).Select(static c => (c.Key, c.Value)));
     }
 
