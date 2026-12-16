@@ -578,7 +578,8 @@ public enum WorkItemKind
 /// <param name="Name">The method's name in its module's metadata.</param>
 /// <param name="Method">ClrMD's method; null when ClrMD cannot read it.</param>
 /// <param name="Unread">The method as the slot and the metadata name it, when ClrMD cannot read it; null otherwise.</param>
-internal readonly record struct TypeMethod(string? Name, ClrMethod? Method, MethodRef? Unread);
+/// <param name="Entry">The address the runtime calls for the method, as its slot keeps it; 0 when not known.</param>
+internal readonly record struct TypeMethod(string? Name, ClrMethod? Method, MethodRef? Unread, ulong Entry = 0);
 
 /// <summary>What a work item will run.</summary>
 /// <param name="Kind">How the item runs it.</param>
@@ -675,7 +676,7 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
             {
                 if (runtime.GetMethodByHandle(slot.MethodDesc) is { } method)
                 {
-                    yield return new TypeMethod(method.Name, method, null);
+                    yield return new TypeMethod(method.Name, method, null, slot.Entry);
                     continue;
                 }
 
@@ -708,7 +709,7 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
                         Module = ClrMapping.FileName(type.Module.Name),
                         MetadataToken = $"0x{token:x8}",
                         MethodDesc = Hex.Address(slot.MethodDesc),
-                    });
+                    }, slot.Entry);
                 }
             }
         }
@@ -735,7 +736,28 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
         }
 
         ClrMethod? method = first.IsValid ? ClrDelegates.Method(first) : null;
-        return new WorkItemCallback(kind, method, @delegate, target, state);
+        return method is null && target.Type is { } targetType && BySlot(first, targetType, methods) is { } slot
+            ? Found(kind, slot, @delegate, target, state)
+            : new WorkItemCallback(kind, method, @delegate, target, state);
+    }
+
+    // ClrMD makes no method of a method desc whose native code it cannot find, as of a method that never ran; the slots
+    // of the type the delegate calls a method of keep the address the delegate holds, and name the method.
+    private static TypeMethod? BySlot(ClrObject @delegate, ClrType type, Func<ClrType, IEnumerable<TypeMethod>> methods)
+    {
+        ulong[] called = [.. ClrDelegates.CodeAddresses(@delegate)];
+        for (ClrType? current = type; current is not null && called.Length > 0; current = current.BaseType)
+        {
+            foreach (TypeMethod method in methods(current))
+            {
+                if (method.Entry != 0 && called.Contains(method.Entry))
+                {
+                    return method;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static WorkItemCallback Execute(ClrObject item, Func<ClrType, IEnumerable<TypeMethod>> methods) =>
