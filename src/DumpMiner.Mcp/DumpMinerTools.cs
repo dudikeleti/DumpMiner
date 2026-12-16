@@ -13,6 +13,7 @@ using System.Text.Json.Schema;
 using System.Text.Json.Serialization.Metadata;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
+using DumpMiner.Dumps;
 using DumpMiner.Engine;
 using DumpMiner.Memory;
 using DumpMiner.Modules;
@@ -262,7 +263,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
         if (!File.Exists(arguments.Path))
         {
-            return Failure(new ErrorDetail { Code = ErrorCode.DumpNotFound, Message = $"Dump not found: {arguments.Path}" });
+            return Failure(FolderDumps.NotFound(arguments.Path));
         }
 
         RegisteredDump dump = await _dumps.OpenAsync(_settings.OpenRequest(arguments.Path), cancellationToken).ConfigureAwait(false);

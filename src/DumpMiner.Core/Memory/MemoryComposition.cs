@@ -39,7 +39,6 @@ public static class MemoryComposition
 
     /// <summary>Twice the largest shared region macOS maps (8 GiB on x64): a wider span comes from a damaged header.</summary>
     private const ulong MaxSharedCacheBytes = 16UL << 30;
-    private const string CaptureWithHeap = "capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma";
 
     /// <summary>Measures where the memory of <paramref name="session"/>'s process goes.</summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
@@ -166,13 +165,13 @@ public static class MemoryComposition
             if (_map is null)
             {
                 return (OutcomeReason.MemoryMapNotInDump,
-                    $"DumpMiner could not read the dump's description of the address space: the file is not a Windows minidump, ELF core or Mach-O core, or its index is damaged. To measure the memory, {CaptureWithHeap}.");
+                    $"DumpMiner could not read the dump's description of the address space: the file is not a Windows minidump, ELF core or Mach-O core, or its index is damaged. To measure the memory, {HeapState.FullDumpInstruction}.");
             }
 
             if (_map.Source == MemoryMapKind.MinidumpSavedMemory)
             {
                 return (OutcomeReason.MemoryMapNotInDump,
-                    $"The dump's list of the process's memory regions is missing or damaged, so only the memory it saved is known. To measure it, {CaptureWithHeap}.");
+                    $"The dump's list of the process's memory regions is missing or damaged, so only the memory it saved is known. To measure it, {HeapState.FullDumpInstruction}.");
             }
 
             if (_runtime is null)
@@ -184,7 +183,7 @@ public static class MemoryComposition
             if (_runtime.Heap.Segments.IsEmpty)
             {
                 return (OutcomeReason.MemoryNotInDump,
-                    $"The dump lacks the GC's records of its heap, so the managed heap cannot be told apart from native memory. To measure it, {CaptureWithHeap}.");
+                    $"The dump lacks the GC's records of its heap, so the managed heap cannot be told apart from native memory. To measure it, {HeapState.FullDumpInstruction}.");
             }
 
             // Windows dumps list every region whether or not they saved it. ELF and Mach-O cores describe what they
@@ -192,7 +191,7 @@ public static class MemoryComposition
             if (_map.Source != MemoryMapKind.MinidumpMemoryInfo && _heap is not { Walkable: true } and not { Coverage: 1 })
             {
                 return (OutcomeReason.MemoryNotInDump,
-                    $"The dump leaves out the process's private memory, such as the managed heap and native allocations, so only the managed heap's generations can be measured, from the runtime's own records. To measure the rest, {CaptureWithHeap}.");
+                    $"The dump leaves out the process's private memory, such as the managed heap and native allocations, so only the managed heap's generations can be measured, from the runtime's own records. To measure the rest, {HeapState.FullDumpInstruction}.");
             }
 
             return (null, null);

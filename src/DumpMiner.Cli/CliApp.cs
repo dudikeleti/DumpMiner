@@ -691,9 +691,16 @@ internal sealed partial class CliApp
     };
 
     private int? CheckInputs(FileInfo dump, DumpOpenOptions options, bool json) =>
-        !dump.Exists ? Fail(ErrorCode.DumpNotFound, $"Dump not found: {dump.FullName}", null, json)
+        !dump.Exists ? NotFound(dump, json)
         : options.DacPath is { } dac && !File.Exists(dac) ? Fail(ErrorCode.DacNotFound, $"DAC not found: {dac}", null, json)
         : null;
+
+    // A folder is not a dump, and the error says so rather than that nothing is there.
+    private int NotFound(FileInfo dump, bool json)
+    {
+        ErrorDetail error = FolderDumps.NotFound(dump.FullName);
+        return Fail(error.Code, error.Message, error.Hint, json);
+    }
 
     private bool IsOpenFailure(Exception ex) => ex is OperationCanceledException ? _cancellationToken.IsCancellationRequested : DumpSession.IsUnreadable(ex);
 
