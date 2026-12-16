@@ -113,9 +113,10 @@ public sealed class WhatIsCommandTests
         Assert.Equal(("DumpMiner.Corpus.dll", 0L), (image.Module, image.Offset));
 
         StackReport stack = Read(AnalysisJsonContext.Default.StackReport, "stack", dump, "--thread", "1");
-        WhatIsMeaning thread = First(dump, stack.Thread!.Address);
+        WhatIsMeaning thread = First(dump, stack.Thread!.Address!);
         Assert.Equal((WhatIsKind.Thread, 1), (thread.Kind, thread.Thread));
-        if (stack.Frames!.Items.FirstOrDefault(f => Address(f.StackPointer) != 0)?.StackPointer is { } pointer)
+        // whatis places an address on a stack of Linux by the frames .NET walks, which native frames are not among.
+        if (stack.Frames!.Items.FirstOrDefault(f => f.Kind != FrameKind.Native && Address(f.StackPointer) != 0)?.StackPointer is { } pointer)
         {
             Assert.Contains(Read(AnalysisJsonContext.Default.WhatIsReport, "whatis", dump, pointer).Meanings, m => m.Kind == WhatIsKind.Stack && m.Thread == 1);
         }

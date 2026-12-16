@@ -44,9 +44,10 @@ internal sealed class GroundingContext : IGrounding
         {
             [typeof(ThreadGroupEvidence)] = static (e, p) => p.ThreadGroup((ThreadGroupEvidence)e),
             [typeof(ExceptionEvidence)] = static (e, p) => p.Exception((ExceptionEvidence)e),
-            [typeof(LockTableEvidence)] = static (e, _) => Node(e),
+            [typeof(LockTableEvidence)] = static (e, _) => WithoutLockState(Node(e)),
             [typeof(ObjectPathEvidence)] = static (e, _) => Without(Node(e), "signature"),
-            [typeof(CounterEvidence)] = static (e, _) => Node(e),
+            // The objects a counter lists are addresses to open, which tell a model nothing the count does not.
+            [typeof(CounterEvidence)] = static (e, _) => Without(Node(e), "objects"),
             [typeof(GcStateEvidence)] = static (e, _) => Node(e),
             [typeof(CrashEvidence)] = static (e, _) => Node(e),
             [typeof(ActivityEvidence)] = static (e, _) => Node(e),
@@ -203,6 +204,17 @@ internal sealed class GroundingContext : IGrounding
     /// <summary>Hung calls with only their first few listed: the count says how many there are, and each call looks alike.</summary>
     private static JsonObject FirstCalls(AsyncCallsEvidence calls) => Node<Evidence>(calls with { Calls = [.. calls.Calls.Take(CallsPerEvidence)] });
 
+    /// <summary>A lock's state belongs to the lock report; an analysis report's lock table holds none, so it is not sent.</summary>
+    private static JsonObject WithoutLockState(JsonObject node)
+    {
+        foreach (JsonNode? entry in node["locks"]!.AsArray())
+        {
+            entry!.AsObject().Remove("state");
+        }
+
+        return node;
+    }
+
     private static JsonObject Without(JsonObject node, string property)
     {
         node.Remove(property);
@@ -241,8 +253,8 @@ internal sealed class GroundingContext : IGrounding
         // A failed rule's message is "<exception type>: <exception message>", and the message can quote the dump.
         public string? RuleMessage(RuleRun run)
         {
-            // The message of a rule that failed because the engine crashed is DumpMiner's own text.
-            if (run.Outcome != RuleOutcome.Failed || run.ReasonCode is OutcomeReason.EngineCrashed || includeExceptionMessages || run.Message is not { } message)
+            // The message of a rule that failed because the engine crashed or ran out of memory is DumpMiner's own text.
+            if (run.Outcome != RuleOutcome.Failed || run.ReasonCode is OutcomeReason.EngineCrashed or OutcomeReason.ResourceLimit || includeExceptionMessages || run.Message is not { } message)
             {
                 return run.Message;
             }

@@ -1,0 +1,228 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "counters": {
+    "kind": "portable",
+    "cpuUtilization": 3,
+    "workersTotal": 3,
+    "workersRunning": 2,
+    "workersIdle": 1,
+    "workersRetired": 0,
+    "minThreads": 4,
+    "maxThreads": 32767,
+    "windowsThreads": null,
+    "completionPorts": null,
+    "workRequests": null
+  },
+  "threads": [
+    {
+      "thread": {
+        "managedThreadId": 4,
+        "osThreadId": 6406
+      },
+      "role": "worker",
+      "name": ".NET TP Worker"
+    },
+    {
+      "thread": {
+        "managedThreadId": 5,
+        "osThreadId": 6407
+      },
+      "role": "gate",
+      "name": ".NET TP Gate"
+    },
+    {
+      "thread": {
+        "managedThreadId": 6,
+        "osThreadId": 6408
+      },
+      "role": "worker",
+      "name": ".NET TP Worker"
+    },
+    {
+      "thread": {
+        "managedThreadId": 7,
+        "osThreadId": 6409
+      },
+      "role": "worker",
+      "name": ".NET TP Worker"
+    }
+  ],
+  "queues": [
+    {
+      "kind": "high-priority",
+      "index": null,
+      "address": "0x7f16a9c10df0",
+      "owner": null,
+      "exitedOwner": null,
+      "count": 0
+    },
+    {
+      "kind": "global",
+      "index": null,
+      "address": "0x7f16a9c10ab0",
+      "owner": null,
+      "exitedOwner": null,
+      "count": 2
+    },
+    {
+      "kind": "low-priority",
+      "index": null,
+      "address": "0x7f16a9c10e50",
+      "owner": null,
+      "exitedOwner": null,
+      "count": 0
+    },
+    {
+      "kind": "local",
+      "index": 0,
+      "address": "0x7f16a9c13120",
+      "owner": {
+        "managedThreadId": 4,
+        "osThreadId": 6406
+      },
+      "exitedOwner": null,
+      "count": 1
+    }
+  ],
+  "queuedWorkItems": 3,
+  "callbacks": [
+    {
+      "kind": "callback",
+      "callback": {
+        "name": "Shop.Quotes.QuoteClient\u002B\u003C\u003Ec__DisplayClass4_0.\u003CPrefetch\u003Eb__0",
+        "signature": "Shop.Quotes.QuoteClient\u002B\u003C\u003Ec__DisplayClass4_0.\u003CPrefetch\u003Eb__0(System.Object)",
+        "module": "Shop.dll",
+        "metadataToken": "0x06000031",
+        "methodDesc": "0x7f49ac7f7a10"
+      },
+      "itemType": "System.Threading.QueueUserWorkItemCallbackDefaultContext",
+      "count": 2
+    },
+    {
+      "kind": "async-method",
+      "callback": {
+        "name": "Shop.Quotes.QuoteClient\u002B\u003CGetQuoteAsync\u003Ed__6.MoveNext",
+        "signature": "Shop.Quotes.QuoteClient\u002B\u003CGetQuoteAsync\u003Ed__6.MoveNext()",
+        "module": "Shop.dll",
+        "metadataToken": "0x06000042",
+        "methodDesc": "0x7f49ac7f7b28"
+      },
+      "itemType": "System.Runtime.CompilerServices.AsyncTaskMethodBuilder\u003CSystem.Decimal\u003E\u002BAsyncStateMachineBox\u003CShop.Quotes.QuoteClient\u002B\u003CGetQuoteAsync\u003Ed__6\u003E",
+      "count": 1
+    }
+  ],
+  "workItems": {
+    "total": 3,
+    "skip": 0,
+    "truncated": false,
+    "items": [
+      {
+        "queue": "global",
+        "queueIndex": null,
+        "owner": null,
+        "exitedOwner": null,
+        "address": "0x7f16a9c11ec0",
+        "type": "System.Threading.QueueUserWorkItemCallbackDefaultContext",
+        "kind": "callback",
+        "callback": {
+          "name": "Shop.Quotes.QuoteClient\u002B\u003C\u003Ec__DisplayClass4_0.\u003CPrefetch\u003Eb__0",
+          "signature": "Shop.Quotes.QuoteClient\u002B\u003C\u003Ec__DisplayClass4_0.\u003CPrefetch\u003Eb__0(System.Object)",
+          "module": "Shop.dll",
+          "metadataToken": "0x06000031",
+          "methodDesc": "0x7f49ac7f7a10"
+        },
+        "delegate": "0x7f16a9c11ea0",
+        "target": {
+          "address": "0x7f16a9c10858",
+          "type": "Shop.Quotes.QuoteClient\u002B\u003C\u003Ec__DisplayClass4_0"
+        },
+        "state": null
+      },
+      {
+        "queue": "global",
+        "queueIndex": null,
+        "owner": null,
+        "exitedOwner": null,
+        "address": "0x7f16a9c11ee0",
+        "type": "System.Threading.QueueUserWorkItemCallbackDefaultContext",
+        "kind": "callback",
+        "callback": {
+          "name": "Shop.Quotes.QuoteClient\u002B\u003C\u003Ec__DisplayClass4_0.\u003CPrefetch\u003Eb__0",
+          "signature": "Shop.Quotes.QuoteClient\u002B\u003C\u003Ec__DisplayClass4_0.\u003CPrefetch\u003Eb__0(System.Object)",
+          "module": "Shop.dll",
+          "metadataToken": "0x06000031",
+          "methodDesc": "0x7f49ac7f7a10"
+        },
+        "delegate": "0x7f16a9c11ea0",
+        "target": {
+          "address": "0x7f16a9c10858",
+          "type": "Shop.Quotes.QuoteClient\u002B\u003C\u003Ec__DisplayClass4_0"
+        },
+        "state": null
+      },
+      {
+        "queue": "local",
+        "queueIndex": 0,
+        "owner": {
+          "managedThreadId": 4,
+          "osThreadId": 6406
+        },
+        "exitedOwner": null,
+        "address": "0x7f16a9c2b428",
+        "type": "System.Runtime.CompilerServices.AsyncTaskMethodBuilder\u003CSystem.Decimal\u003E\u002BAsyncStateMachineBox\u003CShop.Quotes.QuoteClient\u002B\u003CGetQuoteAsync\u003Ed__6\u003E",
+        "kind": "async-method",
+        "callback": {
+          "name": "Shop.Quotes.QuoteClient\u002B\u003CGetQuoteAsync\u003Ed__6.MoveNext",
+          "signature": "Shop.Quotes.QuoteClient\u002B\u003CGetQuoteAsync\u003Ed__6.MoveNext()",
+          "module": "Shop.dll",
+          "metadataToken": "0x06000042",
+          "methodDesc": "0x7f49ac7f7b28"
+        },
+        "delegate": null,
+        "target": {
+          "address": "0x7f16a9c2b428",
+          "type": "System.Runtime.CompilerServices.AsyncTaskMethodBuilder\u003CSystem.Decimal\u003E\u002BAsyncStateMachineBox\u003CShop.Quotes.QuoteClient\u002B\u003CGetQuoteAsync\u003Ed__6\u003E"
+        },
+        "state": null
+      }
+    ]
+  },
+  "notes": []
+}

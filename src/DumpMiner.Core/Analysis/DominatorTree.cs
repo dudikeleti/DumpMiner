@@ -9,9 +9,10 @@ namespace DumpMiner.Analysis;
 /// The immediate dominator of every node of a directed graph reachable from node 0: the last node that every path
 /// from node 0 to it passes through. Computed with the Semi-NCA algorithm (Georgiadis, Tarjan and Werneck, "Finding
 /// dominators in practice", 2006), in near-linear time. Nodes are numbered in depth-first preorder inside, so every
-/// dominator comes before the nodes it dominates.
+/// dominator comes before the nodes it dominates. Its arrays, and those of the computation, are memory-mapped when
+/// large (<see cref="LargeArray{T}"/>); dispose it to release them.
 /// </summary>
-internal sealed class DominatorTree
+internal sealed class DominatorTree : IDisposable
 {
     /// <summary>The dominator of a node that is not reachable from node 0, and of node 0 itself.</summary>
     public const int None = -1;
@@ -19,13 +20,13 @@ internal sealed class DominatorTree
     private const int CancellationInterval = 1 << 16;
 
     // Indexed by node.
-    private readonly int[] _preorder;
+    private readonly LargeArray<int> _preorder;
 
     // Indexed by preorder number.
-    private readonly int[] _nodes;
-    private readonly int[] _dominators;
+    private readonly LargeArray<int> _nodes;
+    private readonly LargeArray<int> _dominators;
 
-    private DominatorTree(int[] preorder, int[] nodes, int[] dominators, int reachable)
+    private DominatorTree(LargeArray<int> preorder, LargeArray<int> nodes, LargeArray<int> dominators, int reachable)
     {
         _preorder = preorder;
         _nodes = nodes;
@@ -40,43 +41,48 @@ internal sealed class DominatorTree
     public int ReachableCount { get; }
 
     /// <summary>The reachable nodes in depth-first preorder: node 0 first, every node after its dominator.</summary>
-    public ReadOnlySpan<int> Preorder => _nodes.AsSpan(0, ReachableCount);
+    public ReadOnlySpan<int> Preorder => _nodes.Span[..ReachableCount];
 
     /// <summary>Whether the node can be reached from node 0.</summary>
-    public bool IsReachable(int node) => _preorder[node] >= 0;
+    public bool IsReachable(int node) => _preorder.Span[node] >= 0;
 
     /// <summary>The immediate dominator of a node; <see cref="None"/> for node 0 and for a node that is not reachable.</summary>
-    public int Dominator(int node) => _preorder[node] is > 0 and var number ? _nodes[_dominators[number]] : None;
+    public int Dominator(int node) => _preorder.Span[node] is > 0 and var number ? _nodes.Span[_dominators.Span[number]] : None;
 
     /// <summary>
     /// For each reachable node, by its position in <see cref="Preorder"/>, the sum of <paramref name="weight"/> over the
-    /// nodes it dominates, itself included. With object sizes as the weight, this is each object's retained size.
+    /// nodes it dominates, itself included. With object sizes as the weight, this is each object's retained size. The
+    /// caller disposes the result.
     /// </summary>
-    public long[] SumOverDominated(Func<int, long> weight)
+    public LargeArray<long> SumOverDominated(Func<int, long> weight)
     {
-        long[] sums = new long[ReachableCount];
+        LargeArray<long> storage = LargeArray<long>.Create(ReachableCount);
+        Span<long> sums = storage.Span;
+        ReadOnlySpan<int> nodes = _nodes.Span;
+        ReadOnlySpan<int> dominators = _dominators.Span;
         for (int number = 0; number < sums.Length; number++)
         {
-            sums[number] = weight(_nodes[number]);
+            sums[number] = weight(nodes[number]);
         }
 
         // Every node comes after its dominator in preorder, so going backwards each sum is complete before it is added.
         for (int number = sums.Length - 1; number > 0; number--)
         {
-            sums[_dominators[number]] += sums[number];
+            sums[dominators[number]] += sums[number];
         }
 
-        return sums;
+        return storage;
     }
 
     /// <summary>A node's position in <see cref="Preorder"/>; -1 for a node that is not reachable.</summary>
-    public int Number(int node) => _preorder[node];
+    public int Number(int node) => _preorder.Span[node];
 
     /// <summary>Whether <paramref name="dominator"/> is on every path from node 0 to <paramref name="node"/>; a node dominates itself.</summary>
     public bool Dominates(int dominator, int node)
     {
-        int target = _preorder[dominator];
-        int current = _preorder[node];
+        ReadOnlySpan<int> dominators = _dominators.Span;
+        int target = _preorder.Span[dominator];
+        int current = _preorder.Span[node];
         if (target < 0 || current < 0)
         {
             return false;
@@ -85,10 +91,17 @@ internal sealed class DominatorTree
         // A dominator has a lower preorder number than every node it dominates.
         while (current > target)
         {
-            current = _dominators[current];
+            current = dominators[current];
         }
 
         return current == target;
+    }
+
+    public void Dispose()
+    {
+        ((IDisposable)_preorder).Dispose();
+        ((IDisposable)_nodes).Dispose();
+        ((IDisposable)_dominators).Dispose();
     }
 
     /// <summary>Computes the dominators of a graph given as compressed sparse rows.</summary>
@@ -100,68 +113,100 @@ internal sealed class DominatorTree
         ReadOnlySpan<int> offsets = graph.Offsets;
         ReadOnlySpan<int> targets = graph.Targets;
 
-        int[] preorder = new int[nodeCount];
-        Array.Fill(preorder, -1);
-        int[] nodes = new int[nodeCount];
-        int[] parent = new int[nodeCount];
-
-        // Scratch arrays of the search, reused below once it ends.
-        int[] semi = new int[nodeCount];
-        int[] label = new int[nodeCount];
-        int reachable = Search(offsets, targets, preorder, nodes, parent, cursors: semi, stack: label, cancellationToken);
-
-        (int[] predecessorOffsets, int[] predecessors) = Predecessors(offsets, targets, preorder, nodes, reachable);
-
-        // Semidominators, from the last node in preorder to the second. Each processed node is linked to its parent
-        // in a forest whose paths are compressed; label holds the smallest semidominator on the compressed path.
-        int[] ancestor = new int[reachable];
-        for (int number = 0; number < reachable; number++)
+        // Each array is released as soon as the computation no longer needs it, so that the largest ones do not all
+        // live at once; the three the tree keeps are released on failure.
+        LargeArray<int>? preorder = null, nodes = null, parent = null, semi = null, label = null, ancestor = null;
+        CompressedGraph? predecessors = null;
+        LargeList<int>? path = null;
+        try
         {
-            semi[number] = number;
-            label[number] = number;
-            ancestor[number] = -1;
-        }
+            preorder = LargeArray<int>.Create(nodeCount);
+            preorder.Span.Fill(-1);
+            nodes = LargeArray<int>.Create(nodeCount);
+            parent = LargeArray<int>.Create(nodeCount);
 
-        int[] path = new int[64];
-        for (int number = reachable - 1; number > 0; number--)
-        {
-            if ((number & (CancellationInterval - 1)) == 0)
+            // Scratch arrays of the search, reused below once it ends.
+            semi = LargeArray<int>.Create(nodeCount);
+            label = LargeArray<int>.Create(nodeCount);
+            int reachable = Search(offsets, targets, preorder.Span, nodes.Span, parent.Span, cursors: semi.Span, stack: label.Span, cancellationToken);
+
+            predecessors = Predecessors(offsets, targets, preorder.Span, nodes.Span, reachable, cancellationToken);
+            ReadOnlySpan<int> predecessorOffsets = predecessors.Offsets;
+            ReadOnlySpan<int> sources = predecessors.Targets;
+
+            // Semidominators, from the last node in preorder to the second. Each processed node is linked to its parent
+            // in a forest whose paths are compressed; label holds the smallest semidominator on the compressed path.
+            ancestor = LargeArray<int>.Create(reachable);
+            Span<int> semiSpan = semi.Span;
+            Span<int> labelSpan = label.Span;
+            Span<int> ancestorSpan = ancestor.Span;
+            ReadOnlySpan<int> parentSpan = parent.Span;
+            for (int number = 0; number < reachable; number++)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                semiSpan[number] = number;
+                labelSpan[number] = number;
+                ancestorSpan[number] = -1;
             }
 
-            int smallest = parent[number];
-            for (int i = predecessorOffsets[number]; i < predecessorOffsets[number + 1]; i++)
+            path = new LargeList<int>();
+            for (int number = reachable - 1; number > 0; number--)
             {
-                int predecessor = predecessors[i];
-                int candidate = predecessor <= number ? predecessor : Evaluate(predecessor, ancestor, label, ref path);
-                if (candidate < smallest)
+                if ((number & (CancellationInterval - 1)) == 0)
                 {
-                    smallest = candidate;
+                    cancellationToken.ThrowIfCancellationRequested();
                 }
+
+                int smallest = parentSpan[number];
+                for (int i = predecessorOffsets[number]; i < predecessorOffsets[number + 1]; i++)
+                {
+                    int predecessor = sources[i];
+                    int candidate = predecessor <= number ? predecessor : Evaluate(predecessor, ancestorSpan, labelSpan, path);
+                    if (candidate < smallest)
+                    {
+                        smallest = candidate;
+                    }
+                }
+
+                semiSpan[number] = smallest;
+                labelSpan[number] = smallest;
+                ancestorSpan[number] = parentSpan[number];
             }
 
-            semi[number] = smallest;
-            label[number] = smallest;
-            ancestor[number] = parent[number];
-        }
+            path.Dispose();
+            path = null;
+            predecessors.Dispose();
+            predecessors = null;
+            ((IDisposable)label).Dispose();
+            label = null;
 
-        // The immediate dominator is the nearest common ancestor, in the dominator tree built so far, of the node's
-        // semidominator and its parent: climb from the parent until a number no larger than the semidominator.
-        int[] dominators = ancestor;
-        dominators[0] = 0;
-        for (int number = 1; number < reachable; number++)
-        {
-            int dominator = parent[number];
-            while (dominator > semi[number])
+            // The immediate dominator is the nearest common ancestor, in the dominator tree built so far, of the node's
+            // semidominator and its parent: climb from the parent until a number no larger than the semidominator.
+            Span<int> dominators = ancestorSpan;
+            dominators[0] = 0;
+            for (int number = 1; number < reachable; number++)
             {
-                dominator = dominators[dominator];
+                int dominator = parentSpan[number];
+                while (dominator > semiSpan[number])
+                {
+                    dominator = dominators[dominator];
+                }
+
+                dominators[number] = dominator;
             }
 
-            dominators[number] = dominator;
+            var tree = new DominatorTree(preorder, nodes, ancestor, reachable);
+            (preorder, nodes, ancestor) = (null, null, null);
+            return tree;
         }
-
-        return new DominatorTree(preorder, nodes, dominators, reachable);
+        finally
+        {
+            path?.Dispose();
+            predecessors?.Dispose();
+            foreach (LargeArray<int>? array in (LargeArray<int>?[])[preorder, nodes, parent, semi, label, ancestor])
+            {
+                ((IDisposable?)array)?.Dispose();
+            }
+        }
     }
 
     /// <summary>
@@ -172,11 +217,11 @@ internal sealed class DominatorTree
     private static int Search(
         ReadOnlySpan<int> offsets,
         ReadOnlySpan<int> targets,
-        int[] preorder,
-        int[] nodes,
-        int[] parent,
-        int[] cursors,
-        int[] stack,
+        Span<int> preorder,
+        Span<int> nodes,
+        Span<int> parent,
+        Span<int> cursors,
+        Span<int> stack,
         CancellationToken cancellationToken)
     {
         preorder[0] = 0;
@@ -220,60 +265,80 @@ internal sealed class DominatorTree
     }
 
     /// <summary>The predecessors of each reachable node, by preorder number, as compressed sparse rows.</summary>
-    private static (int[] Offsets, int[] Sources) Predecessors(ReadOnlySpan<int> offsets, ReadOnlySpan<int> targets, int[] preorder, int[] nodes, int reachable)
+    private static CompressedGraph Predecessors(ReadOnlySpan<int> offsets, ReadOnlySpan<int> targets, ReadOnlySpan<int> preorder, ReadOnlySpan<int> nodes, int reachable, CancellationToken cancellationToken)
     {
-        int[] counts = new int[reachable + 1];
-        for (int number = 0; number < reachable; number++)
+        LargeArray<int>? offsetStorage = null;
+        LargeArray<int>? sourceStorage = null;
+        try
         {
-            int node = nodes[number];
-            foreach (int target in targets[offsets[node]..offsets[node + 1]])
+            offsetStorage = LargeArray<int>.Create(reachable + 1);
+            Span<int> counts = offsetStorage.Span;
+            for (int number = 0; number < reachable; number++)
             {
-                counts[preorder[target] + 1]++;
+                int node = nodes[number];
+                foreach (int target in targets[offsets[node]..offsets[node + 1]])
+                {
+                    counts[preorder[target] + 1]++;
+                }
             }
-        }
 
-        for (int number = 0; number < reachable; number++)
-        {
-            counts[number + 1] += counts[number];
-        }
-
-        int[] sources = new int[counts[reachable]];
-        int[] next = counts[..reachable];
-        for (int number = 0; number < reachable; number++)
-        {
-            int node = nodes[number];
-            foreach (int target in targets[offsets[node]..offsets[node + 1]])
+            for (int number = 0; number < reachable; number++)
             {
-                sources[next[preorder[target]]++] = number;
+                counts[number + 1] += counts[number];
             }
-        }
 
-        return (counts, sources);
+            // Each number's offset serves as its write position, which leaves it at the next number's start.
+            sourceStorage = LargeArray<int>.Create(counts[reachable]);
+            Span<int> sources = sourceStorage.Span;
+            for (int number = 0; number < reachable; number++)
+            {
+                if ((number & (CancellationInterval - 1)) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                int node = nodes[number];
+                foreach (int target in targets[offsets[node]..offsets[node + 1]])
+                {
+                    sources[counts[preorder[target]]++] = number;
+                }
+            }
+
+            for (int number = reachable; number > 0; number--)
+            {
+                counts[number] = counts[number - 1];
+            }
+
+            counts[0] = 0;
+            var predecessors = new CompressedGraph(offsetStorage.Memory, sourceStorage.Memory, new ReferenceGraph.Storage(offsetStorage, sourceStorage));
+            (offsetStorage, sourceStorage) = (null, null);
+            return predecessors;
+        }
+        finally
+        {
+            ((IDisposable?)offsetStorage)?.Dispose();
+            ((IDisposable?)sourceStorage)?.Dispose();
+        }
     }
 
     /// <summary>
     /// The smallest semidominator on the forest path from a processed node up to, not including, the root of its
     /// tree. Compresses the path so later calls are fast.
     /// </summary>
-    private static int Evaluate(int number, int[] ancestor, int[] label, ref int[] path)
+    private static int Evaluate(int number, Span<int> ancestor, Span<int> label, LargeList<int> path)
     {
-        int depth = 0;
+        path.Clear();
         int current = number;
         while (ancestor[ancestor[current]] >= 0)
         {
-            if (depth == path.Length)
-            {
-                Array.Resize(ref path, depth * 2);
-            }
-
-            path[depth++] = current;
+            path.Add(current);
             current = ancestor[current];
         }
 
         // From the top of the path down, so each node's ancestor is already compressed.
-        while (depth > 0)
+        for (int depth = path.Count - 1; depth >= 0; depth--)
         {
-            int node = path[--depth];
+            int node = path[depth];
             int up = ancestor[node];
             if (label[up] < label[node])
             {

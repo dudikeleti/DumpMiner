@@ -27,11 +27,20 @@ const REASONS: Record<string, Reason> = {
         advice: 'Take a full dump, which describes all of the memory.',
     },
     'memory-not-in-dump': { text: "the dump leaves out the process's private memory", advice: 'Take a dump that includes the heap.' },
+    // The check never looked: its problem may be there, and no other dump of this runtime can decide.
+    'runtime-not-supported': {
+        text: 'it does not read the data of this kind of .NET runtime, such as .NET Framework',
+        advice: 'Another dump of the same process cannot decide either.',
+    },
     'engine-crashed': {
         text: 'the part of DumpMiner that reads the dump stopped working on it',
         advice: 'Analyse the dump again; if it stops again, the dump may be damaged.',
     },
     'time-limit': { text: 'the analysis ran out of time', advice: 'Analyse the dump again with more time.' },
+    'resource-limit': {
+        text: 'DumpMiner ran out of memory while it checked this',
+        advice: 'This is a limit of the machine, not a bug: analyse the dump on a machine with more memory.',
+    },
     'image-not-found': {
         text: "neither the dump nor this machine holds the module's file",
         advice: "Put the same build of the module's file where the dump says it was loaded from, or in the symbol cache, and open the dump again.",

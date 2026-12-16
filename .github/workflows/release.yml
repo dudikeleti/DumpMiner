@@ -108,6 +108,9 @@ jobs:
               echo "::error::Tag $GITHUB_REF_NAME does not match VersionPrefix $prefix in Directory.Build.props."
               exit 1
             fi
+            # The release takes its notes from CHANGELOG.md: a tag without them stops here, not after the build.
+            if [[ "$RUNNER_OS" == Windows ]]; then python=python; else python=python3; fi
+            "$python" .github/scripts/release_notes.py "$GITHUB_REF_NAME" > /dev/null
           else
             version="$prefix-dev.$GITHUB_RUN_NUMBER"
           fi
@@ -475,9 +478,9 @@ jobs:
 
           - **Windows** (x64): the \`.exe\` installs for the current user, without administrator rights. It is not code signed yet, so SmartScreen may ask you to confirm.
           - **macOS** (Apple silicon): open the \`.dmg\` and drag DumpMiner to Applications. The app is not notarized: on first open, confirm it in System Settings > Privacy & Security > Open Anyway.
-          - **Linux** (x64): the \`.deb\` (Debian, Ubuntu) and \`.rpm\` (Fedora) packages.
+          - **Linux** (x64, glibc): the \`.deb\` (Debian, Ubuntu) and \`.rpm\` (Fedora) packages.
 
-          The command-line tool and MCP server, \`dumpminer\`, without the app; it brings its own .NET runtime:
+          The command-line tool and MCP server, \`dumpminer\`, without the app; it brings its own .NET runtime, and on Linux needs glibc (not Alpine):
 
           - **.NET tool**, from nuget.org: \`dotnet tool install --global dumpminer --version ${version}\`, with the .NET 10 SDK or later. The \`.nupkg\` files here are its packages.
           - **Archives**: \`dumpminer-${version}-win-x64.zip\`, \`dumpminer-${version}-linux-x64.tar.gz\` and \`dumpminer-${version}-osx-arm64.tar.gz\` each hold one folder; run \`dumpminer\` from it. On macOS, if the system refuses to run it, remove the quarantine attribute: \`xattr -dr com.apple.quarantine dumpminer-${version}-osx-arm64\`.

@@ -42,8 +42,15 @@ All notable changes to DumpMiner are documented in this file.
 
 
 class VersionTests(unittest.TestCase):
-    def test_a_tag_or_version_gives_the_release_it_leads_to(self):
-        for given, expected in [("2.0.0", "2.0.0"), ("v2.0.0", "2.0.0"), ("v2.0.0-rc.3", "2.0.0"), ("2.0.0-dev.17", "2.0.0"), ("v10.11.12+build", "10.11.12")]:
+    def test_a_tag_or_version_gives_the_release_it_leads_to_and_whether_it_is_final(self):
+        for given, expected in [
+            ("2.0.0", ("2.0.0", True)),
+            ("v2.0.0", ("2.0.0", True)),
+            ("v2.0.0-rc.3", ("2.0.0", False)),
+            ("2.0.0-dev.17", ("2.0.0", False)),
+            ("v10.11.12+build", ("10.11.12", True)),
+            ("v2.0.0-rc.1+build", ("2.0.0", False)),
+        ]:
             with self.subTest(given):
                 self.assertEqual(release_version(given), expected)
 
@@ -59,6 +66,13 @@ class NotesTests(unittest.TestCase):
 
     def test_an_unreleased_version_has_its_section(self):
         self.assertEqual(notes(CHANGELOG, "2.1.0"), "### Added\n\n- A rule.\n")
+
+    def test_a_final_release_has_its_dated_section(self):
+        self.assertEqual(notes(CHANGELOG, "2.0.0", final=True), "### Added\n\n- The command-line tool on nuget.org.\n\n### Fixed\n\n- A crash.\n")
+
+    def test_a_final_release_of_an_unreleased_section_fails(self):
+        with self.assertRaisesRegex(NotesError, r"2.1.0 is headed Unreleased; a final release needs its date"):
+            notes(CHANGELOG, "2.1.0", final=True)
 
     def test_the_last_section_leaves_out_the_version_links(self):
         self.assertEqual(notes(CHANGELOG, "1.5.0"), "- The last WPF release.\n")

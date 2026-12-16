@@ -389,7 +389,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     private static partial Regex SpanId();
 
     // The verdict's count of the rules that ran, which would tell how many were held out.
-    [GeneratedRegex(@" ?Ruled out \d+ of \d+ problems(?:; \d+ not checked)?\.")]
+    [GeneratedRegex(@" ?Ruled out \d+ of \d+ checks(?:; [^.]*)?\.")]
     private static partial Regex RuleTally();
 
     private static string? StringOf(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;

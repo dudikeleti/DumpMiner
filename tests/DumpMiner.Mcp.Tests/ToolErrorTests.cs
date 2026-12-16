@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -46,15 +47,18 @@ public sealed class ToolErrorTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("not a dump")]
-    [InlineData("")]
-    public async Task A_file_that_is_not_a_dump_is_dump_unreadable(string content)
+    [InlineData("not a dump", "This file is not a memory dump: it does not start with a minidump, ELF core or Mach-O core header.")]
+    [InlineData("", "This file is empty.")]
+    public async Task A_file_that_is_not_a_dump_is_dump_unreadable_and_says_why(string content, string message)
     {
         string file = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dmp");
         await File.WriteAllTextAsync(file, content, TestContext.Current.CancellationToken);
         try
         {
-            Assert.Equal("dump-unreadable", await _server.CallFailingAsync("open_dump", new { path = file }));
+            JsonElement error = ErrorOf(await _server.CallAsync("open_dump", new { path = file }));
+
+            Assert.Equal(("dump-unreadable", message), (error.GetProperty("code").GetString(), error.GetProperty("message").GetString()));
+            Assert.False(string.IsNullOrEmpty(error.GetProperty("hint").GetString()));
         }
         finally
         {
@@ -215,6 +219,93 @@ public sealed class ToolErrorTests : IAsyncLifetime
 
         await _server.CallOkAsync("list_rules");
     }
+
+    internal static JsonElement ErrorOf(CallToolResult result)
+    {
+        string text = McpServerProcess.TextOf(result);
+        Assert.True(result.IsError, text);
+        return JsonElement.Parse(text).GetProperty("error");
+    }
+}
+
+/// <summary>Running out of memory is reported as a limit of the machine, not a bug, and the server lives on.</summary>
+public sealed class ResourceLimitTests
+{
+    [Fact]
+    public async Task Running_out_of_memory_while_a_dump_is_opened_is_a_resource_limit_and_the_server_keeps_serving()
+    {
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
+            environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.OutOfMemoryOnVariable] = DumpMiner.Engine.EngineProtocol.Open });
+
+        JsonElement error = ToolErrorTests.ErrorOf(await server.CallAsync("open_dump", new { path = typeof(ResourceLimitTests).Assembly.Location }));
+
+        Assert.Equal(("resource-limit", "DumpMiner ran out of memory while it worked on the open request."), (error.GetProperty("code").GetString(), error.GetProperty("message").GetString()));
+        Assert.StartsWith("This is a limit of the machine, not a bug:", error.GetProperty("hint").GetString(), StringComparison.Ordinal);
+        await server.CallOkAsync("list_rules");
+    }
+
+    [Fact]
+    public async Task Running_out_of_memory_while_the_heap_is_measured_leaves_the_handle_usable()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
+            environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.OutOfMemoryOnVariable] = DumpMiner.Engine.EngineProtocol.Retained });
+        string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
+
+        JsonElement error = ToolErrorTests.ErrorOf(await server.CallAsync("get_retained", new { handle }));
+
+        Assert.Equal(("resource-limit", "DumpMiner ran out of memory while it worked on the retained request."), (error.GetProperty("code").GetString(), error.GetProperty("message").GetString()));
+        await server.CallOkAsync("list_modules", new { handle });
+    }
+}
+
+/// <summary>A dump file cut short says so, and never reads as a missing DAC.</summary>
+public sealed class TruncatedDumpTests : IDisposable
+{
+    private readonly string _folder = Directory.CreateTempSubdirectory("dumpminer-truncated-").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    [Fact]
+    public async Task A_dump_cut_short_opens_without_its_runtime_and_is_not_analysed()
+    {
+        string source = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        long length = new FileInfo(source).Length;
+        string dump = Cut(source, length / 2);
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--offline"]);
+
+        JsonElement opened = await server.CallOkAsync("open_dump", new { path = dump });
+        JsonElement analysis = await server.CallOkAsync("analyze_dump", new { handle = opened.GetProperty("handle").GetString() });
+
+        JsonElement runtime = Assert.Single(opened.GetProperty("dump").GetProperty("runtimes").EnumerateArray());
+        Assert.Equal("dump-truncated", runtime.GetProperty("errorCode").GetString());
+        Assert.Equal(string.Create(CultureInfo.InvariantCulture, $"This dump file is incomplete: it has {length / 2:N0} of the {length:N0} bytes its headers describe."), runtime.GetProperty("error").GetString());
+        JsonElement verdict = analysis.GetProperty("verdict");
+        Assert.Equal("not-analyzed", verdict.GetProperty("kind").GetString());
+        Assert.StartsWith("The dump was not analysed: the dump file is incomplete", verdict.GetProperty("text").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_dump_cut_inside_its_headers_is_a_dump_truncated_error()
+    {
+        string source = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync();
+
+        JsonElement error = ToolErrorTests.ErrorOf(await server.CallAsync("open_dump", new { path = Cut(source, 4096) }));
+
+        Assert.Equal("dump-truncated", error.GetProperty("code").GetString());
+        Assert.StartsWith("This dump file is incomplete: it has 4,096 bytes, but its headers describe at least ", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal("Copy it again, or take a new dump.", error.GetProperty("hint").GetString());
+    }
+
+    private string Cut(string source, long length)
+    {
+        string path = Path.Combine(_folder, "dump.dmp");
+        File.Copy(source, path);
+        using FileStream stream = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
+        stream.SetLength(length);
+        return path;
+    }
 }
 
 /// <summary>An engine that dies is reported, and the server lives on.</summary>
@@ -258,6 +349,28 @@ public sealed class EngineCrashTests
 
         Assert.Equal("unknown-handle", await analysis.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
         Assert.Equal("unknown-handle", await server.CallFailingAsync("list_modules", new { handle }));
+    }
+
+    [Fact]
+    public async Task Quick_tools_answer_while_an_analysis_keeps_the_dumps_engine_busy()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
+            environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.HangOnVariable] = DumpMiner.Engine.EngineProtocol.Analyze });
+        string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
+        Task<string> analysis = server.CallFailingAsync("analyze_dump", new { handle });
+        await Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+        Task<string> types = server.CallFailingAsync("list_types", new { handle });
+
+        JsonElement threads = await server.CallOkAsync("list_threads", new { handle }).WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        await server.CallOkAsync("list_modules", new { handle }).WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(threads.GetProperty("groups").EnumerateArray());
+        Assert.False(analysis.IsCompleted);
+        Assert.False(types.IsCompleted);
+        await server.CallOkAsync("close_dump", new { handle }).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        Assert.Equal("unknown-handle", await analysis.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        Assert.Equal("unknown-handle", await types.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -307,7 +420,7 @@ public sealed class EngineCrashTests
         Assert.Equal("DM0001", rules[0].GetProperty("ruleId").GetString());
         Assert.DoesNotContain(rules[0].GetProperty("outcome").GetString(), (string[])["failed", "cancelled"]);
         Assert.Equal(("failed", "engine-crashed"), (rules[1].GetProperty("outcome").GetString(), rules[1].GetProperty("reasonCode").GetString()));
-        Assert.StartsWith("The analysis engine stopped while the rule ran", rules[1].GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("The analysis engine stopped while the check ran", rules[1].GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.All(rules[2..], rule => Assert.Equal(("cancelled", "engine-crashed"), (rule.GetProperty("outcome").GetString(), rule.GetProperty("reasonCode").GetString())));
 
         // The next call starts a new engine for the same handle.

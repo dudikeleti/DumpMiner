@@ -41,7 +41,8 @@
     "address": "0x7f3a29c0b088",
     "type": "Shop.Pricing.PriceWidget",
     "size": 40,
-    "generation": "gen2"
+    "generation": "gen2",
+    "live": null
   },
   "methodTable": "0x7f3a3a206e18",
   "typeModule": "Shop.Pricing.dll",

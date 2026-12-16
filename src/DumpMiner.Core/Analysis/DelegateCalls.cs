@@ -128,7 +128,7 @@ internal static class DelegateCallReader
         // Where the code of an emitted method is named at all, it is named as a method of a class the runtime makes up, with
         // no module or token (DynamicClass.lambda_method1). The DynamicMethod the delegate records says more, and the same
         // on every platform.
-        ClrMethod? method = dynamic is null ? entry.AsDelegate().GetDelegateTarget()?.Method ?? ClrDelegates.RecordedMethod(entry, layout) : null;
+        ClrMethod? method = dynamic is null ? ClrDelegates.Method(entry) ?? ClrDelegates.RecordedMethod(entry, layout) : null;
         if (method is null)
         {
             return new DelegateInvocation(

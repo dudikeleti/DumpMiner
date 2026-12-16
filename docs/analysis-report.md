@@ -195,7 +195,7 @@ the title.
 | `exception` | A managed exception, its stack, inner exceptions, and the thread it was thrown on. |
 | `lock-table` | Locks, their owners and their waiters. `sync-block` is a monitor on .NET 10 and earlier; `threading-lock` is a `System.Threading.Lock`, which also backs `Monitor` from .NET 11. |
 | `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps: the root's kind and name (not the thread, for a stack) and the steps' types, computed as an [owner signature](retained-report.md#signatures). The stack of a thread that runs no managed code is not a root ([`stack`](cli.md#stack-dump---thread-id)). |
-| `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). |
+| `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). A counter of objects lists them in `objects`, up to the first 20 by address, each to open or to give to SOS's `dumpobj`: the timers' objects, the unobserved faulted tasks, an event's subscribers, the objects of a type in the finalization queue and the HttpClient handlers a rule counts; `null` where the counter counts no objects. |
 | `async-calls` | Calls of an async method that wait for a task: the `method`, how many calls wait (`count`), and up to the first 100 of them by address (`calls`), each by the object that holds the call (the box of its state machine) and the task it `awaits`. |
 | `gc-state` | Server or workstation GC, the number of heaps, and the size of each generation. |
 | `activity` | The `System.Diagnostics.Activity` current on a thread: `traceId`, `spanId`, `parentSpanId` (null when not known, as for an activity that starts its trace), `operationName` (as the program set it, so untrusted, at most 256 characters; for an ASP.NET Core request it is `Microsoft.AspNetCore.Hosting.HttpRequestIn`), `startTime` (when the activity started, in UTC, with offset `+00:00`; null when not known), and the `thread`. |
@@ -211,9 +211,9 @@ the caller did not select, such as with `--rule`, are left out.
 |---|---|
 | `found` | The rule found its problem; `findingIds` lists the findings. They can include findings of rules that ran earlier, when those already report part of what this rule found and it does not report it again; `message` then says what they report of this rule's problem. |
 | `ruled-out` | The rule looked and showed that the problem is not there; `message` says why, and `evidenceIds` and `subjects` show what was examined. |
-| `not-applicable` | The problem cannot occur in this dump, for example because a feature it needs is not in use. |
-| `inconclusive` | The rule found nothing, but the dump does not hold all the heap or memory data it reads, so the problem is neither confirmed nor ruled out. `reasonCode` says what is missing. |
-| `failed` | The rule threw an error, or the engine process running it crashed (`reasonCode` `engine-crashed`). Its problem is neither confirmed nor ruled out. |
+| `not-applicable` | The problem cannot occur in this dump, for example because a feature it needs is not in use. A rule that did not look for its problem is never `not-applicable`. |
+| `inconclusive` | The rule found nothing, but the dump does not hold all the heap or memory data it reads, or the rule does not read this runtime's data, so the problem is neither confirmed nor ruled out. `reasonCode` says which. |
+| `failed` | The rule threw an error, the engine process running it crashed (`reasonCode` `engine-crashed`), or DumpMiner ran out of memory while it ran (`resource-limit`). Its problem is neither confirmed nor ruled out. |
 | `skipped` | The rule was not run: its cost is above the limit the caller set, or no runtime in the dump could be opened. |
 | `cancelled` | The analysis stopped before the rule finished: the caller cancelled it, or `reasonCode` says why. |
 
@@ -231,8 +231,10 @@ already knows.
 | `heap-contents-partial` | A heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written. macOS dumps leave such pages out, so capturing the dump again does not help. |
 | `memory-map-not-in-dump` | The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump that includes the heap can decide. |
 | `memory-not-in-dump` | The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide. |
+| `runtime-not-supported` | On `inconclusive`: the rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem; `message` says what it does not read. Another dump of the same process cannot decide. DM0007, DM0010 and DM0106 give it on .NET Framework. |
 | `time-limit` | On `cancelled`: the analysis ran out of the time the caller or the server allowed, such as `analyze --time-limit` or the MCP server's `--call-time-limit`, while the rule ran or before it started. A larger limit can decide. On a small dump, a rule cut off this way is likely stuck in the runtime's DAC on a damaged dump. |
-| `engine-crashed` | The engine process that analysed the dump crashed, usually because the runtime's DAC crashed on a damaged dump. On `failed`: the rule was running. On `cancelled`: the rule never started. Analysing again with only the rules that did not run may check them. |
+| `engine-crashed` | The engine process that analysed the dump crashed, usually because the runtime's DAC crashed on a damaged dump. On `failed`: the rule was running. On `cancelled`: the rule never started. Analysing again without the rule that was running may check the others. |
+| `resource-limit` | On `failed`: DumpMiner ran out of memory, or of stack space, while the rule ran. This is a limit of the machine, not a bug, and the verdict says so; analysing the dump on a machine with more memory can check the rule. |
 
 Rules that only read thread stacks (cost `stacks`) run before rules that walk
 the heap (cost `heap`), so a first verdict is available early. `timing.firstVerdictMs`
@@ -267,9 +269,9 @@ The verdict is built from the findings by fixed templates, never by a model.
 
 | `kind` | When |
 |---|---|
-| `diagnosed` | A finding with role `cause` has high confidence. When some rules did not decide, because they were `inconclusive`, `failed` or `cancelled`, the text also says how many problems were not ruled out, why, and, when it helps, how to capture a dump that can decide. It names the rules that failed. |
-| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, as the likely cause when it is a cause and as the best lead otherwise, with what keeps it from being proven, and any problems that were not ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks or what stopped the rules, and what can decide. |
-| `no-findings` | No rule found its problem, and every rule that ran decided: none was `inconclusive`, `failed` or `cancelled`. Rules that are `skipped` or `not-applicable` still allow it. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
+| `diagnosed` | A finding with role `cause` has high confidence. When some rules did not decide, because they were `inconclusive`, `failed` or `cancelled`, the text also says how many checks did not decide and why, and, when it helps, what can decide: a dump that includes the heap, a longer time limit, or leaving out the check that stopped the engine, which it names by its title. It names the rules that failed by ID. |
+| `inconclusive` | There are findings, but no cause with high confidence. The text names the best candidate, as the likely cause when it is a cause and as the best lead otherwise, with what keeps it from being proven; when every finding has role `info`, it says that no cause was found and gives the fact worth knowing instead, and the kind stays `inconclusive`, never `no-findings`, because a rule found something. Either way it adds the checks that did not decide, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks, which checks could not be done because they do not read the dump's runtime, or what stopped the rules, and what can decide. |
+| `no-findings` | No rule found its problem, and every rule that ran decided: none was `inconclusive`, `failed` or `cancelled`. Rules that are `skipped` or `not-applicable` still allow it, and the text counts them apart from the checks that ruled their problem out. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
 ## Other JSON documents
@@ -313,10 +315,22 @@ Other documents share the report's `schemaVersion` and conventions:
   [the command-line tool](cli.md#types-dump));
 - the object list, written by `dumpminer objects --json`
   ([`object-list-report.schema.json`](../schemas/0.2/object-list-report.schema.json), described in
-  [the command-line tool](cli.md#objects-dump---type-name));
+  [the command-line tool](cli.md#objects-dump---type-name-objects-dump---min-bytes-n));
 - the object report, written by `dumpminer object --json`
   ([`object-report.schema.json`](../schemas/0.2/object-report.schema.json), described in
   [the command-line tool](cli.md#object-dump-address));
+- the string report, written by `dumpminer strings --json`
+  ([`string-report.schema.json`](../schemas/0.2/string-report.schema.json), described in
+  [the command-line tool](cli.md#strings-dump));
+- the sync block report, written by `dumpminer sync-blocks --json`
+  ([`sync-block-report.schema.json`](../schemas/0.2/sync-block-report.schema.json), described in
+  [the command-line tool](cli.md#sync-blocks-dump));
+- the heap verification report, written by `dumpminer verify-heap --json`
+  ([`heap-verification-report.schema.json`](../schemas/0.2/heap-verification-report.schema.json), described in
+  [the command-line tool](cli.md#verify-heap-dump));
+- the out-of-memory report, written by `dumpminer out-of-memory --json`
+  ([`out-of-memory-report.schema.json`](../schemas/0.2/out-of-memory-report.schema.json), described in
+  [the command-line tool](cli.md#out-of-memory-dump));
 - the method report, written by `dumpminer method --json`
   ([`method-report.schema.json`](../schemas/0.2/method-report.schema.json), described in
   [the command-line tool](cli.md#method-dump-address)), whose `method` is a method reference: name, signature, module, metadata token and method descriptor;
@@ -356,6 +370,11 @@ installed version. In .NET, `PublishedSchema` opens them.
 - `rules[].outcome` can be `inconclusive`, and `rules[].reasonCode` gives the cause
   of `skipped` and `inconclusive`. A `not-applicable` rule no longer means that
   the dump has no heap; that is now `inconclusive` with `heap-not-in-dump`.
+- `rules[].reasonCode` can be `runtime-not-supported`: a rule that does not read
+  the dump's runtime, as DM0007, DM0010 and DM0106 on .NET Framework, is
+  `inconclusive`, so the report is `partial` and its verdict is never
+  `no-findings`. They used to be `not-applicable`, which now always means that
+  the problem cannot occur.
 - `verdict.kind` is `inconclusive`, with no findings, when some rules could not
   decide; `status` is then `partial`. This includes a rule that `failed` or was
   `cancelled`, which used to allow `no-findings`.
@@ -391,6 +410,16 @@ installed version. In .NET, `PublishedSchema` opens them.
   `resource-limit`, `unknown-object`, `unknown-method`, `unknown-type` or `unknown-thread`.
 - `reasonCode` can be `image-not-found`, for a decompile or metadata report whose
   module has no image in the dump or on this machine.
+- `rules[].reasonCode` can be `resource-limit`, on a `failed` rule that ran out
+  of memory or stack space, which the verdict reports as a limit instead of a
+  failure. The error report's `code` is `resource-limit` also when a command or
+  call runs out of memory, where it used to be `internal-error`.
+- A runtime's `errorCode` can be `dump-truncated`, for a dump file shorter than
+  its headers describe, whose runtime is not opened, or
+  `runtime-not-identified`, for a dump that records no build identity or symbol
+  server key, which used to be `dac-not-found`. The error report's `code` can be
+  `dump-truncated`, when even the headers are cut. See
+  [dump access](dump-access.md#incomplete-and-other-files).
 - `rules[].reasonCode` can be `time-limit` or `engine-crashed`, on `cancelled`
   and `failed` rules, and a cut-off analysis with no findings has verdict
   `inconclusive`. The command line and the MCP server then return the partial
@@ -401,8 +430,20 @@ installed version. In .NET, `PublishedSchema` opens them.
 - New documents: the diff report of `dumpminer diff`, the retained report of
   `dumpminer retained`, the thread report of `dumpminer threads`, the type report
   of `dumpminer types`, the object list of `dumpminer objects`, the object report of `dumpminer object`, the method report of `dumpminer method`, the decompile report of `dumpminer decompile`, the metadata report of `dumpminer metadata`, the root path
-  report of `dumpminer roots`, and the results of the MCP server's tools,
-  `mcp-*.schema.json`.
+  report of `dumpminer roots`, the string report of `dumpminer strings`, the sync
+  block report of `dumpminer sync-blocks`, the heap verification report of
+  `dumpminer verify-heap`, the out-of-memory report of `dumpminer out-of-memory`,
+  and the results of the MCP server's tools, `mcp-*.schema.json`.
+- The type report counts dead objects, or all, one part of the heap, or each
+  method table apart: its `thresholds` give `liveness`, `generation` and
+  `byMethodTable`, each type its `methodTable` and `module` when listed by
+  method table and its `live` and `dead` objects with `liveness` `all`, and the report `allObjects`, every object
+  counted live, dead and as free space. The object list selects objects the
+  same way and by `methodTable` and `maxBytes`, and each object says whether it
+  is `live` (`null` where an object is read on its own). Each lock of the lock
+  report gives its `state` as the runtime keeps it; in `lock-table` evidence it
+  is `null`.
+- `counter` evidence lists the objects it counts in `objects`.
 - Root kind `multiple`: several roots keep an object alive and none of them
   alone does. Only the owners of a retained report use it; an `object-path`
   always starts at one root.

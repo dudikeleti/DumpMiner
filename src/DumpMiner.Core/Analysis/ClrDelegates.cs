@@ -64,6 +64,26 @@ internal static class ClrDelegates
     }
 
     /// <summary>
+    /// The method a delegate that is not multicast calls; null when the runtime names none. An
+    /// instance delegate keeps its method's code in <c>_methodPtr</c>; a static one keeps a thunk there, and the method's
+    /// code in <c>_methodPtrAux</c>.
+    /// </summary>
+    public static ClrMethod? Method(ClrObject @delegate)
+    {
+        if (@delegate.Type is not { } type)
+        {
+            return null;
+        }
+
+        ClrRuntime runtime = type.Heap.Runtime;
+        return ClrCode.MethodAt(runtime, Pointer("_methodPtrAux")) ?? ClrCode.MethodAt(runtime, Pointer("_methodPtr"));
+
+        // A native integer: its size is the dump's pointer size, not this process's.
+        ulong Pointer(string field) =>
+            type.GetFieldByName(field) is { } f ? runtime.DataTarget.DataReader.ReadPointer(f.GetAddress(@delegate.Address)) : 0;
+    }
+
+    /// <summary>
     /// The object the delegate holds in <c>_target</c>: the object an instance method is called on, or the first argument
     /// a static method is bound to; null when it holds none, or itself, as an open delegate does.
     /// </summary>

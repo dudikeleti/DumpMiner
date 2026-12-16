@@ -189,7 +189,14 @@ public sealed record ObjectReport
 /// <param name="Type">Full name of its type, as the dump names it.</param>
 /// <param name="Size">Its size in bytes, with its header, as the garbage collector counts it.</param>
 /// <param name="Generation">The part of the heap it is in; null when the dump does not say.</param>
-public sealed record HeapObject(string Address, string Type, long Size, ObjectGeneration? Generation);
+public sealed record HeapObject(string Address, string Type, long Size, ObjectGeneration? Generation)
+{
+    /// <summary>
+    /// Whether a root reaches the object, in a list of objects; null where it was not measured, as for an object read on
+    /// its own.
+    /// </summary>
+    public bool? Live { get; init; }
+}
 
 /// <summary>What an object keeps alive by itself, and what keeps it alive, from the heap's dominator tree.</summary>
 /// <param name="Live">Whether a root reaches the object; an object no root reaches retains nothing and has no holder.</param>
