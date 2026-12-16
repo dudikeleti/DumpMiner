@@ -69,6 +69,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int GetMethodTableSlotEnumerator = 3;
     private const int MethodEnumNext = 6;
     private const int TraverseEHInfo = 64;
+    private const int GetSyncBlockData = 59;
     private const int GetCodeHeapList = 68;
     private const int TraverseLoaderHeapOfKind = 3;
     private const int GetTieredVersions = 3;
@@ -95,6 +96,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private const uint HostCodeHeap = 1;
     private const int LoaderHeapKindExplicitControl = 1;
     private const uint NoSlot = 0xFFFFFFFF;
+    private const int MaxSyncBlocks = 1 << 22;
 
     private static readonly nint TargetMethods = Table(
         (nint)(delegate* unmanaged<nint, Guid*, nint*, int>)&QueryInterface,
@@ -271,11 +273,16 @@ internal sealed unsafe class DacProcess : IDisposable
     /// arguments and local variables as the library reads them, as SOS's <c>clrstack -a</c> shows them; null when the
     /// library does not know the thread, or the dump is not of an x64 process.
     /// </summary>
+    /// <param name="osThreadId">The thread's operating system ID.</param>
+    /// <param name="last">
+    /// The stack pointer and instruction of the frame to stop at, as for a stack that overflowed, whose frames past those
+    /// read are not needed; null to walk the whole stack.
+    /// </param>
     /// <remarks>
     /// The library reads a variable where the JIT recorded it lives at the frame's instruction: unoptimized code keeps
     /// every variable in its home on the stack, optimized code records only those still live there, if any.
     /// </remarks>
-    public IReadOnlyList<DacFrame>? Frames(uint osThreadId)
+    public IReadOnlyList<DacFrame>? Frames(uint osThreadId, (ulong StackPointer, ulong InstructionPointer)? last = null)
     {
         if (_reader.Architecture != Architecture.X64)
         {
@@ -305,7 +312,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
                 try
                 {
-                    return Walk(walk);
+                    return Walk(walk, last);
                 }
                 finally
                 {
@@ -319,7 +326,7 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
-    private static List<DacFrame> Walk(nint walk)
+    private static List<DacFrame> Walk(nint walk, (ulong StackPointer, ulong InstructionPointer)? last)
     {
         List<DacFrame> frames = [];
         nint* methods = *(nint**)walk;
@@ -355,6 +362,11 @@ internal sealed unsafe class DacProcess : IDisposable
             finally
             {
                 ReleaseInstance(frame);
+            }
+
+            if (last is { } stop && frames[^1].StackPointer == stop.StackPointer && frames[^1].InstructionPointer == stop.InstructionPointer)
+            {
+                break;
             }
         }
         while (((delegate* unmanaged<nint, int>)methods[StackWalkNext])(walk) == S_OK);
@@ -471,6 +483,90 @@ internal sealed unsafe class DacProcess : IDisposable
             try
             {
                 return Header(sos, address) is { } header ? (header.MethodStart, TierOf(header)) : null;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The method whose native code holds the instruction at <paramref name="address"/>: its descriptor, and the runtime's
+    /// name for it with its parameter types as SOS's <c>clrstack</c> prints it, null when the runtime cannot name it;
+    /// null when no managed method's code holds the address. The runtime names dynamic methods too, such as the code of a
+    /// compiled regular expression or lambda, which ClrMD does not. It finds the method by the instruction alone, not by
+    /// the header of its code, which a heap dump can lack in part, as one of .NET 10 on Windows lacks the GC information.
+    /// </summary>
+    public (ulong MethodDesc, string? Name)? MethodAt(ulong address)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                ulong methodDesc;
+                return ((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)sos)[GetMethodDescPtrFromIP])(sos, address, &methodDesc) == S_OK && methodDesc != 0
+                    ? (methodDesc, NameOf(sos, methodDesc))
+                    : null;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>The runtime's name for the method of <paramref name="methodDesc"/>, as <see cref="MethodAt"/> gives it; null when it cannot name it.</summary>
+    public string? MethodName(ulong methodDesc)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                return NameOf(sos, methodDesc);
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The method descriptor that ClrMD finds for the instruction at <paramref name="address"/>: that of the managed code
+    /// the runtime maps there (<paramref name="inCode"/> true), else that of the stub there; 0 when neither is.
+    /// </summary>
+    public ulong MethodDescAt(ulong address, out bool inCode)
+    {
+        inCode = false;
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return 0;
+            }
+
+            try
+            {
+                ulong methodDesc;
+                if (((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)sos)[GetMethodDescPtrFromIP])(sos, address, &methodDesc) == S_OK && methodDesc != 0)
+                {
+                    inCode = true;
+                    return methodDesc;
+                }
+
+                CodeHeader header;
+                return ((delegate* unmanaged<nint, ulong, CodeHeader*, int>)(*(nint**)sos)[GetCodeHeaderData])(sos, address, &header) >= 0 ? header.MethodDesc : 0;
             }
             finally
             {
@@ -704,6 +800,51 @@ internal sealed unsafe class DacProcess : IDisposable
     }
 
     /// <summary>
+    /// The runtime's sync block table as SOS's <c>syncblk -all</c> reads it (<c>DacpSyncBlockData</c>), one entry per index
+    /// from 1, free ones included; null when the library cannot read it.
+    /// </summary>
+    public IReadOnlyList<DacSyncBlock>? SyncBlocks()
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                var read = (delegate* unmanaged<nint, uint, SyncBlockData*, int>)(*(nint**)sos)[GetSyncBlockData];
+                SyncBlockData data;
+                if (read(sos, 1, &data) != S_OK)
+                {
+                    // An empty table answers the first index with a failure and a count of 0.
+                    return data.SyncBlockCount == 0 ? [] : null;
+                }
+
+                uint count = Math.Min(data.SyncBlockCount, MaxSyncBlocks);
+                List<DacSyncBlock> blocks = new((int)count);
+                for (uint index = 1; index <= count; index++)
+                {
+                    if (index > 1 && read(sos, index, &data) != S_OK)
+                    {
+                        return null;
+                    }
+
+                    blocks.Add(new DacSyncBlock(
+                        index, data.Object, data.IsFree != 0, data.SyncBlockPointer, data.ComFlags, data.MonitorHeld, data.Recursion, data.HoldingThread, data.AdditionalThreadCount));
+                }
+
+                return blocks;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
     /// What the runtime keeps of the type whose method table is at <paramref name="methodTable"/>
     /// (<c>DacpMethodTableData</c> and <c>DacpMethodTableFieldData</c>); null when the library finds no method table there.
     /// </summary>
@@ -836,15 +977,20 @@ internal sealed unsafe class DacProcess : IDisposable
                 }
             }
 
-            char* text = stackalloc char[MaxMethodNameLength];
-            uint needed;
-            if (((delegate* unmanaged<nint, ulong, uint, char*, uint*, int>)(*(nint**)sos)[GetMethodDescName])(sos, methodDesc, MaxMethodNameLength, text, &needed) == S_OK)
-            {
-                name = new string(text, 0, new ReadOnlySpan<char>(text, MaxMethodNameLength).IndexOf('\0') is >= 0 and var length ? length : MaxMethodNameLength);
-            }
+            name = NameOf(sos, methodDesc);
         }
 
         return new DacSlot(slot, entry, methodDesc, code, nativeCode, name);
+    }
+
+    // The runtime's name of a method, with its parameter types: Namespace.Type.Method(System.String, Int32).
+    private static string? NameOf(nint sos, ulong methodDesc)
+    {
+        char* text = stackalloc char[MaxMethodNameLength];
+        uint needed;
+        return ((delegate* unmanaged<nint, ulong, uint, char*, uint*, int>)(*(nint**)sos)[GetMethodDescName])(sos, methodDesc, MaxMethodNameLength, text, &needed) == S_OK
+            ? new string(text, 0, new ReadOnlySpan<char>(text, MaxMethodNameLength).IndexOf('\0') is >= 0 and var length ? length : MaxMethodNameLength)
+            : null;
     }
 
     private static List<(uint? Slot, ulong Entry, ulong MethodDesc)>? EnumeratedSlots(nint sos15, ulong methodTable)
@@ -1004,6 +1150,22 @@ internal sealed unsafe class DacProcess : IDisposable
         public int ContainsPointers;
     }
 
+    // DacpSyncBlockData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SyncBlockData
+    {
+        public ulong Object;
+        public int IsFree;
+        public ulong SyncBlockPointer;
+        public uint ComFlags;
+        public uint MonitorHeld;
+        public uint Recursion;
+        public ulong HoldingThread;
+        public uint AdditionalThreadCount;
+        public ulong AppDomain;
+        public uint SyncBlockCount;
+    }
+
     // DacpMethodTableFieldData.
     [StructLayout(LayoutKind.Sequential)]
     private struct MethodTableFieldData
@@ -1101,8 +1263,9 @@ internal sealed unsafe class DacProcess : IDisposable
 
         if (!_images.TryGetValue(module.ImageBase, out ImageFile? image))
         {
-            string? path = _files.FindPEImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize, checkProperties: true);
-            image = path is null ? null : ImageFile.Open(path);
+            image = module.Kind == ModuleKind.Elf
+                ? ElfImage.Open(module)
+                : _files.FindPEImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize, checkProperties: true) is { } path ? PEImage.Open(path) : null;
             _images[module.ImageBase] = image;
         }
 
@@ -1118,10 +1281,20 @@ internal sealed unsafe class DacProcess : IDisposable
     private string Describe(ulong address) =>
         Module(address) is { } module ? $"0x{address:x} ({Path.GetFileName(module.FileName)}+0x{address - module.ImageBase:x})" : $"0x{address:x}";
 
-    // A PE file read as the loader lays it out: the headers at the start, each section at its relative address.
-    private sealed class ImageFile(SafeFileHandle file, PEHeaders headers) : IDisposable
+    // A module's file, read at addresses relative to where the module is loaded.
+    private abstract class ImageFile(SafeFileHandle file) : IDisposable
     {
-        public static ImageFile? Open(string path)
+        protected SafeFileHandle Handle { get; } = file;
+
+        public abstract int Read(int rva, Span<byte> buffer);
+
+        public void Dispose() => Handle.Dispose();
+    }
+
+    // A PE file read as the loader lays it out: the headers at the start, each section at its relative address.
+    private sealed class PEImage(SafeFileHandle file, PEHeaders headers) : ImageFile(file)
+    {
+        public static PEImage? Open(string path)
         {
             PEHeaders headers;
             try
@@ -1134,14 +1307,14 @@ internal sealed unsafe class DacProcess : IDisposable
                 return null;
             }
 
-            return new ImageFile(File.OpenHandle(path), headers);
+            return new PEImage(File.OpenHandle(path), headers);
         }
 
-        public int Read(int rva, Span<byte> buffer)
+        public override int Read(int rva, Span<byte> buffer)
         {
             if (headers.PEHeader is { } pe && rva < pe.SizeOfHeaders)
             {
-                return RandomAccess.Read(file, buffer[..Math.Min(buffer.Length, pe.SizeOfHeaders - rva)], rva);
+                return RandomAccess.Read(Handle, buffer[..Math.Min(buffer.Length, pe.SizeOfHeaders - rva)], rva);
             }
 
             foreach (SectionHeader section in headers.SectionHeaders)
@@ -1152,7 +1325,7 @@ internal sealed unsafe class DacProcess : IDisposable
                     // Past the file's data a section is zeros up to its size in memory.
                     int length = Math.Min(buffer.Length, Math.Max(section.VirtualSize, section.SizeOfRawData) - offset);
                     int fromFile = Math.Clamp(section.SizeOfRawData - offset, 0, length);
-                    int read = fromFile == 0 ? 0 : RandomAccess.Read(file, buffer[..fromFile], section.PointerToRawData + (long)offset);
+                    int read = fromFile == 0 ? 0 : RandomAccess.Read(Handle, buffer[..fromFile], section.PointerToRawData + (long)offset);
                     buffer[read..length].Clear();
                     return length;
                 }
@@ -1160,8 +1333,77 @@ internal sealed unsafe class DacProcess : IDisposable
 
             return 0;
         }
+    }
 
-        public void Dispose() => file.Dispose();
+    /// <summary>
+    /// A 64-bit ELF shared library read as the loader maps it: each loadable segment at its address. Linux dumps leave out
+    /// the runtime's read-only pages, which the library reads from in places, such as the names of the fields of
+    /// <c>System.Threading.Lock</c> that a .NET 11 sync block is read through. Only the file the dump names is read, and
+    /// only when its build ID is the one the dump records.
+    /// </summary>
+    private sealed class ElfImage(SafeFileHandle file, (ulong Address, ulong Offset, ulong FileSize, ulong MemorySize)[] segments) : ImageFile(file)
+    {
+        private const uint LoadSegment = 1;
+        private const int MaxSegments = 64;
+
+        public static ElfImage? Open(ModuleInfo module)
+        {
+            if (module.BuildId.IsDefaultOrEmpty || !File.Exists(module.FileName) ||
+                SymbolFileChecks.Module(ModuleFormat.Elf, build: new ModuleIdentity(Convert.ToHexString(module.BuildId.AsSpan()), 0, 0))(module.FileName) is not null)
+            {
+                return null;
+            }
+
+            SafeFileHandle file = File.OpenHandle(module.FileName);
+            try
+            {
+                Span<byte> header = stackalloc byte[64];
+                if (RandomAccess.Read(file, header, 0) != header.Length || header[4] != 2 || header[5] != 1)
+                {
+                    file.Dispose();
+                    return null;
+                }
+
+                long table = BitConverter.ToInt64(header[32..]);
+                int entrySize = BitConverter.ToUInt16(header[54..]);
+                int count = Math.Min((int)BitConverter.ToUInt16(header[56..]), MaxSegments);
+                List<(ulong, ulong, ulong, ulong)> loaded = [];
+                Span<byte> entry = stackalloc byte[56];
+                for (int i = 0; i < count && entrySize >= entry.Length; i++)
+                {
+                    if (RandomAccess.Read(file, entry, table + ((long)i * entrySize)) == entry.Length && BitConverter.ToUInt32(entry) == LoadSegment)
+                    {
+                        loaded.Add((BitConverter.ToUInt64(entry[16..]), BitConverter.ToUInt64(entry[8..]), BitConverter.ToUInt64(entry[32..]), BitConverter.ToUInt64(entry[40..])));
+                    }
+                }
+
+                return new ElfImage(file, [.. loaded]);
+            }
+            catch (IOException)
+            {
+                file.Dispose();
+                return null;
+            }
+        }
+
+        public override int Read(int rva, Span<byte> buffer)
+        {
+            foreach ((ulong address, ulong offset, ulong fileSize, ulong memorySize) in segments)
+            {
+                ulong at = (ulong)rva - address;
+                if ((ulong)rva >= address && at < memorySize)
+                {
+                    // Past the file's data a segment is zeros up to its size in memory.
+                    int length = (int)Math.Min((ulong)buffer.Length, memorySize - at);
+                    int fromFile = (int)Math.Min((ulong)length, fileSize > at ? fileSize - at : 0);
+                    int read = fromFile == 0 ? 0 : RandomAccess.Read(Handle, buffer[..fromFile], (long)(offset + at));
+                    buffer[read..length].Clear();
+                    return length;
+                }
+            }
+
+            return 0;
+        }
     }
 
     [UnmanagedCallersOnly]
@@ -1320,6 +1562,22 @@ internal sealed record DacCodeHeader(ulong Start, uint Size, uint HotSize, ulong
 
 /// <summary>One of the JIT compiler's heaps of code: a block of a loader code heap, or a host code heap, which holds dynamic methods' code.</summary>
 internal sealed record DacCodeHeap(bool Host, ulong Start, ulong Size);
+
+/// <summary>An entry of the runtime's sync block table, as <c>DacpSyncBlockData</c> describes it.</summary>
+/// <param name="Index">Its index in the table, from 1, as object headers hold it.</param>
+/// <param name="Object">The object it belongs to; meaningless when <paramref name="Free"/>.</param>
+/// <param name="Free">Whether the entry is free: its object was collected and the index waits for reuse.</param>
+/// <param name="Address">The address of the runtime's <c>SyncBlock</c>.</param>
+/// <param name="ComFlags">The interop data it holds: 1 a COM callable wrapper, 2 a runtime callable wrapper, 4 a class factory.</param>
+/// <param name="MonitorHeld">
+/// The monitor's state as SOS prints it in <c>MonitorHeld</c>: 1 when a thread holds it, plus 2 for each thread waiting to
+/// take it.
+/// </param>
+/// <param name="Recursion">How many times the holder entered the monitor without leaving it; 0 when no thread holds it.</param>
+/// <param name="HoldingThread">The runtime's <c>Thread</c> object of the holder; 0 when no thread holds it.</param>
+/// <param name="Waiters">How many threads wait in <c>Monitor.Wait</c> on the object, to be pulsed.</param>
+internal sealed record DacSyncBlock(
+    uint Index, ulong Object, bool Free, ulong Address, uint ComFlags, uint MonitorHeld, uint Recursion, ulong HoldingThread, uint Waiters);
 
 /// <summary>What the runtime keeps of a type in its method table (<c>DacpMethodTableData</c>, <c>DacpMethodTableFieldData</c>).</summary>
 /// <param name="Module">The runtime's module that defines the type.</param>

@@ -40,6 +40,24 @@ public sealed class CliAppTests
     }
 
     [Fact]
+    public void A_folder_named_as_the_dump_is_said_to_be_a_folder()
+    {
+        string folder = Directory.CreateTempSubdirectory("dumpminer-cli-").FullName;
+        try
+        {
+            var (exitCode, _, error) = Run("analyze", folder);
+
+            Assert.Equal(CliApp.UsageError, exitCode);
+            Assert.Contains($"This is a folder, not a dump: {folder}", error, StringComparison.Ordinal);
+            Assert.Contains("Name a dump file in it.", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(folder);
+        }
+    }
+
+    [Fact]
     public void Missing_dac_is_reported()
     {
         string dump = Path.GetTempFileName();

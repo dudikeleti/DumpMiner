@@ -44,13 +44,15 @@ internal sealed class GroundingContext : IGrounding
         {
             [typeof(ThreadGroupEvidence)] = static (e, p) => p.ThreadGroup((ThreadGroupEvidence)e),
             [typeof(ExceptionEvidence)] = static (e, p) => p.Exception((ExceptionEvidence)e),
-            [typeof(LockTableEvidence)] = static (e, _) => Node(e),
+            [typeof(LockTableEvidence)] = static (e, _) => WithoutLockState(Node(e)),
             [typeof(ObjectPathEvidence)] = static (e, _) => Without(Node(e), "signature"),
-            [typeof(CounterEvidence)] = static (e, _) => Node(e),
+            // The objects a counter lists are addresses to open, which tell a model nothing the count does not.
+            [typeof(CounterEvidence)] = static (e, _) => Without(Node(e), "objects"),
             [typeof(GcStateEvidence)] = static (e, _) => Node(e),
             [typeof(CrashEvidence)] = static (e, _) => Node(e),
             [typeof(ActivityEvidence)] = static (e, _) => Node(e),
             [typeof(AsyncCallsEvidence)] = static (e, _) => FirstCalls((AsyncCallsEvidence)e),
+            [typeof(FatalErrorEvidence)] = static (e, p) => p.FatalError((FatalErrorEvidence)e),
         }.ToFrozenDictionary();
 
     private readonly FrozenDictionary<string, Item> _items;
@@ -126,7 +128,7 @@ internal sealed class GroundingContext : IGrounding
 
         var projection = new Projection(request.IncludeExceptionMessages);
         HashSet<string> focus = [.. request.FindingIds];
-        Finding[] findings = focus.Count == 0 ? [.. report.Findings] : [.. report.Findings.Where(f => focus.Contains(f.Id))];
+        Finding[] findings = [.. report.Findings.Where(f => focus.Count == 0 || focus.Contains(f.Id)).Select(f => projection.Finding(f, report))];
         HashSet<string> sentFindings = [.. findings.Select(f => f.Id)];
         var items = new Dictionary<string, Item>(StringComparer.Ordinal);
 
@@ -183,7 +185,7 @@ internal sealed class GroundingContext : IGrounding
         {
             ["dump"] = Dump(report.Dump),
             ["status"] = Value(report.Status),
-            ["verdict"] = Node(report.Verdict),
+            ["verdict"] = Node(projection.Verdict(report)),
             ["findings"] = findingNodes,
             ["links"] = new JsonArray([.. report.Links.Where(l => sentFindings.Contains(l.From) && sentFindings.Contains(l.To)).Select(l => (JsonNode)Node(l))]),
             ["evidence"] = evidenceNodes,
@@ -202,6 +204,17 @@ internal sealed class GroundingContext : IGrounding
 
     /// <summary>Hung calls with only their first few listed: the count says how many there are, and each call looks alike.</summary>
     private static JsonObject FirstCalls(AsyncCallsEvidence calls) => Node<Evidence>(calls with { Calls = [.. calls.Calls.Take(CallsPerEvidence)] });
+
+    /// <summary>A lock's state belongs to the lock report; an analysis report's lock table holds none, so it is not sent.</summary>
+    private static JsonObject WithoutLockState(JsonObject node)
+    {
+        foreach (JsonNode? entry in node["locks"]!.AsArray())
+        {
+            entry!.AsObject().Remove("state");
+        }
+
+        return node;
+    }
 
     private static JsonObject Without(JsonObject node, string property)
     {
@@ -241,14 +254,55 @@ internal sealed class GroundingContext : IGrounding
         // A failed rule's message is "<exception type>: <exception message>", and the message can quote the dump.
         public string? RuleMessage(RuleRun run)
         {
-            // The message of a rule that failed because the engine crashed is DumpMiner's own text.
-            if (run.Outcome != RuleOutcome.Failed || run.ReasonCode is OutcomeReason.EngineCrashed || includeExceptionMessages || run.Message is not { } message)
+            // The message of a rule that failed because the engine crashed or ran out of memory is DumpMiner's own text.
+            if (run.Outcome != RuleOutcome.Failed || run.ReasonCode is OutcomeReason.EngineCrashed or OutcomeReason.ResourceLimit || includeExceptionMessages || run.Message is not { } message)
             {
                 return run.Message;
             }
 
             WithheldMessages++;
             return Redaction.WithoutExceptionMessage(message);
+        }
+
+        // A finding of a fatal error, and the verdict, can quote the message given to Environment.FailFast.
+        public Finding Finding(Finding finding, AnalysisReport report)
+        {
+            if (includeExceptionMessages)
+            {
+                return finding;
+            }
+
+            Finding kept = Redaction.WithoutProgramText(finding, report.Evidence, out int withheld);
+            WithheldMessages += withheld;
+            return kept;
+        }
+
+        public Verdict Verdict(AnalysisReport report)
+        {
+            if (includeExceptionMessages)
+            {
+                return report.Verdict;
+            }
+
+            Verdict kept = Redaction.WithoutProgramText(report.Verdict, report.Findings, report.Evidence, out bool withheld);
+            WithheldMessages += withheld ? 1 : 0;
+            return kept;
+        }
+
+        // Methods are sent by name, as frames are.
+        public JsonObject FatalError(FatalErrorEvidence evidence)
+        {
+            JsonObject node = Node<Evidence>(evidence);
+            node["nativeMethod"] = evidence.NativeMethod?.Name;
+            node["caller"] = evidence.Caller?.Name;
+            if (evidence.Message is not null && !includeExceptionMessages)
+            {
+                WithheldMessages++;
+                node.Remove("message");
+                node["messageWithheld"] = true;
+            }
+
+            return node;
         }
 
         public JsonObject ThreadGroup(ThreadGroupEvidence evidence)

@@ -53,6 +53,9 @@ internal abstract class Scenario
     /// <summary>Whether the scenario runs a Windows UI framework, so only the builds for Windows host it.</summary>
     public virtual bool NeedsDesktop => false;
 
+    /// <summary>Whether the scenario runs on macOS; one that does not is hosted only on Linux and Windows.</summary>
+    public virtual bool RunsOnMacOS => true;
+
     /// <summary>Whether the scenario calls the GNU C library, so only builds that run on Linux with it host the scenario.</summary>
     public virtual bool NeedsGlibc => false;
 

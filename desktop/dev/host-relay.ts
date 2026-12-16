@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createInterface } from 'node:readline';
 import type { Connect, Plugin } from 'vite';
+import { LONGEST_TIME_LIMIT_SECONDS } from '../src/app/analysis-options.ts';
 import { parseHostSymbols } from '../src/host/symbol-options.ts';
 
 /** The longest line the page may send, as in the shell. */
@@ -17,9 +18,10 @@ const BASE = '/__dumpminer';
  * Serves `${BASE}/events` (server-sent events: `ready` with a token, a `message` per host line, `exit`) and
  * `${BASE}/send` (POST one line with the token). Each events stream starts its own host and ends the previous one, as
  * reloading the app's window does. DUMPMINER_HOST names the dumpminer executable; DUMPMINER_HOST_ARGS adds options
- * such as --offline; the page's symbol options come first, as the shell passes them. With DUMPMINER_RELAY_TEST_HOOKS=1,
- * `${BASE}/kill` (POST) kills the host and `${BASE}/args` (GET) returns the options it started with and how many hosts
- * the relay started, for the page tests.
+ * such as --offline, and --call-time-limit in place of the longest time limit the page offers; the page's symbol
+ * options come after that time limit, as the shell passes them. With DUMPMINER_RELAY_TEST_HOOKS=1, `${BASE}/kill` (POST)
+ * kills the host and `${BASE}/args` (GET) returns the options it started with and how many hosts the relay started, for
+ * the page tests.
  */
 export function hostRelay(): Plugin {
     const relay = createRelay();
@@ -91,9 +93,12 @@ function createRelay(): Connect.NextHandleFunction {
                 return;
             }
 
-            // The environment's options come last; an option they repeat, such as --offline for the tests, counts once.
+            // The host lets an analysis work as long as the longest time limit the page offers, as the shell starts it,
+            // unless the options say otherwise, as the tests of a hung engine do. The environment's options come last;
+            // an option they repeat, such as --offline for the tests, counts once.
             const extra = (process.env.DUMPMINER_HOST_ARGS ?? '').split(' ').filter(Boolean);
-            const args = ['host', ...(extra.includes('--offline') ? symbols.filter((arg) => arg !== '--offline') : symbols), ...extra];
+            const cap = extra.includes('--call-time-limit') ? [] : ['--call-time-limit', String(LONGEST_TIME_LIMIT_SECONDS)];
+            const args = ['host', ...cap, ...(extra.includes('--offline') ? symbols.filter((arg) => arg !== '--offline') : symbols), ...extra];
             const host: Host = { token: randomUUID(), process: spawn(executable, args, { stdio: ['pipe', 'pipe', 'pipe'] }), args };
             current = host;
             started += 1;

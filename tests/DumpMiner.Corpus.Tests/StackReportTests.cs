@@ -27,13 +27,27 @@ public sealed class StackReportTests
         using DumpSession session = Open(corpusCase);
         using OpenDump dump = corpusCase.Open();
         IDataReader memory = dump.Runtime.DataTarget.DataReader;
+        int dynamicFrames = 0;
+        ModuleInfo[] modules = [.. dump.Runtime.DataTarget.EnumerateModules()];
         int? protectedObjectsOffset = HeapGraph.ProtectedObjectsOffset(dump.Runtime);
 
         foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
         {
             StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
-            ClrStackFrame[] frames = [.. thread.EnumerateStackTrace().Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Method is not null)];
-            ThreadFrame[] items = [.. report.Frames!.Items];
+            // ClrMD names no dynamic method, whose code the runtime makes outside every module; the runtime's library, when
+            // DumpMiner uses it, does. ClrMD can also report a frame of no method at no instruction or one in native code,
+            // as for a thread that runs no managed code: that is no frame. The walk stops at a depth, as on a stack that
+            // overflowed, and the report says so.
+            ClrStackFrame[] runtimeWalk = [.. thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1)];
+            bool cut = runtimeWalk.Length > ClrMapping.MaxStackDepth;
+            ClrStackFrame[] frames = [.. runtimeWalk.Take(ClrMapping.MaxStackDepth).Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Kind == ClrStackFrameKind.ManagedMethod
+                && (f.Method is not null || session.Dac is not null && f.InstructionPointer != 0 && !modules.Any(m => f.InstructionPointer - m.ImageBase < (ulong)m.ImageSize)))];
+            // The frames .NET walks, in its order; native frames stand between them, and hold no references.
+            ThreadFrame[] all = [.. report.Frames!.Items];
+            ThreadFrame[] items = [.. all.Where(f => f.Kind != FrameKind.Native)];
+            Assert.All(all.Where(f => f.Kind == FrameKind.Native), f => Assert.Equal((null, report.RootsNote is null), (f.Method, f.Roots is [])));
+            // Native unwinding stops at managed code: no native frame stands where a managed one does.
+            Assert.DoesNotContain(all, f => f.Kind == FrameKind.Native && items.Any(m => m.Kind == FrameKind.Managed && (m.InstructionPointer, m.StackPointer) == (f.InstructionPointer, f.StackPointer)));
 
             // A stack is walked from the registers the dump saved for the thread; a thread without them is not walked.
             if (ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is null)
@@ -45,11 +59,42 @@ public sealed class StackReportTests
 
             Assert.NotEqual(StackRootsNote.NoThreadContext, report.RootsNote);
 
+            // A walk that finds no frame is said to, rather than shown as a stack of native frames alone.
+            if (frames.Length == 0)
+            {
+                Assert.Equal(StackRootsNote.NoFrames, report.RootsNote);
+                Assert.Empty(items);
+                continue;
+            }
+
             Assert.Equal((thread.OSThreadId, Hex.Address(thread.Address)), (report.Thread!.OSThreadId, report.Thread.Address));
-            Assert.Equal((frames.Length, 0, false), (report.Frames.Total, report.Frames.Skip, report.Frames.Truncated));
+            Assert.Equal((all.Length, cut, frames.Length, 0, false), (report.Frames.Total, report.Frames.TotalIsLowerBound, items.Length, report.Frames.Skip, report.Frames.Truncated));
             Assert.Equal(
-                frames.Select(f => (Hex.Address(f.StackPointer), Hex.Address(f.InstructionPointer), f.Method is { } m ? ClrMapping.Method(m) : null)),
-                items.Select(f => (f.StackPointer, f.InstructionPointer, f.Method)));
+                frames.Select(f => (Hex.Address(f.StackPointer), Hex.Address(f.InstructionPointer), f.Method is { } m && !IsDynamic(session, f) ? ClrMapping.Method(m) : null)),
+                items.Zip(frames).Select(p => (p.First.StackPointer, p.First.InstructionPointer, IsDynamic(session, p.Second) ? null : p.First.Method)));
+
+            // ClrMD names no dynamic method, such as the code of a compiled regular expression, or reads it without its
+            // class where the dump holds the runtime's loader heaps whole; the runtime's library names it as SOS's
+            // clrstack does, with its parameter types, and gives its descriptor. Only where ClrMD reads the method is its
+            // code read.
+            foreach ((ThreadFrame item, ClrStackFrame frame) in items.Zip(frames).Where(p => IsDynamic(session, p.Second)))
+            {
+                Assert.StartsWith("DynamicClass.", item.Name, StringComparison.Ordinal);
+                Assert.Equal((FrameKind.Managed, null, null), (item.Kind, item.Module, item.Source));
+                Assert.Equal(item.Name, item.Method!.Name);
+                Assert.StartsWith($"{item.Name}(", item.Method.Signature, StringComparison.Ordinal);
+                if (frame.Method is { } read)
+                {
+                    Assert.Equal(Hex.Address(read.MethodDesc), item.Method.MethodDesc);
+                    Assert.NotNull(MethodReport.Read(session, Address(item.InstructionPointer)).Method);
+                }
+                else
+                {
+                    Assert.True(Assert.Throws<UnknownMethodException>(() => MethodReport.Read(session, Address(item.InstructionPointer))).InDynamicMethod);
+                }
+
+                dynamicFrames++;
+            }
 
             // A thread that runs no managed code has no roots: the runtime reports none for it either.
             Assert.Equal(HeapGraph.HoldsNoReferences(thread, frames, protectedObjectsOffset), report.RootsNote == StackRootsNote.NoManagedCode);
@@ -78,8 +123,14 @@ public sealed class StackReportTests
             // convention reserves there. A funclet, such as a catch block, reports the locals of its parent frame further
             // out. A runtime frame's slots are in the native code that erected it, wherever that keeps them.
             // A ref to a location on the stack, such as a struct method's this, is reported as an interior root of the
-            // object that location references; the report leaves it to the frame that owns the location, which has it.
-            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots()];
+            // object that location references. The ref keeps nothing alive itself, so the report leaves it out: the
+            // location is a root only when the frame that owns it reports it, as a slot that holds that object. The frame
+            // need not, as when the location is a copy that the frame no longer needs while a call it made runs: the
+            // calls under Socket.Receive hold refs to such copies of the socket and its handle.
+            // The runtime reports the roots of the whole stack: on a stack whose walk stopped, such as one that
+            // overflowed, only the roots of the frames walked are compared.
+            HashSet<(ulong, ulong)> walked = [.. frames.Select(f => (f.StackPointer, f.InstructionPointer))];
+            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots().Where(r => !cut || r.StackFrame is { } f && walked.Contains((f.StackPointer, f.InstructionPointer)))];
             StackRoot[] listed = [.. items.SelectMany(f => f.Roots!)];
             ClrStackRoot[] toStack = [.. roots.Where(r => r.IsInterior && r.Address != 0 && dump.Heap.GetSegmentByAddress(memory.ReadPointer(r.Address)) is null)];
             Assert.True(
@@ -87,7 +138,9 @@ public sealed class StackReportTests
                 $"Thread {thread.ManagedThreadId} ({thread.State}, OS thread {thread.OSThreadId:x}): the runtime reports {roots.Length} roots ({toStack.Length} refs to the stack), the report lists {listed.Length}.\n"
                 + $"Frames: {string.Join(", ", items.Select(f => $"{f.Kind} {f.StackPointer}/{f.InstructionPointer}"))}\n"
                 + $"Roots: {string.Join(", ", roots.Take(40).Select(r => $"{r.StackFrame?.Kind} {r.StackFrame?.StackPointer:x}/{r.StackFrame?.InstructionPointer:x} {r.StackFrame?.Method?.Name ?? "no method"} slot {r.Address:x} {r.RegisterName}"))}");
-            Assert.All(toStack, r => Assert.Contains(listed, l => l.Slot is { } s && Address(s) == memory.ReadPointer(r.Address) && l.Target?.Address == Hex.Address(r.Object.Address)));
+            Assert.All(toStack, r => Assert.All(
+                listed.Where(l => l.Slot is { } s && Address(s) == memory.ReadPointer(r.Address)),
+                l => Assert.Equal(Hex.Address(r.Object.Address), l.Target?.Address)));
             for (int i = 0; i < items.Length; i++)
             {
                 ThreadFrame frame = items[i];
@@ -124,8 +177,9 @@ public sealed class StackReportTests
             }
 
             // An IL offset lies in the method's IL, and the runtime's own frames have neither offset nor line.
-            Assert.All(items, frame =>
+            Assert.All(items.Index(), pair =>
             {
+                (int walked, ThreadFrame frame) = pair;
                 if (frame.Kind == FrameKind.Runtime)
                 {
                     Assert.Equal((null, null, null, null), (frame.IlOffset, frame.IlOffsetNote, frame.Source, frame.SourceNote));
@@ -133,8 +187,13 @@ public sealed class StackReportTests
                 }
 
                 Assert.True(frame.IlOffset is null != frame.IlOffsetNote is null, $"Frame {frame.Index} has both or neither an IL offset and a note.");
-                ClrMethod method = frames[frame.Index].Method!;
-                ulong at = Address(frame.InstructionPointer) - (frame.Index == 0 ? 0UL : 1UL);
+                Assert.True(frame.Source is null != frame.SourceNote is null, $"Frame {frame.Index} has both or neither a line and a note.");
+                if (frames[walked].Method is not { } method)
+                {
+                    return;
+                }
+
+                ulong at = Address(frame.InstructionPointer) - (walked == 0 ? 0UL : 1UL);
                 // Where ClrMD's map of the method's current native code holds the instruction, it gives the same offset.
                 if (method.ILOffsetMap.FirstOrDefault(e => e.StartAddress <= at && at < e.EndAddress) is { StartAddress: not 0 } entry)
                 {
@@ -147,14 +206,21 @@ public sealed class StackReportTests
                     };
                     Assert.True(expected == (frame.IlOffset, frame.IlOffsetNote), $"Frame {frame.Index} ({frame.Name}, {frame.InstructionPointer}): the map gives {expected}, the report {frame.IlOffset} {frame.IlOffsetNote}.");
                 }
-                Assert.True(frame.Source is null != frame.SourceNote is null, $"Frame {frame.Index} has both or neither a line and a note.");
-                if (frame.IlOffset is { } offset && frames[frame.Index].Method!.GetILInfo() is { Length: > 0 } il)
+
+                if (frame.IlOffset is { } offset && method.GetILInfo() is { Length: > 0 } il)
                 {
                     Assert.InRange(offset, 0, il.Length - 1);
                 }
             });
         }
+
+        // The compiled regular expression runs in methods the program made.
+        Assert.True(dynamicFrames > 0 || corpusCase.Scenario != "regex-backtracking-compiled" || session.Dac is null, $"No frame of {id} runs a dynamic method.");
     }
+
+    // A frame ClrMD reads no method of, or a method of a class that no metadata defines, which the runtime names DynamicClass.
+    private static bool IsDynamic(DumpSession session, ClrStackFrame frame) =>
+        frame is { Kind: ClrStackFrameKind.ManagedMethod } && (frame.Method is null || StackReport.DynamicMethodAt(session.Dac, frame) is not null);
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -171,10 +237,10 @@ public sealed class StackReportTests
         {
             StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
             ThreadFrame[] items = [.. report.Frames!.Items];
-            Assert.True(read || items.Length == 0 ? report.VariablesNote is null : report.VariablesNote is not null, report.VariablesNote);
+            Assert.True(read || !items.Any(f => f.Kind != FrameKind.Native) ? report.VariablesNote is null : report.VariablesNote is not null, report.VariablesNote);
             foreach (ThreadFrame frame in items)
             {
-                if (!read || frame.Kind == FrameKind.Runtime)
+                if (!read || frame.Kind is FrameKind.Runtime or FrameKind.Native)
                 {
                     Assert.Equal((null, null, null), (frame.Arguments, frame.Locals, frame.VariablesNote));
                     continue;
@@ -189,16 +255,18 @@ public sealed class StackReportTests
 
                 // The arguments are this, then the parameters the signature declares.
                 Assert.True(frame.VariablesNote is null or FrameVariablesNote.LocalsNotRead, $"{where}: {frame.VariablesNote}");
-                ClrMethod method = dump.Runtime.GetMethodByInstructionPointer(Address(frame.InstructionPointer))!;
+                // A dynamic method, which ClrMD does not name, is static: the runtime's name of it gives its parameters.
+                ClrMethod? method = dump.Runtime.GetMethodByInstructionPointer(Address(frame.InstructionPointer));
+                string? signature = method is null ? frame.Method?.Signature : method.Signature;
                 // A method without metadata, such as an IL stub, has no attributes; the library names its this.
-                bool isStatic = (method.MetadataToken & 0x00FFFFFF) != 0
+                bool isStatic = method is null || ((method.MetadataToken & 0x00FFFFFF) != 0
                     ? (method.Attributes & System.Reflection.MethodAttributes.Static) != 0
-                    : frame.Arguments is not [{ Name: "this" }, ..];
-                int declared = FrameStateReader.ParameterTypes(method.Signature ?? string.Empty).Length + (isStatic ? 0 : 1);
-                Assert.True(declared == frame.Arguments!.Count, $"{where}: {method.Signature} declares {declared} arguments, the library read {frame.Arguments.Count}.");
+                    : frame.Arguments is not [{ Name: "this" }, ..]);
+                int declared = FrameStateReader.ParameterTypes(signature ?? string.Empty).Length + (isStatic ? 0 : 1);
+                Assert.True(declared == frame.Arguments!.Count, $"{where}: {signature} declares {declared} arguments, the library read {frame.Arguments.Count}.");
                 if (!isStatic)
                 {
-                    Assert.Equal(("this", method.Type.Name), (frame.Arguments[0].Name, frame.Arguments[0].Type));
+                    Assert.Equal(("this", method!.Type.Name), (frame.Arguments[0].Name, frame.Arguments[0].Type));
                 }
 
                 foreach (FrameVariable variable in frame.Arguments.Concat(frame.Locals ?? []))

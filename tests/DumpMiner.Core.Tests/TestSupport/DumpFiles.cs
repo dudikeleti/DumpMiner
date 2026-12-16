@@ -114,16 +114,56 @@ internal static class DumpFiles
     }
 
     /// <summary>
-    /// An NT_PRSTATUS note of an x64 core: pr_cursig at 12, pr_pid (the thread ID) at 32, then user_regs_struct at
-    /// 112, whose 22nd register is fs_base, the thread pointer.
+    /// An NT_PRSTATUS note of an x64 core: pr_cursig at 12, pr_pid (the thread ID) at 32, pr_utime and pr_stime at 48
+    /// and 64, each a timeval of seconds and microseconds, then user_regs_struct at 112, whose 22nd register is fs_base,
+    /// the thread pointer.
     /// </summary>
-    public static byte[] Status(uint threadId, short signal = 0, ulong threadPointer = 0)
+    public static byte[] Status(uint threadId, short signal = 0, ulong threadPointer = 0, TimeSpan userTime = default, TimeSpan systemTime = default)
     {
         byte[] status = new byte[336];
         BitConverter.TryWriteBytes(status.AsSpan(12), signal);
         BitConverter.TryWriteBytes(status.AsSpan(32), threadId);
+        WriteTimeval(status.AsSpan(48), userTime);
+        WriteTimeval(status.AsSpan(64), systemTime);
         BitConverter.TryWriteBytes(status.AsSpan(112 + (21 * 8)), threadPointer);
         return Note(type: 1, status);
+
+        static void WriteTimeval(Span<byte> timeval, TimeSpan time)
+        {
+            BitConverter.TryWriteBytes(timeval, time.Ticks / TimeSpan.TicksPerSecond);
+            BitConverter.TryWriteBytes(timeval[8..], time.Ticks % TimeSpan.TicksPerSecond / TimeSpan.TicksPerMicrosecond);
+        }
+    }
+
+    /// <summary>An NT_PRPSINFO note of an x64 core, with pr_pid, the process ID, at 24.</summary>
+    public static byte[] ProcessInfo(uint processId)
+    {
+        byte[] info = new byte[136];
+        BitConverter.TryWriteBytes(info.AsSpan(24), processId);
+        return Note(type: 3, info);
+    }
+
+    /// <summary>
+    /// A MINIDUMP_THREAD_INFO_LIST stream: a 12-byte header, then 64-byte entries of the thread ID, flags, creation
+    /// time at 16, kernel time at 32 and user time at 40.
+    /// </summary>
+    public static byte[] ThreadInfoList(params (uint Id, uint Flags, long Created, TimeSpan Kernel, TimeSpan User)[] threads)
+    {
+        byte[] list = new byte[12 + (64 * threads.Length)];
+        BitConverter.TryWriteBytes(list.AsSpan(0), 12u);
+        BitConverter.TryWriteBytes(list.AsSpan(4), 64u);
+        BitConverter.TryWriteBytes(list.AsSpan(8), (uint)threads.Length);
+        for (int i = 0; i < threads.Length; i++)
+        {
+            Span<byte> entry = list.AsSpan(12 + (64 * i), 64);
+            BitConverter.TryWriteBytes(entry, threads[i].Id);
+            BitConverter.TryWriteBytes(entry[4..], threads[i].Flags);
+            BitConverter.TryWriteBytes(entry[16..], threads[i].Created);
+            BitConverter.TryWriteBytes(entry[32..], threads[i].Kernel.Ticks);
+            BitConverter.TryWriteBytes(entry[40..], threads[i].User.Ticks);
+        }
+
+        return list;
     }
 
     public const uint MachOArm64 = 0x0100_000C;

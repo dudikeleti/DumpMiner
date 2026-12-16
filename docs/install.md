@@ -15,7 +15,7 @@ command-line tool, so none of them needs .NET on the machine:
 DumpMiner opens a dump on the operating system it was taken on
 ([Opening dumps](dump-access.md)), so install it where you will read the dump. A
 dump of a Linux process needs DumpMiner on Linux; a container or a virtual
-machine works.
+machine works, as long as its Linux uses glibc (see [Downloads](#downloads)).
 
 ## Which to choose
 
@@ -40,12 +40,16 @@ files. In the names below, replace `2.0.0` with the version you download.
 | `dumpminer-2.0.0-win-x64.zip` | The command-line tool for Windows x64. |
 | `dumpminer-2.0.0-linux-x64.tar.gz` | The command-line tool for Linux x64. |
 | `dumpminer-2.0.0-osx-arm64.tar.gz` | The command-line tool for macOS on Apple silicon. |
+| `dumpminer.2.0.0.nupkg` and `dumpminer.<system>.2.0.0.nupkg` | The [.NET tool](#the-net-tool)'s packages, the files nuget.org serves. |
 | `SHA256SUMS` | The SHA-256 checksum of every other file, to [check a download](#checking-a-download). |
 
 `DumpMiner.app.tar.gz`, the `.sig` files and `latest.json` are for the desktop
-app's updater. You do not need to download them.
+app's updater, and `dotnet tool install` fetches the `.nupkg` files from
+nuget.org. You do not need to download them.
 
-There are no builds for Intel Macs, Windows on Arm or Linux on Arm.
+There are no builds for Intel Macs, Windows on Arm or Linux on Arm. The Linux
+builds need glibc, as Debian, Ubuntu, Fedora and most other distributions have:
+they do not run on Alpine or another distribution built on musl.
 
 ## Checking a download
 
@@ -351,17 +355,20 @@ extracted it.
 
 ### Updating and removing
 
-To update, download the new archive and repeat the steps, after you delete the
-old folder. To remove DumpMiner, delete the folder and the line you added to
-`PATH`.
+To update, delete the old folder, then download the new archive and repeat the
+steps before the one that adds the folder to `PATH`: the new folder has the same
+name, so `PATH` needs no change. To remove DumpMiner, delete the folder and the
+line you added to `PATH`.
 
 ## The .NET tool
 
 The .NET tool installs the same self-contained `dumpminer` from
 [NuGet](https://www.nuget.org). Installing it needs the .NET SDK 10 or later
 (`dotnet --version` prints the SDK's version); running it does not, because the
-tool brings its own .NET runtime. It is published for Windows x64, Linux x64 and
-macOS on Apple silicon; on any other system, installing it fails.
+tool brings its own .NET runtime. It is published for Windows x64, Linux x64 with
+glibc and macOS on Apple silicon. On Alpine and other Linux built on musl it
+installs, because the .NET SDK takes the Linux x64 package for them, but it does
+not run; on any other system, installing it fails.
 
 ```shell
 dotnet tool install --global dumpminer
@@ -402,5 +409,5 @@ the latest prerelease. See
 - [Command-line tool](cli.md): every command, with `dumpminer analyze <dump>` to
   start.
 - [Serving AI agents over MCP](mcp.md): set up Claude Code, Claude Desktop, VS
-  Code or Cursor.
+  Code or Grok Build.
 - [The desktop app](desktop.md): what the app shows.

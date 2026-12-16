@@ -14,11 +14,46 @@
     "stackLimit": null,
     "currentException": null
   },
+  "threadDetails": {
+    "managedThreadId": 7,
+    "osThreadId": 1526,
+    "debuggerIndex": 9,
+    "address": "0x55c41f503050",
+    "name": null,
+    "roles": [
+      "thread-pool-worker"
+    ],
+    "isAlive": true,
+    "state": "0x3021220",
+    "stateFlags": [
+      "legal-to-join",
+      "background",
+      "clr-owns",
+      "fully-initialized",
+      "thread-pool-worker",
+      "interruptible"
+    ],
+    "gcMode": "preemptive",
+    "lockCount": -1,
+    "apartment": "none",
+    "isBackground": true,
+    "currentException": null,
+    "stackBase": null,
+    "stackLimit": null,
+    "allocationContext": {
+      "start": "0x7f16a9c174f0",
+      "end": "0x7f16a9c19050"
+    },
+    "domain": "0x55dd81f5a5b0",
+    "stackSignature": "0f1e2d3c4b5a6978"
+  },
+  "threadNote": null,
   "page": {
     "total": 14,
     "truncated": true,
     "nextCursor": "c1"
   },
+  "totalIsLowerBound": false,
   "frames": [
     {
       "index": 0,
@@ -85,16 +120,46 @@
         }
       ],
       "locals": [],
-      "variablesNote": null
+      "variablesNote": null,
+      "moduleOffset": null,
+      "symbol": null,
+      "symbolOffset": null,
+      "symbolIsExact": null,
+      "foundBy": null,
+      "unwindNote": null
+    },
+    {
+      "index": 1,
+      "kind": "native",
+      "name": "libcoreclr.so+0x3b1e69",
+      "module": "libcoreclr.so",
+      "instructionPointer": "0x7f4a11db1e69",
+      "stackPointer": "0x7f3a24ffdd10",
+      "method": null,
+      "ilOffset": null,
+      "ilOffsetNote": null,
+      "source": null,
+      "sourceNote": null,
+      "roots": [],
+      "arguments": null,
+      "locals": null,
+      "variablesNote": null,
+      "moduleOffset": "0x3b1e69",
+      "symbol": null,
+      "symbolOffset": null,
+      "symbolIsExact": null,
+      "foundBy": "runtime-frame",
+      "unwindNote": null
     }
   ],
   "rootsNote": null,
   "variablesNote": null,
+  "nativeFramesNote": null,
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,
     "frames": 0,
-    "objectContents": 0
+    "objectContents": 1
   },
   "next": [
     {

@@ -1,12 +1,14 @@
 import { expect, type Page } from '@playwright/test';
 import { execFile, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, readdirSync, statSync, truncateSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, join } from 'node:path';
 import { crashAfterRule, hangTimeLimitSeconds, hostArgs } from '../playwright.config';
+import { LONGEST_TIME_LIMIT_SECONDS } from '../src/app/analysis-options';
 import { expectExplorer, expectGraphTextFits, exploreWithCli } from './explorer';
 import {
+    analysisEnded,
     analyze,
     choose,
     cliJson,
@@ -30,7 +32,7 @@ interface CliReport {
     dump: { entryAssembly: string | null; capturedAt: string | null };
     status: string;
     verdict: { kind: string; text: string };
-    rules: { ruleId: string; outcome: string; message: string | null; findingIds: string[] }[];
+    rules: { ruleId: string; outcome: string; reasonCode?: string | null; message: string | null; findingIds: string[] }[];
     findings: { id: string; ruleId: string; message: { text: string }; doubt?: string | null }[];
     links: { from: string; to: string; relation: string }[];
 }
@@ -44,6 +46,27 @@ function analyzeWithCli(dump: string, env: NodeJS.ProcessEnv = {}, options: stri
     });
     expect(run.status, run.stderr).toBeLessThanOrEqual(1);
     return JSON.parse(run.stdout) as CliReport;
+}
+
+/** How many of the report's checks did not run, as the status line counts them. */
+function notRun(report: CliReport): number {
+    return report.rules.filter((rule) => rule.outcome === 'cancelled' || (rule.outcome === 'failed' && (rule.reasonCode ?? null) !== null)).length;
+}
+
+/** The parameters of each analysis the page asked its host for, from the lines it sent through the relay. */
+function analyses(page: Page): { timeLimitSeconds?: number; rules?: string[] }[] {
+    const sent: { timeLimitSeconds?: number; rules?: string[] }[] = [];
+    page.on('request', (request) => {
+        if (!request.url().endsWith('/__dumpminer/send')) {
+            return;
+        }
+
+        const line = JSON.parse(request.postData() ?? '{}') as { method?: string; params?: { timeLimitSeconds?: number; rules?: string[] } };
+        if (line.method === 'analyze') {
+            sent.push(line.params ?? {});
+        }
+    });
+    return sent;
 }
 
 /**
@@ -657,17 +680,58 @@ test("each theme loads its own faces and no other's, and sets code in IBM Plex M
     await page.evaluate(() => localStorage.removeItem('dumpminer.theme'));
 });
 
-test('a dump that does not exist shows the host error, and the user can go back', async ({ page }) => {
+test('a dump that does not exist keeps the open screen and the path, with the host error under it', async ({ page }) => {
     const missing = process.platform === 'win32' ? 'C:\\no-such-folder\\app.dmp' : '/no-such-folder/app.dmp';
     await openPage(page);
+    const path = page.getByLabel('Full path of a dump on this machine');
 
-    await page.getByLabel('Full path of a dump on this machine').fill(missing);
+    await path.fill(missing);
     await page.getByRole('button', { name: 'Open', exact: true }).click();
 
-    await expect(page.getByRole('alert')).toContainText('Dump not found');
-    await expectAccessible(page);
-    await page.getByRole('button', { name: 'Open another dump' }).click();
+    await expect(page.getByRole('alert')).toHaveText(`Dump not found: ${missing}`);
     await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
+    await expect(path).toHaveValue(missing);
+    await expect(path).toHaveAccessibleDescription(`Dump not found: ${missing}`);
+    await expect(page.getByRole('heading', { name: 'Checks' })).toHaveCount(0);
+    await expectAccessible(page);
+
+    // Changing the path takes the error away, as it no longer says anything about the path.
+    await path.fill(`${missing}x`);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a folder named as a dump says it is a folder and offers the dumps in it, and a file that is no dump stays on the open screen', async ({
+    page,
+}, testInfo) => {
+    const folder = testInfo.outputPath('dumps');
+    mkdirSync(folder, { recursive: true });
+    // It starts as a minidump does, so the folder lists it, but holds nothing else, so it does not open.
+    const header = Buffer.alloc(8192);
+    header.writeUInt32LE(0x504d444d, 0);
+    const fake = join(folder, 'app.dmp');
+    writeFileSync(fake, header);
+    writeFileSync(join(folder, 'notes.txt'), 'not a dump');
+    await openPage(page);
+    const path = page.getByLabel('Full path of a dump on this machine');
+
+    await path.fill(folder);
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+
+    await expect(page.getByRole('alert')).toHaveText(`This is a folder, not a dump: ${folder} Name a dump file in it.`);
+    const offered = page.getByRole('list', { name: 'The dump in this folder:' });
+    await expect(offered.getByRole('listitem')).toHaveCount(1);
+    await expect(offered.getByRole('listitem')).toContainText(/^app\.dmp 8\.0 KiB · written /);
+    await expect(path).toHaveValue(folder);
+    await expectAccessible(page);
+
+    await offered.getByRole('button', { name: 'app.dmp' }).click();
+
+    // What the host says about the file, on the open screen, not an analysis of nothing.
+    await expect(page.getByRole('alert')).toContainText('Cannot read the dump');
+    await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Checks' })).toHaveCount(0);
+    await expect(path).toHaveValue(fake);
+    await expectAccessible(page);
 });
 
 test.describe('on the corpus', () => {
@@ -676,11 +740,13 @@ test.describe('on the corpus', () => {
     test('deadlock.net11.0: Settings choose the symbol server from a closed list, and the host starts again with it once no dump is open', async ({ page }) => {
         const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
         const extra = hostArgs.split(' ').filter(Boolean);
-        const offline = ['host', ...(extra.includes('--offline') ? [] : ['--offline']), ...extra];
+        // Every host starts with the longest time limit the page offers, unless the options set one, then the symbol options.
+        const cap = extra.includes('--call-time-limit') ? [] : ['--call-time-limit', String(LONGEST_TIME_LIMIT_SECONDS)];
+        const offline = ['host', ...cap, ...(extra.includes('--offline') ? [] : ['--offline']), ...extra];
         const relay = () => page.evaluate(async () => (await (await fetch('/__dumpminer/args')).json()) as { args: string[]; started: number });
         await openPage(page);
         const first = await relay();
-        expect(first.args).toEqual(['host', ...extra]);
+        expect(first.args).toEqual(['host', ...cap, ...extra]);
 
         await page.getByRole('button', { name: 'Settings' }).click();
         const settings = page.getByRole('dialog', { name: 'Settings' });
@@ -708,7 +774,7 @@ test.describe('on the corpus', () => {
         await address.fill('https://symbols.example.com/');
         await settings.getByRole('button', { name: 'Use this server' }).click();
         await expect(status).toHaveText('In use now: https://symbols.example.com/.');
-        expect(await relay()).toEqual({ args: ['host', '--symbol-server', 'https://symbols.example.com/', ...extra], started: first.started + 1 });
+        expect(await relay()).toEqual({ args: ['host', ...cap, '--symbol-server', 'https://symbols.example.com/', ...extra], started: first.started + 1 });
         await settings.getByRole('button', { name: 'Done' }).click();
 
         await page.getByLabel('Full path of a dump on this machine').fill(dump);
@@ -758,7 +824,7 @@ test.describe('on the corpus', () => {
         await path.fill(dump);
         await page.getByRole('button', { name: 'Open', exact: true }).click();
         await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
-        await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+        await analysisEnded(page);
         await expectReport(page, analyzeWithCli(dump));
     });
 
@@ -1298,6 +1364,16 @@ test.describe('on the corpus', () => {
 
         await analyze(page, dump);
         await expectReport(page, expected);
+        await expect(page.getByRole('status')).toHaveText('Could not analyse this dump.');
+        // The views that read the dump through its runtime have nothing to show, and say so once.
+        for (const view of ['Memory', 'Compare', 'Threads', 'Heap', 'Modules', 'Code']) {
+            await expect(page.getByRole('tab', { name: view })).toBeDisabled();
+        }
+
+        await expect(page.getByRole('tab', { name: 'Report' })).toBeEnabled();
+        await expect(page.getByRole('group').filter({ has: page.getByRole('tablist') })).toHaveAccessibleDescription(
+            /could not read, so they have nothing to show/,
+        );
         await expectEveryState(page);
         await expectKeyboardReachesEverything(page);
     });
@@ -1336,9 +1412,36 @@ test.describe('on the corpus', () => {
             expect(expected.status).toBe('partial');
             expect(expected.rules.filter((rule) => rule.outcome === 'failed').length).toBeGreaterThan(0);
 
+            const sent = analyses(page);
             await analyze(page, dump);
             await expect(page.getByText('Partial', { exact: true })).toBeVisible();
             await expectReport(page, expected);
+            await expect(page.getByRole('status')).toHaveText(
+                `The analysis engine stopped: diagnosed, ${String(notRun(expected))} of ${String(expected.rules.length)} checks did not run.`,
+            );
+            await expectAccessible(page);
+
+            // Again without the check that ran when the engine stopped; the engine of this server stops after the same
+            // check again, so the next one fails in its place.
+            const culprit = expected.rules.find((rule) => rule.outcome === 'failed' && rule.reasonCode === 'engine-crashed');
+            expect(culprit).toBeDefined();
+            const again = page.getByRole('button', { name: /^Analyse again without “.+”$/ });
+            const title = /“(.+)”/.exec((await again.textContent()) ?? '')?.[1] ?? '';
+            await again.click();
+            await analysisEnded(page);
+
+            const [first, second] = sent;
+            expect(first).toEqual({ handle: expect.any(String), timeLimitSeconds: 1800 });
+            expect(second?.rules).toHaveLength(expected.rules.length - 1);
+            expect(second?.rules).not.toContain(culprit?.ruleId);
+            expect(second?.timeLimitSeconds).toBe(1800);
+            await expect(page.getByRole('note').filter({ hasText: 'Left out' })).toHaveText(
+                `Left out: the check “${title}”, because the analysis engine stopped while it ran when this dump was analysed before. Its problem is not ruled out.`,
+            );
+            const status = (await page.getByRole('status').textContent()) ?? '';
+            expect(status).toMatch(/^The analysis engine stopped: diagnosed, \d+ of \d+ checks did not run\. /);
+            expect(status.endsWith(` The check “${title}” was left out.`)).toBe(true);
+            await expect(page.getByRole('button', { name: /^Analyse again without “.+”$/ })).not.toHaveText(`Analyse again without “${title}”`);
             await expectAccessible(page);
         });
     });
@@ -1367,13 +1470,54 @@ test.describe('on the corpus', () => {
             await expect(page.locator('p.elapsed')).toHaveText(
                 new RegExp(`^Running for \\d+ s\\. Now: ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, for [2-9] s\\.$`),
             );
-            await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+            await analysisEnded(page);
             await expect(page.locator('p.elapsed')).toHaveCount(0);
             // The time limit, then up to 10 seconds for the engine to stop before the host ends it, and some slack for
             // opening the dump and a busy machine.
             expect(Date.now() - started).toBeLessThan((hangTimeLimitSeconds + 10 + 15) * 1000);
             await expect(page.getByText('Partial', { exact: true })).toBeVisible();
             await expectReport(page, expected);
+            await expect(page.getByRole('status')).toHaveText(
+                `Cut off by the time limit: diagnosed, ${String(notRun(expected))} of ${String(expected.rules.length)} checks did not run.`,
+            );
+            await expectAccessible(page);
+        });
+
+        test('a cut-off analysis runs again with a longer time limit chosen from the list', async ({ page }) => {
+            const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+            const sent = analyses(page);
+            await analyze(page, dump);
+            await expect(page.getByRole('status')).toHaveText(/^Cut off by the time limit: /);
+
+            // The next longer limit is offered first; every choice is in the list.
+            const limit = page.getByRole('button', { name: /Time limit/ });
+            await expect(limit).toContainText('1 hour');
+            await limit.click();
+            await expect(page.getByRole('option')).toHaveText(['30 minutes (the default)', '1 hour', '2 hours', '4 hours', '8 hours']);
+            await expectAccessible(page);
+            await page.getByRole('option', { name: '2 hours' }).click();
+            await page.getByRole('button', { name: 'Analyse again', exact: true }).click();
+            await analysisEnded(page);
+
+            // The host of this server cuts every request off after its own limit, so the analysis is cut off again.
+            expect(sent.map((params) => params.timeLimitSeconds)).toEqual([1800, 7200]);
+            expect(sent[1]?.rules).toBeUndefined();
+            await expect(page.getByRole('status')).toHaveText(/^Cut off by the time limit: /);
+        });
+
+        test('an analysis the user stops says so, and runs again with a time limit chosen from the list', async ({ page }) => {
+            const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+            await openPage(page);
+            await page.getByLabel('Full path of a dump on this machine').fill(dump);
+            await page.getByRole('button', { name: 'Open', exact: true }).click();
+            await expect(page.getByRole('status')).toHaveText(/^First verdict: /, { timeout: 60_000 });
+
+            await page.getByRole('button', { name: 'Stop', exact: true }).click();
+            await analysisEnded(page);
+
+            await expect(page.getByRole('status')).toHaveText(/^Stopped by you: diagnosed, \d+ of \d+ checks did not run\.$/);
+            await expect(page.getByRole('button', { name: /Time limit/ })).toContainText('30 minutes (the default)');
+            await expect(page.getByRole('button', { name: 'Analyse again', exact: true })).toBeVisible();
             await expectAccessible(page);
         });
     });

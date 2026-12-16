@@ -10,7 +10,8 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// Runs rules on a dump: cheaper rules first, one at a time, in ID order within a cost, so IDs in the report are
-/// deterministic. A rule that throws is reported as failed and the others still run. A rule that rules its problem
+/// deterministic. A rule that throws is reported as failed and the others still run; one that runs out of memory has
+/// the reason <see cref="OutcomeReason.ResourceLimit"/>. A rule that rules its problem
 /// out on a dump that lacks the heap data it reads (<see cref="RuleDescriptor.HeapAccess"/>) is reported as
 /// inconclusive.
 /// </summary>
@@ -91,7 +92,20 @@ public sealed class AnalysisRunner
         ArgumentNullException.ThrowIfNull(session);
         options ??= new AnalysisOptions();
         CheckOptions(options);
-        return RunOn(session, options, cancellationToken);
+        return RunOn(session, heap: null, options, cancellationToken);
+    }
+
+    /// <summary>
+    /// As <see cref="Run(DumpSession, AnalysisOptions?, CancellationToken)"/>, taking the marked heap and its dominators
+    /// from <paramref name="heap"/>, which an engine keeps for the requests that follow the analysis.
+    /// </summary>
+    /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule, or <see cref="AnalysisOptions.TimeLimit"/> is not positive.</exception>
+    internal IEnumerable<AnalysisUpdate> Run(DumpSession session, HeapMeasurements heap, AnalysisOptions options, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(heap);
+        CheckOptions(options);
+        return RunOn(session, heap, options, cancellationToken);
     }
 
     /// <summary>
@@ -129,10 +143,12 @@ public sealed class AnalysisRunner
     private List<IRule> Selected(AnalysisOptions options) =>
         options.RuleIds is { } ids ? [.. _rules.Where(r => ids.Contains(r.Descriptor.Id))] : [.. _rules];
 
-    private IEnumerable<AnalysisUpdate> RunOn(DumpSession session, AnalysisOptions options, CancellationToken cancellationToken)
+    private IEnumerable<AnalysisUpdate> RunOn(DumpSession session, HeapMeasurements? heap, AnalysisOptions options, CancellationToken cancellationToken)
     {
         using var deadline = new AnalysisDeadline(options.TimeLimit, _time, cancellationToken);
-        using AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap, Session = session } : null;
+        using AnalysisState? state = session.Runtime is not { } runtime ? null
+            : heap is null ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap, Session = session }
+            : new AnalysisState(session.Summary, runtime, heap, deadline.Token) { MemoryMap = session.MemoryMap, Session = session };
         foreach (AnalysisUpdate update in Execute(session.Summary, state, options, _time.GetTimestamp(), openMs: 0, deadline))
         {
             yield return update;
@@ -217,7 +233,7 @@ public sealed class AnalysisRunner
             RuleResult result = rule.Evaluate(context, deadline.Token);
             if (RuleOutputValidator.Validate(result, context, state) is { } error)
             {
-                return AnalysisRecorder.WithoutFindings(descriptor, RuleOutcome.Failed, $"The rule returned an invalid result: {error}");
+                return AnalysisRecorder.WithoutFindings(descriptor, RuleOutcome.Failed, $"The check returned an invalid result: {error}");
             }
 
             (run, links) = result.Value switch
@@ -239,6 +255,10 @@ public sealed class AnalysisRunner
         catch (OperationCanceledException) when (deadline.Token.IsCancellationRequested)
         {
             return deadline.Stop.Of(descriptor, running: true);
+        }
+        catch (Exception ex) when (OutOfResources.What(ex) is { } what)
+        {
+            return AnalysisRecorder.WithoutFindings(descriptor, RuleOutcome.Failed, OutOfResources.RuleMessage(what), OutcomeReason.ResourceLimit) with { Error = ex };
         }
         catch (Exception ex)
         {

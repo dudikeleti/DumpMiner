@@ -3,15 +3,17 @@ import { Button } from 'react-aria-components';
 import { AskButton, EXPLAIN_FINDING, EXPLAIN_VERDICT } from '../ask/AskButton';
 import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/protocol';
 import { useCheckIds, useExpert } from '../app/expert';
-import { kindLabel, roleLabel, sentenceSaysKind } from '../app/labels';
+import { byLeadOrder, confidenceWords, findingLabel, findingTone, kindLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
-import { EvidenceDrawer, evidenceTitle, hasBody, type OpenEvidence } from './Evidence';
+import { EvidenceDrawer, evidenceTitle, hasBody, YourLine, type OpenEvidence } from './Evidence';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help } from './Help';
 import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
-import { reasonAdvice, reasonText } from './reasons';
+import { reasonAdvice, reasonText, VERDICT_ADVISES } from './reasons';
 import { Breakable } from './Breakable';
+import { AnalyseAgain, LeftOut } from './AnalyseAgain';
+import { DEFAULT_OPTIONS, type AnalysisOptions } from '../app/analysis-options';
 import { copyText, shellArgument } from './clipboard';
 import { showSettings } from '../app/SettingsDialog';
 
@@ -26,14 +28,17 @@ export function Report({
     catalog,
     open: shown,
     onOpenChange,
+    options = DEFAULT_OPTIONS,
     onAgain,
 }: {
     report: AnalysisReport;
     catalog: RuleCatalog;
     open?: OpenEvidence | null;
     onOpenChange?: (open: OpenEvidence | null) => void;
-    /** Opens the same dump again, for a dump that could not be analysed on this attempt. */
-    onAgain?: (() => void) | undefined;
+    /** How the analysis of this report ran. */
+    options?: AnalysisOptions;
+    /** Opens the same dump again and analyses it with the options given, for an analysis that could not finish. */
+    onAgain?: ((options: AnalysisOptions) => void) | undefined;
 }) {
     const [own, setOwn] = useState<OpenEvidence | null>(null);
     const open = shown === undefined ? own : shown;
@@ -43,26 +48,32 @@ export function Report({
     };
     const lead = report.findings.find((f) => f.id === report.verdict.findingIds[0]);
     const { stations, rest } = causalChain(report);
-    const separate = rest.filter((f) => f.id !== lead?.id);
+    // In the order the verdict picks its lead, so that the first is the one to look at first.
+    const separate = rest.filter((f) => f.id !== lead?.id).toSorted(byLeadOrder);
     return (
         <>
             <Summary report={report} />
             <section className="verdict" aria-labelledby="verdict" data-kind={report.verdict.kind}>
                 <h2 id="verdict">Verdict</h2>
-                {!sentenceSaysKind(report.verdict.kind) && <p className={`kind ${report.verdict.kind}`}>{verdictKind(report)}</p>}
+                {!sentenceSaysKind(report.verdict.kind) && <p className={`kind ${report.verdict.kind}`}>{verdictKind(report, options)}</p>}
                 <Headline report={report} lead={lead} onOpen={setOpen} />
+                <LeadLine report={report} lead={lead} />
                 {lead?.message.arguments.some((a) => a.evidenceId !== null && opens(report, a.evidenceId)) === true && (
                     <p className="small mute">Underlined words open the evidence from the dump.</p>
                 )}
                 <CompareLead ruleId={lead?.ruleId} />
+                <LeftOut report={report} catalog={catalog} options={options} />
                 {report.verdict.kind !== 'not-analyzed' && <PartialBanner report={report} />}
+                {report.verdict.kind !== 'not-analyzed' && onAgain !== undefined && (
+                    <AnalyseAgain report={report} catalog={catalog} options={options} onAgain={onAgain} />
+                )}
                 {report.verdict.kind !== 'not-analyzed' && (
                     <AskButton place={lead === undefined ? null : { kind: 'finding', value: lead.id }} question={EXPLAIN_VERDICT}>
                         Explain this verdict
                     </AskButton>
                 )}
             </section>
-            {report.verdict.kind === 'not-analyzed' && <NotAnalyzed report={report} onAgain={onAgain} />}
+            {report.verdict.kind === 'not-analyzed' && <NotAnalyzed report={report} onAgain={onAgain === undefined ? undefined : () => onAgain(options)} />}
             {stations.length > 0 && <Chain report={report} catalog={catalog} stations={stations} onOpen={setOpen} />}
             {separate.length > 0 && (
                 <section aria-labelledby="others">
@@ -70,7 +81,9 @@ export function Report({
                     <ul className="plain">
                         {separate.map((finding) => (
                             <li key={finding.id}>
-                                <span className={`role ${finding.role}`}>{roleLabel(finding.role)}</span>{' '}
+                                <span className={`role ${findingTone(finding, false)}`}>
+                                    {findingLabel(finding, false)} · {confidenceWords(finding)}
+                                </span>{' '}
                                 <Message report={report} finding={finding} onOpen={setOpen} />{' '}
                                 <AskButton place={{ kind: 'finding', value: finding.id }} question={EXPLAIN_FINDING}>
                                     Explain this finding
@@ -131,12 +144,18 @@ function HandOn({ report }: { report: AnalysisReport }) {
     );
 }
 
+/** Where in the program's source the lead finding's first group of threads is, when the dump's PDBs say. */
+function LeadLine({ report, lead }: { report: AnalysisReport; lead: Finding | undefined }) {
+    const group = lead?.evidenceIds.map((id) => report.evidence[id]).find((e) => e?.kind === 'thread-group');
+    return group?.kind === 'thread-group' ? <YourLine evidence={group} lead /> : null;
+}
+
 /**
- * The verdict's kind; a diagnosis next to checks that could not decide says so, since the problems those checks look
- * for may still be there.
+ * The verdict's kind; a diagnosis next to checks that could not decide, or that were left out, says so, since the
+ * problems those checks look for may still be there.
  */
-function verdictKind(report: AnalysisReport): string {
-    const undecided = report.rules.some((r) => UNDECIDED.includes(r.outcome));
+function verdictKind(report: AnalysisReport, options: AnalysisOptions): string {
+    const undecided = report.rules.some((r) => UNDECIDED.includes(r.outcome)) || options.leftOut.length > 0;
     return report.verdict.kind === 'diagnosed' && undecided ? 'Diagnosed, partly checked' : kindLabel(report.verdict.kind);
 }
 
@@ -251,11 +270,24 @@ function PartialBanner({ report }: { report: AnalysisReport }) {
     }
 
     const undecided = report.rules.filter((r) => UNDECIDED.includes(r.outcome));
+    // A runtime that could not be read makes a report partial even when every check decided; the verdict names it.
+    const unread = report.dump.runtimes.filter((runtime) => runtime.error !== null).length;
     return (
         <div className="banner" role="note">
             <p>
-                <b>{report.status === 'partial' ? 'Partial' : 'Failed'}</b>: {count(undecided.length)} of the {plural(report.rules.length, 'check')} could not
-                finish or decide. We do not know whether their problems are there.
+                <b>{report.status === 'partial' ? 'Partial' : 'Failed'}</b>:{' '}
+                {(undecided.length > 0 || unread === 0) && (
+                    <>
+                        {count(undecided.length)} of the {plural(report.rules.length, 'check')} could not finish or decide. We do not know whether their
+                        problems are there.{' '}
+                    </>
+                )}
+                {unread > 0 && (
+                    <>
+                        the checks cover only one of the {count(report.dump.runtimes.length)} .NET runtimes in the process: DumpMiner could not read{' '}
+                        {unread === 1 ? 'another one' : count(unread)}, as the verdict says.
+                    </>
+                )}
             </p>
             <p className="small">What was found is real; what was not found is not ruled out.</p>
         </div>
@@ -328,24 +360,22 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
             <h2 id="chain">{stations.length > 1 ? 'How it happens' : 'The finding'}</h2>
             <ol className="plain chain">
                 {stations.map(({ finding, via, twins }, station) => {
-                    // An unproven lead must not look like a proven cause.
-                    const unproven = finding.id === lead && report.verdict.kind === 'inconclusive';
+                    // An unproven lead or cause must not look like a proven cause.
+                    const isLead = finding.id === lead;
                     // The first piece with more to show than its title, else the first.
                     const first = finding.evidenceIds.find((id) => opens(report, id)) ?? finding.evidenceIds.find((id) => id in report.evidence);
                     const evidence = first === undefined ? undefined : report.evidence[first];
                     const rule = catalog.rules.find((r) => r.id === finding.ruleId);
                     const gloss = rule === undefined ? null : ruleGloss(rule.description);
                     return (
-                        <li key={finding.id} className={`station ${unproven ? 'lead' : finding.role}`}>
+                        <li key={finding.id} className={`station ${findingTone(finding, isLead)}`}>
                             {via !== null && <p className="small mute via">{via === 'causes' ? 'which causes' : 'which contributes to'}</p>}
-                            <p className="small label">
-                                {unproven ? `${finding.role === 'cause' ? 'Likely cause' : 'Best lead'}, not proven` : roleLabel(finding.role)}
-                            </p>
+                            <p className="small label">{findingLabel(finding, isLead)}</p>
                             <h3>{title(finding)}</h3>
                             {gloss !== null && <p className="small mute">{gloss}</p>}
                             {twins.length > 0 && <p className="small mute">Also reported as {twins.map(title).join(', ')}.</p>}
                             <p className="small mute">
-                                {finding.confidence} confidence
+                                {confidenceWords(finding)}
                                 {checkIds && (
                                     <>
                                         {' · '}
@@ -430,7 +460,7 @@ function Undecided({ report }: { report: AnalysisReport }) {
                     <p className="small">
                         <b>{plural(runs.length, 'check')}</b> could not decide:{' '}
                         {reason === 'cancelled' ? 'stopped before it finished' : reason === 'failed' ? 'it failed' : reasonText(reason)}.
-                        {reasonAdvice(reason) !== null && ` ${reasonAdvice(reason) ?? ''}`}
+                        {!VERDICT_ADVISES.has(reason) && reasonAdvice(reason) !== null && ` ${reasonAdvice(reason) ?? ''}`}
                     </p>
                     <ul className="small">
                         {runs.map((run) => (

@@ -51,7 +51,10 @@ public sealed record RootPathReport
 }
 
 /// <summary>The roots that reach an object.</summary>
-/// <param name="Total">Number of roots that reach it. A thread's stack and the finalization queue count as one root each.</param>
+/// <param name="Total">
+/// Number of roots that reach it. A thread's stack and the finalization queue count as one root each: the stack slots and
+/// registers of a thread that reach it are in its path's <c>stackSlots</c>, as SOS's <c>gcroot</c> lists each of them.
+/// </param>
 /// <param name="Truncated">Whether roots follow the last of <see cref="Items"/>.</param>
 /// <param name="Items">
 /// For each root listed, a shortest chain from it to the object: shortest first, then by root kind and name.
@@ -83,6 +86,48 @@ public sealed record RootPath
     /// the same root through the same types has the same signature, in this dump and in another.
     /// </summary>
     public required string Signature { get; init; }
+
+    /// <summary>The thread whose stack the root is; null for other roots.</summary>
+    public required ThreadRef? Thread { get; init; }
+
+    /// <summary>
+    /// For a thread's stack, each reference that a frame holds in a stack slot or a register, as the garbage collector
+    /// reports it, to an object from which the object can be reached, innermost frame first, as SOS's <c>gcroot</c> lists
+    /// them; the chain in <see cref="Steps"/> starts at the nearest. Empty when no frame reports one: the scan of the stack
+    /// found the reference in a word no frame reports, such as a value a frame no longer uses, and a garbage collection
+    /// can free the object. Null for other roots, and when the frames' references were not read, as
+    /// <see cref="StackSlotsNote"/> says. On a stack the runtime's walk stopped at 4096 frames, as one that overflowed,
+    /// only the slots of the frames read.
+    /// </summary>
+    public required IReadOnlyList<StackRootSlot>? StackSlots { get; init; }
+
+    /// <summary>Why <see cref="StackSlots"/> is null for a thread's stack; null otherwise.</summary>
+    public required StackRootsNote? StackSlotsNote { get; init; }
+}
+
+/// <summary>A reference to an object that a frame of a thread's stack holds, and how far the object it searched for is from it.</summary>
+public sealed record StackRootSlot
+{
+    /// <summary>Position of the frame on the thread's stack, from 0 for the innermost, as the thread's stack report numbers frames.</summary>
+    public required int FrameIndex { get; init; }
+
+    /// <summary>The frame's name, as stack reports name frames.</summary>
+    public required string Frame { get; init; }
+
+    /// <summary>The frame's method, with its signature and method descriptor; null for a runtime frame that stands for none.</summary>
+    public required MethodRef? Method { get; init; }
+
+    /// <summary>The frame's stack pointer.</summary>
+    public required string StackPointer { get; init; }
+
+    /// <summary>The frame's instruction pointer.</summary>
+    public required string InstructionPointer { get; init; }
+
+    /// <summary>The reference: its stack slot or register, the object it holds, and whether it points inside it or pins it.</summary>
+    public required StackRoot Root { get; init; }
+
+    /// <summary>Number of objects on a shortest chain from the object the reference holds to the object searched for, both counted.</summary>
+    public required int Length { get; init; }
 }
 
 /// <summary>How much of the roots of an object a <see cref="RootPathReport"/> lists.</summary>

@@ -105,14 +105,7 @@ public static class MarkdownObjectComparisonWriter
 
     private static string Same(bool? equal) => equal switch { true => "yes", false => "no", null => "unknown" };
 
-    private static string Value(ObjectField? field) => field is null
-        ? "(none)"
-        : MarkdownObjectWriter.Value(field.Kind, field.Value, field.EnumMember, field.Address, field.ObjectType);
+    private static string Value(ObjectField? field) => field is null ? "(none)" : MarkdownObjectWriter.Value(field);
 
-    private static string Value(ArrayElement? element) => element switch
-    {
-        null => "(none)",
-        { Kind: ObjectValueKind.Struct, Fields: { } inner } => string.Join("; ", inner.Select(f => $"{Escape(f.Name)} = {MarkdownObjectWriter.Value(f.Kind, f.Value, f.EnumMember, f.Address, f.ObjectType)}")),
-        _ => MarkdownObjectWriter.Value(element.Kind, element.Value, element.EnumMember, element.Address, element.ObjectType),
-    };
+    private static string Value(ArrayElement? element) => element is null ? "(none)" : MarkdownObjectWriter.Value(element);
 }

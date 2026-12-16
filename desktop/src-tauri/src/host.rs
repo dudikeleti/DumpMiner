@@ -339,6 +339,10 @@ pub fn executable(app: &AppHandle) -> Result<PathBuf, String> {
     }
 }
 
+/// How long one request on a dump may work, in seconds: the longest time limit the page offers an analysis
+/// (`LONGEST_TIME_LIMIT_SECONDS` in `src/app/analysis-options.ts`). The page gives every analysis its own limit.
+const CALL_TIME_LIMIT_SECONDS: u32 = 8 * 60 * 60;
+
 /// Where the host gets what a dump needs and this machine lacks, as the page's settings chose it (src/app/symbols.ts):
 /// the command-line tool's `--offline`, or the `--symbol-server` options in the order they are asked. No server and
 /// not offline is the host's default, Microsoft's public symbol server.
@@ -357,10 +361,9 @@ const MAX_SYMBOL_SERVERS: usize = 2;
 /// The longest symbol server address the settings take.
 const MAX_SERVER_LENGTH: usize = 2048;
 
-/// The host's arguments. Builds for development and tests may add options with `DUMPMINER_HOST_ARGS`, such as
-/// `--offline`.
+/// The host's arguments: `host`, the shell's limit of one request, then the symbol options. Builds for development and
+/// tests may add options with `DUMPMINER_HOST_ARGS`, such as `--offline`, or `--call-time-limit` in place of the shell's.
 pub fn options(symbols: &Symbols) -> Result<Vec<String>, String> {
-    let mut args = vec!["host".to_owned()];
     if symbols.offline && !symbols.servers.is_empty() {
         return Err("Offline, the host asks no symbol server.".to_owned());
     }
@@ -369,22 +372,35 @@ pub fn options(symbols: &Symbols) -> Result<Vec<String>, String> {
         return Err(format!("At most {MAX_SYMBOL_SERVERS} symbol servers."));
     }
 
+    let mut extra = Vec::new();
     if symbols.offline {
-        args.push("--offline".to_owned());
+        extra.push("--offline".to_owned());
     }
 
     for server in &symbols.servers {
         check_server(server)?;
-        args.push("--symbol-server".to_owned());
-        args.push(server.clone());
+        extra.push("--symbol-server".to_owned());
+        extra.push(server.clone());
     }
 
     #[cfg(any(debug_assertions, feature = "smoke-test"))]
-    if let Ok(extra) = std::env::var("DUMPMINER_HOST_ARGS") {
-        args.extend(extra.split_whitespace().map(str::to_owned));
+    if let Ok(more) = std::env::var("DUMPMINER_HOST_ARGS") {
+        extra.extend(more.split_whitespace().map(str::to_owned));
     }
 
-    Ok(args)
+    Ok(with_call_time_limit(extra))
+}
+
+/// `host`, the shell's limit of one request unless `extra` sets its own, then `extra`.
+fn with_call_time_limit(extra: Vec<String>) -> Vec<String> {
+    let mut args = vec!["host".to_owned()];
+    if !extra.iter().any(|arg| arg == "--call-time-limit") {
+        args.push("--call-time-limit".to_owned());
+        args.push(CALL_TIME_LIMIT_SECONDS.to_string());
+    }
+
+    args.extend(extra);
+    args
 }
 
 /// Refuses a symbol server the host would refuse too, before it starts: HTTPS, or HTTP to this machine, with no user
@@ -428,6 +444,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_host_may_work_as_long_as_the_longest_time_limit_unless_told_otherwise() {
+        assert_eq!(with_call_time_limit(Vec::new()), ["host", "--call-time-limit", "28800"]);
+        assert_eq!(
+            with_call_time_limit(vec!["--offline".to_owned()]),
+            ["host", "--call-time-limit", "28800", "--offline"]
+        );
+        assert_eq!(
+            with_call_time_limit(vec!["--call-time-limit".to_owned(), "10".to_owned()]),
+            ["host", "--call-time-limit", "10"]
+        );
+    }
+
+    #[test]
     fn one_line_under_the_limit_passes() {
         assert!(check_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#).is_ok());
         assert!(check_line(&"x".repeat(MAX_LINE_BYTES)).is_ok());
@@ -442,15 +471,17 @@ mod tests {
 
     #[test]
     fn the_symbol_settings_become_the_command_line_tools_options() {
+        // `host` and the time limit lead, the environment's options end: the symbol options are in between.
+        let extra = std::env::var("DUMPMINER_HOST_ARGS").map_or(0, |more| more.split_whitespace().count());
         let base = options(&Symbols::default()).unwrap();
         assert_eq!(base[0], "host");
-        let extra = base.len() - 1;
+        let lead = base.len() - extra;
         let offline = options(&Symbols {
             offline: true,
             servers: vec![],
         })
         .unwrap();
-        assert_eq!(offline[1..offline.len() - extra], ["--offline"]);
+        assert_eq!(offline[lead..offline.len() - extra], ["--offline"]);
         let own = "https://symbols.example.com/store".to_owned();
         let microsoft = "https://msdl.microsoft.com/download/symbols/".to_owned();
         let servers = options(&Symbols {
@@ -459,7 +490,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            servers[1..servers.len() - extra],
+            servers[lead..servers.len() - extra],
             ["--symbol-server", own.as_str(), "--symbol-server", microsoft.as_str()]
         );
         let local = options(&Symbols {
@@ -467,7 +498,7 @@ mod tests {
             servers: vec!["http://localhost:8080/symbols".to_owned()],
         })
         .unwrap();
-        assert_eq!(local[1..3], ["--symbol-server", "http://localhost:8080/symbols"]);
+        assert_eq!(local[lead..lead + 2], ["--symbol-server", "http://localhost:8080/symbols"]);
     }
 
     #[test]

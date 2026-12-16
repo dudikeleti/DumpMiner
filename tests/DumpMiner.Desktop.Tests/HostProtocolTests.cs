@@ -104,8 +104,59 @@ public sealed partial class HostProtocolTests
         string missing = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dmp");
         string notADump = typeof(HostProtocolTests).Assembly.Location;
 
+        JsonElement folder = await host.ErrorAsync("open", new { path = Path.GetTempPath() });
+
         Assert.Equal("dump-not-found", Code(await host.ErrorAsync("open", new { path = missing })));
-        Assert.Equal("dump-unreadable", Code(await host.ErrorAsync("open", new { path = notADump })));
+        JsonElement unreadable = await host.ErrorAsync("open", new { path = notADump });
+        Assert.Equal("dump-unreadable", Code(unreadable));
+        Assert.Equal("This file is not a memory dump: it does not start with a minidump, ELF core or Mach-O core header.", unreadable.GetProperty("message").GetString());
+        Assert.Contains("Windows minidumps", unreadable.GetProperty("data").GetProperty("hint").GetString(), StringComparison.Ordinal);
+        Assert.Equal("dump-not-found", Code(folder));
+        Assert.StartsWith("This is a folder, not a dump: ", folder.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal("Name a dump file in it.", folder.GetProperty("data").GetProperty("hint").GetString());
+    }
+
+    [Fact]
+    public async Task Running_out_of_memory_is_a_resource_limit_not_a_bug()
+    {
+        await using HostProcess host = HostProcess.Start(new Dictionary<string, string?> { [EngineProtocol.OutOfMemoryOnVariable] = EngineProtocol.Open });
+
+        JsonElement error = await host.ErrorAsync("open", new { path = typeof(HostProtocolTests).Assembly.Location });
+
+        Assert.Equal("resource-limit", Code(error));
+        Assert.Equal("DumpMiner ran out of memory while it worked on the open request.", error.GetProperty("message").GetString());
+        Assert.StartsWith("This is a limit of the machine, not a bug:", error.GetProperty("data").GetProperty("hint").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HostProtocol.Version, (await host.ResultAsync("initialize")).GetProperty("protocolVersion").GetString());
+    }
+
+    [Fact]
+    public async Task DumpsIn_lists_the_dumps_of_a_folder_and_refuses_what_is_no_folder_here()
+    {
+        await using HostProcess host = HostProcess.Start();
+        string folder = Directory.CreateTempSubdirectory("dumpminer-in-").FullName;
+        try
+        {
+            string dump = Path.Combine(folder, "app.dmp");
+            byte[] bytes = new byte[8192];
+            BitConverter.TryWriteBytes(bytes, 0x504D_444Du);
+            File.WriteAllBytes(dump, bytes);
+            File.WriteAllText(Path.Combine(folder, "notes.txt"), "not a dump");
+
+            JsonElement list = await host.ResultAsync("dumpsIn", new { folder });
+            JsonElement missing = await host.ErrorAsync("dumpsIn", new { folder = Path.Combine(folder, "missing") });
+            JsonElement network = await host.ErrorAsync("dumpsIn", new { folder = "//server/share" });
+
+            Assert.Equal(folder, list.GetProperty("folder").GetString());
+            Assert.Equal([dump], list.GetProperty("dumps").EnumerateArray().Select(d => d.GetProperty("path").GetString()));
+            Assert.Equal(8192, list.GetProperty("dumps")[0].GetProperty("bytes").GetInt64());
+            Assert.False(list.GetProperty("truncated").GetBoolean());
+            Assert.Equal("dump-not-found", Code(missing));
+            Assert.Equal(JsonRpc.InvalidParams, network.GetProperty("code").GetInt32());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]

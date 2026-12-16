@@ -418,6 +418,23 @@ jobs:
         if: runner.os != 'macOS'
         run: dotnet tool install dotnet-dump --version 10.0.750501 --tool-path "${{ runner.temp }}/tools"
 
+      # The platform's native debugger is the reference for native frames: gdb on Linux, cdb on Windows.
+      - name: Find the native debugger
+        if: runner.os != 'macOS'
+        shell: pwsh
+        run: |
+          if ($IsLinux) {
+            if (-not (Get-Command gdb -ErrorAction SilentlyContinue)) {
+              sudo apt-get update
+              sudo apt-get install -y gdb
+            }
+            $debugger = (Get-Command gdb).Source
+          } else {
+            $debugger = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Debuggers\x64\cdb.exe'
+            if (-not (Test-Path $debugger)) { throw "cdb is not at $debugger." }
+          }
+          "DUMPMINER_NATIVE_DEBUGGER=$debugger" >> $env:GITHUB_ENV
+
       - name: Test the command-line tool on the corpus
         run: dotnet test --project tests/DumpMiner.Cli.Tests --no-build --configuration Release
         env:
@@ -445,7 +462,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -494,7 +511,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy: *os-matrix
 
     steps:
@@ -524,8 +541,10 @@ jobs:
           $dumps = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.dmp)
           foreach ($dump in $dumps) {
             $name = $dump.Directory.Name
+            # Some checks do not read .NET Framework's data, so its analyses are partial, and so are their explanations.
+            $analyzed = if ($name -like '*.net48') { 1 } else { 0 }
             foreach ($format in 'json', 'sarif') {
-              Invoke-DumpMiner 0 '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
+              Invoke-DumpMiner $analyzed '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
             }
             Invoke-DumpMiner 0 (Join-Path $out info "$name.json") @('info', $dump.FullName, '--json')
             foreach ($runtime in (Get-Content (Join-Path $out info "$name.json") -Raw | ConvertFrom-Json).dump.runtimes) {
@@ -577,7 +596,7 @@ jobs:
             }
             # No model runs in CI: a dry run builds everything that would be sent. It explains the report written above,
             # which saves analysing the dump a third time; the command-line tests explain a corpus dump.
-            Invoke-DumpMiner 0 '' @('explain', (Join-Path $out analysis "$name.json"), '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
+            Invoke-DumpMiner $analyzed '' @('explain', (Join-Path $out analysis "$name.json"), '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
           }
           # The heap lists on a few dumps, to keep the job short: the command-line tests list them on every dump and
           # check them against SOS.
@@ -726,16 +745,22 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
+      # The first feature band of .NET 10, the oldest SDK that installs a tool built for one system.
+      - name: Set up the oldest .NET 10 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.1xx
+
       # Outside the repository, whose global.json chooses .NET 11.
       - name: Install the tool with the .NET 10 SDK
         working-directory: ${{ runner.temp }}
         run: |
           mkdir sdk10
           cd sdk10
-          echo '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }' > global.json
+          echo '{ "sdk": { "version": "10.0.100", "rollForward": "latestPatch" } }' > global.json
           sdk=$(dotnet --version)
-          if [[ "$sdk" != 10.* ]]; then
-            echo "::error::The .NET 10 SDK was expected, not $sdk."
+          if [[ "$sdk" != 10.0.1* ]]; then
+            echo "::error::An SDK of .NET 10's first feature band, 10.0.1xx, was expected, not $sdk."
             exit 1
           fi
           dotnet tool install dumpminer --version "$VERSION" --source "$RUNNER_TEMP/packages" --tool-path "$RUNNER_TEMP/tool"

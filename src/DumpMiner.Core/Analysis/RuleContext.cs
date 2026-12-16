@@ -56,6 +56,9 @@ public sealed class RuleContext
     /// <summary>What the dump file records about the crash it was written for; read on first use.</summary>
     internal CrashRecord Crash => _state.Crash;
 
+    /// <summary>What the dump file records of the process's memory and of each thread, such as its CPU time; null when the file has no index to read. Read on first use.</summary>
+    internal DumpMemoryMap? MemoryMap => _state.MemoryMap;
+
     /// <summary>
     /// The runtime's record of the exception each thread is dispatching, by thread address; null before .NET 11, whose
     /// runtime does not publish it. Read on first use.
@@ -64,6 +67,19 @@ public sealed class RuleContext
 
     /// <summary>The exception a live thread is throwing; the same instance for every rule, so it has one evidence ID.</summary>
     internal ExceptionEvidence? ExceptionOf(ClrThread thread) => _state.ExceptionOf(thread);
+
+    /// <summary>
+    /// The threads on which the runtime ended the process without an exception that code threw: a stack overflow, a call
+    /// to <c>Environment.FailFast</c> or a crash in native code. Found on first use and shared by all rules, so their
+    /// evidence has one ID.
+    /// </summary>
+    internal IReadOnlyList<FatalError> FatalErrors => _state.FatalErrors;
+
+    /// <summary>
+    /// Whether a fatal error of the runtime ended the process on <paramref name="thread"/>, so the exception it holds,
+    /// if any, is the runtime's own record of the error rather than one that code threw.
+    /// </summary>
+    internal bool EndedByFatalError(ClrThread thread) => FatalErrors.Any(f => f.Activity?.Thread.Address == thread.Address);
 
     /// <summary>
     /// The live objects of the managed heap, found on first use by following references from the GC roots, and
@@ -279,6 +295,17 @@ public sealed class RuleContext
         Memory.Report is { ReasonCode: { } code and (OutcomeReason.MemoryMapNotInDump or OutcomeReason.MemoryNotInDump) } report
             ? new Inconclusive(code, report.Note ?? Sentence(HeapState.Explain(code)))
             : null;
+
+    /// <summary>
+    /// Returns the result for a rule that does not read what it needs from this runtime, such as .NET Framework's thread
+    /// pool, so it did not look for its problem. The problem may still be there, so this is never
+    /// <see cref="NotApplicable"/>, which says that it cannot occur.
+    /// </summary>
+    /// <param name="reason">What the rule does not read, as a sentence.</param>
+    internal static Inconclusive RuntimeNotSupported(string reason) => new(OutcomeReason.RuntimeNotSupported, reason);
+
+    /// <summary>Whether the runtime the rules analyse, the first one in the dump that opened, is .NET Framework.</summary>
+    internal bool IsNetFramework => Dump.Runtimes.FirstOrDefault(static r => r.Error is null) is { Kind: RuntimeKind.Framework };
 
     private static string Sentence(string clause) => string.Concat(char.ToUpperInvariant(clause[0]).ToString(), clause.AsSpan(1), ".");
 

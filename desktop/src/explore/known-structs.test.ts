@@ -77,6 +77,7 @@ const field = (name: string, type: string | null, value: string | null, offset: 
     offset,
     token: null,
     kind,
+    structNote: null,
     value,
     enumMember: null,
     address: null,
