@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -74,7 +73,11 @@ public sealed record ObjectListReport
     public static ObjectListReport Read(DumpSession session, ObjectListOptions options, CancellationToken cancellationToken = default)
     {
         ObjectListOptions.Validate(options);
-        return ObjectList.Take(session, options, counted: null, cancellationToken).Report(options);
+
+        // One page: the walk keeps only the objects up to its end, however many there are.
+        int? keep = options.Top > 0 ? (int)Math.Min(Array.MaxLength, (long)options.Skip + options.Top) : null;
+        using ObjectList list = ObjectList.Take(session, options, keep, counted: null, cancellationToken);
+        return list.Report(options);
     }
 }
 
@@ -183,25 +186,29 @@ public sealed record ObjectListOptions
 /// <summary>
 /// The objects of one type or method table of a dump, or of every type from a size on, found once, from which reports of
 /// different pages are listed: an engine keeps it while its dump is open, so that a host pages through it without
-/// walking the heap again.
+/// walking the heap again. The objects are memory-mapped when many (<see cref="LargeArray{T}"/>), so listing a type
+/// with tens of millions of objects does not take the process's memory; dispose the list to release them.
 /// </summary>
-public sealed class ObjectList
+public sealed class ObjectList : IDisposable
 {
     // Null when the heap was not measured.
     private readonly ClrHeap? _heap;
-    private readonly List<Listed> _objects;
+    private readonly LargeArray<ListedObject> _objects;
     private readonly string[] _methodTables;
+    private readonly int _kept;
+    private readonly long _total;
     private readonly long _bytes;
 
-    private ObjectList(DumpSummary dump, OutcomeReason? reason, ObjectListOptions query, ClrHeap? heap, List<Listed> objects, string[] methodTables, LiveHeapTotals? heapTotals, double totalMs)
+    private ObjectList(DumpSummary dump, OutcomeReason? reason, ObjectListOptions query, ClrHeap? heap, ObjectCollector? objects, string[] methodTables, LiveHeapTotals? heapTotals, double totalMs)
     {
         _methodTables = methodTables;
         Dump = dump;
         Reason = reason;
         Query = query with { Skip = 0, Top = 0 };
         _heap = heap;
-        _objects = objects;
-        _bytes = objects.Sum(static o => (long)o.Size);
+        (_objects, _kept) = objects?.TakeSorted() ?? (LargeArray<ListedObject>.Create(0), 0);
+        _total = objects?.Count ?? 0;
+        _bytes = objects?.Bytes ?? 0;
         HeapTotals = heapTotals;
         TotalMs = totalMs;
     }
@@ -235,16 +242,17 @@ public sealed class ObjectList
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public static ObjectList Take(DumpSession session, string? type, long minBytes = 0, CancellationToken cancellationToken = default) =>
-        Take(session, new ObjectListOptions { Type = type, MinBytes = minBytes }, counted: null, cancellationToken);
+        Take(session, new ObjectListOptions { Type = type, MinBytes = minBytes }, keep: null, counted: null, cancellationToken);
 
     /// <summary>
-    /// Finds the objects <paramref name="options"/> ask for, whatever their page, and hands what the walk from the roots
-    /// counted to <paramref name="counted"/>. Live objects of the whole heap are kept as the walk from the roots reaches
-    /// them; any others need a walk of every segment besides.
+    /// Finds the objects <paramref name="options"/> ask for, whatever their page, keeping only the
+    /// <paramref name="keep"/> largest when it is set, and hands what the walk from the roots counted to
+    /// <paramref name="counted"/>. Live objects of the whole heap are kept as the walk from the roots reaches them; any
+    /// others need a walk of every segment besides.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="options"/> are not valid.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    internal static ObjectList Take(DumpSession session, ObjectListOptions options, Action<LiveCount>? counted, CancellationToken cancellationToken)
+    internal static ObjectList Take(DumpSession session, ObjectListOptions options, int? keep, Action<LiveCount>? counted, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         ObjectListOptions.Validate(options);
@@ -252,7 +260,7 @@ public sealed class ObjectList
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         if (RetainedAnalysis.Shortfall(session) is { } shortfall)
         {
-            return new(dump, shortfall, options, null, [], [], null, RetainedAnalysis.Elapsed(start));
+            return new(dump, shortfall, options, null, null, [], null, RetainedAnalysis.Elapsed(start));
         }
 
         // The same walk as the type report's census, so that the type's objects add up to its count and bytes there.
@@ -264,30 +272,40 @@ public sealed class ObjectList
         ulong maxSize = options.MaxBytes is { } max ? (ulong)max : ulong.MaxValue;
         bool fromRoots = options.Liveness == Liveness.Live && options.Generation is null;
         ClrHeap heap = session.Runtime!.Heap;
-        var graph = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true, fromRoots ? collect : null, (ulong)options.MinBytes);
+        using var objects = new ObjectCollector(keep);
+        HashSet<ulong> listedTypes = [];
+        ClrType? lastType = null;
+        void Pick(ulong address, ulong size, ClrType listed, bool live)
+        {
+            if (size > maxSize)
+            {
+                return;
+            }
+
+            if (!ReferenceEquals(listed, lastType))
+            {
+                listedTypes.Add(listed.MethodTable);
+                lastType = listed;
+            }
+
+            objects.Add(address, size, live);
+        }
+
+        HeapGraph graph = fromRoots
+            ? new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true, collect, (ulong)options.MinBytes, (address, size, listed, _) => Pick(address, size, listed, live: true))
+            : new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true);
         LiveCount live = LiveCount.Of(dump, graph, start);
         counted?.Invoke(live);
-        HashSet<ulong> listedTypes = [];
-        List<Listed> objects = fromRoots
-            ? [.. graph.Collected!.Where(o => o.Size <= maxSize).Select(static o => new Listed(o.Address, o.Size, Live: true))]
-            : [.. Walk(heap, graph, options, collect, maxSize, listedTypes, cancellationToken)];
-        CollectionsMarshal.AsSpan(objects).Sort(static (a, b) => b.Size != a.Size ? b.Size.CompareTo(a.Size) : a.Address.CompareTo(b.Address));
-        objects.TrimExcess();
-        string[] methodTables = type is null && methodTable is null ? [] : [.. (fromRoots ? MethodTablesOf(heap, objects, graph) : listedTypes).Order().Select(Hex.Address)];
+        if (!fromRoots)
+        {
+            Walk(heap, graph, options, collect, Pick, cancellationToken);
+        }
+
+        string[] methodTables = type is null && methodTable is null ? [] : [.. listedTypes.Order().Select(Hex.Address)];
         return new(dump, null, options, heap, objects, methodTables, live.Totals, RetainedAnalysis.Elapsed(start));
     }
 
-    // The walk from the roots knows which types it reached an object of, whatever the object's size: where it reached
-    // more than one, the type of each listed object is read.
-    private static IEnumerable<ulong> MethodTablesOf(ClrHeap heap, List<Listed> objects, HeapGraph graph)
-    {
-        ulong[] reached = [.. graph.CollectedMethodTables];
-        return objects.Count == 0 ? []
-            : reached.Length == 1 ? reached
-            : objects.Select(o => heap.GetObjectType(o.Address)?.MethodTable ?? 0).Where(static t => t != 0).Distinct();
-    }
-
-    private static IEnumerable<Listed> Walk(ClrHeap heap, HeapGraph graph, ObjectListOptions options, Func<ClrType, bool> collect, ulong maxSize, HashSet<ulong> listedTypes, CancellationToken cancellationToken)
+    private static void Walk(ClrHeap heap, HeapGraph graph, ObjectListOptions options, Func<ClrType, bool> collect, Action<ulong, ulong, ClrType, bool> pick, CancellationToken cancellationToken)
     {
         Dictionary<ulong, bool> collects = [];
         foreach (HeapObjectWalk.Item item in HeapObjectWalk.Of(heap, options.Generation, cancellationToken))
@@ -298,7 +316,7 @@ public sealed class ObjectList
             }
 
             ulong size = obj.Size;
-            if (size < (ulong)options.MinBytes || size > maxSize)
+            if (size < (ulong)options.MinBytes)
             {
                 continue;
             }
@@ -311,22 +329,22 @@ public sealed class ObjectList
             bool live = graph.IsLive(obj.Address);
             if (wanted && options.Liveness switch { Liveness.Live => live, Liveness.Dead => !live, _ => true })
             {
-                listedTypes.Add(type.MethodTable);
-                yield return new Listed(obj.Address, size, live);
+                pick(obj.Address, size, type, live);
             }
         }
     }
 
-    /// <summary>Whether this list holds the objects <paramref name="options"/> asks for, whatever the page.</summary>
+    /// <summary>Whether this list holds the objects <paramref name="options"/> ask for, on the page they ask for.</summary>
     public bool Holds(ObjectListOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return Query.SameObjects(options);
+        return Query.SameObjects(options) && (_kept == _total || (options.Top > 0 && (long)options.Skip + options.Top <= _kept));
     }
 
     /// <summary>The report of this list with <paramref name="options"/>.</summary>
     /// <exception cref="ArgumentException">
-    /// <paramref name="options"/> ask for other objects, or a limit in them is negative.
+    /// <paramref name="options"/> ask for other objects, or for objects past those the list kept, or a limit in them is
+    /// negative.
     /// </exception>
     public ObjectListReport Report(ObjectListOptions options)
     {
@@ -334,11 +352,11 @@ public sealed class ObjectList
         if (!Holds(options))
         {
             throw new ArgumentException(
-                $"This list holds the objects of {Type ?? Query.MethodTable ?? "every type"} from {MinBytes} bytes, not of {options.Type ?? options.MethodTable ?? "every type"} from {options.MinBytes} bytes.", nameof(options));
+                $"This list holds the {_kept} largest objects of {Type ?? Query.MethodTable ?? "every type"} from {MinBytes} bytes, not those of {options.Type ?? options.MethodTable ?? "every type"} from {options.MinBytes} bytes that the options ask for.", nameof(options));
         }
 
-        int skip = Math.Min(options.Skip, _objects.Count);
-        int count = options.Top == 0 ? _objects.Count - skip : Math.Min(options.Top, _objects.Count - skip);
+        int skip = (int)Math.Min(options.Skip, _total);
+        int count = (int)(options.Top == 0 ? _total - skip : Math.Min(options.Top, _total - skip));
         return new ObjectListReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -353,28 +371,134 @@ public sealed class ObjectList
             Liveness = Query.Liveness,
             Generation = Query.Generation,
             Heap = HeapTotals,
-            Objects = _heap is null ? null : new LiveObjectList(_objects.Count, _bytes, skip, skip + count < _objects.Count, Describe(_heap, skip, count), _methodTables),
+            Objects = _heap is null ? null : new LiveObjectList(_total, _bytes, skip, skip + count < _total, Describe(_heap, skip, count), _methodTables),
             Timing = new ObjectListTiming(TotalMs),
         };
     }
 
+    /// <summary>Releases the memory-mapped objects.</summary>
+    public void Dispose() => ((IDisposable)_objects).Dispose();
+
     private HeapObject[] Describe(ClrHeap heap, int skip, int count)
     {
-        ReadOnlySpan<Listed> objects = CollectionsMarshal.AsSpan(_objects).Slice(skip, count);
+        ReadOnlySpan<ListedObject> objects = _objects.Span.Slice(skip, count);
         var described = new HeapObject[objects.Length];
         for (int i = 0; i < objects.Length; i++)
         {
-            (ulong address, ulong size, bool live) = objects[i];
+            ListedObject listed = objects[i];
+            ulong address = listed.Address;
             ObjectGeneration? generation = heap.GetSegmentByAddress(address) is { } segment ? ObjectReader.Generation(segment, address) : null;
-            described[i] = new HeapObject(Hex.Address(address), Type ?? heap.GetObjectType(address)?.Name ?? HeapGraph.UnknownType, checked((long)size), generation)
+            described[i] = new HeapObject(Hex.Address(address), Type ?? heap.GetObjectType(address)?.Name ?? HeapGraph.UnknownType, checked((long)listed.Size), generation)
             {
-                Live = live,
+                Live = listed.Live,
             };
         }
 
         return described;
     }
+}
 
-    /// <summary>An object listed: its address, its size, and whether a root reaches it.</summary>
-    private readonly record struct Listed(ulong Address, ulong Size, bool Live);
+/// <summary>
+/// An object listed: its address, its size, and whether a root reaches it. Objects are aligned to the pointer size, so
+/// the lowest bit of the address is free to hold whether the object is live, and a listed object takes 16 bytes.
+/// </summary>
+internal readonly struct ListedObject(ulong address, ulong size, bool live)
+{
+    private readonly ulong _addressAndLive = address | (live ? 1UL : 0UL);
+
+    public ulong Address => _addressAndLive & ~1UL;
+
+    public ulong Size { get; } = size;
+
+    public bool Live => (_addressAndLive & 1) != 0;
+}
+
+/// <summary>
+/// The objects a walk of the heap picks for an <see cref="ObjectList"/>: every one, or only the largest when a page of
+/// them is all that is needed, and how many there were and their bytes either way. Many objects are memory-mapped.
+/// </summary>
+internal sealed class ObjectCollector(int? keep) : IDisposable
+{
+    // Every object, or a heap of the largest with the one that would be dropped next at its root.
+    private readonly LargeList<ListedObject> _objects = new();
+
+    /// <summary>Number of objects picked.</summary>
+    public long Count { get; private set; }
+
+    /// <summary>Bytes of the objects picked.</summary>
+    public long Bytes { get; private set; }
+
+    public void Add(ulong address, ulong size, bool live)
+    {
+        Count++;
+        Bytes += (long)size;
+        var listed = new ListedObject(address, size, live);
+        if (keep is not { } limit || _objects.Count < limit)
+        {
+            _objects.Add(listed);
+            if (keep is not null)
+            {
+                SiftUp(_objects.Span, _objects.Count - 1);
+            }
+        }
+        else if (limit > 0 && Before(listed, _objects[0]))
+        {
+            _objects[0] = listed;
+            SiftDown(_objects.Span, 0);
+        }
+    }
+
+    /// <summary>Hands over the objects kept, largest first, then by address, and how many there are; the collector is left empty.</summary>
+    public (LargeArray<ListedObject> Objects, int Count) TakeSorted()
+    {
+        int count = _objects.Count;
+        LargeArray<ListedObject> objects = _objects.Detach();
+        objects.Span[..count].Sort(static (a, b) => Before(a, b) ? -1 : Before(b, a) ? 1 : 0);
+        return (objects, count);
+    }
+
+    public void Dispose() => _objects.Dispose();
+
+    // The order of a list: larger first, then lower addresses.
+    private static bool Before(ListedObject a, ListedObject b) =>
+        a.Size != b.Size ? a.Size > b.Size : a.Address < b.Address;
+
+    // A binary heap whose root is the object that comes last in the list's order.
+    private static void SiftUp(Span<ListedObject> heap, int index)
+    {
+        while (index > 0)
+        {
+            int parent = (index - 1) / 2;
+            if (!Before(heap[parent], heap[index]))
+            {
+                return;
+            }
+
+            (heap[parent], heap[index]) = (heap[index], heap[parent]);
+            index = parent;
+        }
+    }
+
+    private static void SiftDown(Span<ListedObject> heap, int index)
+    {
+        while (true)
+        {
+            int last = index;
+            foreach (int child in (ReadOnlySpan<int>)[(2 * index) + 1, (2 * index) + 2])
+            {
+                if (child < heap.Length && Before(heap[last], heap[child]))
+                {
+                    last = child;
+                }
+            }
+
+            if (last == index)
+            {
+                return;
+            }
+
+            (heap[last], heap[index]) = (heap[index], heap[last]);
+            index = last;
+        }
+    }
 }
