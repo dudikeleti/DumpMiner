@@ -88,6 +88,7 @@ internal static class ScenarioCatalog
         RegexScenario.Scan,
         new NativeWaitsScenario(),
         new FinalizerTouchedCacheScenario(),
+        new DelegateKindsScenario(),
         new LargeHeapScenario(),
         new LargeCacheScenario(),
         UiSyncOverAsyncScenario.WindowsForms,

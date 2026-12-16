@@ -158,11 +158,12 @@ copies take, the sync block table (expert view only), a check of the heap for
 corruption, as SOS's `verifyheap`, and the allocations that failed for lack of
 memory, as SOS's `analyzeoom`; an object shows its type's module,
 the exception it is with the stack it was thrown through, which thread holds
-its lock and its hash code, the methods a delegate calls and the objects it
-calls them on, its fields, its array elements or its text (a decimal, DateTime,
-DateTimeOffset, TimeSpan, Guid or nullable it holds read as one value, its
-fields as the runtime keeps them only in the expert view, and an array of
-structs as one table with a column for each field), and on
+its lock and its hash code, the methods a delegate calls, each with the object
+it calls the method on or binds a static method to, or why it is not named, its
+fields, with why a struct's fields are not listed, its array elements or its
+text (a decimal, DateTime, DateTimeOffset, TimeSpan, Guid or nullable it holds
+read as one value, its fields as the runtime keeps them only in the expert
+view, and an array of structs as one table with a column for each field), and on
 request the roots that keep it alive, each with the chain of references from
 the root (a thread's stack counts as one root, with the slots of its frames that
 lead to the object listed under it), and what it keeps alive: the bytes and objects that freeing it would

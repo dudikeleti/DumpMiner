@@ -912,7 +912,7 @@ describe('HeapView', () => {
         const text = textOf(markup);
         expect(text).toContain('System.EventHandler<System.Decimal> (the delegate the event calls, which calls each subscriber in turn)');
         expect(text).toContain("System.EventHandler<System.Decimal> (one subscriber's own delegate, an entry of that list)");
-        expect(text).toContain('._target is the object whose method the delegate calls.');
+        expect(text).toContain('._target is the object the delegate calls its method on, or binds a static method to as its first argument.');
         expect(text).not.toContain('dumpobj');
         // Two boxes of one delegate type say which is the event and which one subscriber, in place of their addresses.
         expect(markup.match(/<span class="small clip role">the event<\/span>/g)).toHaveLength(1);
@@ -1027,9 +1027,22 @@ describe('HeapView', () => {
                         index: 0,
                         delegate: '0x7f3a29c0e000',
                         method: { name: 'Shop.Orders.OnSaved', signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' },
+                        isStatic: false,
                         target: { address: '0x7f3a29c0b088', type: 'Shop.Orders' },
+                        methodNote: null,
+                        dynamicMethod: null,
+                        nativeFunction: null,
                     },
-                    { index: 1, delegate: '0x7f3a29c0e040', method: null, target: null },
+                    {
+                        index: 1,
+                        delegate: '0x7f3a29c0e040',
+                        method: null,
+                        isStatic: null,
+                        target: null,
+                        methodNote: 'not-named',
+                        dynamicMethod: null,
+                        nativeFunction: null,
+                    },
                 ],
             },
         } as ObjectReport;
@@ -1038,7 +1051,10 @@ describe('HeapView', () => {
         const shown = text(<HeapView place={place} />);
         expect(shown).toContain('What it callsA multicast delegate: invoked, it calls 3 methods, in this order.');
         expect(shown).toContain('1. Orders.OnSaved on Shop.Orders 0x7f3a29c0b088 (held by the delegate 0x7f3a29c0e000)');
-        expect(shown).toContain('2. a method the runtime cannot name, a static method (held by the delegate 0x7f3a29c0e040)');
+        expect(shown).toContain(
+            '2. a method the runtime does not name: none is at the code its _methodPtr and _methodPtrAux fields point to, and the delegate records no method descriptor or DynamicMethod (held by the delegate 0x7f3a29c0e040)',
+        );
+        expect(shown).not.toContain(', a static method');
         expect(shown).not.toContain('listed here are');
         expect(shown).toContain('Methods 1 to 2 of 3.');
         expect(render(<HeapView place={place} />).indexOf('id="calls"')).toBeLessThan(render(<HeapView place={place} />).indexOf('id="fields"'));
@@ -1049,12 +1065,104 @@ describe('HeapView', () => {
         expect(one).not.toContain('held by the delegate');
     });
 
+    it('says what each method a delegate calls is, and what its target is to it', async () => {
+        const method = (name: string) => ({ name, signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' });
+        const none = { methodNote: null, dynamicMethod: null, nativeFunction: null };
+        const invocations: DelegateInvocation[] = [
+            {
+                index: 0,
+                delegate: '0x7f3a29c0e000',
+                method: method('System.Linq.Enumerable.Take'),
+                isStatic: true,
+                target: { address: '0x7f3a29c0f000', type: 'System.Linq.Enumerable+RangeIterator<System.Int32>' },
+                ...none,
+            },
+            { index: 1, delegate: '0x7f3a29c0e040', method: method('Shop.Pricing.PriceRule.Round'), isStatic: true, target: null, ...none },
+            { index: 2, delegate: '0x7f3a29c0e080', method: method('Shop.Pricing.CodeFormatter.Format'), isStatic: false, target: null, ...none },
+            {
+                index: 3,
+                delegate: '0x7f3a29c0e0c0',
+                method: null,
+                isStatic: true,
+                target: { address: '0x7f3a29c0f040', type: 'System.Runtime.CompilerServices.Closure' },
+                methodNote: 'dynamic-method',
+                dynamicMethod: { address: '0x7f3a29c0f080', type: 'System.Reflection.Emit.DynamicMethod', name: 'lambda_method1' },
+                nativeFunction: null,
+            },
+            {
+                index: 4,
+                delegate: '0x7f3a29c0e100',
+                method: null,
+                isStatic: null,
+                target: null,
+                methodNote: 'native-function',
+                dynamicMethod: null,
+                nativeFunction: '0x7f3a3a2f0000',
+            },
+            {
+                index: 5,
+                delegate: '0x7f3a29c0e140',
+                method: null,
+                isStatic: null,
+                target: null,
+                methodNote: 'entry-not-read',
+                dynamicMethod: null,
+                nativeFunction: null,
+            },
+            {
+                index: 6,
+                delegate: '0x7f3a29c0e180',
+                method: method('Shop.Pricing.Rules.Apply'),
+                isStatic: null,
+                target: { address: '0x7f3a29c0f0c0', type: 'Shop.Pricing.Rules' },
+                ...none,
+            },
+        ];
+        const object = { ...goldenObject, delegate: { invocationCount: invocations.length, truncated: false, invocations } } as ObjectReport;
+        const { text } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
+        const shown = text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />);
+        expect(shown).toContain(
+            'The object after a method is the delegate’s Target: the object an instance method is called on, or the first argument a static method is bound to.',
+        );
+        expect(shown).toContain('1. static Enumerable.Take, bound to its first argument Linq.Enumerable+RangeIterator<System.Int32> 0x7f3a29c0f000 (held by');
+        expect(shown).toContain('2. static PriceRule.Round (held by');
+        expect(shown).toContain('3. CodeFormatter.Format, called on the object each call passes first (held by');
+        expect(shown).toContain(
+            '4. static lambda_method1, emitted at run time by the DynamicMethod 0x7f3a29c0f080, bound to its first argument CompilerServices.Closure 0x7f3a29c0f040 (held by',
+        );
+        expect(shown).toContain('5. the native function at 0x7f3a3a2f0000, called through a stub the runtime made (held by');
+        expect(shown).toContain('6. an entry the dump does not hold, so neither its method nor its target is known (held by');
+        expect(shown).toContain('7. Rules.Apply, with the target Pricing.Rules 0x7f3a29c0f0c0 (held by');
+        expect(shown).not.toContain(', a static method');
+    });
+
+    it("says why a struct's fields are not listed, where they are not", () => {
+        const struct = (structNote: ObjectField['structNote']) =>
+            ({ kind: 'struct', value: null, enumMember: null, address: null, objectType: null, structNote }) satisfies Partial<ObjectField>;
+        const said = (structNote: ObjectField['structNote']) => textOf(renderToStaticMarkup(<Value item={struct(structNote)} />));
+        expect(said('no-fields')).toBe('a struct with no fields: it holds nothing');
+        expect(said('too-deep')).toBe('a struct nested 4 levels deep: DumpMiner lists the fields of structs 3 levels deep, no deeper');
+        expect(said('type-not-described')).toBe('a struct of a type the dump does not describe, so its fields are not listed');
+        expect(said('not-located')).toBe('a struct whose fields are not read: the runtime does not say where the array’s elements start');
+        expect(said('unknown' as ObjectField['structNote'])).toBe('a struct whose fields are not listed');
+        expect(said(null)).toBe('a struct, its fields follow');
+    });
+
     it('says what the listed calls of a delegate have in common when they all call one method', () => {
-        const call = (index: number, target: string | null, type = 'Shop.Pricing.PriceWidget'): DelegateInvocation => ({
+        const call = (
+            index: number,
+            target: string | null,
+            type = 'Shop.Pricing.PriceWidget',
+            isStatic: boolean | null = target === null,
+        ): DelegateInvocation => ({
             index,
             delegate: `0x7f3a29c0e0${String(index)}0`,
             method: { name: 'Shop.Pricing.PriceWidget.OnPriceChanged', signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' },
+            isStatic,
             target: target === null ? null : { address: target, type },
+            methodNote: null,
+            dynamicMethod: null,
+            nativeFunction: null,
         });
         const summary = (invocations: DelegateInvocation[], invocationCount = invocations.length) =>
             textOf(renderToStaticMarkup(<CallsSummary calls={{ invocationCount, truncated: invocations.length < invocationCount, invocations }} />));
@@ -1064,6 +1172,19 @@ describe('HeapView', () => {
         expect(summary([call(0, '0x1'), call(1, '0x1'), call(2, '0x2')])).toBe('All 3 are PriceWidget.OnPriceChanged, on 2 Pricing.PriceWidgets.');
         expect(summary([call(0, '0x1'), call(1, '0x2', 'Shop.Other')])).toBe('All 2 are PriceWidget.OnPriceChanged, each on a different object.');
         expect(summary([call(0, null), call(1, null)])).toBe('All 2 are PriceWidget.OnPriceChanged, a static method.');
+        expect(summary([call(0, null, undefined, false), call(1, null, undefined, false)])).toBe(
+            'All 2 are PriceWidget.OnPriceChanged, called on the object each call passes first.',
+        );
+        expect(summary([call(0, null, undefined, null), call(1, null, undefined, null)])).toBe('All 2 are PriceWidget.OnPriceChanged.');
+        expect(summary([call(0, '0x1', undefined, true), call(1, '0x2', undefined, true)])).toBe(
+            'All 2 are PriceWidget.OnPriceChanged, a static method bound each time to a different Pricing.PriceWidget as its first argument.',
+        );
+        expect(summary([call(0, '0x1', undefined, true), call(1, '0x1', undefined, true)])).toBe(
+            'All 2 are PriceWidget.OnPriceChanged, a static method bound to 1 Pricing.PriceWidget as its first argument.',
+        );
+        expect(summary([call(0, '0x1', undefined, null), call(1, '0x2', undefined, false)])).toBe(
+            'All 2 are PriceWidget.OnPriceChanged, each with a different Pricing.PriceWidget as its target.',
+        );
         expect(summary([call(0, '0x1')])).toBe('');
         expect(summary([call(0, '0x1'), { ...call(1, '0x2'), method: null }])).toBe('');
     });

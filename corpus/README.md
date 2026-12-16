@@ -88,6 +88,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `regex-scan` | trap: one thread counts the SKUs of a 3 MB feed with `\bSKU-(?:\d+-)*\d+\b` in `FeedImport.CountSkus`, again for each of many feeds; the repeated group nests a quantifier, but each repetition ends with a hyphen that no digit matches, so a match takes one pass and the work ends | live |
 | `native-waits` | trap: three threads of `RelayServer.AcceptClients` block in `Socket.Accept` on a socket no client connects to; their innermost managed frames are the program's, and .NET does not mark the call as a wait, but they wait in the operating system | live |
 | `finalizer-touched-cache` | Linux only: the static list `ShipmentLog.Records` holds 120,000 shipment records, about 27 MB, that nothing ever trims, and the idle finalizer thread's stack holds the address of the list's array: a finalizer handed it to native code, which keeps it in the thread's native thread-local storage, at the top of its stack. The thread then waits in the runtime with no managed frame, so the garbage collector finds no references on its stack, and the word must not make the array look shared | live |
+| `delegate-kinds` | none (control case: any finding is a false positive); static fields of `RuleBook` hold one delegate of each kind, and the labels give the method each calls, whether it is static, and its target: an instance method of the generic class `PriceRule<String, Object>`; a multicast delegate that calls a lambda that captures nothing, an instance method and a static method; an instance method of another class; lambdas that capture a local variable, a field, and both; the extension method `Enumerable.Take` bound to the sequence it extends; an instance method and a virtual method with no object bound; two compiled expressions, methods emitted at run time, one of which ran once; and a delegate made for a function pointer | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 | `large-cache` | on demand: a least-recently-used cache that never evicts, an index and a linked list over the same items, in a heap of 10 GB or more | live |
 
@@ -163,8 +164,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 130 heap dumps, about 18.6 GB on Linux, a minidump for each of the
-124 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
+full run writes 134 heap dumps, about 18.8 GB on Linux, a minidump for each of the
+128 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
 apps), and 38 series dumps (19 for each .NET build), about 3.6 GB;
 `finalizer-touched-cache` calls the GNU C library, so a build that runs without it,
 on Windows or macOS, writes two heap dumps fewer. On Windows it also writes twelve
