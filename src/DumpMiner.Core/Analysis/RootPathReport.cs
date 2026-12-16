@@ -126,6 +126,9 @@ public sealed record StackRootSlot
     /// <summary>The reference: its stack slot or register, the object it holds, and whether it points inside it or pins it.</summary>
     public required StackRoot Root { get; init; }
 
+    /// <summary>Why the references the frame lists may not be exactly those it holds; null when they are.</summary>
+    public required FrameRootsNote? RootsNote { get; init; }
+
     /// <summary>Number of objects on a shortest chain from the object the reference holds to the object searched for, both counted.</summary>
     public required int Length { get; init; }
 }

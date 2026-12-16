@@ -74,7 +74,7 @@ public sealed class MarkdownRootPathWriterTests
         Assert.Contains("Which frames hold it was not read: the thread is throwing an exception", markdown, StringComparison.Ordinal);
     }
 
-    private static StackRootSlot Slot(int frame, string signature, StackRoot root, int length) => new()
+    private static StackRootSlot Slot(int frame, string signature, StackRoot root, int length, FrameRootsNote? note = null) => new()
     {
         FrameIndex = frame,
         Frame = signature[..signature.IndexOf('(', StringComparison.Ordinal)],
@@ -82,6 +82,7 @@ public sealed class MarkdownRootPathWriterTests
         StackPointer = "0x7f00",
         InstructionPointer = "0x7f2baa0b4492",
         Root = root,
+        RootsNote = note,
         Length = length,
     };
 

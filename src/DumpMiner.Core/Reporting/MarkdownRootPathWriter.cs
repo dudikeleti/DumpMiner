@@ -111,7 +111,8 @@ public static class MarkdownRootPathWriter
         {
             string method = slot.Method?.Signature ?? slot.Frame;
             string chain = slot.Length == 1 ? "the object itself" : string.Create(Invariant, $"{slot.Length:N0} objects on the chain");
-            writer.WriteLine(string.Create(Invariant, $"- Frame {slot.FrameIndex:N0}, {Escape(method)}, sp {slot.StackPointer}: {MarkdownStackWriter.RootText(slot.Root)}, {chain}"));
+            string slotNote = slot.RootsNote is { } rootsNote ? $". It may be wrong: {MarkdownStackWriter.RootsNoteText(rootsNote)}" : string.Empty;
+            writer.WriteLine(string.Create(Invariant, $"- Frame {slot.FrameIndex:N0}, {Escape(method)}, sp {slot.StackPointer}: {MarkdownStackWriter.RootText(slot.Root)}, {chain}{slotNote}"));
         }
     }
 }

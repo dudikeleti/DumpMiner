@@ -376,6 +376,7 @@ public sealed class RootIndex : IDisposable
                     StackPointer = Hex.Address(frame.StackPointer),
                     InstructionPointer = Hex.Address(frame.InstructionPointer),
                     Root = StackReport.Root(root),
+                    RootsNote = walk.RootsNoteOf(frame),
                     Length = length,
                 });
             }

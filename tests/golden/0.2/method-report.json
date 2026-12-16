@@ -1331,7 +1331,28 @@
     "start": "0x7f49ac0c44f0",
     "sizeBytes": 411,
     "madeBy": "jit",
-    "gcInfo": "0x7f49ac4b2e18"
+    "gcInfo": "0x7f49ac4b2e18",
+    "stopPoints": {
+      "safePoints": [
+        "0x7f49ac0c453b",
+        "0x7f49ac0c4547",
+        "0x7f49ac0c4562",
+        "0x7f49ac0c456e",
+        "0x7f49ac0c4586",
+        "0x7f49ac0c45b5",
+        "0x7f49ac0c45d1",
+        "0x7f49ac0c45dd",
+        "0x7f49ac0c45f5",
+        "0x7f49ac0c4627",
+        "0x7f49ac0c4643",
+        "0x7f49ac0c4649",
+        "0x7f49ac0c464f",
+        "0x7f49ac0c466c",
+        "0x7f49ac0c4685"
+      ],
+      "interruptibleRanges": []
+    },
+    "stopPointsNote": null
   },
   "codeHeaderNote": null,
   "codeVersions": [

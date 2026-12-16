@@ -1,4 +1,4 @@
-import type { HeldLock, StackReport, ThreadDetails, ThreadGroup, ThreadReport, ThreadRole } from '../host/protocol';
+import type { HeldLock, StackFrame, StackReport, ThreadDetails, ThreadGroup, ThreadReport, ThreadRole } from '../host/protocol';
 import { isUserFrame, shortName } from '../report/format';
 
 /**
@@ -163,6 +163,18 @@ const ROOTS_NOTES: Record<NonNullable<StackReport['rootsNote']>, string> = {
     'no-managed-code':
         'This thread runs no managed code, so the garbage collector finds no references on its stack. A word there that holds an object’s address is left from earlier work, and DumpMiner does not count it as a reference to the object.',
 };
+
+const FRAME_ROOTS_NOTES: Record<NonNullable<StackFrame['rootsNote']>, string> = {
+    'stopped-outside-safe-point':
+        'The objects listed for this frame may be wrong: the thread stopped in it where the runtime never stops a thread for a garbage collection, as in the method’s prolog or an epilog, or between the calls of code it stops only at calls. A reference held there only for some instructions, as in a register, can be missing, or listed after it is gone; and in the prolog or an epilog, where the frame is not yet or no longer set up, a slot listed can be part of the frame that called it.',
+};
+
+/** Why the objects a frame lists may not be those it keeps alive; a note from a newer engine gets a plain sentence. */
+export function frameRootsNoteWords(note: string): string {
+    return Object.hasOwn(FRAME_ROOTS_NOTES, note)
+        ? FRAME_ROOTS_NOTES[note as keyof typeof FRAME_ROOTS_NOTES]
+        : 'The objects listed for this frame may not be those it keeps alive.';
+}
 
 /** Why the frames' roots, or the frames themselves, were not read; a note from a newer engine gets a plain sentence. */
 export function rootsNoteWords(note: string): string {

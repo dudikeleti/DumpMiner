@@ -426,6 +426,21 @@ walk shows frames of the runtime but no .NET method, gets `no-frames` too: an
 exception in flight means managed code runs there, so its stack is not taken
 for one that runs no managed code.
 
+A dump stops each thread at whatever instruction it ran, and the runtime reports
+what a frame holds exactly only where it can stop the method for a garbage
+collection: in code compiled to be interruptible, or at a safe point, the return
+address of a call (`method` lists both, `codeHeader.stopPoints`). The frame a
+thread runs can be stopped elsewhere, as in the method's prolog or an epilog,
+where the frame is not yet or no longer set up, or between the calls of code
+compiled to be stopped only at calls. The runtime reports the frame there anyway,
+as SOS's `gcroot` shows it, but not exactly: a reference held only for some
+instructions, as in a register, can be missing, or listed after it is gone; and
+in the prolog or an epilog, a slot listed can be part of the frame that called
+it. The report keeps them,
+and that frame's `rootsNote` is `stopped-outside-safe-point`; for every other
+frame, and where the GC information of the code was not read, it is null.
+DumpMiner reads the GC information of x64 and Arm64 code.
+
 The runtime's walk stops at 4,096 frames: a stack that overflowed holds hundreds
 of thousands, and the innermost show the recursion. The report then lists those
 read, `frames.total` counts them and `frames.totalIsLowerBound` is true: the
@@ -1450,8 +1465,12 @@ Shows one managed method of the dump:
   through a precode or call counting stub (`throughStub`), or a JIT helper. In
   Markdown, a comment line marks where the code of each IL offset starts;
 - what the runtime records of the native code, as SOS's `codeheader`, `dumpmd`
-  and `ehinfo` print it: the code's header (`codeHeader`: what made the code and
-  where its GC information is), every version of native code that tiered
+  and `ehinfo` print it: the code's header (`codeHeader`: what made the code,
+  where its GC information is, and where that information lets the runtime stop
+  the code for a garbage collection, as SOS's `gcinfo` prints it: the safe points,
+  the return addresses of calls, and the ranges compiled to be interruptible,
+  `stopPoints`, read for x64 and Arm64 code; `stopPointsNote` says why they were
+  not read), every version of native code that tiered
   compilation and on-stack replacement made (`codeVersions`, oldest first, where
   `dumpmd` prints the first one last: each one's tier, which is the code the
   runtime calls now, and which holds the address given),
@@ -1653,7 +1672,10 @@ runtime reports for the frames. The heap walk scans every word of a stack, so it
 can find that a stack reaches the object only through a word no frame reports,
 such as a stale one; that stack then lists no slots. When the
 frames' references were not read, `stackSlotsNote` says why, as `rootsNote` of
-`stack` does.
+`stack` does. A slot of the frame the thread runs, stopped where the runtime
+never stops it for a garbage collection, has `rootsNote`
+`stopped-outside-safe-point`, as the frame on `stack` does: the slot may be
+wrong.
 
 The corpus tests check the slots against SOS `gcroot` for objects the frames of
 each corpus dump hold: every slot `gcroot` lists is listed, with a chain no

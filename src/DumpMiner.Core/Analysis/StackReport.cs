@@ -196,7 +196,7 @@ public sealed record StackReport
 
             var (index, unwindNote) = (RuntimeEntry)entries[i];
             ClrStackFrame frame = frames[index];
-            ThreadFrame described = Describe(i, index, frame, walk.RootsOf(frame), sources, session.Dac) with { UnwindNote = unwindNote };
+            ThreadFrame described = Describe(i, index, frame, walk.RootsOf(frame), sources, session.Dac) with { RootsNote = walk.RootsNoteOf(frame), UnwindNote = unwindNote };
             if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: var method })
             {
                 // The library walks a runtime frame that stands in a method, such as an InlinedCallFrame, at the method's own
@@ -300,6 +300,7 @@ public sealed record StackReport
             Source = source,
             SourceNote = sourceNote,
             Roots = roots is null ? null : [.. roots.Select(Root)],
+            RootsNote = null,
             Arguments = null,
             Locals = null,
             VariablesNote = null,
@@ -336,6 +337,7 @@ public sealed record StackReport
             SourceNote = null,
             // Native code holds no references the garbage collector reports.
             Roots = rootsRead ? [] : null,
+            RootsNote = null,
             Arguments = null,
             Locals = null,
             VariablesNote = null,
@@ -392,6 +394,7 @@ public sealed record StackReport
             Source = null,
             SourceNote = ilOffset is null ? SourceNote.NoIlOffset : SourceNote.NoPdb,
             Roots = roots is null ? null : [.. roots.Select(Root)],
+            RootsNote = null,
             Arguments = null,
             Locals = null,
             VariablesNote = null,
@@ -570,6 +573,9 @@ public sealed record ThreadFrame
     /// them; null when the thread's roots were not read, and the report's <c>rootsNote</c> says why.
     /// </summary>
     public required IReadOnlyList<StackRoot>? Roots { get; init; }
+
+    /// <summary>Why <see cref="Roots"/> may not be exactly the references the frame holds; null when they are, or were not read.</summary>
+    public required FrameRootsNote? RootsNote { get; init; }
 
     /// <summary>
     /// The frame's arguments, <c>this</c> first, with their values where the frame stands; null for a runtime frame, and
@@ -812,6 +818,24 @@ public enum StackRootsNote
     NoManagedCode,
 }
 
+/// <summary>Why the references a stack frame lists may not be exactly those it holds. New values may be added; treat an unknown one as "may not be exact".</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<FrameRootsNote>))]
+public enum FrameRootsNote
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>
+    /// The thread runs the frame's code at an instruction where the runtime never stops it for a garbage collection:
+    /// neither in a range compiled to be interruptible nor at a safe point, as in the method's prolog or an epilog, or
+    /// between the calls of code that is stopped only at calls. The runtime's report of the frame is not exact there: a
+    /// reference held only for some instructions, as in a register, can be missing, or listed after it is gone; and in
+    /// the prolog or an epilog, where the frame is not yet or no longer set up, a slot listed can be part of the frame
+    /// that called it.
+    /// </summary>
+    StoppedOutsideSafePoint,
+}
+
 /// <summary>Why a stack report found a thread but lists no frames of it. New values may be added; treat an unknown one as "no frames".</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<StackThreadNote>))]
 public enum StackThreadNote
@@ -839,7 +863,18 @@ public enum StackThreadNote
 /// </param>
 /// <param name="RootsNote">Why the references were not read; null when they were.</param>
 /// <param name="Roots">The references by the stack pointer and instruction of the frame that holds them; null when not read.</param>
-internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool WithRegisters, bool Cut, StackRootsNote? RootsNote, ILookup<(ulong StackPointer, ulong InstructionPointer), ClrStackRoot>? Roots)
+/// <param name="StoppedOutsideSafePoint">
+/// The stack pointer and instruction of the frame the thread runs, where it runs the code at an instruction the runtime
+/// never stops it at for a garbage collection; null when it runs none such, or that is not known.
+/// </param>
+internal sealed record StackWalk(
+    ClrThread Thread,
+    ClrStackFrame[] Frames,
+    bool WithRegisters,
+    bool Cut,
+    StackRootsNote? RootsNote,
+    ILookup<(ulong StackPointer, ulong InstructionPointer), ClrStackRoot>? Roots,
+    (ulong StackPointer, ulong InstructionPointer)? StoppedOutsideSafePoint)
 {
     private IReadOnlyList<StackEntry>? _entries;
 
@@ -870,8 +905,19 @@ internal sealed record StackWalk(ClrThread Thread, ClrStackFrame[] Frames, bool 
                 .Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, runtime.Heap, memory))
                 .ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
             : null;
-        return new StackWalk(thread, frames, withRegisters, cut, rootsNote, roots);
+        // The frame the thread runs, at the instruction its registers hold, rather than one waiting for a call to return.
+        (ulong, ulong)? outside = roots is not null
+            && frames is [{ Kind: ClrStackFrameKind.ManagedMethod } running, ..]
+            && ThreadRegisters.Pointers(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) == (running.InstructionPointer, running.StackPointer)
+            && GcInfoHeader.Of(session, runtime, running.InstructionPointer) is var (gc, offset) && !gc.ReportsRunningCodeAt(offset)
+            ? (running.StackPointer, running.InstructionPointer)
+            : null;
+        return new StackWalk(thread, frames, withRegisters, cut, rootsNote, roots, outside);
     }
+
+    /// <summary>Why the references of <paramref name="frame"/> may not be exactly those it holds; null when they are, or were not read.</summary>
+    public FrameRootsNote? RootsNoteOf(ClrStackFrame frame) =>
+        Roots is not null && StoppedOutsideSafePoint == (frame.StackPointer, frame.InstructionPointer) ? FrameRootsNote.StoppedOutsideSafePoint : null;
 
     /// <summary>The references a frame holds; null when they were not read.</summary>
     public IEnumerable<ClrStackRoot>? RootsOf(ClrStackFrame frame) => Roots?[(frame.StackPointer, frame.InstructionPointer)];

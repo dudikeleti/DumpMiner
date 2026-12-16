@@ -46,6 +46,10 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   `exceptions`, `runtime`, `whatis`, `modules` (and `--extract` to write them
   back as files), `method` (IL and native code), `decompile` (C#) and
   `metadata` (`docs/cli.md`).
+- `method` reads where the GC information lets the runtime stop the code for a
+  garbage collection (safe points and interruptible ranges), and `stack` and
+  `roots` mark the frame a thread was stopped in elsewhere, as in a prolog or an
+  epilog, where the references the runtime reports for it may be wrong.
 - Memory: `memory` shows where the process's memory goes, each byte counted
   once; `retained` shows what keeps the heap alive, by root and by owner;
   `whatif` shows what removing some references would free; `diff` compares

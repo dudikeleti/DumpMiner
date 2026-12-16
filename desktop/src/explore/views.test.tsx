@@ -56,7 +56,7 @@ import { HeapView } from './HeapView';
 import { ExploreLeads } from './Leads';
 import { ModulesView } from './ModulesView';
 import { Domains, RuntimeTypeView } from './RuntimeView';
-import { CallsSummary, Value } from './ObjectView';
+import { CallsSummary, slotNoteWords, Value } from './ObjectView';
 import { chainCuts } from './chains';
 import { exploreItems, lookUpQuery, queryItems, whatIsItems, whatIsValue } from './palette';
 import {
@@ -98,7 +98,8 @@ import { cutProblem } from './WhatIfView';
 import { callBefore, CodeView, csharpPieces, cutPieces, ilCallIn, linesSpan, mappingAt, pointAt, withParts } from './CodeView';
 import { clauseFields, headerFields, ilBlocks, ilLabel, ilLines, storedHex } from './il';
 import { ilOperandClass } from './ILView';
-import { partsOf } from './JitView';
+import { partsOf, stopWords } from './JitView';
+import { frameRootsNoteWords } from './threads';
 import { memberCounts, methodCodeTarget } from './MetadataView';
 import { addressAt, MEMORY_RANGE } from './MemoryView';
 import { textOf } from '../testing/text';
@@ -471,6 +472,19 @@ describe('ThreadsView', () => {
         expect(shown).toContain('The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier');
         expect(shown).not.toContain('Keeps alive');
         expect(rootsNoteWords('from-a-newer-engine')).toBe('The objects the frames keep alive are not read.');
+    });
+
+    it('says when the thread stopped where the runtime does not report its frame exactly, under that frame', async () => {
+        const stack = {
+            ...goldenStack,
+            thread: { ...goldenStack.thread, managedThreadId: 5 },
+            // The frame the thread runs is the top one; here the method's frame below a runtime frame stands in for it.
+            frames: { ...goldenStack.frames, items: goldenStack.frames.items.map((f, i) => (i === 2 ? { ...f, rootsNote: 'stopped-outside-safe-point' } : f)) },
+        } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown.split('The objects listed for this frame may be wrong: the thread stopped in it where the runtime never stops a thread')).toHaveLength(2);
+        expect(frameRootsNoteWords('from-a-newer-engine')).toBe('The objects listed for this frame may not be those it keeps alive.');
     });
 
     it("says when a thread's stack cannot be walked, without frames to describe", async () => {
@@ -937,6 +951,7 @@ describe('HeapView', () => {
         expect(text).toContain(
             '1 reference in its frames holds it or what leads to it:Frame 3, Shop.Pricing.PriceFeed.Publish(Decimal): an object 1 reference away from it, System.EventHandler<System.Decimal>',
         );
+        expect(text).not.toContain('This slot may be wrong');
         expect(text).toContain('static field Shop.Pricing.PriceFeed.PriceChanged, which lives as long as the program');
         expect(text).toContain(
             'System.EventHandler<System.Decimal> 0x7f3a30df9390: the delegate the event calls, which calls each subscriber in turn; press it for the methods it calls and the objects it calls them on',
@@ -945,6 +960,19 @@ describe('HeapView', () => {
         expect(text).toContain('._target → Pricing.PriceWidget 0x7f3a29c0b088');
         expect(text).toContain('What would be freed if the static field Shop.Pricing.PriceFeed.PriceChanged let go');
         expect(text).toContain('What would be freed if every System.EventHandler<System.Decimal> let go of its _target');
+    });
+
+    it('says when a slot may be wrong because the thread stopped in its frame where the runtime does not report it exactly', async () => {
+        const roots = structuredClone(goldenRoots);
+        const slot = roots.roots.items.flatMap((p) => p.stackSlots ?? [])[0];
+        expect(slot).toBeDefined();
+        Object.assign(slot ?? {}, { rootsNote: 'stopped-outside-safe-point' });
+        const { render } = await explorer([ask.object('0x7f3a29c0b088'), ask.roots('0x7f3a29c0b088')], { ...GOLDEN, roots });
+        const text = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />));
+        expect(text).toContain(
+            'an object 1 reference away from it, System.EventHandler<System.Decimal>This slot may be wrong: the thread stopped in this frame where the runtime never stops a thread for a garbage collection',
+        );
+        expect(slotNoteWords('from-a-newer-engine')).toBe('This slot may not hold what the runtime reports.');
     });
 
     it("names the type's module and the way to its C#, which thread holds its lock, and in the expert view its method table and offsets", async () => {
@@ -2036,7 +2064,38 @@ describe('CodeView', () => {
             'finally 1: protects the code from 0x7f49ac0c4554 up to 0x7f49ac0c45c0; its finally block runs from 0x7f49ac0c4650 up to 0x7f49ac0c4668. Compiled from the IL’s finally 1.The frame is in its protected code',
         );
         expect(shown).toContain('The GC information is at 0x7f49ac4b2e18');
+        expect(shown).toContain('The address the stack records for the frame, 0x7f49ac0c4562, is a safe point.15 safe points and 0 interruptible ranges');
+        expect(shown).toContain('Safe points: 0x7f49ac0c453b, 0x7f49ac0c4547');
         expect(shown).toContain('The local variables, with their types and their signature’s token, are in the IL tab.');
+    });
+
+    it('says whether the runtime can stop the code where the stack records the frame for a garbage collection, or why that is not read', async () => {
+        const stops = { safePoints: ['0x7f49ac0c4562'], interruptibleRanges: [{ start: '0x7f49ac0c4600', end: '0x7f49ac0c4620' }] };
+        expect(stopWords(stops, null, false)).toBe('');
+        expect(stopWords(stops, '0x7f49ac0c4562', true)).toBe('The address the stack records for the frame, 0x7f49ac0c4562, is a safe point.');
+        expect(stopWords(stops, '0x7f49ac0c4610', false)).toBe(
+            'The address the stack records for the frame, 0x7f49ac0c4610, is in a range compiled to be interruptible.',
+        );
+        // The end of a range is the byte after it.
+        expect(stopWords(stops, '0x7f49ac0c4620', false)).toBe(
+            'The address the stack records for the frame, 0x7f49ac0c4620, is neither a safe point nor in an interruptible range: a garbage collection never stops the code there, and what the runtime reports this frame holds may be wrong.',
+        );
+        // A frame that waits in a call the compiler lists no safe point for is reported by the slots no tracking covers.
+        expect(stopWords({ ...stops, interruptibleRanges: [] }, '0x7f49ac0c4610', true)).toBe(
+            'The address the stack records for the frame, 0x7f49ac0c4610, where the call it waits in returns, is no safe point: the compiler lists only the calls across which a register or a slot it tracks holds a reference, and for the others the runtime reports the slots it does not track.',
+        );
+        const unread = structuredClone(method);
+        const header = unread.codeHeader;
+        expect(header).not.toBeNull();
+        if (header !== null) {
+            header.stopPoints = null;
+            header.stopPointsNote = 'DumpMiner reads the GC information of x64 and Arm64 code, and this is X86 code.';
+        }
+        const { session, text } = await explorer([ask.method(frame)], { ...GOLDEN, method: unread });
+        session.kept.set('code.show', 'jit');
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain('Where it can stop the code is not read: DumpMiner reads the GC information of x64 and Arm64 code, and this is X86 code.');
+        expect(shown).not.toContain('safe points and');
     });
 
     it('says a fault compiled from an IL finally runs it for an exception only', async () => {

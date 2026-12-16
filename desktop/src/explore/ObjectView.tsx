@@ -810,6 +810,16 @@ function RootChain({ path }: { path: RootPath }) {
     );
 }
 
+const SLOT_NOTES: Record<NonNullable<StackRootSlot['rootsNote']>, string> = {
+    'stopped-outside-safe-point':
+        'This slot may be wrong: the thread stopped in this frame where the runtime never stops a thread for a garbage collection, as in the method’s prolog or an epilog, where a slot listed can be part of the frame that called it, or between calls, where a register listed may no longer hold the reference.',
+};
+
+/** Why a frame's slot may not hold what the runtime reports; a note from a newer engine gets a plain sentence. */
+export function slotNoteWords(note: string): string {
+    return Object.hasOwn(SLOT_NOTES, note) ? SLOT_NOTES[note as keyof typeof SLOT_NOTES] : 'This slot may not hold what the runtime reports.';
+}
+
 /**
  * The slots and registers of a stack root's frames that hold the object or one that leads to it, as SOS's gcroot lists
  * them: the frame and its method, and how far from the object what the slot holds is.
@@ -852,6 +862,7 @@ function StackSlots({ path }: { path: RootPath }) {
                                 , <ObjectLink address={slot.root.target.address}>{shortName(slot.root.target.type)}</ObjectLink>
                             </>
                         )}
+                        {slot.rootsNote !== null && <div className="mute">{slotNoteWords(slot.rootsNote)}</div>}
                     </li>
                 ))}
             </ul>

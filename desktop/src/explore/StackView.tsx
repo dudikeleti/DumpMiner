@@ -13,7 +13,7 @@ import { Quoted } from './ObjectView';
 import { FrameVariables } from './FrameVariables';
 import { codePlace, memoryPlace } from './places';
 import { RunAgain } from './ReproduceView';
-import { methodTitle, roleWords, rootsNoteWords } from './threads';
+import { frameRootsNoteWords, methodTitle, roleWords, rootsNoteWords } from './threads';
 
 type HeldLock = LockReport['locks'][number];
 
@@ -276,6 +276,7 @@ function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: Stac
             {where !== '' && <div className="small">{where}</div>}
             {frame.unwindNote !== null && <div className="small">{unwindNoteWords(frame.unwindNote)}</div>}
             <FrameVariables frame={frame} open={user} />
+            {frame.rootsNote !== null && <div className="small">{frameRootsNoteWords(frame.rootsNote)}</div>}
             {frame.roots !== null && frame.roots.length > 0 && <Roots roots={frame.roots} locks={locks} />}
         </li>
     );
