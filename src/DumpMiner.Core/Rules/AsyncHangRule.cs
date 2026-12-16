@@ -129,9 +129,9 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
-        if (context.Runtime.ClrInfo.Flavor == ClrFlavor.Desktop)
+        if (context.IsNetFramework)
         {
-            return new NotApplicable(".NET Framework resumes async methods through MoveNextRunner objects, which this rule does not follow, so an async hang is not ruled out.");
+            return RuleContext.RuntimeNotSupported(".NET Framework resumes async methods through MoveNextRunner objects, which this check does not follow, so an async hang is not ruled out.");
         }
 
         // A completion source referenced from memory the dump lacks would look unreferenced.

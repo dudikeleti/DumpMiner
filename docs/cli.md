@@ -1688,7 +1688,8 @@ would, and its findings are compared with the case's labels:
   cites that finding in its `findingIds`. A label of the rule's problem whose
   subjects the cited finding names counts as found by the rule.
 - A rule that could not decide because the dump lacks data it reads, such as the
-  heap, is not scored on that case; the report counts such cases per rule as
+  heap, or because it does not read the dump's runtime, such as .NET Framework,
+  is not scored on that case; the report counts such cases per rule as
   inconclusive.
 
 The report gives precision and recall, with their 95% Wilson intervals, for all
@@ -1713,7 +1714,9 @@ Output files cannot be in a case or series folder, which holds only the inputs.
 Progress, one line per case, goes to standard error. The exit code is 0 when
 every case was analysed and every series compared completely, whatever the
 accuracy, and 1 when one was not; each case's and series' `status` and `error`
-say which. The `timing`
+say which. A case whose rules only could not decide, as some cannot on .NET
+Framework, counts as analysed: its `status` is `partial`, but no rule failed
+or was cut short. The `timing`
 section differs from run to run; ignore it when comparing reports.
 
 When the corpus has series cases (dumps of one process over time, see the
@@ -1804,7 +1807,7 @@ is installed. The name is one of:
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `object`, `roots` or `referrers` reads, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report or reach a conclusion. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `object`, `roots` or `referrers` reads, a rule could not decide because the dump lacks part of the heap or because it does not read the dump's runtime (as on .NET Framework), the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report or reach a conclusion. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely; a case whose rules only could not decide, as on .NET Framework, still counts as analysed. |
 | 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, or a dump beyond what this version can measure. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 

@@ -590,7 +590,7 @@ internal sealed partial class CliApp
         _error.WriteLine(series.Count == 0
             ? string.Create(CultureInfo.InvariantCulture, $"{report.Corpus.Analyzed} of {report.Corpus.Cases} cases analysed.")
             : string.Create(CultureInfo.InvariantCulture, $"{report.Corpus.Analyzed} of {report.Corpus.Cases} cases analysed, {report.Series?.Compared ?? 0} of {series.Count} series compared in full."));
-        return report.Cases.All(c => c.Status == AnalysisStatus.Complete) && (report.Series?.Results.All(r => r.Status == AnalysisStatus.Complete) ?? true) ? Success : Incomplete;
+        return report.Cases.All(static c => c.Finished()) && (report.Series?.Results.All(r => r.Status == AnalysisStatus.Complete) ?? true) ? Success : Incomplete;
     }
 
     private int? Save(FileInfo file, string text, bool json) =>

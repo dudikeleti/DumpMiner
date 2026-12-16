@@ -329,7 +329,7 @@ public sealed class EngineCrashTests
         Assert.Equal("DM0001", rules[0].GetProperty("ruleId").GetString());
         Assert.DoesNotContain(rules[0].GetProperty("outcome").GetString(), (string[])["failed", "cancelled"]);
         Assert.Equal(("failed", "engine-crashed"), (rules[1].GetProperty("outcome").GetString(), rules[1].GetProperty("reasonCode").GetString()));
-        Assert.StartsWith("The analysis engine stopped while the rule ran", rules[1].GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("The analysis engine stopped while the check ran", rules[1].GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.All(rules[2..], rule => Assert.Equal(("cancelled", "engine-crashed"), (rule.GetProperty("outcome").GetString(), rule.GetProperty("reasonCode").GetString())));
 
         // The next call starts a new engine for the same handle.

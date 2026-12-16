@@ -41,6 +41,9 @@ without claiming more than the evidence shows.
    check. Say so instead of calling the process healthy. `get_evidence` reads
    evidence items by ID, and `list_rules` says what each rule looks for and
    how it decides, without a dump. A rule's `reasonCode`
+   `runtime-not-supported` means it does not read this runtime's data, as on
+   .NET Framework: it did not look, and no other dump of the process will let it.
+   A rule's `reasonCode`
    `time-limit` means the analysis ran out of time, and `engine-crashed` means
    the process that read the dump stopped, usually on a damaged dump; the rules
    that finished still count. Read and cite their findings first: a new

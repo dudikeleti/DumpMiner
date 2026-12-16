@@ -35,7 +35,8 @@ internal sealed class ThreadPoolStarvationRule : IRule
             + "busy at full load; it is low too when the pool runs fewer threads than its minimum, which it starts without "
             + "delay. Findings of other "
             + "rules that block pool threads, such as sync over async, are linked as causes. The queues are read on .NET "
-            + "10 and later; a runtime that keeps them in other fields, such as .NET Framework, is not analyzed.",
+            + "10 and later; on a runtime that keeps them in other fields, such as .NET Framework, they are not read, so "
+            + "starvation is not ruled out there.",
         MessageFormat = CompositeFormat.Parse("The thread pool is starved: {0}, none is idle, and its queues hold {1}."),
         OtherMessageFormats = [SomeRunCode],
     };
@@ -54,9 +55,10 @@ internal sealed class ThreadPoolStarvationRule : IRule
             return shortfall;
         }
 
-        if (ThreadPoolQueue.CountQueuedWorkItems(context.Runtime) is not { } queued)
+        // .NET Framework keeps the queues in other fields.
+        if (context.IsNetFramework || ThreadPoolQueue.CountQueuedWorkItems(context.Runtime) is not { } queued)
         {
-            return new NotApplicable("The dump does not show the thread pool's queues, as with .NET Framework.");
+            return RuleContext.RuntimeNotSupported("The thread pool's queues are not in the fields this check reads, as with .NET Framework, so thread-pool starvation is not ruled out.");
         }
 
         var (blocked, running) = Occupation(pool);

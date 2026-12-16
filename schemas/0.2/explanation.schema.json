@@ -2121,11 +2121,11 @@
                   },
                   {
                     "const": "not-applicable",
-                    "description": "The problem cannot occur in this dump, for example because a feature it needs is not in use."
+                    "description": "The problem cannot occur in this dump, for example because a feature it needs is not in use. A rule that cannot look for its problem, because it does not read this runtime's data, is inconclusive instead."
                   },
                   {
                     "const": "inconclusive",
-                    "description": "The rule found nothing, but the dump does not hold all the data it reads, so its problem is neither confirmed nor ruled out. ReasonCode says what is missing."
+                    "description": "The rule found nothing, but the dump does not hold all the data it reads, or the rule does not read this runtime's data, so its problem is neither confirmed nor ruled out. ReasonCode says which."
                   },
                   {
                     "const": "failed",
@@ -2174,6 +2174,10 @@
                   {
                     "const": "memory-not-in-dump",
                     "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
+                  },
+                  {
+                    "const": "runtime-not-supported",
+                    "description": "The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem. Another dump of the same runtime cannot decide either."
                   },
                   {
                     "const": "time-limit",
