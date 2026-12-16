@@ -1058,6 +1058,8 @@ describe('HeapView', () => {
         expect(shown).toContain('Lock and hash codeThread 7 holds its lock, taken on this object itself by a lock statement or Monitor.Enter.');
         expect(shown).not.toContain('Method table');
         expect(shown).not.toContain('0x7f3a29c0b0e0');
+        expect(shown).toContain('Size40 bytes: this object alone');
+        expect(shown).not.toContain('dumpvc');
         setExpert(true);
         const expert = text(<HeapView place={place} />);
         expect(expert).toContain('.NET keeps the held lock’s state in a System.Threading.Lock it made for the object, at 0x7f3a29c0b0e0.');
@@ -1066,9 +1068,14 @@ describe('HeapView', () => {
         expect(expert).toContain('dumpmt -md 0x7f3a3a206e18');
         expect(expert).toContain('syncblk 3');
         expect(expert).toContain('_buffer0x8');
+        // The field that holds a struct: its method table, token and address, as dumpvc takes them; the struct's own
+        // fields have tokens of the module that defines it.
         expect(expert).toContain(
-            'LastPrice0x10System.Decimal0LastPrice._flags0x10System.Int320x04000a1c0LastPrice._hi320x14System.UInt320x04000a1d0LastPrice._lo640x18System.UInt640x04000a1e0',
+            'LastPrice0x10System.Decimal0x7f3a2c4b3d200x040000320 at 0x7f3a29c0b098LastPrice._flags0x10System.Int32System.Private.CoreLib.dll!0x04000a1c0LastPrice._hi320x14System.UInt32System.Private.CoreLib.dll!0x04000a1d0LastPrice._lo640x18System.UInt64System.Private.CoreLib.dll!0x04000a1e0',
         );
+        expect(expert).toContain('dumpvc 0x7f3a2c4b3d20 0x7f3a29c0b098');
+        // Its size exact, as dumpobj prints it.
+        expect(expert).toContain('Size40 bytes (0x28): this object alone');
     });
 
     it('waits to be asked before it measures what an object keeps alive, then names the object that holds it', async () => {
@@ -1106,6 +1113,27 @@ describe('HeapView', () => {
         expect(shown).toContain('no: two objects');
         expect(shown).toContain('Same in both: LastPrice._flags');
         expect(shown).toContain('A reference field differs when the two refer to two objects');
+        expect(shown).toContain('Own size40 bytes40 bytes');
+    });
+
+    it('names the fields as metadata stores them and gives exact sizes in the expert view of two objects compared', async () => {
+        const comparison = structuredClone(goldenComparison) as unknown as ObjectComparison;
+        for (const pair of comparison.fields ?? []) {
+            for (const side of [pair.left, pair.right]) {
+                if (side?.name.startsWith('LastPrice.') === true) {
+                    side.storedName = side.name.replace('LastPrice.', '<LastPrice>k__BackingField.');
+                }
+            }
+        }
+        const [left, right] = [comparison.left?.address ?? '', comparison.right?.address ?? ''];
+        const { text } = await explorer([ask.compare(left, right)], { ...GOLDEN, compareObjects: comparison });
+        const place = { kind: 'compare', left, right, elementOffset: 0 } as const;
+        expect(text(<HeapView place={place} />)).toContain('Same in both: LastPrice._flags');
+        setExpert(true);
+        const expert = text(<HeapView place={place} />);
+        expect(expert).toContain('Own size40 bytes (0x28)40 bytes (0x28)');
+        expect(expert).toContain('Same in both: <LastPrice>k__BackingField._flags, <LastPrice>k__BackingField._hi32');
+        expect(expert).toContain('_buffer0x');
     });
 
     it('says which of the elements that differ a later page of two arrays shows, and where the next ones start', async () => {

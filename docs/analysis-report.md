@@ -381,6 +381,9 @@ installed version. In .NET, `PublishedSchema` opens them.
   runtime keeps of it as SOS `clrmodules -v` prints it. A GC handle gives
   `targetSize`, the size of its object. A type of the runtime view gives
   `attributeFlags`, its metadata's type attributes.
+- An object gives `structs`, the fields that hold a struct inline whose fields
+  it lists, each with the struct's type, method table, module and address, as
+  SOS `dumpvc` takes them.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2

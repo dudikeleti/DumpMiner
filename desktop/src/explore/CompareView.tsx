@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Button, FieldError, Form, Input, Label, SearchField, TextField } from 'react-aria-components';
+import { useExpert } from '../app/expert';
 import type { ObjectComparison } from '../host/protocol';
-import { bytes, count, plural } from '../report/format';
+import { count, plural } from '../report/format';
 import { TypeName } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
-import { Crumbs, generationText } from './HeapParts';
+import { Crumbs, generationText, useObjectSize } from './HeapParts';
 import { ObjectLink, PlaceLink, TypeLink } from './links';
 import { Value } from './ObjectView';
 import { comparePlace, isAddress } from './places';
@@ -120,6 +121,7 @@ function SameType({ address, type }: { address: string; type: string }) {
     const query = ask.objects(type, 0);
     const answer = useAnswer(session, query);
     const [filter, setFilter] = useKept(`compare.${type}.filter`, '');
+    const size = useObjectSize();
     return (
         <>
             <h4>
@@ -149,7 +151,7 @@ function SameType({ address, type }: { address: string; type: string }) {
                                             {o.address}
                                         </PlaceLink>{' '}
                                         <span className="small mute">
-                                            {bytes(o.size)}, {generationText(o.generation)}
+                                            {size(o.size)}, {generationText(o.generation)}
                                         </span>
                                     </li>
                                 ))}
@@ -210,6 +212,7 @@ function Comparison({ report, elementOffset }: { report: ObjectComparison; eleme
 }
 
 function Sides({ left, right }: { left: Side; right: Side }) {
+    const size = useObjectSize();
     return (
         <div className="table-wrap">
             <table className="changes explore-table sides">
@@ -241,8 +244,8 @@ function Sides({ left, right }: { left: Side; right: Side }) {
                     </tr>
                     <tr>
                         <th scope="row">Own size</th>
-                        <td>{bytes(left.size)}</td>
-                        <td>{bytes(right.size)}</td>
+                        <td>{size(left.size)}</td>
+                        <td>{size(right.size)}</td>
                     </tr>
                     <tr>
                         <th scope="row">Where</th>
@@ -307,7 +310,15 @@ const sameness = ({ equal, left, right }: FieldPair | ElementPair): string =>
 const refersToTwo = ({ left, right }: Pick<FieldPair | ElementPair, 'left' | 'right'>): boolean =>
     left?.kind === 'reference' && right?.kind === 'reference' && left.address !== null && right.address !== null;
 
+/** In Expert, a field's name as metadata stores it, as dumpobj prints it, such as <Name>k__BackingField; null when it is the name shown. */
+function storedName({ left, right }: FieldPair): string | null {
+    const stored = (left ?? right)?.storedName;
+    return typeof stored === 'string' ? stored : null;
+}
+
 function Fields({ fields }: { fields: readonly FieldPair[] }) {
+    const expert = useExpert();
+    const stored = (pair: FieldPair) => (expert ? storedName(pair) : null);
     const differing = fields.filter((f) => f.equal !== true);
     const [all, setAll] = useKept('compare.allFields', false);
     const shown = all || differing.length === 0 ? fields : differing;
@@ -336,7 +347,8 @@ function Fields({ fields }: { fields: readonly FieldPair[] }) {
                         {shown.map((pair, i) => (
                             <tr key={`${pair.declaringType ?? ''}.${pair.name}.${String(i)}`} className={pair.equal === false ? 'differs' : undefined}>
                                 <th scope="row" className="mono">
-                                    {pair.name}
+                                    {stored(pair) ?? pair.name}
+                                    {stored(pair) !== null && <span className="small mute"> (shown as {pair.name})</span>}
                                     {pair.declaringType !== null && (
                                         <span className="small mute">
                                             {' '}
@@ -357,7 +369,7 @@ function Fields({ fields }: { fields: readonly FieldPair[] }) {
                     Same in both:{' '}
                     {fields
                         .filter((f) => f.equal === true)
-                        .map((f) => f.name)
+                        .map((f) => stored(f) ?? f.name)
                         .join(', ')}
                     .
                 </p>

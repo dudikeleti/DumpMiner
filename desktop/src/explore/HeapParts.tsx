@@ -2,7 +2,7 @@ import { Button, Label, ListBox, ListBoxItem, Popover, Select, SelectValue } fro
 import { useExpert } from '../app/expert';
 import type { Generation, HeapTally, Liveness } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { bytes, count } from '../report/format';
+import { bytes, count, hex } from '../report/format';
 import { TypeName } from '../report/names';
 import { PAGE, type HeapFilter } from './explore-session';
 import { Segmented } from './graphs/ViewSwitch';
@@ -197,6 +197,12 @@ export function SosHeap({ commands, liveness = 'all' }: { commands: readonly str
 export function useSize(): (value: number) => string {
     const expert = useExpert();
     return expert ? count : bytes;
+}
+
+/** An object's size in words: rounded, or in Expert view exact with its hex, as dumpobj prints it: 262,168 bytes (0x40018). */
+export function useObjectSize(): (value: number) => string {
+    const expert = useExpert();
+    return expert ? (value) => `${count(value)} bytes (${hex(value)})` : bytes;
 }
 
 /** The objects of the heap, or of one part of it, live and dead, and the free space between them, as SOS's statistics total them. */
