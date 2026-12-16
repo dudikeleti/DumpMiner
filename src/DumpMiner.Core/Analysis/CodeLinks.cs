@@ -157,7 +157,7 @@ internal sealed class CodeLinks(ClrRuntime runtime)
         }
 
         return byToken.TryGetValue(MetadataTokens.GetToken(declaring.MetadataToken), out ulong table)
-            && runtime.GetTypeByMethodTable(table)?.Methods.FirstOrDefault(m => m.MetadataToken == token) is { MethodDesc: not 0 } loaded
+            && runtime.GetTypeByMethodTable(table)?.DefinedMethod(token) is { MethodDesc: not 0 } loaded
             ? loaded.MethodDesc
             : null;
     }
