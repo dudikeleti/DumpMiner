@@ -133,7 +133,8 @@ export function AskPanel({
                             follow={problem === null && follows && exchange === last ? { busy, onAbout: askAbout, onWhy: askWhy, onAsk: askNext } : null}
                         />
                     ))}
-                    {problem === null && <Reach state={reach} />}
+                    {/* A question that just failed says what is wrong with its own actions; the model's state would say it again. */}
+                    {problem === null && state.exchanges.at(-1)?.error == null && <Reach state={reach} />}
                     {problem === null ? (
                         <Composer session={session} state={state} settings={settings} about={about} onAbout={setAbout} input={input} words={words} />
                     ) : (
@@ -419,7 +420,7 @@ function ExchangeView({
                     {exchange.error.hint !== null && <p className="small">{exchange.error.hint}</p>}
                     <div className="setup-actions">
                         <Button className="react-aria-Button quiet" onPress={checkModelsAgain}>
-                            Check the model again
+                            Check again
                         </Button>
                         <Button className="react-aria-Button quiet" onPress={() => showAiSettings(true)}>
                             AI help settings

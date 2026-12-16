@@ -7,6 +7,9 @@ import type { Answer, Query } from './explore-session';
 /** After this long, a request that has not answered says why it can take a while. */
 const SLOW_MS = 3000;
 
+/** Failures that asking again cannot change: what was asked for is not in the dump, or not something to ask for. */
+export const NOT_FOUND: ReadonlySet<string> = new Set(['unknown-object', 'unknown-method', 'unknown-type', 'unknown-thread', 'invalid-arguments']);
+
 /**
  * An answer of the dump: what is being read while it runs, with a way to stop it; why it failed, with a way to ask
  * again; or the result.
@@ -57,7 +60,7 @@ export function Answered<T>({
                 <div className="banner error" role="alert">
                     <p>{answer.message}</p>
                     {answer.hint !== null && <p className="small">{answer.hint}</p>}
-                    {session !== null && answer.code !== 'unknown-object' && answer.code !== 'invalid-arguments' && (
+                    {session !== null && !NOT_FOUND.has(answer.code ?? '') && (
                         <Button className="react-aria-Button quiet" onPress={() => session.again(query)}>
                             Try again
                         </Button>

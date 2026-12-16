@@ -150,10 +150,8 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
                         <div className="table-wrap" role="region" aria-label={`The objects by ${noun}`} tabIndex={0}>
                             <table className="changes explore-table types">
                                 <thead>
+                                    {/* The numbers first, as SOS lists them: a long name in a narrow window then hides none of them. */}
                                     <tr>
-                                        <th scope="col">Type</th>
-                                        {byMethodTable && <th scope="col">Method table</th>}
-                                        {byMethodTable && <th scope="col">Module</th>}
                                         <th scope="col" className="num">
                                             Objects
                                         </th>
@@ -170,22 +168,25 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
                                                 Dead
                                             </th>
                                         )}
+                                        <th scope="col">Type</th>
+                                        {byMethodTable && <th scope="col">Method table</th>}
+                                        {byMethodTable && <th scope="col">Module</th>}
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {types.items.map((item) => (
                                         <tr key={item.methodTable ?? item.type}>
+                                            <td className="num">{count(item.count)}</td>
+                                            <td className="num">{size(item.bytes)}</td>
+                                            {split && <td className="num">{count(item.live?.count ?? 0)}</td>}
+                                            {split && <td className="num">{count(item.dead?.count ?? 0)}</td>}
                                             <th scope="row">
                                                 <PlaceLink to={objectsPlace(item.type, filter, item.methodTable ?? null)} mono>
                                                     {item.type}
                                                 </PlaceLink>
                                             </th>
-                                            {byMethodTable && <td className="mono">{item.methodTable ?? 'not read'}</td>}
+                                            {byMethodTable && <td className="mono method-table">{item.methodTable ?? 'not read'}</td>}
                                             {byMethodTable && <td className="mono">{item.module ?? 'not known'}</td>}
-                                            <td className="num">{count(item.count)}</td>
-                                            <td className="num">{size(item.bytes)}</td>
-                                            {split && <td className="num">{count(item.live?.count ?? 0)}</td>}
-                                            {split && <td className="num">{count(item.dead?.count ?? 0)}</td>}
                                         </tr>
                                     ))}
                                 </tbody>

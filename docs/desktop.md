@@ -109,7 +109,9 @@ first, and says so when the user moves one out of it; otherwise it lists them by
 when their files were written, when those tell every file apart to the second, or
 else by their names, numbers counted as numbers, says which, and keeps the user's
 order once they move one, saying when their file times disagree with it, as a hint
-only, since copying a file changes its time. The list also says when the dumps are
+only, since copying a file changes its time. A name does not say when a dump was
+taken, so dumps listed by name are compared only once the user moves one or
+confirms the order. The list also says when the dumps are
 of different apps. Each added dump opens in an engine of its own when it is
 added, so a path that is no dump is refused at once; it closes when it is removed or the report is left. The
 result leads with the diff's verdict, gives each dump its letter and live heap,
@@ -128,7 +130,8 @@ type and owner instead, with their bytes and counts in each dump. Those that cha
 folded, since in a leak a few grow and many move a little. The expert view gives the SOS commands that
 read the same on each dump, to compare by hand. A dump that was not compared, and dumps
 of different processes, are named as such. A change to the list after a
-comparison marks its result as no longer matching.
+comparison marks its result as no longer matching, and clears why the last dump
+was not added.
 
 Four more tabs explore the dump itself, as `dumpminer threads`, `locks`,
 `threadpool`, `timers`, `async`,
@@ -332,12 +335,12 @@ a type's members, or for any other token what its row holds, a signature
 decoded or a string, with links to the definitions it names. For an address it
 also offers Read the memory at it: the view of the process's memory there, as
 `read` reads it. That view says in one line what is at the address and how much
-of the range the dump holds; the expert view shows the range as WinDbg's `db`,
+of the range the dump holds, and the bytes; the expert view shows the range as WinDbg's `db`,
 `dw`, `dd`, `dq` or `dps` prints it, picked from that list, with the bytes as
 ASCII, or one pointer a row with what it points to, which goes to the view of
 that object, method, module or thread, and the bytes the dump does not hold, as
 `??`, with why. Buttons move to the previous and next 256 bytes, and the range
-saves to a file as an object does. An object's Raw bytes, a frame's stack
+saves to a file as an object does. An object's Raw bytes, in the expert view, a frame's stack
 pointer, and the stack address of a frame's argument or local open it too. In the IL of a
 method, the listing opens and closes each protected block and handler as IL
 assembly does, a clause's range in the list of handlers marks its blocks in the

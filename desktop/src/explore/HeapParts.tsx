@@ -11,7 +11,10 @@ import { objectPlace, PART_WORDS, tabStart, typePlace, type HeapPlace } from './
 
 // Parts that the views of the heap share.
 
-/** Where in the heap the view is, from the list of types down; `type` is the type of the object shown, once known. */
+/**
+ * Where in the heap the view is, from the list of types down; `type` is the type of the object shown, once known. A
+ * view whose heading names it, such as the memory at an address, adds no crumb that would say it again.
+ */
 export function Crumbs({ place, type }: { place: HeapPlace; type: string | null }) {
     return (
         <nav aria-label="Where you are in the heap" className="crumbs small">
@@ -33,12 +36,6 @@ export function Crumbs({ place, type }: { place: HeapPlace; type: string | null 
                 {place.kind === 'object' && (
                     <li aria-current="page">
                         <span className="mono">{place.address}</span>
-                    </li>
-                )}
-                {place.kind === 'whatif' && <li aria-current="page">What a fix would free</li>}
-                {place.kind === 'memory' && (
-                    <li aria-current="page">
-                        Memory at <span className="mono">{place.address}</span>
                     </li>
                 )}
                 {place.kind === 'compare' && (

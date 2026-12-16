@@ -79,9 +79,11 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                 {frames.items.some((f) => f.kind !== 'native') && (
                     <>
                         {' '}
-                        Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source. Under a frame are{' '}
-                        {report.variablesNote === null && 'its arguments and locals, with their values where it stands, and '}the objects it keeps alive: the
-                        references in its stack slots and registers, which the garbage collector counts as roots.
+                        {expert
+                            ? 'Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source.'
+                            : 'Each frame says where it is: its line of source when the module’s PDB is found, otherwise its offset in the method’s IL.'}{' '}
+                        Under a frame are {report.variablesNote === null && 'its arguments and locals, with their values where it stands, and '}the objects it
+                        keeps alive: the references in its stack slots and registers, which the garbage collector counts as roots.
                     </>
                 )}
                 {frames.items.some((f) => f.kind === 'native') && (
@@ -246,7 +248,7 @@ export const calleeOf = (frames: readonly StackFrame[], frame: StackFrame): Stac
 
 function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: StackFrame | null; user: boolean; locks: ThreadLocks }) {
     const expert = useExpert();
-    const where = whereWords(frame, callee);
+    const where = whereWords(frame, callee, expert);
     const methodDesc = frame.method?.methodDesc ?? null;
     return (
         <li className={user ? 'user' : undefined}>
@@ -288,8 +290,11 @@ function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: Stac
  */
 export const frameTitle = (frame: StackFrame, expert: boolean): string => methodTitle(frame.name, frame.method?.signature ?? null, expert);
 
-/** Where a frame is in its method's IL and source, and the call it is in, in words; empty for a runtime frame, which runs no IL. */
-export function whereWords(frame: StackFrame, callee: StackFrame | null = null): string {
+/**
+ * Where a frame is in its method's IL and source, and the call it is in, in words; empty for a runtime frame, which runs
+ * no IL. Outside the expert view a source line says where without the IL offset.
+ */
+export function whereWords(frame: StackFrame, callee: StackFrame | null = null, expert = true): string {
     if (frame.kind !== 'managed') {
         return '';
     }
@@ -306,7 +311,8 @@ export function whereWords(frame: StackFrame, callee: StackFrame | null = null):
                   : 'At an IL offset that is not known';
     const call = callee === null ? '' : `, in its call to ${shortName(callee.name)}`;
     if (frame.source !== null) {
-        return `${il}, line ${String(frame.source.line)} of ${frame.source.file}${call}.`;
+        const line = `line ${String(frame.source.line)} of ${frame.source.file}`;
+        return expert ? `${il}, ${line}${call}.` : `At ${line}${call}.`;
     }
 
     // Why a module has no PDB is said once for the stack, under sourceNotes.

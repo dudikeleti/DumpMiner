@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AnalysisReport } from '../host/protocol';
 import golden from '../../../tests/golden/1.0/analysis-report.json';
 import { setExpert } from '../app/expert';
-import { EvidenceBody, hasBody, lockSos, RestOfFinding, whereItStopped } from './Evidence';
+import { EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
 import { textOf } from '../testing/text';
 
 type Evidence = AnalysisReport['evidence'][string];
@@ -163,6 +163,23 @@ describe('a counter', () => {
         const said = { ...counter, title: '64.0 MiB in Shop.Cache' };
         expect(hasBody(said)).toBe(false);
         expect(renderToStaticMarkup(<EvidenceBody evidence={said} />)).toBe('');
+    });
+
+    it('takes its value as said only as a whole number of the title, not as part of another', () => {
+        const two = { ...counter, unit: 'count', value: 2 } as typeof counter;
+        const titled = (title: string) => ({ ...two, title });
+        // As the thread pool starvation check words it: 200 holds a 2, but does not say it.
+        const pool = titled('Times the thread pool raised its thread count because threads blocked on tasks, among the last 200 changes it logged');
+        expect(statesValue(pool)).toBe(false);
+        expect(hasBody(pool)).toBe(true);
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={pool} />))).toBe('2');
+        for (const title of ['2 threads wait', 'Waiting threads: 2', 'Waiting threads: 2.', 'The 2, of 9']) {
+            expect(statesValue(titled(title)), title).toBe(true);
+        }
+
+        for (const title of ['12 threads wait', '2.5 seconds', '2,000 objects', 'A 25% share', 'v1.2']) {
+            expect(statesValue(titled(title)), title).toBe(false);
+        }
     });
 });
 

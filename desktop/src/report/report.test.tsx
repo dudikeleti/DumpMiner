@@ -254,6 +254,20 @@ describe('Report', () => {
         expect(text).not.toContain('Ruled out');
     });
 
+    it('does not count again the checks an inconclusive verdict counts', () => {
+        const report = sample();
+        Object.assign(report.verdict, {
+            kind: 'inconclusive',
+            findingIds: [],
+            text: 'Inconclusive. No known problem was found, but 4 of 8 checks could not decide, so their problems may be present.',
+        });
+        Object.assign(report, { findings: [], links: [] });
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text).toContain('Partial, as the verdict says: what was found is real; what was not found is not ruled out.');
+        expect(text).not.toContain('could not finish or decide');
+        expect(text.match(/4 of 8 checks/g)).toHaveLength(1);
+    });
+
     it('says that the checks cover only one runtime when another could not be read', () => {
         const report = sample();
         report.rules = report.rules.map((r) => ({ ...r, outcome: r.outcome === 'found' ? 'found' : 'ruled-out', reasonCode: null }));

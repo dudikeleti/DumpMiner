@@ -4,13 +4,13 @@ import { useExpert } from '../app/expert';
 import type { DecompileReport, ILInstruction, ILToNative, MethodReport, NativeInstruction } from '../host/protocol';
 import { Sos } from '../report/Evidence';
 import { count, plural, shortName } from '../report/format';
-import { Answered, Incomplete } from './Answered';
+import { Answered, Incomplete, NOT_FOUND } from './Answered';
 import { ilLabel, SHOWN, sourceOf } from './il';
 import { IL, type ILMark } from './ILView';
 import { JitView } from './JitView';
 import { useAnswer, useExplorer, useKept } from './context';
 import { lexCSharp, type CSharpKind } from './csharp';
-import { ask } from './explore-session';
+import { ask, type Answer } from './explore-session';
 import { MethodLink, PlaceLink } from './links';
 import { codePlace, isAddress } from './places';
 import { Breakable } from '../report/Breakable';
@@ -34,7 +34,6 @@ const OFFERED = 20;
 
 function CodeStart() {
     const explorer = useExplorer();
-    const [text, setText] = useState('');
     const opened = explorer?.session?.openedMethods() ?? [];
     return (
         <>
@@ -55,24 +54,40 @@ function CodeStart() {
                 </>
             )}
             <Running />
-            <Form
-                className="code-open"
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    const target = text.trim();
-                    if (target !== '') {
-                        explorer?.go(codePlace(target));
-                    }
-                }}
-            >
-                <TextField value={text} onChange={setText}>
-                    <Label>Or paste a method's address, or a type's full name for the type's C#</Label>
-                    <Input className="react-aria-Input mono" />
-                </TextField>
-                <Button type="submit">Open</Button>
-            </Form>
+            <CodeOpen label="Or paste a method's address, or a type's full name for the type's C#" initial="" />
         </>
     );
+}
+
+/** The field that opens a method or a type by what the user types. */
+function CodeOpen({ label, initial }: { label: string; initial: string }) {
+    const explorer = useExplorer();
+    const [text, setText] = useState(initial);
+    return (
+        <Form
+            className="code-open"
+            onSubmit={(event) => {
+                event.preventDefault();
+                const target = text.trim();
+                if (target !== '') {
+                    explorer?.go(codePlace(target));
+                }
+            }}
+        >
+            <TextField value={text} onChange={setText}>
+                <Label>{label}</Label>
+                <Input className="react-aria-Input mono" />
+            </TextField>
+            <Button type="submit">Open</Button>
+        </Form>
+    );
+}
+
+/** After a method or type the dump does not have, the text that named it, to correct it. */
+function Correct({ target, failed }: { target: string; failed: Answer<unknown> }) {
+    return failed.status === 'failed' && NOT_FOUND.has(failed.code ?? '') ? (
+        <CodeOpen key={target} label="Correct the address or the name, or paste another" initial={target} />
+    ) : null;
 }
 
 /** The method each distinct stack was running, innermost managed frame first, as the threads report groups them. */
@@ -116,9 +131,12 @@ function MethodCode({ address }: { address: string }) {
     const query = ask.method(address);
     const answer = useAnswer(explorer?.session ?? null, query);
     return (
-        <Answered answer={answer} query={query} doing="Reading the method">
-            {(report) => <Method key={address} report={report} address={address} />}
-        </Answered>
+        <>
+            <Answered answer={answer} query={query} doing="Reading the method">
+                {(report) => <Method key={address} report={report} address={address} />}
+            </Answered>
+            <Correct target={address} failed={answer} />
+        </>
     );
 }
 
@@ -433,9 +451,12 @@ function CSharp({ target, method = false, frame = null }: { target: string; meth
     const query = ask.decompile(target);
     const answer = useAnswer(explorer?.session ?? null, query);
     return (
-        <Answered answer={answer} query={query} doing="Decompiling">
-            {(report) => <Decompiled report={report} method={method} frame={frame} />}
-        </Answered>
+        <>
+            <Answered answer={answer} query={query} doing="Decompiling">
+                {(report) => <Decompiled report={report} method={method} frame={frame} />}
+            </Answered>
+            {!method && <Correct target={target} failed={answer} />}
+        </>
     );
 }
 

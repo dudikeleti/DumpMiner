@@ -272,6 +272,18 @@ function PartialBanner({ report }: { report: AnalysisReport }) {
     const undecided = report.rules.filter((r) => UNDECIDED.includes(r.outcome));
     // A runtime that could not be read makes a report partial even when every check decided; the verdict names it.
     const unread = report.dump.runtimes.filter((runtime) => runtime.error !== null).length;
+    // An inconclusive verdict already counts the checks that could not decide; the banner does not count them again.
+    if (report.verdict.kind === 'inconclusive' && unread === 0 && report.verdict.text.includes(` of ${String(report.rules.length)} checks `)) {
+        return (
+            <div className="banner" role="note">
+                <p>
+                    <b>{report.status === 'partial' ? 'Partial' : 'Failed'}</b>, as the verdict says: what was found is real; what was not found is not ruled
+                    out.
+                </p>
+            </div>
+        );
+    }
+
     return (
         <div className="banner" role="note">
             <p>

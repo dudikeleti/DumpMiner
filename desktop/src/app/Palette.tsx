@@ -78,7 +78,7 @@ export function Palette({
                 <Dialog aria-label="Go to">
                     <Autocomplete inputValue={query} onInputChange={setQuery}>
                         <SearchField aria-label="Go to a view, evidence, a thread, a type or an address" autoFocus>
-                            <Input placeholder="Go to a view, evidence, a thread, a type or an address…" />
+                            <Input placeholder="Go to a view, thread, type or address…" />
                         </SearchField>
                         {/* The list scrolls when it is long: Tab reaches it, so the keyboard can scroll it as well as move through it from the field. */}
                         <div className="palette-items" tabIndex={0} role="group" aria-label="Places and actions">
