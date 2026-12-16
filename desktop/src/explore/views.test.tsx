@@ -1429,7 +1429,9 @@ describe('HeapView', () => {
 
     it('lists the finalizer queue, the handles and the segments', async () => {
         const { text } = await explorer([ask.finalizer(0), ask.handles(0), ask.segments()]);
-        expect(text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).toMatch(/(Nothing waits for the finalizer thread|wait for the finalizer thread)/);
+        const queue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
+        expect(queue).toMatch(/(Nothing waits for the finalizer thread|wait for the finalizer thread)/);
+        expect(queue).toContain('NativeBuffer10,0000234.4 KiB');
         expect(finalizerVerdict(0, 44)).toBe(
             'Nothing waits for the finalizer thread: no object is ready. 44 objects are registered, which is normal, not a backlog.',
         );
@@ -1442,6 +1444,8 @@ describe('HeapView', () => {
         expect(expertHandles).toContain('HandleKindObject addressSizeType');
         expect(expertHandles).toContain('0x7f74afb413c8dependent Dependent0x7f679dc03a1048Shop.Session keeps Shop.SessionState alive');
         expect(expertHandles).toContain('gchandles');
+        // Exact, as finalizequeue prints them.
+        expect(text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).toContain('Shop.NativeBuffer10,0000240,000');
         setExpert(false);
         expect(text(<HeapView place={{ kind: 'segments' }} />)).toMatch(/The (server|workstation) garbage collector, with \d+ heaps?/);
     });
@@ -2664,6 +2668,8 @@ describe('RuntimeView', () => {
         expect(render(<Domains />)).toContain('<details><summary>Show the domains and their loader heaps</summary>');
         setExpert(true);
         expect(render(<Domains />)).not.toContain('<details><summary>Show the domains');
+        // Exact, as eeheap -loader prints them.
+        expect(text(<Domains />)).toContain('All of them3135,16816,384');
     });
 
     it('offers to compare an object with the objects opened, those of its type first, and with the other objects of its type', async () => {
