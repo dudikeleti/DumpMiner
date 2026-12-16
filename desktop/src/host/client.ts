@@ -25,6 +25,7 @@ import {
     type Investigation,
     type LockReport,
     type MemoryParams,
+    type MemoryReadReport,
     type MemoryReport,
     type MetadataParams,
     type MetadataReport,
@@ -60,9 +61,11 @@ import {
     type RootsParams,
     type RuleCatalog,
     type SaveModulesParams,
+    type SaveMemoryParams,
     type SaveObjectParams,
     type DumpFolder,
     type SegmentReport,
+    type ReadMemoryParams,
     type ReproduceParams,
     type ReproduceReport,
     type StackParams,
@@ -327,6 +330,11 @@ export class HostClient {
         return this.#request<WhatIsReport>(Methods.whatis, params, signal).result;
     }
 
+    /** A range of the open dump's memory, with what its pointers point to and the bytes the dump does not hold. */
+    readMemory(params: ReadMemoryParams, signal?: AbortSignal): Promise<MemoryReadReport> {
+        return this.#request<MemoryReadReport>(Methods.readMemory, params, signal).result;
+    }
+
     /** The open dump's GC handles, every one counted by kind. */
     handles(params: HandlesParams, signal?: AbortSignal): Promise<HandleReport> {
         return this.#request<HandleReport>(Methods.handles, params, signal).result;
@@ -371,6 +379,11 @@ export class HostClient {
     /** Writes one object into a new file, in a folder for the dump inside the one the user chose. */
     saveObject(params: SaveObjectParams, signal?: AbortSignal): Promise<ObjectReport> {
         return this.#request<ObjectReport>(Methods.saveObject, params, signal).result;
+    }
+
+    /** Writes a range of memory into a new file, in the dump's folder of saved objects inside the one the user chose. */
+    saveMemory(params: SaveMemoryParams, signal?: AbortSignal): Promise<MemoryReadReport> {
+        return this.#request<MemoryReadReport>(Methods.saveMemory, params, signal).result;
     }
 
     /** The other dumps in the folder of an open dump, so the page offers them instead of asking for paths. */

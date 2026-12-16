@@ -84,6 +84,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 Define("extract_modules", "Write modules as files",
                     "Write modules of an open dump as files, such as the program's own assemblies to decompile them or check their version. Each module is rebuilt from the dump's memory; when the dump lacks some of its pages, a file of the same build is taken from this machine, the symbol cache or a symbol server, else the missing pages are written as zeros and counted. A file rebuilt from a loaded image lacks its signature, and the parts of a native or ahead-of-time compiled image that the process writes hold the process's values (dataWrittenByProcess). Each call writes into a new folder inside the folder the user started the server with (--write-files-to), and never replaces a file. The result names that folder and the files without their paths unless the user started the server with --include-paths.",
                     McpArgumentsContext.Default.ExtractModulesArguments, McpSchemas.ExtractedModules, openWorld: online, ExtractModulesAsync) with { WritesFiles = true },
+                Define("save_memory", "Save a range of memory to a file",
+                    "Write a range of an open dump's memory, from an address for a number of bytes (1 to 65536), to a file, exactly as the process held it, such as a native buffer, a structure the runtime keeps or the bytes around an object. A range the dump does not hold whole is not saved unless fillUnreadable writes zeros for the missing bytes, which the result counts. The bytes are the process's data, so a range is saved only when the user also started the server with --include-object-contents. The file goes into the folder for the dump that save_object uses, inside the folder the user started the server with (--write-files-to), named after the address and length, and never replaces a file. The result names the file without its path unless the user started the server with --include-paths.",
+                    McpArgumentsContext.Default.SaveMemoryArguments, McpSchemas.SavedMemoryView, openWorld: online, SaveMemoryAsync) with { WritesFiles = true },
                 Define("save_object", "Save an object to a file",
                     "Write one object of an open dump's heap to a file, such as a byte array that holds a file, an image or a message, or a long string: a string's text as UTF-8, the elements of an array of numbers, characters or Booleans as they are in memory, or any other object as the heap stores it (raw does that for strings and arrays too). Strings and such arrays are the process's data, so they are saved only when the user also started the server with --include-object-contents. The file goes into a folder for the dump inside the folder the user started the server with (--write-files-to), named after the object's address and type, and never replaces a file. The result names the file without its path unless the user started the server with --include-paths.",
                     McpArgumentsContext.Default.SaveObjectArguments, McpSchemas.SavedObjectView, openWorld: online, SaveObjectAsync) with { WritesFiles = true },
@@ -115,6 +118,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("what_is", "Find what an address or a metadata token is",
                 "Find what an address or a metadata token is in an open dump, such as an address from a log, a native debugger or a crash report: the object at it or the object, field or array element it is inside, free space of the heap, a method table, a method descriptor, a method's native code with the offset into it, a module's image with the offset into it, the runtime's record of a module, domain or thread, a thread's stack, a GC handle, or a loader heap; one value can be several of these, the most specific first. A metadata token (0x02... type, 0x04... field, 0x06... method) is looked up in every module that defines it, the program's own first, or in the one module given as App.dll!0x06000002, with the type, field or method it names and its method table or method descriptor when the runtime loaded it.",
                 McpArgumentsContext.Default.WhatIsArguments, McpSchemas.WhatIsView, openWorld: online, WhatIsAsync),
+            Define("read_memory", "Read a range of memory, as db, dd, dq and dps print it",
+                "Read a range of an open dump's memory from an address, 1 to 65536 bytes (64 KiB, default 128): as bytes with their ASCII (as WinDbg's db), words (dw), dwords (dd), qwords (dq), or pointers, one a row with what each points to (dps): an object or a field or element inside one, a method table, a method descriptor, a method's native code with the offset into it, a module's image with the offset, a thread's stack, a GC handle or a loader heap, as what_is names them. Also says what the first address is, and which bytes the dump does not hold and why (a heap dump leaves out most of the images of modules), never as zeros. Use it to follow a pointer that is no object, to read a frame's stack slots from its stackPointer, or a native structure. The values and ASCII are the process's data, withheld unless the user started the server with --include-object-contents, but for pointers that something of the dump is at. Rows are paged.",
+                McpArgumentsContext.Default.ReadMemoryArguments, McpSchemas.MemoryReadView, openWorld: online, ReadMemoryAsync),
             Define("list_exceptions", "List the exceptions on the heap",
                 "List the exception objects on an open dump's heap, also those no rule reported: those threads are throwing first, then live ones, then garbage, each with its type, HRESULT, throw site, the number of frames it was thrown through and its inner exception, with every exception counted by type. Messages are withheld unless the user started the server with --include-exception-messages. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListExceptionsArguments, McpSchemas.ExceptionListView, openWorld: online, ListExceptionsAsync),
@@ -458,7 +464,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 string path;
                 try
                 {
-                    string folder = ObjectFolder(dump);
+                    string folder = ObjectFolder(dump, root);
                     Directory.CreateDirectory(folder);
                     path = ObjectFile.NewPath(folder, heapObject.Address, heapObject.Type, ObjectFile.ContentOf(heapObject.Type, elementType, arguments.Raw));
                 }
@@ -484,10 +490,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next = [],
         };
         return Success(document, McpJsonContext.Default.SavedObjectView, redactor);
-
-        // One folder per open dump, made on its first save, so files of dumps with the same name stay apart.
-        string ObjectFolder(RegisteredDump dump) => _objectFolders.GetOrAdd(dump.Handle, _ => OutputFolder.Create(root, dump.Path, "objects"));
     }
+
+    // One folder per open dump for the objects and ranges of memory it saves, made on its first save, so files of dumps
+    // with the same name stay apart.
+    private string ObjectFolder(RegisteredDump dump, string root) => _objectFolders.GetOrAdd(dump.Handle, _ => OutputFolder.Create(root, dump.Path, "objects"));
 
     private async Task<ToolResult> ListThreadsAsync(ListThreadsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
@@ -755,6 +762,114 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next = [.. report.Meanings.Select(m => NextOf(m, arguments.Handle)).OfType<NextCall>().DistinctBy(static n => $"{n.Tool} {n.Arguments.ToJsonString()}").Take(3)],
         };
         return Success(document, McpJsonContext.Default.WhatIsView, redactor);
+    }
+
+    private async Task<ToolResult> ReadMemoryAsync(ReadMemoryArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string address = AddressOf(arguments.Address);
+        int length = arguments.Length;
+        int maxItems = arguments.MaxItems;
+        if (arguments.Unit == MemoryUnit.Unknown)
+        {
+            throw new ArgumentException("unit must be bytes, words, dwords, qwords or pointers.");
+        }
+
+        string query = $"read_memory\n{arguments.Handle}\n{address}\n{length}\n{AnalysisJsonContext.Wire(arguments.Unit)}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new MemoryReadRequest { Address = address, Length = length, Unit = arguments.Unit };
+        MemoryReadReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.ReadMemory, request, EngineJsonContext.Default.MemoryReadRequest, AnalysisJsonContext.Default.MemoryReadReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        MemoryRow[] rows = [.. report.Rows.Skip(offset).Take(maxItems)];
+        Page position = Paging.PageOf(report.Rows.Count, offset, rows.Length, query);
+
+        // The symbols of this page's values, and those values as the rows write them.
+        Dictionary<ulong, MemorySymbol> byValue = (report.Symbols ?? []).ToDictionary(static s => ulong.Parse(s.Value.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture));
+        string[] pageValues = [.. rows.SelectMany(static r => r.Values).OfType<string>().Distinct(StringComparer.Ordinal)];
+        string[] named = [.. pageValues.Where(v => byValue.ContainsKey(ulong.Parse(v, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture)))];
+        MemorySymbol[]? symbols = report.Symbols is null ? null : [.. named.Select(v => byValue[ulong.Parse(v, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture)]).DistinctBy(static s => s.Value)];
+        var redactor = Redactor();
+        ulong end = ulong.Parse(report.Address.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture) + (ulong)report.Length;
+        var document = new MemoryReadView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Address = report.Address,
+            Length = report.Length,
+            Unit = report.Unit,
+            UnitSize = report.UnitSize,
+            HeldBytes = report.HeldBytes,
+            Meanings = redactor.Meanings(report.Meanings),
+            Page = position,
+            Rows = redactor.Rows(rows, named),
+            Unreadable = report.Unreadable,
+            Symbols = symbols is null ? null : [.. symbols.Select(s => s with { Meanings = redactor.Meanings(s.Meanings) })],
+            Notes = report.Notes,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                position.NextCursor is { } cursor
+                    ? Next("read_memory", arguments.Handle, "More rows follow.", ("address", address), ("length", length), ("unit", AnalysisJsonContext.Wire(arguments.Unit)), ("cursor", cursor), ("maxItems", maxItems))
+                    : Next("read_memory", arguments.Handle, "The bytes that follow the range.", ("address", string.Create(CultureInfo.InvariantCulture, $"0x{end:x}")), ("length", length), ("unit", AnalysisJsonContext.Wire(arguments.Unit))),
+                .. report.Meanings.Select(m => NextOf(m, arguments.Handle)).OfType<NextCall>().Take(1),
+                .. (symbols ?? []).SelectMany(static s => s.Meanings.Take(1)).Select(m => NextOf(m, arguments.Handle)).OfType<NextCall>()
+                    .DistinctBy(static n => $"{n.Tool} {n.Arguments.ToJsonString()}").Take(2),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.MemoryReadView, redactor);
+    }
+
+    private async Task<ToolResult> SaveMemoryAsync(SaveMemoryArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string root = _settings.WriteFilesTo ?? throw new InvalidOperationException("save_memory is only offered with --write-files-to.");
+        string address = AddressOf(arguments.Address);
+        int length = arguments.Length;
+        if (!_settings.IncludeObjectContents)
+        {
+            throw new EngineException(new ErrorDetail
+            {
+                Code = ErrorCode.InvalidArguments,
+                Message = "A range of memory holds the process's data, whose contents this server withholds, so it was not saved.",
+                Hint = "The user can allow the process's data with --include-object-contents when starting the server.",
+            });
+        }
+
+        MemoryReadReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (dump, engine, budget) =>
+            {
+                string path;
+                try
+                {
+                    string folder = ObjectFolder(dump, root);
+                    Directory.CreateDirectory(folder);
+                    path = MemoryReadReport.NewPath(folder, address, length);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new EngineException(new ErrorDetail { Code = ErrorCode.OutputNotWritable, Message = $"Cannot create a folder in {root}: {ex.Message}", Hint = "The user can choose another folder with --write-files-to when starting the server." });
+                }
+
+                var request = new MemoryReadRequest { Address = address, Length = length, Save = new MemorySave { Path = path, FillUnreadable = arguments.FillUnreadable } };
+                return engine.RequestAsync(EngineProtocol.ReadMemory, request, EngineJsonContext.Default.MemoryReadRequest, AnalysisJsonContext.Default.MemoryReadReport, null, budget.Token);
+            },
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        var document = new SavedMemoryView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Address = report.Address,
+            Length = report.Length,
+            Unreadable = report.Unreadable,
+            Saved = redactor.Saved(report.Saved!),
+            Redactions = redactor.Redactions,
+            Next = [],
+        };
+        return Success(document, McpJsonContext.Default.SavedMemoryView, redactor);
     }
 
     // The call that reads more of what a value is.

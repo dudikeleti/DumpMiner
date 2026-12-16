@@ -43,6 +43,7 @@ public sealed class DocumentCompatibilityTests
         ["rule-catalog"] = AnalysisJsonContext.Default.RuleCatalog,
         ["runtime-report"] = AnalysisJsonContext.Default.RuntimeReport,
         ["whatis-report"] = AnalysisJsonContext.Default.WhatIsReport,
+        ["memory-read-report"] = AnalysisJsonContext.Default.MemoryReadReport,
         ["threadpool-report"] = AnalysisJsonContext.Default.ThreadPoolReport,
         ["timer-report"] = AnalysisJsonContext.Default.TimerReport,
         ["async-report"] = AnalysisJsonContext.Default.AsyncReport,

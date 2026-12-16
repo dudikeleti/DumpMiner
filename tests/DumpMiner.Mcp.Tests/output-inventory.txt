@@ -349,6 +349,25 @@ MemoryCategoryNode.count                 generated
 MemoryCategoryNode.freeBytes             generated
 MemoryCategoryNode.missingBytes          generated
 MemoryCategoryNode.writtenBytes          generated
+MemoryGap.description                    generated-text
+MemoryGap.length                         generated
+MemoryGap.reason                         generated
+MemoryGap.start                          generated
+MemoryReadView.address                   generated        # the address the caller gave
+MemoryReadView.handle                    generated
+MemoryReadView.heldBytes                 generated
+MemoryReadView.length                    generated
+MemoryReadView.notes                     generated-text
+MemoryReadView.reasonCode                generated
+MemoryReadView.schemaVersion             generated
+MemoryReadView.status                    generated
+MemoryReadView.unit                      generated
+MemoryReadView.unitSize                  generated
+MemoryRow.address                        generated
+MemoryRow.text                           dump-contents    # the bytes as ASCII; withheld unless --include-object-contents
+MemoryRow.values                         dump-contents    # withheld unless --include-object-contents, but for pointers that something of the dump is at
+MemorySymbol.label                       generated-text
+MemorySymbol.value                       dump-name        # a pointer that something of the dump is at
 MemoryTotals.committedBytes              generated
 MemoryTotals.privateBytes                generated
 MemoryTotals.reservedBytes               generated
@@ -726,6 +745,13 @@ SandboxInfo.otherProcesses               generated
 SandboxInfo.realClock                    generated
 SandboxInfo.timeLimitSeconds             generated
 SandboxInfo.unavailable                  generated-text
+SavedMemory.bytes                        generated
+SavedMemory.filledBytes                  generated
+SavedMemory.path                         path             # the file written; its name unless --include-paths
+SavedMemoryView.address                  generated        # the address the caller gave
+SavedMemoryView.handle                   generated
+SavedMemoryView.length                   generated
+SavedMemoryView.schemaVersion            generated
 SavedObject.bytes                        generated
 SavedObject.content                      generated
 SavedObject.path                         path             # the file written; its name unless --include-paths

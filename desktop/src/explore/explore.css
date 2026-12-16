@@ -513,3 +513,8 @@ table.frame-variable-table thead th {
     font-weight: inherit;
     white-space: nowrap;
 }
+
+/* A row of memory keeps its values on one line, as a debugger prints them; the grid scrolls inside its region. */
+table.memory-grid td.values {
+    white-space: pre;
+}

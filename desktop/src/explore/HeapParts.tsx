@@ -32,6 +32,11 @@ export function Crumbs({ place, type }: { place: HeapPlace; type: string | null 
                     </li>
                 )}
                 {place.kind === 'whatif' && <li aria-current="page">What a fix would free</li>}
+                {place.kind === 'memory' && (
+                    <li aria-current="page">
+                        Memory at <span className="mono">{place.address}</span>
+                    </li>
+                )}
                 {place.kind === 'compare' && (
                     <>
                         <li>

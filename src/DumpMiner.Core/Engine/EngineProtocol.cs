@@ -198,6 +198,15 @@ public static class EngineProtocol
     public const string WhatIs = "whatis";
 
     /// <summary>
+    /// Reads a range of the open dump's memory, as a debugger's db, dw, dd, dq and dps print it: <see cref="MemoryReadRequest"/>
+    /// in, <see cref="MemoryReadReport"/> out. A length out of range fails with invalid parameters. With
+    /// <see cref="MemoryReadRequest.Save"/>, a range the dump does not hold whole fails with
+    /// <see cref="ErrorCode.InvalidArguments"/> unless filling is asked for, and a file that exists or cannot be written
+    /// with <see cref="ErrorCode.OutputNotWritable"/>; nothing is written then.
+    /// </summary>
+    public const string ReadMemory = "read-memory";
+
+    /// <summary>
     /// Counts the open dump's live objects by type, and by owner, for a host to compare with other dumps:
     /// <see cref="CensusRequest"/> in, <see cref="HeapCensus"/> out. Its JSON passes only between processes of one build.
     /// The first request walks the heap, and so does the first one with owners after one without; every other request
@@ -429,6 +438,22 @@ public sealed record WhatIsRequest
     public required string Value { get; init; }
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.ReadMemory"/>.</summary>
+public sealed record MemoryReadRequest
+{
+    /// <summary>The first address to read: <c>0x</c> and up to 16 hexadecimal digits.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Bytes to read, from 1 to <see cref="MemoryReadReport.MaxLength"/>; rounded up to whole values of <see cref="Unit"/>.</summary>
+    public int Length { get; init; } = MemoryReadReport.DefaultLength;
+
+    /// <summary>How to show the bytes.</summary>
+    public MemoryUnit Unit { get; init; } = MemoryUnit.Bytes;
+
+    /// <summary>Where to save the bytes read, a full path to a file that does not exist; null to save nothing.</summary>
+    public MemorySave? Save { get; init; }
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.Metadata"/>.</summary>
 public sealed record MetadataRequest
 {
@@ -581,6 +606,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(MetadataRequest))]
 [JsonSerializable(typeof(RuntimeRequest))]
 [JsonSerializable(typeof(WhatIsRequest))]
+[JsonSerializable(typeof(MemoryReadRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(ReferrersRequest))]
 [JsonSerializable(typeof(RetainedOptions))]

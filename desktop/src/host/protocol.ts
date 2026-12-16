@@ -11,6 +11,7 @@ import type { FinalizerQueueReport } from '../generated/finalizer-queue-report';
 import type { HandleReport } from '../generated/handle-report';
 import type { Investigation } from '../generated/investigation';
 import type { LockReport } from '../generated/lock-report';
+import type { MemoryReadReport } from '../generated/memory-read-report';
 import type { MemoryReport } from '../generated/memory-report';
 import type { MetadataReport } from '../generated/metadata-report';
 import type { MethodReport } from '../generated/method-report';
@@ -34,7 +35,7 @@ import type { TimerReport } from '../generated/timer-report';
 import type { AsyncReport } from '../generated/async-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '16';
+export const PROTOCOL_VERSION = '17';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -51,7 +52,8 @@ export type {
     SegmentReport,
     StackReport,
 };
-export type { MetadataReport, ReproduceReport, WhatIsReport };
+export type { MemoryReadReport, MetadataReport, ReproduceReport, WhatIsReport };
+export type MemoryUnit = MemoryReadReport['unit'];
 export type { AsyncReport, ThreadPoolReport, TimerReport };
 export type QueuedWorkItem = NonNullable<ThreadPoolReport['workItems']>['items'][number];
 export type QueuedTimer = NonNullable<TimerReport['timers']>['items'][number];
@@ -243,6 +245,17 @@ export interface WhatIsParams {
     value: string;
 }
 
+/** Parameters of the engine's `read-memory` method on an open dump. */
+export interface ReadMemoryParams {
+    handle: string;
+    /** The first address to read (`0x…`). */
+    address: string;
+    /** Bytes to read, 1 to 65536; 128 when left out. Rounded up to whole values of `unit`. */
+    length?: number;
+    /** How to show the bytes; `bytes` when left out. */
+    unit?: MemoryUnit;
+}
+
 /** Parameters of the engine's `handles` method on an open dump. */
 export interface HandlesParams {
     handle: string;
@@ -325,6 +338,18 @@ export interface SaveObjectParams {
     folder: string;
     /** Write the object as the heap stores it, also a string or an array. */
     raw?: boolean;
+}
+
+/** Parameters of the host's `saveMemory` method. */
+export interface SaveMemoryParams {
+    handle: string;
+    address: string;
+    /** Bytes to save, 1 to 65536. */
+    length: number;
+    /** The full path of the folder the user chose; the file goes into the dump's folder of saved objects inside it. */
+    folder: string;
+    /** Write zeros for the bytes the dump does not hold, which the result counts; else such a range is refused. */
+    fillUnreadable?: boolean;
 }
 
 /** Parameters of the host's `reproduce` method. */
@@ -536,6 +561,7 @@ export const Methods = {
     ask: 'ask',
     saveModules: 'saveModules',
     saveObject: 'saveObject',
+    saveMemory: 'saveMemory',
     dumpsBeside: 'dumpsBeside',
     reproduce: 'reproduce',
     models: 'models',
@@ -563,6 +589,7 @@ export const Methods = {
     metadata: 'metadata',
     runtime: 'runtime',
     whatis: 'whatis',
+    readMemory: 'read-memory',
     roots: 'roots',
     referrers: 'referrers',
     whatif: 'whatif',

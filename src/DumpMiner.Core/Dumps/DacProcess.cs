@@ -480,6 +480,39 @@ internal sealed unsafe class DacProcess : IDisposable
     }
 
     /// <summary>
+    /// The method descriptor that ClrMD finds for the instruction at <paramref name="address"/>: that of the managed code
+    /// the runtime maps there (<paramref name="inCode"/> true), else that of the stub there; 0 when neither is.
+    /// </summary>
+    public ulong MethodDescAt(ulong address, out bool inCode)
+    {
+        inCode = false;
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return 0;
+            }
+
+            try
+            {
+                ulong methodDesc;
+                if (((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)sos)[GetMethodDescPtrFromIP])(sos, address, &methodDesc) == S_OK && methodDesc != 0)
+                {
+                    inCode = true;
+                    return methodDesc;
+                }
+
+                CodeHeader header;
+                return ((delegate* unmanaged<nint, ulong, CodeHeader*, int>)(*(nint**)sos)[GetCodeHeaderData])(sos, address, &header) >= 0 ? header.MethodDesc : 0;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
     /// The header the runtime keeps of the native code that holds the instruction at <paramref name="address"/>: where
     /// the code is, how it was made and where its GC information is; null when no managed method's code holds it.
     /// </summary>

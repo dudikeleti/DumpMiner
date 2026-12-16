@@ -45,6 +45,7 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(SegmentReport))]
 [JsonSerializable(typeof(RuntimeReport))]
 [JsonSerializable(typeof(WhatIsReport))]
+[JsonSerializable(typeof(MemoryReadReport))]
 [JsonSerializable(typeof(ExceptionListReport))]
 [JsonSerializable(typeof(ThreadPoolReport))]
 [JsonSerializable(typeof(TimerReport))]

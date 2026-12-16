@@ -121,7 +121,8 @@ without claiming more than the evidence shows.
    `--write-files-to`, `extract_modules(handle, names)` writes modules as
    files, such as the program's own assemblies to decompile elsewhere, and
    `save_object(handle, address)` writes one object, such as a byte array
-   that holds a file, to a file; tell the user the folder the result names. `get_metadata(handle, target)` with a
+   that holds a file, to a file, and `save_memory(handle, address, length)` a
+   range of memory; tell the user the folder the result names. `get_metadata(handle, target)` with a
    module's file name lists its references and types, and with a type's full
    name its members with their tokens, C# declarations and attributes, and
    which methods the runtime compiled. `get_runtime(handle, type)` with a
@@ -132,6 +133,14 @@ without claiming more than the evidence shows.
    what an address from a log or a native debugger is (an object or a field
    inside one, a method table, a method descriptor, native code, a module, a
    stack, a GC handle), or what a metadata token names in each module.
+   `read_memory(handle, address)` reads the memory there, as WinDbg's `db`,
+   `dd`, `dq` or with `unit` `pointers` `dps` prints it, each pointer named as
+   `what_is` names it: use it for a frame's stack slots from its
+   `stackPointer`, a pointer that is no object, or a native structure. A byte
+   the dump does not hold is `null`, never zero, and `unreadable` says why; the
+   values are withheld unless the user started the server with
+   `--include-object-contents`, but for pointers that something of the dump is
+   at.
    `compare_objects(handle, left, right)` says what sets two objects apart:
    two instances of a leaking type field by field, two arrays element by
    element, or two strings by length and first difference. Its `next` calls

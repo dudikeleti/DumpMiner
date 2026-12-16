@@ -171,6 +171,34 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     /// <summary>The saved file reduced to its name, unless paths are included.</summary>
     public SavedObject Saved(SavedObject saved) => includePaths ? saved : saved with { Path = Redaction.FileNameOf(saved.Path) };
 
+    /// <summary>The saved range with its path reduced to the file name, unless paths are included.</summary>
+    public SavedMemory Saved(SavedMemory saved) => includePaths ? saved : saved with { Path = Redaction.FileNameOf(saved.Path) };
+
+    /// <summary>
+    /// The values and text of rows of memory withheld, unless object contents are included: any range can hold strings,
+    /// keys and buffers. A pointer that something of the dump is at stays, as references do elsewhere; a value the dump
+    /// does not hold stays null.
+    /// </summary>
+    public IReadOnlyList<MemoryRow> Rows(IReadOnlyList<MemoryRow> rows, IReadOnlyCollection<string> pointers)
+    {
+        if (includeObjectContents)
+        {
+            return rows;
+        }
+
+        return [.. rows.Select(row =>
+        {
+            string?[] values = [.. row.Values.Select(v => v is null || pointers.Contains(v) ? v : DecompileReport.WithheldString)];
+            if (row.Text is null && values.SequenceEqual(row.Values))
+            {
+                return row;
+            }
+
+            _objectContents++;
+            return row with { Values = values, Text = null };
+        })];
+    }
+
     /// <summary>A folder DumpMiner created, reduced to its name unless paths are included.</summary>
     public string Folder(string path) => includePaths ? path : Redaction.FileNameOf(path);
 

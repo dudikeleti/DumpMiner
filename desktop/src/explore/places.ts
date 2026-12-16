@@ -1,8 +1,10 @@
+import type { MemoryUnit } from '../host/protocol';
 import { shortName } from '../report/format';
 
 /**
- * Where in the heap view the user is: a type's objects, one object, what cutting references would free, or one of the
- * runtime's lists of heap objects: exceptions, the finalizer queue, GC handles, and the heap's segments.
+ * Where in the heap view the user is: a type's objects, one object, what cutting references would free, one of the
+ * runtime's lists of heap objects: exceptions, the finalizer queue, GC handles, and the heap's segments, or a range of
+ * the process's memory.
  */
 export type HeapPlace =
     | { readonly kind: 'types' }
@@ -14,7 +16,9 @@ export type HeapPlace =
     | { readonly kind: 'exceptions'; readonly skip: number }
     | { readonly kind: 'finalizer'; readonly skip: number }
     | { readonly kind: 'handles'; readonly skip: number }
-    | { readonly kind: 'segments' };
+    | { readonly kind: 'segments' }
+    /** The memory from an address on, shown as `unit`. */
+    | { readonly kind: 'memory'; readonly address: string; readonly unit: MemoryUnit };
 
 /** The heap's lists, which the heap view leads to from each of them. */
 export type HeapList = Extract<HeapPlace['kind'], 'types' | 'exceptions' | 'finalizer' | 'handles' | 'segments'>;
@@ -88,6 +92,12 @@ export const objectPlace = (address: string): Place => ({ tab: 'heap', heap: { k
 export const typePlace = (type: string): Place => ({ tab: 'heap', heap: { kind: 'objects', type, skip: 0 } });
 
 export const threadPlace = (thread: number): Place => ({ tab: 'threads', thread });
+
+/** The process's memory from an address on, as bytes unless another unit is given. */
+export const memoryPlace = (address: string, unit: MemoryUnit = 'bytes'): Place => ({
+    tab: 'heap',
+    heap: { kind: 'memory', address: address.toLowerCase(), unit },
+});
 
 export const whatIfPlace = (cuts: readonly string[]): Place => ({ tab: 'heap', heap: { kind: 'whatif', cuts } });
 
@@ -227,6 +237,8 @@ export function describePlace(place: Place): string {
                     return 'the GC handles';
                 case 'segments':
                     return "the heap's segments";
+                case 'memory':
+                    return `the memory at ${place.heap.address}`;
             }
     }
 }

@@ -22,6 +22,7 @@ import goldenComparison from '../../../tests/golden/0.2/object-comparison.json';
 import goldenStack from '../../../tests/golden/0.2/stack-report.json';
 import goldenReproduce from '../../../tests/golden/0.2/reproduce-report.json';
 import goldenRuntime from '../../../tests/golden/0.2/runtime-report.json';
+import goldenMemoryRead from '../../../tests/golden/0.2/memory-read-report.json';
 import { setExpert } from '../app/expert';
 import { plural, shortName } from '../report/format';
 import { HostError, type HostClient } from '../host/client';
@@ -59,6 +60,7 @@ import {
     comparePlace,
     describePlace,
     heapListPlace,
+    memoryPlace,
     metadataPlace,
     moduleOf,
     objectPlace,
@@ -80,6 +82,7 @@ import { clauseFields, headerFields, ilBlocks, ilLabel, ilLines, storedHex } fro
 import { ilOperandClass } from './ILView';
 import { partsOf } from './JitView';
 import { memberCounts, methodCodeTarget } from './MetadataView';
+import { addressAt, MEMORY_RANGE } from './MemoryView';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -114,6 +117,7 @@ const GOLDEN: Record<string, unknown> = {
     stack: goldenStack,
     runtime: goldenRuntime,
     whatis: goldenWhatIs,
+    readMemory: goldenMemoryRead,
 };
 
 /** An explorer whose session already holds the answers to the queries given, as a view finds them after its first render. */
@@ -556,6 +560,7 @@ describe('HeapView', () => {
         expect(text).not.toContain('LastPrice._flags');
         expect(text).toContain('Find what keeps it alive');
         expect(text).not.toContain('One root reaches it');
+        expect(markup).toMatch(/role="link"[^>]*>Raw bytes</);
     });
 
     it('sets struct elements in one table, a column for each field, and in the expert view lists each struct as it is stored', async () => {
@@ -924,6 +929,73 @@ describe('HeapView', () => {
         expect(text(<HeapView place={{ kind: 'segments' }} />)).toMatch(/The (server|workstation) garbage collector, with \d+ heaps?/);
     });
 
+    it('says in one line what a range of memory is and how much of it the dump holds, and keeps the grid for the expert', async () => {
+        const place = { kind: 'memory', address: '0x7ffd5e3a1f80', unit: 'pointers' } as const;
+        const { render } = await explorer([ask['read-memory'](place.address, MEMORY_RANGE, place.unit)]);
+        const plain = render(<HeapView place={place} />);
+        expect(textOf(plain)).toContain('Memory at 0x7ffd5e3a1f80');
+        expect(textOf(plain)).toContain('On the stack of thread 1 (OS thread 0x5c1), among its frames. The dump holds 24 bytes of these 32 bytes.');
+        expect(plain).toMatch(/role="link"[^>]*>On the stack of thread 1/);
+        expect(plain).not.toContain('<table');
+        expect(textOf(plain)).not.toContain('Previous 256 bytes');
+        // A range with bytes the dump lacks is saved only with zeros asked for in their place.
+        expect(textOf(plain)).toContain('Write zeros for the 8 bytes the dump does not hold');
+
+        setExpert(true);
+        const expert = render(<HeapView place={place} />);
+        const shown = textOf(expert);
+        expect(expert).toContain('role="region" aria-label="The memory at 0x7ffd5e3a1f80" tabindex="0"');
+        expect(shown).toContain('AddressValuePoints to');
+        expect(shown).toContain(
+            '0x7ffd5e3a1f8000007f49ac7f7960method descriptor of DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(Account, Account, Barrier)',
+        );
+        expect(shown).toContain('0x7ffd5e3a1f8800007f3a2c4e1000System.Byte[]');
+        expect(expert).toMatch(/role="link"[^>]*>System.<wbr\/>Byte\[\]</);
+        expect(shown).toContain('0x7ffd5e3a1f98????????????????');
+        expect(shown).toContain('Not in the dump0x7ffd5e3a1f98, 8 bytes: The dump holds no bytes here and describes no memory of the process here');
+        expect(shown).toContain('Pointers, each with what it points to (dps)');
+        expect(shown).toContain('The same in dotnet-dump analyze:dp -c 4 0x7ffd5e3a1f80');
+        expect(shown).toContain('Previous 256 bytesNext 256 bytes');
+    });
+
+    it("leads from a frame's stack pointer and its variables' stack addresses to the memory there, as pointers", async () => {
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
+        setExpert(true);
+        const { render } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const markup = render(<ThreadsView thread={5} />);
+        expect(markup).toMatch(/sp <(a|span)[^>]*role="link"[^>]*>0x[0-9a-f]+</);
+        expect(markup).toMatch(/<td class="mono"><(a|span)[^>]*role="link"[^>]*>0x7f3a24ffdc08</);
+    });
+
+    it('shows bytes, words and the rest with the bytes as ASCII, and moves a range at a time within the address space', async () => {
+        const bytesRead = {
+            ...goldenMemoryRead,
+            unit: 'bytes',
+            unitSize: 1,
+            heldBytes: 32,
+            symbols: null,
+            unreadable: [],
+            rows: [
+                { address: '0x7ffd5e3a1f80', values: ['4d', '5a', '90', '00'], text: 'MZ..' },
+                { address: '0x7ffd5e3a1f90', values: ['41', null], text: 'A?' },
+            ],
+        };
+        setExpert(true);
+        const { text } = await explorer([ask['read-memory']('0x7ffd5e3a1f80', MEMORY_RANGE, 'bytes')], { ...GOLDEN, readMemory: bytesRead });
+        const shown = text(<HeapView place={{ kind: 'memory', address: '0x7ffd5e3a1f80', unit: 'bytes' }} />);
+        expect(shown).toContain('AddressValuesASCII');
+        expect(shown).toContain('0x7ffd5e3a1f804d 5a 90 00MZ..');
+        expect(shown).toContain('0x7ffd5e3a1f9041 ??A?');
+        expect(shown).toContain('db -c 32 0x7ffd5e3a1f80');
+        expect(shown).not.toContain('Write zeros');
+        expect([addressAt('0x100', -256), addressAt('0x10', -256), addressAt('0xfffffffffffffe00', 256), addressAt('0xffffffffffffff01', 256)]).toEqual([
+            '0x0',
+            null,
+            '0xffffffffffffff00',
+            null,
+        ]);
+    });
+
     it('measures what a fix would free, and names what each cut matched', async () => {
         const cuts = ['owner:092af16a80b750c4'];
         const { render } = await explorer([ask.whatif(cuts)]);
@@ -1176,6 +1248,7 @@ describe('the palette', () => {
         expect(queryItems(session, '0x7f49ac7f7960', go).map((i) => i.label)).toEqual([
             'Open the object at 0x7f49ac7f7960',
             'Open the method whose code is at 0x7f49ac7f7960',
+            'Read the memory at 0x7f49ac7f7960',
             'Finding what 0x7f49ac7f7960 is…',
         ]);
         expect(queryItems(session, 'App.dll!0x06000002', go).map((i) => i.label)).toEqual([
@@ -1198,9 +1271,10 @@ describe('the palette', () => {
                 '0x7f49ac7f7960: In a high frequency loader heap of the application domain 1 (clrhost), where the runtime keeps its data of the types and methods it loaded.',
                 'Runtime',
             ],
+            ['Read the memory at 0x7f49ac7f7960', 'Memory'],
         ]);
         items.forEach((item) => item.run());
-        expect(go.mock.calls.map(([place]) => place)).toEqual([codePlace('0x7f49ac7f7960'), { tab: 'modules', module: null }]);
+        expect(go.mock.calls.map(([place]) => place)).toEqual([codePlace('0x7f49ac7f7960'), { tab: 'modules', module: null }, memoryPlace('0x7f49ac7f7960')]);
 
         // Each kind goes to its view; a value nothing of the dump is at says so.
         const meaning = goldenWhatIs.meanings[0];
@@ -1233,6 +1307,7 @@ describe('the palette', () => {
         const nothing = whatIsItems({ ...structuredClone(goldenWhatIs), value: '0x10', meanings: [] } as never, go);
         expect(nothing.map((i) => [i.label, i.group])).toEqual([
             ['Nothing of the dump is at 0x10: no object, method table, method, code, module, stack, GC handle or loader heap is at it.', 'Not in the dump'],
+            ['Read the memory at 0x10', 'Memory'],
         ]);
     });
 });

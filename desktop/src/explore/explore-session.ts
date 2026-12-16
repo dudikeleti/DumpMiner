@@ -5,6 +5,8 @@ import type {
     FinalizerQueueReport,
     HandleReport,
     LockReport,
+    MemoryReadReport,
+    MemoryUnit,
     MetadataReport,
     MethodReport,
     ModuleReport,
@@ -51,6 +53,7 @@ export type Query =
     | { readonly method: 'segments' }
     | { readonly method: 'runtime'; readonly type: string | null }
     | { readonly method: 'whatis'; readonly value: string }
+    | { readonly method: 'read-memory'; readonly address: string; readonly length: number; readonly unit: MemoryUnit }
     | { readonly method: 'threadpool'; readonly skip: number }
     | { readonly method: 'timers'; readonly skip: number }
     | { readonly method: 'async'; readonly skip: number; readonly tasks: boolean };
@@ -76,6 +79,7 @@ interface Results {
     segments: SegmentReport;
     runtime: RuntimeReport;
     whatis: WhatIsReport;
+    'read-memory': MemoryReadReport;
     threadpool: ThreadPoolReport;
     timers: TimerReport;
     async: AsyncReport;
@@ -134,6 +138,13 @@ export const ask = {
     runtime: (type: string | null = null): QueryOf<'runtime'> => ({ method: 'runtime', type: type === null ? null : type.toLowerCase() }),
     /** What an address or a metadata token is, as typed: `0x…`, or a module's file name, `!` and a token. */
     whatis: (value: string): QueryOf<'whatis'> => ({ method: 'whatis', value: value.trim() }),
+    /** A range of memory, as bytes, words, double or quad words, or pointers with what each points to. */
+    'read-memory': (address: string, length: number, unit: MemoryUnit): QueryOf<'read-memory'> => ({
+        method: 'read-memory',
+        address: address.toLowerCase(),
+        length,
+        unit,
+    }),
     /** The thread pool's counters and threads, and a page of its queued work items. */
     threadpool: (skip = 0): QueryOf<'threadpool'> => ({ method: 'threadpool', skip }),
     /** A page of the timers in the timer queues. */
@@ -350,6 +361,8 @@ export class ExploreSession {
                 return this.#client.runtime({ handle, ...(query.type === null ? {} : { type: query.type }) }, signal);
             case 'whatis':
                 return this.#client.whatis({ handle, value: query.value }, signal);
+            case 'read-memory':
+                return this.#client.readMemory({ handle, address: query.address, length: query.length, unit: query.unit }, signal);
             case 'threadpool':
                 return this.#client.threadPool({ handle, skip: query.skip, top: PAGE }, signal);
             case 'timers':
@@ -362,6 +375,11 @@ export class ExploreSession {
     /** Writes one object into a new file in a folder for the dump inside `folder`. Not kept: each call writes a file. */
     saveObject(address: string, folder: string, raw: boolean): Promise<ObjectReport> {
         return this.#client.saveObject({ handle: this.#handle, address, folder, ...(raw ? { raw } : {}) });
+    }
+
+    /** Writes a range of memory into a new file in a folder the user chose; with `fillUnreadable`, zeros where the dump holds nothing. */
+    saveMemory(address: string, length: number, folder: string, fillUnreadable: boolean): Promise<MemoryReadReport> {
+        return this.#client.saveMemory({ handle: this.#handle, address, length, folder, ...(fillUnreadable ? { fillUnreadable } : {}) });
     }
 
     /** Runs thread `thread`'s frames of its exception again in a sandbox. Not kept: each call runs the program's code again. */
