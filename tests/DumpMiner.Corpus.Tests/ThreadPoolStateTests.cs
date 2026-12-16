@@ -73,7 +73,13 @@ public sealed class ThreadPoolStateTests
         Assert.InRange(counters.MinThreads, 1, counters.MaxThreads);
         Assert.InRange(counters.CpuUtilization, 0, 100);
         Assert.All(workers, w => Assert.Equal(".NET TP Worker", w.Name));
-        Assert.Equal(".NET TP Gate", Assert.Single(state.Threads, t => t.Role == ThreadPoolThreadRole.Gate).Name);
+
+        // The pool starts its gate thread the first time it asks for a worker (PortableThreadPool.RequestWorker), and the
+        // thread then waits for the next time it is needed instead of exiting. So a pool with a worker has one, and a pool
+        // that was never asked for one, as in a program that does all its work on its own threads, has none.
+        ThreadPoolThread[] gates = [.. state.Threads.Where(t => t.Role == ThreadPoolThreadRole.Gate)];
+        Assert.InRange(gates.Length, workers.Length > 0 ? 1 : 0, 1);
+        Assert.All(gates, g => Assert.Equal(".NET TP Gate", g.Name));
 
         // A worker makes its local queue the first time it runs a work item. A worker that exits leaves its queue listed
         // until the finalizer of its thread-local state runs; that state, found here by a walk of the whole heap, names the
@@ -126,8 +132,17 @@ public sealed class ThreadPoolStateTests
 
         ThreadPoolState state = ThreadPoolState.Read(dump.Runtime, TestContext.Current.CancellationToken);
 
-        // Each worker took a request and blocks in it, so the requests it did not take still wait.
-        int blocked = state.Threads.Count(t => t.Role == ThreadPoolThreadRole.Worker && OpenDump.Frames(t.Thread).Contains(blockingMethod));
+        // Each worker took a request and blocks in it, so the requests it did not take still wait. A Windows dump can lack
+        // the registers of the worker the starved pool started last, while the dump was written: the runtime's library
+        // then walks none of its frames, yet the references the runtime reports for its stack still come from frames of
+        // the blocking method.
+        ThreadPoolThread[] workers = [.. state.Threads.Where(t => t.Role == ThreadPoolThreadRole.Worker)];
+        ThreadPoolThread[] unwalked = [.. workers.Where(w => ThreadRegisters.Read(dump.Runtime.DataTarget.DataReader, w.Thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is null)];
+        Assert.InRange(unwalked.Length, 0, 1);
+        Assert.All(unwalked, w => Assert.Contains(
+            blockingMethod,
+            w.Thread.EnumerateStackRoots().Select(r => dump.Runtime.GetMethodByInstructionPointer(r.StackFrame?.InstructionPointer ?? 0)).OfType<ClrMethod>().Select(OpenDump.SourceName)));
+        int blocked = unwalked.Length + workers.Except(unwalked).Count(w => OpenDump.Frames(w.Thread).Contains(blockingMethod));
         Assert.Equal(state.Counters!.ActiveWorkerThreads, blocked);
         Assert.Equal(corpusCase.Facts["queuedWorkItems"]!.GetValue<int>(), state.Queues!.Count + blocked);
         QueuedWorkItem[] items = [.. state.Queues.Items];
