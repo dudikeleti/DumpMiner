@@ -22,7 +22,7 @@ public sealed class TolerantReadingTests
         nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(MetadataTypeKind), nameof(MethodBodyFormat), nameof(MethodCompilation), nameof(MethodFoundBy), nameof(ModelProvider),
         nameof(DumpMiner.Modules.ModuleFileSource), nameof(NativeCodeMaker), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason),
         nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OutcomeReason), nameof(PlaceKind), nameof(ProgramAssemblySource), nameof(ReferenceKind), nameof(RejectionCode), nameof(RerunOutcome), nameof(RootKind), nameof(RuntimeDomainKind), nameof(RuntimeKind),
-        nameof(RuntimeOpenError), nameof(SandboxKind), nameof(SavedContent), nameof(SegmentKind), nameof(SlotCode), nameof(SourceNote), nameof(StackRootsNote), nameof(SubjectKind), nameof(DumpMiner.Diff.Trend), nameof(WhatIsKind), nameof(WhatIsLinkRole), nameof(WhatIsMember),
+        nameof(RuntimeOpenError), nameof(SandboxKind), nameof(SavedContent), nameof(SegmentKind), nameof(SlotCode), nameof(SourceNote), nameof(StackRootsNote), nameof(StackThreadNote), nameof(SubjectKind), nameof(ThreadApartment), nameof(ThreadGcMode), nameof(ThreadRole), nameof(ThreadStateBit), nameof(DumpMiner.Diff.Trend), nameof(WhatIsKind), nameof(WhatIsLinkRole), nameof(WhatIsMember),
     ];
 
     private static IEnumerable<Type> ContractEnums => typeof(AnalysisReport).Assembly.GetTypes()

@@ -104,16 +104,30 @@ internal sealed record ListThreadsArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
+    [Description("groups, the default, lists the live managed threads grouped by identical stack; table lists every thread in a row, as SOS's clrthreads does: running and ended threads the runtime knows, then OS threads it does not, with OS ID, roles, state, GC mode and current exception.")]
+    public ThreadsView View { get; init; } = ThreadsView.Groups;
+
     [Range(1, Limits.MaxItems)]
-    [Description("Most groups of threads to return.")]
+    [Description("Most groups of threads, or rows of the table, to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Range(1, Limits.MaxFrames)]
-    [Description("Most stack frames to return per group, innermost first.")]
+    [Description("Most stack frames to return per group, innermost first; the table lists no frames.")]
     public int MaxFrames { get; init; } = Limits.DefaultFrames;
 
     [Description("nextCursor of the previous page, to get the next one.")]
     public string? Cursor { get; init; }
+}
+
+/// <summary>What <c>list_threads</c> returns.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<ThreadsView>))]
+internal enum ThreadsView
+{
+    /// <summary>The live managed threads grouped by identical stack.</summary>
+    Groups,
+
+    /// <summary>Every thread in a row of a table.</summary>
+    Table,
 }
 
 /// <summary>Arguments of <c>list_locks</c>.</summary>
@@ -354,8 +368,11 @@ internal sealed record GetStackArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("The thread's managed ID, as list_threads, list_locks and findings give it.")]
-    public required int Thread { get; init; }
+    [Description("The thread's managed ID, as list_threads, list_locks and findings give it. Give it or osThread.")]
+    public int? Thread { get; init; }
+
+    [Description("Instead of thread, the thread's operating system ID: 0x followed by hexadecimal digits, as native debuggers and crash reports print it, or decimal digits, as osThreadId in list_threads. An OS thread the runtime has no record of returns its row and no frames.")]
+    public string? OsThread { get; init; }
 
     [Range(1, Limits.MaxItems)]
     [Description("Most frames to return, innermost first.")]

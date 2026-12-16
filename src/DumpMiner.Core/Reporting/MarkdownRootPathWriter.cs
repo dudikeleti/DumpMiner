@@ -37,6 +37,11 @@ public static class MarkdownRootPathWriter
                 : report.Target?.Generation == ObjectGeneration.Frozen
                     ? "- Live: no root reaches it, but it is in a frozen segment, which the garbage collector never frees."
                     : "- Live: no. No root reaches it: it is garbage, which a collection of its generation frees, after running its finalizer if it has one.");
+            int slots = roots.Items.Sum(p => p.StackSlots?.Count ?? 0);
+            if (slots > 0)
+            {
+                writer.WriteLine(string.Create(Invariant, $"- A thread's stack counts as one root: the {slots:N0} stack {(slots == 1 ? "slot or register" : "slots and registers")} of the frames listed hold it or an object that leads to it, each of which SOS's gcroot counts as a root."));
+            }
         }
 
         if (report.UnscannedThreadStacks is > 0 and var unscanned)
@@ -66,9 +71,47 @@ public static class MarkdownRootPathWriter
 
             writer.WriteLine();
             writer.WriteLine($"Signature `{path.Signature}`.");
+            WriteStackSlots(path, writer);
         }
 
         writer.WriteLine();
         writer.WriteLine($"{report.Tool.Name} {report.Tool.Version}, report format {report.SchemaVersion}.");
+    }
+
+    // The frames of a thread's stack that hold a reference reaching the object, each slot or register once, as gcroot lists them.
+    private static void WriteStackSlots(RootPath path, TextWriter writer)
+    {
+        if (path.StackSlotsNote is { } note)
+        {
+            writer.WriteLine();
+            writer.WriteLine(note switch
+            {
+                StackRootsNote.ExceptionDispatch => "Which frames hold it was not read: the thread is throwing an exception, and this runtime's data access library crashes the process that reads them for such a thread.",
+                StackRootsNote.NoThreadContext => "Which frames hold it was not read: the dump holds no registers for this thread.",
+                _ => $"Which frames hold it was not read: {Words(note)}.",
+            });
+            return;
+        }
+
+        if (path.StackSlots is not { } slots)
+        {
+            return;
+        }
+
+        writer.WriteLine();
+        if (slots.Count == 0)
+        {
+            writer.WriteLine("No frame reports a reference that reaches it: the stack holds its address in a word that no frame uses any more, and a garbage collection can free it.");
+            return;
+        }
+
+        writer.WriteLine(string.Create(Invariant, $"Held in {slots.Count:N0} {(slots.Count == 1 ? "slot or register" : "slots and registers")} of the thread's frames:"));
+        writer.WriteLine();
+        foreach (StackRootSlot slot in slots)
+        {
+            string method = slot.Method?.Signature ?? slot.Frame;
+            string chain = slot.Length == 1 ? "the object itself" : string.Create(Invariant, $"{slot.Length:N0} objects on the chain");
+            writer.WriteLine(string.Create(Invariant, $"- Frame {slot.FrameIndex:N0}, {Escape(method)}, sp {slot.StackPointer}: {MarkdownStackWriter.RootText(slot.Root)}, {chain}"));
+        }
     }
 }

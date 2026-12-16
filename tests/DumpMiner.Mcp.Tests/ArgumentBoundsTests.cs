@@ -166,9 +166,10 @@ public sealed partial class ArgumentBoundsTests : IAsyncLifetime
             arguments[name] = JsonSerializer.SerializeToElement(Required[name]);
         }
 
-        if (tool == "list_objects")
+        // Arguments a tool needs one of, which its schema cannot list as required.
+        if (tool switch { "list_objects" => "type", "get_stack" => "thread", _ => null } is { } oneOf)
         {
-            arguments["type"] = JsonSerializer.SerializeToElement(Required["type"]);
+            arguments[oneOf] = JsonSerializer.SerializeToElement(Required[oneOf]);
         }
 
         arguments[property] = JsonSerializer.SerializeToElement(value);

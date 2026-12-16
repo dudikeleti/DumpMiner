@@ -39,6 +39,21 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     }
 
     /// <summary>
+    /// A thread's name withheld, unless object contents are included: the program can name a thread after the data it
+    /// works on. Its roles stay.
+    /// </summary>
+    public ThreadDetails? Thread(ThreadDetails? thread)
+    {
+        if (thread is not { Name.Length: > 0 } || includeObjectContents)
+        {
+            return thread;
+        }
+
+        _objectContents++;
+        return thread with { Name = null };
+    }
+
+    /// <summary>
     /// The elements of an array of numbers, characters or Booleans withheld, unless object contents are included: such
     /// arrays hold text, keys, big integers and buffers. The length stays. Arrays of references, enums and structs are
     /// sent.

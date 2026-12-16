@@ -56,8 +56,13 @@ without claiming more than the evidence shows.
    are blocked acquiring a lock (`Monitor.Enter`, `Lock.Enter`), call
    `list_locks(handle)`: who holds each lock and who waits for it. Threads that
    each hold the lock the next one waits for are in a cycle; many waiters
-   behind one owner that is busy are queued, not stuck. To see one thread in
-   detail, call `get_stack(handle, thread)` with its managed ID: each frame's
+   behind one owner that is busy are queued, not stuck. To tell which thread is
+   the finalizer, the thread pool's or a timer's, or to find a thread by the OS
+   ID a native debugger or crash report gives, call `list_threads(handle,
+   view: "table")`: every thread with its OS ID, roles and state, as SOS's
+   `clrthreads` lists them. To see one thread in
+   detail, call `get_stack(handle, thread)` with its managed ID, or
+   `get_stack(handle, osThread)` with its OS ID: each frame's
    source line (from the program's PDB, when the build left it on this
    machine), IL offset, and the objects the frame keeps alive, which
    `get_object` reads. `rootsNote` `exception-dispatch` means the roots of a

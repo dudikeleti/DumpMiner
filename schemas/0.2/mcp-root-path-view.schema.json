@@ -286,6 +286,194 @@
           "signature": {
             "description": "The chain's owner signature, computed from all of its steps as for object-path evidence: a finding's path from the same root through the same types has the same signature, in this dump and in another.",
             "type": "string"
+          },
+          "thread": {
+            "description": "The thread whose stack the root is; null for other roots.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "managedThreadId": {
+                "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                "type": "integer"
+              },
+              "osThreadId": {
+                "description": "The operating system thread ID; 0 when the thread has none.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "managedThreadId",
+              "osThreadId"
+            ]
+          },
+          "stackSlots": {
+            "description": "For a thread's stack, each reference that a frame holds in a stack slot or a register, as the garbage collector reports it, to an object from which the object can be reached, innermost frame first, as SOS's gcroot lists them; the chain in Steps starts at the nearest. Empty when no frame reports one: the scan of the stack found the reference in a word no frame reports, such as a value a frame no longer uses, and a garbage collection can free the object. Null for other roots, and when the frames' references were not read, as StackSlotsNote says.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "A reference to an object that a frame of a thread's stack holds, and how far the object it searched for is from it.",
+              "type": "object",
+              "properties": {
+                "frameIndex": {
+                  "description": "Position of the frame on the thread's stack, from 0 for the innermost, as the thread's stack report numbers frames.",
+                  "type": "integer"
+                },
+                "frame": {
+                  "description": "The frame's name, as stack reports name frames.",
+                  "type": "string"
+                },
+                "method": {
+                  "description": "The frame's method, with its signature and method descriptor; null for a runtime frame that stands for none.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "name": {
+                      "description": "Namespace.Type.Method, the same name frames use.",
+                      "type": "string"
+                    },
+                    "signature": {
+                      "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "module": {
+                      "description": "File name of the module that defines the method; null when it is not known.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "metadataToken": {
+                      "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "methodDesc": {
+                      "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "signature",
+                    "module",
+                    "metadataToken",
+                    "methodDesc"
+                  ]
+                },
+                "stackPointer": {
+                  "description": "The frame's stack pointer.",
+                  "type": "string"
+                },
+                "instructionPointer": {
+                  "description": "The frame's instruction pointer.",
+                  "type": "string"
+                },
+                "root": {
+                  "description": "The reference: its stack slot or register, the object it holds, and whether it points inside it or pins it.",
+                  "type": "object",
+                  "properties": {
+                    "slot": {
+                      "description": "Address of the stack slot that holds it; null when it is in a register.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "register": {
+                      "description": "The register that holds it, or the one the slot is addressed from with the offset, such as rbp-0x90; null when the runtime names none.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "target": {
+                      "description": "The object; null when the reference is not to a valid object.",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "address": {
+                          "description": "The object's address.",
+                          "type": "string"
+                        },
+                        "type": {
+                          "description": "Full name of the object's type.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "address",
+                        "type"
+                      ]
+                    },
+                    "interior": {
+                      "description": "Whether it points inside the object rather than at its start, as a ref or a span does.",
+                      "type": "boolean"
+                    },
+                    "pinned": {
+                      "description": "Whether it pins the object, as fixed does.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "slot",
+                    "register",
+                    "target",
+                    "interior",
+                    "pinned"
+                  ]
+                },
+                "length": {
+                  "description": "Number of objects on a shortest chain from the object the reference holds to the object searched for, both counted.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "frameIndex",
+                "frame",
+                "method",
+                "stackPointer",
+                "instructionPointer",
+                "root",
+                "length"
+              ]
+            }
+          },
+          "stackSlotsNote": {
+            "description": "Why StackSlots is null for a thread's stack; null otherwise.",
+            "oneOf": [
+              {
+                "const": "exception-dispatch",
+                "description": "The thread is throwing an exception from managed code on .NET 10 or earlier, whose runtime crashes the reading process while it reports such a thread's references, as SOS's gcroot does on such a dump."
+              },
+              {
+                "const": "no-thread-context",
+                "description": "The dump holds no registers for the thread, so its stack cannot be walked: the report lists neither frames nor roots."
+              },
+              {
+                "const": "no-managed-code",
+                "description": "The thread runs no managed code: it is in preemptive mode, its stack has no managed frame and no runtime frame that reports references, and, where the runtime publishes them (.NET 11), its native code protects no object for the thread, as for the garbage collector's background thread or an idle finalizer thread. The garbage collector finds no references on such a stack, so a word there that holds an object's address is left from earlier work, and DumpMiner does not count it as a reference to the object."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-dumpminer-open": true
           }
         },
         "required": [
@@ -293,7 +481,10 @@
           "length",
           "steps",
           "omittedAfter",
-          "signature"
+          "signature",
+          "thread",
+          "stackSlots",
+          "stackSlotsNote"
         ]
       }
     },

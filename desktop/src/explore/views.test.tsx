@@ -69,7 +69,7 @@ import {
     whatIfPlace,
     type Place,
 } from './places';
-import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, whereWords } from './StackView';
+import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, Stack, whereWords } from './StackView';
 import { frameVariablesNoteWords, unnamedArgumentWords, unnamedWords, whereItLives } from './FrameVariables';
 import { ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
@@ -164,8 +164,15 @@ describe('ThreadsView', () => {
         const { render } = await explorer([ask.threads(), ask.locks()]);
         const markup = render(<ThreadsView thread={null} />);
         expect(textOf(markup)).toContain('5 live .NET threads, in 3 groups: the threads of a group have the same stack.');
+        expect(textOf(markup)).toContain(
+            'The process had 3 other threads as well, which never ran .NET code: the runtime has no record of them, so they have no .NET stack.',
+        );
         expect(markup.match(/<details open="">/g)).toHaveLength(3);
-        expect(textOf(markup)).toContain('Threads 4, 5 · press an ID for that thread’s own stack');
+        // What each thread is for and its name, once: a role all threads of a group share tags the group.
+        expect(textOf(markup)).toContain('Threads 4 · “Transfer-1”, 5 · “Transfer-2” · press an ID for that thread’s own stack');
+        expect(textOf(markup)).toContain('Threads 2 · finalizer, 3 · press an ID');
+        expect(markup).toContain('<span class="tag role">main thread</span>');
+        expect(markup).not.toContain('<table');
         expect(textOf(markup)).toContain(
             '2 threads in Ledger.Transfer, in a call to Monitor.Enter In the deadlockThe innermost frame is in .NET’s own code: System.Threading.WaitSubsystem+ThreadWaitInfo.Wait.',
         );
@@ -186,8 +193,9 @@ describe('ThreadsView', () => {
         const markup = render(<ThreadsView thread={5} />);
         const shown = textOf(markup);
         expect(shown).toContain('Thread 5’s own stack');
-        expect(shown).toContain('Thread 5. It is throwing or handling System.InvalidOperationException 0x7f3a29c0d210.');
-        expect(shown).toContain('Shop.Banking.Account.Transfer Shop.dllAt IL_002a, line 28 of /src/Shop/Banking/Account.cs.');
+        expect(shown).toContain('Thread 5 (named “Checkout-1”). It is throwing or handling System.InvalidOperationException 0x7f3a29c0d210.');
+        expect(shown).not.toContain('ThreadOBJ');
+        expect(shown).toContain('Shop.Banking.Account.Transfer(Account, Int32) Shop.dllAt IL_002a, line 28 of /src/Shop/Banking/Account.cs.');
         expect(shown).toContain('Keeps alive Banking.Account 0x7f3a29c0b088Keeps alive Banking.Account 0x7f3a29c0c100');
         expect(shown).toContain('1 frame outside your code');
         expect(shown).toContain('The first 3 frames of 14. Show all 14 frames');
@@ -375,7 +383,8 @@ describe('ThreadsView', () => {
             pinned: false,
         };
         const twice = [root, { ...root, slot: '0x7f3a24ffdc08', register: 'rbp-0x28', interior: true }];
-        expect(heldWords(twice, true)).toBe('in rbp-0x30 and rbp-0x28, pointing inside it, as a ref or a span does');
+        expect(heldWords(twice, true)).toBe('in rbp-0x30 (0x7f3a24ffdc00) and rbp-0x28 (0x7f3a24ffdc08), pointing inside it, as a ref or a span does');
+        expect(heldWords([{ ...root, register: null }], true)).toBe('in slot 0x7f3a24ffdc00');
         expect(heldWords(twice, false)).toBe('pointing inside it, as a ref or a span does');
         expect(heldWords([root], false)).toBe('');
         expect(heldWords([{ ...root, slot: null, register: null, pinned: true }], true)).toBe('in register not named, pinned, as fixed does');
@@ -386,12 +395,16 @@ describe('ThreadsView', () => {
         const stack = {
             ...goldenStack,
             thread: { ...goldenStack.thread, managedThreadId: 5, isAlive: false, isFinalizer: true },
+            threadDetails: { ...goldenStack.threadDetails, name: null, roles: ['finalizer'] },
             rootsNote: 'exception-dispatch',
             frames: { ...goldenStack.frames, items: goldenStack.frames.items.map((f) => ({ ...f, roots: null })) },
         } as StackReport;
         const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
         const shown = text(<ThreadsView thread={5} />);
-        expect(shown).toContain('Thread 5, the thread that runs finalizers. It had ended when the dump was written; its ID was not yet reused.');
+        expect(shown).toContain('Thread 5 · finalizer. It had ended when the dump was written; its ID was not yet reused.');
+        // Without the thread's row, the runtime's flags still name the finalizer.
+        const { text: older } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack: { ...stack, threadDetails: null } });
+        expect(older(<ThreadsView thread={5} />)).toContain('Thread 5, the thread that runs finalizers. It had ended');
         expect(shown).toContain('The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier');
         expect(shown).not.toContain('Keeps alive');
         expect(rootsNoteWords('from-a-newer-engine')).toBe('The objects the frames keep alive are not read.');
@@ -426,8 +439,8 @@ describe('ThreadsView', () => {
         expect(shown).not.toContain('Keeps alive');
     });
 
-    it('adds OS thread IDs, stack signatures and SOS in the expert view', async () => {
-        const { text } = await explorer([ask.threads(), ask.locks()]);
+    it('adds OS thread IDs, stack signatures, the thread table and SOS in the expert view', async () => {
+        const { text, render } = await explorer([ask.threads(), ask.locks()]);
         expect(text(<ThreadsView thread={null} />)).not.toContain('clrstack');
         setExpert(true);
         const shown = text(<ThreadsView thread={null} />);
@@ -435,15 +448,53 @@ describe('ThreadsView', () => {
         expect(shown).toMatch(/Stack signature \w+: an ID made from the names of this stack's methods, not from addresses\./);
         expect(shown).toContain('clrstack -all');
         expect(shown).toContain('syncblk');
+        // Every thread in a table, as clrthreads lists them, sorted by a column's header.
+        expect(shown).toContain(
+            '6 threads the runtime knows, 1 of them ended and waiting for their Thread object to be collected, and 3 operating system threads',
+        );
+        expect(shown).toContain('A lock count of −1 means this runtime does not count the monitors a thread holds');
+        expect(shown).toContain('clrthreadsthreads');
+        const table = render(<ThreadsView thread={null} />);
+        expect(table).toContain('aria-label="Every thread, as clrthreads lists them" tabindex="0"');
+        expect(table.match(/<th scope="col" aria-sort="none">/g)).toHaveLength(10);
+        expect(table.match(/<tr( class="mute")?><td class="num">/g)).toHaveLength(goldenThreads.threadList.length);
+        expect(textOf(table)).toContain('no .NET thread');
+        expect(textOf(table)).toContain('legal-to-join, background, clr-owns');
         // The boxes of the wait-for graph name each thread's OS thread too, as syncblk does.
-        const { render } = await explorer([ask.threads(), ask.locks()]);
         expect(render(<ThreadsView thread={null} />)).toMatch(
             /class="node wait[^"]*"[^>]*><span class="node-title thread-title"[^>]*><span class="go"[^>]*>Thread \d+<\/span><span class="os mute mono"> · OS 0x[0-9a-f]+</,
         );
         // A thread's own stack names its OS thread only here.
         const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
         const own = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
-        expect(own.text(<ThreadsView thread={5} />)).toContain('Thread 5 (OS thread 0x5f6). It is throwing');
+        expect(own.text(<ThreadsView thread={5} />)).toContain('Thread 5 (OS thread 0x5f6, named “Checkout-1”). It is throwing');
+    });
+
+    it('shows what the runtime records of a thread, each frame’s signature and method descriptor, in the expert view', async () => {
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } } as StackReport;
+        setExpert(true);
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain(
+            'DBG9ThreadOBJ0x55c41f503050State0x2021220 legal-to-join, background, clr-owns, fully-initialized, interruptibleGC modecooperative: it runs .NET code, which a garbage collection waits forLock count−1, not counted by the runtimeGC alloc context0x7f3a2a013060:0x7f3a2a015010',
+        );
+        expect(shown).toContain('clrthreadsthreadstate 0x2021220');
+        expect(shown).toContain('Shop.Banking.Account.Transfer(Shop.Banking.Account, Int32) Shop.dll');
+        expect(shown).toContain('MethodDesc 0x7f3a3a2071c8');
+    });
+
+    it('says why an OS thread the runtime has no record of has no stack', async () => {
+        const report = {
+            ...goldenStack,
+            thread: null,
+            threadNote: 'no-runtime-thread',
+            threadDetails: { ...goldenStack.threadDetails, managedThreadId: null, osThreadId: 0x6d2, address: null, name: null, state: null, stateFlags: null },
+            frames: { ...goldenStack.frames, total: 0, truncated: false, items: [] },
+        } as StackReport;
+        const { text } = await explorer([]);
+        expect(text(<Stack report={report} onAll={vi.fn()} />)).toBe(
+            'OS thread 0x6d2. The runtime has no record of this thread, so it never ran .NET code and has no .NET stack: it is a thread of native code, such as one the runtime or a native library started.',
+        );
     });
 
     it('says what it is reading while the host works, and why it cannot read once the host stopped', async () => {
@@ -640,7 +691,12 @@ describe('HeapView', () => {
         const { render } = await explorer([ask.object('0x7f3a29c0b088'), ask.roots('0x7f3a29c0b088')]);
         const text = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />));
         expect(text).toContain(
-            'One root reaches it: a root is where the garbage collector starts, such as a static field, a thread’s local variable or a GC handle, and what it references stays alive. For each, the shortest chain of references from the root to it:',
+            '2 roots reach it: a root is where the garbage collector starts, such as a static field, a thread’s local variable or a GC handle, and what it references stays alive. For each, the shortest chain of references from the root to it: a thread’s stack counts as one root, with the slots of its frames that lead to it listed under it, where SOS’s gcroot counts each slot as a root.',
+        );
+        // A thread's stack, with each reference of its frames that leads to the object.
+        expect(text).toContain('the local variables of thread 4 · 2 objects on the chain');
+        expect(text).toContain(
+            '1 reference in its frames holds it or what leads to it:Frame 3, Shop.Pricing.PriceFeed.Publish(Decimal): an object 1 reference away from it, System.EventHandler<System.Decimal>',
         );
         expect(text).toContain('static field Shop.Pricing.PriceFeed.PriceChanged, which lives as long as the program');
         expect(text).toContain(
