@@ -117,6 +117,7 @@ has `error` (a message) and `errorCode`:
 | `dac-signature-rejected` | The DAC failed the Windows signature check. | If it comes from a trusted source, use `--no-verify-dac-signature`. |
 | `dac-load-failed` | A DAC was found but the runtime could not be opened with it. | See the message and notes. |
 | `dump-truncated` | The dump file is shorter than its own headers describe. The runtime is not opened, and no DAC is looked for. | Copy the dump again, or take a new one. |
+| `no-managed-heap` | The DAC opened the runtime but found no managed heap in it: the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages its memory. The DAC answers both alike, so DumpMiner cannot tell which. A process can load a runtime it does not start: a dump of IIS Express hosting an ASP.NET Core app in process holds .NET Framework with no managed heap next to the app's .NET runtime. | Nothing, when the process never ran code in this runtime. If it did, capture the dump again. |
 
 ### Incomplete and other files
 

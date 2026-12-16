@@ -70,6 +70,12 @@ results; and rules that failed, were skipped or were cancelled are tool
 notifications. The role, confidence, subjects and `notChecked` of a finding
 are in its `properties`, and so is the `reasonCode` of a rule that has one.
 
+A process can load more than one .NET runtime, and the rules check only the
+first one that opens. The verdict then names it, and says of each other runtime
+that the rules do not check it or why it could not be opened. A runtime that
+could not be opened makes the report `partial` and the exit code 1, also when
+every rule decided.
+
 Ctrl+C cancels the analysis. The report is still written: the rules that did not
 finish are marked `cancelled`, and the exit code is 1. If the dump is still being
 opened, there is no report yet, and the command ends with the error `cancelled`.

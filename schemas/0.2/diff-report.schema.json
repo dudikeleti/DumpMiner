@@ -328,6 +328,10 @@
                           "description": "The dump does not record which build of the runtime it holds: no build identity that a runtime on this machine matches, and no key to ask the symbol servers for its DAC, so the symbol servers were not asked. A damaged dump is the usual cause."
                         },
                         {
+                          "const": "no-managed-heap",
+                          "description": "The DAC opened the runtime but found no managed heap in it: the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages the runtime's memory. The DAC answers both alike."
+                        },
+                        {
                           "type": "null"
                         }
                       ],

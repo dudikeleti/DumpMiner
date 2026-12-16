@@ -874,6 +874,7 @@ internal sealed partial class CliApp
         RuntimeOpenError.DacNotFound => "Pass the DAC of this exact runtime build with --dac, or add the symbol server that publishes it with --symbol-server.",
         RuntimeOpenError.RuntimeNotIdentified => "The dump is probably damaged. Pass the DAC of the same .NET build with --dac to analyse it anyway.",
         RuntimeOpenError.DumpTruncated => DumpFileException.TruncatedHint,
+        RuntimeOpenError.NoManagedHeap => "A runtime the process loaded but had not started has no heap; if this one was already running .NET code, the dump lacks or damages its memory: capture it again.",
         _ => null,
     };
 

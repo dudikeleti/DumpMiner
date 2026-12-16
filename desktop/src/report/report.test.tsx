@@ -261,6 +261,22 @@ describe('Report', () => {
         expect(text).not.toContain('Ruled out');
     });
 
+    it('says that the checks cover only one runtime when another could not be read', () => {
+        const report = sample();
+        report.rules = report.rules.map((r) => ({ ...r, outcome: r.outcome === 'found' ? 'found' : 'ruled-out', reasonCode: null }));
+        const runtime = report.dump.runtimes[0];
+        if (runtime === undefined) {
+            throw new Error('The golden report changed: it has no runtime.');
+        }
+
+        report.dump.runtimes = [runtime, { ...runtime, kind: 'framework', version: null, error: 'No heap.', errorCode: 'no-managed-heap' }];
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text).toContain(
+            'Partial: the checks cover only one of the 2 .NET runtimes in the process: DumpMiner could not read another one, as the verdict says.',
+        );
+        expect(text).not.toContain('could not finish or decide');
+    });
+
     it('says in plain words what each ruled-out check looks for', () => {
         const report = sample();
         const rule = catalog.rules.find((r) => r.id === 'DM0005');
