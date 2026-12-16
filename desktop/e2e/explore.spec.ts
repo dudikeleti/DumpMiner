@@ -276,7 +276,7 @@ interface CliLockStates {
 
 interface CliOutOfMemory {
     heaps: number;
-    records: { heap: number; allocationBytes: number; largeObjectHeap: boolean; gcIndex: number }[];
+    records: { heap: number; allocationBytes: number; largeObjectHeap: boolean | null; gcIndex: number }[];
 }
 
 /** How many items of a list the page shows on its first page. */
@@ -921,9 +921,13 @@ test.describe('the explorer', () => {
         expect(oom.records.length).toBeGreaterThan(0);
         await expect(heap.locator('table.out-of-memory tbody th')).toHaveText(oom.records.map((r) => String(r.heap)));
         await expect(heap.locator('table.out-of-memory tbody td:nth-child(2)')).toHaveText(oom.records.map((r) => count(r.allocationBytes)));
+        // The scenario's 24 MiB array fails with no failure to get memory, so the runtime leaves its heap unrecorded.
         await expect(heap.locator('table.out-of-memory tbody td:nth-child(3)')).toHaveText(
-            oom.records.map((r) => (r.largeObjectHeap ? 'large object heap' : 'small object heap')),
+            oom.records.map((r) =>
+                r.largeObjectHeap == null ? 'large object heap, by its size' : r.largeObjectHeap ? 'large object heap' : 'small object heap',
+            ),
         );
+        await expect(heap.getByText('By its size, an allocation of 85,000 bytes or more is for the large object heap')).toBeVisible();
         await expect(heap.locator('.sos')).toHaveCount(0);
         await expectReadsWell(page, 'an allocation that failed for lack of memory');
     });

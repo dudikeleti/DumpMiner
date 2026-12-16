@@ -776,11 +776,30 @@ describe('HeapView', () => {
         const { render, text } = await explorer([ask.outOfMemory()]);
         const plain = text(<HeapView place={{ kind: 'out-of-memory' }} />);
         expect(plain).toContain('An allocation failed for lack of memory, of 1 GC heap.');
-        expect(plain).toContain('016,777,240small object heapthe garbage collector could not commit more memory7');
+        // The runtime leaves the heap unrecorded without a failure to get memory: the size tells, and the page says so.
+        expect(plain).toContain('016,777,240large object heap, by its sizethe garbage collector could not commit more memory7');
+        expect(plain).toContain('By its size, an allocation of 85,000 bytes or more is for the large object heap');
+        expect(plain).not.toContain('small object heap');
         setExpert(true);
         const expert = textOf(render(<HeapView place={{ kind: 'out-of-memory' }} />));
-        expect(expert).toContain("Didn't have enough memory to commitnone0 MB");
+        expect(expert).toContain("Didn't have enough memory to commitnonenot recorded");
         expect(expert).toContain('analyzeoom');
+
+        const [record] = goldenOutOfMemory.records;
+        const recorded = await explorer([ask.outOfMemory()], {
+            ...GOLDEN,
+            outOfMemory: {
+                ...goldenOutOfMemory,
+                records: [
+                    { ...record, failure: 'commit-segment-begin', largeObjectHeap: false, failureBytes: 65_536, availableCommitMegabytes: 12 },
+                    { ...record, heap: 1, reason: 'budget', largeObjectHeap: null },
+                ],
+            },
+        });
+        const both = textOf(recorded.render(<HeapView place={{ kind: 'out-of-memory' }} />));
+        expect(both).toContain('016,777,240small object heap');
+        expect(both).toContain("SOH Didn't have enough memory to commit beginning of the segment 65,536 bytes12 MB");
+        expect(both).toContain('1not recordednot recorded');
 
         const none = await explorer([ask.outOfMemory()], { ...GOLDEN, outOfMemory: { ...goldenOutOfMemory, records: [] } });
         expect(none.text(<HeapView place={{ kind: 'out-of-memory' }} />)).toContain('No allocation failed for lack of memory: the GC heap recorded none.');
