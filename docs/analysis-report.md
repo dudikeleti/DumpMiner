@@ -369,9 +369,12 @@ installed version. In .NET, `PublishedSchema` opens them.
 
 ### 1.0
 
-- The format of the last 0.2, which DumpMiner 2.0 writes, with only
-  `schemaVersion` and the schemas' `$id` changed. From this version on, a minor
-  version only adds.
+- The format of the last 0.2, which DumpMiner 2.0 writes, with
+  `schemaVersion`, the schemas' `$id` and the changes below. From this version
+  on, a minor version only adds.
+- `largeObjectHeap` of an out-of-memory record is null when the runtime did not
+  record the heap, which it records only with a failure to get memory (`failure`
+  other than `none`); it used to be `false` then.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2

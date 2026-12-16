@@ -865,7 +865,12 @@ Shows, for each GC heap, the last allocation it could not make room for, as SOS
 `analyzeoom`: the reason, what the garbage collector failed to get from the
 operating system and how many bytes, whether it was for the large object heap,
 the size asked for, the commit space available at the time and the collection
-it happened in; or that no heap recorded one. The reasons are `budget`,
+it happened in; or that no heap recorded one. The runtime records the heap only
+with a failure to get memory: with failure `none`, `largeObjectHeap` is null and
+the Markdown report says what the size tells (85,000 bytes or more is for the
+large object heap unless the array was pinned or `GCLOHThreshold` raised that
+size). For the reason `budget` the runtime records an internal budget in place
+of the size asked for. The reasons are `budget`,
 `cant-commit`, `cant-reserve`, `large-object-segment`, `low-memory` and
 `unproductive-full-gc`; the failures `reserve-segment`, `commit-segment-begin`,
 `commit-ephemeral-segment`, `grow-table` and `commit-table`, or `none`. An
