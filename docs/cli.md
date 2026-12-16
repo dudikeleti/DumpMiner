@@ -421,11 +421,14 @@ the dump holds no registers for, the report lists no frames and `rootsNote` is
 `no-frames`: the thread runs no managed code, or it stopped in native code that
 the walk cannot get past, as a thread that overflowed its stack can on Windows.
 For a stack overflow, `analyze` then reads the methods that recursed from return
-addresses on the stack ([DM0013](rules/DM0013.md)).
+addresses on the stack ([DM0013](rules/DM0013.md)). A thread that throws, whose
+walk shows frames of the runtime but no .NET method, gets `no-frames` too: an
+exception in flight means managed code runs there, so its stack is not taken
+for one that runs no managed code.
 
 A thread that runs no managed code holds no references the garbage collector
-finds: its stack has no frame of a managed method, and the runtime frames on it
-report none. The background GC thread is one, and so are the finalizer thread
+finds: its stack has no frame of a managed method, the runtime frames on it
+report none, and no exception is in flight on it. The background GC thread is one, and so are the finalizer thread
 and the tiered compilation thread while they wait for work. A word on such a
 stack that holds an object's address is left from earlier work, so the report
 lists no roots for the thread and `rootsNote` is `no-managed-code`. `roots`,

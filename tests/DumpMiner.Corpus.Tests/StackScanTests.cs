@@ -229,6 +229,28 @@ public sealed class StackScanTests
         Assert.DoesNotContain(heap.UnscannedThreads, t => idle.Contains(HeapGraph.StackRootName(t.ManagedThreadId)));
     }
 
+    // A thread that throws runs managed code, even where its walk shows none, as on a stack that overflowed, which the
+    // .NET 10 runtime on Windows walks no further than its handler: its stack holds references and is scanned.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_with_an_exception_in_flight_is_a_root(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        int? protectedObjectsOffset = HeapGraph.ProtectedObjectsOffset(dump.Runtime);
+
+        Assert.All(
+            dump.Runtime.Threads.Where(t => t.IsAlive && t.CurrentException is not null),
+            t => Assert.False(HeapGraph.HoldsNoReferences(t, t.EnumerateStackTrace(), protectedObjectsOffset), $"Thread {t.ManagedThreadId} throws."));
+        if (corpusCase.Scenario == "stack-overflow")
+        {
+            // The overflowed stack holds the categories that the recursion walks.
+            var heap = new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken);
+            string name = HeapGraph.StackRootName(corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>());
+            Assert.Contains(heap.RootReferences, r => r.Kind == RootKind.Stack && r.Name == name);
+        }
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void An_address_on_the_stack_of_a_thread_in_no_managed_code_does_not_make_its_object_shared(string id)
