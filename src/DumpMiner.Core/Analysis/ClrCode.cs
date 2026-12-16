@@ -17,7 +17,10 @@ namespace DumpMiner.Analysis;
 /// </summary>
 internal static class ClrCode
 {
-    private const int StubCodeBytes = 7;
+    // The instructions read of a stub: x64's load of the secret parameter, 7 bytes, or Arm64's two loads.
+    private const int StubCodeBytes = 8;
+
+    private const int X64LoadBytes = 7;
 
     private const ulong StubPageSize = 0x4000;
 
@@ -69,18 +72,27 @@ internal static class ClrCode
     }
 
     /// <summary>
-    /// Where the stub precode at <paramref name="address"/> keeps its data, from the stub's first instruction, which loads
-    /// the secret parameter: <c>mov r10, [rip+disp32]</c> on x64 and <c>ldr x10, literal</c> on Arm64; null for any other code.
+    /// Where the stub precode at <paramref name="address"/> keeps its data, from the instruction that loads the secret
+    /// parameter: the first, <c>mov r10, [rip+disp32]</c>, on x64; on Arm64 the second, <c>ldr x12, literal</c>, after
+    /// <c>ldr x10, literal</c> of the target, the next pointer of the data. Null for any other code.
     /// </summary>
     public static ulong? DataSlot(Architecture architecture, ulong address, ReadOnlySpan<byte> code) => architecture switch
     {
         Architecture.X64 when code is [0x4C, 0x8B, 0x15, _, _, _, _, ..] =>
-            address + StubCodeBytes + (ulong)(long)BinaryPrimitives.ReadInt32LittleEndian(code[3..]),
-        Architecture.Arm64 when code.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(code) is var ldr && (ldr & 0xFF00001F) == 0x5800000A =>
-            // The literal's offset is a signed count of 4-byte words in bits 5 to 23.
-            address + (ulong)((long)((int)(ldr << 8) >> 13) * 4),
+            address + X64LoadBytes + (ulong)(long)BinaryPrimitives.ReadInt32LittleEndian(code[3..]),
+        Architecture.Arm64 when code.Length >= 8
+            && LiteralSlot(address, code, register: 10) is { } target
+            && LiteralSlot(address + 4, code[4..], register: 12) is { } secret
+            && target == secret + 8 => secret,
         _ => null,
     };
+
+    // Where ldr x<register>, literal at address loads from: the literal's offset is a signed count of 4-byte words in
+    // bits 5 to 23.
+    private static ulong? LiteralSlot(ulong address, ReadOnlySpan<byte> code, uint register) =>
+        BinaryPrimitives.ReadUInt32LittleEndian(code) is var ldr && (ldr & 0xFF00001F) == (0x58000000 | register)
+            ? address + (ulong)((long)((int)(ldr << 8) >> 13) * 4)
+            : null;
 
     /// <summary>Whether <paramref name="address"/> is in a heap of stub precodes, whose method ClrMD's lookup can crash on.</summary>
     public static bool InStubHeap(ClrRuntime runtime, ulong address) => In(StubHeaps.GetValue(runtime, static r => Heaps(r, NativeHeapKind.NewStubPrecodeHeap)), address);
