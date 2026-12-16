@@ -71,7 +71,10 @@ public sealed class MethodRefTests
 
             MetadataReader metadata = provider.GetMetadataReader();
             MethodDefinition definition = metadata.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(token & 0xFFFFFF));
-            Assert.Equal(DefinitionName(method.Name!), metadata.GetString(definition.Name));
+            // An explicit interface implementation is defined as Interface.Method, which ClrMD names Method.
+            string name = DefinitionName(method.Name!);
+            string defined = metadata.GetString(definition.Name);
+            Assert.True(defined == name || defined.EndsWith($".{name}", StringComparison.Ordinal), $"{defined} is not {name}");
         });
 
         foreach (MetadataReaderProvider provider in metadataOf.Values)

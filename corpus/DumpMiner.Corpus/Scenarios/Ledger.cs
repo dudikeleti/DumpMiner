@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace DumpMiner.Corpus.Scenarios.Ledger;
@@ -50,4 +51,25 @@ internal static class Reconciliation
         databaseFree.Wait();
         GC.KeepAlive(parsedPages);
     }
+}
+
+internal sealed record JournalBatch(string Id, decimal Debits, decimal Credits);
+
+/// <summary>Posts journal batches to the general ledger.</summary>
+internal static class LedgerBook
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Post(JournalBatch batch)
+    {
+        if (batch.Debits != batch.Credits)
+        {
+            // A ledger out of balance must never be written, so the process stops at once, without running finally blocks.
+            Environment.FailFast(
+                OutOfBalance(batch),
+                new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Batch {batch.Id} has an entry without its counter-entry.")));
+        }
+    }
+
+    public static string OutOfBalance(JournalBatch batch) =>
+        string.Create(CultureInfo.InvariantCulture, $"Ledger out of balance after batch {batch.Id}: debits {batch.Debits}, credits {batch.Credits}.");
 }

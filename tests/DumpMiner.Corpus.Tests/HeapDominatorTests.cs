@@ -60,8 +60,9 @@ public sealed class HeapDominatorTests
         int[] mismatches = [.. Enumerable.Range(0, expected.Length).Where(node => (index.IsDeadEnd(node) ? referrer[node] : index.Dominator(node)) != expected[node])];
         Assert.True(mismatches.Length == 0, $"{mismatches.Length} of {expected.Length} nodes have another dominator, first {string.Join(", ", mismatches.Take(5))}");
 
-        var whole = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
-        long[] retained = whole.SumOverDominated(dominators.Graph.Size);
+        using var whole = DominatorTree.Compute(graph, TestContext.Current.CancellationToken);
+        using LargeArray<long> sums = whole.SumOverDominated(dominators.Graph.Size);
+        long[] retained = sums.Span.ToArray();
         Assert.All(Enumerable.Range(0, graph.NodeCount), node => Assert.Equal(retained[whole.Number(node)], index.Retained(node)));
         TestContext.Current.SendDiagnosticMessage(string.Create(CultureInfo.InvariantCulture, $"{id}: {index.KeptCount:N0} of {graph.NodeCount:N0} nodes kept"));
     }
@@ -187,7 +188,8 @@ public sealed class HeapDominatorTests
 
     /// <summary>
     /// The gate of the retained report: following the owner that retains the most, and then its largest child while
-    /// it holds most of that memory, passes every field and type of each retention label.
+    /// it holds most of that memory, passes every field and type of each retention label. Memory that several roots
+    /// keep alive together, such as the items of a cache's index and list, has no root or field on its path, only types.
     /// </summary>
     [Theory]
     [MemberData(nameof(RetentionCases))]
@@ -199,6 +201,14 @@ public sealed class HeapDominatorTests
 
         RetainedOwner[] owners = [.. report.Owners!.Items];
         RetainedOwner top = owners.First(o => o.Parent is null);
+        if (corpusCase.Facts.ContainsKey("alsoHeldBy"))
+        {
+            // The labelled field shares what it holds with another holder, so no single root owns it, and the largest
+            // owner can only say that several roots hold it.
+            Assert.Equal(RootKind.Multiple, top.Root.Kind);
+            return;
+        }
+
         List<RetainedOwner> chain = [top];
         while (owners.Where(o => o.Parent == chain[^1].Signature).MaxBy(o => o.RetainedBytes) is { } next && next.RetainedBytes * 2 > top.RetainedBytes)
         {
@@ -213,7 +223,7 @@ public sealed class HeapDominatorTests
         Assert.All(Labels(corpusCase), label => Assert.All(label.Subjects, subject => Assert.True(
             subject.Kind switch
             {
-                SubjectKind.Field => fields.Contains(subject.Id),
+                SubjectKind.Field => top.Root.Kind == RootKind.Multiple || fields.Contains(subject.Id),
                 SubjectKind.Type => types.Contains(subject.Id),
                 _ => true,
             },

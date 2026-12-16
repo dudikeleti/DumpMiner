@@ -36,8 +36,8 @@ public sealed record RuleRun
 
     /// <summary>
     /// Why the rule was skipped, could not decide, or was stopped, for programs. Null for a rule that found, ruled out
-    /// or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit or an
-    /// engine crash. A cancellation the caller asked for has none.
+    /// or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit, an
+    /// engine crash, or running out of memory. A cancellation the caller asked for has none.
     /// </summary>
     public OutcomeReason? ReasonCode { get; init; }
 
@@ -64,18 +64,21 @@ public enum RuleOutcome
     /// <summary>The rule looked for its problem and showed that it is not present.</summary>
     RuledOut,
 
-    /// <summary>The problem cannot occur in this dump, for example because a feature it needs is not in use.</summary>
+    /// <summary>
+    /// The problem cannot occur in this dump, for example because a feature it needs is not in use. A rule that cannot
+    /// look for its problem, because it does not read this runtime's data, is inconclusive instead.
+    /// </summary>
     NotApplicable,
 
     /// <summary>
-    /// The rule found nothing, but the dump does not hold all the data it reads, so its problem is neither confirmed
-    /// nor ruled out. <see cref="RuleRun.ReasonCode"/> says what is missing.
+    /// The rule found nothing, but the dump does not hold all the data it reads, or the rule does not read this
+    /// runtime's data, so its problem is neither confirmed nor ruled out. <see cref="RuleRun.ReasonCode"/> says which.
     /// </summary>
     Inconclusive,
 
     /// <summary>
-    /// The rule threw an error, or the engine process that ran it crashed (<see cref="OutcomeReason.EngineCrashed"/>); its
-    /// problem is neither confirmed nor ruled out.
+    /// The rule threw an error, ran out of memory (<see cref="OutcomeReason.ResourceLimit"/>), or the engine process that
+    /// ran it crashed (<see cref="OutcomeReason.EngineCrashed"/>); its problem is neither confirmed nor ruled out.
     /// </summary>
     Failed,
 
@@ -138,6 +141,12 @@ public enum OutcomeReason
     MemoryNotInDump,
 
     /// <summary>
+    /// The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its
+    /// problem. Another dump of the same runtime cannot decide either.
+    /// </summary>
+    RuntimeNotSupported,
+
+    /// <summary>
     /// The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A
     /// larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one.
     /// </summary>
@@ -163,4 +172,10 @@ public enum OutcomeReason
     /// or on Linux where unprivileged user namespaces are not allowed.
     /// </summary>
     SandboxUnavailable,
+
+    /// <summary>
+    /// DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a
+    /// damaged dump. The rule failed; a machine with more memory can decide.
+    /// </summary>
+    ResourceLimit,
 }

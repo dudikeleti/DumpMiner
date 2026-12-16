@@ -39,6 +39,10 @@
   "reasonCode": null,
   "type": "Shop.CacheEntry",
   "minBytes": 0,
+  "maxBytes": null,
+  "methodTable": null,
+  "liveness": "live",
+  "generation": null,
   "heap": {
     "liveObjects": 888,
     "liveBytes": 129540,
@@ -55,19 +59,22 @@
         "address": "0x7f3a1c02d6e8",
         "type": "Shop.CacheEntry",
         "size": 48,
-        "generation": "gen2"
+        "generation": "gen2",
+        "live": true
       },
       {
         "address": "0x7f3a1c02d718",
         "type": "Shop.CacheEntry",
         "size": 48,
-        "generation": "gen2"
+        "generation": "gen2",
+        "live": true
       },
       {
         "address": "0x7f3a1c0a4c10",
         "type": "Shop.CacheEntry",
         "size": 48,
-        "generation": "gen0"
+        "generation": "gen0",
+        "live": true
       }
     ],
     "methodTables": [

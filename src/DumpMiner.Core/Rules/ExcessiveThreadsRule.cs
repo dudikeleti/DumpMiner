@@ -120,7 +120,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
         bool localFunction = false;
         for (int i = frames.Count - 1; i >= 0; i--)
         {
-            if (frames[i] is not { Kind: FrameKind.Managed, Name: { } name } frame || !IsProgramFrame(name, frame.Module))
+            if (frames[i] is not { Kind: FrameKind.Managed, Name: { } name } frame || !RuleSupport.IsProgramFrame(name, frame.Module))
             {
                 continue;
             }
@@ -140,17 +140,6 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
 
         return generated;
     }
-
-    // A method the dump cannot name, its type or its own name being "?", may be anyone's, and stacks that differ only
-    // in such methods look the same.
-    private static bool IsProgramFrame(string method, string? module) =>
-        ClrTasks.IsProgramMethod(method) && !method.StartsWith("?.", StringComparison.Ordinal) && !method.EndsWith(".?", StringComparison.Ordinal) &&
-        (module is null || !IsDotNetModule(module));
-
-    // .NET's own modules also hold methods outside its namespaces, such as System.Net.Sockets' Interop+Sys.
-    private static bool IsDotNetModule(string module) =>
-        module.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || module.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
-        module.Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase) || module.Equals("netstandard.dll", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether the compiler made a type or the method of <paramref name="method"/>: its name starts with '&lt;', as in

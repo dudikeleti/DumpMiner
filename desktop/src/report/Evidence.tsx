@@ -5,8 +5,9 @@ import type { AnalysisReport, Finding } from '../host/protocol';
 import { useExpert } from '../app/expert';
 import { bytes, count, duration, hresult, isUserFrame, plural, rootKind, rootName, shortName } from './format';
 import { stepGloss } from '../explore/chains';
-import { ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
-import { codePlace } from '../explore/places';
+import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
+import { codePlace, threadsListPlace } from '../explore/places';
+import { CountedObjects, counterSos, leadOf } from './counted';
 
 export type Evidence = AnalysisReport['evidence'][string];
 type Of<K extends Evidence['kind']> = Extract<Evidence, { kind: K }>;
@@ -109,12 +110,12 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
     return (
         <section aria-labelledby="rest-of-finding" className="rest-of-finding">
             <h3 id="rest-of-finding">The rest of this finding's evidence</h3>
-            {others.some(({ evidence }) => evidence.kind === 'counter') && (
-                <ul>{others.map(({ id, evidence }) => evidence.kind === 'counter' && <li key={id}>{counterFact(evidence)}</li>)}</ul>
+            {others.some(({ evidence }) => isLine(evidence)) && (
+                <ul>{others.map(({ id, evidence }) => evidence.kind === 'counter' && isLine(evidence) && <li key={id}>{counterFact(evidence)}</li>)}</ul>
             )}
             {others.map(
                 ({ id, evidence }) =>
-                    evidence.kind !== 'counter' && (
+                    !isLine(evidence) && (
                         <details key={id} className="more-evidence">
                             <summary>{evidenceTitle(evidence)}</summary>
                             <EvidenceBody evidence={evidence} />
@@ -125,8 +126,15 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
     );
 }
 
-/** Whether a piece of evidence has more to show than its title: a counter whose title states its value has not. */
-export const hasBody = (evidence: Evidence): boolean => evidence.kind !== 'counter' || !evidence.title.includes(counterValue(evidence));
+/** A counter that is only its value, which the rest of a finding gives as one line. */
+const isLine = (evidence: Evidence): boolean => evidence.kind === 'counter' && (evidence.objects?.length ?? 0) === 0 && leadOf(evidence) === undefined;
+
+/**
+ * Whether a piece of evidence has more to show than its title: a counter whose title states its value has not, unless it
+ * lists the objects it counts or the explorer lists them.
+ */
+export const hasBody = (evidence: Evidence): boolean =>
+    evidence.kind !== 'counter' || !evidence.title.includes(counterValue(evidence)) || (evidence.objects?.length ?? 0) > 0 || leadOf(evidence) !== undefined;
 
 /** A counter as one line: its title, which states the value, or else the title and the value. */
 function counterFact(evidence: Of<'counter'>): string {
@@ -277,10 +285,40 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     )}
                 </>
             );
-        case 'counter':
-            return hasBody(evidence) ? <p className="figure">{counterValue(evidence)}</p> : null;
+        case 'counter': {
+            const lead = leadOf(evidence);
+            const sos = counterSos(evidence);
+            return (
+                <>
+                    {!evidence.title.includes(counterValue(evidence)) && <p className="figure">{counterValue(evidence)}</p>}
+                    <CountedObjects counter={evidence} />
+                    {lead !== undefined && (
+                        <p>
+                            <PlaceLink to={lead.to}>{lead.label}</PlaceLink>
+                        </p>
+                    )}
+                    {expert && sos.length > 0 && <Sos commands={sos} />}
+                    {expert && lead?.note !== undefined && <p className="small mute">{lead.note}</p>}
+                </>
+            );
+        }
         case 'async-calls':
-            return <AsyncCalls evidence={evidence} />;
+            return (
+                <>
+                    <AsyncCalls evidence={evidence} />
+                    <p>
+                        <PlaceLink to={threadsListPlace('async')}>Every chain of async calls, with the state of each call and task</PlaceLink>
+                    </p>
+                    {expert && (
+                        <Sos
+                            commands={[
+                                'dumpasync',
+                                ...(evidence.calls[0] === undefined ? [] : [`dumpasync --address ${evidence.calls[0].call.address} --fields`]),
+                            ]}
+                        />
+                    )}
+                </>
+            );
         case 'gc-state':
             return (
                 <>
@@ -315,7 +353,76 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                               ? 'The runtime did not mark it unhandled.'
                               : 'This runtime does not record whether it was unhandled.'}
                     </p>
+                    {expert && (
+                        <>
+                            {/* dotnet-dump's setthread takes the OS thread ID in decimal only. */}
+                            <Sos commands={[`setthread -t ${String(evidence.osThreadId)}`, 'clrstack -f', 'pe -nested']} />
+                            <p className="small mute">In WinDbg, select the thread with ~~[0x{evidence.osThreadId.toString(16)}]s.</p>
+                        </>
+                    )}
                 </>
+            );
+        case 'fatal-error':
+            return (
+                <dl className="facts">
+                    <dt>What ended the process</dt>
+                    <dd>{fatalError(evidence.error)}</dd>
+                    <dt>Thread</dt>
+                    <dd>
+                        {evidence.thread !== null ? (
+                            <ThreadName of={evidence.thread} expert={expert} />
+                        ) : (
+                            `OS thread 0x${evidence.osThreadId.toString(16)}, which runs no managed code`
+                        )}
+                    </dd>
+                    {evidence.recursion.length > 0 && (
+                        <>
+                            <dt>{evidence.recursion.length === 1 ? 'Method that called itself' : 'Methods that called each other, in order'}</dt>
+                            <dd>
+                                <ol className="path-steps">
+                                    {evidence.recursion.map((method) => (
+                                        <li key={method} className="mono" title={method}>
+                                            <Breakable text={shortName(method)} />
+                                        </li>
+                                    ))}
+                                </ol>
+                            </dd>
+                            {evidence.recursionSource === 'return-addresses' && evidence.returnAddresses !== null && (
+                                <>
+                                    <dt>Read from</dt>
+                                    <dd>
+                                        {evidence.returnAddresses.toLocaleString('en-US')} return addresses on the stack: the stack walk stopped before the
+                                        recursion
+                                    </dd>
+                                </>
+                            )}
+                        </>
+                    )}
+                    {evidence.caller !== null && (
+                        <>
+                            <dt>{evidence.error === 'fail-fast' ? 'Called Environment.FailFast' : 'Called native code'}</dt>
+                            <dd>
+                                <MethodLink method={evidence.caller} />
+                            </dd>
+                        </>
+                    )}
+                    {evidence.nativeMethod !== null && (
+                        <>
+                            <dt>Through</dt>
+                            <dd>
+                                <MethodLink method={evidence.nativeMethod} />
+                            </dd>
+                        </>
+                    )}
+                    {evidence.message !== null && (
+                        <>
+                            <dt>Message</dt>
+                            <dd>
+                                <Breakable text={evidence.message} />
+                            </dd>
+                        </>
+                    )}
+                </dl>
             );
         case 'activity':
             return (
@@ -347,6 +454,15 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
 }
 
 type Awaited = Of<'async-calls'>['calls'][number]['awaits'];
+
+const FATAL_ERROR: Record<string, string> = {
+    'stack-overflow': 'A stack overflow',
+    'fail-fast': 'A call to Environment.FailFast',
+    'native-crash': 'A crash in native code',
+};
+
+/** What ended the process, in words; an error a later version names is said to be unknown here. */
+const fatalError = (error: string): string => FATAL_ERROR[error] ?? 'A fatal error this version of DumpMiner does not name';
 
 /**
  * The calls of an async method that wait, each of which opens the object that holds it: its state machine, with the

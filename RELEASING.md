@@ -34,10 +34,16 @@ which `gh attestation verify <file> --repo dudikeleti/DumpMiner` checks.
   latest published release that is not a prerelease, so release candidates never
   reach installed apps as updates. The .NET tool's prerelease versions are
   installed only with `--prerelease` or `--version`.
-- [`CHANGELOG.md`](CHANGELOG.md) must have a section `## [<VersionPrefix>] -
-  Unreleased` (or with a date) before the tag: the workflow takes the release
-  notes from it, and stops before anything is published when it is missing or
-  empty. A release candidate uses the section of its version.
+- [`CHANGELOG.md`](CHANGELOG.md) must have a section for the version before the
+  tag: the workflow takes the release notes from it, and stops before it builds
+  anything when the section is missing or empty. A release candidate uses the
+  section of its version, `## [<VersionPrefix>] - Unreleased` or dated; a final
+  release needs the date, `## [<VersionPrefix>] - YYYY-MM-DD`.
+- A version is tagged once. nuget.org keeps the first package of a version for
+  good, and the publish workflow skips a version it already has, so a tag moved
+  to another commit would publish a release whose .NET tool is not the one built
+  from it. A broken release candidate is followed by the next one; a broken
+  final release, by the next patch version.
 
 ## Steps
 
@@ -66,7 +72,9 @@ which `gh attestation verify <file> --repo dudikeleti/DumpMiner` checks.
 7. **Publish the .NET tool.** Publishing the release runs the
    [publish workflow](.github/workflows/publish-tool.yml), which checks the
    release's `.nupkg` files against `SHA256SUMS` and their attestations, and
-   pushes them to nuget.org. It needs one of:
+   pushes them to nuget.org: each system's package first, then, once nuget.org
+   serves those, the package that lists them, so that `dotnet tool install` never
+   finds the tool without its packages. It needs one of:
    - trusted publishing: a trusted publishing policy on nuget.org for this
      repository and the workflow file `publish-tool.yml`, and the repository
      variable `NUGET_USER` set to the nuget.org user name that owns it;
@@ -75,7 +83,7 @@ which `gh attestation verify <file> --repo dudikeleti/DumpMiner` checks.
 
    Without either, the workflow fails and says what to set up; it can then be
    run again from the Actions tab with the release's tag. nuget.org validates
-   and indexes the packages before `dotnet tool install` sees them, which can
-   take a while.
+   and indexes each package before `dotnet tool install` sees it, usually within
+   minutes; the workflow waits for that.
 8. **Start the next version.** After a final release, raise `VersionPrefix`
    and add a `## [<next version>] - Unreleased` section to `CHANGELOG.md`.

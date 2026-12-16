@@ -127,6 +127,17 @@ public static class MarkdownReportWriter
             case CounterEvidence counter:
                 writer.WriteLine();
                 writer.WriteLine(string.Create(Invariant, $"{counter.Name}: {counter.Value:#,0.###} {Words(counter.Unit)}"));
+                if (counter.Objects is { Count: > 0 } objects)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine(objects.Count < counter.Value ? string.Create(Invariant, $"The first {objects.Count} by address:") : "Each of them:");
+                    writer.WriteLine();
+                    foreach (ObjectRef obj in objects)
+                    {
+                        writer.WriteLine($"- {Escape(obj.Type)} at {obj.Address}");
+                    }
+                }
+
                 break;
             case AsyncCallsEvidence calls:
                 writer.WriteLine();
@@ -149,6 +160,38 @@ public static class MarkdownReportWriter
                 writer.WriteLine(string.Create(
                     Invariant,
                     $"Span {activity.SpanId}, {(activity.ParentSpanId is { } parent ? $"parent span {parent}" : "no known parent span")}, operation {(activity.OperationName is { } name ? Escape(name) : "unknown")}{(activity.StartTime is { } start ? $", started {start.ToString("yyyy-MM-dd HH:mm:ss.fffffff", Invariant)} UTC" : "")}, on thread {Thread(activity.Thread)}."));
+                break;
+            case FatalErrorEvidence fatal:
+                writer.WriteLine();
+                writer.WriteLine(string.Create(Invariant, $"Error: {Words(fatal.Error)}, on {(fatal.Thread is { } on ? $"thread {Thread(on)}" : $"OS thread 0x{fatal.OSThreadId:x}")}."));
+                if (fatal.Recursion.Count > 0)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine($"Cycle of calls: {Escape(string.Join(" -> ", fatal.Recursion))}.");
+                    if (fatal is { RecursionSource: RecursionSource.ReturnAddresses, ReturnAddresses: { } returnAddresses })
+                    {
+                        writer.WriteLine();
+                        writer.WriteLine(string.Create(Invariant, $"Read from {returnAddresses:N0} return addresses on the stack: the stack walk stopped before the recursion."));
+                    }
+                }
+
+                if (fatal.Caller is { } caller)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine($"Caller: {Escape(caller.Name)}.");
+                }
+
+                if (fatal.NativeMethod is { } native)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine($"Native method: {Escape(native.Name)}.");
+                }
+
+                if (fatal.Message is { } message)
+                {
+                    WriteCode([$"Message: {message}"], writer);
+                }
+
                 break;
             case GcStateEvidence gc:
                 writer.WriteLine();

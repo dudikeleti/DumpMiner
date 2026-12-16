@@ -87,7 +87,8 @@ internal sealed class EventSubscriberLeakRule : IRule
                 ref Subscribers known = ref CollectionsMarshal.GetValueRefOrAddDefault(leaked, type, out bool exists);
                 known = exists
                     ? known with { Count = known.Count + 1, Bytes = known.Bytes + heap.RetainedBytes(handler.Address) }
-                    : new Subscribers(1, heap.RetainedBytes(handler.Address), subscriber.Address);
+                    : new Subscribers(1, heap.RetainedBytes(handler.Address), subscriber.Address, new FirstAddresses());
+                known.First.Add(subscriber.Address);
             }
         }
 
@@ -110,6 +111,7 @@ internal sealed class EventSubscriberLeakRule : IRule
             Name = "subscribers-referenced-only-by-event",
             Value = subscribers.Count,
             Unit = CounterUnit.Count,
+            Objects = subscribers.First.Objects(context.Runtime.Heap),
         });
         string bytesId = context.AddEvidence(RetainedBytes(subscribers.Bytes, subscribersName));
 
@@ -134,5 +136,6 @@ internal sealed class EventSubscriberLeakRule : IRule
     /// <param name="Count">Subscribers of one type that only the event references.</param>
     /// <param name="Bytes">What they keep alive, with their delegates.</param>
     /// <param name="Sample">One of them, for the reference chain.</param>
-    private readonly record struct Subscribers(long Count, long Bytes, ulong Sample);
+    /// <param name="First">The first of them by address, for the evidence.</param>
+    private readonly record struct Subscribers(long Count, long Bytes, ulong Sample, FirstAddresses First);
 }

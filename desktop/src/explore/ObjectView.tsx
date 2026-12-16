@@ -1,22 +1,22 @@
 import { useState } from 'react';
 import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport } from '../host/protocol';
+import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport, StackRootSlot } from '../host/protocol';
 import { Frames, PathSignature, Sos } from '../report/Evidence';
 import { bytes, count, hresult, plural, rootKind, rootName, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
-import { MethodLink } from './CodeView';
 import { CompareWith } from './CompareView';
 import { Crumbs, generationText, Pager } from './HeapParts';
-import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
+import { MethodLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { ReferenceGraph } from './graphs/ReferenceGraph';
 import { ViewSwitch } from './graphs/ViewSwitch';
-import { codePlace, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
+import { codePlace, memoryPlace, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 import { Breakable } from '../report/Breakable';
+import { methodTitle, rootsNoteWords } from './threads';
 import { fieldRows, knownElement, type FieldRow, type KnownStruct } from './known-structs';
 
 /** The most characters of a string the view asks for at once. */
@@ -87,7 +87,11 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                         </>
                                     )}
                                     <dt>Size</dt>
-                                    <dd>{bytes(report.target.size)}: this object alone, with its header, not what it references</dd>
+                                    <dd>
+                                        {bytes(report.target.size)}: this object alone, with its header, not what it references
+                                        {' · '}
+                                        <PlaceLink to={memoryPlace(address)}>Raw bytes</PlaceLink>
+                                    </dd>
                                     <dt>Where</dt>
                                     <dd>{generationText(report.target.generation)}</dd>
                                     {expert && report.methodTable !== null && (
@@ -144,7 +148,30 @@ function TypeCode({ type, module }: { type: string; module: string | null }) {
 /** What a field or an element holds: a link to the object it references, or its value. */
 /** A value; with `quote`, a reference to a string also shows the string's start, read when the value shows. */
 /** What a field, an element or a frame's variable holds. */
-type Held = Pick<ObjectField | ArrayElement, 'kind' | 'value' | 'enumMember' | 'address' | 'objectType'>;
+type Held = Pick<ObjectField | ArrayElement, 'kind' | 'value' | 'enumMember' | 'address' | 'objectType'> & {
+    structNote?: ObjectField['structNote'];
+};
+
+/** How many levels deep the host lists the fields of structs held inline, as `structNote` `too-deep` says. */
+const STRUCT_DEPTH = 3;
+
+/** A struct a field or an element holds, and why its fields are not listed when they are not. */
+export function structWords(note: ObjectField['structNote']): string {
+    switch (note) {
+        case null:
+            return 'a struct, its fields follow';
+        case 'no-fields':
+            return 'a struct with no fields: it holds nothing';
+        case 'too-deep':
+            return `a struct nested ${String(STRUCT_DEPTH + 1)} levels deep: DumpMiner lists the fields of structs ${String(STRUCT_DEPTH)} levels deep, no deeper`;
+        case 'type-not-described':
+            return 'a struct of a type the dump does not describe, so its fields are not listed';
+        case 'not-located':
+            return 'a struct whose fields are not read: the runtime does not say where the array’s elements start';
+        default:
+            return 'a struct whose fields are not listed';
+    }
+}
 
 export function Value({ item, quote = false }: { item: Held; quote?: boolean }) {
     switch (item.kind) {
@@ -164,7 +191,7 @@ export function Value({ item, quote = false }: { item: Held; quote?: boolean }) 
                 </>
             );
         case 'struct':
-            return <span className="mute">a struct, its fields follow</span>;
+            return <span className="mute">{structWords(item.structNote ?? null)}</span>;
         case 'value':
             return item.value === null ? (
                 <span className="mute">not in the dump</span>
@@ -438,7 +465,7 @@ function structColumns(items: readonly ArrayElement[]): { names: readonly string
     return names.length > 0 && rows.every(({ cells }) => namesOf(cells).join('\n') === names.join('\n')) ? { names, rows } : null;
 }
 
-/** The methods a delegate calls when it is invoked, each with the object it is called on. */
+/** The methods a delegate calls when it is invoked, each with its target: the object it is called on, or bound to as the first argument. */
 function Calls({ report, elementOffset }: { report: ObjectReport; elementOffset: number }) {
     const explorer = useExplorer();
     const calls = report.delegate;
@@ -455,7 +482,8 @@ function Calls({ report, elementOffset }: { report: ObjectReport; elementOffset:
                 {multicast
                     ? `A multicast delegate: invoked, it calls ${plural(calls.invocationCount, 'method')}, in this order.`
                     : 'Invoked, it calls one method.'}{' '}
-                A method is called on the object after it, the delegate’s Target; a static method has none. Press a method to read its code.
+                The object after a method is the delegate’s Target: the object an instance method is called on, or the first argument a static method is bound
+                to. Press a method to read its code.
             </p>
             {multicast && <CallsSummary calls={calls} />}
             <ol className="plain delegate-calls">
@@ -492,12 +520,22 @@ export function CallsSummary({ calls }: { calls: NonNullable<ObjectReport['deleg
     const first = targets[0]?.type;
     const type = first !== undefined && targets.every((t) => t.type === first) ? shortName(first) : null;
     const which = invocations.length === invocationCount ? `All ${count(invocationCount)}` : `The ${count(invocations.length)} listed here`;
+    // Whether the method is static says what the targets are to it: the objects it is called on, or its first argument.
+    const isStatic = invocations.every((c) => c.isStatic === true) ? true : invocations.every((c) => c.isStatic === false) ? false : null;
+    const each = distinct === invocations.length;
+    const objects = each ? `a different ${type ?? 'object'}` : plural(distinct, type ?? 'object');
     const on =
         targets.length === 0
-            ? ', a static method'
-            : distinct === invocations.length
-              ? `, each on a different ${type ?? 'object'}`
-              : `, on ${plural(distinct, type ?? 'object')}`;
+            ? isStatic === true
+                ? ', a static method'
+                : isStatic === false
+                  ? ', called on the object each call passes first'
+                  : ''
+            : isStatic === true
+              ? `, a static method bound ${each ? 'each time ' : ''}to ${objects} as its first argument`
+              : isStatic === false
+                ? `, ${each ? 'each ' : ''}on ${objects}`
+                : `, ${each ? 'each ' : ''}with ${objects} as its target`;
     return (
         <p className="small">
             {which} are <MethodLink method={method} />
@@ -510,15 +548,8 @@ function Call({ call, multicast }: { call: DelegateInvocation; multicast: boolea
     return (
         <>
             {multicast && <span className="mute">{count(call.index + 1)}. </span>}
-            {call.method === null ? <span className="mute">a method the runtime cannot name</span> : <MethodLink method={call.method} />}
-            {call.target === null ? (
-                <span className="mute">, a static method</span>
-            ) : (
-                <>
-                    {' '}
-                    on <TypeLink type={call.target.type} /> <ObjectLink address={call.target.address} />
-                </>
-            )}
+            <CalledMethod call={call} />
+            <CalledTarget call={call} />
             {multicast && (
                 <span className="small mute">
                     {' '}
@@ -527,6 +558,64 @@ function Call({ call, multicast }: { call: DelegateInvocation; multicast: boolea
             )}
         </>
     );
+}
+
+/** The method a delegate calls; when the runtime names none, what the dump shows instead, or why nothing. */
+function CalledMethod({ call }: { call: DelegateInvocation }) {
+    const prefix = call.isStatic === true ? 'static ' : '';
+    if (call.method !== null) {
+        return (
+            <>
+                {prefix}
+                <MethodLink method={call.method} />
+            </>
+        );
+    }
+
+    switch (call.methodNote) {
+        case 'dynamic-method':
+            return (
+                <>
+                    {prefix}
+                    <span className="mono">{call.dynamicMethod?.name ?? 'a method'}</span>
+                    <span className="mute">
+                        , emitted at run time by the DynamicMethod {call.dynamicMethod !== null && <ObjectLink address={call.dynamicMethod.address} />}
+                    </span>
+                </>
+            );
+        case 'native-function':
+            return (
+                <span className="mute">
+                    the native function at <span className="mono">{call.nativeFunction}</span>, called through a stub the runtime made
+                </span>
+            );
+        case 'entry-not-read':
+            return <span className="mute">an entry the dump does not hold, so neither its method nor its target is known</span>;
+        case 'not-named':
+            return (
+                <span className="mute">
+                    a method the runtime does not name: none is at the code its <span className="mono">_methodPtr</span> and{' '}
+                    <span className="mono">_methodPtrAux</span> fields point to, and the delegate records no method descriptor or DynamicMethod
+                </span>
+            );
+        default:
+            return <span className="mute">a method the runtime does not name</span>;
+    }
+}
+
+/** What a delegate's Target is to its method: the object it is called on, the first argument it is bound to, or none. */
+function CalledTarget({ call }: { call: DelegateInvocation }) {
+    const { target, isStatic } = call;
+    if (target === null) {
+        return isStatic === false ? <span className="mute">, called on the object each call passes first</span> : null;
+    }
+
+    const object = (
+        <>
+            <TypeLink type={target.type} /> <ObjectLink address={target.address} />
+        </>
+    );
+    return isStatic === true ? <>, bound to its first argument {object}</> : isStatic === false ? <> on {object}</> : <>, with the target {object}</>;
 }
 
 /** Elements that hold values, such as the bytes of a byte array: as many to a line as the window fits, each after its index. */
@@ -636,6 +725,8 @@ function Liveness({ report }: { report: RootPathReport }) {
                     {report.roots.total === 1 ? 'One root reaches it' : `${count(report.roots.total)} roots reach it`}: a root is where the garbage collector
                     starts, such as a static field, a thread’s local variable or a GC handle, and what it references stays alive. For each, the shortest chain
                     of references from the root to it:
+                    {report.roots.items.some((p) => p.root.kind === 'stack') &&
+                        ' a thread’s stack counts as one root, with the slots of its frames that lead to it listed under it, where SOS’s gcroot counts each slot as a root.'}
                 </p>
             ) : (
                 <p>
@@ -667,11 +758,21 @@ function RootChain({ path }: { path: RootPath }) {
     return (
         <li className="root-path">
             <p>
-                <span className="small mute">{rootKind(path.root.kind)}</span>
-                {rootName(path.root) !== null && (
+                {path.thread !== null ? (
                     <>
-                        {' '}
-                        <span className="mono">{rootName(path.root)}</span>
+                        <span className="small mute">the local variables of</span>{' '}
+                        <ThreadLink id={path.thread.managedThreadId}>thread {path.thread.managedThreadId}</ThreadLink>
+                        {expert && <span className="small mute mono"> (OS 0x{path.thread.osThreadId.toString(16)})</span>}
+                    </>
+                ) : (
+                    <>
+                        <span className="small mute">{rootKind(path.root.kind)}</span>
+                        {rootName(path.root) !== null && (
+                            <>
+                                {' '}
+                                <span className="mono">{rootName(path.root)}</span>
+                            </>
+                        )}
                     </>
                 )}
                 {ROOT_LIFE[path.root.kind] !== undefined && <span className="small mute">, which {ROOT_LIFE[path.root.kind]}</span>}
@@ -691,6 +792,7 @@ function RootChain({ path }: { path: RootPath }) {
                     );
                 })}
             </ol>
+            {path.thread !== null && <StackSlots path={path} />}
             {expert && <PathSignature signature={path.signature} />}
             {cuts.length > 0 && (
                 <details className="what-if" open>
@@ -707,6 +809,62 @@ function RootChain({ path }: { path: RootPath }) {
         </li>
     );
 }
+
+/**
+ * The slots and registers of a stack root's frames that hold the object or one that leads to it, as SOS's gcroot lists
+ * them: the frame and its method, and how far from the object what the slot holds is.
+ */
+function StackSlots({ path }: { path: RootPath }) {
+    const expert = useExpert();
+    const slots = path.stackSlots;
+    if (slots === null) {
+        return path.stackSlotsNote === null ? null : <p className="small mute">{rootsNoteWords(path.stackSlotsNote)}</p>;
+    }
+
+    if (slots.length === 0) {
+        return (
+            <p className="small mute">
+                No reference a frame reports leads to it: the stack holds it through a word no frame accounts for, such as one left from an earlier call.
+            </p>
+        );
+    }
+
+    return (
+        <div className="small stack-slots">
+            <p>
+                {expert
+                    ? `${plural(slots.length, 'slot or register')} of its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it, each a root to gcroot:`
+                    : `${plural(slots.length, 'reference')} in its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it:`}
+            </p>
+            <ul className="plain">
+                {slots.map((slot) => (
+                    <li key={`${slot.stackPointer}-${slot.root.register ?? ''}-${slot.root.slot ?? ''}`}>
+                        Frame {slot.frameIndex}, <span className="mono">{methodTitle(slot.frame, slot.method?.signature ?? null, expert)}</span>
+                        {expert && (
+                            <span className="mute mono">
+                                {' '}
+                                sp {slot.stackPointer}, {slotPlace(slot)}
+                            </span>
+                        )}
+                        : {slotWords(slot)}
+                        {slot.length > 1 && slot.root.target !== null && (
+                            <>
+                                , <ObjectLink address={slot.root.target.address}>{shortName(slot.root.target.type)}</ObjectLink>
+                            </>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+}
+
+/** Where a slot is: the register and offset it is addressed from, with its address, or the register that holds the reference. */
+const slotPlace = ({ root }: StackRootSlot): string =>
+    root.slot === null ? `register ${root.register ?? 'not named'}` : root.register === null ? `slot ${root.slot}` : `${root.register} (${root.slot})`;
+
+/** What a slot holds, as far as the object goes. */
+const slotWords = (slot: StackRootSlot): string => (slot.length === 1 ? 'the object itself' : `an object ${plural(slot.length - 1, 'reference')} away from it`);
 
 type ObjectException = NonNullable<ObjectReport['exception']>;
 

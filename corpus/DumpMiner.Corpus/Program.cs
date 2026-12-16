@@ -17,7 +17,7 @@ var frameworkOption = new Option<string[]>("--framework")
 };
 var heapOption = new Option<double>("--heap-gb")
 {
-    Description = "Heap size in GB for scenarios that build a large heap (large-heap).",
+    Description = "Heap size in GB for scenarios that build a large heap (large-heap, large-cache).",
     DefaultValueFactory = _ => 10,
 };
 var timeoutOption = new Option<int>("--timeout") { Description = "Seconds to wait for each scenario, and for each step of a series.", DefaultValueFactory = _ => 120 };

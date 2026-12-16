@@ -225,7 +225,7 @@
                   },
                   {
                     "const": "dac-not-found",
-                    "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                    "description": "No DAC for the runtime build exists on this machine, and the symbol servers that were asked do not have it."
                   },
                   {
                     "const": "dac-unavailable-offline",
@@ -242,6 +242,14 @@
                   {
                     "const": "dac-load-failed",
                     "description": "A DAC was found but the runtime could not be opened with it."
+                  },
+                  {
+                    "const": "dump-truncated",
+                    "description": "The dump file is shorter than its own headers describe, as when a copy or download stopped early, so the memory the runtime is read from may be missing. The runtime is not opened, and no DAC is looked for."
+                  },
+                  {
+                    "const": "runtime-not-identified",
+                    "description": "The dump does not record which build of the runtime it holds: no build identity that a runtime on this machine matches, and no key to ask the symbol servers for its DAC, so the symbol servers were not asked. A damaged dump is the usual cause."
                   },
                   {
                     "type": "null"
@@ -345,6 +353,10 @@
           "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
         },
         {
+          "const": "runtime-not-supported",
+          "description": "The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem. Another dump of the same runtime cannot decide either."
+        },
+        {
           "const": "time-limit",
           "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
         },
@@ -363,6 +375,10 @@
         {
           "const": "sandbox-unavailable",
           "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
+        },
+        {
+          "const": "resource-limit",
+          "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
         },
         {
           "type": "null"
@@ -892,7 +908,7 @@
                         },
                         {
                           "const": "struct",
-                          "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                          "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
                         }
                       ],
                       "x-dumpminer-open": true
@@ -977,7 +993,32 @@
                               },
                               {
                                 "const": "struct",
-                                "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                                "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
+                              }
+                            ],
+                            "x-dumpminer-open": true
+                          },
+                          "structNote": {
+                            "description": "Why the fields of a struct field are not listed, for a field of kind struct; null for any other field. The fields of every other struct a field holds are listed in its place, as field.inner.",
+                            "oneOf": [
+                              {
+                                "const": "no-fields",
+                                "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+                              },
+                              {
+                                "const": "too-deep",
+                                "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+                              },
+                              {
+                                "const": "type-not-described",
+                                "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+                              },
+                              {
+                                "const": "not-located",
+                                "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+                              },
+                              {
+                                "type": "null"
                               }
                             ],
                             "x-dumpminer-open": true
@@ -1018,6 +1059,7 @@
                           "offset",
                           "token",
                           "kind",
+                          "structNote",
                           "value",
                           "enumMember",
                           "address",

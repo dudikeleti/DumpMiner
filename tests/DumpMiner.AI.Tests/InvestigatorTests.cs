@@ -738,7 +738,7 @@ public sealed class InvestigatorTests
         Investigator.Conversation conversation = new Investigator(connection, AnalysisRunner.CreateDefault().Rules).Converse(tools);
 
         Investigation first = await conversation.AskAsync(Question("What is this object?", TheEntry, maxToolCalls: 0), null, TestContext.Current.CancellationToken);
-        Investigation filling = await conversation.AskAsync(Question($"Which threads run? {new string('x', 16_000)}", maxToolCalls: 1), null, TestContext.Current.CancellationToken);
+        Investigation filling = await conversation.AskAsync(Question($"Which threads run? {new string('x', 14_000)}", maxToolCalls: 1), null, TestContext.Current.CancellationToken);
         Investigation carried = await conversation.AskAsync(Question("Is it still alive?", maxToolCalls: 0), null, TestContext.Current.CancellationToken);
         Investigation next = await conversation.AskAsync(Question("What is this object?", TheEntry, maxToolCalls: 1), null, TestContext.Current.CancellationToken);
 

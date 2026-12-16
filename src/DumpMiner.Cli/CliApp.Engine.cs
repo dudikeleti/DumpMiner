@@ -121,7 +121,7 @@ internal sealed partial class CliApp
     /// <summary>This executable's engine, with the engine test hooks of this command's environment.</summary>
     private EngineLaunch EngineLaunch() => CurrentEngine() with
     {
-        Environment = ((string[])[EngineProtocol.CrashOnVariable, EngineProtocol.HangOnVariable]).ToDictionary(name => name, name => _environment(name)),
+        Environment = ((string[])[EngineProtocol.CrashOnVariable, EngineProtocol.HangOnVariable, EngineProtocol.OutOfMemoryOnVariable]).ToDictionary(name => name, name => _environment(name)),
     };
 
     private static OpenRequest OpenRequestOf(string dump, DumpOpenOptions options) => new()
