@@ -167,7 +167,11 @@ public enum AsyncFrameKind
     /// </summary>
     RuntimeAsyncContinuation,
 
-    /// <summary>Any other task.</summary>
+    /// <summary>
+    /// Any other task; or not a task: another object a continuation of the task before it ends at, as SOS's
+    /// <c>dumpasync</c> prints it, such as the box of an async method that returns a pooled <c>ValueTask</c>
+    /// (<c>PoolingAsyncValueTaskMethodBuilder</c>) or the target of a delegate.
+    /// </summary>
     Other,
 }
 
@@ -491,13 +495,16 @@ public sealed class AsyncSnapshot
                 {
                     next.Add(obj.Address);
                 }
-                else if (LeafKind(obj) is not null)
+                else if (obj.Type is { } type && !ClrTasks.IsTask(type))
                 {
                     ends.Add(obj.Address);
                     leaves.TryAdd(obj.Address, obj);
                 }
             }
 
+            // SOS prints the other objects at once, in the task's order, and walks the tasks after them, the last first;
+            // the walk pops the last added first.
+            ends.Reverse();
             next.AddRange(ends);
 
             if (next.Count > 0)
@@ -631,7 +638,8 @@ public sealed class AsyncSnapshot
     /// <summary>
     /// The objects that continue <paramref name="task"/>, as SOS's <c>dumpasync</c> follows them: the tasks its
     /// continuations lead to through lists of continuations, delegates, wrappers and the task library's continuation
-    /// objects, and the other objects at the ends of those, such as the event of a thread that waits for the task.
+    /// objects, and the other objects at the ends of those, such as the event of a thread that waits for the task, the box
+    /// of an async method that returns a pooled <c>ValueTask</c>, or the target of a delegate.
     /// </summary>
     internal static IEnumerable<ClrObject> Continuations(ClrObject task)
     {
@@ -652,6 +660,12 @@ public sealed class AsyncSnapshot
             }
 
             ChainLink[] links = [.. SynchronizationContexts.Resumes(current.Object, MaxContinuationObjects)];
+            if (links.Length == 0 && current.Object.Address != task.Address && EndOf(current.Object) is { } end)
+            {
+                yield return end;
+                continue;
+            }
+
             for (int i = links.Length - 1; i >= 0; i--)
             {
                 if (links[i].Object.Type is { } type && seen.Add(links[i].Object.Address))
@@ -661,6 +675,15 @@ public sealed class AsyncSnapshot
             }
         }
     }
+
+    // Where a continuation that leads to no task ends, as SOS's dumpasync resolves it: at a delegate's target, or at the
+    // object itself; a list of continuations that holds none ends nowhere.
+    private static ClrObject? EndOf(ClrObject obj) => obj.Type switch
+    {
+        null or { Name: "System.Collections.Generic.List<System.Object>" or "System.Object[]" } => null,
+        { } type when ClrDelegates.IsDelegate(type) => ClrDelegates.Target(obj) is { IsNull: false, IsValid: true } target ? target : obj,
+        _ => obj,
+    };
 
     private static AsyncFrameKind? LeafKind(ClrObject obj) => obj.Type?.Name switch
     {

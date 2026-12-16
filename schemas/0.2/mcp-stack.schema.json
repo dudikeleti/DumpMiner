@@ -59,6 +59,10 @@
           "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
         },
         {
+          "const": "runtime-not-supported",
+          "description": "The rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem. Another dump of the same runtime cannot decide either."
+        },
+        {
           "const": "time-limit",
           "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
         },
@@ -77,6 +81,10 @@
         {
           "const": "sandbox-unavailable",
           "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
+        },
+        {
+          "const": "resource-limit",
+          "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
         },
         {
           "type": "null"
@@ -210,7 +218,7 @@
             "oneOf": [
               {
                 "const": "main",
-                "description": "The process's main thread, which ran Main: on Linux the thread whose ID is the process's; elsewhere, on .NET, the thread with managed ID 1, which started the runtime, unless it runs in the background, as Main's thread does not; and from .NET 11 on the thread whose stack starts in System.Environment.CallEntryPoint."
+                "description": "The process's main thread, which ran Main: on Linux the thread whose ID is the process's; elsewhere, on .NET, the thread in the foreground whose stack, read to its start, starts in a method named Main (or the compiler's <Main> and <Main>$), and from .NET 11 on the thread whose stack starts in System.Environment.CallEntryPoint."
               },
               {
                 "const": "finalizer",
@@ -632,7 +640,7 @@
             "type": "string"
           },
           "module": {
-            "description": "File name of the module that contains the method, or for a native frame the instruction; null for runtime frames, and for a native frame in no module.",
+            "description": "File name of the module that contains the method, or for a native frame the instruction; null for runtime frames, for dynamic methods, which no module defines, and for a native frame in no module.",
             "type": [
               "string",
               "null"
@@ -889,7 +897,7 @@
                     },
                     {
                       "const": "struct",
-                      "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                      "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
                     }
                   ],
                   "x-dumpminer-open": true
@@ -989,7 +997,32 @@
                           },
                           {
                             "const": "struct",
-                            "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                            "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
+                          }
+                        ],
+                        "x-dumpminer-open": true
+                      },
+                      "structNote": {
+                        "description": "Why the fields of a struct field are not listed, for a field of kind struct; null for any other field. The fields of every other struct a field holds are listed in its place, as field.inner.",
+                        "oneOf": [
+                          {
+                            "const": "no-fields",
+                            "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+                          },
+                          {
+                            "const": "too-deep",
+                            "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+                          },
+                          {
+                            "const": "type-not-described",
+                            "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+                          },
+                          {
+                            "const": "not-located",
+                            "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+                          },
+                          {
+                            "type": "null"
                           }
                         ],
                         "x-dumpminer-open": true
@@ -1030,6 +1063,7 @@
                       "offset",
                       "token",
                       "kind",
+                      "structNote",
                       "value",
                       "enumMember",
                       "address",
@@ -1232,6 +1266,10 @@
         {
           "const": "no-thread-context",
           "description": "The dump holds no registers for the thread, so its stack cannot be walked: the report lists neither frames nor roots."
+        },
+        {
+          "const": "no-frames",
+          "description": "The runtime's walk from the registers the dump saved for the thread found no .NET frame, so the report lists no .NET frame and no roots: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods that recursed from return addresses on the stack (DM0013)."
         },
         {
           "const": "no-managed-code",

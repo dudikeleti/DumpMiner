@@ -371,7 +371,7 @@ public sealed class RootIndex : IDisposable
                 {
                     // Numbered as the stack report numbers it, native frames included.
                     FrameIndex = walk.PositionOf(i, _session, cancellationToken),
-                    Frame = ClrMapping.Frame(frame)!.Name,
+                    Frame = StackReport.FrameName(_session.Dac, frame),
                     Method = frame.Method is { } method ? ClrMapping.Method(method) : null,
                     StackPointer = Hex.Address(frame.StackPointer),
                     InstructionPointer = Hex.Address(frame.InstructionPointer),

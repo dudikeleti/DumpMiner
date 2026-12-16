@@ -80,8 +80,9 @@ public sealed record RuleAccuracy
     public required int NotApplicable { get; init; }
 
     /// <summary>
-    /// Analysed cases where the rule could not decide because the dump lacks data it reads, such as the heap. They are
-    /// not scored, and they are also counted in <see cref="NotApplicable"/>.
+    /// Analysed cases where the rule could not decide because the dump lacks data it reads, such as the heap, or because
+    /// it does not read the dump's runtime, such as .NET Framework. They are not scored, and they are also counted in
+    /// <see cref="NotApplicable"/>.
     /// </summary>
     public required int Inconclusive { get; init; }
 

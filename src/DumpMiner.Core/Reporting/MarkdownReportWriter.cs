@@ -36,11 +36,10 @@ public static class MarkdownReportWriter
 
         foreach (RuntimeSummary runtime in report.Dump.Runtimes)
         {
-            string name = runtime.Kind == RuntimeKind.Framework ? ".NET Framework" : ".NET";
             string state = runtime.Error is null
                 ? string.Create(Invariant, $"opened; managed heap {runtime.ManagedHeapBytes:N0} bytes, {HeapState.Of(runtime)}")
                 : $"not opened: {Escape(runtime.Error)}";
-            writer.WriteLine($"- Runtime: {name} {VersionText(runtime)}, {state}");
+            writer.WriteLine($"- Runtime: {RuntimeName(runtime)}, {state}");
         }
 
         writer.WriteLine($"- Status: {Words(report.Status)}");
@@ -53,6 +52,10 @@ public static class MarkdownReportWriter
     /// <summary>How a runtime's version reads to a person: the product version, else the file version.</summary>
     public static string VersionText(RuntimeSummary runtime) =>
         runtime.Version ?? (runtime.FileVersion is { } file ? $"(file version {file})" : "(version unknown)");
+
+    /// <summary>How a runtime reads to a person: its kind and version, such as <c>.NET 10.0.15</c>.</summary>
+    public static string RuntimeName(RuntimeSummary runtime) =>
+        $"{(runtime.Kind == RuntimeKind.Framework ? ".NET Framework" : ".NET")} {VersionText(runtime)}";
 
     private static void WriteFindings(AnalysisReport report, TextWriter writer)
     {
@@ -160,6 +163,38 @@ public static class MarkdownReportWriter
                 writer.WriteLine(string.Create(
                     Invariant,
                     $"Span {activity.SpanId}, {(activity.ParentSpanId is { } parent ? $"parent span {parent}" : "no known parent span")}, operation {(activity.OperationName is { } name ? Escape(name) : "unknown")}{(activity.StartTime is { } start ? $", started {start.ToString("yyyy-MM-dd HH:mm:ss.fffffff", Invariant)} UTC" : "")}, on thread {Thread(activity.Thread)}."));
+                break;
+            case FatalErrorEvidence fatal:
+                writer.WriteLine();
+                writer.WriteLine(string.Create(Invariant, $"Error: {Words(fatal.Error)}, on {(fatal.Thread is { } on ? $"thread {Thread(on)}" : $"OS thread 0x{fatal.OSThreadId:x}")}."));
+                if (fatal.Recursion.Count > 0)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine($"Cycle of calls: {Escape(string.Join(" -> ", fatal.Recursion))}.");
+                    if (fatal is { RecursionSource: RecursionSource.ReturnAddresses, ReturnAddresses: { } returnAddresses })
+                    {
+                        writer.WriteLine();
+                        writer.WriteLine(string.Create(Invariant, $"Read from {returnAddresses:N0} return addresses on the stack: the stack walk stopped before the recursion."));
+                    }
+                }
+
+                if (fatal.Caller is { } caller)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine($"Caller: {Escape(caller.Name)}.");
+                }
+
+                if (fatal.NativeMethod is { } native)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine($"Native method: {Escape(native.Name)}.");
+                }
+
+                if (fatal.Message is { } message)
+                {
+                    WriteCode([$"Message: {message}"], writer);
+                }
+
                 break;
             case GcStateEvidence gc:
                 writer.WriteLine();

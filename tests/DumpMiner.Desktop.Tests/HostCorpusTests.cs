@@ -376,6 +376,42 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         });
     }
 
+    [Fact]
+    public async Task Quick_requests_go_to_a_second_engine_while_the_first_runs_a_long_one()
+    {
+        string dump = Dump("deadlock.net11.0");
+        await using HostProcess host = HostProcess.Start(new Dictionary<string, string?> { [EngineProtocol.HangOnVariable] = EngineProtocol.Analyze });
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+
+        // While the dump's engine is free, a quick request runs on it.
+        JsonElement locks = await host.ResultAsync("locks", new { handle });
+        Assert.DoesNotContain(host.Errors, line => line.Contains("second engine", StringComparison.Ordinal));
+
+        // The engine hangs on the analysis, as a long heap stage keeps it busy; a long request waits behind it.
+        long analysis = await host.SendAsync("analyze", new { handle });
+        await host.ErrorLineAsync(EngineProtocol.HangOnVariable, TimeSpan.FromMinutes(1));
+        Task<JsonElement> types = host.AnswerAsync(await host.SendAsync("types", new { handle }));
+
+        int thread = locks.GetProperty("locks")[0].GetProperty("owner").GetProperty("managedThreadId").GetInt32();
+        JsonElement threads = await host.ResultAsync("threads", new { handle });
+        JsonElement stack = await host.ResultAsync("stack", new { handle, thread });
+        JsonElement locksAgain = await host.ResultAsync("locks", new { handle });
+        string address = locks.GetProperty("locks")[0].GetProperty("lockObject").GetProperty("address").GetString()!;
+        JsonElement lockObject = await host.ResultAsync("object", new { handle, address });
+
+        Assert.Equal("complete", threads.GetProperty("status").GetString());
+        Assert.NotEmpty(stack.GetProperty("frames").GetProperty("items").EnumerateArray());
+        Assert.True(JsonElement.DeepEquals(locks.GetProperty("locks"), locksAgain.GetProperty("locks")));
+        Assert.Equal(address, lockObject.GetProperty("target").GetProperty("address").GetString());
+        Assert.Single(host.Errors, line => line.Contains("Started a second engine", StringComparison.Ordinal));
+        Assert.False(types.IsCompleted);
+
+        // Closing ends both engines; the requests left on the first fail.
+        await host.ResultAsync("close", new { handle });
+        Assert.Equal("unknown-handle", (await host.AnswerAsync(analysis)).GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+        Assert.Equal("unknown-handle", (await types).GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+    }
+
     internal static IEnumerable<string> CorpusDumps() =>
         Environment.GetEnvironmentVariable(CorpusVariable) is { Length: > 0 } root
             ? Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)

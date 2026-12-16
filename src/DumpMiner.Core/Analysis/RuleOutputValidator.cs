@@ -16,7 +16,7 @@ internal static class RuleOutputValidator
         HashSet<string> cited = new(StringComparer.Ordinal);
         string? error = result.Value switch
         {
-            null => "the rule returned no result.",
+            null => "it returned no result.",
             Detected { Findings: null } or Detected { Links: null } or Detected { ReportedBy: null } => "Detected has a null list.",
             Detected { Findings.Count: 0, ReportedBy.Count: 0 } => "Detected has no findings; return RuledOut instead.",
             Detected { ReportedBy.Count: > 0, Note: var note } when string.IsNullOrWhiteSpace(note) => "Detected cites findings that already report the problem but has no note.",

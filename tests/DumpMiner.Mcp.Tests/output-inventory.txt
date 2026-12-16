@@ -25,6 +25,7 @@ ArrayElement.enumMember                  dump-name
 ArrayElement.index                       generated
 ArrayElement.kind                        generated
 ArrayElement.objectType                  dump-name
+ArrayElement.structNote                  generated
 ArrayElement.value                       dump-name        # the elements of arrays of numbers, characters and Booleans are withheld like dump-contents
 ArrayElements.elementType                dump-name
 ArrayElements.length                     dump-name
@@ -90,6 +91,13 @@ CodeManager.address                      dump-name
 CodeRegion.kind                          generated
 CodeRegion.sizeBytes                     dump-name
 CodeRegion.start                         dump-name
+CodeSequencePoint.column                 generated
+CodeSequencePoint.endColumn              generated
+CodeSequencePoint.endIlOffset            dump-name
+CodeSequencePoint.endLine                generated
+CodeSequencePoint.ilOffset               dump-name
+CodeSequencePoint.line                   generated        # the lines of the code the decompiler wrote that a range of IL became
+CodeSequencePoint.method                 dump-name
 CodeVersion.current                      generated
 CodeVersion.holdsAddress                 generated
 CodeVersion.sizeBytes                    dump-name
@@ -130,6 +138,9 @@ DelegateCalls.invocationCount            dump-name
 DelegateCalls.truncated                  generated
 DelegateInvocation.delegate              dump-name
 DelegateInvocation.index                 generated
+DelegateInvocation.isStatic              generated
+DelegateInvocation.methodNote            generated
+DelegateInvocation.nativeFunction        dump-name
 DiffDumpView.compared                    generated
 DiffDumpView.handle                      generated
 DiffDumpView.liveBytes                   generated
@@ -158,6 +169,9 @@ DumpSummary.entryAssembly                dump-name        # an assembly's file n
 DumpSummary.os                           generated
 DumpSummary.path                         path
 DumpSummary.symbolNotes                  generated-text
+DynamicMethodRef.address                 dump-name
+DynamicMethodRef.name                    dump-name        # the name the program gave a method it emitted at run time, capped at 256 characters
+DynamicMethodRef.type                    dump-name
 ElementComparison.leftLength             dump-name
 ElementComparison.nextElement            generated
 ElementComparison.rightLength            dump-name
@@ -211,6 +225,12 @@ ExtractedModules.folder                  path             # the new folder insid
 ExtractedModules.handle                  generated
 ExtractedModules.modulesWithoutImage     dump-name
 ExtractedModules.schemaVersion           generated
+FatalErrorEvidence.error                 generated
+FatalErrorEvidence.message               dump-text        # the message given to Environment.FailFast; withheld unless --include-exception-messages
+FatalErrorEvidence.osThreadId            dump-name
+FatalErrorEvidence.recursion             dump-name
+FatalErrorEvidence.recursionSource       generated
+FatalErrorEvidence.returnAddresses       generated
 FieldComparison.declaringType            dump-name
 FieldComparison.equal                    generated
 FieldComparison.name                     dump-name
@@ -405,7 +425,7 @@ MemoryView.schemaVersion                 generated
 MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
-MessageArgument.text                     dump-name
+MessageArgument.text                     dump-name        # an argument that quotes FatalErrorEvidence.message is withheld with it, and the sentence is rebuilt
 MetadataAssemblyReference.culture        dump-name
 MetadataAssemblyReference.loaded         generated
 MetadataAssemblyReference.name           dump-name
@@ -552,6 +572,7 @@ ObjectField.kind                         generated
 ObjectField.name                         dump-name
 ObjectField.objectType                   dump-name
 ObjectField.offset                       dump-name
+ObjectField.structNote                   generated
 ObjectField.token                        dump-name
 ObjectField.type                         dump-name
 ObjectField.value                        dump-name
@@ -636,6 +657,7 @@ ProgramAssembly.path                     path
 ProgramAssembly.source                   generated
 QueuedWorkItemView.address               dump-name
 QueuedWorkItemView.delegate              dump-name
+QueuedWorkItemView.exitedOwner           dump-name
 QueuedWorkItemView.kind                  generated
 QueuedWorkItemView.queue                 generated
 QueuedWorkItemView.queueIndex            dump-name
@@ -1051,5 +1073,6 @@ WorkItemGroup.itemType                   dump-name
 WorkItemGroup.kind                       generated
 WorkQueueView.address                    dump-name
 WorkQueueView.count                      generated
+WorkQueueView.exitedOwner                dump-name
 WorkQueueView.index                      dump-name
 WorkQueueView.kind                       generated

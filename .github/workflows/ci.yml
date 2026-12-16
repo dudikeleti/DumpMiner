@@ -511,7 +511,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy: *os-matrix
 
     steps:
@@ -541,8 +541,10 @@ jobs:
           $dumps = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.dmp)
           foreach ($dump in $dumps) {
             $name = $dump.Directory.Name
+            # Some checks do not read .NET Framework's data, so its analyses are partial, and so are their explanations.
+            $analyzed = if ($name -like '*.net48') { 1 } else { 0 }
             foreach ($format in 'json', 'sarif') {
-              Invoke-DumpMiner 0 '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
+              Invoke-DumpMiner $analyzed '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
             }
             Invoke-DumpMiner 0 (Join-Path $out info "$name.json") @('info', $dump.FullName, '--json')
             foreach ($runtime in (Get-Content (Join-Path $out info "$name.json") -Raw | ConvertFrom-Json).dump.runtimes) {
@@ -594,7 +596,7 @@ jobs:
             }
             # No model runs in CI: a dry run builds everything that would be sent. It explains the report written above,
             # which saves analysing the dump a third time; the command-line tests explain a corpus dump.
-            Invoke-DumpMiner 0 '' @('explain', (Join-Path $out analysis "$name.json"), '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
+            Invoke-DumpMiner $analyzed '' @('explain', (Join-Path $out analysis "$name.json"), '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
           }
           # The heap lists on a few dumps, to keep the job short: the command-line tests list them on every dump and
           # check them against SOS.

@@ -87,7 +87,12 @@ public sealed partial class SosAgreementTests
                 thread.AllocationContext is { } context ? (Address(context.Start), Address(context.End)) : (0UL, 0UL));
             Assert.Equal(Parse(row.Groups["domain"].Value), thread.Domain is { } domain ? Address(domain) : 0);
             Assert.Equal(int.Parse(row.Groups["lock"].Value, CultureInfo.InvariantCulture), thread.LockCount);
-            Assert.Equal(row.Groups["apt"].Value, thread.Apartment switch { ThreadApartment.Sta => "STA", ThreadApartment.Mta => "MTA", ThreadApartment.Neutral => "NTA", _ => "Ukn" });
+            // The clrthreads of the SOS that dotnet-dump runs reads the apartment only for a thread whose debugger index
+            // is not 0 (strike.cpp takes an index of 0 for no index), so it prints Ukn for the thread at index 0.
+            string apartment = thread.Apartment switch { ThreadApartment.Sta => "STA", ThreadApartment.Mta => "MTA", ThreadApartment.Neutral => "NTA", _ => "Ukn" };
+            Assert.True(
+                row.Groups["apt"].Value == apartment || (thread.DebuggerIndex == 0 && row.Groups["apt"].Value == "Ukn"),
+                $"{at}: SOS printed the apartment {row.Groups["apt"].Value}, DumpMiner read {apartment}.");
 
             // The exception column: the exception, then a tag for the finalizer, the pool's threads and the GC's.
             Match exception = SosException().Match(SosTag().Replace(rest, string.Empty).Trim());
@@ -126,6 +131,11 @@ public sealed partial class SosAgreementTests
             .Select(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken))];
         // gcroot crashes on a dump whose runtime cannot report a thread's references, as the stack report says.
         Assert.SkipWhen(stacks.Any(s => s.RootsNote == StackRootsNote.ExceptionDispatch), $"gcroot crashes SOS on {id}: a thread throws an exception on .NET 10.");
+        // It also crashes on a dump of .NET 10 where a thread runs a dynamic method, such as a compiled regular expression's
+        // code, which no module defines: after the handles, as it walks the stacks.
+        Assert.SkipWhen(
+            id.EndsWith(".net10.0", StringComparison.Ordinal) && stacks.Any(s => s.Frames!.Items.Any(static f => f is { Kind: FrameKind.Managed, Module: null })),
+            $"gcroot crashes SOS on {id}: a thread runs a dynamic method on .NET 10.");
         string[] objects = [.. stacks
             .SelectMany(s => s.Frames!.Items.SelectMany(f => f.Roots ?? []).Select(r => r.Target?.Address).OfType<string>().Distinct(StringComparer.Ordinal).Take(2))
             .Distinct(StringComparer.Ordinal)
@@ -140,6 +150,10 @@ public sealed partial class SosAgreementTests
         HashSet<(uint, ulong, string)> interior = [.. stacks.SelectMany(s => s.Frames!.Items.SelectMany(f => (f.Roots ?? [])
             .Where(r => r.Interior)
             .Select(r => (s.Thread!.OSThreadId, Address(f.StackPointer), SosLocation(r)))))];
+        // A Windows dump can lack the registers of a thread that started while it was written, such as the last worker
+        // a starved pool added. The runtime's library walks none of its frames, so its stack report and its root paths
+        // say the dump has no registers for it, while gcroot lists the references the runtime reports for its stack.
+        HashSet<uint> unwalked = [.. stacks.Where(s => s.RootsNote == StackRootsNote.NoThreadContext).Select(s => s.Thread!.OSThreadId)];
         foreach ((string address, string output) in objects.Zip(outputs))
         {
             RootPathReport roots = index.Find(Address(address), new RootPathOptions { MaxPaths = 0 }, TestContext.Current.CancellationToken);
@@ -156,7 +170,9 @@ public sealed partial class SosAgreementTests
             // reports it. And a ref into an object, such as to a static field's place in that array: the heap walk
             // takes a word of a stack for a reference only where an object starts, so such a slot is compared on
             // neither side.
+            Assert.All(roots.Roots.Items.Where(p => p.Thread is { } thread && unwalked.Contains(thread.OSThreadId)), p => Assert.Equal(StackRootsNote.NoThreadContext, p.StackSlotsNote));
             var listed = GcRootStackSlots(output)
+                .Where(s => !unwalked.Contains(s.Thread))
                 .Where(s => !s.Chain[..^1].Any(o => IsStaticStorage(heap, staticSlots, o)))
                 .Where(s => s.Slot is not { } slot || !memory.ReadPointer(slot, out ulong value) || heap.GetSegmentByAddress(value) is not null)
                 .Where(s => !interior.Contains((s.Thread, s.StackPointer, s.Where)))
@@ -197,7 +213,8 @@ public sealed partial class SosAgreementTests
         return index < staticSlots.Length && staticSlots[index] < address + obj.Size;
     }
 
-    // gcroot: "Thread 6d5:", then each frame "    7f1eee119a50 7f2ba92b8b52 Method(...)", each slot under it
+    // gcroot: "Thread 6d5:", then each frame "    7f1eee119a50 7f2ba92b8b52 Method(...)", with no name where the
+    // library SOS runs on did not walk the frame (it takes the frame from the reference), each slot under it
     // "        rbp-30: 00007f1eee119ab0" or a register alone, "        rbx:", and the chain "          -> 7f1f0dc12310     Type".
     private static List<(uint Thread, ulong StackPointer, string Where, ulong? Slot, List<ulong> Chain)> GcRootStackSlots(string output)
     {
@@ -258,7 +275,7 @@ public sealed partial class SosAgreementTests
     [GeneratedRegex(@"^Thread (?<os>[0-9a-fA-F]+):$")]
     private static partial Regex GcRootThread();
 
-    [GeneratedRegex(@"^ {4}(?<sp>[0-9a-fA-F]+) (?<ip>[0-9a-fA-F]+) ")]
+    [GeneratedRegex(@"^ {4}(?<sp>[0-9a-fA-F]+) (?<ip>[0-9a-fA-F]+)(\s|$)")]
     private static partial Regex GcRootFrame();
 
     [GeneratedRegex(@"^ {8}(?<where>[^\s:]+):( (?<slot>[0-9a-fA-F]+))?$")]

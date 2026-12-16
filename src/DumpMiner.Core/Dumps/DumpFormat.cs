@@ -44,6 +44,9 @@ internal static class DumpFormat
     /// <summary>NT_PRSTATUS: elf_prstatus, one per thread.</summary>
     public const uint NoteProcessStatus = 1;
 
+    /// <summary>NT_PRPSINFO: elf_prpsinfo, the process's ID and command line.</summary>
+    public const uint NoteProcessInfo = 3;
+
     /// <summary>NT_FILE: the mapped files.</summary>
     public const uint NoteFile = 0x4649_4C45;
 

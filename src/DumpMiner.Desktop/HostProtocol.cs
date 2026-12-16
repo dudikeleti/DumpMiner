@@ -22,7 +22,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "19";
+    public const string Version = "20";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -144,6 +144,12 @@ public static class HostProtocol
     public const string DumpsBeside = "dumpsBeside";
 
     /// <summary>
+    /// Lists the dumps in a folder, found by their first bytes whatever their names, so that the page offers them when
+    /// the path the user gave to open is a folder: <see cref="FolderParams"/> in, a <see cref="DumpList"/> out.
+    /// </summary>
+    public const string DumpsIn = "dumpsIn";
+
+    /// <summary>
     /// Runs the program's own frames of an exception in an open dump again, in a sandbox, and tells whether one throws
     /// the dump's exception again: <see cref="ReproduceParams"/> in, the <see cref="ReproduceReport"/> of
     /// <c>dumpminer reproduce --json</c> out. Runs code from the dump, so the page asks for it only when the user does.
@@ -168,7 +174,7 @@ public static class HostProtocol
     ];
 
     /// <summary>The request methods a host of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, SaveMemory, DumpsBeside, Reproduce, Close, .. EngineMethods];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, SaveMemory, DumpsBeside, DumpsIn, Reproduce, Close, .. EngineMethods];
 }
 
 /// <summary>What the host is, returned by <see cref="HostProtocol.Initialize"/>.</summary>
@@ -218,6 +224,13 @@ public sealed record HandleParams
 {
     /// <summary>The handle <see cref="HostProtocol.Open"/> returned.</summary>
     public required string Handle { get; init; }
+}
+
+/// <summary>Parameters of <see cref="HostProtocol.DumpsIn"/>.</summary>
+public sealed record FolderParams
+{
+    /// <summary>Full path of the folder, on this machine.</summary>
+    public required string Folder { get; init; }
 }
 
 /// <summary>Parameters of <see cref="HostProtocol.Analyze"/>.</summary>
@@ -531,6 +544,8 @@ public sealed record AnalysisProgress
 [JsonSerializable(typeof(SaveMemoryParams))]
 [JsonSerializable(typeof(ReproduceParams))]
 [JsonSerializable(typeof(DumpFolder))]
+[JsonSerializable(typeof(FolderParams))]
+[JsonSerializable(typeof(DumpList))]
 [JsonSerializable(typeof(AnalysisProgress))]
 [JsonSerializable(typeof(AskParams))]
 [JsonSerializable(typeof(AskProgress))]

@@ -1,0 +1,70 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Runtime.InteropServices;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Symbols;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>The roles of the thread table, checked against what each corpus dump tells of its threads on its own.</summary>
+public sealed class ThreadTableTests
+{
+    public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Main_s_thread_is_the_one_in_the_foreground_whose_stack_starts_in_the_program_s_entry_point(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(
+            corpusCase.DumpPath, corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { Offline = true } }, TestContext.Current.CancellationToken);
+        using OpenDump dump = corpusCase.Open();
+        ThreadDetails[] main = [.. ThreadReport.Read(session, TestContext.Current.CancellationToken).ThreadList.Where(t => t.Roles.Contains(ThreadRole.Main))];
+
+        // .NET Framework can run Main on a thread of its host, in any domain: no thread is named the main one there.
+        if (corpusCase.IsNetFramework)
+        {
+            Assert.Empty(main);
+            return;
+        }
+
+        // Read here from the runtime's own stack walk, whole: the corpus program's Main runs the scenario and waits, in the
+        // foreground, called from native code; from .NET 11 on, the runtime calls it from Environment.CallEntryPoint.
+        int[] startedInMain =
+        [
+            .. dump.Runtime.Threads
+                .Where(t => t.IsAlive && (t.State & ClrThreadState.TS_Background) == 0)
+                .Where(t => OpenDump.Frames(t) is [.., var outermost] && (outermost is "Program.<Main>$" or "System.Environment.CallEntryPoint"))
+                .Select(t => t.ManagedThreadId),
+        ];
+        ThreadDetails thread = Assert.Single(main);
+        Assert.Equal([thread.ManagedThreadId!.Value], startedInMain);
+
+        // Linux names the main thread by the process's ID; Windows lists the process's first thread first.
+        IDataReader reader = dump.Runtime.DataTarget.DataReader;
+        if (reader.TargetPlatform == OSPlatform.Linux)
+        {
+            Assert.Equal((uint)reader.ProcessId, thread.OSThreadId);
+        }
+        else if (reader.TargetPlatform == OSPlatform.Windows)
+        {
+            Assert.Equal(0, thread.DebuggerIndex);
+        }
+    }
+
+    [Theory]
+    [InlineData("Program.Main", true)]
+    [InlineData("Program.<Main>", true)]
+    [InlineData("Program.<Main>$", true)]
+    [InlineData("Program.main", true)]
+    [InlineData("App.Program+Nested.Main", true)]
+    [InlineData("System.Threading.Thread.StartCallback", false)]
+    [InlineData("Program.MainLoop", false)]
+    [InlineData("Program.<Main>b__0_0", false)]
+    [InlineData("Program+<Main>d__0.MoveNext", false)]
+    public void An_entry_point_is_told_by_its_method_s_name(string frame, bool entryPoint) =>
+        Assert.Equal(entryPoint, ThreadTable.IsEntryPointName(frame));
+}

@@ -77,7 +77,7 @@ public static class MarkdownThreadPoolWriter
             foreach (WorkQueueView queue in queues)
             {
                 writer.WriteLine(string.Create(Invariant,
-                    $"| {Queue(queue.Kind, queue.Index)} | {queue.Address} | {(queue.Owner is { } owner ? MarkdownReportWriter.Thread(owner) : string.Empty)} | {queue.Count:N0} |"));
+                    $"| {Queue(queue.Kind, queue.Index)} | {queue.Address} | {OwnerOf(queue)} | {queue.Count:N0} |"));
             }
         }
 
@@ -102,6 +102,12 @@ public static class MarkdownThreadPoolWriter
 
         HeapListHeader.WriteFooter(report.Tool, report.SchemaVersion, writer);
     }
+
+    // A worker that exited keeps its queue listed until the finalizer of its thread-local state runs.
+    private static string OwnerOf(WorkQueueView queue) =>
+        queue.Owner is { } owner ? MarkdownReportWriter.Thread(owner)
+        : queue.ExitedOwner is { } exited ? string.Create(Invariant, $"{exited} (exited)")
+        : string.Empty;
 
     private static string Queue(WorkQueueKind kind, int? index) => index is { } i ? string.Create(Invariant, $"{Words(kind)} {i}") : Words(kind);
 

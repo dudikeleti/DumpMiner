@@ -122,7 +122,9 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return NotCompared(NotComparedReason.HeapWalkFailed, $"It was not compared because its heap could not be walked: {ex.GetType().Name}: {ex.Message}");
+            return NotCompared(NotComparedReason.HeapWalkFailed, OutOfResources.What(ex) is { } what
+                ? $"It was not compared because DumpMiner ran out of {what} while it walked its heap, which is a limit of the machine, not a bug."
+                : $"It was not compared because its heap could not be walked: {ex.GetType().Name}: {ex.Message}");
         }
 
         LiveCount live = LiveCount.Of(summary, graph, start);
@@ -140,10 +142,12 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
                 all = RetainedAnalysis.Measure(summary, graph, AllOwners, start, cancellationToken);
                 ownerCensus = OwnerCensus.Of(all.Owners ?? throw new UnreachableException());
             }
-            catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidDataException || DumpSession.ClrMDFailure(ex) is not null)
+            catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidDataException || DumpSession.ClrMDFailure(ex) is not null || OutOfResources.What(ex) is not null)
             {
                 all = null;
-                ownersMissing = $"What keeps its objects alive was not measured: {DumpSession.ClrMDFailure(ex) ?? ex.Message}";
+                ownersMissing = OutOfResources.What(ex) is { } what
+                    ? $"What keeps its objects alive was not measured: DumpMiner ran out of {what}, which is a limit of the machine, not a bug."
+                    : $"What keeps its objects alive was not measured: {DumpSession.ClrMDFailure(ex) ?? ex.Message}";
             }
         }
 
