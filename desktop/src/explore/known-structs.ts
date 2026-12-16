@@ -1,4 +1,4 @@
-import type { ObjectField } from '../host/protocol';
+import type { InlineStruct, ObjectField } from '../host/protocol';
 
 /**
  * A struct of the base library the page reads as one value. The object report lists a struct a field holds as the
@@ -17,7 +17,38 @@ export interface KnownStruct {
     readonly parts: readonly ObjectField[];
 }
 
-export type FieldRow = { readonly kind: 'field'; readonly field: ObjectField } | { readonly kind: 'known'; readonly struct: KnownStruct };
+export type FieldRow =
+    { readonly kind: 'field'; readonly field: ObjectField } | { readonly kind: 'known'; readonly struct: KnownStruct; readonly holder: InlineStruct | null };
+
+/** A row of an object's fields: a field, a known struct, or a field that holds a struct of no known layout. */
+export type ObjectFieldRow = FieldRow | { readonly kind: 'struct'; readonly holder: InlineStruct };
+
+/** The fields of an object that hold a struct inline, by the type that declares each, then its name. */
+export type Holders = ReadonlyMap<string, InlineStruct>;
+
+const holderKey = (declaringType: string | null, name: string): string => `${declaringType ?? ''}\u0000${name}`;
+
+export function holders(structs: readonly InlineStruct[]): Holders {
+    return new Map(structs.map((s) => [holderKey(s.declaringType, s.name), s]));
+}
+
+/** The fields that hold the struct a field is in, outermost first: Balance for Balance._flags. */
+function holdersOf(field: ObjectField, structs: Holders): InlineStruct[] {
+    const found: InlineStruct[] = [];
+    for (let dot = field.name.indexOf('.'); dot >= 0; dot = field.name.indexOf('.', dot + 1)) {
+        const holder = structs.get(holderKey(field.declaringType, field.name.slice(0, dot)));
+        if (holder !== undefined) {
+            found.push(holder);
+        }
+    }
+
+    return found;
+}
+
+/** The module whose metadata holds a field's token: that of the struct it is in, or null for a field of the object itself. */
+export function tokenModule(field: ObjectField, structs: Holders): string | null {
+    return holdersOf(field, structs).at(-1)?.typeModule ?? null;
+}
 
 type Part = readonly [name: string, types: readonly string[]];
 
@@ -92,14 +123,30 @@ const LAYOUTS: readonly Layout[] = [
 
 /**
  * The fields as the page shows them: each run of fields that is a struct of a known layout becomes one row, the
- * outermost such struct first; every other field stays as it is.
+ * outermost such struct first; every other field stays as it is. When the fields that hold structs are given, each
+ * whose struct does not read as one value gets a row of its own before the struct's fields.
  */
-export function fieldRows(fields: readonly ObjectField[]): FieldRow[] {
-    const rows: FieldRow[] = [];
+export function fieldRows(fields: readonly ObjectField[]): FieldRow[];
+export function fieldRows(fields: readonly ObjectField[], structs: Holders): ObjectFieldRow[];
+export function fieldRows(fields: readonly ObjectField[], structs: Holders = new Map()): ObjectFieldRow[] {
+    const rows: ObjectFieldRow[] = [];
+    const listed = new Set<InlineStruct>();
     let at = 0;
     for (let field = fields[at]; field !== undefined; field = fields[at]) {
         const struct = structAt(fields, at, field.name);
-        rows.push(struct === null ? { kind: 'field', field } : { kind: 'known', struct });
+        const known = struct === null ? undefined : structs.get(holderKey(field.declaringType, struct.name));
+        for (const holder of holdersOf(field, structs)) {
+            if (holder === known) {
+                break;
+            }
+
+            if (!listed.has(holder)) {
+                listed.add(holder);
+                rows.push({ kind: 'struct', holder });
+            }
+        }
+
+        rows.push(struct === null ? { kind: 'field', field } : { kind: 'known', struct, holder: known ?? null });
         at += struct === null ? 1 : struct.parts.length;
     }
 

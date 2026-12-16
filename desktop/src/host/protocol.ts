@@ -98,6 +98,7 @@ export type FrameVariable = NonNullable<StackFrame['arguments']>[number];
 export type DelegateInvocation = NonNullable<ObjectReport['delegate']>['invocations']['items'][number];
 export type HeldLock = LockReport['locks']['items'][number];
 export type ObjectField = NonNullable<ObjectReport['fields']>[number];
+export type InlineStruct = NonNullable<ObjectReport['structs']>[number];
 export type ArrayElement = NonNullable<ObjectReport['elements']>['items'][number];
 export type RootPath = NonNullable<RootPathReport['roots']>['items'][number];
 export type StackRootSlot = NonNullable<RootPath['stackSlots']>[number];

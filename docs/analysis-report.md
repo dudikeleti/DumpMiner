@@ -385,6 +385,9 @@ installed version. In .NET, `PublishedSchema` opens them.
   pointer-sized slot in front of it that holds the header word. A `whatis` or
   memory meaning of the kind `inside-object` has a negative `offset` in that
   slot.
+- An object gives `structs`, the fields that hold a struct inline whose fields
+  it lists, each with the struct's type, method table, module and address, as
+  SOS `dumpvc` takes them.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2

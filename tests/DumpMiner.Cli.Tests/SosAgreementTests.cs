@@ -677,7 +677,8 @@ public sealed partial class SosAgreementTests
 
     // dumpobj: the method table and size, and each instance field's token and offset, and the name as stored and the
     // declared type's method table of the field of that token. The fields of a struct held inline are listed by their
-    // own tokens, so a struct field SOS prints is found by its offset, where its first field starts.
+    // own tokens, so a struct field SOS prints is found by its offset, where its first field starts, and in the structs,
+    // with the struct's address as its value.
     private static void AssertSameObject(ObjectReport report, string output)
     {
         Assert.Equal(Address(report.MethodTable!), Parse(MethodTableLine().Match(output).Groups[1].Value));
@@ -693,11 +694,21 @@ public sealed partial class SosAgreementTests
             // declares, or one of a struct held inline, can share it.
             ObjectField[] sameToken = [.. report.Fields!.Where(f => f.Token == token)];
             Assert.Contains(sameToken.Length > 0 ? sameToken : report.Fields!, f => f.Offset == offset);
+            ulong methodTable = Parse(field.Groups["mt"].Value);
             if (sameToken.FirstOrDefault(f => f.Offset == offset && !f.Name.Contains('.', StringComparison.Ordinal)) is { } same)
             {
                 Assert.Equal(field.Groups["name"].Value, same.StoredName ?? same.Name);
-                ulong methodTable = Parse(field.Groups["mt"].Value);
                 if (same.TypeMethodTable is { } declared && methodTable != 0)
+                {
+                    Assert.Equal(methodTable, Address(declared));
+                }
+            }
+
+            if (report.Structs?.FirstOrDefault(s => s.Token == token && s.Offset == offset && !s.Name.Contains('.', StringComparison.Ordinal)) is { } held)
+            {
+                Assert.Equal(field.Groups["name"].Value, held.StoredName ?? held.Name);
+                Assert.Equal(Parse(field.Groups["value"].Value), Address(held.Address));
+                if (held.TypeMethodTable is { } declared && methodTable != 0)
                 {
                     Assert.Equal(methodTable, Address(declared));
                 }
@@ -1001,6 +1012,6 @@ public sealed partial class SosAgreementTests
     [GeneratedRegex(@"^Size:\s+(\d+)\(", RegexOptions.Multiline)]
     private static partial Regex SizeLine();
 
-    [GeneratedRegex(@"^\s*(?<mt>[0-9a-fA-F]{16})\s+(?<token>[0-9a-fA-F]{8})\s+(?<offset>[0-9a-fA-F]+)\s.*\s(Yes|No)\s+instance\s+\S+\s+(?<name>\S+)\s*$", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^\s*(?<mt>[0-9a-fA-F]{16})\s+(?<token>[0-9a-fA-F]{8})\s+(?<offset>[0-9a-fA-F]+)\s.*\s(Yes|No)\s+instance\s+(?<value>\S+)\s+(?<name>\S+)\s*$", RegexOptions.Multiline)]
     private static partial Regex InstanceField();
 }

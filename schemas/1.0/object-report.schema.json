@@ -1239,6 +1239,84 @@
         ]
       }
     },
+    "structs": {
+      "description": "The fields of Fields that hold a struct inline whose fields are listed in its place, outermost first, in the order of Fields; null when Fields is null.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "description": "A field of an object that holds a struct inline, as SOS's dumpobj lists it, to read with dumpvc.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "The field's name, as Name: the struct's fields are named after it, then a dot.",
+            "type": "string"
+          },
+          "storedName": {
+            "description": "The field's name as its metadata stores it, as StoredName; null when it is Name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "declaringType": {
+            "description": "The type that declares the field, as DeclaringType.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "description": "The struct's type; null when the field or its type is generic, which ClrMD names depending on what it read before, as for Type.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "typeMethodTable": {
+            "description": "The method table of Type, as dumpvc takes it; null when Type is null or the runtime has not loaded it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "typeModule": {
+            "description": "File name of the module that defines the struct's type, where the tokens of its fields are; null when the runtime does not say.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "offset": {
+            "description": "Where the struct is, in bytes from where the object starts, as dumpobj prints it.",
+            "type": "integer"
+          },
+          "token": {
+            "description": "The field's metadata token, as Token.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "description": "Where the struct is: the object's address plus Offset, as dumpobj prints it in Value.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "storedName",
+          "declaringType",
+          "type",
+          "typeMethodTable",
+          "typeModule",
+          "offset",
+          "token",
+          "address"
+        ]
+      }
+    },
     "elements": {
       "description": "The elements of an array; null for any other object.",
       "type": [
@@ -1426,6 +1504,7 @@
     "retained",
     "saved",
     "fields",
+    "structs",
     "elements",
     "text"
   ]
