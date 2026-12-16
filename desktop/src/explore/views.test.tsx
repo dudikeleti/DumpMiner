@@ -1538,6 +1538,9 @@ describe('HeapView', () => {
         expect(text).toContain('owner:092af16a80b750c4 · 1 reference');
         expect(text).toContain('9.7 MiB in 18,003 objects would be freed: the live heap would go from 9.8 MiB to 73.5 KiB.');
         expect(text).toContain('What would be freed');
+        expect(text).toContain('TypeObjectsSizebyte[]9,0009.0 MiB');
+        setExpert(true);
+        expect(textOf(render(<HeapView place={{ kind: 'whatif', cuts }} />))).toContain('TypeObjectsSizeSystem.Byte[]9,0009,432,000');
     });
 
     it('asks nothing for what a fix would free until there is a cut', async () => {
