@@ -315,7 +315,7 @@ public sealed class ThreadPoolSnapshot
             return new ThreadPoolSnapshot(dump, null, counters, threads, null, null, [], notes);
         }
 
-        Func<ClrType, IEnumerable<ClrMethod>> methods = WorkItemCallback.AllMethods(session);
+        Func<ClrType, IEnumerable<TypeMethod>> methods = WorkItemCallback.AllMethods(session);
         List<QueuedWorkItemView> items = [];
         foreach (QueuedWorkItem item in queues.Items)
         {
@@ -412,7 +412,7 @@ public sealed class ThreadPoolSnapshot
         Address = item.Item.IsValid ? Hex.Address(item.Item.Address) : null,
         Type = item.Item.IsValid ? item.Item.Type?.Name ?? HeapGraph.UnknownType : null,
         Kind = callback.Kind,
-        Callback = callback.Method is { } method ? ClrMapping.Method(method) : null,
+        Callback = callback.Called,
         Delegate = callback.Delegate.IsValid ? Hex.Address(callback.Delegate.Address) : null,
         Target = ClrMapping.Reference(callback.Target),
         State = ClrMapping.Reference(callback.State),

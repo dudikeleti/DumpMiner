@@ -897,7 +897,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
             try
             {
-                List<(uint? Slot, ulong Entry, ulong MethodDesc)>? raw;
+                List<(uint? Slot, ulong Entry, ulong MethodDesc, uint? Token)>? raw;
                 if (Interface(ISOSDacInterface15) is not 0 and var sos15)
                 {
                     try
@@ -920,9 +920,9 @@ internal sealed unsafe class DacProcess : IDisposable
                 }
 
                 List<DacSlot> slots = new(raw.Count);
-                foreach ((uint? slot, ulong entry, ulong methodDesc) in raw)
+                foreach ((uint? slot, ulong entry, ulong methodDesc, uint? token) in raw)
                 {
-                    slots.Add(Described(sos, slot, entry, methodDesc));
+                    slots.Add(Described(sos, slot, entry, methodDesc, token));
                 }
 
                 return slots;
@@ -935,9 +935,9 @@ internal sealed unsafe class DacProcess : IDisposable
     }
 
     // Libraries before .NET 9 have no enumerator: the slots are numbered from 0 up to the number of methods.
-    private static List<(uint? Slot, ulong Entry, ulong MethodDesc)> NumberedSlots(nint sos, ulong methodTable, int methods)
+    private static List<(uint? Slot, ulong Entry, ulong MethodDesc, uint? Token)> NumberedSlots(nint sos, ulong methodTable, int methods)
     {
-        List<(uint?, ulong, ulong)> slots = [];
+        List<(uint?, ulong, ulong, uint?)> slots = [];
         for (uint slot = 0; slot < (uint)methods; slot++)
         {
             ulong entry;
@@ -952,7 +952,7 @@ internal sealed unsafe class DacProcess : IDisposable
                 methodDesc = 0;
             }
 
-            slots.Add((slot, entry, methodDesc));
+            slots.Add((slot, entry, methodDesc, null));
         }
 
         return slots;
@@ -960,7 +960,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
     // As SOS's dumpmt -md tells it: what made the code from the code header at the entry point, else at the method's
     // native code, and the method's name.
-    private static DacSlot Described(nint sos, uint? slot, ulong entry, ulong methodDesc)
+    private static DacSlot Described(nint sos, uint? slot, ulong entry, ulong methodDesc, uint? token)
     {
         DacJitKind code = entry != 0 && Header(sos, entry) is { } atEntry ? (DacJitKind)atEntry.JitType : DacJitKind.Unknown;
         ulong nativeCode = 0;
@@ -980,7 +980,7 @@ internal sealed unsafe class DacProcess : IDisposable
             name = NameOf(sos, methodDesc);
         }
 
-        return new DacSlot(slot, entry, methodDesc, code, nativeCode, name);
+        return new DacSlot(slot, entry, methodDesc, code, nativeCode, name, token);
     }
 
     // The runtime's name of a method, with its parameter types: Namespace.Type.Method(System.String, Int32).
@@ -993,7 +993,7 @@ internal sealed unsafe class DacProcess : IDisposable
             : null;
     }
 
-    private static List<(uint? Slot, ulong Entry, ulong MethodDesc)>? EnumeratedSlots(nint sos15, ulong methodTable)
+    private static List<(uint? Slot, ulong Entry, ulong MethodDesc, uint? Token)>? EnumeratedSlots(nint sos15, ulong methodTable)
     {
         nint enumerator;
         if (((delegate* unmanaged<nint, ulong, nint*, int>)(*(nint**)sos15)[GetMethodTableSlotEnumerator])(sos15, methodTable, &enumerator) != S_OK || enumerator == 0)
@@ -1003,7 +1003,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
         try
         {
-            List<(uint?, ulong, ulong)> slots = [];
+            List<(uint?, ulong, ulong, uint?)> slots = [];
             MethodData* page = stackalloc MethodData[64];
             while (slots.Count < MaxSlots)
             {
@@ -1016,7 +1016,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
                 for (int i = 0; i < (int)Math.Min(read, 64u); i++)
                 {
-                    slots.Add((page[i].Slot == NoSlot ? null : page[i].Slot, page[i].Entrypoint, page[i].MethodDesc));
+                    slots.Add((page[i].Slot == NoSlot ? null : page[i].Slot, page[i].Entrypoint, page[i].MethodDesc, page[i].Token == 0 ? null : page[i].Token));
                 }
 
                 if (result != S_OK || read < 64)
@@ -1608,7 +1608,8 @@ internal sealed record DacMethodTable(
 /// <param name="Code">What made the method's native code, from the code header at the entry point or at the native code.</param>
 /// <param name="NativeCode">Where the method's native code starts; 0 when it has none.</param>
 /// <param name="Name">The method's name as the library writes it; null when it gives none.</param>
-internal sealed record DacSlot(uint? Slot, ulong Entry, ulong MethodDesc, DacJitKind Code, ulong NativeCode, string? Name);
+/// <param name="Token">The method's metadata token, from the library's enumerator of slots (.NET 9 and later); null otherwise.</param>
+internal sealed record DacSlot(uint? Slot, ulong Entry, ulong MethodDesc, DacJitKind Code, ulong NativeCode, string? Name, uint? Token);
 
 /// <summary>A version of a method's native code (<c>DacpTieredVersionData</c>).</summary>
 /// <param name="Start">Where the code starts.</param>
