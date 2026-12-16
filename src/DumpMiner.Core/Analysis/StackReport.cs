@@ -429,7 +429,7 @@ public sealed record StackReport
     // that holds the instruction. ClrMD reads the map of the method's current native code only, which a frame that still
     // runs another version, such as tier-0 code or code compiled to replace a long-running loop, lies outside; it is
     // read when the runtime's library cannot be asked. An entry's end is where the next one starts.
-    private static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip, DacProcess? ilOffsets)
+    internal static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip, DacProcess? ilOffsets)
     {
         if (ilOffsets?.IlOffset(ip) is { } found)
         {

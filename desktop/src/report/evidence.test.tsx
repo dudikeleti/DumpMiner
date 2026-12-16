@@ -40,6 +40,14 @@ describe('whereItStopped', () => {
             'The top of the stack: System.Threading.Monitor.Enter.',
         );
     });
+
+    it('names a lambda by the method it is written in, not by the name the compiler gave it', () => {
+        const frames = [
+            frame('System.Threading.Monitor.Enter', 'System.Private.CoreLib.dll'),
+            frame('Shop.Ledger+<>c__DisplayClass20_1.<Arrange>b__2', 'Shop.dll'),
+        ];
+        expect(whereItStopped(frames, 'Thread 4 in System.Threading.Monitor.Enter')).toBe('Your code: a lambda in Ledger.Arrange, in a call to Monitor.Enter.');
+    });
 });
 
 describe('EvidenceBody', () => {

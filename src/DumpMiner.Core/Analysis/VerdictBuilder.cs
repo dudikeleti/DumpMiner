@@ -107,7 +107,8 @@ internal static class VerdictBuilder
         {
             { Role: FindingRole.Cause, Confidence: Confidence.High } => new Verdict { Kind = VerdictKind.Diagnosed, Text = best.Message.Text + rest, FindingIds = [best.Id] },
             // A fact is not a lead to a cause: naming it as one, beside a high confidence, read as a problem not yet proven.
-            { Role: FindingRole.Info } => new Verdict { Kind = VerdictKind.Inconclusive, Text = $"No cause was found. A fact worth knowing: {best.Message.Text}{rest}", FindingIds = [best.Id] },
+            // Opening with "no cause was found" read as leave it be, beside a field that holds most of the heap.
+            { Role: FindingRole.Info } => new Verdict { Kind = VerdictKind.Inconclusive, Text = $"A fact worth knowing, to check: {best.Message.Text}{rest}", FindingIds = [best.Id] },
             _ => new Verdict { Kind = VerdictKind.Inconclusive, Text = $"{LeadOf(best)}, not proven: {best.Message.Text} {WhyNotProven(best)}{rest}", FindingIds = [best.Id] },
         };
     }

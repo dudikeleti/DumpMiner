@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { RuleCatalog } from '../host/protocol';
 import goldenCatalog from '../../../tests/golden/1.0/rule-catalog.json';
-import { Help } from './Help';
+import { Help, plainHelp } from './Help';
 
 const catalog = goldenCatalog as unknown as RuleCatalog;
 
@@ -25,5 +25,22 @@ describe('Help', () => {
                 expect(markup).not.toMatch(/<p>- /);
             }
         }
+    });
+
+    it('names a check by its title, never by its ID, and an outcome by what it means, in the plain words', () => {
+        const titleOf = (id: string) => catalog.rules.find((r) => r.id === id)?.title;
+        for (const rule of catalog.rules) {
+            for (const section of [rule.whatToDo, rule.whenItCanBeWrong]) {
+                const plain = plainHelp(section ?? '', titleOf);
+                expect(plain).not.toMatch(/\bDM\d{4}\b|\b[Tt]he rule\b|reasonCode|`inconclusive`|`ruled-out`/);
+            }
+        }
+
+        expect(plainHelp('The rule rules it out; DM0013 reports it. DM0013 reports it.', titleOf)).toBe(
+            'The check rules it out; the Fatal error check reports it. The Fatal error check reports it.',
+        );
+        expect(plainHelp('The file is missing, and its outcome is `inconclusive` with reason `image-not-found`.', titleOf)).toBe(
+            "The file is missing, and it cannot decide, because neither the dump nor this machine holds the module's file.",
+        );
     });
 });

@@ -4,9 +4,10 @@ import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-compone
 import type { AnalysisReport, Finding, StackFrame } from '../host/protocol';
 import { useExpert } from '../app/expert';
 import { bytes, count, duration, hresult, isUserFrame, plural, rootKind, rootName, shortName } from './format';
+import { methodWords } from '../explore/async-words';
 import { stepGloss } from '../explore/chains';
 import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
-import { codePlace, threadsListPlace } from '../explore/places';
+import { codePlace, threadsListPlace, typeCodePlace } from '../explore/places';
 import { useAnswer, useExplorer } from '../explore/context';
 import { ask } from '../explore/explore-session';
 import { CountedObjects, counterSos, leadOf } from './counted';
@@ -33,7 +34,7 @@ export function evidenceTitle(evidence: Evidence): string {
     if (evidence.kind === 'thread-group') {
         const user = evidence.frames.find(isUserFrame);
         if (user !== undefined) {
-            return `${plural(evidence.threads.length, 'thread')} stopped in ${shortName(user.name)}`;
+            return `${plural(evidence.threads.length, 'thread')} stopped in ${methodWords(user.name)}`;
         }
     }
 
@@ -52,15 +53,15 @@ export function whereItStopped(frames: readonly Frame[], title: string): string 
     }
 
     const called = frames.slice(0, user).findLast((frame) => frame.kind === 'managed');
-    const method = shortName(frames[user]?.name ?? '');
+    const method = methodWords(frames[user]?.name ?? '');
     return called === undefined ? `Your code at the top of the stack: ${method}.` : `Your code: ${method}, in a call to ${shortName(called.name)}.`;
 }
 
 /**
  * The program's own frame a group of threads is in, with its source line as the first thread's stack reads it from the
- * module's PDB; undefined while the stack is read, outside a dump's explorer, and where the PDB gives no line.
+ * module's PDB, or why it has none; undefined while the stack is read and outside a dump's explorer.
  */
-export function useYourLine(evidence: Of<'thread-group'> | undefined): { frame: Frame; source: NonNullable<StackFrame['source']> } | undefined {
+export function useYourLine(evidence: Of<'thread-group'> | undefined): { frame: Frame; source: StackFrame['source']; note: string } | undefined {
     const user = evidence?.frames.find(isUserFrame);
     const thread = evidence?.threads[0]?.managedThreadId;
     const explorer = useExplorer();
@@ -70,8 +71,30 @@ export function useYourLine(evidence: Of<'thread-group'> | undefined): { frame: 
         return undefined;
     }
 
-    const source = answer.result.frames?.items.find((f) => f.instructionPointer === user.instructionPointer && f.name === user.name)?.source;
-    return source == null ? undefined : { frame: user, source };
+    const read = answer.result.frames?.items.find((f) => f.instructionPointer === user.instructionPointer && f.name === user.name);
+    return { frame: user, source: read?.source ?? null, note: read === undefined ? 'its frame is not on the stack read now' : noLine(read) };
+}
+
+/**
+ * Why a frame of the program has no source line, so that a line that is not shown does not read as nothing to show,
+ * or as a damaged dump.
+ */
+export function noLine(frame: Pick<StackFrame, 'module' | 'sourceNote'>): string {
+    const module = frame.module ?? 'its module';
+    switch (frame.sourceNote) {
+        case 'no-pdb':
+            return `${module} has no PDB, the symbol file that maps code to source lines`;
+        case 'pdb-not-found':
+            return `the PDB of ${module}, the symbol file that maps code to source lines, was not found where it was built, next to the module or in the symbol cache`;
+        case 'windows-pdb':
+            return `the PDB of ${module} is a Windows PDB, which DumpMiner does not read`;
+        case 'no-sequence-point':
+            return 'its PDB gives no line for this instruction, as for code the compiler generated';
+        case 'no-il-offset':
+            return 'where the method was in its IL is not known';
+        default:
+            return 'its source line is not known';
+    }
 }
 
 /** A source file by its name, or in the expert view by the path the PDB records. */
@@ -79,7 +102,7 @@ export function sourceFile(file: string, expert: boolean): string {
     return expert ? file : (file.split(/[\\/]/).at(-1) ?? file);
 }
 
-/** Where a group of threads is in the program's source, with the way to its C#, which marks the line; nothing when not known. */
+/** Where a group of threads is in the program's source, with the way to its C#, which marks the line, or why no line is known. */
 export function YourLine({ evidence, lead = false }: { evidence: Of<'thread-group'>; lead?: boolean }) {
     const expert = useExpert();
     const line = useYourLine(evidence);
@@ -87,24 +110,121 @@ export function YourLine({ evidence, lead = false }: { evidence: Of<'thread-grou
         return null;
     }
 
-    const where = (
-        <>
-            line {String(line.source.line)} of{' '}
-            <span className="mono">
-                <Breakable text={sourceFile(line.source.file, expert)} />
-            </span>
-        </>
-    );
+    const where =
+        line.source === null ? null : (
+            <>
+                line {String(line.source.line)} of{' '}
+                <span className="mono">
+                    <Breakable text={sourceFile(line.source.file, expert)} />
+                </span>
+            </>
+        );
     return (
         <p className="small your-line">
             {lead ? (
-                <>
-                    Where in your code: {shortName(line.frame.name)}, {where}.
-                </>
+                where === null ? (
+                    <>
+                        Where in your code: {methodWords(line.frame.name)}, with no source line: {line.note}.
+                    </>
+                ) : (
+                    <>
+                        Where in your code: {methodWords(line.frame.name)}, {where}.
+                    </>
+                )
+            ) : where === null ? (
+                <>No source line: {line.note}.</>
             ) : (
                 <>At {where}.</>
             )}{' '}
             <PlaceLink to={codePlace(line.frame.instructionPointer)}>Read its C#</PlaceLink>
+        </p>
+    );
+}
+
+/** A method or field of the program a finding names, with the method a delegate on its path calls. */
+interface CodeName {
+    readonly kind: 'method' | 'field' | 'handler';
+    readonly name: string;
+    readonly methodDesc: string | null;
+}
+
+const isProgramName = (name: string): boolean => !/^(System|Microsoft|Internal|Interop)\./.test(name);
+
+/** The type that declares a method or field, by its full name: the outer type of a lambda's closure, whose own name has no source. */
+export function declaringType(member: string): string {
+    const closure = member.indexOf('+<');
+    if (closure > 0) {
+        return member.slice(0, closure);
+    }
+
+    let depth = 0;
+    for (let i = member.length - 1; i >= 0; i--) {
+        const c = member[i];
+        if (c === '>') {
+            depth++;
+        } else if (c === '<') {
+            depth--;
+        } else if (c === '.' && depth === 0) {
+            return member.slice(0, i);
+        }
+    }
+
+    return member;
+}
+
+/**
+ * The program's methods and fields a finding names, as its subjects do: the method a timer, a task or a hung async call
+ * runs, the method whose calls create HttpClients, the field that holds what is kept alive.
+ */
+export function codeNames(finding: Finding): CodeName[] {
+    return finding.subjects.flatMap((s): CodeName[] =>
+        (s.kind === 'method' || s.kind === 'field') && isProgramName(s.id) ? [{ kind: s.kind, name: s.id, methodDesc: null }] : [],
+    );
+}
+
+/** The delegate on a path whose next step is its target, as an event's handler is: its method is the subscriber's code. */
+export function pathDelegate(path: Of<'object-path'>): string | undefined {
+    const at = path.steps.findIndex((step) => step.field === '_target');
+    return at > 0 ? path.steps[at - 1]?.address : undefined;
+}
+
+function CodeNameLink({ code }: { code: CodeName }) {
+    const words = code.kind === 'field' ? shortName(code.name) : methodWords(code.name);
+    const place = code.methodDesc !== null ? codePlace(code.methodDesc) : typeCodePlace(declaringType(code.name));
+    const name = place === null ? <span className="mono">{words}</span> : <PlaceLink to={place}>{words}</PlaceLink>;
+    return code.kind === 'field' ? <>the field {name}</> : code.kind === 'handler' ? <>the handler {name} it calls</> : name;
+}
+
+/**
+ * Where in the program's code a finding that is not about threads is: the methods and fields it names, and the method
+ * of a delegate on its path, read from the dump, as an event's handler; each opens its C#. Nothing when it names none,
+ * as for memory no .NET code accounts for.
+ */
+export function YourCode({ report, finding }: { report: AnalysisReport; finding: Finding }) {
+    const path = finding.evidenceIds.map((id) => report.evidence[id]).find((e) => e?.kind === 'object-path');
+    const delegate = path?.kind === 'object-path' ? pathDelegate(path) : undefined;
+    const explorer = useExplorer();
+    const answer = useAnswer(delegate === undefined ? null : (explorer?.session ?? null), ask.object(delegate ?? '0x0'));
+    const handler = answer.status === 'done' ? answer.result.delegate?.invocations.items[0]?.method : undefined;
+    const names = codeNames(finding);
+    if (handler != null && isProgramName(handler.name)) {
+        names.push({ kind: 'handler', name: handler.name, methodDesc: handler.methodDesc });
+    }
+
+    if (names.length === 0) {
+        return null;
+    }
+
+    return (
+        <p className="small your-line">
+            Where in your code:{' '}
+            {names.map((code, i) => (
+                <span key={`${code.kind} ${code.name}`}>
+                    {i === 0 ? '' : i === names.length - 1 ? ' and ' : ', '}
+                    <CodeNameLink code={code} />
+                </span>
+            ))}
+            .
         </p>
     );
 }
