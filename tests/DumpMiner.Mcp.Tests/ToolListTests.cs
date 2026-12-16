@@ -29,6 +29,9 @@ public sealed class ToolListTests
         ["get_runtime"] = McpSchemas.RuntimeView,
         ["what_is"] = McpSchemas.WhatIsView,
         ["list_exceptions"] = McpSchemas.ExceptionListView,
+        ["get_threadpool"] = McpSchemas.ThreadPoolView,
+        ["list_timers"] = McpSchemas.TimerListView,
+        ["list_async"] = McpSchemas.AsyncListView,
         ["get_object"] = McpSchemas.ObjectView,
         ["compare_objects"] = McpSchemas.ObjectComparisonView,
         ["get_stack"] = McpSchemas.StackView,
@@ -97,8 +100,8 @@ public sealed class ToolListTests
 
         // 468 KB with every field's description in the output schemas; a client reads it on every start.
         int size = JsonSerializer.SerializeToUtf8Bytes(tools.Select(t => t.ProtocolTool), McpJsonUtilities.DefaultOptions).Length;
-        Assert.Equal(32, tools.Count);
-        Assert.InRange(size, 1, 200_000);
+        Assert.Equal(35, tools.Count);
+        Assert.InRange(size, 1, 225_000);
     }
 
     [Fact]

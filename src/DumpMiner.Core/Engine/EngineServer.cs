@@ -39,6 +39,9 @@ public sealed class EngineServer : IDisposable
     private FinalizationQueues? _finalizer;
     private SegmentReport? _segments;
     private HeapExceptions? _exceptions;
+    private ThreadPoolSnapshot? _threadPool;
+    private TimerSnapshot? _timers;
+    private AsyncSnapshot? _async;
     private RootIndex? _roots;
     private (JsonElement Id, CancellationTokenSource Cancellation)? _current;
 
@@ -276,6 +279,15 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Exceptions:
                     await _rpc.WriteResultAsync(id, ListExceptions(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ExceptionListOptions), cancellationToken), AnalysisJsonContext.Default.ExceptionListReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.ThreadPool:
+                    await _rpc.WriteResultAsync(id, ReadThreadPool(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ThreadPoolOptions), cancellationToken), AnalysisJsonContext.Default.ThreadPoolReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Timers:
+                    await _rpc.WriteResultAsync(id, ListTimers(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.TimerOptions), cancellationToken), AnalysisJsonContext.Default.TimerReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Async:
+                    await _rpc.WriteResultAsync(id, ListAsync(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.AsyncOptions), cancellationToken), AnalysisJsonContext.Default.AsyncReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.ReadObject:
                     await _rpc.WriteResultAsync(id, ReadObject(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
                     break;
@@ -426,6 +438,9 @@ public sealed class EngineServer : IDisposable
         _finalizer = null;
         _segments = null;
         _exceptions = null;
+        _threadPool = null;
+        _timers = null;
+        _async = null;
     }
 
     // A host pages through the groups with one request per page, so the stacks are read once per dump.
@@ -489,6 +504,46 @@ public sealed class EngineServer : IDisposable
         ThrowIfNegativePage(options.Skip, options.Top);
         DumpSession session = SessionOrFail();
         return (_exceptions ??= OrResourceLimit(() => HeapExceptions.Take(session, cancellationToken))).Report(options);
+    }
+
+    // The thread pool, the timers and the async chains are each read once per dump, and every request pages through them.
+    private ThreadPoolReport ReadThreadPool(ThreadPoolOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        if (options.Queue == WorkQueueKind.Unknown)
+        {
+            throw new JsonRpcParamsException("queue must name a queue of the thread pool.");
+        }
+
+        return (_threadPool ??= ThreadPoolSnapshot.Take(SessionOrFail(), cancellationToken)).Report(options);
+    }
+
+    private TimerReport ListTimers(TimerOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        if (options.Kind == TimerKind.Unknown)
+        {
+            throw new JsonRpcParamsException("kind must name a kind of timer.");
+        }
+
+        return (_timers ??= TimerSnapshot.Take(SessionOrFail(), cancellationToken)).Report(options);
+    }
+
+    private AsyncReport ListAsync(AsyncOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        if (options.MaxFrames < 0)
+        {
+            throw new JsonRpcParamsException("maxFrames must be 0 or more.");
+        }
+
+        if (options.Address is { } address && !ObjectReport.TryParseAddress(address, out _))
+        {
+            throw new JsonRpcParamsException($"address must be {ObjectReport.AddressFormat}.");
+        }
+
+        DumpSession session = SessionOrFail();
+        return (_async ??= OrResourceLimit(() => AsyncSnapshot.Take(session, cancellationToken))).Report(options);
     }
 
     private static void ThrowIfNegativePage(int skip, int top)

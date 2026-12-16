@@ -90,6 +90,23 @@ public static class EngineProtocol
     public const string Exceptions = "exceptions";
 
     /// <summary>
+    /// Reads the open dump's thread pool: its counters, threads and the work items in its queues:
+    /// <see cref="ThreadPoolOptions"/> in, <see cref="ThreadPoolReport"/> out.
+    /// </summary>
+    public const string ThreadPool = "threadpool";
+
+    /// <summary>
+    /// Lists the timers in the open dump's timer queues: <see cref="TimerOptions"/> in, <see cref="TimerReport"/> out.
+    /// </summary>
+    public const string Timers = "timers";
+
+    /// <summary>
+    /// Lists the chains of async calls on the open dump's heap: <see cref="AsyncOptions"/> in, <see cref="AsyncReport"/>
+    /// out. An address that is not 0x and hexadecimal digits fails with invalid parameters.
+    /// </summary>
+    public const string Async = "async";
+
+    /// <summary>
     /// Reads one object of the open dump's heap: <see cref="ObjectRequest"/> in, <see cref="ObjectReport"/> out. An
     /// address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
     /// </summary>
@@ -553,6 +570,9 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(FinalizerQueueOptions))]
 [JsonSerializable(typeof(SegmentOptions))]
 [JsonSerializable(typeof(ExceptionListOptions))]
+[JsonSerializable(typeof(ThreadPoolOptions))]
+[JsonSerializable(typeof(TimerOptions))]
+[JsonSerializable(typeof(AsyncOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
 [JsonSerializable(typeof(CompareObjectsRequest))]
 [JsonSerializable(typeof(StackRequest))]

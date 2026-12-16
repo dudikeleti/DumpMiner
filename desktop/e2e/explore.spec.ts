@@ -182,6 +182,25 @@ interface CliComparison {
     fields: { equal: boolean | null }[] | null;
 }
 
+interface CliThreadPool {
+    counters: { workersTotal: number; workersRunning: number; maxThreads: number } | null;
+    queuedWorkItems: number | null;
+    callbacks: unknown[];
+    workItems: { total: number; items: { address: string | null }[] } | null;
+}
+
+interface CliTimers {
+    count: number;
+    callbacks: unknown[];
+    timers: { total: number; items: { address: string }[] } | null;
+}
+
+interface CliAsync {
+    counts: { stateMachines: number; chains: number };
+    methods: unknown[];
+    chains: { total: number; items: { number: number; frames: { address: string; waitingThread: { managedThreadId: number } | null }[] }[] } | null;
+}
+
 interface CliExceptions {
     types: unknown[];
     exceptions: { total: number } | null;
@@ -623,6 +642,137 @@ test.describe('the explorer', () => {
 
         await page.keyboard.press(backKey);
         await expect(heap.getByRole('heading', { level: 2 })).toHaveText('GC handles');
+    });
+
+    test('sync-over-async.net10.0: the thread pool, the timers and the async calls show what the command-line tool reports, and SOS commands in the expert view', async ({
+        page,
+    }) => {
+        const dump = corpusDump('sync-over-async.net10.0');
+        const [pool, timers, chains] = await Promise.all([
+            cliJson<CliThreadPool>('threadpool', dump, '--top', '100'),
+            cliJson<CliTimers>('timers', dump, '--top', '100'),
+            cliJson<CliAsync>('async', dump, '--top', '100'),
+            analyze(page, dump),
+        ]);
+        const palette = page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' });
+        await page.keyboard.press('Control+k');
+        await palette.fill('Thread pool');
+        await page.getByRole('menuitem', { name: /^Thread pool/ }).click();
+        await expect(selectedTab(page)).toHaveText('Threads');
+        let panel = await answered(page, 'Threads', 'pool');
+        await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+        const queued = pool.queuedWorkItems ?? 0;
+        await expect(panel.locator('p.verdict-line')).toContainText(`${plural(queued, 'work item')} ${queued === 1 ? 'waits' : 'wait'} in the queues`);
+        if (pool.counters !== null) {
+            await expect(panel.locator('p.verdict-line')).toContainText(
+                `${count(pool.counters.workersRunning)} of ${plural(pool.counters.workersTotal, 'worker')}`,
+            );
+        }
+
+        await expect(panel.locator('table.pool-callbacks tbody tr')).toHaveCount(pool.callbacks.length);
+        await expect(panel.locator('table.pool-items tbody tr')).toHaveCount(firstPage(pool.workItems?.total ?? 0));
+        await expectReadsWell(page, 'the thread pool');
+        await expectKeyboardReachesEverything(page);
+
+        // The expert view lists every item by its address, which opens the object, and gives the SOS command.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await expect(panel.locator('dl.pool-counters')).toContainText('Workers Total');
+        await expect(panel.locator('.sos code')).toHaveText(['threadpool -wi']);
+        const item = pool.workItems?.items[0]?.address ?? null;
+        if (item !== null) {
+            await expect(panel.locator('table.pool-items tbody tr').first().getByRole('link', { name: item, exact: true })).toBeVisible();
+        }
+
+        await expectReadsWell(page, 'the thread pool in the expert view', ['light']);
+
+        const lists = page.getByRole('navigation', { name: 'Threads, thread pool, timers and async calls' });
+        await lists.getByRole('link', { name: 'Timers' }).click();
+        panel = await answered(page, 'Threads', 'timers');
+        await expect(panel.locator('table.timer-callbacks tbody tr')).toHaveCount(timers.callbacks.length);
+        await expect(panel.locator('table.timers tbody tr')).toHaveCount(firstPage(timers.timers?.total ?? 0));
+        await expect(panel.locator('.sos code')).toHaveText(['timerinfo']);
+
+        await lists.getByRole('link', { name: 'Async calls' }).click();
+        panel = await answered(page, 'Threads', 'async');
+        await expect(panel.locator('table.async-methods tbody tr')).toHaveCount(chains.methods.length);
+        await expect(panel.locator('table.async-chain-table')).toHaveCount(firstPage(chains.chains?.total ?? 0));
+        await expect(panel.locator('.sos code')).toHaveText(['dumpasync', 'dumpasync --stats']);
+        const first = chains.chains?.items[0];
+        if (first !== undefined) {
+            await expect(panel.locator(`table[data-chain="${String(first.number)}"] tbody tr`)).toHaveCount(first.frames.length);
+        }
+
+        await expectReadsWell(page, 'the async calls in the expert view', ['light']);
+
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await expect(panel.locator('p.verdict-line')).toContainText(`in ${plural(chains.counts.chains, 'chain')} of awaits`);
+        const waiting = chains.chains?.items.flatMap((c) => c.frames).find((f) => f.waitingThread !== null)?.waitingThread?.managedThreadId;
+        if (waiting !== undefined) {
+            await panel
+                .locator('.async-chains')
+                .getByRole('link', { name: String(waiting), exact: true })
+                .first()
+                .click();
+            await expect(page.locator('.thread-group.focused .here')).toHaveText(String(waiting));
+            await page.keyboard.press(backKey);
+            await expect(page.getByRole('tabpanel', { name: 'Threads' }).getByRole('heading', { level: 2 })).toHaveText('Async calls');
+        }
+
+        await expectReadsWell(page, 'the async calls');
+        await expectKeyboardReachesEverything(page);
+    });
+
+    test('async-waits.net11.0: the timers by what they call, and the async calls a page at a time, as the command-line tool lists them', async ({ page }) => {
+        const dump = corpusDump('async-waits.net11.0');
+        const [pool, timers, chains, next] = await Promise.all([
+            cliJson<CliThreadPool>('threadpool', dump),
+            cliJson<CliTimers>('timers', dump, '--top', '100'),
+            cliJson<CliAsync>('async', dump, '--top', '100'),
+            cliJson<CliAsync>('async', dump, '--top', '100', '--skip', '100'),
+            analyze(page, dump),
+        ]);
+        await page.getByRole('tab', { name: 'Threads' }).click();
+        const lists = page.getByRole('navigation', { name: 'Threads, thread pool, timers and async calls' });
+        await lists.getByRole('link', { name: 'Thread pool' }).click();
+        let panel = await answered(page, 'Threads', 'pool');
+        await expect(panel.locator('table.pool-items tbody tr')).toHaveCount(firstPage(pool.workItems?.total ?? 0));
+
+        await lists.getByRole('link', { name: 'Timers' }).click();
+        panel = await answered(page, 'Threads', 'timers');
+        await expect(panel.locator('p.verdict-line')).toContainText(`${plural(timers.count, 'timer')} ${timers.count === 1 ? 'is' : 'are'} set`);
+        await expect(panel.locator('table.timer-callbacks tbody tr')).toHaveCount(timers.callbacks.length);
+        await expect(panel.locator('table.timers tbody tr')).toHaveCount(firstPage(timers.timers?.total ?? 0));
+        const timer = timers.timers?.items[0]?.address ?? '';
+        await expectReadsWell(page, 'the timers');
+        await panel.locator('table.timers tbody tr').first().getByRole('link').first().click();
+        await expect(selectedTab(page)).toHaveText('Heap');
+        await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText(timer);
+        await page.keyboard.press(backKey);
+
+        await lists.getByRole('link', { name: 'Async calls' }).click();
+        panel = await answered(page, 'Threads', 'async');
+        await expect(panel.locator('table.async-methods tbody tr')).toHaveCount(chains.methods.length);
+        const shown = async () =>
+            (await panel.locator('.async-chain').evaluateAll((items) => items.map((i) => i.getAttribute('data-chains') ?? '')))
+                .join(' ')
+                .split(' ')
+                .map(Number);
+        expect((await shown()).sort((a, b) => a - b)).toEqual((chains.chains?.items ?? []).map((c) => c.number).sort((a, b) => a - b));
+        await expectReadsWell(page, 'the async calls');
+        if ((chains.chains?.total ?? 0) > 100) {
+            await panel.getByRole('button', { name: /^Next/ }).click();
+            await expect(panel.locator('.pager [role="status"]')).toContainText('Chains 101 to');
+            await expect.poll(async () => (await shown()).sort((a, b) => a - b)).toEqual((next.chains?.items ?? []).map((c) => c.number).sort((a, b) => a - b));
+        }
+
+        // Chains of tasks alone come in too, from the first page again.
+        await choose(panel.getByRole('radiogroup', { name: 'Chains to list' }), 'Also tasks alone');
+        await expect(panel.locator('p.verdict-line')).toBeVisible();
+        if ((chains.chains?.total ?? 0) > 100) {
+            await expect(panel.locator('.pager [role="status"]')).toContainText('Chains 1 to');
+        }
+
+        await expectKeyboardReachesEverything(page);
     });
 
     test('deadlock.net11.0: saves the files of the modules a filter shows into a new folder', async ({ page }) => {
@@ -1212,6 +1362,9 @@ test.describe('the explorer', () => {
         const leads = page.getByRole('region', { name: 'Look for yourself' });
         await expect(leads.getByRole('link')).toHaveText([
             "Every thread's stack",
+            'The async calls in progress',
+            'the work that waits for the thread pool',
+            'the timers',
             'The objects on the heap',
             'Where the memory goes',
             'The loaded modules',

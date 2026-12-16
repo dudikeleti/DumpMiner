@@ -12,6 +12,7 @@ import {
     runtimeTypePlace,
     tabStart,
     threadPlace,
+    threadsListPlace,
     tokenPlace,
     typePlace,
     whatIfPlace,
@@ -24,6 +25,9 @@ export function exploreItems(session: ExploreSession | null, go: (place: Place) 
         ? []
         : [
               { id: 'view-threads', label: 'Threads: every stack, and the locks threads wait for', group: 'View', run: () => go(tabStart('threads')) },
+              { id: 'view-pool', label: 'Thread pool: its threads and queued work items', group: 'View', run: () => go(threadsListPlace('pool')) },
+              { id: 'view-timers', label: 'Timers: what each timer calls, and when', group: 'View', run: () => go(threadsListPlace('timers')) },
+              { id: 'view-async', label: 'Async calls: the chains of awaits in progress', group: 'View', run: () => go(threadsListPlace('async')) },
               { id: 'view-heap', label: 'Heap: the objects by type', group: 'View', run: () => go(tabStart('heap')) },
               { id: 'view-modules', label: 'Modules: the loaded assemblies and native modules', group: 'View', run: () => go(tabStart('modules')) },
               { id: 'view-whatif', label: 'What a fix would free', group: 'View', run: () => go(whatIfPlace([])) },

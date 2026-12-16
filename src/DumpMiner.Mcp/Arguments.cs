@@ -301,6 +301,76 @@ internal sealed record ListExceptionsArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>get_threadpool</c>.</summary>
+internal sealed record GetThreadPoolArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only the work items of this queue: high-priority, global, low-priority, assignable or local; omit for every queue.")]
+    public WorkQueueKind? Queue { get; init; }
+
+    [Description("Only the work items that will run this method, as Namespace.Type.Method, as callbacks names it.")]
+    public string? Callback { get; init; }
+
+    [Range(1, Limits.MaxItems)]
+    [Description("Most work items to return.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>list_timers</c>.</summary>
+internal sealed record ListTimersArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only timers of this kind: timer, timers-timer, periodic-timer, task-delay or cancel-after; omit for every kind.")]
+    public TimerKind? Kind { get; init; }
+
+    [Description("Only the timers that call this method, as Namespace.Type.Method, as callbacks names it.")]
+    public string? Callback { get; init; }
+
+    [Range(1, Limits.MaxItems)]
+    [Description("Most timers to return.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>list_async</c>.</summary>
+internal sealed record ListAsyncArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only chains with a call of this async method, as Namespace.Type.Method, as methods names it.")]
+    public string? Method { get; init; }
+
+    [Description("Only the chain with the task or state machine box at this address (0x...).")]
+    public string? Address { get; init; }
+
+    [Description("Also chains of tasks with no async method call, as SOS's dumpasync --tasks lists them.")]
+    public bool IncludeTaskOnlyChains { get; init; }
+
+    [Description("Only chains that no root reaches, which nothing can resume.")]
+    public bool GarbageOnly { get; init; }
+
+    [Range(1, Limits.MaxItems)]
+    [Description("Most chains to return.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Range(1, Limits.MaxFrames)]
+    [Description("Most frames of each chain; frameCount says how many it has.")]
+    public int MaxFrames { get; init; } = Limits.DefaultFrames;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>get_object</c>.</summary>
 internal sealed record GetObjectArguments
 {
