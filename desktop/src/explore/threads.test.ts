@@ -10,6 +10,7 @@ const lock = (address: string, owner: number | null, ...waiters: number[]): Held
     kind: 'sync-block',
     owner: owner === null ? null : thread(owner),
     waiters: waiters.map(thread),
+    state: null,
 });
 
 describe('lockCycles', () => {

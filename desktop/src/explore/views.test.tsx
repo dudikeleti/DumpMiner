@@ -22,6 +22,10 @@ import goldenComparison from '../../../tests/golden/0.2/object-comparison.json';
 import goldenStack from '../../../tests/golden/0.2/stack-report.json';
 import goldenReproduce from '../../../tests/golden/0.2/reproduce-report.json';
 import goldenRuntime from '../../../tests/golden/0.2/runtime-report.json';
+import goldenStrings from '../../../tests/golden/0.2/string-report.json';
+import goldenSyncBlocks from '../../../tests/golden/0.2/sync-block-report.json';
+import goldenVerification from '../../../tests/golden/0.2/heap-verification-report.json';
+import goldenOutOfMemory from '../../../tests/golden/0.2/out-of-memory-report.json';
 import goldenMemoryRead from '../../../tests/golden/0.2/memory-read-report.json';
 import { setExpert } from '../app/expert';
 import { plural, shortName } from '../report/format';
@@ -59,6 +63,7 @@ import {
     codePlace,
     comparePlace,
     describePlace,
+    filterOf,
     heapListPlace,
     memoryPlace,
     metadataPlace,
@@ -73,7 +78,7 @@ import {
 } from './places';
 import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, Stack, whereWords } from './StackView';
 import { frameVariablesNoteWords, unnamedArgumentWords, unnamedWords, whereItLives } from './FrameVariables';
-import { ThreadsView } from './ThreadsView';
+import { lockCommands, ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
 import { programWords, sandboxWords } from './reproduce-words';
 import { cutProblem } from './WhatIfView';
@@ -117,6 +122,10 @@ const GOLDEN: Record<string, unknown> = {
     stack: goldenStack,
     runtime: goldenRuntime,
     whatis: goldenWhatIs,
+    strings: goldenStrings,
+    syncBlocks: goldenSyncBlocks,
+    verifyHeap: goldenVerification,
+    outOfMemory: goldenOutOfMemory,
     readMemory: goldenMemoryRead,
 };
 
@@ -146,6 +155,19 @@ describe('ThreadsView', () => {
         expect(markup).toContain('<tr class="growing"><th scope="row">');
         expect(textOf(markup)).toContain('0x7f3a2c01e100 Banking.Account · lock statement (Monitor)54');
         expect(textOf(markup)).toContain('0x7f3a2c01e0a8 Banking.Account · lock statement (Monitor)45');
+    });
+
+    it('shows in Expert view where the runtime keeps each lock, as syncblk shows it, with the command for each lock', async () => {
+        const { render } = await explorer([ask.threads(), ask.locks()]);
+        expect(render(<ThreadsView thread={null} locksTable />)).not.toContain('MonitorHeld');
+        setExpert(true);
+        const text = textOf(render(<ThreadsView thread={null} locksTable />));
+        expect(text).toContain('MonitorHeldRecursionWaiting, as the runtime countsOwner Thread objectOwner OS thread IDSystem.Threading.Lock');
+        expect(text).toContain('a sync block index 20x55d0c1a42148111');
+        expect(text).toContain('0x7f3a2c01f420');
+        expect(text).toContain('syncblk 2');
+        expect(text).not.toContain('syncblk -all');
+        expect(lockCommands([])).toEqual([]);
     });
 
     it('draws the locks as a loop of the threads that wait for each other, unless the table is asked for', async () => {
@@ -527,6 +549,138 @@ describe('HeapView', () => {
         expect(textOf(markup)).toContain('Show 100 types');
     });
 
+    it('counts all objects of one part of the heap by method table, with their tally and the SOS commands', async () => {
+        const filter = { liveness: 'all', generation: 'gen0' } as const;
+        const types = {
+            ...goldenTypes,
+            thresholds: { ...goldenTypes.thresholds, liveness: 'all', generation: 'gen0', byMethodTable: true },
+            types: {
+                total: 1,
+                truncated: false,
+                items: [
+                    {
+                        type: 'System.String',
+                        count: 408,
+                        bytes: 65512,
+                        methodTable: '0x7f3a3a206e18',
+                        module: 'System.Private.CoreLib.dll',
+                        live: { count: 246, bytes: 52970 },
+                        dead: { count: 162, bytes: 12542 },
+                    },
+                ],
+            },
+            allObjects: { live: { count: 636, bytes: 71358 }, dead: { count: 145, bytes: 14648 }, free: { count: 10, bytes: 368 }, segments: 1 },
+        };
+        setExpert(true);
+        const { session, render } = await explorer([ask.types(100, '', filter, true)], { ...GOLDEN, types });
+        session.kept.set('types.counted', filter);
+        session.kept.set('types.byMethodTable', true);
+        const markup = render(<HeapView place={{ kind: 'types' }} />);
+        const text = textOf(markup);
+        expect(text).toContain('In generation 0, as a walk of its 1 segment or region finds it');
+        expect(text).toContain('Live objects63671,358Dead objects, not yet freed14514,648Free space between objects10368In all79186,374');
+        expect(text).toContain('TypeMethod tableModuleObjectsOwn sizeLiveDead');
+        expect(text).toContain('System.String0x7f3a3a206e18System.Private.CoreLib.dll40865,512246162');
+        expect(text).toContain('dumpheap -stat -gen gen0');
+        expect(text).toContain('dumpgen gen0');
+        expect(text).not.toContain('thread-static fields: an object');
+        expect(markup).toMatch(/role="radiogroup"[^>]*><span class="view-switch-label" id="[^"]+">Which objects to count<\/span>/);
+    });
+
+    it('says why SOS can count fewer live objects, beside the command that counts them', async () => {
+        setExpert(true);
+        const { text } = await explorer([ask.types(100, '')]);
+        const shown = text(<HeapView place={{ kind: 'types' }} />);
+        expect(shown).toContain('dumpheap -stat -live');
+        expect(shown).toContain(
+            "SOS's -live and -dead do not follow thread-static fields: an object that only a thread-static field keeps alive is live here and dead to SOS",
+        );
+        expect(shown).not.toContain('Method table');
+    });
+
+    it('lists the dead objects of one method table, and the command that lists them in SOS', async () => {
+        const place = { kind: 'objects', type: 'Shop.CacheEntry', skip: 0, methodTable: '0x7f3a3a206e18', liveness: 'dead' } as const;
+        const objects = {
+            ...goldenObjects,
+            type: null,
+            methodTable: '0x7f3a3a206e18',
+            liveness: 'dead',
+            objects: { ...goldenObjects.objects, items: goldenObjects.objects.items.map((item) => ({ ...item, live: false })) },
+        };
+        setExpert(true);
+        const { text } = await explorer([ask.objects('Shop.CacheEntry', 0, filterOf(place), place.methodTable)], { ...GOLDEN, objects });
+        const shown = text(<HeapView place={place} />);
+        expect(shown).toContain('Of method table 0x7f3a3a206e18 only');
+        expect(shown).toContain('96 dead objects, 4.5 KiB in all');
+        expect(shown).toContain('dumpheap -mt 0x7f3a3a206e18 -dead');
+    });
+
+    it('lists the duplicate strings, the most bytes in extra copies first, each with a copy to open', async () => {
+        const { render, text } = await explorer([ask.strings('live', 0)]);
+        const plain = text(<HeapView place={{ kind: 'strings', skip: 0 }} />);
+        expect(plain).toContain('2,790 strings, 184.0 KiB, hold 1,893 distinct values. Copies beyond the first of each value take 39.7 KiB.');
+        expect(plain).toContain('“Pending”64022.5 KiB22.5 KiB0x7f3a2c020a18');
+        expect(plain).toContain('Values 1 to 2 of 205.');
+        expect(plain).not.toContain('dumpheap');
+        setExpert(true);
+        const expert = textOf(render(<HeapView place={{ kind: 'strings', skip: 0 }} />));
+        expect(expert).toContain('“Pending”64023,04023,0040f3e1c2a9b8d7c6e5f4a3b2c1d0e9f8a');
+        expect(expert).toContain('dumpheap -strings -live');
+    });
+
+    it('lists the sync block table with each monitor’s holder, and in Expert view its raw fields', async () => {
+        const { render, text } = await explorer([ask.syncBlocks(false, 0)]);
+        const plain = text(<HeapView place={{ kind: 'sync-blocks', skip: 0 }} />);
+        expect(plain).toContain('3 entries, 1 of them free; threads hold 1 monitor of them.');
+        expect(plain).toContain('10x7f3a2c01c5f0 Orders.OrderBook421');
+        expect(plain).toContain('2free: no object uses itnone00');
+        setExpert(true);
+        const expert = textOf(render(<HeapView place={{ kind: 'sync-blocks', skip: 0 }} />));
+        expect(expert).toContain("Read through the runtime's data access library, as SOS reads it.");
+        expect(expert).toContain('0x55d0c1a4211810x55d0c19e7a400x189f0x7f3a2c01f3d0none');
+        expect(expert).toContain('syncblk -all');
+    });
+
+    it('names each corruption the heap check finds, where in its object, and as verifyheap names it', async () => {
+        const { render, text } = await explorer([ask.verifyHeap(0)]);
+        const plain = text(<HeapView place={{ kind: 'heap-check', skip: 0 }} />);
+        expect(plain).toContain('2 corruptions found in 1,702 objects, free space included, in 6 segments or regions, and 2 sync block entries.');
+        expect(plain).toContain('0x7f3a2c0122b8 Orders.Ordera reference it holds points to no objectoffset 0x80x7f3a2c012008');
+        expect(plain).toContain('0x7f3a2c012310 Orders.OrderBookits header and the sync block table disagreeits header0x08000002');
+        setExpert(true);
+        const expert = textOf(render(<HeapView place={{ kind: 'heap-check', skip: 0 }} />));
+        expect(expert).toContain('SyncBlockMismatchgeneration 00x55d0c1b0c9102, 3');
+        expect(expert).toContain('InvalidObjectReferencegeneration 00x55d0c1b0c910not about sync blocks');
+        expect(expert).toContain('verifyheap');
+
+        const healthy = { ...goldenVerification, corruptions: { total: 0, skip: 0, truncated: false, items: [] } };
+        const clean = await explorer([ask.verifyHeap(0)], { ...GOLDEN, verifyHeap: healthy });
+        expect(clean.text(<HeapView place={{ kind: 'heap-check', skip: 0 }} />)).toContain(
+            'No corruption found in 1,702 objects, free space included, in 6 segments or regions, and 2 sync block entries.',
+        );
+    });
+
+    it('says which allocation failed for lack of memory and why, or that none did', async () => {
+        const { render, text } = await explorer([ask.outOfMemory()]);
+        const plain = text(<HeapView place={{ kind: 'out-of-memory' }} />);
+        expect(plain).toContain('An allocation failed for lack of memory, of 1 GC heap.');
+        expect(plain).toContain('016,777,240small object heapthe garbage collector could not commit more memory7');
+        setExpert(true);
+        const expert = textOf(render(<HeapView place={{ kind: 'out-of-memory' }} />));
+        expect(expert).toContain("Didn't have enough memory to commitnone0 MB");
+        expect(expert).toContain('analyzeoom');
+
+        const none = await explorer([ask.outOfMemory()], { ...GOLDEN, outOfMemory: { ...goldenOutOfMemory, records: [] } });
+        expect(none.text(<HeapView place={{ kind: 'out-of-memory' }} />)).toContain('No allocation failed for lack of memory: the GC heap recorded none.');
+    });
+
+    it('lists the runtime’s own structures among the heap’s lists only in Expert view', async () => {
+        const { text } = await explorer([ask.strings('live', 0)]);
+        expect(text(<HeapView place={{ kind: 'strings', skip: 0 }} />)).not.toContain('Sync blocks');
+        setExpert(true);
+        expect(text(<HeapView place={{ kind: 'strings', skip: 0 }} />)).toContain('Duplicate stringsSync blocksHeap checkOut of memory');
+    });
+
     it("lists a type's objects a page at a time", async () => {
         const { render } = await explorer([ask.objects('Shop.CacheEntry', 0)]);
         const markup = render(<HeapView place={{ kind: 'objects', type: 'Shop.CacheEntry', skip: 0 }} />);
@@ -541,7 +695,7 @@ describe('HeapView', () => {
         setExpert(true);
         const types = textOf(render(<HeapView place={{ kind: 'types' }} />));
         expect(types).toContain('dumpheap -stat -live');
-        expect(types).toContain('SOS’s -live does not follow thread-static fields');
+        expect(types).toContain("SOS's -live and -dead do not follow thread-static fields");
         // By method table: a name with spaces, as a generic one has, would split into several arguments.
         const objects = textOf(render(<HeapView place={{ kind: 'objects', type: 'Shop.CacheEntry', skip: 0 }} />));
         expect(objects).toContain('dumpheap -mt 0x7f3a1d4c8a10 -live');
@@ -1226,7 +1380,16 @@ describe('the palette', () => {
         method?.run();
         expect(go.mock.calls).toEqual([[objectPlace('0x7f3a29c0b088')], [codePlace('0x7f3a29c0b088')]]);
         expect(queryItems(session, '12', go).map((i) => i.label)[0]).toBe('Thread 12');
-        expect(queryItems(session, 'Cache', go).map((i) => i.id)).toEqual(['list-exceptions', 'list-finalizer', 'list-handles', 'list-segments']);
+        expect(queryItems(session, 'Cache', go).map((i) => i.id)).toEqual([
+            'list-exceptions',
+            'list-finalizer',
+            'list-handles',
+            'list-segments',
+            'list-strings',
+            'list-sync-blocks',
+            'list-heap-check',
+            'list-out-of-memory',
+        ]);
 
         const read = await explorer([ask.threads()]);
         expect(queryItems(read.session, '12', go).map((i) => i.label)).not.toContain('Thread 12');

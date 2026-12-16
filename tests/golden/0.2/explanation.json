@@ -291,7 +291,8 @@
                 "managedThreadId": 5,
                 "osThreadId": 1235
               }
-            ]
+            ],
+            "state": null
           },
           {
             "lockObject": {
@@ -300,7 +301,8 @@
             },
             "kind": "threading-lock",
             "owner": null,
-            "waiters": []
+            "waiters": [],
+            "state": null
           }
         ]
       },

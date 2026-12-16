@@ -1,14 +1,26 @@
-import type { MemoryUnit } from '../host/protocol';
+import type { Generation, Liveness, MemoryUnit } from '../host/protocol';
 import { shortName } from '../report/format';
+import type { HeapFilter } from './explore-session';
 
 /**
  * Where in the heap view the user is: a type's objects, one object, what cutting references would free, one of the
- * runtime's lists of heap objects: exceptions, the finalizer queue, GC handles, and the heap's segments, or a range of
- * the process's memory.
+ * runtime's lists of heap objects: exceptions, the finalizer queue, GC handles, the heap's segments, duplicate strings,
+ * the sync block table, the check of the heap for corruption and the allocations that failed for lack of memory, or a
+ * range of the process's memory.
  */
 export type HeapPlace =
     | { readonly kind: 'types' }
-    | { readonly kind: 'objects'; readonly type: string; readonly skip: number }
+    | {
+          readonly kind: 'objects';
+          readonly type: string;
+          readonly skip: number;
+          /** The objects of one method table of the type, as the types listed by method table lead to them. */
+          readonly methodTable?: string;
+          /** The dead objects, or all of them, rather than the live ones. */
+          readonly liveness?: Exclude<Liveness, 'live'>;
+          /** Only the objects of this part of the heap. */
+          readonly generation?: Generation;
+      }
     /** `graph` true draws the object's references as a graph rather than listing its fields. */
     | { readonly kind: 'object'; readonly address: string; readonly elementOffset: number; readonly graph?: true }
     | { readonly kind: 'whatif'; readonly cuts: readonly string[] }
@@ -17,16 +29,25 @@ export type HeapPlace =
     | { readonly kind: 'finalizer'; readonly skip: number }
     | { readonly kind: 'handles'; readonly skip: number }
     | { readonly kind: 'segments' }
+    /** `liveness` counts the dead strings, or all of them, rather than the live ones. */
+    | { readonly kind: 'strings'; readonly skip: number; readonly liveness?: Exclude<Liveness, 'live'> }
+    /** `heldOnly` lists only the entries whose monitor a thread holds. */
+    | { readonly kind: 'sync-blocks'; readonly skip: number; readonly heldOnly?: true }
+    | { readonly kind: 'heap-check'; readonly skip: number }
+    | { readonly kind: 'out-of-memory' }
     /** The memory from an address on, shown as `unit`. */
     | { readonly kind: 'memory'; readonly address: string; readonly unit: MemoryUnit };
 
 /** The heap's lists, which the heap view leads to from each of them. */
-export type HeapList = Extract<HeapPlace['kind'], 'types' | 'exceptions' | 'finalizer' | 'handles' | 'segments'>;
+export type HeapList = Extract<
+    HeapPlace['kind'],
+    'types' | 'exceptions' | 'finalizer' | 'handles' | 'segments' | 'strings' | 'sync-blocks' | 'heap-check' | 'out-of-memory'
+>;
 
 /** Where a list of the heap starts. */
 export const heapListPlace = (list: HeapList): Place => ({
     tab: 'heap',
-    heap: list === 'types' || list === 'segments' ? { kind: list } : { kind: list, skip: 0 },
+    heap: list === 'types' || list === 'segments' || list === 'out-of-memory' ? { kind: list } : { kind: list, skip: 0 },
 });
 
 /** What the threads view shows besides the threads' stacks: the thread pool, the timers, and the chains of async calls. */
@@ -90,6 +111,35 @@ export function tabStart(tab: Tab): Place {
 export const objectPlace = (address: string): Place => ({ tab: 'heap', heap: { kind: 'object', address, elementOffset: 0 } });
 
 export const typePlace = (type: string): Place => ({ tab: 'heap', heap: { kind: 'objects', type, skip: 0 } });
+
+/** The objects of a type, or of one of its method tables, that a filter counts, from the first page. */
+export const objectsPlace = (type: string, { liveness, generation }: HeapFilter, methodTable: string | null = null): Place => ({
+    tab: 'heap',
+    heap: {
+        kind: 'objects',
+        type,
+        skip: 0,
+        ...(methodTable === null ? {} : { methodTable: methodTable.toLowerCase() }),
+        ...(liveness === 'live' ? {} : { liveness }),
+        ...(generation === null ? {} : { generation }),
+    },
+});
+
+/** The filter of a place of a type's objects. */
+export const filterOf = (place: Extract<HeapPlace, { kind: 'objects' }>): HeapFilter => ({
+    liveness: place.liveness ?? 'live',
+    generation: place.generation ?? null,
+});
+
+/** A part of the heap, as a place names it after "in". */
+export const PART_WORDS: Readonly<Record<Generation, string>> = {
+    gen0: 'generation 0',
+    gen1: 'generation 1',
+    gen2: 'generation 2',
+    large: 'the large object heap',
+    pinned: 'the pinned object heap',
+    frozen: 'the frozen object heap',
+};
 
 export const threadPlace = (thread: number): Place => ({ tab: 'threads', thread });
 
@@ -222,7 +272,12 @@ export function describePlace(place: Place): string {
                 case 'types':
                     return 'the heap by type';
                 case 'objects':
-                    return `the ${shortName(place.heap.type)} objects`;
+                    return [
+                        `the ${place.heap.liveness === 'dead' ? 'dead ' : ''}${shortName(place.heap.type)} objects`,
+                        place.heap.methodTable === undefined ? '' : ` of method table ${place.heap.methodTable}`,
+                        place.heap.generation === undefined ? '' : ` in ${PART_WORDS[place.heap.generation]}`,
+                        place.heap.liveness === 'all' ? ', live and dead' : '',
+                    ].join('');
                 case 'object':
                     return `the object at ${place.heap.address}`;
                 case 'whatif':
@@ -237,6 +292,14 @@ export function describePlace(place: Place): string {
                     return 'the GC handles';
                 case 'segments':
                     return "the heap's segments";
+                case 'strings':
+                    return 'the duplicate strings';
+                case 'sync-blocks':
+                    return 'the sync block table';
+                case 'heap-check':
+                    return 'the check of the heap for corruption';
+                case 'out-of-memory':
+                    return 'the allocations that failed for lack of memory';
                 case 'memory':
                     return `the memory at ${place.heap.address}`;
             }

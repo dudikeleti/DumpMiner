@@ -46,6 +46,10 @@ const documents = {
     'object-comparison': 'ObjectComparison',
     'stack-report': 'StackReport',
     'reproduce-report': 'ReproduceReport',
+    'string-report': 'StringReport',
+    'sync-block-report': 'SyncBlockReport',
+    'heap-verification-report': 'HeapVerificationReport',
+    'out-of-memory-report': 'OutOfMemoryReport',
 };
 
 await mkdir(output, { recursive: true });

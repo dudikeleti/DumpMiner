@@ -154,8 +154,17 @@ internal sealed record ListTypesArguments
     public string? NameContains { get; init; }
 
     [Range(0, double.PositiveInfinity)]
-    [Description("Only types whose live objects take at least this many bytes.")]
+    [Description("Only types whose objects counted take at least this many bytes.")]
     public long MinBytes { get; init; }
+
+    [Description("Which objects to count: live (the default: a root reaches them), dead (none does; the next collection of their generation frees them) or all, as SOS dumpheap -stat without -live. all also gives every row's live and dead counts, and the free space between objects.")]
+    public Liveness Liveness { get; init; }
+
+    [Description("Count only the objects in this part of the heap, as SOS dumpgen: gen0, gen1, gen2, large, pinned or frozen; omit for the whole heap.")]
+    public ObjectGeneration? Generation { get; init; }
+
+    [Description("List each type once per method table, with its module, as SOS dumpheap -stat does, rather than adding up types of the same name from several load contexts.")]
+    public bool ByMethodTable { get; init; }
 
     [Range(1, Limits.MaxItems)]
     [Description("Most types to return.")]
@@ -174,12 +183,81 @@ internal sealed record ListObjectsArguments
     [Description("The full name of the type, exactly as list_types gives it, such as System.Byte[] or (unknown type). Omit it, with minBytes, to list the largest objects of every type.")]
     public string? Type { get; init; }
 
+    [Description("A method table (0x...), as list_types with byMethodTable gives it, instead of a type name: the objects of that one type, as SOS dumpheap -mt.")]
+    public string? MethodTable { get; init; }
+
     [Range(0, double.PositiveInfinity)]
-    [Description("Only objects of at least this many bytes, with their headers. Needed above 0 when type is omitted.")]
+    [Description("Only objects of at least this many bytes, with their headers. Needed above 0 when type and methodTable are omitted.")]
     public long MinBytes { get; init; }
+
+    [Range(0, double.PositiveInfinity)]
+    [Description("Only objects of at most this many bytes, with their headers; at least minBytes. Omit for no limit.")]
+    public long? MaxBytes { get; init; }
+
+    [Description("Which objects to list: live (the default), dead (no root reaches them) or all; with all each object says whether it is live.")]
+    public Liveness Liveness { get; init; }
+
+    [Description("List only the objects in this part of the heap: gen0, gen1, gen2, large, pinned or frozen; omit for the whole heap.")]
+    public ObjectGeneration? Generation { get; init; }
 
     [Range(1, Limits.MaxItems)]
     [Description("Most objects to return.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>list_strings</c>.</summary>
+internal sealed record ListStringsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Which strings to count: live (the default), dead (no root reaches them) or all, as SOS dumpheap -strings.")]
+    public Liveness Liveness { get; init; }
+
+    [Range(1, int.MaxValue)]
+    [Description("Only values kept at least this many times; 2 lists the values kept more than once.")]
+    public int MinCount { get; init; } = StringOptions.DefaultMinCount;
+
+    [Range(0, StringOptions.MaxMaxLength)]
+    [Description("Most characters of each value to return; the text is withheld unless the user started the server with --include-object-contents.")]
+    public int MaxLength { get; init; } = StringOptions.DefaultMaxLength;
+
+    [Range(1, Limits.MaxItems)]
+    [Description("Most values to return.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>list_sync_blocks</c>.</summary>
+internal sealed record ListSyncBlocksArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only the entries whose monitor a thread holds, as SOS syncblk without -all.")]
+    public bool HeldOnly { get; init; }
+
+    [Range(1, Limits.MaxItems)]
+    [Description("Most entries to return.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>verify_heap</c>.</summary>
+internal sealed record VerifyHeapArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Range(1, Limits.MaxItems)]
+    [Description("Most corruptions to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]

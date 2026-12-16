@@ -9,6 +9,7 @@ import type { ExceptionListReport } from '../generated/exception-list-report';
 import type { Explanation } from '../generated/explanation';
 import type { FinalizerQueueReport } from '../generated/finalizer-queue-report';
 import type { HandleReport } from '../generated/handle-report';
+import type { HeapVerificationReport } from '../generated/heap-verification-report';
 import type { Investigation } from '../generated/investigation';
 import type { LockReport } from '../generated/lock-report';
 import type { MemoryReadReport } from '../generated/memory-read-report';
@@ -19,6 +20,7 @@ import type { ModuleReport } from '../generated/module-report';
 import type { ObjectComparison } from '../generated/object-comparison';
 import type { ObjectListReport } from '../generated/object-list-report';
 import type { ObjectReport } from '../generated/object-report';
+import type { OutOfMemoryReport } from '../generated/out-of-memory-report';
 import type { ReferrerReport } from '../generated/referrer-report';
 import type { RetainedReport } from '../generated/retained-report';
 import type { RootPathReport } from '../generated/root-path-report';
@@ -26,6 +28,8 @@ import type { RuntimeReport } from '../generated/runtime-report';
 import type { SegmentReport } from '../generated/segment-report';
 import type { ReproduceReport } from '../generated/reproduce-report';
 import type { StackReport } from '../generated/stack-report';
+import type { StringReport } from '../generated/string-report';
+import type { SyncBlockReport } from '../generated/sync-block-report';
 import type { ThreadReport } from '../generated/thread-report';
 import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
@@ -35,7 +39,7 @@ import type { TimerReport } from '../generated/timer-report';
 import type { AsyncReport } from '../generated/async-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '17';
+export const PROTOCOL_VERSION = '18';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -59,6 +63,14 @@ export type QueuedWorkItem = NonNullable<ThreadPoolReport['workItems']>['items']
 export type QueuedTimer = NonNullable<TimerReport['timers']>['items'][number];
 export type AsyncChain = NonNullable<AsyncReport['chains']>['items'][number];
 export type AsyncFrame = AsyncChain['frames'][number];
+export type { HeapVerificationReport, OutOfMemoryReport, StringReport, SyncBlockReport };
+export type Liveness = TypeReport['thresholds']['liveness'];
+export type Generation = NonNullable<TypeReport['thresholds']['generation']>;
+export type HeapTally = NonNullable<TypeReport['allObjects']>;
+export type DuplicateString = NonNullable<StringReport['values']>['items'][number];
+export type SyncBlockEntry = NonNullable<SyncBlockReport['entries']>['items'][number];
+export type HeapCorruption = NonNullable<HeapVerificationReport['corruptions']>['items'][number];
+export type OutOfMemoryRecord = OutOfMemoryReport['records'][number];
 export type ReproducedFrame = ReproduceReport['frames'][number];
 export type MetadataTypeEntry = NonNullable<MetadataReport['types']>['items'][number];
 export type MetadataType = NonNullable<MetadataReport['type']>;
@@ -161,15 +173,59 @@ export interface TypesParams {
     minBytes?: number;
     /** Text the type's full name contains, ignoring case. */
     nameContains?: string;
+    /** Which objects to count: the live ones when left out. */
+    liveness?: Liveness;
+    /** Only the objects of this part of the heap; the whole heap when left out. */
+    generation?: Generation;
+    /** One row per method table, with its module, rather than one per type name. */
+    byMethodTable?: boolean;
 }
 
 /** Parameters of the engine's `objects` method on an open dump. */
 export interface ObjectsParams {
     handle: string;
-    /** The type's full name, as the type report names it. */
-    type: string;
+    /** The type's full name, as the type report names it; or `methodTable` instead. */
+    type?: string;
+    /** The method table of the objects, as the type report lists it by method table. */
+    methodTable?: string;
+    /** Which objects to list: the live ones when left out. */
+    liveness?: Liveness;
+    /** Only the objects of this part of the heap; the whole heap when left out. */
+    generation?: Generation;
     skip?: number;
     /** How many objects to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `strings` method on an open dump: the strings by value, the most bytes wasted first. */
+export interface StringsParams {
+    handle: string;
+    /** Which strings to count: the live ones when left out. */
+    liveness?: Liveness;
+    /** Only values kept at least this many times; 2 when left out. */
+    minCount?: number;
+    /** The most characters of each value read, from 0 to 4,096; 100 when left out. */
+    maxLength?: number;
+    skip?: number;
+    /** How many values to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `sync-blocks` method on an open dump. */
+export interface SyncBlocksParams {
+    handle: string;
+    /** Only the entries whose monitor a thread holds. */
+    heldOnly?: boolean;
+    skip?: number;
+    /** How many entries to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `verify-heap` method on an open dump. */
+export interface VerifyHeapParams {
+    handle: string;
+    skip?: number;
+    /** How many corruptions to list after `skip`; 0 for all. */
     top?: number;
 }
 
@@ -577,6 +633,10 @@ export const Methods = {
     handles: 'handles',
     finalizer: 'finalizer',
     segments: 'segments',
+    strings: 'strings',
+    syncBlocks: 'sync-blocks',
+    verifyHeap: 'verify-heap',
+    outOfMemory: 'out-of-memory',
     exceptions: 'exceptions',
     threadPool: 'threadpool',
     timers: 'timers',

@@ -44,6 +44,10 @@ function heapListItems(go: (place: Place) => void): PaletteItem[] {
         { id: 'list-finalizer', label: 'Finalizer queue: objects whose finalizers are still to run', group: 'Heap', run: () => go(heapListPlace('finalizer')) },
         { id: 'list-handles', label: 'GC handles', group: 'Heap', run: () => go(heapListPlace('handles')) },
         { id: 'list-segments', label: "The heap's segments", group: 'Heap', run: () => go(heapListPlace('segments')) },
+        { id: 'list-strings', label: 'Duplicate strings: text the heap holds more than once', group: 'Heap', run: () => go(heapListPlace('strings')) },
+        { id: 'list-sync-blocks', label: 'The sync block table', group: 'Heap', run: () => go(heapListPlace('sync-blocks')) },
+        { id: 'list-heap-check', label: 'Heap check: corruption of the heap', group: 'Heap', run: () => go(heapListPlace('heap-check')) },
+        { id: 'list-out-of-memory', label: 'Out of memory: allocations that failed', group: 'Heap', run: () => go(heapListPlace('out-of-memory')) },
     ];
 }
 

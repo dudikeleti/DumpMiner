@@ -46,8 +46,6 @@ internal sealed record Deadlock(IReadOnlyList<ClrThread> Threads, IReadOnlyList<
 /// </summary>
 internal sealed class LockTable
 {
-    private const string LockTypeName = "System.Threading.Lock";
-
     private readonly ClrHeap _heap;
     private readonly Func<ClrThread, IEnumerable<ClrStackRoot>> _stackRoots;
     private readonly Dictionary<ulong, ClrThread> _byAddress = [];
@@ -213,7 +211,7 @@ internal sealed class LockTable
     private (Candidate Candidate, bool Idle)? NotHeldBy(ThreadActivity activity, ulong value) =>
         _heap.GetSegmentByAddress(value) is not null && _heap.GetObject(value) is { IsValid: true } obj &&
         Probe(obj) is { } candidate && candidate.Owner?.Address != activity.Thread.Address
-            ? (candidate, obj.Type?.Name == LockTypeName && obj.TryReadField("_state", out uint state) && state == 0)
+            ? (candidate, obj.Type?.Name == ThreadingLockState.TypeName && obj.TryReadField("_state", out uint state) && state == 0)
             : null;
 
     /// <summary>
@@ -284,7 +282,7 @@ internal sealed class LockTable
             return new Candidate(obj.Address, obj, _monitorsWithLock.Contains(obj.Address) ? LockKind.ThreadingLock : LockKind.SyncBlock, monitorOwner);
         }
 
-        if (obj.Type?.Name != LockTypeName)
+        if (obj.Type?.Name != ThreadingLockState.TypeName)
         {
             return null;
         }
@@ -307,19 +305,11 @@ internal sealed class LockTable
         return entry;
     }
 
-    /// <summary>
-    /// The owner of a <c>System.Threading.Lock</c>. Its <c>_owningThreadId</c> holds the owner's OS thread ID up to
-    /// .NET 10 (a <c>uint</c>, or a <c>ulong</c> on macOS) and its managed thread ID from .NET 11 (an <c>int</c>), so the
-    /// field type tells them apart. ClrMD reports OS thread IDs as 32-bit values, so a <c>ulong</c> is compared by its low 32 bits.
-    /// </summary>
-    private ClrThread? LockOwner(ClrObject lockObject) => lockObject.Type?.GetFieldByName("_owningThreadId") switch
+    /// <summary>The thread in a <c>System.Threading.Lock</c>'s <c>_owningThreadId</c>, by managed or OS thread ID as the field's type says.</summary>
+    private ClrThread? LockOwner(ClrObject lockObject) => ThreadingLockState.Read(_heap, lockObject.Address) switch
     {
-        { ElementType: ClrElementType.Int32 } field when field.Read<int>(lockObject.Address, interior: false) is var id and not 0 =>
-            _byManagedId.GetValueOrDefault(id),
-        { ElementType: ClrElementType.UInt32 } field when field.Read<uint>(lockObject.Address, interior: false) is var osId and not 0 =>
-            _byOSId.GetValueOrDefault(osId),
-        { ElementType: ClrElementType.UInt64 } field when field.Read<ulong>(lockObject.Address, interior: false) is var osId and not 0 =>
-            _byOSId.GetValueOrDefault(unchecked((uint)osId)),
+        { OwnerId: var id and not 0, OwnerIsManagedId: true } => _byManagedId.GetValueOrDefault((int)id),
+        { OwnerId: var id and not 0 } => _byOSId.GetValueOrDefault(unchecked((uint)id)),
         _ => null,
     };
 

@@ -41,7 +41,8 @@
     "address": "0x7f3a29c0b088",
     "type": "Shop.Pricing.PriceWidget",
     "size": 40,
-    "generation": "gen2"
+    "generation": "gen2",
+    "live": null
   },
   "live": true,
   "unscannedThreadStacks": 0,

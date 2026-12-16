@@ -135,6 +135,29 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         })];
     }
 
+    /// <summary>
+    /// The text of string values withheld, unless object contents are included; each value's length, hash, count and
+    /// bytes stay, so values can still be told apart and matched across dumps.
+    /// </summary>
+    public IReadOnlyList<StringValue> Values(IReadOnlyList<StringValue> values)
+    {
+        if (includeObjectContents)
+        {
+            return values;
+        }
+
+        return [.. values.Select(v =>
+        {
+            if (v.Value is not { Length: > 0 })
+            {
+                return v;
+            }
+
+            _objectContents++;
+            return v with { Value = null };
+        })];
+    }
+
     /// <summary>Counts string literals that the engine replaced in decompiled code, as it does when object contents are not included.</summary>
     public void WithheldStrings(int count) => _objectContents += count;
 

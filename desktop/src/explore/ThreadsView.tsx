@@ -114,13 +114,33 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
             {report.locks.length > 0 && explorer !== null && <ViewSwitch graph={!table} onChange={show} label="Show the locks as" />}
             {report.locks.length > 0 && !table && <WaitForGraphs report={report} />}
             {report.locks.length > 0 && table && (
-                <div className="table-wrap">
-                    <table className="changes explore-table">
+                <div className="table-wrap" role="region" aria-label="The locks that threads wait for" tabIndex={0}>
+                    <table className="changes explore-table locks">
                         <thead>
                             <tr>
                                 <th scope="col">Lock</th>
                                 <th scope="col">Held by thread</th>
                                 <th scope="col">Waiting threads</th>
+                                {expert && <th scope="col">Kept in</th>}
+                                {expert && <th scope="col">SyncBlock</th>}
+                                {expert && (
+                                    <th scope="col" className="num">
+                                        MonitorHeld
+                                    </th>
+                                )}
+                                {expert && (
+                                    <th scope="col" className="num">
+                                        Recursion
+                                    </th>
+                                )}
+                                {expert && (
+                                    <th scope="col" className="num">
+                                        Waiting, as the runtime counts
+                                    </th>
+                                )}
+                                {expert && <th scope="col">Owner Thread object</th>}
+                                {expert && <th scope="col">Owner OS thread ID</th>}
+                                {expert && <th scope="col">System.Threading.Lock</th>}
                             </tr>
                         </thead>
                         <tbody>
@@ -142,6 +162,7 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                                         )}
                                     </td>
                                     <td>{ids(lock.waiters)}</td>
+                                    {expert && <LockStateCells lock={lock} />}
                                 </tr>
                             ))}
                         </tbody>
@@ -159,9 +180,56 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                 which lock is read from the thread's stack. Events, semaphores, tasks and reader-writer locks record no holder, so a thread that waits for one
                 is not listed here: its stack below shows what it waits in.
             </p>
-            {expert && report.locks.length > 0 && <Sos commands={lockSos(report.locks)} />}
+            {expert && report.locks.length > 0 && <Sos commands={lockCommands(report.locks)} />}
         </>
     );
+}
+
+/** Where the runtime keeps a lock's state, in words. */
+const STORAGE: Readonly<Record<NonNullable<HeldLock['state']>['storage'], string>> = {
+    'thin-lock': 'the object’s header (thin lock)',
+    'sync-block': 'a sync block',
+    'lock-object': 'the System.Threading.Lock itself',
+};
+
+/** The runtime's state of a lock, as SOS's syncblk shows it: one cell for each column of the table's Expert view. */
+function LockStateCells({ lock }: { lock: HeldLock }) {
+    const state = lock.state;
+    if (state === null) {
+        return (
+            <td colSpan={8} className="mute">
+                not read: the dump does not say
+            </td>
+        );
+    }
+
+    return (
+        <>
+            <td>
+                {STORAGE[state.storage]}
+                {state.syncBlockIndex !== null && <span className="small mute"> {`index ${String(state.syncBlockIndex)}`}</span>}
+            </td>
+            <td className="mono">{state.syncBlock ?? 'none'}</td>
+            <td className="num">{state.monitorHeld === null ? 'not read' : count(state.monitorHeld)}</td>
+            <td className="num">{count(state.recursion)}</td>
+            <td className="num">{state.waiting === null ? 'not known' : count(state.waiting)}</td>
+            <td className="mono">{state.ownerThreadObject ?? 'none'}</td>
+            <td className="mono">{lock.owner === null ? 'none' : `0x${lock.owner.osThreadId.toString(16)}`}</td>
+            <td>{state.lock === null ? <span className="mute">none</span> : <ObjectLink address={state.lock} />}</td>
+        </>
+    );
+}
+
+/**
+ * The SOS commands that show the locks: syncblk with the index of each lock that has a sync block, or all of them, and
+ * dumpobj for a System.Threading.Lock, which keeps its state in its own fields.
+ */
+export function lockCommands(locks: readonly HeldLock[]): string[] {
+    const indexes = locks
+        .map((lock) => (lock.lockObject.type === 'System.Threading.Lock' ? null : (lock.state?.syncBlockIndex ?? null)))
+        .filter((index) => index !== null);
+    const direct = lockSos(locks).filter((command) => command !== 'syncblk');
+    return indexes.length === 0 ? lockSos(locks) : [...[...new Set(indexes)].sort((a, b) => a - b).map((index) => `syncblk ${String(index)}`), ...direct];
 }
 
 function Threads({ report, focus, locks }: { report: ThreadReport; focus: number | null; locks: LockReport | null }) {

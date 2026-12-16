@@ -18,11 +18,16 @@ dumpminer retained app.dmp                  # what keeps the heap alive, by root
 dumpminer whatif app.dmp --cut root:Shop.Cache.Entries  # what removing references would free
 dumpminer threads app.dmp                   # what every thread was doing, grouped by stack
 dumpminer types app.dmp                     # the live objects by type, most bytes first
+dumpminer types app.dmp --liveness all --by-method-table  # every object by method table, live and dead, as SOS dumpheap -stat
 dumpminer objects app.dmp --type Shop.CacheEntry  # the live objects of one type, largest first, with their addresses
 dumpminer objects app.dmp --min-bytes 85000 # the largest live objects of every type
 dumpminer handles app.dmp                   # the GC handles: strong, pinned, weak, dependent, with their objects
 dumpminer finalizer app.dmp                 # the objects whose finalizers are still to run, queued ones first
 dumpminer segments app.dmp                  # the managed heap's segments or regions and the memory each holds
+dumpminer strings app.dmp                   # the text kept more than once, the most bytes in extra copies first
+dumpminer sync-blocks app.dmp               # every entry of the sync block table, as SOS syncblk -all
+dumpminer verify-heap app.dmp               # the heap checked for corruption, as SOS verifyheap
+dumpminer out-of-memory app.dmp             # the allocation each GC heap could not make, as SOS analyzeoom
 dumpminer exceptions app.dmp                # the exception objects on the heap, thrown, live and garbage
 dumpminer object app.dmp 0x7f3a2c01d2e8     # one object: its header, fields, an array's elements or a string's text
 dumpminer object app.dmp 0x7f3a2c01d2e8 --retained  # also what it keeps alive and what keeps it alive
@@ -461,6 +466,16 @@ IDs are managed thread IDs, as `threads` shows them. It covers monitors (the C#
 reader-writer locks record no owner and are not listed. The locks are those the
 rules cite as `lock-table` evidence in the [analysis report](analysis-report.md#evidence).
 
+Each lock also has its `state`, as the runtime keeps it and SOS `syncblk <index>`
+shows it: whether it is kept in the object's header (a thin lock), in a sync
+block or, from .NET 9, in a `System.Threading.Lock`; the sync block's index and
+address; `monitorHeld` as SOS prints it (on .NET 10 and earlier, 1 for the
+holder plus 2 for each waiter; on .NET 11, whose monitors keep their waiters in a
+`System.Threading.Lock`, 1 while a thread holds it); the recursion count; the waiters the runtime counts; the holder's
+runtime `Thread` object; and the `System.Threading.Lock` behind a monitor on
+.NET 11. The state is null where the dump does not say. `sync-blocks` lists every
+entry of the sync block table, those no thread waits for included.
+
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
@@ -488,6 +503,29 @@ size. Live objects are those the garbage collector would keep, the same that
 `retained` measures; types of the same name in several application domains or
 load contexts add up.
 
+`--liveness dead` counts the objects nothing keeps alive any more, which the next
+collection of their generation frees, and `--liveness all` counts both, with
+each type's live and dead objects apart. `--generation` counts the objects of
+one part of the heap only: `gen0`, `gen1`, `gen2`, `large`, `pinned` or
+`frozen`. `--by-method-table` lists a type once for each of its method tables,
+with the method table and its module, as SOS does. With any of these, the report
+also has `allObjects`: every object of the heap, or of the part, counted live,
+dead and as free space between objects, and the segments or regions walked.
+
+| SOS | DumpMiner |
+|---|---|
+| `dumpheap -stat` | `types --liveness all --by-method-table --top 0` |
+| `dumpheap -stat -live` | `types --by-method-table --top 0` |
+| `dumpheap -stat -dead` | `types --liveness dead --by-method-table --top 0` |
+| `dumpheap -stat -gen gen0` and `dumpgen gen0` | `types --liveness all --generation gen0 --by-method-table --top 0` |
+
+SOS's `-live` and `-dead` do not follow thread-static fields, and DumpMiner does:
+an object that only a thread-static field keeps alive is live here and dead to
+SOS. SOS can so count fewer live objects and more dead ones; live and dead
+together are the same. SOS lists free space as objects of the type `Free`, which
+DumpMiner counts apart, and `dumpheap -gen` prints nothing for a part of the
+heap that is empty.
+
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
@@ -495,8 +533,11 @@ load contexts add up.
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many types; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many of the types first, most bytes first. Default: 0. |
-| `--min-bytes <n>` | List only types whose live objects take at least this many bytes. Default: 0. |
+| `--min-bytes <n>` | List only types whose objects counted take at least this many bytes. Default: 0. |
 | `--name <text>` | List only types whose full name contains this text, ignoring case. |
+| `--liveness live\|dead\|all` | Which objects to count. Default: `live`. |
+| `--generation <part>` | Count only the objects of this part of the heap: `gen0`, `gen1`, `gen2`, `large`, `pinned` or `frozen`. |
+| `--by-method-table` | One row for each method table, with its module, rather than one for each type name. |
 
 `types.total` counts the types `--min-bytes` and `--name` keep, `types.skip`
 echoes `--skip` and `types.truncated` says whether more types follow the page.
@@ -518,10 +559,21 @@ for each module or load context that defines a type of that name, as SOS's
 `dumpheap -mt` takes them. `--min-bytes 85000` lists the objects of the large
 object heap and any other object of that size.
 
+`--method-table` lists the objects of one method table, as `types
+--by-method-table` lists it and SOS `dumpheap -mt` takes it, rather than every
+type of a name. `--liveness` and `--generation` select objects as they do for
+`types`, and each object says whether it is `live`. `objects --method-table
+<MT> --liveness all` lists what SOS `dumpheap -mt <MT>` lists, and `--generation
+gen0` what `dumpheap -mt <MT> -gen gen0` lists.
+
 | Option | Meaning |
 |---|---|
-| `--type <name>` | The full name of the type. Needed unless `--min-bytes` is above 0. |
+| `--type <name>` | The full name of the type. Needed unless `--method-table` is given or `--min-bytes` is above 0. |
+| `--method-table <MT>` | The method table of the objects, as `0x` and hexadecimal digits, instead of `--type`. |
 | `--min-bytes <n>` | List only objects of at least this many bytes, with their headers. Default: 0. |
+| `--max-bytes <n>` | List only objects of at most this many bytes, with their headers. At least `--min-bytes`. |
+| `--liveness live\|dead\|all` | Which objects to list. Default: `live`. |
+| `--generation <part>` | List only the objects of this part of the heap: `gen0`, `gen1`, `gen2`, `large`, `pinned` or `frozen`. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`object-list-report.schema.json`](../schemas/0.2/object-list-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -612,6 +664,113 @@ It takes the same DAC and symbol options as `analyze`. The exit code is 1,
 with a `failed` report, when no runtime could be opened (`no-runtime`); a
 minidump lists its segments, which the runtime describes, though not their
 objects.
+
+### `strings <dump>`
+
+Shows the text the heap keeps more than once: the strings counted by value, the
+values whose copies beyond the first take the most bytes first. For each value,
+its text (up to `--max-length` characters), its length, a hash of its
+characters, how many strings hold it, their bytes, the bytes in copies beyond
+the first, and the address of the first copy, for `object` and `roots`. Those
+bytes are what keeping one copy would save, as a cache or `string.Intern` does.
+The hash is the first 16 bytes of the SHA-256 of the string's UTF-16
+characters, so the same text has the same hash in every dump; `--max-length 0`
+gives only lengths and hashes. SOS `dumpheap -strings` counts the same strings
+(`-live` and `-dead` as `types` says).
+
+| Option | Meaning |
+|---|---|
+| `--liveness live\|dead\|all` | Which strings to count. Default: `live`. |
+| `--min-count <n>` | List only values kept at least this many times; 1 lists every value. Default: 2. |
+| `--max-length <n>` | Give at most this many characters of each value, from 0 to 4096. Default: 100. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`string-report.schema.json`](../schemas/0.2/string-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many values; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many values first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 1, with
+a `failed` report, when no runtime could be opened (`no-runtime`) or the dump
+does not hold the heap (`heap-not-in-dump`).
+
+### `sync-blocks <dump>`
+
+Shows every entry of the runtime's sync block table, as SOS `syncblk -all`: its
+index, the runtime's `SyncBlock` address, the object it belongs to, `monitorHeld`
+as SOS prints it, the recursion count, how many threads wait, the thread that
+holds the monitor (its managed and OS thread IDs and its runtime `Thread`
+object), the `System.Threading.Lock` behind the monitor on .NET 11, and its COM
+interop data; and the entries that are free. An object gets an entry when its
+header cannot hold what it needs: a monitor that a thread waited for or waits
+on, a hash code together with a monitor, or interop data. A monitor taken
+without contention stays in the object's header and has no entry; `locks` shows
+the locks threads wait for. `source` says how the table was read: through the
+runtime's data access library, as SOS reads it, or its data descriptor.
+
+| Option | Meaning |
+|---|---|
+| `--held-only` | List only the entries whose monitor a thread holds, as SOS `syncblk` without `-all`. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`sync-block-report.schema.json`](../schemas/0.2/sync-block-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many entries; 0 lists all. Default: 100. |
+| `--skip <n>` | Leave out this many entries first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`strings`.
+
+### `verify-heap <dump>`
+
+Checks the managed heap for corruption, as SOS `verifyheap`: every object, free
+space included, for a method table that names a type, a size that fits its
+segment, a valid header and references that point to objects; and the sync
+block table against the headers of the objects it names. It reports how many
+objects, segments or regions and sync block entries were checked, and each
+corruption with its object and type, its kind, the offset in the object and the
+value read there, the part of the heap and the segment, and, for the sync
+block table, the index in the header and in the table. The kinds are those of
+SOS: `object-not-on-the-heap`, `object-not-pointer-aligned`,
+`object-too-large`, `invalid-method-table`, `invalid-thin-lock`,
+`sync-block-mismatch`, `sync-block-zero`,
+`object-reference-not-pointer-aligned`, `invalid-object-reference`,
+`free-object-reference`, `could-not-read-method-table`,
+`could-not-read-card-table`, `could-not-read-object` and
+`could-not-read-gc-desc`. Corruption comes from native or unsafe code that
+writes outside its memory, a wrong interop declaration, a bug in the runtime, or
+a damaged dump.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`heap-verification-report.schema.json`](../schemas/0.2/heap-verification-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many corruptions; 0 lists all. Default: 100. |
+| `--skip <n>` | Leave out this many corruptions first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`strings`; corruption found is a `complete` report and exit code 0.
+
+### `out-of-memory <dump>`
+
+Shows, for each GC heap, the last allocation it could not make room for, as SOS
+`analyzeoom`: the reason, what the garbage collector failed to get from the
+operating system and how many bytes, whether it was for the large object heap,
+the size asked for, the commit space available at the time and the collection
+it happened in; or that no heap recorded one. The reasons are `budget`,
+`cant-commit`, `cant-reserve`, `large-object-segment`, `low-memory` and
+`unproductive-full-gc`; the failures `reserve-segment`, `commit-segment-begin`,
+`commit-ephemeral-segment`, `grow-table` and `commit-table`, or `none`. An
+`OutOfMemoryException` that no allocation on the GC heap caused, such as one
+thrown by code, leaves no record: `exceptions` lists it.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`out-of-memory-report.schema.json`](../schemas/0.2/out-of-memory-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 1, with
+a `failed` report, when no runtime could be opened (`no-runtime`).
 
 ### `runtime <dump>`, `runtime <dump> --type <type>`
 
@@ -1560,7 +1719,9 @@ is installed. The name is one of:
   `stack-report`, `method-report`, `decompile-report`, `metadata-report`,
   `root-path-report`, `referrer-report`, `handle-report`,
   `finalizer-queue-report`, `segment-report`, `runtime-report`, `whatis-report`,
-  `exception-list-report`, `memory-read-report`, `reproduce-report`;
+  `exception-list-report`, `string-report`, `sync-block-report`,
+  `heap-verification-report`, `out-of-memory-report`, `memory-read-report`,
+  `reproduce-report`;
 - an investigation or an evaluation: `investigation`, `evaluation-report`,
   `investigation-evaluation`;
 - the result of an [MCP tool](mcp.md#tools): `mcp-opened-dump`,
@@ -1569,12 +1730,13 @@ is installed. The name is one of:
   `mcp-thread-list`, `mcp-threadpool-view`, `mcp-timer-list`, `mcp-async-list`,
   `mcp-lock-list`, `mcp-type-list`, `mcp-object-list`, `mcp-handle-list`,
   `mcp-finalizer-queue`, `mcp-segment-list`, `mcp-runtime-view`,
-  `mcp-whatis-view`, `mcp-exception-list`, `mcp-object-view`,
-  `mcp-saved-object`, `mcp-memory-read-view`, `mcp-saved-memory`,
-  `mcp-object-comparison`, `mcp-stack`, `mcp-method-view`, `mcp-decompile-view`,
-  `mcp-metadata-view`, `mcp-root-path-view`, `mcp-referrer-view`,
-  `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`,
-  `mcp-reproduction`.
+  `mcp-whatis-view`, `mcp-exception-list`, `mcp-string-list`,
+  `mcp-sync-block-list`, `mcp-heap-verification`, `mcp-out-of-memory`,
+  `mcp-object-view`, `mcp-saved-object`, `mcp-memory-read-view`,
+  `mcp-saved-memory`, `mcp-object-comparison`, `mcp-stack`, `mcp-method-view`,
+  `mcp-decompile-view`, `mcp-metadata-view`, `mcp-root-path-view`,
+  `mcp-referrer-view`, `mcp-memory-view`, `mcp-retained-view`,
+  `mcp-whatif-view`, `mcp-diff-view`, `mcp-reproduction`.
 
 `dumpminer schema --help` lists the same names.
 
