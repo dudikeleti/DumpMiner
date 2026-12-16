@@ -653,7 +653,8 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
 
     /// <summary>
     /// Lists every method of a type from the runtime's method table slots, as SOS's <c>dumpmt -md</c> does, those that
-    /// never ran included; ClrMD's list where the data access library cannot list the slots.
+    /// never ran included, then from its metadata those it declares that no slot names, as when a heap dump lacks the
+    /// slot; ClrMD's list where the data access library cannot list the slots.
     /// </summary>
     public static Func<ClrType, IEnumerable<TypeMethod>> AllMethods(DumpSession session) => type =>
         session.Dac?.SlotsOf(type.MethodTable, type.Methods.Length) is { } slots && session.Runtime is { } runtime
@@ -666,57 +667,81 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
 
     private static IEnumerable<TypeMethod> ClrMDMethods(ClrType type) => type.Methods.Select(static m => new TypeMethod(m.Name, m, null));
 
-    // A slot's method that ClrMD cannot read is named from its module's metadata by the token the runtime gives for it.
-    private static IEnumerable<TypeMethod> Listed(DumpSession session, ClrRuntime runtime, ClrType type, IReadOnlyList<DacSlot> slots)
+    // A slot's method that ClrMD cannot read is named from the type's metadata by the token the runtime gives for it, when
+    // the method is of the type's module and the type declares it: the slot of a base type's method holds a token of the
+    // base type's module, and the same token names another method in this one. A method the type declares that no slot
+    // names, as when a heap dump lacks the slot, is named from the metadata alone, with the method descriptor its module
+    // maps the token to.
+    internal static IEnumerable<TypeMethod> Listed(DumpSession session, ClrRuntime runtime, ClrType type, IReadOnlyList<DacSlot> slots)
     {
-        MetadataReaderProvider? metadata = null;
+        Dictionary<uint, string>? declared = null;
+        HashSet<uint> named = [];
+        foreach (DacSlot slot in slots.Where(static s => s.MethodDesc != 0))
+        {
+            if (runtime.GetMethodByHandle(slot.MethodDesc) is { } method)
+            {
+                if (method.Type?.Module?.Address == type.Module.Address)
+                {
+                    named.Add((uint)method.MetadataToken);
+                }
+
+                yield return new TypeMethod(method.Name, method, null, slot.Entry);
+                continue;
+            }
+
+            declared ??= Declared(session, type);
+            if (slot.Token is { } token && slot.Module == type.Module.Address && declared.TryGetValue(token, out string? name) && named.Add(token))
+            {
+                yield return new TypeMethod(name, null, UnreadMethod(type, name, slot.Name, token, slot.MethodDesc), slot.Entry);
+            }
+        }
+
+        declared ??= Declared(session, type);
+        foreach ((uint token, string name) in declared)
+        {
+            if (named.Add(token))
+            {
+                ulong methodDesc = session.Dac?.MethodDescOf(type.Module.Address, token, type.MethodTable) ?? 0;
+                yield return new TypeMethod(name, null, UnreadMethod(type, name, methodDesc != 0 ? session.Dac!.MethodName(methodDesc) : null, token, methodDesc));
+            }
+        }
+    }
+
+    private static MethodRef UnreadMethod(ClrType type, string name, string? signature, uint token, ulong methodDesc) => new()
+    {
+        Name = $"{type.Name ?? "?"}.{name}",
+        Signature = signature,
+        Module = ClrMapping.FileName(type.Module.Name),
+        MetadataToken = $"0x{token:x8}",
+        MethodDesc = methodDesc != 0 ? Hex.Address(methodDesc) : null,
+    };
+
+    /// <summary>The methods <paramref name="type"/> declares, by token, as its module's metadata names them; none when it cannot be read.</summary>
+    private static Dictionary<uint, string> Declared(DumpSession session, ClrType type)
+    {
+        Dictionary<uint, string> declared = [];
+        if (type.Module.IsDynamic || type.MetadataToken >> 24 != (int)TableIndex.TypeDef)
+        {
+            return declared;
+        }
+
+        using MetadataReaderProvider? metadata = new ModuleSources(session, type.Module).Metadata()?.Provider;
         try
         {
-            foreach (DacSlot slot in slots.Where(static s => s.MethodDesc != 0))
+            if (metadata?.GetMetadataReader() is { } reader && (type.MetadataToken & 0xFFFFFF) is var row and >= 1 && row <= reader.GetTableRowCount(TableIndex.TypeDef))
             {
-                if (runtime.GetMethodByHandle(slot.MethodDesc) is { } method)
+                foreach (MethodDefinitionHandle handle in reader.GetTypeDefinition(MetadataTokens.TypeDefinitionHandle(row)).GetMethods())
                 {
-                    yield return new TypeMethod(method.Name, method, null, slot.Entry);
-                    continue;
-                }
-
-                if (slot.Token is not { } token || token >> 24 != (uint)TableIndex.MethodDef)
-                {
-                    continue;
-                }
-
-                metadata ??= type.Module.IsDynamic ? null : new ModuleSources(session, type.Module).Metadata()?.Provider;
-                string? name = null;
-                try
-                {
-                    int row = (int)(token & 0xFFFFFF);
-                    if (metadata?.GetMetadataReader() is { } reader && row >= 1 && row <= reader.GetTableRowCount(TableIndex.MethodDef))
-                    {
-                        name = reader.GetString(reader.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(row)).Name);
-                    }
-                }
-                catch (BadImageFormatException)
-                {
-                    // A damaged or missing row leaves the method unnamed.
-                }
-
-                if (name is not null)
-                {
-                    yield return new TypeMethod(name, null, new MethodRef
-                    {
-                        Name = $"{type.Name ?? "?"}.{name}",
-                        Signature = slot.Name,
-                        Module = ClrMapping.FileName(type.Module.Name),
-                        MetadataToken = $"0x{token:x8}",
-                        MethodDesc = Hex.Address(slot.MethodDesc),
-                    }, slot.Entry);
+                    declared[(uint)MetadataTokens.GetToken(handle)] = reader.GetString(reader.GetMethodDefinition(handle).Name);
                 }
             }
         }
-        finally
+        catch (BadImageFormatException)
         {
-            metadata?.Dispose();
+            // A damaged table leaves the methods it holds unnamed.
         }
+
+        return declared;
     }
 
     /// <summary>
