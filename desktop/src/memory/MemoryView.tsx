@@ -30,9 +30,9 @@ export function MemoryView({ session }: { session: MemorySession }) {
                             ? 'Stopped: what was measured is kept.'
                             : state.compositionError === null && state.retainedError === null
                               ? nothingMeasured(state.composition, state.retained)
-                                  ? 'Done: none of it could be measured.'
+                                  ? 'Nothing could be measured.'
                                   : 'Measured.'
-                              : 'Done: part of it could not be measured.'}
+                              : 'Part of it could not be measured.'}
                 </p>
                 {running && (
                     <Button className="react-aria-Button quiet" onPress={() => session.stop()}>

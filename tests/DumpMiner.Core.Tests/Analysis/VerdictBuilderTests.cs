@@ -122,8 +122,8 @@ public sealed class VerdictBuilderTests
         Assert.Equal(VerdictKind.Diagnosed, verdict.Kind);
         Assert.Equal(
             "Sentence F1. 1 of 3 checks could not decide, so its problem may be present, because the dump does not hold the whole managed heap, so a heap walk can "
-            + "miss objects, and 1 of 3 checks could not be done, because it does not read this .NET runtime's data. To check them, capture a dump that includes "
-            + "the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
+            + "miss objects, and 1 of 3 checks could not be done, because it does not read this .NET runtime's data. To check them, take a full dump: "
+            + "dotnet-dump collect --type Full -p <pid>, or on Windows procdump -ma <pid> or Task Manager's Create dump file.",
             verdict.Text);
     }
 
@@ -298,7 +298,7 @@ public sealed class VerdictBuilderTests
         Assert.Equal(VerdictKind.Diagnosed, verdict.Kind);
         Assert.Equal(
             "Sentence F1. 2 of 3 checks could not decide, so their problems may be present, because the dump does not hold the whole managed heap, so a heap walk can "
-            + "miss objects. To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
+            + "miss objects. To check them, take a full dump: dotnet-dump collect --type Full -p <pid>, or on Windows procdump -ma <pid> or Task Manager's Create dump file.",
             verdict.Text);
     }
 
