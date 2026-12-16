@@ -46,6 +46,8 @@ public sealed class StackReportTests
             ThreadFrame[] all = [.. report.Frames!.Items];
             ThreadFrame[] items = [.. all.Where(f => f.Kind != FrameKind.Native)];
             Assert.All(all.Where(f => f.Kind == FrameKind.Native), f => Assert.Equal((null, report.RootsNote is null), (f.Method, f.Roots is [])));
+            // Native unwinding stops at managed code: no native frame stands where a managed one does.
+            Assert.DoesNotContain(all, f => f.Kind == FrameKind.Native && items.Any(m => m.Kind == FrameKind.Managed && (m.InstructionPointer, m.StackPointer) == (f.InstructionPointer, f.StackPointer)));
 
             // A stack is walked from the registers the dump saved for the thread; a thread without them is not walked.
             if (ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is null)
