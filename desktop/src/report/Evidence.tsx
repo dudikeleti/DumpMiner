@@ -408,28 +408,45 @@ export function Sos({ commands, where, note }: { commands: readonly string[]; wh
 export const THREAD_STATIC_LIVE =
     "SOS's -live and -dead do not follow thread-static fields: an object that only a thread-static field keeps alive is live here and dead to SOS, so SOS can count fewer live objects and more dead ones.";
 
+interface Root {
+    readonly kind: string;
+    readonly name: string | null;
+}
+
 /**
- * The SOS commands that show the root of an object a thread-static field keeps alive. gcroot does not follow
- * thread-static fields and finds no root for it, so the note says so, and dumpclass on the declaring type's method
- * table, which name2ee prints, lists the field's value on each thread. Null for any other root.
+ * The SOS commands that show the static or thread-static field at the root of an object, with a note on what gcroot
+ * gets wrong there: it does not follow thread-static fields, so it finds no root, and it can print another static
+ * field's name for a static field's root. dumpclass on the declaring type's method table, which name2ee prints, shows
+ * the field's value. Null for any other root.
  */
-export function threadStaticSos(root: { readonly kind: string; readonly name: string | null } | undefined): { commands: string[]; note: string } | null {
-    if (root?.kind !== 'thread-static' || root.name === null) {
+export function staticRootSos(root: Root | undefined): { commands: string[]; note: string } | null {
+    if ((root?.kind !== 'thread-static' && root?.kind !== 'static-field') || root.name === null) {
         return null;
     }
 
     // name2ee finds a type by its definition's name, which a generic instantiation's name is not.
     const type = /[<`]/.test(root.name) ? null : declaringType(root.name);
-    const gcroot = `SOS's gcroot does not follow thread-static fields, so it finds no root for this object, which ${root.name} keeps alive.`;
-    return type === null
-        ? { commands: [], note: `${gcroot} dumpclass on the method table of the type that declares it lists that field's value on each thread.` }
-        : { commands: [`name2ee *!${type}`], note: `${gcroot} dumpclass with the method table that name2ee prints lists that field's value on each thread.` };
+    const dumpclass = type === null ? 'dumpclass on the method table of the type that declares it' : 'dumpclass with the method table that name2ee prints';
+    const commands = type === null ? [] : [`name2ee *!${type}`];
+    return root.kind === 'thread-static'
+        ? {
+              commands,
+              note: `SOS's gcroot does not follow thread-static fields, so it finds no root for this object, which ${root.name} keeps alive. ${dumpclass} lists that field's value on each thread.`,
+          }
+        : {
+              commands,
+              note: `SOS's gcroot may print another static field's name for this root, ${root.name}. ${dumpclass} shows that field's value.`,
+          };
 }
 
-/** SOS's gcroot for an object, with what it misses of the object's root. */
-export function GcRootSos({ address, root }: { address: string; root: { readonly kind: string; readonly name: string | null } | undefined }) {
-    const missed = threadStaticSos(root);
-    return <Sos commands={[`gcroot ${address}`, ...(missed?.commands ?? [])]} {...(missed === null ? {} : { note: missed.note })} />;
+/** SOS's gcroot for an object, with the commands that show a static or thread-static field among its roots and what gcroot gets wrong there. */
+export function gcRootSos(address: string, roots: readonly Root[]): { commands: string[]; note?: string } {
+    const field = staticRootSos(roots.find((root) => root.kind === 'thread-static') ?? roots.find((root) => root.kind === 'static-field'));
+    return field === null ? { commands: [`gcroot ${address}`] } : { commands: [`gcroot ${address}`, ...field.commands], note: field.note };
+}
+
+export function GcRootSos({ address, roots }: { address: string; roots: readonly Root[] }) {
+    return <Sos {...gcRootSos(address, roots)} />;
 }
 
 /**
@@ -519,7 +536,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     {expert && (
                         <>
                             <PathSignature signature={evidence.signature} />
-                            {evidence.steps.at(-1) !== undefined && <GcRootSos address={evidence.steps.at(-1)?.address ?? ''} root={evidence.root} />}
+                            {evidence.steps.at(-1) !== undefined && <GcRootSos address={evidence.steps.at(-1)?.address ?? ''} roots={[evidence.root]} />}
                         </>
                     )}
                 </>

@@ -1008,6 +1008,13 @@ describe('HeapView', () => {
         expect(text).toContain('._target → PriceWidget 0x7f3a29c0b088');
         expect(text).toContain('What would be freed if the static field Shop.Pricing.PriceFeed.PriceChanged let go');
         expect(text).toContain('What would be freed if every EventHandler<decimal> let go of its _target');
+        setExpert(true);
+        const expert = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />));
+        expect(expert).toContain(
+            "gcroot 0x7f3a29c0b088name2ee *!Shop.Pricing.PriceFeedSOS's gcroot may print another static field's name for this root, Shop.Pricing.PriceFeed.PriceChanged.",
+        );
+        const graph = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />));
+        expect(graph).toContain('gcroot 0x7f3a29c0b088name2ee *!Shop.Pricing.PriceFeed');
     });
 
     it('says when a slot may be wrong because the thread stopped in its frame where the runtime does not report it exactly', async () => {

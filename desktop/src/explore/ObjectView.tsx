@@ -753,9 +753,7 @@ function RootPaths({ address, all, onAll }: { address: string; all: boolean; onA
                             Show all {count(report.roots.total)} roots
                         </Button>
                     )}
-                    {expert && (
-                        <GcRootSos address={address} root={report.roots?.items.map((path) => path.root).find((root) => root.kind === 'thread-static')} />
-                    )}
+                    {expert && <GcRootSos address={address} roots={report.roots?.items.map((path) => path.root) ?? []} />}
                 </>
             )}
         </Answered>

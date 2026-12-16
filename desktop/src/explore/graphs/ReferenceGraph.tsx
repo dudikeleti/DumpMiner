@@ -4,7 +4,7 @@ import type { ObjectReport, ReferrerReport, RootPath, RootPathReport } from '../
 import { plural, rootKind, rootName, type Names } from '../../report/format';
 import { MemberName, TypeName, useNames } from '../../report/names';
 import { useExpert } from '../../app/expert';
-import { Sos } from '../../report/Evidence';
+import { gcRootSos, Sos } from '../../report/Evidence';
 import { delegateRole, delegateRoles, holderOf, runtimeLabel, stepGloss } from '../chains';
 import { useExplorer, useKept } from '../context';
 import { ask, GRAPH_STEP, type Answer, type ExploreSession, type Query } from '../explore-session';
@@ -108,7 +108,9 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
     });
     const figure = useRef<HTMLElement>(null);
     const room = useRoom(figure);
-    const graph = referenceGraph({ address, type: target.target.type }, roots?.status === 'done' ? (roots.result as RootPathReport) : null, opened, room);
+    const rootPaths = roots?.status === 'done' ? (roots.result as RootPathReport) : null;
+    const graph = referenceGraph({ address, type: target.target.type }, rootPaths, opened, room);
+    const gcroot = rootsAsked ? gcRootSos(address, rootPaths?.roots?.items.map((path) => path.root) ?? []) : null;
     const roles = delegateRoles(
         graph.nodes,
         graph.edges.map(({ edge }) => edge),
@@ -280,8 +282,9 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                 <Sos
                     commands={[
                         ...(selected?.kind === 'object' ? [`${selected.type.endsWith(']') ? 'dumparray' : 'dumpobj'} ${selected.address}`] : []),
-                        ...(rootsAsked ? [`gcroot ${address}`] : []),
+                        ...(gcroot?.commands ?? []),
                     ]}
+                    {...(gcroot?.note === undefined ? {} : { note: gcroot.note })}
                 />
             )}
         </section>

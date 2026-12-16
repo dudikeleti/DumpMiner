@@ -4,7 +4,7 @@ import type { AnalysisReport, RuleCatalog } from '../host/protocol';
 import golden from '../../../tests/golden/1.0/analysis-report.json';
 import goldenCatalog from '../../../tests/golden/1.0/rule-catalog.json';
 import { setExpert, setShowCheckIds } from '../app/expert';
-import { EvidenceBody, threadStaticSos, type Evidence } from './Evidence';
+import { EvidenceBody, staticRootSos, type Evidence } from './Evidence';
 import { Report } from './Report';
 
 const report = golden as unknown as AnalysisReport;
@@ -81,8 +81,17 @@ describe('the expert view', () => {
         expect(markup).toContain(
             'SOS&#x27;s gcroot does not follow thread-static fields, so it finds no root for this object, which Shop.Printing.Spooler.t_pages keeps alive. dumpclass with the method table that name2ee prints lists that field&#x27;s value on each thread.',
         );
-        expect(threadStaticSos({ kind: 'thread-static', name: 'Shop.Renderer<Shop.Rgba32>.t_palette' })?.commands).toEqual([]);
-        expect(threadStaticSos({ kind: 'static-field', name: 'Shop.Cache.Items' })).toBeNull();
+        expect(staticRootSos({ kind: 'thread-static', name: 'Shop.Renderer<Shop.Rgba32>.t_palette' })?.commands).toEqual([]);
+        expect(staticRootSos({ kind: 'stack', name: null })).toBeNull();
+    });
+
+    it('says that gcroot may name another static field for a static root, and where SOS shows the field instead', () => {
+        setExpert(true);
+        expect(body('E3')).toContain('<code>gcroot 0x7f4000</code><code>name2ee *!Shop.Cache</code>');
+        expect(body('E3')).toContain(
+            'SOS&#x27;s gcroot may print another static field&#x27;s name for this root, Shop.Cache.Items. dumpclass with the method table that name2ee prints shows that field&#x27;s value.',
+        );
+        expect(staticRootSos({ kind: 'static-field', name: 'Shop.Registry<Shop.Order>.All' })?.commands).toEqual([]);
     });
 
     it('shows the check IDs, with the expert view off, when their own setting is on', () => {
