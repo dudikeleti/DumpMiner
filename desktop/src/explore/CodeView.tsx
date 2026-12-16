@@ -3,7 +3,8 @@ import { Button, Form, Input, Label, Tab, TabList, TabPanel, Tabs, TextField } f
 import { useExpert } from '../app/expert';
 import type { DecompileReport, ILInstruction, ILToNative, MethodReport, NativeInstruction } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { count, plural, shortName } from '../report/format';
+import { count, plural } from '../report/format';
+import { MemberName } from '../report/names';
 import { Answered, Incomplete, NOT_FOUND } from './Answered';
 import { ilLabel, SHOWN, sourceOf } from './il';
 import { IL, type ILMark } from './ILView';
@@ -239,7 +240,7 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                             {' '}
                                             to{' '}
                                             <span className="mono">
-                                                <Breakable text={shortName(callee)} />
+                                                <MemberName name={callee} />
                                             </span>
                                         </>
                                     )}
@@ -308,16 +309,24 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     />
                 </TabPanel>
             </Tabs>
-            {expert && (
-                <Sos
-                    commands={[
-                        `ip2md ${address}`,
-                        ...['dumpil', 'u', 'dumpmd', 'ehinfo', 'gcinfo'].map((command) => `${command} ${method.methodDesc ?? address}`),
-                    ]}
-                />
-            )}
+            {expert && <Sos {...methodSos(method.methodDesc ?? address, fromFrame ? address : null, hot !== undefined)} />}
         </>
     );
+}
+
+/**
+ * The SOS commands that show a method, each given what it reads: ip2md an address in the method's native code, the
+ * others its MethodDesc. A method with no native code has no EH or GC information and nothing to disassemble, and u
+ * runs in WinDbg and cdb only.
+ */
+export function methodSos(methodDesc: string, instructionPointer: string | null, compiled: boolean): { commands: string[]; note?: string } {
+    const commands = [
+        ...(instructionPointer === null ? [] : [`ip2md ${instructionPointer}`]),
+        `dumpmd ${methodDesc}`,
+        `dumpil ${methodDesc}`,
+        ...(compiled ? [`ehinfo ${methodDesc}`, `gcinfo ${methodDesc}`, `u ${methodDesc}`] : []),
+    ];
+    return compiled ? { commands, note: 'u runs in WinDbg and cdb, not in dotnet-dump.' } : { commands };
 }
 
 function mappingWords(mapping: ILToNative): string {

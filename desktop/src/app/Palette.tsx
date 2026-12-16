@@ -64,6 +64,13 @@ export function Palette({
         text,
         startsWith,
     );
+    // The items made from the text change when the host answers, not only as the user types, and the item in focus may
+    // go with them: a list with other made items starts again, its first item in focus, so that the field never names an
+    // item that has gone (aria-activedescendant) and Enter runs one that is shown.
+    const made = shown
+        .filter((item) => item.made === true)
+        .map((item) => item.id)
+        .join('\n');
     // Each time it opens, it starts empty.
     const openChange = (open: boolean) => {
         if (!open) {
@@ -83,6 +90,8 @@ export function Palette({
                         {/* The list scrolls when it is long: Tab reaches it, so the keyboard can scroll it as well as move through it from the field. */}
                         <div className="palette-items" tabIndex={0} role="group" aria-label="Places and actions">
                             <Menu
+                                key={made}
+                                autoFocus="first"
                                 items={shown}
                                 renderEmptyState={() => <p className="small mute">Nothing here matches.</p>}
                                 onAction={(id) => {

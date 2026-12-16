@@ -9,6 +9,7 @@ import { objectPlace, threadPlace, typePlace, type Place } from '../explore/plac
 import { HostError, type HostClient } from '../host/client';
 import type { AnalysisReport, AskParams, AskProgress, Investigation, RuleCatalog } from '../host/protocol';
 import { Report } from '../report/Report';
+import { csharpNames, fullNames } from '../report/format';
 import { AskContext } from './context';
 import {
     askPlace,
@@ -277,9 +278,10 @@ describe('Places to ask about', () => {
         }
 
         expect(placeWords(null)).toBe('the whole dump');
-        expect(placeWords({ kind: 'type', value: 'Shop.Orders.Cart' })).toBe('the Orders.Cart objects');
+        expect(placeWords({ kind: 'type', value: 'Shop.Orders.Cart' })).toBe('the Cart objects');
+        expect(placeWords({ kind: 'type', value: 'Shop.Orders.Cart' }, fullNames)).toBe('the Shop.Orders.Cart objects');
         expect(placeWords({ kind: 'finding', value: 'F1' })).toBe('finding F1');
-        expect(placeWords({ kind: 'finding', value: 'F1' }, () => 'Deadlock')).toBe('the Deadlock finding');
+        expect(placeWords({ kind: 'finding', value: 'F1' }, csharpNames, () => 'Deadlock')).toBe('the Deadlock finding');
         expect(suggestions(null)).toContain('What is wrong with this process?');
         expect(suggestions(place)).toContain('Why is this object still alive?');
         expect(suggestions({ kind: 'lock', value: OBJECT })).toEqual([`Is the lock on ${OBJECT} part of the problem?`]);
@@ -305,7 +307,7 @@ describe('Places to ask about', () => {
         expect(stepWords('get_evidence', { evidenceIds: ['E1', 'E2'] })).toBe('Read evidence E1, E2');
         expect(stepWords('get_method', { address: '0x7f2000' })).toBe('Read the IL of the method at 0x7f2000');
         expect(stepWords('decompile', { target: '0x7f2000' })).toBe('Decompile the method at 0x7f2000 into C#');
-        expect(stepWords('get_metadata', { target: 'Shop.Banking.Ledger' })).toBe('Read the metadata of Banking.Ledger');
+        expect(stepWords('get_metadata', { target: 'Shop.Banking.Ledger' })).toBe('Read the metadata of Shop.Banking.Ledger');
         expect(stepWords('unknown_tool', {})).toBe('unknown_tool');
     });
 
@@ -463,7 +465,7 @@ describe('The Ask AI panel', () => {
         expect(markup.match(/>Why\?</g)).toHaveLength(2);
         expect(markup).toContain(`aria-label="Why? Release the lock in Shop.Cart.Add."`);
         expect(markup).not.toContain('aria-label="Why? Thread 9 holds it too."');
-        expect(text).toContain('Ask next about a place this answer names: thread 4 the Shop.Cart objects');
+        expect(text).toContain('Ask next about a place this answer names: thread 4 the Cart objects');
 
         // While the next question is answered, nothing else can be asked.
         session.followUp('Is it part of the problem?', null);

@@ -47,10 +47,30 @@ public sealed record ModuleReport
 /// <param name="Name">File name, such as <c>System.Private.CoreLib.dll</c>.</param>
 /// <param name="Path">Path recorded in the dump, or null when the module has none, as for an assembly loaded from bytes.</param>
 /// <param name="ImageBase">Address the module is loaded at, in hexadecimal.</param>
-/// <param name="SizeBytes">Size of the module in memory, in bytes.</param>
+/// <param name="SizeBytes">
+/// Size of the module in memory, in bytes: the size the dump's module list gives it, which <c>lm</c> prints, when the
+/// loader lists it; otherwise the runtime's <see cref="RuntimeModule.SizeBytes"/>.
+/// </param>
 /// <param name="InLoaderList">Whether the operating system's loader lists the module.</param>
 /// <param name="InRuntimeList">Whether a .NET runtime lists the module, which makes it a managed assembly.</param>
-public sealed record DumpModule(string Name, string? Path, string ImageBase, long SizeBytes, bool InLoaderList, bool InRuntimeList);
+public sealed record DumpModule(string Name, string? Path, string ImageBase, long SizeBytes, bool InLoaderList, bool InRuntimeList)
+{
+    /// <summary>What the runtime keeps of the module, as SOS <c>clrmodules -v</c> prints it; null when no runtime lists it.</summary>
+    public RuntimeModule? Runtime { get; init; }
+}
+
+/// <summary>What a .NET runtime keeps of a module it loaded, as SOS <c>clrmodules -v</c> prints it.</summary>
+/// <param name="Address">Address of the runtime's module object (<c>ModuleAddress</c>), in hexadecimal.</param>
+/// <param name="AssemblyAddress">Address of the runtime's assembly object (<c>AssemblyAddress</c>), in hexadecimal; null when the runtime gives none.</param>
+/// <param name="Layout">
+/// How the runtime laid out the image (<c>Layout</c>): <c>Flat</c> for the file's bytes as they are on disk,
+/// <c>Mapped</c> or <c>Loaded</c> for sections at their addresses, or several of them separated by commas.
+/// </param>
+/// <param name="SizeBytes">
+/// Size of the image as the runtime laid it out (<c>Size</c>), in bytes: the file's size for a flat layout, the PE
+/// header's <c>SizeOfImage</c> for the others.
+/// </param>
+public sealed record RuntimeModule(string Address, string? AssemblyAddress, string Layout, long SizeBytes);
 
 /// <summary>Where the bytes of an extracted module came from.</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<ModuleFileSource>))]

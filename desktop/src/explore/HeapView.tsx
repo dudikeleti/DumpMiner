@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Breakable } from '../report/Breakable';
 import { Button, CheckboxButton, CheckboxField, Input, Label, SearchField, Text } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { Liveness, ObjectListReport, TypeReport } from '../host/protocol';
-import { bytes, count, plural, shortName } from '../report/format';
+import { bytes, count, plural } from '../report/format';
+import { TypeName, useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, LIVE, type Answer, type HeapFilter } from './explore-session';
@@ -209,6 +209,7 @@ function Objects({ place }: { place: Extract<HeapPlace, { kind: 'objects' }> }) 
     const explorer = useExplorer();
     const { type, skip } = place;
     const methodTable = place.methodTable ?? null;
+    const names = useNames();
     const filter = filterOf(place);
     const query = ask.objects(type, skip, filter, methodTable);
     const answer = useLastDone(useAnswer(session, query));
@@ -221,7 +222,7 @@ function Objects({ place }: { place: Extract<HeapPlace, { kind: 'objects' }> }) 
             <Crumbs place={place} type={type} />
             <h2 id="objects" tabIndex={-1}>
                 <span className="mono">
-                    <Breakable text={shortName(type)} />
+                    <TypeName type={type} />
                 </span>{' '}
                 objects
             </h2>
@@ -232,7 +233,7 @@ function Objects({ place }: { place: Extract<HeapPlace, { kind: 'objects' }> }) 
                 </p>
             )}
             <HeapFilterFields filter={filter} onChange={choose} noun="objects" />
-            <Answered answer={answer} query={query} doing={`Finding the ${shortName(type)} objects: this walks the heap`}>
+            <Answered answer={answer} query={query} doing={`Finding the ${names.type(type)} objects: this walks the heap`}>
                 {(report) => (
                     <>
                         <ObjectTable place={place} report={report} />
@@ -253,12 +254,13 @@ function objectCommands(type: string, methodTable: string | null, report: Object
     return tables.length > 0 ? tables.map((mt) => `dumpheap -mt ${mt}${sosFilter(filter)}`) : [`dumpheap -type ${type}${sosFilter(filter)}`];
 }
 
-/** A type's full name, when it is longer than the short one, and the way to its C#. */
+/** A type's full name, when the view writes it shorter, and the way to its C#. */
 function TypeFacts({ type }: { type: string }) {
+    const names = useNames();
     const code = typeCodePlace(type);
     return (
         <p className="small">
-            {shortName(type) !== type && <span className="mute mono">{type} </span>}
+            {names.type(type) !== type && <span className="mute mono">{type} </span>}
             {code !== null && <PlaceLink to={code}>Read its C#</PlaceLink>}
         </p>
     );
@@ -307,7 +309,7 @@ function ObjectTable({ place, report }: { place: Extract<HeapPlace, { kind: 'obj
                                                 {item.type !== type && (
                                                     <span className="small mute mono">
                                                         {' '}
-                                                        <Breakable text={shortName(item.type)} />
+                                                        <TypeName type={item.type} />
                                                     </span>
                                                 )}
                                             </th>

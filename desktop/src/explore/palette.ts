@@ -1,6 +1,6 @@
 import type { PaletteItem } from '../app/Palette';
 import type { WhatIsReport } from '../host/protocol';
-import { count, shortName } from '../report/format';
+import { count, csharpNames, type Names } from '../report/format';
 import { ask, type ExploreSession } from './explore-session';
 import { groupHeadline } from './threads';
 import {
@@ -52,13 +52,13 @@ function heapListItems(go: (place: Place) => void): PaletteItem[] {
 }
 
 /** The threads, types and modules the views have read, so that a few letters of a name go there. */
-function namedItems(session: ExploreSession, go: (place: Place) => void): PaletteItem[] {
+function namedItems(session: ExploreSession, go: (place: Place) => void, names: Names): PaletteItem[] {
     const items: PaletteItem[] = [];
     const threads = session.answer(ask.threads());
     if (threads?.status === 'done') {
         for (const group of threads.result.groups) {
             // The group's headline counts its threads ("2 threads in …"); for one thread of it, its fellows say so.
-            const { headline } = groupHeadline(group);
+            const { headline } = groupHeadline(group, names);
             const where = /^(?:\d+ threads?|Thread \d+) (.+)$/u.exec(headline)?.[1];
             for (const thread of group.threads) {
                 const others = group.threads.filter((other) => other !== thread).map((other) => String(other.managedThreadId));
@@ -84,7 +84,7 @@ function namedItems(session: ExploreSession, go: (place: Place) => void): Palett
     const types = session.answer(ask.types(100, ''));
     if (types?.status === 'done') {
         for (const item of types.result.types?.items ?? []) {
-            items.push({ id: `type-${item.type}`, label: `${shortName(item.type)} objects`, group: item.type, run: () => go(typePlace(item.type)) });
+            items.push({ id: `type-${item.type}`, label: `${names.type(item.type)} objects`, group: item.type, run: () => go(typePlace(item.type)) });
         }
     }
 
@@ -120,7 +120,7 @@ export function lookUpQuery(session: ExploreSession | null, query: string): void
  * addresses compare their objects, a number shows that thread, and any text looks among the heap's lists and the
  * threads, types and modules read so far. Those wait for a letter, so that the palette opens short.
  */
-export function queryItems(session: ExploreSession | null, query: string, go: (place: Place) => void): PaletteItem[] {
+export function queryItems(session: ExploreSession | null, query: string, go: (place: Place) => void, names: Names = csharpNames): PaletteItem[] {
     const text = query.trim();
     if (session === null || text === '') {
         return [];
@@ -173,7 +173,7 @@ export function queryItems(session: ExploreSession | null, query: string, go: (p
         return [...guesses, ...looking];
     }
 
-    const named = [...heapListItems(go), ...namedItems(session, go)];
+    const named = [...heapListItems(go), ...namedItems(session, go, names)];
     if (/^\d+$/.test(text) && session.answer(ask.threads())?.status !== 'done') {
         const id = Number(text);
         return [{ id: `thread-${text}`, label: `Thread ${text}`, group: 'Thread', made: true, run: () => go(threadPlace(id)) }, ...named];

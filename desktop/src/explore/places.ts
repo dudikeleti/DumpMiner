@@ -1,5 +1,5 @@
 import type { Generation, Liveness, MemoryUnit } from '../host/protocol';
-import { shortName } from '../report/format';
+import { csharpNames, type Names } from '../report/format';
 import type { HeapFilter } from './explore-session';
 
 /**
@@ -186,11 +186,11 @@ export const codePlace = (target: string): Place => ({ tab: 'code', target: isAd
 
 export const isAddress = (text: string): boolean => /^0x[0-9a-f]+$/i.test(text);
 
-/** A type's code by its short name; a method's by its metadata token, which names it only with the dump open. */
-function codeName(target: string): string {
+/** A type's code by its name as the view writes it; a method's by its metadata token, which names it only with the dump open. */
+function codeName(target: string, names: Names): string {
     const bang = target.indexOf('!');
     const name = target.slice(bang + 1);
-    return isAddress(name) ? `the method ${name} of ${target.slice(0, bang)}` : `the code of ${shortName(name)}`;
+    return isAddress(name) ? `the method ${name} of ${target.slice(0, bang)}` : `the code of ${names.type(name)}`;
 }
 
 /**
@@ -235,7 +235,7 @@ export function typeCodePlace(type: string): Place | null {
 const samePlace = (a: Place, b: Place): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** A place in words, as back and forward name where they go. */
-export function describePlace(place: Place): string {
+export function describePlace(place: Place, names: Names = csharpNames): string {
     switch (place.tab) {
         case 'report':
             return 'the report';
@@ -260,20 +260,20 @@ export function describePlace(place: Place): string {
                   ? `the method table ${place.runtime}`
                   : place.metadata !== undefined
                     ? place.metadata.includes('!')
-                        ? `the members of ${shortName(place.metadata.slice(place.metadata.indexOf('!') + 1))}`
+                        ? `the members of ${names.type(place.metadata.slice(place.metadata.indexOf('!') + 1))}`
                         : `the types of ${place.metadata}`
                     : place.module === null
                       ? 'the modules'
                       : `module ${place.module}`;
         case 'code':
-            return place.target === null ? 'the code view' : isAddress(place.target) ? `the method at ${place.target}` : codeName(place.target);
+            return place.target === null ? 'the code view' : isAddress(place.target) ? `the method at ${place.target}` : codeName(place.target, names);
         case 'heap':
             switch (place.heap.kind) {
                 case 'types':
                     return 'the heap by type';
                 case 'objects':
                     return [
-                        `the ${place.heap.liveness === 'dead' ? 'dead ' : ''}${shortName(place.heap.type)} objects`,
+                        `the ${place.heap.liveness === 'dead' ? 'dead ' : ''}${names.type(place.heap.type)} objects`,
                         place.heap.methodTable === undefined ? '' : ` of method table ${place.heap.methodTable}`,
                         place.heap.generation === undefined ? '' : ` in ${PART_WORDS[place.heap.generation]}`,
                         place.heap.liveness === 'all' ? ', live and dead' : '',

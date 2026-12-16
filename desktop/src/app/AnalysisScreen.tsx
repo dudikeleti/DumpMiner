@@ -23,6 +23,7 @@ import { evidenceTitle, hasBody, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
 import { Breakable } from '../report/Breakable';
 import { Report } from '../report/Report';
+import { useNames } from '../report/names';
 import { choiceName, setThemeChoice, THEME_CHOICES, useThemeChoice } from '../themes/theme';
 import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
@@ -102,6 +103,7 @@ export function AnalysisScreen({
     }, []);
 
     const expert = useExpert();
+    const names = useNames();
     const theme = useThemeChoice();
     const [evidence, setEvidence] = useState<OpenEvidence | null>(null);
     const [palette, setPalette] = useState(false);
@@ -219,7 +221,7 @@ export function AnalysisScreen({
                       const finding = report.findings.find((f) => f.evidenceIds.includes(evidenceId));
                       return {
                           id: `evidence-${evidenceId}`,
-                          label: evidenceTitle(item),
+                          label: evidenceTitle(item, names),
                           group:
                               finding === undefined
                                   ? 'Evidence'
@@ -245,7 +247,7 @@ export function AnalysisScreen({
                   },
               ]
             : []),
-        ...(report === null ? [] : [{ id: 'ask', label: `Ask AI about ${placeWords(askPlace(place))}`, group: 'AI', run: () => openAsk(true) }]),
+        ...(report === null ? [] : [{ id: 'ask', label: `Ask AI about ${placeWords(askPlace(place), names)}`, group: 'AI', run: () => openAsk(true) }]),
         { id: 'expert', label: expert ? 'Turn the expert view off' : 'Turn the expert view on', group: 'Setting', run: () => setExpert(!expert) },
         { id: 'settings', label: 'Settings', group: 'Setting', run: () => showSettings(true) },
         ...THEME_CHOICES.map((choice) => ({
@@ -433,7 +435,7 @@ export function AnalysisScreen({
                 isOpen={palette}
                 onOpenChange={setPalette}
                 items={items}
-                fromQuery={(query) => queryItems(explore, query, go)}
+                fromQuery={(query) => queryItems(explore, query, go, names)}
                 onQuerySettled={(query) => lookUpQuery(explore, query)}
                 subscribe={explore?.subscribe}
             />
@@ -443,6 +445,7 @@ export function AnalysisScreen({
 
 /** Back or forward, which names where it goes when pointed at or focused. */
 function Move({ label, to, keys, shortcut, onPress }: { label: string; to: Place | null; keys: string; shortcut: string; onPress: () => void }) {
+    const names = useNames();
     return (
         <TooltipTrigger delay={300} closeDelay={0}>
             <Button className="react-aria-Button quiet" isDisabled={to === null} aria-keyshortcuts={shortcut} onPress={onPress}>
@@ -451,7 +454,7 @@ function Move({ label, to, keys, shortcut, onPress }: { label: string; to: Place
                 {label === 'Forward' ? ' →' : ''}
             </Button>
             <Tooltip className="tip" placement="bottom">
-                {label} to {to === null ? '' : describePlace(to)} <kbd>{keys}</kbd>
+                {label} to {to === null ? '' : describePlace(to, names)} <kbd>{keys}</kbd>
             </Tooltip>
         </TooltipTrigger>
     );
@@ -568,7 +571,7 @@ export function Checks({ state, catalog }: { state: AnalysisState; catalog: Rule
                             >
                                 <span className="out">
                                     {run !== undefined
-                                        ? checkLabel(run.outcome, findings)
+                                        ? checkLabel(run.outcome, findings, state.report?.findings ?? state.findings, run.reasonCode)
                                         : rule.id === running?.id
                                           ? 'Running'
                                           : state.phase === 'analyzing'

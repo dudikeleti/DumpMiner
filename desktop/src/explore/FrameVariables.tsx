@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { FrameVariable, ObjectField, StackFrame } from '../host/protocol';
-import { plural, shortName } from '../report/format';
+import { plural } from '../report/format';
+import { TypeName } from '../report/names';
 import { PlaceLink } from './links';
 import { Value } from './ObjectView';
 import { memoryPlace } from './places';
-import { Breakable } from '../report/Breakable';
 import { fieldRows, knownElement } from './known-structs';
 
 const FRAME_NOTES: Record<NonNullable<StackFrame['variablesNote']>, string> = {
@@ -129,9 +129,7 @@ function VariableTable({ frame, args, locals }: { frame: StackFrame; args: reado
                                 <th scope="row" className="mono">
                                     {variable.name ?? <span className="mute">{group.unnamed(variable)}</span>}
                                 </th>
-                                <td className="mono">
-                                    {variable.type === null ? <span className="mute">not known</span> : <Breakable text={shortName(variable.type)} />}
-                                </td>
+                                <td className="mono">{variable.type === null ? <span className="mute">not known</span> : <TypeName type={variable.type} />}</td>
                                 <td>
                                     <VariableValue variable={variable} />
                                 </td>

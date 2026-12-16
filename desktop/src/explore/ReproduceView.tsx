@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Breakable } from '../report/Breakable';
 import { Button } from 'react-aria-components';
 import { HostError } from '../host/client';
 import type { ReproducedFrame, ReproduceReport } from '../host/protocol';
-import { plural, shortName } from '../report/format';
+import { plural } from '../report/format';
+import { MemberName, useNames } from '../report/names';
 import { Incomplete } from './Answered';
 import { ilLabel } from './il';
 import { useExplorer, useKept } from './context';
@@ -116,6 +116,7 @@ export function Reproduction({ report }: { report: ReproduceReport }) {
     const { sandbox, exception, frames } = report;
     const notRun = sandbox.kind === null;
     const shared = sharedReason(frames);
+    const names = useNames();
     return (
         <div className="reproduction">
             {notRun && sandbox.unavailable !== null ? (
@@ -129,7 +130,7 @@ export function Reproduction({ report }: { report: ReproduceReport }) {
             ) : (
                 <>
                     <Incomplete status={report.status} reasonCode={report.reasonCode} />
-                    {report.status !== 'failed' && <p>{verdictWords(report)}</p>}
+                    {report.status !== 'failed' && <p>{verdictWords(report, names)}</p>}
                 </>
             )}
             {exception !== null && (
@@ -171,11 +172,11 @@ function FrameItem({ frame, sharedReason }: { frame: ReproducedFrame; sharedReas
                 <b>Frame {frame.index}</b>{' '}
                 {method.methodDesc !== null ? (
                     <PlaceLink to={codePlace(method.methodDesc)} mono>
-                        <Breakable text={shortName(method.name)} />
+                        <MemberName name={method.name} />
                     </PlaceLink>
                 ) : (
                     <span className="mono">
-                        <Breakable text={shortName(method.name)} />
+                        <MemberName name={method.name} />
                     </span>
                 )}
                 {method.module !== null && <span className="small mute"> {method.module}</span>}

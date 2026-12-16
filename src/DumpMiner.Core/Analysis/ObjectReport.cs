@@ -251,16 +251,30 @@ public sealed record ObjectField
     public required string Name { get; init; }
 
     /// <summary>
+    /// The field's name as its metadata stores it, as SOS's <c>dumpobj</c> prints it, such as
+    /// <c>&lt;Balance&gt;k__BackingField</c>, with the names of the struct fields that hold it, in the form of
+    /// <see cref="Name"/>; null when it is <see cref="Name"/>.
+    /// </summary>
+    public required string? StoredName { get; init; }
+
+    /// <summary>
     /// Full name of the type that declares the field, when the object has another field of the same name, declared by
     /// a base type; null otherwise.
     /// </summary>
     public required string? DeclaringType { get; init; }
 
     /// <summary>
-    /// The field's declared type for a value or a struct; null for a reference, whose <see cref="ObjectType"/> names the
-    /// type of the object it references, and when the dump does not describe the type.
+    /// The field's declared type; null when the dump does not describe it, and for a reference of a generic type, which
+    /// ClrMD names with the type's arguments or with placeholders depending on what was read before. For a reference,
+    /// <see cref="ObjectType"/> names the type of the object it references, which can derive from this one.
     /// </summary>
     public required string? Type { get; init; }
+
+    /// <summary>
+    /// The method table of the field's declared type, as SOS's <c>dumpobj</c> prints it in <c>MT</c>; null when
+    /// <see cref="Type"/> is null or the runtime has not loaded the type.
+    /// </summary>
+    public required string? TypeMethodTable { get; init; }
 
     /// <summary>
     /// Where the field is, in bytes from where the object starts (its method table pointer), or, for a field of a

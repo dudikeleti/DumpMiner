@@ -5,9 +5,10 @@ import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/prot
 import { useCheckIds, useExpert } from '../app/expert';
 import { byLeadOrder, confidenceWords, findingLabel, findingTone, kindLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
-import { EvidenceDrawer, evidenceTitle, hasBody, YourLine, type OpenEvidence } from './Evidence';
+import { EvidenceDrawer, evidenceTitle, hasBody, YourCode, YourLine, type OpenEvidence } from './Evidence';
+import { useNames } from './names';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
-import { Help } from './Help';
+import { Help, plainHelp } from './Help';
 import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText, VERDICT_ADVISES } from './reasons';
@@ -144,10 +145,17 @@ function HandOn({ report }: { report: AnalysisReport }) {
     );
 }
 
-/** Where in the program's source the lead finding's first group of threads is, when the dump's PDBs say. */
+/**
+ * Where in the program's code the lead finding is: the source line of its first group of threads, or else the methods
+ * and fields of the program it names.
+ */
 function LeadLine({ report, lead }: { report: AnalysisReport; lead: Finding | undefined }) {
     const group = lead?.evidenceIds.map((id) => report.evidence[id]).find((e) => e?.kind === 'thread-group');
-    return group?.kind === 'thread-group' ? <YourLine evidence={group} lead /> : null;
+    if (group?.kind === 'thread-group') {
+        return <YourLine evidence={group} lead />;
+    }
+
+    return lead === undefined ? null : <YourCode report={report} finding={lead} />;
 }
 
 /**
@@ -272,28 +280,21 @@ function PartialBanner({ report }: { report: AnalysisReport }) {
     const undecided = report.rules.filter((r) => UNDECIDED.includes(r.outcome));
     // A runtime that could not be read makes a report partial even when every check decided; the verdict names it.
     const unread = report.dump.runtimes.filter((runtime) => runtime.error !== null).length;
-    // An inconclusive verdict already counts the checks that could not decide; the banner does not count them again.
-    if (report.verdict.kind === 'inconclusive' && unread === 0 && report.verdict.text.includes(` of ${String(report.rules.length)} checks `)) {
-        return (
-            <div className="banner" role="note">
-                <p>
-                    <b>{report.status === 'partial' ? 'Partial' : 'Failed'}</b>, as the verdict says: what was found is real; what was not found is not ruled
-                    out.
-                </p>
-            </div>
-        );
-    }
-
+    // The verdict already counts the checks that did not finish or decide: said again, the count reads as a second fact.
+    const counted = new RegExp(`\\b${count(undecided.length)} of ${count(report.rules.length)} checks\\b`).test(report.verdict.text);
     return (
         <div className="banner" role="note">
             <p>
                 <b>{report.status === 'partial' ? 'Partial' : 'Failed'}</b>:{' '}
-                {(undecided.length > 0 || unread === 0) && (
-                    <>
-                        {count(undecided.length)} of the {plural(report.rules.length, 'check')} could not finish or decide. We do not know whether their
-                        problems are there.{' '}
-                    </>
-                )}
+                {(undecided.length > 0 || unread === 0) &&
+                    (counted ? (
+                        <>we do not know whether the problems of those checks are there. </>
+                    ) : (
+                        <>
+                            {count(undecided.length)} of the {plural(report.rules.length, 'check')} could not finish or decide. We do not know whether their
+                            problems are there.{' '}
+                        </>
+                    ))}
                 {unread > 0 && (
                     <>
                         the checks cover only one of the {count(report.dump.runtimes.length)} .NET runtimes in the process: DumpMiner could not read{' '}
@@ -301,7 +302,9 @@ function PartialBanner({ report }: { report: AnalysisReport }) {
                     </>
                 )}
             </p>
-            <p className="small">What was found is real; what was not found is not ruled out.</p>
+            <p className="small">
+                {report.findings.length > 0 ? 'What was found is real; what was not found is not ruled out.' : 'What was not found is not ruled out.'}
+            </p>
         </div>
     );
 }
@@ -365,8 +368,10 @@ function NotAnalyzed({ report, onAgain }: { report: AnalysisReport; onAgain?: ((
 function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; catalog: RuleCatalog; stations: readonly Station[]; onOpen: Open }) {
     const checkIds = useCheckIds();
     const expert = useExpert();
+    const names = useNames();
     const lead = report.verdict.findingIds[0];
     const title = (finding: Finding) => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
+    const titleOf = (ruleId: string) => catalog.rules.find((r) => r.id === ruleId)?.title;
     return (
         <section aria-labelledby="chain">
             <h2 id="chain">{stations.length > 1 ? 'How it happens' : 'The finding'}</h2>
@@ -382,7 +387,7 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                     return (
                         <li key={finding.id} className={`station ${findingTone(finding, isLead)}`}>
                             {via !== null && <p className="small mute via">{via === 'causes' ? 'which causes' : 'which contributes to'}</p>}
-                            <p className="small label">{findingLabel(finding, isLead)}</p>
+                            <p className="small label">{findingLabel(finding, isLead, via !== null)}</p>
                             <h3>{title(finding)}</h3>
                             {gloss !== null && <p className="small mute">{gloss}</p>}
                             {twins.length > 0 && <p className="small mute">Also reported as {twins.map(title).join(', ')}.</p>}
@@ -407,18 +412,18 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                                 // The first station's advice is the one to act on; the others' stay folded.
                                 <details className="help what-to-do" open={station === 0}>
                                     <summary>What to do</summary>
-                                    <Help markdown={rule.whatToDo} />
+                                    <Help markdown={checkIds ? rule.whatToDo : plainHelp(rule.whatToDo, titleOf)} />
                                 </details>
                             )}
                             {rule?.whenItCanBeWrong != null && (
                                 <details className="help">
                                     <summary>When this can be wrong</summary>
-                                    <Help markdown={rule.whenItCanBeWrong} />
+                                    <Help markdown={checkIds ? rule.whenItCanBeWrong : plainHelp(rule.whenItCanBeWrong, titleOf)} />
                                 </details>
                             )}
                             {first !== undefined && evidence !== undefined && (
                                 <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: first, findingId: finding.id })}>
-                                    Show the evidence: <Breakable text={evidenceTitle(evidence)} />
+                                    Show the evidence: <Breakable text={evidenceTitle(evidence, names)} />
                                 </Button>
                             )}{' '}
                             <AskButton place={{ kind: 'finding', value: finding.id }} question={EXPLAIN_FINDING}>

@@ -272,7 +272,7 @@ The verdict is built from the findings by fixed templates, never by a model.
 | `kind` | When |
 |---|---|
 | `diagnosed` | A finding with role `cause` has high confidence. When some rules did not decide, because they were `inconclusive`, `failed` or `cancelled`, the text also says how many checks did not decide and why, and, when it helps, what can decide: a dump that includes the heap, a longer time limit, or leaving out the check that stopped the engine, which it names by its title. It names the rules that failed by ID. |
-| `inconclusive` | There are findings, but no cause with high confidence. The text names the best candidate, as the likely cause when it is a cause and as the best lead otherwise, with what keeps it from being proven; when every finding has role `info`, it says that no cause was found and gives the fact worth knowing instead, and the kind stays `inconclusive`, never `no-findings`, because a rule found something. Either way it adds the checks that did not decide, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks, which checks could not be done because they do not read the dump's runtime, or what stopped the rules, and what can decide. |
+| `inconclusive` | There are findings, but no cause with high confidence. The text names the best candidate, as the likely cause when it is a cause and as the best lead otherwise, with what keeps it from being proven; when every finding has role `info`, it gives the fact worth knowing instead, as one to check, and the kind stays `inconclusive`, never `no-findings`, because a rule found something. Either way it adds the checks that did not decide, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks, which checks could not be done because they do not read the dump's runtime, or what stopped the rules, and what can decide. |
 | `no-findings` | No rule found its problem, and every rule that ran decided: none was `inconclusive`, `failed` or `cancelled`. Rules that are `skipped` or `not-applicable` still allow it, and the text counts them apart from the checks that ruled their problem out. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
@@ -369,9 +369,12 @@ installed version. In .NET, `PublishedSchema` opens them.
 
 ### 1.0
 
-- The format of the last 0.2, which DumpMiner 2.0 writes, with only
-  `schemaVersion` and the schemas' `$id` changed. From this version on, a minor
-  version only adds.
+- The format of the last 0.2, which DumpMiner 2.0 writes, with
+  `schemaVersion`, the schemas' `$id` and the changes below. From this version
+  on, a minor version only adds.
+- `largeObjectHeap` of an out-of-memory record is null when the runtime did not
+  record the heap, which it records only with a failure to get memory (`failure`
+  other than `none`); it used to be `false` then.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2

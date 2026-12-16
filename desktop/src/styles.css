@@ -1068,7 +1068,14 @@ kbd {
     outline: none;
 }
 
+/* The item Enter runs: a fill alone is too faint to tell it from the rest in every theme. */
 .palette-items .react-aria-MenuItem[data-focused] {
+    background: var(--surface-sunken);
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}
+
+.palette-items .react-aria-MenuItem[data-hovered] {
     background: var(--surface-sunken);
 }
 

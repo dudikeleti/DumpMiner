@@ -37,7 +37,7 @@ export const kindLabel = (kind: Verdict['kind']): string => KIND[kind] ?? kind;
 
 /**
  * The verdict in the few words of a status line. An inconclusive verdict says which kind it is: a likely cause or another
- * lead that is not proven, as the verdict's text calls it, a fact worth knowing with no cause, or no problem found while
+ * lead that is not proven, as the verdict's text calls it, a fact worth knowing to check, or no problem found while
  * some checks could not decide.
  */
 export function verdictStatus(verdict: Verdict, findings: readonly Finding[]): string {
@@ -50,7 +50,7 @@ export function verdictStatus(verdict: Verdict, findings: readonly Finding[]): s
         return lead?.role === 'cause'
             ? 'Likely cause found, not proven'
             : lead?.role === 'info'
-              ? 'No cause found, one fact worth knowing'
+              ? 'One fact worth knowing, to check'
               : 'Best lead found, not proven';
     }
 
@@ -132,12 +132,13 @@ const lower = (text: string): string => text.charAt(0).toLowerCase() + text.slic
 
 /**
  * What a finding is to the report, the same for the lead and every other finding: a root cause only when its check is
- * sure of it, a likely cause otherwise, and for the verdict's lead, which the verdict could not call a cause, a lead that
- * is not proven, unless it is only a fact worth knowing.
+ * sure of it and no other finding leads to it, a likely cause otherwise, and for the verdict's lead, which the verdict
+ * could not call a cause, a lead that is not proven, unless it is only a fact worth knowing. A cause that another finding
+ * leads to is its result: a chain has one root.
  */
-export function findingLabel(finding: Finding, isLead: boolean): string {
+export function findingLabel(finding: Finding, isLead: boolean, ledTo = false): string {
     if (finding.role === 'cause') {
-        return finding.confidence === 'high' ? 'Root cause' : 'Likely cause, not proven';
+        return finding.confidence === 'high' ? (ledTo ? 'Result, proven' : 'Root cause') : ledTo ? 'Likely result, not proven' : 'Likely cause, not proven';
     }
 
     return isLead && finding.role !== 'info' ? 'Best lead, not proven' : roleLabel(finding.role);
@@ -169,9 +170,33 @@ export function byLeadOrder(a: Finding, b: Finding): number {
     );
 }
 
-/** A check's outcome; a check that found only what it is not sure of says that it is not proven. */
-export function checkLabel(outcome: RuleRun['outcome'], findings: readonly Finding[]): string {
-    return outcome === 'found' && findings.length > 0 && findings.every((f) => f.confidence !== 'high') ? 'Found, not proven' : outcomeLabel(outcome);
+/**
+ * A check's outcome; a check that found only what it is not sure of says that it is not proven, unless another check is
+ * sure of the same thing: a finding among `proof` of the same role about the same subjects, such as the unhandled
+ * exception that an exception in flight is.
+ */
+// A check the time limit or the engine's end cut off is not one the user stopped.
+const CUT_OFF: Readonly<Record<string, string>> = { 'time-limit': 'Cut off', 'engine-crashed': 'Engine stopped' };
+
+export function checkLabel(
+    outcome: RuleRun['outcome'],
+    findings: readonly Finding[],
+    proof: readonly Finding[] = [],
+    reasonCode: string | null = null,
+): string {
+    if (outcome === 'cancelled' && reasonCode !== null && CUT_OFF[reasonCode] !== undefined) {
+        return CUT_OFF[reasonCode];
+    }
+
+    const key = (finding: Finding) =>
+        finding.subjects
+            .map((s) => `${s.kind}:${s.id}`)
+            .sort()
+            .join('|');
+    const proven = (finding: Finding) =>
+        finding.confidence === 'high' ||
+        (proof.length > 0 && finding.subjects.length > 0 && proof.some((p) => p.confidence === 'high' && p.role === finding.role && key(p) === key(finding)));
+    return outcome === 'found' && findings.length > 0 && !findings.some(proven) ? 'Found, not proven' : outcomeLabel(outcome);
 }
 /**
  * The sentences a check shows under its title: the sentence of each finding it reports, and, when it only cites what

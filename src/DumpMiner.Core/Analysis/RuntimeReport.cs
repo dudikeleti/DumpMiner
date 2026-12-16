@@ -168,6 +168,7 @@ public sealed record RuntimeReport
             Module = type.Module is { } module ? new TypeModule(Hex.Address(module.Address), FileName(module)) : null,
             Token = Hex.Token(type.MetadataToken),
             Attributes = AttributesOf(type.TypeAttributes),
+            AttributeFlags = string.Create(CultureInfo.InvariantCulture, $"0x{(uint)type.TypeAttributes:x8}"),
             BaseSize = type.StaticSize,
             ComponentSize = type.ComponentSize,
             ContainsPointers = type.ContainsPointers,
@@ -707,6 +708,9 @@ public sealed record RuntimeType
 
     /// <summary>What its metadata says it is, as SOS's <c>dumpclass</c> names it: interface, abstract, com-import, sealed.</summary>
     public required IReadOnlyList<string> Attributes { get; init; }
+
+    /// <summary>Its metadata's type attributes as a number (<c>0x00100101</c>), which SOS's <c>dumpclass</c> prints as Class Attributes.</summary>
+    public string? AttributeFlags { get; init; }
 
     /// <summary>The size of an instance without its elements, header and method table pointer included.</summary>
     public required int BaseSize { get; init; }

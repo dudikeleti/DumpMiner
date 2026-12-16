@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { LockReport, StackFrame, StackReport, StackRoot, ThreadDetails } from '../host/protocol';
-import { isUserFrame, plural, shortName } from '../report/format';
+import { csharpNames, isUserFrame, plural, type Names } from '../report/format';
+import { useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { ilLabel } from './il';
 import { useAnswer, useExplorer } from './context';
@@ -248,7 +249,8 @@ export const calleeOf = (frames: readonly StackFrame[], frame: StackFrame): Stac
 
 function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: StackFrame | null; user: boolean; locks: ThreadLocks }) {
     const expert = useExpert();
-    const where = whereWords(frame, callee, expert);
+    const names = useNames();
+    const where = whereWords(frame, callee, names, expert);
     const methodDesc = frame.method?.methodDesc ?? null;
     return (
         <li className={user ? 'user' : undefined}>
@@ -294,7 +296,7 @@ export const frameTitle = (frame: StackFrame, expert: boolean): string => method
  * Where a frame is in its method's IL and source, and the call it is in, in words; empty for a runtime frame, which runs
  * no IL. Outside the expert view a source line says where without the IL offset.
  */
-export function whereWords(frame: StackFrame, callee: StackFrame | null = null, expert = true): string {
+export function whereWords(frame: StackFrame, callee: StackFrame | null = null, names: Names = csharpNames, expert = true): string {
     if (frame.kind !== 'managed') {
         return '';
     }
@@ -309,7 +311,7 @@ export function whereWords(frame: StackFrame, callee: StackFrame | null = null, 
                 : frame.ilOffsetNote === 'no-map'
                   ? 'At code the runtime maps to no IL, such as a stub'
                   : 'At an IL offset that is not known';
-    const call = callee === null ? '' : `, in its call to ${shortName(callee.name)}`;
+    const call = callee === null ? '' : `, in its call to ${names.member(callee.name)}`;
     if (frame.source !== null) {
         const line = `line ${String(frame.source.line)} of ${frame.source.file}`;
         return expert ? `${il}, ${line}${call}.` : `At ${line}${call}.`;

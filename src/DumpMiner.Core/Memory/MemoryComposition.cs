@@ -191,7 +191,7 @@ public static class MemoryComposition
             if (_map.Source != MemoryMapKind.MinidumpMemoryInfo && _heap is not { Walkable: true } and not { Coverage: 1 })
             {
                 return (OutcomeReason.MemoryNotInDump,
-                    $"The dump leaves out the process's private memory, such as the managed heap and native allocations, so only the managed heap's generations can be measured, from the runtime's own records. To measure the rest, {HeapState.FullDumpInstruction}.");
+                    $"The dump leaves out the process's private memory, such as the managed heap and native allocations, so of the managed heap only the size of each generation can be measured, from the runtime's own records, and not the objects in it. To measure the rest, {HeapState.FullDumpInstruction}.");
             }
 
             return (null, null);

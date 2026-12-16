@@ -1,7 +1,7 @@
 import { useExpert } from '../app/expert';
 import type { RuntimeReport } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { bytes, count, plural } from '../report/format';
+import { bytes, count, hex, plural } from '../report/format';
 import { Answered } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
@@ -239,9 +239,12 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
                     {type.parent === null ? (
                         <span className="mute">none</span>
                     ) : (
-                        <PlaceLink to={runtimeTypePlace(type.parent.methodTable)} mono>
-                            {type.parent.name}
-                        </PlaceLink>
+                        <>
+                            <PlaceLink to={runtimeTypePlace(type.parent.methodTable)} mono>
+                                {type.parent.name}
+                            </PlaceLink>
+                            {expert && <span className="small mute mono"> · parent method table {type.parent.methodTable}</span>}
+                        </>
                     )}
                 </dd>
                 <dt>Module</dt>
@@ -260,6 +263,13 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
                 <dd>
                     {bytes(type.baseSize)} for an instance, header and method table pointer included
                     {type.componentSize > 0 && `, and ${bytes(type.componentSize)} for each element`}
+                    {expert && (
+                        <span className="small mute mono">
+                            {' '}
+                            · BaseSize {hex(type.baseSize)}
+                            {type.componentSize > 0 && ` · ComponentSize ${hex(type.componentSize)}`}
+                        </span>
+                    )}
                 </dd>
                 <dt>References</dt>
                 <dd>{type.containsPointers ? 'its instances hold references the garbage collector follows' : 'its instances hold no references'}</dd>
@@ -269,10 +279,13 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
                         <dd>yes: its assembly can be unloaded</dd>
                     </>
                 )}
-                {type.attributes.length > 0 && (
+                {(type.attributes.length > 0 || (expert && type.attributeFlags != null)) && (
                     <>
                         <dt>Metadata says</dt>
-                        <dd>{type.attributes.join(', ')}</dd>
+                        <dd>
+                            {type.attributes.join(', ')}
+                            {expert && type.attributeFlags != null && <span className="small mute mono"> · Class Attributes {type.attributeFlags}</span>}
+                        </dd>
                     </>
                 )}
                 {type.methods !== null && (

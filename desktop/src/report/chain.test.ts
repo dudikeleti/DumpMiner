@@ -7,7 +7,7 @@ type Link = AnalysisReport['links'][number];
 
 const finding = (id: string, ...subjects: string[]) => ({ id, ruleId: `R${id}`, subjects: subjects.map((s) => ({ kind: 'thread', id: s })) });
 
-const report = (findings: ReturnType<typeof finding>[], links: [string, string, Link['relation']][], lead?: string) =>
+const report = (findings: (ReturnType<typeof finding> & Record<string, unknown>)[], links: [string, string, Link['relation']][], lead?: string) =>
     ({
         findings,
         links: links.map(([from, to, relation]) => ({ from, to, relation })),
@@ -37,6 +37,29 @@ describe('causalChain', () => {
             ['F1', null, []],
             ['F2', 'causes', []],
         ]);
+    });
+
+    it('makes one station of two findings a finding leads to in the same way about the same subjects, led by the surer one', () => {
+        // A fragmented heap contributes to an exception in flight and to the unhandled exception: one exception, two rules.
+        const r = report(
+            [
+                { ...finding('F1', '5'), role: 'cause', confidence: 'medium', severity: 'high' },
+                { ...finding('F2', '5'), role: 'cause', confidence: 'high', severity: 'high' },
+                { ...finding('F3', '9'), role: 'cause', confidence: 'high', severity: 'high' },
+            ],
+            [
+                ['F3', 'F1', 'contributes-to'],
+                ['F3', 'F2', 'contributes-to'],
+            ],
+            'F2',
+        );
+        expect(shape(r)).toEqual({
+            stations: [
+                ['F3', null, []],
+                ['F2', 'contributes-to', ['F1']],
+            ],
+            rest: [],
+        });
     });
 
     it('joins an unlinked finding about the same subjects to the station', () => {

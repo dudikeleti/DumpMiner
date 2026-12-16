@@ -22,6 +22,7 @@ import { Experimental } from '../ai/measured';
 import { checkModelsAgain, useAiState, type AiState } from '../ai/model-check';
 import { DEFAULT_OLLAMA_MODEL, modelChoice, settingsProblem, showAiSettings, useAiSettings, type AiSettings } from '../ai/settings';
 import { useExpert } from '../app/expert';
+import { useNames } from '../report/names';
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import type { AnalysisReport, Investigation, InvestigationPlace } from '../host/protocol';
 import { count, plural } from '../report/format';
@@ -88,7 +89,8 @@ export function AskPanel({
         // Once, when the panel opens.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
-    const words = (place: InvestigationPlace | null) => placeWords(place, (id) => findingTitle(report, id));
+    const names = useNames();
+    const words = (place: InvestigationPlace | null) => placeWords(place, names, (id) => findingTitle(report, id));
     // What the next question is about: the place on screen, a place an answer named, or the whole dump.
     const [about, setAbout] = useState<About>({ choice: 'here', named: null });
     const input = useRef<HTMLTextAreaElement>(null);
@@ -266,7 +268,7 @@ function Composer({
                         <RadioField value="here" className="place">
                             <RadioButton>
                                 <span className="mark" aria-hidden="true" />
-                                {placeWords(current)}
+                                {words(current)}
                             </RadioButton>
                         </RadioField>
                     )}
@@ -470,6 +472,7 @@ function readWords(exchange: Exchange): string {
 }
 
 function Steps({ steps, label = 'What the model read' }: { steps: readonly LiveStep[]; label?: string }) {
+    const names = useNames();
     return (
         <ol className="plain steps" aria-label={label}>
             {steps.map((step) => (
@@ -477,7 +480,7 @@ function Steps({ steps, label = 'What the model read' }: { steps: readonly LiveS
                     <span className="step-mark" aria-hidden="true">
                         {step.result === null ? '…' : step.result.error === null ? '✓' : '✗'}
                     </span>{' '}
-                    {stepWords(step.tool, step.arguments)}
+                    {stepWords(step.tool, step.arguments, names)}
                     {step.result === null && <span className="visually-hidden"> (reading)</span>}
                     {step.result?.error != null && <span className="small"> (failed: {step.result.error})</span>}
                     {step.result?.truncated === true && <span className="small mute"> (cut to fit)</span>}
@@ -715,13 +718,14 @@ function KeepInvestigating({
 
 /** What a statement rests on: the results it cites, in words. */
 function Rests({ statement, steps }: { statement: Statement | Answered['summary']; steps: readonly LiveStep[] }) {
+    const names = useNames();
     if (statement.citations.length === 0) {
         return null;
     }
 
     const words = statement.citations.map((id) => {
         const step = steps.find((s) => s.observationId === id);
-        return step === undefined ? id : `${id}, ${stepWords(step.tool, step.arguments).toLowerCase()}`;
+        return step === undefined ? id : `${id}, ${stepWords(step.tool, step.arguments, names).toLowerCase()}`;
     });
     return <span className="small mute rests">(rests on {words.join('; ')})</span>;
 }
