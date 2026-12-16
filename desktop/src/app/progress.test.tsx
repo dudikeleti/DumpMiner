@@ -6,9 +6,9 @@ import type { AnalysisState } from './analysis-session';
 import { DEFAULT_OPTIONS } from './analysis-options';
 import { Checks, Elapsed, runningCheck } from './AnalysisScreen';
 import { elapsed } from '../report/format';
+import { textOf } from '../testing/text';
 
 const catalog = goldenCatalog as unknown as RuleCatalog;
-const textOf = (markup: string) => markup.replace(/<[^>]*>/g, '');
 const done = (ruleId: string) => ({ ruleId, outcome: 'ruled-out', findingIds: [], evidenceIds: [], message: null }) as unknown as RuleRun;
 
 const state = (change: Partial<AnalysisState>): AnalysisState => ({

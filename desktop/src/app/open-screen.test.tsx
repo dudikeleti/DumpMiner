@@ -2,14 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { FULL_DUMP } from '../report/reasons';
 import { OpenScreen, type OpenFailure } from './OpenScreen';
-
-const textOf = (markup: string): string =>
-    markup
-        .replace(/<[^>]*>/g, '')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&#x27;/g, "'")
-        .replace(/&amp;/g, '&');
+import { textOf } from '../testing/text';
 
 const screen = (failure: OpenFailure | null, opening = false) =>
     renderToStaticMarkup(
