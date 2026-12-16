@@ -86,6 +86,79 @@ public sealed class ThreadPoolStateTests
         Assert.SkipWhen(compared == 0, $"No item of {id} calls a method ClrMD cannot read through a fixup precode.");
     }
 
+    /// <summary>
+    /// A heap dump can lack the slot of the method an item will run, as it lacked that of the explicit <c>Execute</c> of a
+    /// typed work item queue on Windows. The type's list then names the method from the metadata of the type, with the
+    /// method descriptor its module maps the token to: without the slot of each method ClrMD reads for an item, the list
+    /// still names that method, by its token and method descriptor.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_method_whose_slot_the_dump_lacks_is_named_from_the_metadata_of_its_type(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipWhen(corpusCase.IsNetFramework, ".NET Framework keeps its queues in other fields, which the reader does not know.");
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        Assert.SkipWhen(session.Dac is null, $"The runtime's library of {id} is not loaded.");
+        WorkQueues queues = Assert.IsType<WorkQueues>(WorkQueues.Read(runtime, TestContext.Current.CancellationToken));
+        Func<ClrType, IEnumerable<TypeMethod>> methods = WorkItemCallback.AllMethods(session);
+
+        int compared = 0;
+        foreach (ClrMethod method in queues.Items.Select(i => WorkItemCallback.Of(i.Item, methods).Method).OfType<ClrMethod>().DistinctBy(m => m.MethodDesc))
+        {
+            if (method.Type is not { } type || session.Dac.SlotsOf(type.MethodTable, type.Methods.Length) is not { } slots)
+            {
+                continue;
+            }
+
+            // Without every slot of the method: a value type's method has a second, that of its unboxing stub.
+            string token = $"0x{method.MetadataToken:x8}";
+            DacSlot[] without = [.. slots.Where(s => s.MethodDesc != method.MethodDesc && !(s.Token == (uint)method.MetadataToken && s.Module == type.Module.Address))];
+            TypeMethod named = Assert.Single(WorkItemCallback.Listed(session, runtime, type, without), m => m.Unread?.MetadataToken == token);
+            // ClrMD names an explicit implementation without the interface; the metadata with it.
+            Assert.True(named.Name == method.Name || named.Name!.EndsWith($".{method.Name}", StringComparison.Ordinal), $"{token} of {type.Name}: the metadata names {named.Name}, ClrMD {method.Name}.");
+            // The module's map holds the method descriptor of a method the runtime loaded, of the type itself, not of a
+            // generic definition. A value type's virtual slot holds the descriptor of its unboxing stub, the map that of
+            // the method: two descriptors of the one method.
+            Assert.True(
+                named.Unread!.MethodDesc is not { } mapped || mapped == Hex.Address(method.MethodDesc)
+                    || (type.IsValueType && session.Dac.MethodName(Convert.ToUInt64(mapped, 16)) is { } name && name == session.Dac.MethodName(method.MethodDesc)),
+                $"{token} of {type.Name}: the map gives {named.Unread.MethodDesc}, the slot {Hex.Address(method.MethodDesc)}.");
+            compared++;
+        }
+
+        Assert.SkipWhen(compared == 0, $"No item of {id} runs a method ClrMD reads.");
+    }
+
+    /// <summary>
+    /// A token names a method in its own module only: a slot ClrMD cannot read takes its name from the type's metadata when
+    /// its method is of the type's module, and not when it is of another, as a base type's method from the core library
+    /// whose token names another method of the type.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_slot_takes_its_name_from_the_metadata_of_its_own_module_only(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipWhen(corpusCase.IsNetFramework, ".NET Framework keeps its queues in other fields, which the reader does not know.");
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        Assert.SkipWhen(session.Dac is null, $"The runtime's library of {id} is not loaded.");
+        WorkQueues queues = Assert.IsType<WorkQueues>(WorkQueues.Read(runtime, TestContext.Current.CancellationToken));
+        ClrType? type = queues.Items.Select(i => i.Item.Type).OfType<ClrType>().FirstOrDefault(t => t.Module.Address != runtime.BaseClassLibrary.Address && WorkItemCallback.Listed(session, runtime, t, []).Any());
+        Assert.SkipWhen(type is null, $"No item of {id} is of a type outside the core library that declares a method.");
+
+        // A method descriptor ClrMD cannot read, and a token the type declares.
+        TypeMethod declared = WorkItemCallback.Listed(session, runtime, type, []).First();
+        uint token = Convert.ToUInt32(declared.Unread!.MetadataToken, 16);
+        const ulong entry = 0x1000;
+        DacSlot Slot(ulong module) => new(0, entry, 8, DacJitKind.Unknown, 0, null, token, module);
+
+        Assert.Equal(entry, Assert.Single(WorkItemCallback.Listed(session, runtime, type, [Slot(type.Module.Address)]), m => m.Unread?.MetadataToken == declared.Unread.MetadataToken).Entry);
+        Assert.Equal(0UL, Assert.Single(WorkItemCallback.Listed(session, runtime, type, [Slot(runtime.BaseClassLibrary.Address)]), m => m.Unread?.MetadataToken == declared.Unread.MetadataToken).Entry);
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void The_pool_threads_are_the_workers_the_runtime_counts_and_each_local_queue_has_its_worker(string id)

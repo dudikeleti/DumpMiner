@@ -62,6 +62,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int GetMethodDescData = 20;
     private const int GetMethodDescPtrFromIP = 21;
     private const int GetMethodDescName = 22;
+    private const int GetMethodDescFromToken = 24;
     private const int GetCodeHeaderData = 26;
     private const int GetMethodTableData = 37;
     private const int GetMethodTableSlot = 38;
@@ -543,6 +544,38 @@ internal sealed unsafe class DacProcess : IDisposable
     }
 
     /// <summary>
+    /// The method descriptor of the method definition <paramref name="token"/> of the module at <paramref name="module"/>,
+    /// from the module's map of its definitions, when it is a method of <paramref name="methodTable"/>; 0 otherwise: when
+    /// the map holds none, as for a method the runtime has not loaded, when the dump lacks it, or when it is the method
+    /// of the generic definition rather than of an instantiation.
+    /// </summary>
+    public ulong MethodDescOf(ulong module, uint token, ulong methodTable)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return 0;
+            }
+
+            try
+            {
+                ulong methodDesc;
+                MethodDescData data;
+                return ((delegate* unmanaged<nint, ulong, uint, ulong*, int>)(*(nint**)sos)[GetMethodDescFromToken])(sos, module, token, &methodDesc) == S_OK && methodDesc != 0
+                    && ((delegate* unmanaged<nint, ulong, ulong, MethodDescData*, uint, nint, uint*, int>)(*(nint**)sos)[GetMethodDescData])(sos, methodDesc, 0, &data, 0, 0, null) == S_OK
+                    && data.MethodTable == methodTable
+                    ? methodDesc
+                    : 0;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
     /// The method descriptor that ClrMD finds for the instruction at <paramref name="address"/>: that of the managed code
     /// the runtime maps there (<paramref name="inCode"/> true), else that of the stub there; 0 when neither is.
     /// </summary>
@@ -964,6 +997,7 @@ internal sealed unsafe class DacProcess : IDisposable
     {
         DacJitKind code = entry != 0 && Header(sos, entry) is { } atEntry ? (DacJitKind)atEntry.JitType : DacJitKind.Unknown;
         ulong nativeCode = 0;
+        ulong module = 0;
         string? name = null;
         if (methodDesc != 0)
         {
@@ -971,6 +1005,7 @@ internal sealed unsafe class DacProcess : IDisposable
             if (((delegate* unmanaged<nint, ulong, ulong, MethodDescData*, uint, nint, uint*, int>)(*(nint**)sos)[GetMethodDescData])(sos, methodDesc, 0, &data, 0, 0, null) == S_OK)
             {
                 nativeCode = data.NativeCodeAddr;
+                module = data.Module;
                 if (code == DacJitKind.Unknown && nativeCode != 0 && Header(sos, nativeCode) is { } atCode)
                 {
                     code = (DacJitKind)atCode.JitType;
@@ -980,7 +1015,7 @@ internal sealed unsafe class DacProcess : IDisposable
             name = NameOf(sos, methodDesc);
         }
 
-        return new DacSlot(slot, entry, methodDesc, code, nativeCode, name, token);
+        return new DacSlot(slot, entry, methodDesc, code, nativeCode, name, token, module);
     }
 
     // The runtime's name of a method, with its parameter types: Namespace.Type.Method(System.String, Int32).
@@ -1109,7 +1144,7 @@ internal sealed unsafe class DacProcess : IDisposable
         public int CatchToken;
     }
 
-    // DacpMethodDescData: whether the method has native code, and where.
+    // DacpMethodDescData: whether the method has native code, where, and the method table and module it belongs to.
     [StructLayout(LayoutKind.Explicit, Size = 0x98)]
     private struct MethodDescData
     {
@@ -1118,6 +1153,12 @@ internal sealed unsafe class DacProcess : IDisposable
 
         [FieldOffset(16)]
         public ulong NativeCodeAddr;
+
+        [FieldOffset(40)]
+        public ulong MethodTable;
+
+        [FieldOffset(48)]
+        public ulong Module;
     }
 
     // DacpJitCodeHeapInfo: the kind, then a loader code heap's address, or a host code heap's start and fill.
@@ -1620,7 +1661,8 @@ internal sealed record DacMethodTable(
 /// <param name="NativeCode">Where the method's native code starts; 0 when it has none.</param>
 /// <param name="Name">The method's name as the library writes it; null when it gives none.</param>
 /// <param name="Token">The method's metadata token, from the library's enumerator of slots (.NET 9 and later); null otherwise.</param>
-internal sealed record DacSlot(uint? Slot, ulong Entry, ulong MethodDesc, DacJitKind Code, ulong NativeCode, string? Name, uint? Token);
+/// <param name="Module">The module of the method, whose metadata the token is of; 0 when the library does not say.</param>
+internal sealed record DacSlot(uint? Slot, ulong Entry, ulong MethodDesc, DacJitKind Code, ulong NativeCode, string? Name, uint? Token, ulong Module = 0);
 
 /// <summary>A version of a method's native code (<c>DacpTieredVersionData</c>).</summary>
 /// <param name="Start">Where the code starts.</param>
