@@ -70,18 +70,29 @@ public sealed class StackReportTests
             Assert.Equal((thread.OSThreadId, Hex.Address(thread.Address)), (report.Thread!.OSThreadId, report.Thread.Address));
             Assert.Equal((all.Length, frames.Length, 0, false), (report.Frames.Total, items.Length, report.Frames.Skip, report.Frames.Truncated));
             Assert.Equal(
-                frames.Select(f => (Hex.Address(f.StackPointer), Hex.Address(f.InstructionPointer), f.Method is { } m ? ClrMapping.Method(m) : null)),
-                items.Zip(frames).Select(p => (p.First.StackPointer, p.First.InstructionPointer, IsDynamic(p.Second) ? null : p.First.Method)));
+                frames.Select(f => (Hex.Address(f.StackPointer), Hex.Address(f.InstructionPointer), f.Method is { } m && !IsDynamic(session, f) ? ClrMapping.Method(m) : null)),
+                items.Zip(frames).Select(p => (p.First.StackPointer, p.First.InstructionPointer, IsDynamic(session, p.Second) ? null : p.First.Method)));
 
-            // ClrMD names no dynamic method, such as the code of a compiled regular expression; the runtime's library
-            // names it as SOS's clrstack does, with its parameter types, and gives its descriptor. Its code is not read.
-            foreach (ThreadFrame item in items.Zip(frames).Where(p => IsDynamic(p.Second)).Select(p => p.First))
+            // ClrMD names no dynamic method, such as the code of a compiled regular expression, or reads it without its
+            // class where the dump holds the runtime's loader heaps whole; the runtime's library names it as SOS's
+            // clrstack does, with its parameter types, and gives its descriptor. Only where ClrMD reads the method is its
+            // code read.
+            foreach ((ThreadFrame item, ClrStackFrame frame) in items.Zip(frames).Where(p => IsDynamic(session, p.Second)))
             {
+                Assert.StartsWith("DynamicClass.", item.Name, StringComparison.Ordinal);
                 Assert.Equal((FrameKind.Managed, null, null), (item.Kind, item.Module, item.Source));
                 Assert.Equal(item.Name, item.Method!.Name);
                 Assert.StartsWith($"{item.Name}(", item.Method.Signature, StringComparison.Ordinal);
-                Assert.NotNull(item.Method.MethodDesc);
-                Assert.True(Assert.Throws<UnknownMethodException>(() => MethodReport.Read(session, Address(item.InstructionPointer))).InDynamicMethod);
+                if (frame.Method is { } read)
+                {
+                    Assert.Equal(Hex.Address(read.MethodDesc), item.Method.MethodDesc);
+                    Assert.NotNull(MethodReport.Read(session, Address(item.InstructionPointer)).Method);
+                }
+                else
+                {
+                    Assert.True(Assert.Throws<UnknownMethodException>(() => MethodReport.Read(session, Address(item.InstructionPointer))).InDynamicMethod);
+                }
+
                 dynamicFrames++;
             }
 
@@ -208,7 +219,9 @@ public sealed class StackReportTests
         Assert.True(dynamicFrames > 0 || corpusCase.Scenario != "regex-backtracking-compiled" || session.Dac is null, $"No frame of {id} runs a dynamic method.");
     }
 
-    private static bool IsDynamic(ClrStackFrame frame) => frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: null };
+    // A frame ClrMD reads no method of, or a method of a class that no metadata defines, which the runtime names DynamicClass.
+    private static bool IsDynamic(DumpSession session, ClrStackFrame frame) =>
+        frame is { Kind: ClrStackFrameKind.ManagedMethod } && (frame.Method is null || StackReport.DynamicMethodAt(session.Dac, frame) is not null);
 
     [Theory]
     [MemberData(nameof(Cases))]
