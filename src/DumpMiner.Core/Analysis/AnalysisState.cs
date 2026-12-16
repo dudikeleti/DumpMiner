@@ -55,7 +55,7 @@ internal sealed class AnalysisState : IDisposable
         Dump = dump;
         HeapState = HeapState.Of(dump);
         Runtime = runtime;
-        _stacks = new(() => new ThreadStacks(runtime, cancellationToken), LazyThreadSafetyMode.None);
+        _stacks = new(() => new ThreadStacks(runtime, Session?.Dac, cancellationToken), LazyThreadSafetyMode.None);
         _locks = new(() => new LockTable(runtime, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);

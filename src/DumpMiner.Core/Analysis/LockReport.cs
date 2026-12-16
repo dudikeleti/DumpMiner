@@ -75,8 +75,9 @@ public sealed record LockReport
         ArgumentNullException.ThrowIfNull(session);
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         OutcomeReason? shortfall = RetainedAnalysis.Shortfall(session);
+        // The locks read what each thread is doing, which names no frame.
         LockTable? table = shortfall is null && session.Runtime is { } runtime
-            ? new LockTable(runtime, new ThreadStacks(runtime, cancellationToken).Activities, cancellationToken)
+            ? new LockTable(runtime, new ThreadStacks(runtime, dac: null, cancellationToken).Activities, cancellationToken)
             : null;
         SyncBlockTable? syncBlocks = table is null ? null : SyncBlockTable.Read(session);
         LockEntry[] locks = [.. table?.Locks.Select(l => l.ToEntry() with { State = LockState.Of(session.Runtime!, syncBlocks!, l) }) ?? []];

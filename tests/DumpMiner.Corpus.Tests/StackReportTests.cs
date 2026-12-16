@@ -30,6 +30,7 @@ public sealed class StackReportTests
         int dynamicFrames = 0;
         ModuleInfo[] modules = [.. dump.Runtime.DataTarget.EnumerateModules()];
         int? protectedObjectsOffset = HeapGraph.ProtectedObjectsOffset(dump.Runtime);
+        ThreadReport threads = ThreadReport.Read(session, TestContext.Current.CancellationToken);
 
         foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
         {
@@ -72,6 +73,14 @@ public sealed class StackReportTests
             Assert.Equal(
                 frames.Select(f => (Hex.Address(f.StackPointer), Hex.Address(f.InstructionPointer), f.Method is { } m && !IsDynamic(session, f) ? ClrMapping.Method(m) : null)),
                 items.Zip(frames).Select(p => (p.First.StackPointer, p.First.InstructionPointer, IsDynamic(session, p.Second) ? null : p.First.Method)));
+
+            // The thread's group, which findings cite, names the frames as its stack does, dynamic methods included, and
+            // the stack's thread row has the group's signature.
+            ThreadGroupEvidence group = Assert.Single(threads.Groups, g => g.Threads.Any(t => t.ManagedThreadId == thread.ManagedThreadId));
+            Assert.Equal(
+                items.Take(ClrMapping.MaxFrames).Select(f => (f.Kind, f.Name, f.Module)),
+                group.Frames.Select(f => (f.Kind, f.Name, f.Module)));
+            Assert.Equal(group.StackSignature, report.ThreadDetails!.StackSignature);
 
             // ClrMD names no dynamic method, such as the code of a compiled regular expression, or reads it without its
             // class where the dump holds the runtime's loader heaps whole; the runtime's library names it as SOS's
