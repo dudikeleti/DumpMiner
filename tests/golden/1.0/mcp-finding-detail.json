@@ -165,6 +165,16 @@
           "awaits": {
             "address": "0x7f8000",
             "type": "System.Threading.Tasks.Task<System.Int32>"
+          },
+          "waitsAt": {
+            "state": 0,
+            "ilOffset": 42,
+            "source": {
+              "file": "Checkout.cs",
+              "line": 41,
+              "column": 13
+            },
+            "sourceNote": null
           }
         },
         {
@@ -175,7 +185,8 @@
           "awaits": {
             "address": "0x7f8000",
             "type": "System.Threading.Tasks.Task<System.Int32>"
-          }
+          },
+          "waitsAt": null
         }
       ]
     }

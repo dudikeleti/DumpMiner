@@ -330,16 +330,23 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     }
 
     /// <summary>
-    /// The evidence with exception messages, and the message given to <c>Environment.FailFast</c>, withheld and each
-    /// stack cut to <paramref name="maxFrames"/> innermost frames.
+    /// The evidence with exception messages, and the message given to <c>Environment.FailFast</c>, withheld, each
+    /// stack cut to <paramref name="maxFrames"/> innermost frames, and the source file of an await reduced to its name
+    /// unless paths are included.
     /// </summary>
     public Evidence Evidence(Evidence evidence, int maxFrames) => evidence switch
     {
         ThreadGroupEvidence group => group with { Frames = Frames(group.Frames, maxFrames) },
         ExceptionEvidence exception => exception with { Exception = Exception(exception.Exception, maxFrames) },
         FatalErrorEvidence { Message: not null } fatal when !includeExceptionMessages => Withheld(fatal),
+        AsyncCallsEvidence calls when !includePaths => calls with { Calls = [.. calls.Calls.Select(Await)] },
         _ => evidence,
     };
+
+    /// <summary>A hung call with the source file of its await reduced to its name, as a frame's is.</summary>
+    private static AsyncCall Await(AsyncCall call) => call.WaitsAt is { Source: { } source } at
+        ? call with { WaitsAt = at with { Source = source with { File = Redaction.FileNameOf(source.File) } } }
+        : call;
 
     /// <summary>
     /// The finding with the message it quotes from the dumped program withheld, such as the message given to

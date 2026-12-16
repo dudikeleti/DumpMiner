@@ -90,6 +90,29 @@ describe('the calls of an async hang', () => {
         expect(text).toContain('CallAwaits0x7f7000Task<int> 0x7f80000x7f9000SemaphoreSlim.TaskNode 0x7fa000');
     });
 
+    it('says where in the source the calls wait: one await for all, each await with its calls, or why it has no line', () => {
+        const [first, second] = calls.calls;
+        if (first?.waitsAt == null || second === undefined) {
+            throw new Error('The golden report changed: E8 lists fewer than 2 calls, or the first has no await.');
+        }
+
+        const say = (listed: typeof calls.calls) => textOf(renderToStaticMarkup(<EvidenceBody evidence={{ ...calls, calls: listed }} />));
+        expect(say([first, { ...second, waitsAt: first.waitsAt }])).toContain('They all wait at the await on line 41 of Checkout.cs.');
+        expect(say([first])).toContain('It waits at the await on line 41 of Checkout.cs.');
+        expect(say([first, second])).toContain(
+            'Where the calls wait: 1 call at the await on line 41 of Checkout.cs, and 1 call at an await whose state could not be read.',
+        );
+        const unread = { ...first.waitsAt, source: null, sourceNote: 'pdb-not-found' as const };
+        expect(say([first, { ...second, waitsAt: unread }])).toContain(
+            'Where the calls wait: 1 call at the await on line 41 of Checkout.cs and 1 call at an await with no line: the PDB of its module, the symbol file that maps code to source lines, was not found where it was built, next to the module or in the symbol cache.',
+        );
+        expect(say([{ ...first, waitsAt: unread }])).toContain('The await it waits at has no line: the PDB of its module');
+        expect(say([{ ...second }])).not.toContain('wait at');
+        expect(say([{ ...first, waitsAt: { ...first.waitsAt, ilOffset: null, source: null, sourceNote: 'no-il-offset' } }])).toContain(
+            'The await it waits at has no line: the code of its state machine could not be read, or holds no store of the state it waits in.',
+        );
+    });
+
     it('leads to every chain of async calls, and gives dumpasync for the first call in the expert view', () => {
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={calls} />))).toContain('Every chain of async calls, with the state of each call and task');
         setExpert(true);
