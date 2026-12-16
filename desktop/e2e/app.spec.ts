@@ -774,7 +774,7 @@ test.describe('on the corpus', () => {
         await address.fill('https://symbols.example.com/');
         await settings.getByRole('button', { name: 'Use this server' }).click();
         await expect(status).toHaveText('In use now: https://symbols.example.com/.');
-        expect(await relay()).toEqual({ args: ['host', '--symbol-server', 'https://symbols.example.com/', ...extra], started: first.started + 1 });
+        expect(await relay()).toEqual({ args: ['host', ...cap, '--symbol-server', 'https://symbols.example.com/', ...extra], started: first.started + 1 });
         await settings.getByRole('button', { name: 'Done' }).click();
 
         await page.getByLabel('Full path of a dump on this machine').fill(dump);
@@ -1470,7 +1470,7 @@ test.describe('on the corpus', () => {
             await expect(page.locator('p.elapsed')).toHaveText(
                 new RegExp(`^Running for \\d+ s\\. Now: ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, for [2-9] s\\.$`),
             );
-            await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+            await analysisEnded(page);
             await expect(page.locator('p.elapsed')).toHaveCount(0);
             // The time limit, then up to 10 seconds for the engine to stop before the host ends it, and some slack for
             // opening the dump and a busy machine.
