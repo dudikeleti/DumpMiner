@@ -106,6 +106,17 @@ public sealed class StackReportTests
                 continue;
             }
 
+            // A thread that throws runs managed code even where its walk shows no .NET method, as on a stack that overflowed
+            // on Windows, which the runtime walks no further than its handler's transition frame: the report says the walk
+            // found no .NET frame, and reads no roots.
+            if (report.RootsNote == StackRootsNote.NoFrames)
+            {
+                Assert.NotNull(thread.CurrentException);
+                Assert.DoesNotContain(items, f => f.Kind == FrameKind.Managed);
+                Assert.All(items, f => Assert.Null(f.Roots));
+                continue;
+            }
+
             // Reading the roots of a thread that throws from managed code crashes the .NET 10 runtime's data access
             // library, here as in the report: such a thread's roots are said to be not read.
             if (report.RootsNote is not null)
