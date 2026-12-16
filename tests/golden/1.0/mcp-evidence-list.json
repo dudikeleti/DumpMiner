@@ -184,7 +184,7 @@
             "state": 0,
             "ilOffset": 42,
             "source": {
-              "file": "<path>",
+              "file": "Checkout.cs",
               "line": 41,
               "column": 13
             },
