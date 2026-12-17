@@ -16,6 +16,11 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
 
 ### Added
 
+- AI help's note on how often it is right names the model it measured, the
+  day, and three lines: with the checks' results, on its own, and false alarms.
+  "Compare the measured models" opens a table of every measured model on the
+  same 37 corpus dumps, strongest first, each score with its 95% range:
+  `qwen3.5:9b` on Ollama and four models of the OpenAI API.
 - The expert view and the JSON of `object` show each field as `dumpobj` does:
   the name as metadata stores it (`<Name>k__BackingField`), the declared type
   of a reference, the declared type's method table and the field's token; GC

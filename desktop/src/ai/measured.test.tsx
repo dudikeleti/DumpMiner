@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import { textOf, wordsOf } from '../testing/text';
-import { byStrength, Experimental, MEASURED, measuredOn, measurementOf, ScoreTable, type Measurement } from './measured';
+import { byStrength, Experimental, likely, MEASURED, measuredOn, measurementOf, ScoreTable, type Measurement } from './measured';
 import { DEFAULT_SETTINGS, setAiSettings } from './settings';
 
 const QWEN: Measurement = {
@@ -69,11 +69,27 @@ describe('how often a model is right', () => {
         expect(text).toContain('25 dumps with a known problem and 17 with none or built to mislead');
         const rows = [...markup.matchAll(/<tr[^>]*>.*?<\/tr>/g)].map((m) => wordsOf(m[0]));
         expect(rows[0]).toContain('Model With the checks On its own False alarms Measured');
-        expect(rows[1]).toContain('big-model OpenAI, a service on the internet 25 of 25 (100%) 15 of 25 (60%) 2 of 17 (12%) 17 December 2026');
-        expect(rows[2]).toContain('qwen3.5:9b your choice Ollama, on this machine 24 of 25 (96%) 8 of 25 (32%) 6 of 17 (35%) 13 December 2026');
-        expect(rows[3]).toContain('small-model OpenAI, a service on the internet not measured 5 of 25 (20%)');
+        expect(rows[1]).toContain(
+            'big-model OpenAI, a service on the internet 25 of 25 (100%) likely 87–100% 15 of 25 (60%) likely 41–77% 2 of 17 (12%) likely 3–34% 17 December 2026',
+        );
+        expect(rows[2]).toContain('qwen3.5:9b your choice Ollama, on this machine 24 of 25 (96%) likely 80–99% 8 of 25 (32%) likely 17–52%');
+        expect(rows[3]).toContain('small-model OpenAI, a service on the internet not measured 5 of 25 (20%) likely 9–39%');
         expect(markup).toContain('class="yours"');
         expect(text).toContain('False alarms Dumps with no problem, or built to be mistaken for one, where on its own it named a problem that is not there.');
+    });
+
+    it('gives the range that likely holds the true rate, as the accuracy workflow reports it', () => {
+        const percent = (count: number, of: number) => likely({ count, of }).map((x) => Math.round(x * 100));
+        expect(percent(15, 25)).toEqual([41, 77]);
+        expect(percent(5, 25)).toEqual([9, 39]);
+        expect(percent(0, 12)).toEqual([0, 24]);
+        expect(percent(2, 12)).toEqual([5, 45]);
+        expect(percent(0, 0)).toEqual([0, 100]);
+    });
+
+    it('measured every model on the same dumps, so that the table compares like with like', () => {
+        const sets = new Set(MEASURED.map((m) => `${String(m.onItsOwn.of)} ${String(m.falseAlarms.of)} ${String(m.withChecks?.of ?? m.onItsOwn.of)}`));
+        expect([...sets]).toHaveLength(1);
     });
 
     it('keeps the measured numbers of the latest run of each model', () => {

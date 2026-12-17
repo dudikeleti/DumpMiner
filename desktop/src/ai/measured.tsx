@@ -31,14 +31,36 @@ export const MEASURED: readonly Measurement[] = [
     {
         model: 'qwen3.5:9b',
         place: 'ollama',
-        date: '2026-12-13',
+        date: '2026-12-17',
         withChecks: { count: 24, of: 25 },
-        onItsOwn: { count: 8, of: 25 },
-        falseAlarms: { count: 6, of: 17 },
+        onItsOwn: { count: 7, of: 25 },
+        falseAlarms: { count: 2, of: 12 },
     },
+    { model: 'gpt-6.2-sol', place: 'openai', date: '2026-12-17', withChecks: null, onItsOwn: { count: 15, of: 25 }, falseAlarms: { count: 2, of: 12 } },
+    { model: 'gpt-6-luna', place: 'openai', date: '2026-12-17', withChecks: null, onItsOwn: { count: 14, of: 25 }, falseAlarms: { count: 0, of: 12 } },
+    { model: 'gpt-6.1-terra', place: 'openai', date: '2026-12-17', withChecks: null, onItsOwn: { count: 12, of: 25 }, falseAlarms: { count: 0, of: 12 } },
+    { model: 'gpt-5.4-nano', place: 'openai', date: '2026-12-17', withChecks: null, onItsOwn: { count: 5, of: 25 }, falseAlarms: { count: 3, of: 12 } },
 ];
 
 const share = (score: Score): number => (score.of === 0 ? 0 : score.count / score.of);
+
+/**
+ * The range that likely holds the model's true rate, from the dumps it was measured on: the 95% Wilson score
+ * interval, as the accuracy workflow reports it. With tens of dumps the range is wide, so close scores may not differ.
+ */
+export function likely(score: Score): readonly [number, number] {
+    if (score.of === 0) {
+        return [0, 1];
+    }
+
+    const z2 = 1.96 * 1.96;
+    const n = score.of;
+    const p = score.count / n;
+    const centre = (p + z2 / (2 * n)) / (1 + z2 / n);
+    const half = (1.96 * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n))) / (1 + z2 / n);
+    return [Math.max(0, centre - half), Math.min(1, centre + half)];
+}
+
 const NONE: Score = { count: 0, of: 0 };
 
 /** The measured models, the one that found the most problems on its own first: that measures its own investigation. */
@@ -209,15 +231,24 @@ export function ScoreTable({ measured, yours }: { measured: readonly Measurement
                 </dd>
                 <dt>False alarms</dt>
                 <dd>Dumps with no problem, or built to be mistaken for one, where on its own it named a problem that is not there. Fewer is better.</dd>
+                <dt>Likely</dt>
+                <dd>
+                    The range that holds the model&apos;s true rate, 95 times in 100, given how few dumps it was measured on. Where two models&apos; ranges
+                    overlap, the order between them may not hold on other dumps.
+                </dd>
             </dl>
         </>
     );
 }
 
 function ScoreCell({ score }: { score: Score }) {
+    const [low, high] = likely(score);
     return (
         <>
             {score.count} of {score.of} <span className="mute">({Math.round(share(score) * 100)}%)</span>
+            <span className="likely mute">
+                likely {Math.round(low * 100)}&ndash;{Math.round(high * 100)}%
+            </span>
         </>
     );
 }

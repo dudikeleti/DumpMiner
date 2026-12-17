@@ -29,9 +29,9 @@ own hypotheses, use [`dumpminer investigate`](investigate.md).
 By default `explain` uses [Ollama](https://ollama.com) on this machine, so
 nothing leaves it, unless `OLLAMA_HOST` or `DUMPMINER_AI_ENDPOINT` points to
 another machine. Download the default model once with `ollama pull qwen3.5:9b`,
-or name another one with `--model`. The default may change once accuracy is
-measured per model on the labelled corpus. Before it asks, `explain` names the
-model and the endpoint on standard error.
+or name another one with `--model`. [Measured results](investigate.md#measured-results)
+compares the models measured on the labelled corpus. Before it asks, `explain`
+names the model and the endpoint on standard error.
 
 Any service with an OpenAI-compatible chat API works with `--provider openai`.
 The API key is read from an environment variable, never from the command line.

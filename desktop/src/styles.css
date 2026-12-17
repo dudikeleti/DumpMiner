@@ -1002,6 +1002,12 @@ table.scores .where {
     font-size: var(--fs-1);
 }
 
+/* The range that likely holds a score's true rate, under the score. */
+table.scores .likely {
+    display: block;
+    font-size: var(--fs-1);
+}
+
 table.scores tr.yours > th {
     border-inline-start: 3px solid var(--claim);
 }
