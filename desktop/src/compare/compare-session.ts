@@ -1,6 +1,5 @@
 import { HostError, type HostClient } from '../host/client';
 import type { DiffReport, DumpFolder, DumpSummary } from '../host/protocol';
-import { FULL_DUMP, reasonText } from '../report/reasons';
 
 /** Most dumps one comparison takes: as many as the host keeps open by default, the dump of the report included. */
 export const MAX_DUMPS = 8;
@@ -108,26 +107,6 @@ export interface CompareFailure {
     readonly hint: string | null;
 }
 
-/**
- * Why the engine would leave a dump out of a comparison, as a clause, with what helps; null when it would compare it.
- * As the engine's census decides: the first runtime that opened, and a heap whose walk sees every object and reference.
- * Only an open dump tells: neither its format nor its size says how much of the heap it holds.
- */
-export function notComparable(dump: DumpSummary): CompareFailure | null {
-    const runtime = dump.runtimes.find((r) => r.error === null);
-    if (runtime === undefined) {
-        return { message: reasonText('no-runtime'), hint: null };
-    }
-
-    if (runtime.managedHeapWalkable === true) {
-        return null;
-    }
-
-    return runtime.managedHeapCoverage === 1
-        ? { message: 'the dump was written during a garbage collection, so a heap walk can miss objects', hint: 'Take the dump again.' }
-        : { message: `${reasonText('heap-not-in-dump')}, so a heap walk can miss objects`, hint: FULL_DUMP };
-}
-
 /** `opening`: a dump being added is opening; `comparing`: the host measures each heap. */
 export type ComparePhase = 'idle' | 'opening' | 'comparing';
 
@@ -149,7 +128,7 @@ export interface CompareState {
     readonly beside: DumpFolder | null;
     /** Why the folder could not be listed. */
     readonly besideError: CompareFailure | null;
-    /** The dumps that were not added because they cannot be compared, by path, with why (see `notComparable`). */
+    /** The dumps not added because `diff` would leave them out, by path: why, as a clause, and what helps. */
     readonly cannotCompare: ReadonlyMap<string, CompareFailure>;
 }
 
@@ -248,7 +227,7 @@ export class CompareSession {
             dumps: [...this.#state.dumps, { path, handle: null, own: false, capturedAt: null, app: null, modifiedAt: this.#fileTime(path) }],
         });
         try {
-            const { handle, info } = await this.#client.open(path);
+            const { handle, info, notCompared } = await this.#client.open(path);
             if (this.#closed) {
                 await this.#client.close(handle).catch(() => undefined);
                 return;
@@ -264,9 +243,9 @@ export class CompareSession {
                 return;
             }
 
-            // The engine would only say so once asked to compare; the list keeps none it would leave out.
-            const why = notComparable(info.dump);
-            if (why !== null) {
+            // Only an open dump says how much of its heap it holds; the list keeps none the comparison would leave out.
+            if (notCompared !== null) {
+                const why = { message: notCompared.because, hint: notCompared.remedy };
                 await this.#client.close(handle).catch(() => undefined);
                 // A dump the folder offers says why where it is offered; one added by its path, here.
                 const offered = this.#state.beside?.dumps.some((file) => file.path === path) === true;

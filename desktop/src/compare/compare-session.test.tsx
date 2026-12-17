@@ -1,26 +1,30 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HostError, type HostClient } from '../host/client';
-import type { DiffReport, DumpFolder, OpenResult } from '../host/protocol';
+import type { CompareShortfall, DiffReport, DumpFolder, OpenResult } from '../host/protocol';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { when } from '../report/format';
-import { FULL_DUMP } from '../report/reasons';
+import { FULL_DUMP_COMMAND } from '../report/reasons';
 import { wordsOf } from '../testing/text';
-import { CompareSession, MAX_DUMPS, TOP, againstFileTimes, againstTime, apps, notComparable, type DumpOrigin } from './compare-session';
+import { CompareSession, MAX_DUMPS, TOP, againstFileTimes, againstTime, apps, type DumpOrigin } from './compare-session';
 import { CompareView } from './CompareView';
 
 const report = { status: 'complete', verdict: { kind: 'growth', text: 'Grew.' } } as unknown as DiffReport;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** A runtime of a dump as the host describes it: whether it opened, and how much of its heap the dump holds. */
-const runtime = (managedHeapCoverage: number | null, managedHeapWalkable: boolean | null, error: string | null = null) => ({
-    error,
-    managedHeapCoverage,
-    managedHeapWalkable,
-});
+/** What the host returns for an open dump: its handle, where it came from as far as the dump records it, and why `diff` would leave it out. */
+const opened = (
+    handle: string,
+    capturedAt: string | null = null,
+    entryAssembly: string | null = null,
+    notCompared: CompareShortfall | null = null,
+): OpenResult => ({ handle, info: { schemaVersion: '1.0', dump: { capturedAt, entryAssembly } }, notCompared }) as unknown as OpenResult;
 
-/** What the host returns for an open dump: its handle, where it came from as far as the dump records it, and its heap. */
-const opened = (handle: string, capturedAt: string | null = null, entryAssembly: string | null = null, runtimes = [runtime(1, true)]): OpenResult =>
-    ({ handle, info: { schemaVersion: '1.0', dump: { capturedAt, entryAssembly, runtimes } } }) as unknown as OpenResult;
+/** What the host says of a minidump, as the engine's census says it. */
+const heapNotInDump: CompareShortfall = {
+    reason: 'heap-not-in-dump',
+    because: 'the dump does not hold the whole managed heap, so a heap walk can miss objects',
+    remedy: `To compare it, take a full dump: ${FULL_DUMP_COMMAND}, or on Windows procdump -ma <pid> or Task Manager's Create dump file.`,
+};
 
 /** The folder of the report's dump: the dump itself, then each other dump with when its file was written. */
 const folder = (others: Record<string, string>): DumpFolder => ({
@@ -217,27 +221,8 @@ describe('CompareSession', () => {
         expect(session.getSnapshot().addError?.message).toBe(`At most ${String(MAX_DUMPS)} dumps can be compared at once.`);
     });
 
-    it('says why the engine would leave a dump out of a comparison, as its census decides', () => {
-        const summary = (...runtimes: ReturnType<typeof runtime>[]) => ({ runtimes }) as unknown as Parameters<typeof notComparable>[0];
-        expect(notComparable(summary(runtime(1, true)))).toBeNull();
-        // Only the first runtime that opened counts, as in the engine.
-        expect(notComparable(summary(runtime(null, null, 'No DAC.'), runtime(1, true)))).toBeNull();
-        expect(notComparable(summary(runtime(0.04, false)))).toEqual({
-            message: 'the dump does not hold the whole managed heap, so a heap walk can miss objects',
-            hint: FULL_DUMP,
-        });
-        expect(notComparable(summary(runtime(1, false)))).toEqual({
-            message: 'the dump was written during a garbage collection, so a heap walk can miss objects',
-            hint: 'Take the dump again.',
-        });
-        expect(notComparable(summary(runtime(null, null, 'No DAC.')))).toEqual({
-            message: 'DumpMiner could not read the .NET runtime in the dump',
-            hint: null,
-        });
-    });
-
-    it('does not add a dump whose heap it cannot compare, closes it, and marks it where the folder offers it', async () => {
-        const mini = (path: string) => Promise.resolve(opened(`h-${path}`, null, null, path.includes('mini') ? [runtime(0.04, false)] : undefined));
+    it('does not add a dump the comparison would leave out, closes it, and marks it where the folder offers it', async () => {
+        const mini = (path: string) => Promise.resolve(opened(`h-${path}`, null, null, path.includes('mini') ? heapNotInDump : null));
         const { client, session } = fake(mini, null, () => Promise.resolve(folder({ '/d/dump.mini.dmp': '2026-12-11T04:00:00Z' })));
         await tick();
         await session.add('/d/dump.mini.dmp');
@@ -249,7 +234,7 @@ describe('CompareSession', () => {
         expect(shown).toContain(
             `dump.mini.dmp · file written ${when('2026-12-11T04:00:00Z')} · 100 bytes · cannot be compared: the dump does not hold the whole managed heap, so a heap walk can miss objects.`,
         );
-        expect(shown.split(FULL_DUMP)).toHaveLength(2);
+        expect(shown.split(heapNotInDump.remedy ?? '')).toHaveLength(2);
         expect(renderToStaticMarkup(<CompareView session={session} />)).not.toContain('aria-label="Add dump.mini.dmp"');
 
         // Added by its path, the same dump from elsewhere says why where the path was typed.
@@ -257,7 +242,7 @@ describe('CompareSession', () => {
         expect(session.getSnapshot().addError).toEqual({
             path: '/e/other.mini.dmp',
             message: 'It cannot be compared: the dump does not hold the whole managed heap, so a heap walk can miss objects.',
-            hint: FULL_DUMP,
+            hint: heapNotInDump.remedy,
         });
         expect(handles(session)).toEqual(['h-own']);
         expect(session.canCompare).toBe(false);

@@ -203,7 +203,7 @@ internal static class VerdictBuilder
                     .Select(static r => r.ReasonCode ?? throw new UnreachableException("The runner gives every inconclusive rule a reason."))
                     .Distinct()];
                 clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} checks could not decide, so {(inconclusive == 1 ? "its problem" : "their problems")} may be present, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
-                remedies.AddRange(shortfalls.Select(heap.Remedy).OfType<string>().Distinct());
+                remedies.AddRange(shortfalls.Select(s => heap.Remedy(s, "To check them")).OfType<string>().Distinct());
             }
 
             // A check that does not read the runtime never looked, so its problem is not ruled out; another dump cannot help.

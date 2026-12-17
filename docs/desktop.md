@@ -115,11 +115,11 @@ taken, so dumps listed by name are compared only once the user moves one or
 confirms the order. The list also says when the dumps are
 of different apps. Each added dump opens in an engine of its own when it is
 added, so a path that is no dump is refused at once; it closes when it is removed or the report is left.
-Only an open dump says how much of its heap it holds, so a dump the comparison
-would leave out, one that does not hold the whole managed heap, such as a
-minidump, or was written during a garbage collection, is closed again at once
-and not listed: where the folder offers it, it says there why it cannot be
-compared and what helps, in place of its button. The
+Only an open dump says how much of its heap it holds, so a dump that `diff`
+would leave out (the `notCompared` of `open`), one that does not hold the whole
+managed heap, such as a minidump, or was written during a garbage collection,
+is closed again at once and not listed: where the folder offers it, it says
+there why it cannot be compared and what helps, in place of its button. The
 result leads with the diff's verdict, gives each dump its letter and live heap,
 then draws each chain of owners that grew from each dump to the next, which says
 what keeps the growth alive, and then each type that did, as a small chart of its number of objects, or on a switch its bytes, in each
@@ -449,9 +449,9 @@ whose `protocolVersion` is not the one the page was built for.
 
 | Method | Parameters | Result |
 |---|---|---|
-| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`20`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
+| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`21`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
 | `rules` | none | The [rule catalog](../schemas/1.0/rule-catalog.schema.json) of `dumpminer rules --json`. |
-| `open` | `path`: the full path of the dump on this machine | `handle`, which names the dump in later requests, and `info`, the [dump information](../schemas/1.0/dump-info.schema.json) of `dumpminer info --json`. Opening a dump that is open returns its handle. The host finds the dump's DAC as `dumpminer analyze` does, with the options it was started with; the page cannot name a DAC, because a DAC is native code that the engine loads. |
+| `open` | `path`: the full path of the dump on this machine | `handle`, which names the dump in later requests; `info`, the [dump information](../schemas/1.0/dump-info.schema.json) of `dumpminer info --json`; and `notCompared`, why `diff` would leave the dump out, known as it opens (`reason`, as `diff`'s `reasonCode`: `no-runtime` or `heap-not-in-dump`; `because`, a clause; `remedy`, a sentence or null), or null when `diff` would compare it. Opening a dump that is open returns its handle. The host finds the dump's DAC as `dumpminer analyze` does, with the options it was started with; the page cannot name a DAC, because a DAC is native code that the engine loads. |
 | `analyze` | `handle`, and optionally `rules` (IDs), `maxCost` (`stacks` or `heap`), `timeLimitSeconds` | The [analysis report](analysis-report.md). It is partial when the analysis was cancelled, ran out of time, or its engine crashed. Rules stopped by `$/cancelRequest` have the outcome `cancelled`; rules cut off by the time limit or a crash also say why in `reasonCode` (`time-limit` or `engine-crashed`). |
 | `diff` | `handles`: two or more open dumps of one process, oldest first, each once and at most as many as the host keeps open; optionally `owners` (default `true`), `minBytes`, `minCount` and `top`, with the defaults of `dumpminer diff` | The [diff report](../schemas/1.0/diff-report.schema.json) of `dumpminer diff --json`. Each dump's engine measures its heap after that dump's earlier requests, and the engines work at the same time. |
 | `explain` | `handle`; optionally `question` (at most 2,000 characters), `findingIds`, `includeExceptionMessages`, `includePaths`, `provider`, `model`, `endpoint`, with the defaults of `dumpminer explain`, and `send` (default `false`) | The [explanation](../schemas/1.0/explanation.schema.json) of `dumpminer explain --json` of the report that the dump's last `analyze` returned, a stopped or partial one too. Without `send` it is what `--dry-run` writes: what would be sent, with nothing sent. The host sends only to a model on this machine or to https://api.openai.com, and reads API keys and its AI defaults from its own environment, as the command-line tool does; no request carries a key. It needs no engine, so it does not wait for the dump's other requests. A model that cannot answer gives an explanation with the status `failed` and the reason in `error`, not a JSON-RPC error. |
@@ -634,9 +634,9 @@ not limited, and so is progress everywhere.
 ```console
 $ dumpminer host
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"20","schemaVersion":"1.0","methods":["initialize","rules","open","analyze","diff","explain","ask","models","pullModel","saveModules","saveObject","saveMemory","dumpsBeside","dumpsIn","reproduce","close","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","compare-objects","stack","method","decompile","metadata","roots","referrers","retained","whatif","memory","runtime","whatis","read-memory"]}}
+{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"21","schemaVersion":"1.0","methods":["initialize","rules","open","analyze","diff","explain","ask","models","pullModel","saveModules","saveObject","saveMemory","dumpsBeside","dumpsIn","reproduce","close","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","compare-objects","stack","method","decompile","metadata","roots","referrers","retained","whatif","memory","runtime","whatis","read-memory"]}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"path":"/dumps/app.dmp"}}
-{"jsonrpc":"2.0","id":2,"result":{"handle":"k2xq-1","info":{"schemaVersion":"1.0","dump":{...}}}}
+{"jsonrpc":"2.0","id":2,"result":{"handle":"k2xq-1","info":{"schemaVersion":"1.0","dump":{...}},"notCompared":null}}
 ```
 
 `dumpminer host` takes the command-line tool's `--offline`, `--symbol-server`,
