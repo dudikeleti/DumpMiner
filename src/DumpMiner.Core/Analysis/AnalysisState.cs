@@ -30,6 +30,7 @@ internal sealed class AnalysisState : IDisposable
     private readonly Lazy<DumpMemoryMap?> _memoryMap;
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
     private readonly HeapMeasurements? _shared;
+    private SourceLines? _sources;
 
     public AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
         : this(dump, runtime, synchronizationContexts: null, cancellationToken)
@@ -102,6 +103,7 @@ internal sealed class AnalysisState : IDisposable
     /// <summary>
     /// The exception a live thread is throwing, as one evidence instance however many rules cite it: the one the runtime
     /// marked unhandled, else the thread's last thrown exception, which a handler that ran after the mark may have replaced.
+    /// It says where the thread caught the exception, when the dump shows that.
     /// </summary>
     public ExceptionEvidence? ExceptionOf(ClrThread thread)
     {
@@ -126,6 +128,7 @@ internal sealed class AnalysisState : IDisposable
             Title = string.Create(CultureInfo.InvariantCulture, $"{detail.Type} on thread {threadRef.ManagedThreadId}"),
             Thread = threadRef,
             Exception = detail,
+            CaughtBy = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, _sources ??= new SourceLines(session)) : null,
         };
         _exceptions.Add(thread.Address, evidence);
         return evidence;
@@ -168,6 +171,7 @@ internal sealed class AnalysisState : IDisposable
 
     public void Dispose()
     {
+        _sources?.Dispose();
         if (_shared is null && _dominators.IsValueCreated)
         {
             _dominators.Value.Dispose();

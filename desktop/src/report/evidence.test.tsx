@@ -269,9 +269,11 @@ describe('a counter', () => {
     it('shows its value only when its title does not say it, and never its machine name', () => {
         expect(hasBody(counter)).toBe(true);
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toBe('64.0\u00a0MiB');
-        const said = { ...counter, title: '64.0\u00a0MiB in Shop.Cache' };
+        // As the engine writes it, with a plain space before the unit.
+        const said = { ...counter, title: '64.0 MiB in Shop.Cache' };
         expect(hasBody(said)).toBe(false);
         expect(renderToStaticMarkup(<EvidenceBody evidence={said} />)).toBe('');
+        expect(hasBody({ ...counter, title: '64.0\u00a0MiB in Shop.Cache' })).toBe(false);
     });
 
     it('takes its value as said only as a whole number of the title, not as part of another', () => {
