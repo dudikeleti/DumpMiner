@@ -16,6 +16,7 @@ import {
     cliJson,
     corpus,
     corpusCases,
+    corpusDump,
     emulateScheme,
     everyDump,
     expectAccessible,
@@ -138,7 +139,7 @@ function catalogWithCli(): CliCatalog {
 const helpText = (markdown: string | null): string => (markdown ?? '').replace(/`/g, '').replace(/^- /gm, '').replace(/\s+/g, '');
 
 interface CliDiff {
-    dumps: { dump: { capturedAt: string | null } }[];
+    dumps: { dump: { capturedAt: string | null }; compared: boolean; reasonCode: string | null; note: string | null }[];
     status: string;
     verdict: { kind: string; text: string };
     types: { items: { type: string; growing: boolean; bytes: (number | null)[]; counts: (number | null)[] }[] };
@@ -1417,6 +1418,35 @@ test.describe('on the corpus', () => {
         await choose(panel.getByRole('radiogroup', { name: 'Show what grew as' }), 'Graph');
         await panel.getByRole('list', { name: 'Types that grew' }).getByRole('link', { name: 'TileWidget', exact: true }).click();
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText('TileWidget');
+    });
+
+    test('deadlock.net11.0: a dump of the folder that does not hold the whole heap is not added to compare, and says why, as the command-line tool leaves it out', async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const mini = join(corpus ?? '', 'deadlock.net11.0', 'dump.mini.dmp');
+        test.skip(!existsSync(mini), 'The corpus has no minidump of the deadlock.');
+        const [cli] = await Promise.all([cliJson<CliDiff>('diff', dump, mini), analyze(page, dump)]);
+        // The tool opens it only to leave it out: its heap is not whole.
+        expect(cli.dumps.map((d) => [d.compared, d.reasonCode])).toEqual([
+            [true, null],
+            [false, 'heap-not-in-dump'],
+        ]);
+        // The page says why and what helps in the tool's words.
+        const [, because = '', remedy = ''] = /^It was not compared because (.+?)\. (.+)$/.exec(cli.dumps.at(1)?.note ?? '') ?? [];
+        expect([because, remedy]).toEqual([expect.stringContaining('whole managed heap'), expect.stringContaining('full dump')]);
+
+        await page.getByRole('tab', { name: 'Compare' }).click();
+        const panel = page.getByRole('tabpanel', { name: 'Compare' });
+        const beside = panel.locator('section.beside');
+        await beside.getByRole('button', { name: 'Add dump.mini.dmp' }).click();
+        await expect(beside.getByRole('listitem').filter({ hasText: 'dump.mini.dmp' })).toContainText(`cannot be compared: ${because}.`);
+        await expect(beside.getByRole('button', { name: 'Add dump.mini.dmp' })).toHaveCount(0);
+        await expect(beside).toContainText(remedy);
+        await expect(panel.locator('.dump-item')).toHaveCount(1);
+        await expect(panel.getByRole('button', { name: 'Compare dumps' })).toBeDisabled();
+        await expect(panel.getByRole('alert')).toHaveCount(0);
+        await expectAccessible(page);
     });
 
     test('deadlock.net11.0 cut short: the page says the dump was not analysed and why, as the command-line tool does', async ({ page }, testInfo) => {
