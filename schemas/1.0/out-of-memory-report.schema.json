@@ -470,11 +470,14 @@
             "x-dumpminer-open": true
           },
           "largeObjectHeap": {
-            "description": "Whether the allocation was for the large object heap (SOS: LOH) rather than the small object heap (SOH).",
-            "type": "boolean"
+            "description": "Whether the allocation was for the large object heap (SOS: LOH) rather than the small object heap (SOH); null when the runtime did not record it, which it records only with a failure to get memory, so whenever Failure is none. An allocation of 85,000 bytes or more is then for the large object heap, unless it is a pinned array (the pinned object heap) or the GCLOHThreshold setting raised that size.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "allocationBytes": {
-            "description": "Size in bytes of the allocation that failed.",
+            "description": "Size in bytes of the allocation that failed. For the reason budget the runtime records half of generation 0's smallest budget instead, so the size asked for is not known.",
             "type": "integer"
           },
           "failureBytes": {
