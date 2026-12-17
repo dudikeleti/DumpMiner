@@ -96,11 +96,12 @@ export function Report({
             )}
             <ReportWords
                 words={[
-                    ...(report.verdict.kind === 'inconclusive'
-                        ? ['Inconclusive']
-                        : sentenceSaysKind(report.verdict.kind)
-                          ? []
-                          : [verdictKind(report, options)]),
+                    // A verdict whose sentence says its kind shows the word only when the sentence starts with it, as one with no lead does.
+                    ...(sentenceSaysKind(report.verdict.kind)
+                        ? report.verdict.text.startsWith(`${kindLabel(report.verdict.kind)}.`)
+                            ? [kindLabel(report.verdict.kind)]
+                            : []
+                        : [verdictKind(report, options)]),
                     ...stations.flatMap(({ finding, via }) => [
                         findingLabel(finding, finding.id === lead?.id, via !== null),
                         `${finding.confidence} confidence`,
