@@ -34,6 +34,19 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   `clrmodules -v` prints them; segments show exact sizes and where each part
   ends. Type names are written in full in the expert view and as C# writes them
   in the plain view.
+- The JSON of `object` gives an array's element method table and where each
+  struct element is held, as `dumparray` prints them, and the expert view offers
+  `dumpvc` with them. The JSON of `diff` also gives its verdict with exact byte
+  counts (`exactText`), which the expert view shows.
+- An object's memory layout: the JSON of `object` and MCP's `get_object` say
+  where each part of the object lies, from the header word in front of it, with
+  its bytes (withheld from MCP unless it includes object contents), and the
+  desktop app draws it, byte by byte, with the header word bit by bit as the
+  runtime that wrote the dump lays it out. A reference on a thread's stack that
+  points inside an object, as a `ref` or a `Span<T>` does, has the address it
+  holds (`interiorAddress` in `stack` and `roots`), and the desktop app opens
+  the layout with that byte marked, from the stack or from an address typed in
+  the palette.
 - Analysis rules, each with a stable ID, run by `dumpminer analyze` and every
   other front end, and listed by `dumpminer rules` (`docs/rules/README.md`):
   - Threads, locks and exceptions: exception in flight (DM0001), unhandled
@@ -46,6 +59,16 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     finalization queue backlog (DM0103), fragmented large object heap (DM0104),
     timer leak (DM0105), HttpClient created per use (DM0106).
   - The process's memory: native memory outside the runtime (DM0200).
+  - Crashes: fatal error (DM0013), a stack overflow, a call to
+    `Environment.FailFast` or a crash in native code. A native crash names the
+    address the faulting instruction accessed and why it could not (from a
+    Linux core's signal information or a minidump's access violation record),
+    and the module and exported function where it faulted, read where the
+    thread's signal frame or exception dispatch says it was interrupted; it
+    says when a crash in the runtime's own code happened during a garbage
+    collection, which most often means a damaged managed heap, and quotes the
+    message glibc recorded when it aborted, such as for a double free.
+    `SIGBUS` counts as a crash.
 - The analysis report: a verdict, findings with their severity, confidence and
   links to the evidence (threads, stacks, objects, GC roots), and the outcome of
   every rule, with the problems ruled out and the checks that could not decide.

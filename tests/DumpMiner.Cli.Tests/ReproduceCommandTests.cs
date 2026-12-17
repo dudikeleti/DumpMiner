@@ -54,6 +54,10 @@ public sealed class ReproduceCommandTests
         Assert.Equal(Apply, failing.Thrown.Frames[^1]);
         Assert.All(report.Frames.Skip(1), f => Assert.Equal(RerunOutcome.NotRun, f.Outcome));
         Assert.Contains(report.Program, a => a is { Name: "DumpMiner.Corpus", Source: ProgramAssemblySource.File });
+
+        // The rerun sets the addresses its objects hold to zero: said once, naming every type, not once for each.
+        string zeroed = Assert.Single(report.Notes, n => n.Contains("set to zero", StringComparison.Ordinal));
+        Assert.Contains("IntPtr", zeroed, StringComparison.Ordinal);
     }
 
     [Fact]

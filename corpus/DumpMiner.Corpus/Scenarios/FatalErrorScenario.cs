@@ -113,6 +113,9 @@ internal sealed partial class FatalErrorScenario : Scenario
                 // SIGSEGV on Linux; an access violation on Windows.
                 ["signal"] = OperatingSystem.IsWindows() ? null : 11,
                 ["exceptionCode"] = OperatingSystem.IsWindows() ? "0xc0000005" : null,
+                // memset writes the null pointer it was given first, in the C library, whose signal frame a Linux core keeps.
+                ["faultAddress"] = "0x0",
+                ["faultModule"] = OperatingSystem.IsLinux() ? "libc.so.6" : null,
             }),
         };
 

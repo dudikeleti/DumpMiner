@@ -372,7 +372,8 @@ describe('The Ask AI panel', () => {
 
     it('asks for a model before anything else, while AI help is off', () => {
         const { text } = render(new AskSession(host().client, 'h-1'));
-        expect(text).toContain('Turn on AI help and choose a model first.');
+        expect(text).toContain('AI help is off. A language model answers');
+        expect(text).toContain('Turn it on and choose a model first.');
         expect(text).toContain('Set up AI help');
         expect(text).not.toContain('Suggested');
     });

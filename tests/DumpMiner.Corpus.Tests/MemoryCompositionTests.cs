@@ -109,6 +109,7 @@ public sealed class MemoryCompositionTests
         Assert.NotNull(report.Note);
         Assert.Null(report.Totals.CommittedBytes);
         Assert.Null(Category(report, MemoryCategory.NativeUnclaimed).Bytes);
+        Assert.Null(report.NativeShare);
 
         // The GC's own records still give the generations.
         Assert.NotNull(Category(report, MemoryCategory.Gen0).Bytes);
@@ -129,6 +130,20 @@ public sealed class MemoryCompositionTests
         bool labelled = corpusCase.Expected.Any(static f => f.Problem == "native-memory");
         Assert.Equal(labelled ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome);
         Assert.Equal(labelled ? 1 : 0, report.Findings.Count);
+
+        // The memory report gives the finding's share, which differs from native memory's share of the committed memory.
+        NativeShare share = Measure(corpusCase.DumpPath, corpusCase.OpenOptions).Report.NativeShare!;
+        CounterEvidence[] counters = [.. report.Evidence.Values.OfType<CounterEvidence>()];
+        if (labelled)
+        {
+            Assert.Equal(share.NativeBytes, (ulong)Assert.Single(counters, static c => c.Name == "unclaimed-native-bytes").Value);
+            Assert.Equal(share.Percent, Assert.Single(counters, static c => c.Name == "share-of-private-memory").Value, 0);
+            Assert.Contains(string.Create(CultureInfo.InvariantCulture, $", {share.Percent}% of the process's private memory, "), report.Findings[0].Message.Text, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains(string.Create(CultureInfo.InvariantCulture, $", {share.Percent}% of the "), run.Message, StringComparison.Ordinal);
+        }
     }
 
     [Theory]

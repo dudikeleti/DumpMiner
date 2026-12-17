@@ -41,7 +41,7 @@ public sealed class AnalysisStopTests
             report.Rules.Select(r => (r.Outcome, r.ReasonCode, r.Message)));
         Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 2 of 3 checks did not finish, because the analysis ran past its time limit. "
+            "Inconclusive. No known problem was found, but 2 of 3 checks did not finish, because the analysis ran past its time limit of 10 seconds. "
             + "Ruled out 1 of 3 checks. A longer time limit can check them.",
             report.Verdict.Text);
     }

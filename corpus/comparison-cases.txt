@@ -1,0 +1,45 @@
+# The cases on which DumpMiner compares language models (Investigation accuracy, cases: comparison):
+# a subset of the corpus, so that a paid model can be measured for little, chosen before any model was
+# measured on it. One case of each kind of problem, a second one of the kinds with several scenarios,
+# both controls, and a trap for each kind of problem that has one.
+#
+# Problems (25)
+aspnetcore-sync-over-async
+sync-over-async
+async-hang
+async-lock-leak
+unhandled-exception
+blocked-finalizer
+blocking-io-pool
+sleeping-pool
+deadlock
+deadlock-three-way
+dictionary-cache
+memory-cache-unbounded
+event-handler-leak
+exception-storm
+fail-fast
+native-crash
+hot-loop
+regex-backtracking
+http-client-per-request
+loh-fragmentation
+native-memory-leak
+parked-threads
+thread-static-cache
+timer-leak
+unobserved-task-exception
+# Controls (2)
+idle
+delegate-kinds
+# Traps (10)
+busy-lock
+async-waits
+bounded-cache
+handled-exception
+loh-mostly-live
+exception-log
+slow-finalizer
+http-clients-shared
+timers-in-use
+regex-scan

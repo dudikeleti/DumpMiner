@@ -65,11 +65,19 @@
         "text": {
           "description": "The conclusion as a sentence, with the evidence it rests on.",
           "type": "string"
+        },
+        "exactText": {
+          "description": "The same sentence with each size as an exact number of bytes, such as 16,864,768 bytes for 16.1 MiB, for a viewer that shows sizes as SOS prints them; null when the sentence gives no size.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "kind",
-        "text"
+        "text",
+        "exactText"
       ]
     },
     "sameProcess": {

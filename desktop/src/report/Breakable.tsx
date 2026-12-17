@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 
 // Characters after which a .NET name, an IL operand or a path may break: a namespace or member dot, a path separator, the
 // plus of a nested type, the comma of arguments, the "::" before an IL member, the bracket after an IL assembly name and
@@ -40,10 +40,18 @@ export function Breakable({ text }: { text: string }) {
         : parts.map((part, i) => (
               // The pieces never move, so their position is their identity.
               <Fragment key={i}>
-                  {i > 0 && <wbr />}
+                  {i > 0 && <BreakPoint />}
                   {whole(part)}
               </Fragment>
           ));
+}
+
+/**
+ * A point where a line may break inside a name, kept out of the accessibility tree: Chrome reads a `<wbr>` as a line
+ * break, so a name such as System.<wbr>String would be read and named "System. String".
+ */
+export function BreakPoint() {
+    return <wbr aria-hidden="true" />;
 }
 
 // A piece whose words the browser could break inside, with those words kept whole; the spaces still break.
@@ -61,13 +69,27 @@ function whole(piece: string) {
         : piece;
 }
 
+// A word of a sentence that holds a .NET name: a dot between a letter, digit, bracket or generic's angle and a letter.
+const NAME = /([^ ]*[\w>\]]\.[A-Za-z_][^ ]*)/u;
+
 /**
  * A sentence whose .NET names break at their dots rather than inside a word, as names do elsewhere; its other words,
- * numbers such as 12,000 among them, keep the breaks of text.
+ * numbers such as 12,000 among them, keep the breaks of text. The text between two names stays one string.
  */
-export function NameBreaks({ text }: { text: string }) {
-    return text.split(/( +)/).map((word, i) =>
-        // The words never move, so their position is their identity.
-        /[\w>\]]\.[A-Za-z_]/u.test(word) ? <Breakable key={i} text={word} /> : word,
-    );
+export function NameBreaks({ text }: { text: string }): ReactNode[] {
+    // Split around each name, so the names are the odd parts; the parts never move, so their position is their identity.
+    return text
+        .split(NAME)
+        .map((part, i) => (i % 2 === 1 ? <Breakable key={i} text={part} /> : part))
+        .filter((part) => part !== '');
+}
+
+/** Text that breaks only at its spaces, not at the hyphen in a word such as "fully-initialized" or "Transfer-1". */
+export function Words({ text }: { text: string }) {
+    return text.split(' ').map((word, i) => (
+        <Fragment key={i}>
+            {i > 0 && ' '}
+            <span className="nowrap">{word}</span>
+        </Fragment>
+    ));
 }

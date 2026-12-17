@@ -27,6 +27,7 @@ ArrayElement.kind                        generated
 ArrayElement.objectType                  dump-name
 ArrayElement.structNote                  generated
 ArrayElement.value                       dump-name        # the elements of arrays of numbers, characters and Booleans are withheld like dump-contents
+ArrayElements.elementMethodTable         dump-name
 ArrayElements.elementType                dump-name
 ArrayElements.skip                       generated
 ArrayElements.total                      dump-name
@@ -94,6 +95,15 @@ CallTarget.address                       dump-name
 CallTarget.cell                          dump-name
 CallTarget.helper                        dump-name        # the runtime's name of a JIT helper
 CallTarget.throughStub                   generated
+CaughtBy.catchType                       dump-name        # the type the catch clause names in the method's metadata
+CaughtBy.handlerLength                   dump-name        # read from the method's IL
+CaughtBy.handlerOffset                   dump-name        # read from the method's IL
+CaughtBy.method                          dump-name
+CaughtBy.passedAt                        dump-name        # the IL offset of the exception's stack trace frame
+CaughtBy.runsAt                          dump-name        # the IL offset of the thread's frame
+CaughtBy.sourceNote                      generated
+CaughtBy.tryLength                       dump-name        # read from the method's IL
+CaughtBy.tryOffset                       dump-name        # read from the method's IL
 CausalLink.from                          generated
 CausalLink.relation                      generated
 CausalLink.to                            generated
@@ -142,8 +152,12 @@ CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
 CounterEvidence.value                    generated
 CrashEvidence.exceptionCode              dump-name
+CrashEvidence.faultAccess                generated
+CrashEvidence.faultAddress               dump-name
+CrashEvidence.instructionAddress         dump-name
 CrashEvidence.osThreadId                 dump-name
 CrashEvidence.signal                     dump-name
+CrashEvidence.signalCode                 dump-name
 CrashEvidence.unhandled                  generated
 DacCandidate.path                        path
 DacCandidate.source                      generated
@@ -185,6 +199,7 @@ DiffDumpView.reasonCode                  generated
 DiffDumpView.unscannedStacks             generated
 DiffThresholds.minBytes                  generated
 DiffThresholds.minCount                  generated
+DiffVerdict.exactText                    generated-text
 DiffVerdict.kind                         generated
 DiffVerdict.text                         generated-text
 DiffView.sameProcess                     generated
@@ -262,6 +277,8 @@ ExtractedModules.folder                  path             # the new folder insid
 ExtractedModules.handle                  generated
 ExtractedModules.modulesWithoutImage     dump-name
 ExtractedModules.schemaVersion           generated
+FatalErrorEvidence.abortMessage          dump-text        # the message glibc recorded before it aborted; withheld unless --include-exception-messages
+FatalErrorEvidence.duringGarbageCollection generated
 FatalErrorEvidence.error                 generated
 FatalErrorEvidence.message               dump-text        # the message given to Environment.FailFast; withheld unless --include-exception-messages
 FatalErrorEvidence.osThreadId            dump-name
@@ -399,6 +416,11 @@ ImageSignature.held                      generated
 ImageSignature.tableSize                 dump-name
 ImportedModule.functions                 generated
 ImportedModule.name                      dump-name
+LayoutPart.count                         dump-name
+LayoutPart.field                         dump-name
+LayoutPart.kind                          generated
+LayoutPart.offset                        dump-name
+LayoutPart.size                          dump-name
 LegacyWorkRequestView.context            dump-name
 LegacyWorkRequestView.function           dump-name
 LegacyWorkRequestView.isTimerCallback    generated
@@ -479,7 +501,7 @@ MemoryView.schemaVersion                 generated
 MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
-MessageArgument.text                     dump-name        # an argument that quotes FatalErrorEvidence.message is withheld with it, and the sentence is rebuilt
+MessageArgument.text                     dump-name        # an argument that quotes FatalErrorEvidence.message or abortMessage is withheld with it, and the sentence is rebuilt
 MetadataAssemblyReference.culture        dump-name
 MetadataAssemblyReference.loaded         generated
 MetadataAssemblyReference.name           dump-name
@@ -598,6 +620,11 @@ NativeCodeHeader.madeBy                  generated
 NativeCodeHeader.sizeBytes               dump-name
 NativeCodeHeader.start                   dump-name
 NativeCodeHeader.stopPointsNote          generated-text
+NativeCodeLocation.address               dump-name
+NativeCodeLocation.function              dump-name
+NativeCodeLocation.inRuntime             generated
+NativeCodeLocation.module                dump-name        # a module's file name, never its path
+NativeCodeLocation.offset                dump-name
 NativeExceptionClause.catchType          dump-name
 NativeExceptionClause.catchesAll         dump-name
 NativeExceptionClause.duplicate          dump-name
@@ -611,6 +638,9 @@ NativeExceptionClause.tryStart           dump-name
 NativeInstruction.address                dump-name
 NativeInstruction.bytes                  dump-name
 NativeInstruction.text                   dump-name        # the instruction as decoded from the code bytes, with the addresses and constants the code holds
+NativeShare.nativeBytes                  generated
+NativeShare.percent                      generated
+NativeShare.privateBytes                 generated
 NextCall.arguments                       dump-name        # the agent's own arguments, and names from the dump, such as the root a what_if hint cuts
 NextCall.reason                          generated-text
 NextCall.tool                            generated
@@ -645,6 +675,10 @@ ObjectHeader.hashCode                    dump-name
 ObjectHeader.hashCodeKnown               generated
 ObjectHeader.syncBlockIndex              dump-name
 ObjectHeader.value                       dump-name
+ObjectLayout.boxed                       dump-name
+ObjectLayout.bytes                       dump-contents
+ObjectLayout.headerWord                  generated
+ObjectLayout.pointerSize                 dump-name
 ObjectListView.bytes                     generated
 ObjectListView.generation                generated
 ObjectListView.handle                    generated
@@ -942,6 +976,7 @@ SourceLocation.column                    dump-name        # read from the module
 SourceLocation.file                      path             # the path the compiler recorded in the PDB
 SourceLocation.line                      dump-name        # read from the module's PDB
 StackRoot.interior                       dump-name
+StackRoot.interiorAddress                dump-name
 StackRoot.pinned                         dump-name
 StackRoot.register                       dump-name
 StackRoot.slot                           dump-name

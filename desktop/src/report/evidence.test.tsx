@@ -64,6 +64,50 @@ describe('EvidenceBody', () => {
     });
 });
 
+describe('a caught exception', () => {
+    afterEach(() => setExpert(false));
+    const exception = evidence('E6') as Extract<Evidence, { kind: 'exception' }>;
+    const caught = {
+        ...exception,
+        caughtBy: {
+            method: 'Shop.Ledger.TryTransfer',
+            catchType: 'System.InvalidOperationException',
+            passedAt: 0x0,
+            tryOffset: 0x0,
+            tryLength: 0x9,
+            handlerOffset: 0x9,
+            handlerLength: 0x15,
+            runsAt: 0x10,
+            source: { file: '/src/Shop/Ledger.cs', line: 57, column: 13 },
+            sourceNote: null,
+        },
+    } satisfies Evidence;
+
+    it('says where it was caught: the catch, the method, and the line of the catch block the thread runs, with no IL in the plain view', () => {
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={caught} />));
+        expect(text).toContain(
+            'Where it was caughtBy the catch for InvalidOperationException in Ledger.TryTransfer: the exception came out of a call inside its try block, and the thread runs the catch block, at line 57 of Ledger.cs.',
+        );
+        expect(text).not.toContain('IL_');
+    });
+
+    it('gives the clause as the IL stores it in the expert view, and says why a line is not known', () => {
+        setExpert(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={caught} />));
+        expect(text).toContain('/src/Shop/Ledger.cs');
+        expect(text).toContain(
+            'The exception passed through IL_0000, in the try block from IL_0000 up to IL_0009; the thread runs IL_0010, in the handler from IL_0009 up to IL_001e.',
+        );
+        setExpert(false);
+        const unknown = { ...caught, caughtBy: { ...caught.caughtBy, source: null, sourceNote: 'pdb-not-found' as const } };
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={unknown} />))).toContain('runs the catch block, with no source line: the PDB of its module');
+    });
+
+    it('says nothing of a catch when the dump does not show the exception caught', () => {
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={exception} />))).not.toContain('caught');
+    });
+});
+
 describe('the calls of an async hang', () => {
     const calls = evidence('E8') as Extract<Evidence, { kind: 'async-calls' }>;
 
@@ -137,6 +181,9 @@ describe('a fatal error', () => {
         message: null,
         nativeMethod: null,
         caller: null,
+        faultLocation: null,
+        duringGarbageCollection: null,
+        abortMessage: null,
         ...fields,
     });
 
@@ -178,6 +225,37 @@ describe('a fatal error', () => {
         expect(native).toContain('Called native codePixels.ClearThroughPixels.Memset');
     });
 
+    it('names where native code faulted, a garbage collection in progress and the C library message', () => {
+        const runtime = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={fatal({
+                        error: 'native-crash',
+                        faultLocation: { address: '0x7f22160a706d', module: 'libcoreclr.so', function: null, offset: 0x4a706d, inRuntime: true },
+                        duringGarbageCollection: true,
+                    })}
+                />,
+            ),
+        );
+        expect(runtime).toContain("Where it faultedlibcoreclr.so+0x4a706d, in the .NET runtime's own code");
+        expect(runtime).toContain('Garbage collectionIn progress when the dump was written');
+        const library = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={fatal({
+                        error: 'native-crash',
+                        faultLocation: { address: '0x7fe505ffc19d', module: 'libcrash.so', function: 'write_record', offset: 4, inRuntime: false },
+                        abortMessage: 'free(): double free detected in tcache 2',
+                    })}
+                />,
+            ),
+        );
+        expect(library).toContain('Where it faultedlibcrash.so!write_record+0x4');
+        expect(library).not.toContain("runtime's own code");
+        expect(library).not.toContain('Garbage collection');
+        expect(library).toContain('C library messagefree(): double free detected in tcache 2');
+    });
+
     it('says when a later version names an error this one does not know', () => {
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'out-of-stack-space' as 'stack-overflow' })} />))).toContain(
             'A fatal error this version of DumpMiner does not name',
@@ -190,10 +268,12 @@ describe('a counter', () => {
 
     it('shows its value only when its title does not say it, and never its machine name', () => {
         expect(hasBody(counter)).toBe(true);
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toBe('64.0 MiB');
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toBe('64.0\u00a0MiB');
+        // As the engine writes it, with a plain space before the unit.
         const said = { ...counter, title: '64.0 MiB in Shop.Cache' };
         expect(hasBody(said)).toBe(false);
         expect(renderToStaticMarkup(<EvidenceBody evidence={said} />)).toBe('');
+        expect(hasBody({ ...counter, title: '64.0\u00a0MiB in Shop.Cache' })).toBe(false);
     });
 
     it('takes its value as said only as a whole number of the title, not as part of another', () => {
@@ -298,6 +378,14 @@ describe('a crash', () => {
     afterEach(() => setExpert(false));
     const crash = { kind: 'crash', title: 'SIGSEGV on thread 0xa4b', osThreadId: 0xa4b, signal: 11, exceptionCode: null, unhandled: null } as Evidence;
 
+    it('names the address a faulting instruction accessed, and how when the record says', () => {
+        const fault = { ...crash, signalCode: 1, faultAddress: '0xc', faultAccess: null, instructionAddress: null } as Evidence;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={fault} />))).toContain('The faulting instruction accessed address 0xc.');
+        const write = { ...crash, signal: null, exceptionCode: '0xc0000005', faultAddress: '0x10', faultAccess: 'write' } as Evidence;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={write} />))).toContain('The faulting instruction wrote to address 0x10.');
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={crash} />))).not.toContain('faulting instruction');
+    });
+
     it('gives the commands that show the crashing thread, with the OS thread ID in decimal as setthread takes it', () => {
         setExpert(true);
         const markup = renderToStaticMarkup(<EvidenceBody evidence={crash} />);
@@ -331,7 +419,7 @@ describe("the rest of a finding's evidence", () => {
 
     it('says what the rule counted as a line, with its value where the title lacks it', () => {
         const text = textOf(renderToStaticMarkup(<RestOfFinding report={report} finding={finding('F2')} current="E3" />));
-        expect(text).toContain('64 MB in Shop.Cache: 64.0 MiB.');
+        expect(text).toContain('64 MB in Shop.Cache: 64.0\u00a0MiB.');
         expect(text).not.toContain('retained-bytes');
     });
 });

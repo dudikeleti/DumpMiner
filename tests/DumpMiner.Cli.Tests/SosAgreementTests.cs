@@ -44,12 +44,15 @@ public sealed partial class SosAgreementTests
     // ehinfo for this many methods of the stacks per dump at most.
     private const int MaxMethods = 30;
 
+    // dumparray for this many elements of each array of structs.
+    private const int StructElements = 4;
+
     public static TheoryData<string> Cases()
     {
         var data = new TheoryData<string>();
         if (Environment.GetEnvironmentVariable("DUMPMINER_CORPUS") is { Length: > 0 } root && Directory.Exists(root))
         {
-            foreach (string dump in Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            foreach (string dump in CorpusPart.Of(Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)))
             {
                 data.Add(Path.GetFileName(Path.GetDirectoryName(dump))!);
             }
@@ -173,7 +176,9 @@ public sealed partial class SosAgreementTests
         int compared = 0;
         foreach (string block in ModuleBlock().Split(output).Where(b => b.Contains("IsPEImage:       True", StringComparison.Ordinal)))
         {
-            Dictionary<string, string> fields = ModuleField().Matches(block).ToDictionary(m => m.Groups["name"].Value, m => m.Groups["value"].Value.Trim());
+            // PdbInfo comes once for each CodeView entry of the debug directory, which may name more than one PDB.
+            ILookup<string, string> lines = ModuleField().Matches(block).ToLookup(m => m.Groups["name"].Value, m => m.Groups["value"].Value.Trim());
+            Dictionary<string, string> fields = lines.ToDictionary(l => l.Key, l => l.First());
             // A part the dump lacks, with no file of the same build on this machine, is said to be missing, not read.
             if (!images.TryGetValue(Parse(fields["Address"]), out ModuleImageInfo? image) || image.Missing.Count > 0)
             {
@@ -181,17 +186,18 @@ public sealed partial class SosAgreementTests
             }
 
             string where = $"{block.Split('\n')[0].Trim()} ({string.Join(" ", image.Notes)})";
-            if (fields["Version"] != "<none>")
+            if (fields.TryGetValue("Version", out string? version) && version != "<none>")
             {
-                Assert.True(fields["Version"] == image.Version?.FileVersion, $"{where}: modules -v prints version {fields["Version"]}, DumpMiner {image.Version?.FileVersion ?? "none"}.");
+                Assert.True(version == image.Version?.FileVersion, $"{where}: modules -v prints version {version}, DumpMiner {image.Version?.FileVersion ?? "none"}.");
                 compared++;
             }
 
-            if (fields["PdbInfo"] != "<none>")
+            // On Windows dumps modules -v prints no PdbInfo line for some modules; "<none>" says the same.
+            if (lines["PdbInfo"].Any(p => p != "<none>"))
             {
-                PdbReference pdb = image.Debug.First(d => d.Pdb is not null).Pdb!;
-                string expected = $"{pdb.Signature} {pdb.Age}{(pdb.Portable ? " (portable)" : "")} {pdb.Path}";
-                Assert.True(fields["PdbInfo"] == expected, $"{where}: modules -v prints PdbInfo {fields["PdbInfo"]}, DumpMiner {expected}.");
+                string printedPdbs = string.Join(" | ", lines["PdbInfo"]);
+                string expected = string.Join(" | ", image.Debug.Select(d => d.Pdb).OfType<PdbReference>().Select(pdb => $"{pdb.Signature} {pdb.Age}{(pdb.Portable ? " (portable)" : "")} {pdb.Path}"));
+                Assert.True(printedPdbs == expected, $"{where}: modules -v prints PdbInfo {printedPdbs}, DumpMiner {expected}.");
                 compared++;
             }
         }
@@ -232,6 +238,31 @@ public sealed partial class SosAgreementTests
             Assert.True(
                 sosRows.Length == rows.Length && sosRows.Zip(rows).All(r => r.First.Target == r.Second.Target && (r.First.Method ?? r.Second.Method) == r.Second.Method),
                 $"{report.Target!.Address} ({report.Target.Type}): SOS printed\n{output}\nDumpMiner read\n{string.Join('\n', rows.Select(r => $"{r.Target:x16} {r.Method:x16}"))}");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Struct_arrays_have_the_element_method_table_and_addresses_dumparray_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+        // Two arrays of each struct type, such as the entries of a dictionary.
+        ObjectReport[] reports = [.. session.Runtime!.Heap.EnumerateObjects()
+            .Where(o => o is { IsValid: true, IsArray: true, Type.ComponentType: { IsValueType: true, IsEnum: false, ElementType: ClrElementType.Struct } } && o.AsArray().Length > 0)
+            .GroupBy(o => o.Type!.MethodTable)
+            .SelectMany(g => g.Take(2))
+            .Take(MaxObjects)
+            .Select(o => ObjectReport.Read(session, o.Address, new ObjectOptions { MaxElements = StructElements }, TestContext.Current.CancellationToken))];
+        Assert.NotEmpty(reports);
+        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. reports.Select(r => $"dumparray -length {StructElements} {r.Target!.Address}")]);
+
+        foreach ((ObjectReport report, string output) in reports.Zip(outputs))
+        {
+            ArrayElements elements = report.Elements!;
+            Assert.Equal(Parse(ElementMethodTableLine().Match(output).Groups[1].Value), Address(elements.ElementMethodTable!));
+            ulong[] printed = [.. ArrayElementLine().Matches(output).Select(m => Parse(m.Groups["address"].Value))];
+            Assert.Equal(printed, elements.Items.Select(e => Address(e.Address!)));
         }
     }
 
@@ -1045,6 +1076,12 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex(@"^Total\s+(\d+)", RegexOptions.Multiline)]
     private static partial Regex SyncBlockTotal();
+
+    [GeneratedRegex(@"^Element Methodtable:\s+([0-9a-fA-F]+)", RegexOptions.Multiline)]
+    private static partial Regex ElementMethodTableLine();
+
+    [GeneratedRegex(@"^\[\d+\] (?<address>[0-9a-fA-F]{16})\s*$", RegexOptions.Multiline)]
+    private static partial Regex ArrayElementLine();
 
     [GeneratedRegex(@"^MethodTable:\s+([0-9a-fA-F]+)", RegexOptions.Multiline)]
     private static partial Regex MethodTableLine();
