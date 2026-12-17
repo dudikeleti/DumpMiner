@@ -277,9 +277,9 @@ function Part({
             )}
             {category.category === 'stacks' && (
                 <p className="small mute">
-                    The room each thread sets aside for its calls
-                    {category.count !== null && category.count > 0 && `, about ${bytes(size / category.count)} each`}. It counts every thread of the process,
-                    native ones too{dotnetThreads !== null && `, where the Report counts the ${plural(dotnetThreads, 'thread')} .NET knows`}.
+                    The room the threads set aside for their calls. Each thread has its own size, which the program or the runtime chose when the thread
+                    started, so this total does not tell what one thread costs. It counts every thread of the process, native ones too
+                    {dotnetThreads !== null && `, where the Report counts the ${plural(dotnetThreads, 'thread')} .NET knows`}.
                     {os === 'linux' && ' On Linux a stack counts in full, as the room it was given, though a thread writes only the part it uses.'} It grows
                     with the number of threads, not with the data the program keeps.
                 </p>

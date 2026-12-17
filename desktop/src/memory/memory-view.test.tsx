@@ -40,8 +40,13 @@ describe('Composition', () => {
         expect(topLevelParts(markup)).toEqual(['native-unclaimed', 'images', 'stacks', 'runtime', 'managed-heap', 'mapped-files']);
     });
 
-    it('says that the stacks count every thread, native ones too, and that a Linux stack counts in full', () => {
+    it('says that the stacks count every thread, native ones too, each of its own size, and that a Linux stack counts in full', () => {
         const text = textOf(renderToStaticMarkup(<Composition report={memory()} />));
+        // Threads have stacks of different sizes, so no size per thread is given: an average would be a size no thread has.
+        expect(text).toContain(
+            'Each thread has its own size, which the program or the runtime chose when the thread started, so this total does not tell what one thread costs.',
+        );
+        expect(text).not.toMatch(/ each\. It counts/);
         expect(text).toContain('It counts every thread of the process, native ones too, where the Report counts the 3 threads .NET knows.');
         expect(text).toContain('On Linux a stack counts in full');
         const windows = memory();
