@@ -1572,7 +1572,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             }
             else
             {
-                moduleILNote = "The runtime compiles the method from the IL its module defines, which list il returns.";
+                moduleILNote = report.IL is { Origin: MethodILOrigin.Profiler or MethodILOrigin.Rejit, OriginNote: { } why } ? why
+                    : report.IL is null ? report.ILNote
+                    : "The runtime compiles the method from the IL its module defines, which list il returns.";
             }
         }
         else if (!native && report.IL is { } fullIL)

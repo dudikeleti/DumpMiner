@@ -1599,14 +1599,17 @@ method a new body with `ICorProfilerInfo::SetILFunctionBody`, or ask for a new
 version with ReJIT; the runtime's data access library says where that IL is, and
 it is read from the dump. `il.origin` says whose IL it is (`module`, `profiler`
 or `rejit`, with `il.rejitId`), and `moduleIL` holds the IL the module defines
-for comparison. A ReJIT version without IL of its own runs the module's IL.
-Where the library cannot be used, as for the .NET Framework, `il.origin` is null
-and `il.originNote` says why. A profiler also adds the references and strings
-its IL uses to the module's metadata while the process runs; on .NET 11 and
-later that metadata is rebuilt from the runtime's own copy in the dump, so the
-tokens a profiler added are named (`il.metadataChange` `read`); before, or when
-it cannot be read, `il.metadataChange` is `unread` and `il.metadataNote` says
-so. When the dump lacks
+for comparison. A ReJIT version without IL of its own runs the module's IL,
+and `il.originNote` says so; when `moduleIL` is null beside a profiler's body,
+as when neither the dump nor a file of the same build holds it, `il.originNote`
+says why. Where the library cannot be used, as for the .NET Framework,
+`il.origin` is null and `il.originNote` says why. A profiler also adds the
+references and strings its IL uses to the module's metadata while the process
+runs; on .NET 11 and later that metadata is rebuilt from the runtime's own copy
+in the dump, so the tokens a profiler added are named (`il.metadataChange`
+`read`); when that copy cannot be read, `il.metadataChange` is `unread`, and
+before .NET 11, which does not describe it, null; `il.metadataNote` says why.
+When the dump lacks
 it, as a Windows heap dump lacks module images, the same build of the module is
 used: the file on this machine, the symbol cache, or a symbol server for files of
 the runtime (see [Dump access](dump-access.md)); `il.source` says which. When

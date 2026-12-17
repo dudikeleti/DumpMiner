@@ -2696,6 +2696,27 @@ describe('CodeView', () => {
         expect(text(<CodeView target={frame} />)).toContain('No C# on this machine.');
     });
 
+    it('opens a method a profiler gave IL of its own on that IL, says its C# is not what runs, and links the method its frame calls', async () => {
+        const rewritten = structuredClone(goldenMethod) as MethodReport;
+        if (rewritten.il === null) {
+            throw new Error('The golden method has IL.');
+        }
+
+        rewritten.moduleIL = { ...structuredClone(rewritten.il), origin: 'module' };
+        rewritten.il = { ...rewritten.il, origin: 'rejit', rejitId: 3 };
+        const { render, text } = await explorer([ask.method(frame)], { ...GOLDEN, method: rewritten });
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain('A profiler gave this method IL of its own while the program ran. The C# is the method as it was built');
+        expect(shown).toContain('A profiler had the runtime compile the method again from this IL (ReJIT version 3)');
+        expect(render(<CodeView target={frame} />)).toMatch(/in the call to <span class="go mono"[^>]*role="link">/);
+
+        // A ReJIT version the profiler gave no IL of its own compiles the module's, which its C# shows.
+        const own = structuredClone(goldenMethod) as MethodReport;
+        own.il = own.il === null ? null : { ...own.il, origin: 'rejit', rejitId: 2, originNote: 'The profiler gave ReJIT version 2 no IL of its own.' };
+        const { text: ownText } = await explorer([ask.method(frame)], { ...GOLDEN, method: own });
+        expect(ownText(<CodeView target={frame} />)).not.toContain('A profiler gave this method IL of its own');
+    });
+
     it('marks the native code by the IL it was made for, and names what each call reaches', async () => {
         const { session, text } = await explorer([ask.method(frame)]);
         session.kept.set('code.show', 'native');
