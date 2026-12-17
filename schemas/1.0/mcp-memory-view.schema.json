@@ -356,6 +356,32 @@
         ]
       }
     },
+    "nativeShare": {
+      "description": "The native memory that nothing accounts for as a share of the process's private memory, as DM0200 measures both; null when the result is partial. It differs from the share native-unclaimed takes of the committed total.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "nativeBytes": {
+          "description": "The native memory counted: on Windows the bytes of native-unclaimed, which the system charges whether or not they were written; on Linux and macOS its writtenBytes, because those systems back a page with memory only once it is written.",
+          "type": "integer"
+        },
+        "privateBytes": {
+          "description": "The private memory it is a share of: PrivateBytes, less on Linux and macOS the pages of native-unclaimed that hold no data or that the dump lacks.",
+          "type": "integer"
+        },
+        "percent": {
+          "description": "NativeBytes as a whole percent of PrivateBytes, rounded down.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "nativeBytes",
+        "privateBytes",
+        "percent"
+      ]
+    },
     "redactions": {
       "description": "What was left out of this result to protect personal data or to keep it short.",
       "type": "object",
@@ -425,6 +451,7 @@
     "totals",
     "processCounters",
     "categories",
+    "nativeShare",
     "redactions",
     "next"
   ]

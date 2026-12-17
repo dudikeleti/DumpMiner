@@ -1875,6 +1875,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Totals = report.Totals,
             ProcessCounters = report.ProcessCounters,
             Categories = report.Categories,
+            NativeShare = report.NativeShare,
             Redactions = redactor.Redactions,
             Next = LargestCost(report) switch
             {
@@ -1896,7 +1897,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     /// </summary>
     private static MemoryCategory? LargestCost(MemoryReport report) =>
         report.Status == AnalysisStatus.Complete
-            ? report.Categories.MaxBy(c => (c.Category == MemoryCategory.NativeUnclaimed && report.Source != MemoryMapKind.MinidumpMemoryInfo ? c.WrittenBytes : c.Bytes) ?? 0)?.Category
+            ? report.Categories.MaxBy(c => (c.Category == MemoryCategory.NativeUnclaimed ? report.NativeShare?.NativeBytes : c.Bytes) ?? 0)?.Category
             : null;
 
     private async Task<ToolResult> GetRetainedAsync(GetRetainedArguments arguments, ToolCall call, CancellationToken cancellationToken)
