@@ -66,12 +66,12 @@ function partlyMeasured(composition: MemoryReport | null, retained: RetainedRepo
 }
 
 /**
- * The parts measured of categories that could not be measured whole, largest first, empty ones too: on a minidump, the
- * size of each generation of the managed heap, from the runtime's own records.
+ * The parts of the managed heap measured when the heap could not be measured whole, largest first, empty ones too: on a
+ * minidump, the size of each generation, from the runtime's own records. Only the heap has parts with a size without one.
  */
 function measuredParts(report: MemoryReport): MemoryCategory['children'][number][] {
     return report.categories
-        .filter((c) => c.bytes === null)
+        .filter((c) => c.category === 'managed-heap' && c.bytes === null)
         .flatMap((c) => c.children.filter((part) => part.bytes !== null))
         .sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
 }
@@ -117,7 +117,7 @@ export function Composition({ report }: { report: MemoryReport }) {
                     </>
                 ) : measured.length === 0 ? (
                     // With nothing measured, the status above already says so.
-                    parts.length > 0 && <>Only these parts could be measured:</>
+                    parts.length > 0 && <>Only these parts of the managed heap could be measured:</>
                 ) : (
                     <>
                         The parts that could be measured add up to <b>{bytes(total)}</b>; the shares below are of that, not of the whole process.
@@ -134,7 +134,7 @@ export function Composition({ report }: { report: MemoryReport }) {
                 <ul className="plain measured-parts">
                     {parts.map((part) => (
                         <li key={part.category}>
-                            {categoryLabel(part.category)}: {size(part.bytes ?? 0)}
+                            {categoryLabel(part.category)}: {part.bytes === 0 ? 'empty' : size(part.bytes ?? 0)}
                         </li>
                     ))}
                 </ul>
@@ -155,10 +155,19 @@ export function Composition({ report }: { report: MemoryReport }) {
                         top
                         dotnetThreads={report.dump.runtimes[0]?.threads ?? null}
                         os={report.dump.os}
+                        nativeShare={report.nativeShare}
                     />
                 ))}
             </ul>
-            {unmeasured.length > 0 && <p className="small mute">Not measured: {unmeasured.map((c) => categoryLabel(c.category)).join('; ')}.</p>}
+            {unmeasured.length > 0 && (
+                <p className="small mute">
+                    Not measured:{' '}
+                    {unmeasured
+                        .map((c) => (c.category === 'managed-heap' && parts.length > 0 ? 'The rest of the managed heap' : categoryLabel(c.category)))
+                        .join('; ')}
+                    .
+                </p>
+            )}
             {expert && <StoredComposition report={report} />}
         </section>
     );
@@ -181,7 +190,9 @@ function StoredComposition({ report }: { report: MemoryReport }) {
                 Read from the dump&apos;s <span className="mono">{report.source}</span>: committed {exact(totals.committedBytes)} bytes, private{' '}
                 {exact(totals.privateBytes)}, reserved {exact(totals.reservedBytes)}, resident {exact(totals.residentBytes)}.
                 {processCounters !== null &&
-                    ` The process's own counters: private ${exact(processCounters.privateBytes)} bytes, working set ${exact(processCounters.workingSetBytes)}, virtual ${exact(processCounters.virtualBytes)}.`}{' '}
+                    ` The process's own counters: private ${exact(processCounters.privateBytes)} bytes, working set ${exact(processCounters.workingSetBytes)}, virtual ${exact(processCounters.virtualBytes)}.`}
+                {report.nativeShare !== null &&
+                    ` DM0200 counts ${exact(report.nativeShare.nativeBytes)} bytes of native memory, ${String(report.nativeShare.percent)}% of ${exact(report.nativeShare.privateBytes)} bytes of private memory.`}{' '}
                 A dash is a number the report does not have.
             </p>
             <div className="table-wrap" role="region" aria-label="The categories as the report stores them" tabIndex={0}>
@@ -237,6 +248,7 @@ function Part({
     top = false,
     dotnetThreads = null,
     os = 'windows',
+    nativeShare = null,
 }: {
     category: MemoryCategory | MemoryCategory['children'][number];
     total: number;
@@ -245,6 +257,8 @@ function Part({
     /** How many threads .NET knows, which the Report counts. */
     dotnetThreads?: number | null;
     os?: MemoryReport['dump']['os'];
+    /** The share of the private memory the Report gives native memory, where the list gives a share of the committed memory. */
+    nativeShare?: MemoryReport['nativeShare'];
 }) {
     const size = category.bytes ?? 0;
     const children = category.children.filter((c) => c.bytes !== null && c.bytes > 0).sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
@@ -286,8 +300,10 @@ function Part({
             )}
             {category.category === 'native-unclaimed' && category.writtenBytes !== null && (
                 <p className="small mute">
-                    {bytes(category.writtenBytes)} of it holds data{category.missingBytes ? ', or more: the dump lacks some of its pages' : ''}. A native leak
-                    or a native cache shows up here while the .NET heap stays small.
+                    {bytes(category.writtenBytes)} of it holds data{category.missingBytes ? ', or more: the dump lacks some of its pages' : ''}.
+                    {nativeShare !== null &&
+                        ` The Report counts ${nativeShare.nativeBytes === category.writtenBytes ? 'that part' : nativeShare.nativeBytes === size ? 'all of it' : `${bytes(nativeShare.nativeBytes)} of it`}: ${String(nativeShare.percent)}% of the process's private memory, where the ${share(size, total)} above is of all the memory it committed.`}{' '}
+                    A native leak or a native cache shows up here while the .NET heap stays small.
                 </p>
             )}
             {category.category === 'stacks' && (

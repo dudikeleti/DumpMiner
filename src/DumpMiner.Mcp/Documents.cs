@@ -1560,6 +1560,12 @@ public sealed record MemoryView
     /// </summary>
     public required IReadOnlyList<MemoryCategoryNode> Categories { get; init; }
 
+    /// <summary>
+    /// The native memory that nothing accounts for as a share of the process's private memory, as DM0200 measures both;
+    /// null when the result is partial. It differs from the share <c>native-unclaimed</c> takes of the committed total.
+    /// </summary>
+    public required NativeShare? NativeShare { get; init; }
+
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
 

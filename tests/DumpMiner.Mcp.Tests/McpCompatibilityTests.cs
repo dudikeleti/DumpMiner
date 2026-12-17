@@ -1020,6 +1020,7 @@ public sealed class McpCompatibilityTests
                         Category(MemoryCategory.Stacks, 12_582_912, count: 24),
                         Category(MemoryCategory.MappedFiles, 0),
                     ],
+                    NativeShare = new NativeShare { NativeBytes = 52_428_800, PrivateBytes = 411_041_792, Percent = 12 },
                     Redactions = redactor.Redactions,
                     Next = [Next("get_retained", "The managed heap holds the most memory; list who keeps its objects alive.")],
                 },

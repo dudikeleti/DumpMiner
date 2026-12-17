@@ -727,6 +727,11 @@ describe('HeapView', () => {
         expect(shown).not.toContain('Find types by name');
         expect(shown).not.toContain('One row per method table');
         expect(shown).not.toContain('Pick a type to list its objects');
+        // Nor in the plain view: the heading and the banner, with what to capture instead, and no help for a list it cannot show.
+        setExpert(false);
+        const plain = text(<HeapView place={{ kind: 'types' }} />);
+        expect(plain).toMatch(/Objects on the heap, by typeNot read: the dump does not hold the whole managed heap\.Take a full dump/);
+        expect(plain).not.toContain('Find what keeps it alive');
     });
 
     it('lists the dead objects of one method table, and the command that lists them in SOS', async () => {
@@ -1520,10 +1525,19 @@ describe('HeapView', () => {
         const queue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
         expect(queue).toMatch(/(Nothing waits for the finalizer thread|wait for the finalizer thread)/);
         expect(queue).toContain('NativeBuffer10,0000234.4 KiB');
-        // The order in words; the SOS command and the runtime's type that say the same are for the expert.
-        expect(queue).toContain('Ready ones first, as the queue stores them: the finalizer thread takes the last ready one first.');
+        // The order in words; the SOS command and the runtime's type that say the same are for the expert. On the first of
+        // several pages, "the last ready one" says which object it is.
+        expect(queue).toContain(
+            'Ready ones first, in the order the runtime stores them. The finalizer thread works backwards from the last ready one, object 10,001 of this list, and leaves objects with a critical finalizer, such as SafeHandles, for last.',
+        );
         expect(queue).not.toContain('finalizequeue');
         expect(queue).not.toContain('CriticalFinalizerObject');
+        const onePage = structuredClone(goldenFinalizer);
+        Object.assign(onePage, { ready: 2, registered: 1, objects: { ...onePage.objects, total: 3, truncated: false } });
+        const { text: textOfOnePage } = await explorer([ask.finalizer(0)], { ...GOLDEN, finalizer: onePage });
+        expect(textOfOnePage(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).toContain(
+            'The finalizer thread works backwards from the last ready one and leaves objects with a critical finalizer, such as SafeHandles, for last.',
+        );
         expect(finalizerVerdict(0, 44)).toBe(
             'Nothing waits for the finalizer thread: no object is ready. 44 objects are registered, which is normal, not a backlog.',
         );
