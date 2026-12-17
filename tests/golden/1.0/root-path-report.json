@@ -131,7 +131,8 @@
                 "type": "System.EventHandler\u003CSystem.Decimal\u003E"
               },
               "interior": false,
-              "pinned": false
+              "pinned": false,
+              "interiorAddress": null
             },
             "rootsNote": null,
             "length": 2

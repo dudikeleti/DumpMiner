@@ -229,6 +229,12 @@ describe('the growth charts', () => {
             const exact = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' });
             expect(wordsOf(exact)).toContain('A 3,165,018 · B 6,309,018 · C 9,453,018 bytes +6,288,000 bytes , +6,000 objects');
             expect(exact).toContain('own scale: 281.3\u00a0KiB at the top</text>');
+            // The caption gives the scale in the form of the plot's own label.
+            expect(wordsOf(exact)).toContain('Drawn to its own scale, 0 to 281.3 KiB');
+            // The verdict's sizes are exact too, as the engine writes them for the expert view.
+            expect(wordsOf(exact)).toContain(
+                'compared: 6,857,160 bytes and 12,000 objects more. 2 types grew, 1 of them on its chain; the most, System.Byte[], by 6,288,000 bytes and 6,000 objects.',
+            );
         } finally {
             setExpert(false);
         }

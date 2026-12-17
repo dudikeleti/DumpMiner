@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import type { MethodRef } from '../host/protocol';
 import { useExplorer } from './context';
-import { codePlace, objectPlace, threadPlace, typePlace, type Place } from './places';
+import { codePlace, objectPlace, runtimeTypePlace, threadPlace, typePlace, type Place } from './places';
 import { Breakable } from '../report/Breakable';
 import { ClampedTypeName, MemberName, TypeName } from '../report/names';
 
@@ -10,7 +10,7 @@ import { ClampedTypeName, MemberName, TypeName } from '../report/names';
  * A name from the dump that goes to its own view: an object, a type's objects, a thread's stack. Outside the views of a
  * dump, as in a report rendered on its own, it is plain text.
  */
-export function PlaceLink({ to, mono = false, children }: { to: Place; mono?: boolean; children: ReactNode }) {
+export function PlaceLink({ to, mono = false, label, hint, children }: { to: Place; mono?: boolean; label?: string; hint?: string; children: ReactNode }) {
     const explorer = useExplorer();
     // A name breaks at its dots, not inside a word.
     const text = typeof children === 'string' ? <Breakable text={children} /> : children;
@@ -19,9 +19,27 @@ export function PlaceLink({ to, mono = false, children }: { to: Place; mono?: bo
     }
 
     return (
-        <Link className={mono ? 'go mono' : 'go'} onPress={() => explorer.go(to)}>
-            {text}
+        <Link className={mono ? 'go mono' : 'go'} {...(label === undefined ? {} : { 'aria-label': label })} onPress={() => explorer.go(to)}>
+            {/* The link passes no title on, so the hint is its text's. */}
+            {hint === undefined ? text : <span title={hint}>{text}</span>}
         </Link>
+    );
+}
+
+/**
+ * A method table, by its address, which opens what the runtime keeps of its type (dumpmt -md). That view is in the
+ * Modules tab, so the link says so: pressed from Threads or Heap, it changes the tab.
+ */
+export function MethodTableLink({ methodTable }: { methodTable: string }) {
+    return (
+        <PlaceLink
+            to={runtimeTypePlace(methodTable)}
+            mono
+            label={`Method table ${methodTable}, in the Modules tab`}
+            hint="Opens the method table in the Modules tab: what the runtime keeps of the type, as dumpmt -md prints it"
+        >
+            {methodTable}
+        </PlaceLink>
     );
 }
 

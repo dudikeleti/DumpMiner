@@ -9,6 +9,12 @@ using DumpMiner.Rules;
 
 namespace DumpMiner.Diff;
 
+/// <summary>Why a comparison leaves out a dump, known as soon as the dump is open.</summary>
+/// <param name="Reason">Why, as a code.</param>
+/// <param name="Because">Why, as a clause that fits after "because".</param>
+/// <param name="Remedy">How to get a dump that can be compared, as a sentence; null when another dump would not help.</param>
+public sealed record CompareShortfall(NotComparedReason Reason, string Because, string? Remedy);
+
 /// <summary>
 /// The live objects of each type in one dump and what keeps them alive, or why they could not be counted: what
 /// <see cref="DumpDiff"/> compares.
@@ -79,6 +85,25 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
         return Take(session, owners, Stopwatch.GetTimestamp(), counted, measured, cancellationToken);
     }
 
+    /// <summary>
+    /// Why a census would leave out an open dump, known before its heap is walked: no .NET runtime in it opened, or a
+    /// walk of its heap can miss objects; null when the census would count it.
+    /// </summary>
+    /// <param name="summary">What the open dump contains.</param>
+    public static CompareShortfall? Shortfall(DumpSummary summary)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        if (!summary.Runtimes.Any(r => r.Error is null))
+        {
+            return new(NotComparedReason.NoRuntime, summary.Runtimes.Count == 0 ? "it holds no .NET runtime" : "no .NET runtime in it could be opened", null);
+        }
+
+        HeapState heap = HeapState.Of(summary);
+        return heap.Shortfall(HeapAccess.Objects) is { } shortfall
+            ? new(NotComparedReason.HeapNotInDump, heap.Explain(shortfall), heap.Remedy(shortfall, "To compare it"))
+            : null;
+    }
+
     /// <summary>The census of an open dump whose live objects a walk counted.</summary>
     /// <param name="session">The open dump.</param>
     /// <param name="live">What the walk counted.</param>
@@ -108,11 +133,10 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
             return NotCompared(NotComparedReason.NoRuntime, $"It was not compared. {why}");
         }
 
-        HeapState heap = HeapState.Of(summary);
-        if (heap.Shortfall(HeapAccess.Objects) is { } shortfall)
+        if (Shortfall(summary) is { } shortfall)
         {
-            string remedy = heap.Remedy(shortfall) is { } text ? " " + text : string.Empty;
-            return NotCompared(NotComparedReason.HeapNotInDump, $"It was not compared because {heap.Explain(shortfall)}.{remedy}");
+            string remedy = shortfall.Remedy is { } text ? " " + text : string.Empty;
+            return NotCompared(shortfall.Reason, $"It was not compared because {shortfall.Because}.{remedy}");
         }
 
         HeapGraph graph;

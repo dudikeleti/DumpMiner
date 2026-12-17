@@ -534,6 +534,24 @@ public sealed class McpCompatibilityTests
                     Page = null,
                     Elements = null,
                     Text = null,
+                    Layout = redactor.Layout(new ObjectLayout
+                    {
+                        PointerSize = 8,
+                        Boxed = false,
+                        HeaderWord = HeaderWordLayout.Wide,
+                        Parts =
+                        [
+                            new LayoutPart(-8, 4, LayoutPartKind.HeaderPadding, null, null),
+                            new LayoutPart(-4, 4, LayoutPartKind.HeaderWord, null, null),
+                            new LayoutPart(0, 8, LayoutPartKind.MethodTable, null, null),
+                            new LayoutPart(8, 8, LayoutPartKind.Field, "Key", null),
+                            new LayoutPart(16, 8, LayoutPartKind.Field, "_next", null),
+                            new LayoutPart(24, 4, LayoutPartKind.Field, "_state", null),
+                            new LayoutPart(28, 4, LayoutPartKind.Padding, null, null),
+                            new LayoutPart(32, 8, LayoutPartKind.Field, "Created._dateData", null),
+                        ],
+                        Bytes = "000000008c7a1c0da071203a3a7f000018d3012c3a7f00000000000000000000020000000000000000d0b988693dda48",
+                    }),
                     Redactions = redactor.Redactions,
                     Next = [],
                 },
@@ -625,7 +643,7 @@ public sealed class McpCompatibilityTests
                             IlOffsetNote = null,
                             Source = new SourceLocation("/src/Shop/Banking/Account.cs", 28, 13),
                             SourceNote = null,
-                            Roots = [new StackRoot("0x7f3a24ffdc00", "rbp-0x30", new ObjectRef { Address = "0x7f3a29c0b088", Type = "Shop.Banking.Account" }, Interior: false, Pinned: false)],
+                            Roots = [new StackRoot("0x7f3a24ffdc00", "rbp-0x30", new ObjectRef { Address = "0x7f3a29c0b088", Type = "Shop.Banking.Account" }, Interior: false, Pinned: false, InteriorAddress: null)],
                             RootsNote = null,
                             Arguments =
                             [
@@ -941,7 +959,7 @@ public sealed class McpCompatibilityTests
                                     Method = new MethodRef { Name = "Shop.Ledger.Transfer", Signature = "Shop.Ledger.Transfer(Shop.Account, Shop.Account)", Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f2baa738bd0" },
                                     StackPointer = "0x7f1eee119b10",
                                     InstructionPointer = "0x7f2baa0b4492",
-                                    Root = new StackRoot("0x7f1eee119b80", "rbp-0x30", new ObjectRef { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false),
+                                    Root = new StackRoot("0x7f1eee119b80", "rbp-0x30", new ObjectRef { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false, InteriorAddress: null),
                                     RootsNote = null,
                                     Length = 1,
                                 },
@@ -1020,6 +1038,7 @@ public sealed class McpCompatibilityTests
                         Category(MemoryCategory.Stacks, 12_582_912, count: 24),
                         Category(MemoryCategory.MappedFiles, 0),
                     ],
+                    NativeShare = new NativeShare { NativeBytes = 52_428_800, PrivateBytes = 411_041_792, Percent = 12 },
                     Redactions = redactor.Redactions,
                     Next = [Next("get_retained", "The managed heap holds the most memory; list who keeps its objects alive.")],
                 },
@@ -1089,6 +1108,7 @@ public sealed class McpCompatibilityTests
                     {
                         Kind = DiffVerdictKind.Growth,
                         Text = "The static field Shop.Cache.Entries kept more and more objects alive over the 3 dumps compared: 3.8 MiB and 2,000 objects more. 1 type grew; the most, Shop.CacheEntry, by 3.8 MiB and 2,000 objects. The chain, each holding the next: System.Collections.Generic.List<Shop.CacheEntry>.",
+                        ExactText = "The static field Shop.Cache.Entries kept more and more objects alive over the 3 dumps compared: 4,000,000 bytes and 2,000 objects more. 1 type grew; the most, Shop.CacheEntry, by 4,000,000 bytes and 2,000 objects. The chain, each holding the next: System.Collections.Generic.List<Shop.CacheEntry>.",
                     },
                     SameProcess = true,
                     Thresholds = new DiffThresholds { MinBytes = DiffOptions.DefaultMinBytes, MinCount = DiffOptions.DefaultMinCount },

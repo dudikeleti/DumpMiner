@@ -70,6 +70,21 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     }
 
     /// <summary>
+    /// An object's bytes withheld from its layout, unless object contents are included: they are its fields' values, a
+    /// string's text and an array's elements. Where each part lies stays.
+    /// </summary>
+    public ObjectLayout? Layout(ObjectLayout? layout)
+    {
+        if (layout?.Bytes is null || includeObjectContents)
+        {
+            return layout;
+        }
+
+        _objectContents++;
+        return layout with { Bytes = null };
+    }
+
+    /// <summary>
     /// The values of differing elements of two arrays of numbers, characters or Booleans withheld, unless object contents
     /// are included; the indexes and whether each pair is equal stay.
     /// </summary>
@@ -331,13 +346,17 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
 
     /// <summary>
     /// The evidence with exception messages, and the message given to <c>Environment.FailFast</c>, withheld, each
-    /// stack cut to <paramref name="maxFrames"/> innermost frames, and the source file of an await reduced to its name
-    /// unless paths are included.
+    /// stack cut to <paramref name="maxFrames"/> innermost frames, and the source file of an await or of a catch block
+    /// reduced to its name unless paths are included.
     /// </summary>
     public Evidence Evidence(Evidence evidence, int maxFrames) => evidence switch
     {
         ThreadGroupEvidence group => group with { Frames = Frames(group.Frames, maxFrames) },
-        ExceptionEvidence exception => exception with { Exception = Exception(exception.Exception, maxFrames) },
+        ExceptionEvidence exception => exception with
+        {
+            Exception = Exception(exception.Exception, maxFrames),
+            CaughtBy = exception.CaughtBy is { Source: { } source } caught && !includePaths ? caught with { Source = source with { File = Redaction.FileNameOf(source.File) } } : exception.CaughtBy,
+        },
         FatalErrorEvidence { Message: not null } fatal when !includeExceptionMessages => Withheld(fatal),
         AsyncCallsEvidence calls when !includePaths => calls with { Calls = [.. calls.Calls.Select(Await)] },
         _ => evidence,

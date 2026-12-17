@@ -471,7 +471,17 @@ public sealed record StackReport
         root.RegisterName is { Length: > 0 } register ? Register(register, root.RegisterOffset) : null,
         ClrMapping.Reference(root.Object),
         root.IsInterior,
-        root.IsPinned);
+        root.IsPinned,
+        InteriorAddress(root));
+
+    // What an interior reference in a stack slot holds: the address inside its object that a ref or a span points to.
+    private static string? InteriorAddress(ClrStackRoot root) =>
+        root is { IsInterior: true, Address: not 0 }
+        && root.Object.Type?.Heap.Runtime.DataTarget.DataReader is { } memory
+        && memory.ReadPointer(root.Address, out ulong held)
+        && held != 0
+            ? Hex.Address(held)
+            : null;
 
     // "rbp-0x90", "rbx".
     private static string Register(string name, int offset) => offset switch
@@ -737,7 +747,11 @@ public sealed record SourceLocation(string File, int Line, int Column);
 /// <param name="Target">The object; null when the reference is not to a valid object.</param>
 /// <param name="Interior">Whether it points inside the object rather than at its start, as a <c>ref</c> or a span does.</param>
 /// <param name="Pinned">Whether it pins the object, as <c>fixed</c> does.</param>
-public sealed record StackRoot(string? Slot, string? Register, ObjectRef? Target, bool Interior, bool Pinned);
+/// <param name="InteriorAddress">
+/// For an interior reference in a stack slot, the address it holds, inside <paramref name="Target"/>; null for a
+/// reference to an object's start, and for one in a register.
+/// </param>
+public sealed record StackRoot(string? Slot, string? Register, ObjectRef? Target, bool Interior, bool Pinned, string? InteriorAddress);
 
 /// <summary>Why a frame's IL offset is not known. New values may be added; treat an unknown one as "not known".</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<IlOffsetNote>))]

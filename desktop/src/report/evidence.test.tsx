@@ -64,6 +64,50 @@ describe('EvidenceBody', () => {
     });
 });
 
+describe('a caught exception', () => {
+    afterEach(() => setExpert(false));
+    const exception = evidence('E6') as Extract<Evidence, { kind: 'exception' }>;
+    const caught = {
+        ...exception,
+        caughtBy: {
+            method: 'Shop.Ledger.TryTransfer',
+            catchType: 'System.InvalidOperationException',
+            passedAt: 0x0,
+            tryOffset: 0x0,
+            tryLength: 0x9,
+            handlerOffset: 0x9,
+            handlerLength: 0x15,
+            runsAt: 0x10,
+            source: { file: '/src/Shop/Ledger.cs', line: 57, column: 13 },
+            sourceNote: null,
+        },
+    } satisfies Evidence;
+
+    it('says where it was caught: the catch, the method, and the line of the catch block the thread runs, with no IL in the plain view', () => {
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={caught} />));
+        expect(text).toContain(
+            'Where it was caughtBy the catch for InvalidOperationException in Ledger.TryTransfer: the exception came out of a call inside its try block, and the thread runs the catch block, at line 57 of Ledger.cs.',
+        );
+        expect(text).not.toContain('IL_');
+    });
+
+    it('gives the clause as the IL stores it in the expert view, and says why a line is not known', () => {
+        setExpert(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={caught} />));
+        expect(text).toContain('/src/Shop/Ledger.cs');
+        expect(text).toContain(
+            'The exception passed through IL_0000, in the try block from IL_0000 up to IL_0009; the thread runs IL_0010, in the handler from IL_0009 up to IL_001e.',
+        );
+        setExpert(false);
+        const unknown = { ...caught, caughtBy: { ...caught.caughtBy, source: null, sourceNote: 'pdb-not-found' as const } };
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={unknown} />))).toContain('runs the catch block, with no source line: the PDB of its module');
+    });
+
+    it('says nothing of a catch when the dump does not show the exception caught', () => {
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={exception} />))).not.toContain('caught');
+    });
+});
+
 describe('the calls of an async hang', () => {
     const calls = evidence('E8') as Extract<Evidence, { kind: 'async-calls' }>;
 

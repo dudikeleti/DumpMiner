@@ -165,7 +165,8 @@ public sealed class DiffCommandTests : IDisposable
         Assert.Equal((DiffStatus.Partial, DiffVerdictKind.Inconclusive), (report.Status, report.Verdict.Kind));
         Assert.Equal([true, false, true], report.Dumps.Select(d => d.Compared));
         Assert.Equal(NotComparedReason.HeapNotInDump, report.Dumps[1].ReasonCode);
-        Assert.NotNull(report.Dumps[1].Note);
+        Assert.StartsWith("It was not compared because the dump does not hold the whole managed heap", report.Dumps[1].Note, StringComparison.Ordinal);
+        Assert.Contains("To compare it, take a full dump: ", report.Dumps[1].Note, StringComparison.Ordinal);
         Assert.Empty(report.Types.Items);
         Assert.Empty(report.Owners!.Items);
     }

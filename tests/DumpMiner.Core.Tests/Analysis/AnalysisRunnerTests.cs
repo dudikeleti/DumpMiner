@@ -476,7 +476,7 @@ public sealed class AnalysisRunnerTests
 
         Assert.Equal(OutcomeReason.HeapNotInDump, Assert.Single(report.Rules).ReasonCode);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 1 of 1 checks could not decide, so its problem may be present, because the dump was written during a garbage "
+            "Inconclusive. This dump cannot answer the checks: 1 of 1 checks could not decide, so its problem may be present, because the dump was written during a garbage "
             + "collection, so a heap walk can miss objects. Ruled out 0 of 1 checks. To check them, capture the dump again.",
             report.Verdict.Text);
     }
@@ -487,7 +487,7 @@ public sealed class AnalysisRunnerTests
         var report = AnalyzeWithHeap(0.98, true, FakeRule.RulingOut("DM0001", RuleCost.Heap, HeapAccess.Contents));
 
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 1 of 1 checks could not decide, so its problem may be present, because the dump lacks the contents of some objects, "
+            "Inconclusive. This dump cannot answer the checks: 1 of 1 checks could not decide, so its problem may be present, because the dump lacks the contents of some objects, "
             + "such as parts of large arrays that were never written. Ruled out 0 of 1 checks.",
             report.Verdict.Text);
     }

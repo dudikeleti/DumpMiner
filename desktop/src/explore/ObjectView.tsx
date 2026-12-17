@@ -20,10 +20,11 @@ import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
 import { CompareWith } from './CompareView';
 import { Crumbs, generationText, Pager, useObjectSize } from './HeapParts';
-import { MethodLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
+import { MethodLink, MethodTableLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { ReferenceGraph } from './graphs/ReferenceGraph';
-import { ViewSwitch } from './graphs/ViewSwitch';
+import { Segmented } from './graphs/ViewSwitch';
+import { LayoutView } from './LayoutView';
 import { codePlace, memoryPlace, type Place, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 import { Breakable } from '../report/Breakable';
@@ -43,7 +44,20 @@ export const rawBytesPlace = (report: ObjectReport, address: string): Place =>
         : memoryPlace(report.header.address, 'bytes', { object: report.target.address, start: report.header.address, length: report.target.size });
 
 /** One object: what it is, its fields, elements or text, and what keeps it alive; or the objects around it as a graph. */
-export function ObjectView({ address, elementOffset, graph = false }: { address: string; elementOffset: number; graph?: boolean }) {
+export function ObjectView({
+    address,
+    elementOffset,
+    graph = false,
+    layout = false,
+    at,
+}: {
+    address: string;
+    elementOffset: number;
+    graph?: boolean;
+    layout?: boolean;
+    /** The byte a reference into the object points to, which the memory layout marks. */
+    at?: number | undefined;
+}) {
     const explorer = useExplorer();
     const session = explorer?.session ?? null;
     const expert = useExpert();
@@ -66,14 +80,19 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                 at <span className="mono">{address}</span>
             </h2>
             {explorer !== null && (
-                <ViewSwitch
-                    graph={graph}
-                    list="Details"
+                <Segmented
                     label="Show the object as"
-                    onChange={(drawn) =>
+                    value={graph ? 'graph' : layout ? 'layout' : 'details'}
+                    options={OBJECT_VIEWS}
+                    onChange={(view) =>
                         explorer.replace({
                             tab: 'heap',
-                            heap: drawn ? { kind: 'object', address, elementOffset, graph: true } : { kind: 'object', address, elementOffset },
+                            heap: {
+                                kind: 'object',
+                                address,
+                                elementOffset,
+                                ...(view === 'graph' ? { graph: true } : view === 'layout' ? { layout: true, ...(at === undefined ? {} : { at }) } : {}),
+                            },
                         })
                     }
                 />
@@ -83,7 +102,10 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                     <>
                         <Incomplete status={report.status} reasonCode={report.reasonCode} />
                         {report.target !== null && graph && <ReferenceGraph target={{ ...report, target: report.target }} />}
-                        {report.target !== null && !graph && (
+                        {report.target !== null && !graph && layout && report.layout !== null && (
+                            <LayoutView key={at ?? 'none'} report={{ ...report, layout: report.layout }} at={at} />
+                        )}
+                        {report.target !== null && !graph && !layout && (
                             <>
                                 <dl className="facts">
                                     <dt>Type</dt>
@@ -122,7 +144,9 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                     {expert && report.methodTable !== null && (
                                         <>
                                             <dt>Method table</dt>
-                                            <dd className="mono">{report.methodTable}</dd>
+                                            <dd>
+                                                <MethodTableLink methodTable={report.methodTable} />
+                                            </dd>
                                         </>
                                     )}
                                     {expert && report.typeToken !== null && (
@@ -146,7 +170,9 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                             ...(report.structs ?? []).flatMap((s) =>
                                                 s.typeMethodTable === null ? [] : [`dumpvc ${s.typeMethodTable} ${s.address}`],
                                             ),
+                                            ...structElementCommand(report),
                                         ]}
+                                        {...(structElementCommand(report).length > 0 ? { note: STRUCT_ELEMENTS } : {})}
                                     />
                                 )}
                                 <Roots address={address} />
@@ -161,6 +187,13 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
         </section>
     );
 }
+
+/** The ways to show an object: its graph of references, its details, and how its bytes lie in memory. */
+const OBJECT_VIEWS = [
+    ['graph', 'Graph'],
+    ['details', 'Details'],
+    ['layout', 'Memory layout'],
+] as const;
 
 /** The way to a type's C#, in the module that defines it when the dump says which; nothing for an array. */
 function TypeCode({ type, module }: { type: string; module: string | null }) {
@@ -394,7 +427,7 @@ function FieldRow({ field, part = false, tokenFrom = null }: { field: ObjectFiel
             <td className="mono small">{field.type === null ? <UnnamedType kind={field.kind} /> : <TypeName type={field.type} />}</td>
             {expert && (
                 <>
-                    <td className="mono small">{field.typeMethodTable ?? ''}</td>
+                    <td className="mono small">{field.typeMethodTable !== null && <MethodTableLink methodTable={field.typeMethodTable} />}</td>
                     {/* The module of a token from another module is named once under the table, and here on hover. */}
                     <td className="mono small" title={tokenFrom === null || field.token === null ? undefined : `A token of ${tokenFrom}`}>
                         {field.token ?? ''}
@@ -473,7 +506,7 @@ function HolderRow({ holder }: { holder: InlineStruct }) {
                     <TypeName type={holder.type} />
                 )}
             </td>
-            <td className="mono small">{holder.typeMethodTable ?? ''}</td>
+            <td className="mono small">{holder.typeMethodTable !== null && <MethodTableLink methodTable={holder.typeMethodTable} />}</td>
             <td className="mono small">{holder.token ?? ''}</td>
             <td>
                 <span className="mute">its fields follow</span>
@@ -505,7 +538,7 @@ function KnownRows({ struct, holder, module }: { struct: KnownStruct; holder: In
                         <td colSpan={2} />
                     ) : (
                         <>
-                            <td className="mono small">{holder.typeMethodTable ?? ''}</td>
+                            <td className="mono small">{holder.typeMethodTable !== null && <MethodTableLink methodTable={holder.typeMethodTable} />}</td>
                             <td className="mono small">{holder.token ?? ''}</td>
                         </>
                     ))}
@@ -521,6 +554,7 @@ function KnownRows({ struct, holder, module }: { struct: KnownStruct; holder: In
 
 function Elements({ report, elementOffset }: { report: ObjectReport; elementOffset: number }) {
     const explorer = useExplorer();
+    const expert = useExpert();
     const elements = report.elements;
     if (elements === null || report.target === null) {
         return null;
@@ -543,6 +577,12 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
                     </>
                 )}
                 .
+                {expert && elements.elementMethodTable !== null && (
+                    <>
+                        {' '}
+                        Its element method table, as dumparray prints it: <MethodTableLink methodTable={elements.elementMethodTable} />.
+                    </>
+                )}
             </p>
             {elements.items.length > 0 && elements.items.every((item) => item.kind === 'value') && <ValueGrid items={elements.items} />}
             {elements.items.length > 0 && !elements.items.every((item) => item.kind === 'value') && <ElementTable items={elements.items} />}
@@ -559,6 +599,17 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
         </section>
     );
 }
+
+/** The dumpvc of the first struct element shown, with the element method table; none for other arrays. */
+function structElementCommand(report: ObjectReport): string[] {
+    const methodTable = report.elements?.elementMethodTable ?? null;
+    const first = report.elements?.items.find(isLocatedStruct);
+    return methodTable === null || first?.address == null ? [] : [`dumpvc ${methodTable} ${first.address}`];
+}
+
+const isLocatedStruct = (item: ArrayElement): boolean => item.kind === 'struct' && item.address !== null;
+
+const STRUCT_ELEMENTS = 'dumpvc reads any other element the same way, with the address beside it.';
 
 /** One struct element's cells: the element read as one value, or its fields, a struct of the base library as one. */
 type StructCells = { readonly known: KnownStruct } | { readonly rows: readonly FieldRow[] };
@@ -632,6 +683,7 @@ function ElementTable({ items }: { items: readonly ArrayElement[] }) {
                                             </span>
                                         </>
                                     )}
+                                    {expert && item.kind === 'struct' && item.address !== null && <span className="small mute mono"> at {item.address}</span>}
                                     {item.fields !== null && item.fields.length > 0 && <FieldTable fields={item.fields} />}
                                 </td>
                             </tr>
@@ -1179,7 +1231,8 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
 
     return (
         <section aria-labelledby="header">
-            <h3 id="header">Lock and hash code</h3>
+            {/* An expert looks for the header by its name; Plain says what it tells. */}
+            <h3 id="header">{expert ? 'Object header: lock and hash code' : 'Lock and hash code'}</h3>
             <ul className="plain">
                 {monitor !== null && (
                     <li>

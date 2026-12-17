@@ -62,21 +62,65 @@ describe('Composition', () => {
         try {
             const text = textOf(renderToStaticMarkup(<Composition report={memory()} />));
             expect(text).toContain("Read from the dump's elf-core: committed 389,849,088\u00a0bytes, private 327,614,464, reserved –, resident –.");
-            expect(text).toContain('native-unclaimed273,027,072––270,348,2880');
-            expect(text).toContain('└ managed-images');
+            expect(text).toContain('DM0200 counts 270,348,288\u00a0bytes of native memory, 83% of 324,935,680\u00a0bytes of private memory.');
+            expect(text).toContain('Native memory nothing else accounts for native-unclaimed273,027,072––270,348,2880');
+            expect(text).toContain('└.NET assemblies managed-images');
             expect(text).toContain('maddress -summaryeeheap -gc');
         } finally {
             setExpert(false);
         }
     });
 
-    it('says how much of the native memory holds data', () => {
-        expect(textOf(renderToStaticMarkup(<Composition report={memory()} />))).toContain('257.8\u00a0MiB of it holds data.');
+    it('in the expert view, names each category as the plain view does, with its ID, and says what each column holds', () => {
+        setExpert(true);
+        try {
+            const markup = renderToStaticMarkup(<Composition report={memory()} />);
+            // Each name is a button that shows its explanation under its row; none is open at first.
+            const buttons = [
+                ...markup.matchAll(/<button[^>]*aria-expanded="false"[^>]*>([^<]+)<\/button> <span class="mono mute nowrap">([a-z0-9-]+)<\/span>/g),
+            ];
+            expect(buttons.map(([, label, id]) => `${id ?? ''}: ${label ?? ''}`)).toContain('native-unclaimed: Native memory nothing else accounts for');
+            expect(buttons).toHaveLength(memory().categories.reduce((sum, c) => sum + 1 + c.children.length, 0));
+            expect(markup).not.toContain('category-help');
+            const text = textOf(markup);
+            expect(text).toContain(
+                "Each byte counts once, in the first category that claims it, in this order: the GC's memory, the runtime's heaps, thread stacks, images, mapped files; native memory nothing else accounts for is what is left.",
+            );
+            expect(text).toContain('Count: the threads of the stacks, the modules of the images.');
+            expect(text).toContain('Free: of the bytes of the managed heap and its parts, the free space between objects, as gcheapstat prints it.');
+            expect(text).toContain('Written: of the native memory nothing else accounts for, the bytes in pages that hold data.');
+            expect(text).toContain('Missing: of the same, the bytes in pages the dump lacks, which may or may not hold data.');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it('says how much of the native memory holds data, and the share of the private memory the Report gives it', () => {
+        // Linux charges only the pages that hold data, and the Report counts those: its 83% is of the private memory, the list's 70% of the committed.
+        expect(textOf(renderToStaticMarkup(<Composition report={memory()} />))).toContain(
+            "257.8\u00a0MiB of it holds data. The Report counts that part: 83% of the process's private memory, where the 70% above is of all the memory it committed. A native leak",
+        );
+        // Windows charges every committed page, and the Report counts them all.
+        const windows = memory();
+        const native = windows.categories.find((c) => c.category === 'native-unclaimed');
+        if (native === undefined || native.bytes === null) {
+            throw new Error('The golden memory report changed: it has no native memory.');
+        }
+
+        Object.assign(windows, { source: 'minidump-memory-info', nativeShare: { nativeBytes: native.bytes, privateBytes: 327_614_464, percent: 83 } });
+        expect(textOf(renderToStaticMarkup(<Composition report={windows} />))).toContain(
+            "257.8\u00a0MiB of it holds data. The Report counts all of it: 83% of the process's private memory, where the 70% above is of all the memory it committed.",
+        );
+        // The share comes from the engine, never from a formula of the page's own.
+        Object.assign(windows, { nativeShare: null });
+        const without = textOf(renderToStaticMarkup(<Composition report={windows} />));
+        expect(without).toContain('257.8\u00a0MiB of it holds data. A native leak');
+        expect(without).not.toContain('The Report counts');
     });
 
     it('says what could not be measured, and why', () => {
         const report = memory();
-        Object.assign(report, { status: 'partial', reasonCode: 'memory-map-not-in-dump', note: `${MARKUP} note` });
+        Object.assign(report, { status: 'partial', reasonCode: 'memory-map-not-in-dump', note: `${MARKUP} note`, nativeShare: null });
         const stacks = report.categories.find((c) => c.category === 'stacks');
         if (stacks === undefined) {
             throw new Error('The golden memory report changed: it has no stacks.');
@@ -123,8 +167,8 @@ describe('Composition', () => {
 
         Object.assign(report.totals, { committedBytes: null });
         const markup = renderToStaticMarkup(<Composition report={report} />);
-        expect(textOf(markup)).toContain('Only these parts could be measured:');
-        // One line each, largest first, the empty ones too: a generation measured at nothing was measured.
+        expect(textOf(markup)).toContain('Only these parts of the managed heap could be measured:');
+        // One line each, largest first, the empty ones too, called empty: a generation measured at nothing was measured.
         expect(
             [...markup.matchAll(/<ul class="plain measured-parts">(.*?)<\/ul>/g)].flatMap(([, list]) =>
                 [...(list ?? '').matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) => item),
@@ -136,13 +180,19 @@ describe('Composition', () => {
             'Frozen objects, such as string literals: 63.5\u00a0KiB',
             'GC handles: 8.0\u00a0KiB',
             'Pinned objects: 8.0\u00a0KiB',
-            'Generation 1: 0\u00a0bytes',
-            'Generation 2: 0\u00a0bytes',
-            'Large objects: 0\u00a0bytes',
-            'Free regions the GC keeps: 0\u00a0bytes',
+            'Generation 1: empty',
+            'Generation 2: empty',
+            'Large objects: empty',
+            'Free regions the GC keeps: empty',
         ]);
         expect(textOf(markup)).toContain('Partly measured:');
+        // The heap's parts are listed, so the heap is not said to be unmeasured as a whole.
+        expect(textOf(markup)).not.toContain('.NET objects (the managed heap)');
         expect(textOf(markup)).not.toContain('No part');
+        // What was not measured of the heap is its objects: its parts were, as the list has just said.
+        expect(textOf(markup)).toContain(
+            'Not measured: Native memory nothing else accounts for; Loaded modules; Thread stacks; The .NET runtime; The objects of the managed heap; Mapped files.',
+        );
         setExpert(true);
         try {
             expect(textOf(renderToStaticMarkup(<Composition report={report} />))).toContain('Generation 0: 105,672\u00a0bytes');
@@ -216,6 +266,15 @@ describe('Owners', () => {
         expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toContain(
             'The static field AuditTrail.Entries keeps 9.7\u00a0MiB alive: 99.3% of the 9.8\u00a0MiB in 18,566 live objects.',
         );
+        // Exact in the expert view, as SOS prints sizes.
+        setExpert(true);
+        try {
+            expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toMatch(
+                /The static field Shop\.Auditing\.AuditTrail\.Entries keeps [\d,]+\u00a0bytes alive: 99\.3% of the [\d,]+\u00a0bytes in 18,566 live objects\./,
+            );
+        } finally {
+            setExpert(false);
+        }
     });
 
     it('names the finalization queue once, though its name only says its kind', () => {
