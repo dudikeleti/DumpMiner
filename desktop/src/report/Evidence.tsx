@@ -3,7 +3,7 @@ import { Breakable, NameBreaks } from './Breakable';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding, StackFrame } from '../host/protocol';
 import { useExpert } from '../app/expert';
-import { bytes, count, csharpNames, duration, fullNames, hresult, isUserFrame, plural, rootKind, rootName, type Names } from './format';
+import { bytes, count, csharpNames, duration, exactBytes, fullNames, hresult, isUserFrame, plural, rootKind, rootName, type Names } from './format';
 import { MemberName, TypeName, useNames } from './names';
 import { methodWords } from '../explore/async-words';
 import { stepGloss } from '../explore/chains';
@@ -603,7 +603,12 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
             const sos = counterSos(evidence);
             return (
                 <>
-                    {!statesValue(evidence) && <p className="figure">{counterValue(evidence)}</p>}
+                    {/* A size the title states rounded is given exact in the expert view, as SOS prints sizes. */}
+                    {expert && evidence.unit === 'bytes' ? (
+                        <p className="figure">{exactBytes(evidence.value)}</p>
+                    ) : (
+                        !statesValue(evidence) && <p className="figure">{counterValue(evidence)}</p>
+                    )}
                     <CountedObjects counter={evidence} />
                     {lead !== undefined && (
                         <p>
@@ -643,7 +648,8 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             {evidence.generations.map((g) => (
                                 <tr key={g.generation}>
                                     <th scope="row">{g.generation}</th>
-                                    <td>{bytes(g.sizeBytes)}</td>
+                                    {/* Exact in the expert view, as eeheap -gc prints them. */}
+                                    <td>{expert ? exactBytes(g.sizeBytes) : bytes(g.sizeBytes)}</td>
                                 </tr>
                             ))}
                         </tbody>

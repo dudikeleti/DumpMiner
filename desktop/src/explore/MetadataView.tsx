@@ -9,7 +9,7 @@ import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { Pager } from './HeapParts';
 import { useLastDone, useSettled } from './HeapView';
-import { PlaceLink } from './links';
+import { MethodTableLink, PlaceLink } from './links';
 import { codePlace, metadataPlace, moduleOf, runtimeTypePlace, typePlace } from './places';
 import { Breakable } from '../report/Breakable';
 
@@ -219,7 +219,12 @@ function TypeList({ report, first, busy, onTurn }: { report: MetadataReport; fir
                                     <td>{memberCounts(t)}</td>
                                     <td>
                                         {t.methodTable === null ? <span className="mute">no</span> : 'yes'}
-                                        {expert && t.methodTable !== null && <span className="small mute mono"> {t.methodTable}</span>}
+                                        {expert && t.methodTable !== null && (
+                                            <span className="small">
+                                                {' '}
+                                                <MethodTableLink methodTable={t.methodTable} />
+                                            </span>
+                                        )}
                                         {expert && <span className="small mute mono"> · {t.token}</span>}
                                     </td>
                                 </tr>
@@ -305,7 +310,12 @@ function TypeFacts({ report }: { report: MetadataReport }) {
                         'no: no code used it before the dump was written, so it has no objects or compiled methods'
                     ) : (
                         <>
-                            yes{expert && <span className="mono">, method table {type.methodTable}</span>}
+                            yes
+                            {expert && (
+                                <>
+                                    , method table <MethodTableLink methodTable={type.methodTable} />
+                                </>
+                            )}
                             {' · '}
                             <PlaceLink to={runtimeTypePlace(type.methodTable)}>What the runtime keeps of it</PlaceLink>
                             {hasObjects && (

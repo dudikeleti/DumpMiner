@@ -732,7 +732,7 @@ test('a folder named as a dump says it is a folder and offers the dumps in it, a
     await expect(page.getByRole('alert')).toHaveText(`This is a folder, not a dump: ${folder} Name a dump file in it.`);
     const offered = page.getByRole('list', { name: 'The dump in this folder:' });
     await expect(offered.getByRole('listitem')).toHaveCount(1);
-    await expect(offered.getByRole('listitem')).toContainText(/^app\.dmp 8\.0 KiB · written /);
+    await expect(offered.getByRole('listitem')).toContainText(/^app\.dmp 8\.0\u00a0KiB · written /);
     await expect(path).toHaveValue(folder);
     await expectAccessible(page);
 
@@ -1499,7 +1499,7 @@ test.describe('on the corpus', () => {
             await expect(running.locator('.out')).toHaveText('Running');
             const title = (await running.locator('span').nth(1).textContent()) ?? '';
             await expect(page.locator('p.elapsed')).toHaveText(
-                new RegExp(`^Running for \\d+ s\\. Now: ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, for [2-9] s\\.$`),
+                new RegExp(`^Running for \\d+\u00a0s\\. Now: ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, for [2-9]\u00a0s\\.$`),
             );
             await analysisEnded(page);
             await expect(page.locator('p.elapsed')).toHaveCount(0);
