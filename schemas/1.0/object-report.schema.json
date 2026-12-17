@@ -1387,7 +1387,7 @@
                 ]
               },
               "address": {
-                "description": "The address of the object a reference element references; null for other elements and for a null reference.",
+                "description": "The address of the object a reference element references, or where a struct element is held in the array, as dumparray prints them; null for value elements, a null reference, and a struct element the runtime does not locate.",
                 "type": [
                   "string",
                   "null"
@@ -1448,6 +1448,13 @@
               "structNote"
             ]
           }
+        },
+        "elementMethodTable": {
+          "description": "The method table of the element type, as dumparray prints it as the element method table: with the address of a struct element, what dumpvc takes. Null when the dump does not describe the element type.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1455,7 +1462,8 @@
         "total",
         "skip",
         "truncated",
-        "items"
+        "items",
+        "elementMethodTable"
       ]
     },
     "text": {

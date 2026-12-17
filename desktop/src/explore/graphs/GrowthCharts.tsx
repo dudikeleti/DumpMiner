@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { bytes, count } from '../../report/format';
+import { bytes, count, exactBytes } from '../../report/format';
 import { useExpert } from '../../app/expert';
 import { CHART, growthPlot } from './growth';
 import { Segmented } from './ViewSwitch';
@@ -64,7 +64,7 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
     const [values, others] = measure === 'bytes' ? [row.bytes, row.counts] : [row.counts, row.bytes];
     const expert = useExpert();
     // Expert view gives exact bytes, as the tables beside the charts do; the plot's own axis labels stay short.
-    const sayBytes = expert ? (value: number): string => `${count(value)} bytes` : bytes;
+    const sayBytes = expert ? exactBytes : bytes;
     const sayCount = (value: number): string => `${count(value)} ${value === 1 ? 'object' : 'objects'}`;
     const [say, sayOther] = measure === 'bytes' ? [sayBytes, sayCount] : [sayCount, sayBytes];
     const axis = measure === 'bytes' ? bytes : say;
@@ -104,7 +104,8 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
                     )}
                     {own && (
                         <span className="mute">
-                            Drawn to its own scale, 0 to {say(plot.top)}: on the scale the other charts share, its rise would look flat.
+                            {/* The scale in the form the plot's own label gives it. */}
+                            Drawn to its own scale, 0 to {axis(plot.top)}: on the scale the other charts share, its rise would look flat.
                             {measure === 'bytes' && " A type's bytes are its objects' own size: the arrays and strings they hold count under their own types."}
                         </span>
                     )}

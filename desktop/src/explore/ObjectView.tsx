@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type {
@@ -29,7 +29,7 @@ import { codePlace, memoryPlace, type Place, runtimeTypePlace, typeDefinition, w
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 import { Breakable } from '../report/Breakable';
 import { methodTitle, rootsNoteWords } from './threads';
-import { fieldRows, holders, knownElement, tokenModule, type FieldRow, type KnownStruct } from './known-structs';
+import { fieldRows, holders, knownElement, tokenHolder, tokenModule, type FieldRow, type Holders, type KnownStruct } from './known-structs';
 
 /** The most characters of a string the view asks for at once. */
 const TEXT_LIMIT = 1_048_576;
@@ -170,7 +170,9 @@ export function ObjectView({
                                             ...(report.structs ?? []).flatMap((s) =>
                                                 s.typeMethodTable === null ? [] : [`dumpvc ${s.typeMethodTable} ${s.address}`],
                                             ),
+                                            ...structElementCommand(report),
                                         ]}
+                                        {...(structElementCommand(report).length > 0 ? { note: STRUCT_ELEMENTS } : {})}
                                     />
                                 )}
                                 <Roots address={address} />
@@ -297,7 +299,7 @@ function Fields({ fields, structs, typeModule }: { fields: readonly ObjectField[
 /**
  * The fields of an object, or of a struct in an array. A struct of the base library, such as a decimal or a DateTime,
  * reads as one value; Expert also lists its fields as the struct stores them, after the field that holds the struct,
- * with where it is, and names the module of a token from another module than the object's type.
+ * with where it is, and names under the table the module of a token from another module than the object's type.
  */
 function FieldTable({
     fields,
@@ -316,43 +318,102 @@ function FieldTable({
         const found = tokenModule(field, held);
         return found === typeModule ? null : found;
     };
+    const rows = fieldRows(fields, held);
     // A table of its own scrolls sideways on a narrow window, so the keyboard reaches it; a struct's fields inside an
     // element's row scroll with the elements.
     const region = label === undefined ? {} : { role: 'region', 'aria-label': label, tabIndex: 0 };
     return (
-        <div className="table-wrap" {...region}>
-            <table className="changes explore-table fields">
-                <thead>
-                    <tr>
-                        <th scope="col">Field</th>
-                        {expert && (
-                            <th scope="col" className="num">
-                                Offset
-                            </th>
+        <>
+            <div className="table-wrap" {...region}>
+                <table className="changes explore-table fields">
+                    <thead>
+                        <tr>
+                            <th scope="col">Field</th>
+                            {expert && (
+                                <th scope="col" className="num">
+                                    Offset
+                                </th>
+                            )}
+                            <th scope="col">Declared type</th>
+                            {expert && (
+                                <>
+                                    <th scope="col">MT</th>
+                                    <th scope="col">Token</th>
+                                </>
+                            )}
+                            <th scope="col">Value</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.map((row, i) =>
+                            row.kind === 'field' ? (
+                                <FieldRow
+                                    key={`${row.field.declaringType ?? ''}.${row.field.name}.${String(i)}`}
+                                    field={row.field}
+                                    tokenFrom={module(row.field)}
+                                />
+                            ) : row.kind === 'known' ? (
+                                <KnownRows key={`${row.struct.name}.${String(i)}`} struct={row.struct} holder={row.holder} module={module} />
+                            ) : (
+                                <HolderRow key={`${row.holder.declaringType ?? ''}.${row.holder.name}.${String(i)}`} holder={row.holder} />
+                            ),
                         )}
-                        <th scope="col">Declared type</th>
-                        {expert && (
-                            <>
-                                <th scope="col">MT</th>
-                                <th scope="col">Token</th>
-                            </>
-                        )}
-                        <th scope="col">Value</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {fieldRows(fields, held).map((row, i) =>
-                        row.kind === 'field' ? (
-                            <FieldRow key={`${row.field.declaringType ?? ''}.${row.field.name}.${String(i)}`} field={row.field} tokenFrom={module(row.field)} />
-                        ) : row.kind === 'known' ? (
-                            <KnownRows key={`${row.struct.name}.${String(i)}`} struct={row.struct} holder={row.holder} module={module} />
-                        ) : (
-                            <HolderRow key={`${row.holder.declaringType ?? ''}.${row.holder.name}.${String(i)}`} holder={row.holder} />
-                        ),
-                    )}
-                </tbody>
-            </table>
-        </div>
+                    </tbody>
+                </table>
+            </div>
+            <ForeignTokens
+                fields={rows.flatMap((row) => (row.kind === 'field' ? [row.field] : row.kind === 'known' ? row.struct.parts : []))}
+                held={held}
+                module={module}
+            />
+        </>
+    );
+}
+
+// A struct whose type the report does not name, as ClrMD names generic structs unreliably.
+const GENERIC_STRUCT = 'a generic struct';
+
+/**
+ * Says once under the table which module holds the tokens of the fields of a struct declared in another module than the
+ * object's type, such as System.Decimal's in System.Private.CoreLib.dll: in each row, the module would make the Token
+ * column wide enough to squeeze the names and values beside it onto three lines.
+ */
+function ForeignTokens({ fields, held, module }: { fields: readonly ObjectField[]; held: Holders; module: (field: ObjectField) => string | null }) {
+    const expert = useExpert();
+    const declared = new Map<string, Set<string>>();
+    for (const field of fields) {
+        const from = module(field);
+        if (expert && from !== null && field.token !== null) {
+            declared.set(from, (declared.get(from) ?? new Set()).add(tokenHolder(field, held)?.type ?? GENERIC_STRUCT));
+        }
+    }
+
+    return declared.size === 0 ? null : (
+        <p className="small">
+            {[...declared].map(([from, types], i) => (
+                <Fragment key={from}>
+                    {i > 0 && ' '}
+                    The fields of{' '}
+                    {[...types].map((type, j) => (
+                        <Fragment key={type}>
+                            {j > 0 && (j === types.size - 1 ? ' and ' : ', ')}
+                            {type === GENERIC_STRUCT ? (
+                                type
+                            ) : (
+                                <span className="mono">
+                                    <Breakable text={type} />
+                                </span>
+                            )}
+                        </Fragment>
+                    ))}{' '}
+                    have tokens of{' '}
+                    <span className="mono">
+                        <Breakable text={from} />
+                    </span>
+                    , which declares {types.size === 1 ? 'it' : 'them'}.
+                </Fragment>
+            ))}
+        </p>
     );
 }
 
@@ -367,14 +428,8 @@ function FieldRow({ field, part = false, tokenFrom = null }: { field: ObjectFiel
             {expert && (
                 <>
                     <td className="mono small">{field.typeMethodTable !== null && <MethodTableLink methodTable={field.typeMethodTable} />}</td>
-                    <td className="mono small">
-                        {/* The module breaks at its dots and before the token, so that it does not widen the column. */}
-                        {tokenFrom !== null && field.token !== null && (
-                            <span className="mute">
-                                <Breakable text={`${tokenFrom}!`} />
-                                <wbr />
-                            </span>
-                        )}
+                    {/* The module of a token from another module is named once under the table, and here on hover. */}
+                    <td className="mono small" title={tokenFrom === null || field.token === null ? undefined : `A token of ${tokenFrom}`}>
                         {field.token ?? ''}
                     </td>
                 </>
@@ -483,7 +538,7 @@ function KnownRows({ struct, holder, module }: { struct: KnownStruct; holder: In
                         <td colSpan={2} />
                     ) : (
                         <>
-                            <td className="mono small">{holder.typeMethodTable ?? ''}</td>
+                            <td className="mono small">{holder.typeMethodTable !== null && <MethodTableLink methodTable={holder.typeMethodTable} />}</td>
                             <td className="mono small">{holder.token ?? ''}</td>
                         </>
                     ))}
@@ -499,6 +554,7 @@ function KnownRows({ struct, holder, module }: { struct: KnownStruct; holder: In
 
 function Elements({ report, elementOffset }: { report: ObjectReport; elementOffset: number }) {
     const explorer = useExplorer();
+    const expert = useExpert();
     const elements = report.elements;
     if (elements === null || report.target === null) {
         return null;
@@ -521,6 +577,12 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
                     </>
                 )}
                 .
+                {expert && elements.elementMethodTable !== null && (
+                    <>
+                        {' '}
+                        Its element method table, as dumparray prints it: <MethodTableLink methodTable={elements.elementMethodTable} />.
+                    </>
+                )}
             </p>
             {elements.items.length > 0 && elements.items.every((item) => item.kind === 'value') && <ValueGrid items={elements.items} />}
             {elements.items.length > 0 && !elements.items.every((item) => item.kind === 'value') && <ElementTable items={elements.items} />}
@@ -537,6 +599,17 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
         </section>
     );
 }
+
+/** The dumpvc of the first struct element shown, with the element method table; none for other arrays. */
+function structElementCommand(report: ObjectReport): string[] {
+    const methodTable = report.elements?.elementMethodTable ?? null;
+    const first = report.elements?.items.find(isLocatedStruct);
+    return methodTable === null || first?.address == null ? [] : [`dumpvc ${methodTable} ${first.address}`];
+}
+
+const isLocatedStruct = (item: ArrayElement): boolean => item.kind === 'struct' && item.address !== null;
+
+const STRUCT_ELEMENTS = 'dumpvc reads any other element the same way, with the address beside it.';
 
 /** One struct element's cells: the element read as one value, or its fields, a struct of the base library as one. */
 type StructCells = { readonly known: KnownStruct } | { readonly rows: readonly FieldRow[] };
@@ -610,6 +683,7 @@ function ElementTable({ items }: { items: readonly ArrayElement[] }) {
                                             </span>
                                         </>
                                     )}
+                                    {expert && item.kind === 'struct' && item.address !== null && <span className="small mute mono"> at {item.address}</span>}
                                     {item.fields !== null && item.fields.length > 0 && <FieldTable fields={item.fields} />}
                                 </td>
                             </tr>

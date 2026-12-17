@@ -32,15 +32,14 @@ public sealed partial class SosAgreementTests
         var data = new TheoryData<string>();
         if (Environment.GetEnvironmentVariable("DUMPMINER_CORPUS") is { Length: > 0 } root && Directory.Exists(root))
         {
-            foreach (string scenario in HeapScenarios)
+            IEnumerable<string> cases =
+                from scenario in HeapScenarios
+                from runtime in (string[])["net10.0", "net11.0"]
+                where File.Exists(Path.Combine(root, $"{scenario}.{runtime}", "dump.dmp"))
+                select $"{scenario}.{runtime}";
+            foreach (string id in CorpusPart.Of(cases))
             {
-                foreach (string runtime in (string[])["net10.0", "net11.0"])
-                {
-                    if (File.Exists(Path.Combine(root, $"{scenario}.{runtime}", "dump.dmp")))
-                    {
-                        data.Add($"{scenario}.{runtime}");
-                    }
-                }
+                data.Add(id);
             }
         }
 
