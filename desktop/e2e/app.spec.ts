@@ -261,10 +261,13 @@ async function expectEveryState(page: Page): Promise<void> {
     }
 }
 
-/** Opens the memory view and waits until both its measurements ended, each with a report. */
-async function openMemory(page: Page): Promise<void> {
+/**
+ * Opens the memory view and waits until both its measurements ended, each with a report: "Measured." when both reports are
+ * complete, "Partly measured." when either left a part out.
+ */
+async function openMemory(page: Page, status = 'Measured.'): Promise<void> {
     await page.getByRole('tab', { name: 'Memory' }).click();
-    await expect(page.getByRole('tabpanel', { name: 'Memory' }).getByRole('status')).toHaveText('Measured.', { timeout: 150_000 });
+    await expect(page.getByRole('tabpanel', { name: 'Memory' }).getByRole('status')).toHaveText(status, { timeout: 150_000 });
 }
 
 /**
@@ -1415,7 +1418,7 @@ test.describe('on the corpus', () => {
                 await expectReport(page, expected);
                 await expectEveryState(page);
 
-                await openMemory(page);
+                await openMemory(page, memory.status === 'complete' && retained.status === 'complete' ? 'Measured.' : 'Partly measured.');
                 await expectMemory(page, memory, retained);
                 await expectMemoryReadsWell(page);
 

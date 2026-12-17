@@ -85,12 +85,13 @@ function Types() {
             <h2 id="types" tabIndex={-1}>
                 Objects on the heap, by type
             </h2>
-            <p>
-                Pick a type to list its objects. Each object counts its own size only, so the type with the most bytes is not always the cause: its objects may
-                be the buffers of smaller objects that something keeps alive. To see what keeps an object alive, open it and press Find what keeps it alive.
-            </p>
             {!unread && (
                 <>
+                    <p>
+                        Pick a type to list its objects. Each object counts its own size only, so the type with the most bytes is not always the cause: its
+                        objects may be the buffers of smaller objects that something keeps alive. To see what keeps an object alive, open it and press Find what
+                        keeps it alive.
+                    </p>
                     <HeapFilterFields filter={counted} onChange={setCounted} noun="objects" />
                     <p className="small mute">{LIVENESS_WORDS[counted.liveness]}</p>
                     <SearchField className="filter" value={filter} onChange={setFilter}>
