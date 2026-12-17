@@ -173,12 +173,12 @@ const HELP: Readonly<Record<MemoryCategory['category'], Help>> = {
     },
     'mapped-files': {
         what: 'Files and shared memory mapped into the process that are not executable images.',
-        how: "The memory the dump marks as mapped from a file, once the categories before it in the legend's order took their part.",
+        how: "The memory the dump marks as mapped from a file, once the GC's memory, the runtime's heaps, thread stacks and images took their parts.",
         maddress: 'FileMapping, or by its protection, such as MAPPED_READONLY',
     },
     'native-unclaimed': {
         what: "Committed memory that no other category accounts for: what native code allocated, with malloc, HeapAlloc, NativeMemory.Alloc or Marshal.AllocHGlobal, the runtime's own allocations from the C runtime, and on Linux the writable second view of the runtime's executable memory.",
-        how: "What is left of the committed memory once every other category, in the legend's order, took its part. DumpMiner reads each of its pages: Written counts those that hold a byte other than 0, Missing those the dump lacks. Linux and macOS back a page with memory only once it is written, so there DM0200 counts only Written as native memory and leaves the rest out of the private memory too; Windows charges every committed page, so there DM0200 counts all of it.",
+        how: "What is left of the committed memory once the GC's memory, the runtime's heaps, thread stacks, images and mapped files took their parts. DumpMiner reads each of its pages: Written counts those that hold a byte other than 0, Missing those the dump lacks. Linux and macOS back a page with memory only once it is written, so there DM0200 counts only Written as native memory and leaves the rest out of the private memory too; Windows charges every committed page, so there DM0200 counts all of it.",
         maddress: 'Heap, or by its protection, such as PAGE_READWRITE',
     },
 };

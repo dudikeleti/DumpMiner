@@ -248,12 +248,16 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                                 <Breakable text={m.path ?? 'no path: loaded from bytes'} />
                                             </span>
                                             <span className="small module-actions">
+                                                {/* It opens in place, so it is a twisty that turns, as every disclosure is, not a link. */}
                                                 <Button
-                                                    className="react-aria-Button link"
+                                                    className="react-aria-Button link toggle"
                                                     aria-expanded={opened.has(m.imageBase)}
                                                     {...(opened.has(m.imageBase) ? { 'aria-controls': imageRowId(m) } : {})}
                                                     onPress={() => toggle(m.imageBase)}
                                                 >
+                                                    <span className="twisty" aria-hidden="true">
+                                                        ▸
+                                                    </span>{' '}
                                                     About its file
                                                 </Button>
                                                 {m.inRuntimeList && <PlaceLink to={metadataPlace(m.name)}>Its types</PlaceLink>}
@@ -350,7 +354,7 @@ function NativeLibraries({
                         : 'The Expert view shows the build ID, which names the exact build.'}
                 </span>
             </p>
-            <div className="table-wrap">
+            <div className="table-wrap" role="region" aria-labelledby="native-libraries" tabIndex={0}>
                 <table className="changes explore-table native-libraries">
                     <thead>
                         <tr>

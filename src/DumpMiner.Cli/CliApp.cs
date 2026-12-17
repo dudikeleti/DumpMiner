@@ -808,7 +808,7 @@ internal sealed partial class CliApp
     {
         var c = CultureInfo.InvariantCulture;
         _output.WriteLine();
-        _output.WriteLine(string.Create(c, $"Image of {name} at {image.ImageBase}, read from {(image.SourcePath is { } path ? path : "the dump")}"));
+        _output.WriteLine(string.Create(c, $"Image of {name} at {image.ImageBase}, read from {(image.SourcePath is { } path ? $"{path}, which has the same build" : "the dump")}"));
         if (image.Headers is { } h)
         {
             string machine = h.MachineTargetOS is { } os ? $"{h.Machine} with ReadyToRun code for {os} (machine {h.MachineValue})" : h.Machine;

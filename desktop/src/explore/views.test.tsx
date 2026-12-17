@@ -1979,7 +1979,7 @@ describe('ModulesView', () => {
         const shown = text(<ModulesView module={null} />);
         expect(shown).toContain("SizeImageBaseRuntime's sizeLayoutModule addressAssembly address");
         expect(shown).toContain(
-            'Shop.dll/app/Shop.dllAbout its fileIts typesSave its file.NET assembly0x500000x7f3aff7840000x4d350Flat0x7f3a8059be300x55d0c1e981c0',
+            'Shop.dll/app/Shop.dll▸ About its fileIts typesSave its file.NET assembly0x500000x7f3aff7840000x4d350Flat0x7f3a8059be300x55d0c1e981c0',
         );
         expect(shown).toContain('0x11556000x7f3a802600000x1155600Mapped0x7f3a802440000x55d0c1ec3540');
         expect(shown).toContain(
@@ -2033,7 +2033,7 @@ describe('ModulesView', () => {
         );
         expect(named).toContain(".NET assembly, a Microsoft package in your program's folder");
         expect(shown).toContain(".NET assembly, in your program's folder");
-        expect(shown).toContain('Shop.dll/app/Shop.dllAbout its fileIts typesSave its fileyour program');
+        expect(shown).toContain('Shop.dll/app/Shop.dll▸ About its fileIts typesSave its fileyour program');
     });
 
     it('marks the module gone to', async () => {
