@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest import mock
 
-from big_dumps import evaluation_problems, main, private_bytes, processes_under
+from big_dumps import evaluation_problems, explain_misses, main, missed_rules, private_bytes, processes_under
 
 
 def case(**overrides) -> dict:
@@ -57,6 +57,30 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(
             evaluation_problems([case(status="failed", error="engine crashed", expected=[], findings=[])]),
             ["cache.net11.0: the analysis is failed: engine crashed"],
+        )
+
+    def test_a_miss_is_explained_by_what_each_rule_that_missed_concluded_and_found(self):
+        missed = {"problem": "memory-growth", "subjects": [{"kind": "field", "id": "Cache.Items"}], "foundBy": [], "missedBy": ["DM0101", "DM0107"]}
+        analysis = {
+            "rules": [
+                {"ruleId": "DM0101", "outcome": "found", "message": None, "findingIds": ["F1"]},
+                {"ruleId": "DM0102", "outcome": "found", "message": None, "findingIds": ["F2"]},
+                {"ruleId": "DM0107", "outcome": "ruled-out", "message": "No MemoryCache is live on the heap.", "findingIds": []},
+            ],
+            "findings": [
+                {"id": "F1", "message": {"text": "Nothing was ever removed from Cache.Others."}, "subjects": [{"kind": "field", "id": "Cache.Others"}]},
+                {"id": "F2", "message": {"text": "Cache.Items keeps 1 GiB alive."}, "subjects": [{"kind": "field", "id": "Cache.Items"}]},
+            ],
+        }
+        rules = missed_rules([case(expected=[missed], findings=[])])
+        self.assertEqual(rules, {"DM0101", "DM0107"})
+        self.assertEqual(
+            explain_misses(rules, analysis),
+            [
+                "DM0101 found: ",
+                "  F1: Nothing was ever removed from Cache.Others. [Cache.Others]",
+                "DM0107 ruled-out: No MemoryCache is live on the heap.",
+            ],
         )
 
 
