@@ -1092,10 +1092,11 @@ export function Caught({ by }: { by: NonNullable<Of<'exception'>['caughtBy']> })
                     The exception passed through <span className="mono">{ilLabel(by.passedAt)}</span>, in the try block from{' '}
                     <span className="mono">{ilLabel(by.tryOffset)}</span> up to <span className="mono">{ilLabel(by.tryOffset + by.tryLength)}</span>; the thread
                     runs <span className="mono">{ilLabel(by.runsAt)}</span>, in the handler from <span className="mono">{ilLabel(by.handlerOffset)}</span> up to{' '}
-                    <span className="mono">{ilLabel(by.handlerOffset + by.handlerLength)}</span>. The offset where it passed through is where the method&apos;s
-                    IL-to-native map starts the statement of that call.
+                    <span className="mono">{ilLabel(by.handlerOffset + by.handlerLength)}</span>. Both offsets are where the method&apos;s IL-to-native map
+                    starts a statement, so the call the exception came out of, and the instruction the thread runs, can come a few bytes after them.
                 </p>
             )}
+            {expert && <Sos commands={[`dumpil ${by.methodDesc}`, `ehinfo ${by.methodDesc}`]} where="for the method that caught it" />}
         </div>
     );
 }

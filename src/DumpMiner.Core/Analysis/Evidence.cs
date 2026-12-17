@@ -90,6 +90,9 @@ public sealed record CaughtBy
     /// <summary>The method that holds the clause.</summary>
     public required string Method { get; init; }
 
+    /// <summary>The runtime's descriptor of <see cref="Method"/>, in hex, which SOS's dumpil and ehinfo take.</summary>
+    public required string MethodDesc { get; init; }
+
     /// <summary>The full name of the type the clause catches: the exception's type or a base type of it.</summary>
     public required string CatchType { get; init; }
 
@@ -112,7 +115,10 @@ public sealed record CaughtBy
     /// <summary>The handler's length in bytes.</summary>
     public required int HandlerLength { get; init; }
 
-    /// <summary>The offset the thread runs, inside the handler.</summary>
+    /// <summary>
+    /// The offset the thread runs, inside the handler: like <see cref="PassedAt"/>, where the IL-to-native map starts the
+    /// statement the thread runs, which can be an instruction before it.
+    /// </summary>
     public required int RunsAt { get; init; }
 
     /// <summary>The source line the thread runs, from the module's PDB; null when not known, and <see cref="SourceNote"/> says why.</summary>

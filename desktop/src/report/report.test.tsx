@@ -420,6 +420,22 @@ describe('Report', () => {
         expect(others.match(/class="role cause"/g)).toHaveLength(1);
     });
 
+    it('gives a key to the words of the verdict and of the labels the page shows, each once, and to no other', () => {
+        const markup = renderToStaticMarkup(<Report report={sample()} catalog={catalog} />);
+        const at = markup.indexOf('What the verdict&#x27;s words mean');
+        const key = textOf(markup.slice(at, markup.indexOf('</details>', at)));
+        // The golden report's verdict is a diagnosis next to checks that could not decide, and its chain runs from a finding
+        // that makes it worse to the cause it leads to.
+        expect(key).toBe(
+            "What the verdict's words mean" +
+                'Diagnosed, partly checkedA check proved what caused the trouble, but some checks could not decide or were left out, so their problems may be present too.' +
+                'Makes it worseMakes a failure worse or more likely, but does not cause it.' +
+                'low confidenceSigns that match the problem, which another reason can also give.' +
+                'Result, provenSomething the check is sure causes trouble, but another finding leads to it, so it is not where the trouble starts.' +
+                'high confidenceThe dump proves it, as threads that wait for each other’s locks prove a deadlock.',
+        );
+    });
+
     it('calls a lead that is a fact worth knowing just that, and its confidence that of the measurement', () => {
         const report = sample();
         const other = report.findings[1];
