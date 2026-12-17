@@ -1,14 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setExpert } from '../app/expert';
+import { textOf } from '../testing/text';
 import { frameworkWords, ModuleImageDetails, type ModuleImage } from './ModuleImageView';
 
 afterEach(() => setExpert(false));
 
-const text = (image: ModuleImage): string =>
-    renderToStaticMarkup(<ModuleImageDetails image={image} name="DumpMiner.Corpus.dll" />)
-        .replace(/<[^>]+>/g, '')
-        .replace(/&#x27;/g, "'");
+const text = (image: ModuleImage): string => textOf(renderToStaticMarkup(<ModuleImageDetails image={image} name="DumpMiner.Corpus.dll" />));
 
 const NONE = { pdb: null, checksumAlgorithm: null, checksum: null, perfMapFile: null, exDllCharacteristics: null } as const;
 
