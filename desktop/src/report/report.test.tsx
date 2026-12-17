@@ -357,8 +357,8 @@ describe('Report', () => {
         expect(sentence()).toBe('Shop.Cache holds 64.0 MiB.');
         setExpert(true);
         try {
-            expect(sentence()).toBe('Shop.Cache holds 67,108,864 bytes.');
-            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toContain('67,108,864 bytes');
+            expect(sentence()).toBe('Shop.Cache holds 67,108,864\u00a0bytes.');
+            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toContain('67,108,864\u00a0bytes');
         } finally {
             setExpert(false);
         }
@@ -370,10 +370,10 @@ describe('Report', () => {
             throw new Error('The golden report changed: it has no GC state.');
         }
 
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh64.0 MiB');
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh64.0\u00a0MiB');
         setExpert(true);
         try {
-            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh67,108,864 bytes');
+            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh67,108,864\u00a0bytes');
         } finally {
             setExpert(false);
         }

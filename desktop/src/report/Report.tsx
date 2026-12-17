@@ -9,7 +9,7 @@ import { EvidenceDrawer, evidenceTitle, hasBody, YourCode, YourLine, type OpenEv
 import { useNames } from './names';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help, plainHelp } from './Help';
-import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
+import { bytes, count, duration, exactBytes, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText, VERDICT_ADVISES } from './reasons';
 import { Breakable, NameBreaks } from './Breakable';
@@ -270,7 +270,9 @@ export function Message({ report, finding, onOpen }: { report: AnalysisReport; f
  */
 function exactSize(report: AnalysisReport, evidenceId: string | null | undefined, text: string): string {
     const evidence = evidenceId == null ? undefined : report.evidence[evidenceId];
-    return evidence?.kind === 'counter' && evidence.unit === 'bytes' && text === bytes(evidence.value) ? `${count(evidence.value)} bytes` : text;
+    return evidence?.kind === 'counter' && evidence.unit === 'bytes' && text.replace(/\s/g, ' ') === bytes(evidence.value).replace(/\s/g, ' ')
+        ? exactBytes(evidence.value)
+        : text;
 }
 
 /** Whether a claim's evidence has more to show than the claim: a count that the sentence already states has not. */

@@ -313,7 +313,7 @@ describe('ownerTiles', () => {
             const markup = renderToStaticMarkup(<OwnerTreemap report={report([holder, owner('b', 'a', 800)], 1000, 0)} />);
             const strip = textOf(/<div class="tile-label one-line">(.*?)<\/div>/.exec(markup)?.[1] ?? '');
             // The root and the type, or the type alone, leave no room for the size, so the strip names the root alone, with its size.
-            expect(strip).toBe('Shop.Cache.Items 900 bytes, 90% · 1 object');
+            expect(strip).toBe('Shop.Cache.Items 900\u00a0bytes, 90% · 1 object');
         } finally {
             setExpert(false);
         }

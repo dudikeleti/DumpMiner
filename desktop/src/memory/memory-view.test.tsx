@@ -224,7 +224,7 @@ describe('Owners', () => {
         setExpert(true);
         try {
             expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toMatch(
-                /The static field Shop\.Auditing\.AuditTrail\.Entries keeps [\d,]+ bytes alive: 99\.3% of the [\d,]+ bytes in 18,566 live objects\./,
+                /The static field Shop\.Auditing\.AuditTrail\.Entries keeps [\d,]+\u00a0bytes alive: 99\.3% of the [\d,]+\u00a0bytes in 18,566 live objects\./,
             );
         } finally {
             setExpert(false);
