@@ -203,6 +203,12 @@ export function useSize(): (value: number) => string {
     return expert ? count : bytes;
 }
 
+/** Bytes in a sentence: rounded, or in Expert view exact with their unit, 9,368,570 bytes, as SOS's numbers can be checked against. */
+export function useBytes(): (value: number) => string {
+    const expert = useExpert();
+    return expert ? (value) => `${count(value)} bytes` : bytes;
+}
+
 /** An object's size in words: rounded, or in Expert view exact with its hex, as dumpobj prints it: 262,168 bytes (0x40018). */
 export function useObjectSize(): (value: number) => string {
     const expert = useExpert();

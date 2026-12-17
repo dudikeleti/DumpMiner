@@ -4,6 +4,7 @@ import { Button } from 'react-aria-components';
 import type { MemoryCategory, MemoryReport, Owner, RetainedReport } from '../host/protocol';
 import { bytes, count, plural, rootKind, rootName, share, type Names } from '../report/format';
 import { MemberName, TypeName, useNames } from '../report/names';
+import { useBytes } from '../explore/HeapParts';
 import { categoryLabel } from './categories';
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { CompositionBar } from '../explore/graphs/CompositionBar';
@@ -50,7 +51,21 @@ export function MemoryView({ session }: { session: MemorySession }) {
 
 /** A run that measured no part of the memory and no owner, as for a dump whose runtime could not be read. */
 function nothingMeasured(composition: MemoryReport | null, retained: RetainedReport | null): boolean {
-    return (composition === null || composition.categories.every((c) => c.bytes === null || c.bytes === 0)) && retained?.heap == null;
+    return (
+        (composition === null || (composition.categories.every((c) => c.bytes === null || c.bytes === 0) && measuredParts(composition).length === 0)) &&
+        retained?.heap == null
+    );
+}
+
+/**
+ * The parts measured of categories that could not be measured whole, largest first: on a minidump, the size of each
+ * generation of the managed heap, from the runtime's own records.
+ */
+function measuredParts(report: MemoryReport): MemoryCategory['children'][number][] {
+    return report.categories
+        .filter((c) => c.bytes === null)
+        .flatMap((c) => c.children.filter((part) => part.bytes !== null && part.bytes > 0))
+        .sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
 }
 
 /** The reason in plain words, then the report's note, without saying the same thing twice when the note starts with it. */
@@ -77,11 +92,13 @@ function Failure({ title, failure }: { title: string; failure: MemoryFailure }) 
 /** The process's memory by category, largest first, each with what it is made of. */
 export function Composition({ report }: { report: MemoryReport }) {
     const expert = useExpert();
+    const size = useBytes();
     // Largest first, in the order the bar draws them.
     const measured = bySize(report.categories.filter((c) => c.bytes !== null && c.bytes > 0));
     const total = report.totals.committedBytes ?? measured.reduce((sum, c) => sum + (c.bytes ?? 0), 0);
     const largest = measured[0];
     const unmeasured = report.categories.filter((c) => c.bytes === null);
+    const parts = measured.length === 0 ? measuredParts(report) : [];
     return (
         <section aria-labelledby="composition">
             <h2 id="composition">Where the memory goes</h2>
@@ -91,7 +108,10 @@ export function Composition({ report }: { report: MemoryReport }) {
                         The process had <b>{bytes(total)}</b> committed.
                     </>
                 ) : measured.length === 0 ? (
-                    <>No part of the memory could be measured.</>
+                    // With nothing measured, the status above already says so.
+                    parts.length > 0 && (
+                        <>Only these parts could be measured: {parts.map((part) => `${categoryLabel(part.category)}, ${size(part.bytes ?? 0)}`).join('; ')}.</>
+                    )
                 ) : (
                     <>
                         The parts that could be measured add up to <b>{bytes(total)}</b>; the shares below are of that, not of the whole process.
@@ -106,7 +126,8 @@ export function Composition({ report }: { report: MemoryReport }) {
             </p>
             {report.status !== 'complete' && (
                 <p className="small banner">
-                    <b>{measured.length === 0 ? 'Not measured' : 'Partly measured'}</b>: {why(report.reasonCode ?? report.status, report.note)}
+                    <b>{measured.length === 0 && parts.length === 0 ? 'Not measured' : 'Partly measured'}</b>:{' '}
+                    {why(report.reasonCode ?? report.status, report.note)}
                 </p>
             )}
             <CompositionBar report={report} />
