@@ -14,6 +14,7 @@
   "typeModule": "Shop.dll",
   "typeToken": "0x0200002a",
   "header": {
+    "address": "0x7f3a2c01d2e0",
     "value": "0x0d1c7a8c",
     "content": "hash-code",
     "hashCode": 18643596,

@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { bytes, count, csharpMember, plural } from '../src/report/format';
+import { bytes, count, csharpMember, csharpName, plural } from '../src/report/format';
 import {
     answered,
     expectExplorer,
@@ -649,10 +649,12 @@ test.describe('the explorer', () => {
         try {
             const locks = await cliJson<CliLocks>('locks', dump);
             const lock = locks.locks.items[0]?.lockObject.address ?? '';
+            // The raw bytes start at the object's header word, the 8 bytes in front of it.
+            const header = `0x${(BigInt(lock) - 8n).toString(16)}`;
             const [asBytes, asPointers, saved] = await Promise.all([
-                cliJson<CliMemory>('read', dump, lock, '--length', '256'),
-                cliJson<CliMemory>('read', dump, lock, '--length', '256', '--unit', 'pointers'),
-                cliJson<CliMemory>('read', dump, lock, '--length', '256', '--save', join(folder, 'cli.bin')),
+                cliJson<CliMemory>('read', dump, header, '--length', '256'),
+                cliJson<CliMemory>('read', dump, header, '--length', '256', '--unit', 'pointers'),
+                cliJson<CliMemory>('read', dump, header, '--length', '256', '--save', join(folder, 'cli.bin')),
                 analyze(page, dump),
             ]);
             // An object of a dump with the whole heap: every byte is there, so the range saves without zeros.
@@ -668,18 +670,22 @@ test.describe('the explorer', () => {
             await expertView.click();
             await object.getByRole('link', { name: 'Raw bytes' }).click();
             let heap = await answered(page, 'Heap', 'memory');
-            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at ${lock}`);
+            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at ${header}`);
             await expect(heap.locator('section[aria-labelledby="memory"] > p').first()).toHaveText(asBytes.meanings[0]?.description ?? '');
+            expect(asBytes.meanings[0]?.description).toContain(`In the header word of the System.Threading.Lock at ${lock}`);
             const cells = () =>
                 heap.locator('table.memory-grid tbody tr').evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent)));
             const missing = (report: CliMemory) => '??'.repeat(report.unitSize);
             const asRead = asBytes.rows.map((r) => [r.address, r.values.map((v) => v ?? missing(asBytes)).join(' '), r.text ?? '']);
             expect(await cells()).toEqual(asRead);
+            await expect(heap.getByText(`The object at ${lock} is the `)).toContainText(`from its header word at ${header} to `);
+            await expect(heap.locator('mark.object-bytes').first()).toHaveText(/^[0-9a-f]{2}( [0-9a-f]{2})*$/);
 
-            // The page keeps its bytes in the plain view, which leaves out the other units and ranges.
+            // The page keeps its bytes and the object's mark in the plain view, which leaves out the other units and ranges.
             await expertView.click();
             await expect(heap.getByRole('button', { name: 'Next 256 bytes' })).toHaveCount(0);
             expect(await cells()).toEqual(asRead);
+            await expect(heap.locator('mark.object-bytes').first()).toBeVisible();
             await expertView.click();
             await expectReadsWell(page, "an object's raw bytes");
             await expectKeyboardReachesEverything(page);
@@ -707,7 +713,7 @@ test.describe('the explorer', () => {
             expect(Buffer.compare(await readFile(path), await readFile(saved.saved?.path ?? ''))).toBe(0);
 
             await heap.getByRole('button', { name: 'Next 256 bytes' }).click();
-            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at 0x${(BigInt(lock) + 256n).toString(16)}`);
+            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at 0x${(BigInt(header) + 256n).toString(16)}`);
             await answered(page, 'Heap', 'memory');
         } finally {
             await rm(folder, { recursive: true, force: true });
@@ -998,7 +1004,7 @@ test.describe('the explorer', () => {
         panel = await answered(page, 'Threads', 'async');
         await expect(panel.locator('table.async-methods tbody tr')).toHaveCount(chains.methods.length);
         await expect(panel.locator('table.async-chain-table')).toHaveCount(firstPage(chains.chains?.total ?? 0));
-        await expect(panel.locator('.sos code')).toHaveText(['dumpasync', 'dumpasync --stats']);
+        await expect(panel.locator('.sos code')).toHaveText(['dumpasync --tasks', 'dumpasync --stats']);
         const first = chains.chains?.items[0];
         if (first !== undefined) {
             await expect(panel.locator(`table[data-chain="${String(first.number)}"] tbody tr`)).toHaveCount(first.frames.length);
@@ -1168,7 +1174,7 @@ test.describe('the explorer', () => {
         await answered(page, 'Heap', 'whatif');
         await expect(heap.locator('.cuts li')).toContainText(`root:${root}`);
         await expect(heap.locator('.figure-text')).toContainText(`in ${(whatIf.freed?.objects ?? 0).toLocaleString('en-US')} objects would be freed`);
-        expect(await heap.locator('table.freed tbody th').allTextContents()).toEqual((whatIf.freed?.types.items ?? []).map((t) => t.type));
+        expect(await heap.locator('table.freed tbody th').allTextContents()).toEqual((whatIf.freed?.types.items ?? []).map((t) => csharpName(t.type)));
         await expectReadsWell(page, 'what a fix would free');
         await page.setViewportSize({ width: 1280, height: 900 });
 
@@ -1253,7 +1259,7 @@ test.describe('the explorer', () => {
             if (frame.source !== null) {
                 await expect(frames.nth(i)).toContainText(`At line ${String(frame.source.line)} of `);
             } else if (frame.ilOffset !== null) {
-                await expect(frames.nth(i)).toContainText(`At IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
+                await expect(frames.nth(i)).toContainText(`In the code for IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
             }
         }
 

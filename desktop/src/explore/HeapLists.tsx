@@ -2,7 +2,7 @@ import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { ExceptionListReport, FinalizerQueueReport, HandleReport, SegmentReport } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { bytes, count, csharpNames, plural, type Names } from '../report/format';
+import { count, csharpNames, plural, type Names } from '../report/format';
 import { MemberName, TypeName, useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
@@ -133,7 +133,7 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                             {report.types.map((item) => (
                                 <tr key={item.type}>
                                     <th scope="row">
-                                        <TypeLink type={item.type} full />
+                                        <TypeLink type={item.type} />
                                     </th>
                                     <td className="num">{count(item.count)}</td>
                                     <td className="num">{count(item.live)}</td>
@@ -246,6 +246,7 @@ export const finalizerVerdict = (ready: number, registered: number): string =>
 
 function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
     const turn = useTurn((skip) => ({ kind: 'finalizer', skip }));
+    const size = useSize();
     const { objects } = report;
     return (
         <>
@@ -283,11 +284,11 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                             {report.types.map((item) => (
                                 <tr key={item.type}>
                                     <th scope="row">
-                                        <TypeLink type={item.type} full />
+                                        <TypeLink type={item.type} />
                                     </th>
                                     <td className="num">{count(item.ready)}</td>
                                     <td className="num">{count(item.registered)}</td>
-                                    <td className="num">{bytes(item.bytes)}</td>
+                                    <td className="num">{size(item.bytes)}</td>
                                 </tr>
                             ))}
                         </tbody>
@@ -319,7 +320,7 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                                         </ObjectLink>
                                         <span className="small mute mono"> {item.address}</span>
                                     </th>
-                                    <td className="num">{bytes(item.size)}</td>
+                                    <td className="num">{size(item.size)}</td>
                                     <td>{generationText(item.generation)}</td>
                                     <td>{item.ready ? 'ready' : 'registered'}</td>
                                 </tr>

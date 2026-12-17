@@ -182,10 +182,11 @@ function Summary({ report }: { report: AnalysisReport }) {
     if (runtime !== undefined) {
         parts.push(`${runtime.kind === 'framework' ? '.NET Framework' : '.NET'} ${runtime.version ?? runtime.fileVersion ?? '(version not recorded)'}`);
         if (runtime.managedHeapCoverage !== null) {
-            // The heap's segments: more than its live objects, which the Heap tab counts, and less than the memory the GC
-            // holds, which the Memory tab counts, so the size says what it counts.
+            // The allocated part of the heap's segments, as SOS's eeheap counts it: live and dead objects, free space and the
+            // unused room of allocation contexts. More than the live objects the Heap tab counts and less than the memory the
+            // GC holds, which the Memory tab counts, so the size says what it counts.
             const whole = runtime.managedHeapCoverage >= 1 && runtime.managedHeapWalkable === true;
-            const size = runtime.managedHeapBytes === null ? '' : `${bytes(runtime.managedHeapBytes)} of objects, dead ones and free space included`;
+            const size = runtime.managedHeapBytes === null ? '' : `${bytes(runtime.managedHeapBytes)} of allocated heap space`;
             parts.push(
                 whole
                     ? `whole heap read${size === '' ? '' : `: ${size}`}`

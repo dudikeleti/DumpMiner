@@ -402,6 +402,58 @@ export function Sos({ commands, where, note }: { commands: readonly string[]; wh
 }
 
 /**
+ * What SOS's -live and -dead miss: they do not follow thread-static fields, so an object that only a thread-static field
+ * keeps alive is live in DumpMiner and dead to SOS.
+ */
+export const THREAD_STATIC_LIVE =
+    "SOS's -live and -dead do not follow thread-static fields: an object that only a thread-static field keeps alive is live here and dead to SOS, so SOS can count fewer live objects and more dead ones.";
+
+/** How the frames of an exception's stack differ from those SOS's pe prints, for wherever the expert view shows them. */
+export const EXCEPTION_FRAME_ADDRESSES =
+    "Each frame's address is a byte before the one the runtime recorded, which SOS's pe prints, unless the runtime already moved it back: for a call, whose recorded address is where the frame goes on once it returns, that puts it inside the call, in the frame's own method.";
+
+interface Root {
+    readonly kind: string;
+    readonly name: string | null;
+}
+
+/**
+ * The SOS commands that show the static or thread-static field at the root of an object, with a note on what gcroot
+ * gets wrong there: it does not follow thread-static fields, so it finds no root, and it can print another static
+ * field's name for a static field's root. dumpclass on the declaring type's method table, which name2ee prints, shows
+ * the field's value. Null for any other root.
+ */
+export function staticRootSos(root: Root | undefined): { commands: string[]; note: string } | null {
+    if ((root?.kind !== 'thread-static' && root?.kind !== 'static-field') || root.name === null) {
+        return null;
+    }
+
+    // name2ee finds a type by its definition's name, which a generic instantiation's name is not.
+    const type = /[<`]/.test(root.name) ? null : declaringType(root.name);
+    const dumpclass = type === null ? 'dumpclass on the method table of the type that declares it' : 'dumpclass with the method table that name2ee prints';
+    const commands = type === null ? [] : [`name2ee *!${type}`];
+    return root.kind === 'thread-static'
+        ? {
+              commands,
+              note: `SOS's gcroot does not follow thread-static fields, so it finds no root for this object, which ${root.name} keeps alive. ${dumpclass} lists that field's value on each thread.`,
+          }
+        : {
+              commands,
+              note: `SOS's gcroot may print another static field's name for this root, ${root.name}. ${dumpclass} shows that field's value.`,
+          };
+}
+
+/** SOS's gcroot for an object, with the commands that show a static or thread-static field among its roots and what gcroot gets wrong there. */
+export function gcRootSos(address: string, roots: readonly Root[]): { commands: string[]; note?: string } {
+    const field = staticRootSos(roots.find((root) => root.kind === 'thread-static') ?? roots.find((root) => root.kind === 'static-field'));
+    return field === null ? { commands: [`gcroot ${address}`] } : { commands: [`gcroot ${address}`, ...field.commands], note: field.note };
+}
+
+export function GcRootSos({ address, roots }: { address: string; roots: readonly Root[] }) {
+    return <Sos {...gcRootSos(address, roots)} />;
+}
+
+/**
  * The SOS commands that say who holds each lock. A lock statement's object keeps its owner in its sync block, which
  * syncblk lists with the owner's OS thread, also on .NET 11, where a System.Threading.Lock is behind it; dumpobj shows no
  * owner there. A System.Threading.Lock used directly has no sync block: its own fields hold the owner.
@@ -449,7 +501,9 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         </p>
                     )}
                     <ExceptionChain exception={evidence.exception} />
-                    {expert && <Sos commands={[`pe ${evidence.exception.address}`]} />}
+                    {expert && (
+                        <Sos commands={[`pe ${evidence.exception.address}`]} {...(hasFrames(evidence.exception) ? { note: EXCEPTION_FRAME_ADDRESSES } : {})} />
+                    )}
                 </>
             );
         case 'lock-table':
@@ -488,7 +542,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     {expert && (
                         <>
                             <PathSignature signature={evidence.signature} />
-                            {evidence.steps.at(-1) !== undefined && <Sos commands={[`gcroot ${evidence.steps.at(-1)?.address ?? ''}`]} />}
+                            {evidence.steps.at(-1) !== undefined && <GcRootSos address={evidence.steps.at(-1)?.address ?? ''} roots={[evidence.root]} />}
                         </>
                     )}
                 </>
@@ -813,6 +867,9 @@ function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
 }
 
 type ExceptionInfo = Of<'exception'>['exception'];
+
+const hasFrames = (exception: ExceptionInfo['innerException']): boolean =>
+    exception !== null && (exception.frames.length > 0 || hasFrames(exception.innerException));
 
 function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
     const expert = useExpert();

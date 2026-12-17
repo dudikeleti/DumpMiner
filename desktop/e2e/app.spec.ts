@@ -985,6 +985,18 @@ test.describe('on the corpus', () => {
         await expect(search).toBeFocused();
         await expectAccessible(page);
         await search.fill('memory');
+        // The field keeps the theme's focus ring while the first item is active, as every other focused field has it.
+        await expect(palette.locator('[data-focused]')).toHaveCount(1);
+        const ring = await search.evaluate((field) => {
+            const style = getComputedStyle(field);
+            const probe = document.createElement('div');
+            probe.style.color = 'var(--focus-ring)';
+            document.body.append(probe);
+            const theme = getComputedStyle(probe).color;
+            probe.remove();
+            return { style: style.outlineStyle, width: style.outlineWidth, color: style.outlineColor, theme };
+        });
+        expect(ring).toEqual({ style: 'solid', width: '2px', color: ring.theme, theme: ring.theme });
         await page.keyboard.press('Enter');
         await expect(palette).toBeHidden();
         await expect(page.getByRole('tab', { name: 'Memory' })).toHaveAttribute('aria-selected', 'true');

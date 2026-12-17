@@ -177,7 +177,8 @@ completed from what is awaited out to its callers and to any thread that blocks
 on it, chains that wait alike together; the expert view lists each chain as
 `dumpasync` does, with each frame's method table, state, status and flags and
 what it awaits, and a switch adds the chains of tasks alone, as
-`dumpasync --tasks` does. Every address goes to its object, every thread to its
+`dumpasync --tasks` does. The chains keep the numbers `dumpasync --tasks` gives
+them either way. Every address goes to its object, every thread to its
 stack, and every method the runtime names to its code. Heap lists the live objects by type,
 or the dead ones or all of them, of the whole heap or one part of it, each with the
 live and dead objects and the free space it holds, and why SOS's `-live` can count
@@ -340,8 +341,10 @@ of the range the dump holds, and the bytes; the expert view shows the range as W
 ASCII, or one pointer a row with what it points to, which goes to the view of
 that object, method, module or thread, and the bytes the dump does not hold, as
 `??`, with why. Buttons move to the previous and next 256 bytes, and the range
-saves to a file as an object does. An object's Raw bytes, in the expert view, a frame's stack
-pointer, and the stack address of a frame's argument or local open it too. In the IL of a
+saves to a file as an object does. An object's Raw bytes, in the expert view,
+open it at the header word in front of the object, with the object's bytes
+marked; a frame's stack pointer and the stack address of a frame's argument or
+local open it too. In the IL of a
 method, the listing opens and closes each protected block and handler as IL
 assembly does, a clause's range in the list of handlers marks its blocks in the
 listing, and a handler of the native code leads to the IL clause it was

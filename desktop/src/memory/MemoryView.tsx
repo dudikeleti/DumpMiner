@@ -11,7 +11,7 @@ import { bySize, slotOf } from '../explore/graphs/composition';
 import { OwnerTreemap } from '../explore/graphs/OwnerTreemap';
 import { ViewSwitch } from '../explore/graphs/ViewSwitch';
 import { reasonText } from '../report/reasons';
-import { Sos } from '../report/Evidence';
+import { Sos, THREAD_STATIC_LIVE } from '../report/Evidence';
 import type { MemoryFailure, MemorySession } from './memory-session';
 
 /** Where the dumped process's memory goes, and what keeps its .NET objects alive. */
@@ -373,7 +373,7 @@ export function Owners({ report, composition = null }: { report: RetainedReport;
             {expert && heap !== null && (
                 <Sos
                     commands={['dumpheap -stat -live']}
-                    note="SOS has no view of what each owner keeps alive. dumpheap -stat lists the live objects by type; objsize with an object's address counts every object it reaches, also those that something else keeps alive too, and gcroot with that address lists its roots."
+                    note={`SOS has no view of what each owner keeps alive. dumpheap -stat lists the live objects by type; objsize with an object's address counts every object it reaches, also those that something else keeps alive too, and gcroot with that address lists its roots. ${THREAD_STATIC_LIVE} gcroot finds no root for such an object either.`}
                 />
             )}
         </section>
