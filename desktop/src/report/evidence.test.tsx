@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AnalysisReport } from '../host/protocol';
+import type { AnalysisReport, Finding } from '../host/protocol';
 import golden from '../../../tests/golden/1.0/analysis-report.json';
 import { setExpert } from '../app/expert';
-import { EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
+import { BrokenIL, EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
 import { textOf } from '../testing/text';
 
 type Evidence = AnalysisReport['evidence'][string];
@@ -235,7 +235,14 @@ describe('a fatal error', () => {
                 <EvidenceBody
                     evidence={fatal({
                         error: 'native-crash',
-                        faultLocation: { address: '0x7f22160a706d', module: 'libcoreclr.so', function: null, offset: 0x4a706d, inRuntime: true },
+                        faultLocation: {
+                            address: '0x7f22160a706d',
+                            module: 'libcoreclr.so',
+                            function: null,
+                            offset: 0x4a706d,
+                            inRuntime: true,
+                            symbolFrom: null,
+                        },
                         duringGarbageCollection: true,
                     })}
                 />,
@@ -248,7 +255,14 @@ describe('a fatal error', () => {
                 <EvidenceBody
                     evidence={fatal({
                         error: 'native-crash',
-                        faultLocation: { address: '0x7fe505ffc19d', module: 'libcrash.so', function: 'write_record', offset: 4, inRuntime: false },
+                        faultLocation: {
+                            address: '0x7fe505ffc19d',
+                            module: 'libcrash.so',
+                            function: 'write_record',
+                            offset: 4,
+                            inRuntime: false,
+                            symbolFrom: 'debug-file',
+                        },
                         abortMessage: 'free(): double free detected in tcache 2',
                     })}
                 />,
@@ -382,12 +396,14 @@ describe('a crash', () => {
     afterEach(() => setExpert(false));
     const crash = { kind: 'crash', title: 'SIGSEGV on thread 0xa4b', osThreadId: 0xa4b, signal: 11, exceptionCode: null, unhandled: null } as Evidence;
 
-    it('names the address a faulting instruction accessed, and how when the record says', () => {
+    it('leaves the signal, the address and the thread to its title, and says what ended the process', () => {
         const fault = { ...crash, signalCode: 1, faultAddress: '0xc', faultAccess: null, instructionAddress: null } as Evidence;
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={fault} />))).toContain('The faulting instruction accessed address 0xc.');
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fault} />));
+        expect(text).toBe('No .NET exception was thrown for it: the signal ended the process.');
+        const abort = { ...crash, signal: 6 } as Evidence;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={abort} />))).toBe('The signal ended the process.');
         const write = { ...crash, signal: null, exceptionCode: '0xc0000005', faultAddress: '0x10', faultAccess: 'write' } as Evidence;
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={write} />))).toContain('The faulting instruction wrote to address 0x10.');
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={crash} />))).not.toContain('faulting instruction');
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={write} />))).toBe('');
     });
 
     it('gives the commands that show the crashing thread, with the OS thread ID in decimal as setthread takes it', () => {
@@ -395,8 +411,12 @@ describe('a crash', () => {
         const markup = renderToStaticMarkup(<EvidenceBody evidence={crash} />);
         expect(markup).toContain('<code>setthread -t 2635</code>');
         expect(markup).toContain('<code>clrstack -f</code>');
-        expect(markup).toContain('<code>pe -nested</code>');
         expect(textOf(markup)).toContain('~~[0xa4b]s');
+        // A fault signal that ended the process threw no .NET exception, so pe has none to print.
+        expect(markup).not.toContain('<code>pe -nested</code>');
+        expect(textOf(markup)).toContain('No SOS command shows the signal');
+        const abort = renderToStaticMarkup(<EvidenceBody evidence={{ ...crash, signal: 6 } as Evidence} />);
+        expect(abort).toContain('<code>pe -nested</code>');
     });
 });
 
@@ -515,4 +535,31 @@ describe('a check of IL', () => {
         );
         expect(text).toContain('dumpil 0x7f3f1119f038');
     });
+
+    it('offers dumpmd, whose IL address names the body, for a ReJIT version in the expert view', () => {
+        setExpert(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={check({ origin: 'rejit', rejitId: 3 })} />));
+        expect(text).toContain('dumpmd 0x7f3f1119f038');
+        expect(text).not.toContain('dumpil');
+    });
+
+    it('leads from a finding that causes another to the IL it found broken, and not to IL only a verifier objects to', () => {
+        const report = {
+            evidence: { E1: check({}), E2: check({ method: { ...methodOf(check({})), name: 'ILProbe.Target.Unsafe' }, problems: [], unverifiable: 2 }) },
+        } as unknown as AnalysisReport;
+        const finding = { evidenceIds: ['E1', 'E2'] } as unknown as Finding;
+        const text = textOf(renderToStaticMarkup(<BrokenIL report={report} finding={finding} />));
+        expect(text).toContain('Read the IL a profiler gave');
+        expect(text).toContain('StackUnderflow');
+        expect(text).not.toContain('Unsafe');
+        expect(renderToStaticMarkup(<BrokenIL report={report} finding={{ evidenceIds: ['E2'] } as unknown as Finding} />)).toBe('');
+    });
 });
+
+function methodOf(evidence: Evidence) {
+    if (evidence.kind !== 'il-check') {
+        throw new Error('not an IL check');
+    }
+
+    return evidence.method;
+}

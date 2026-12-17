@@ -2,18 +2,18 @@
   "schemaVersion": "1.0",
   "handle": "abcd-1",
   "page": {
-    "total": 5,
+    "total": 3,
     "truncated": true,
-    "nextCursor": "c3"
+    "nextCursor": "c2"
   },
   "modules": [
     {
-      "name": "System.Private.CoreLib.dll",
+      "name": "libcoreclr.so",
       "path": "<path>",
       "imageBase": "0x7f3a2b100000",
-      "sizeBytes": 18175488,
+      "sizeBytes": 7340032,
       "inLoaderList": true,
-      "inRuntimeList": true,
+      "inRuntimeList": false,
       "runtime": null
     },
     {
@@ -27,20 +27,9 @@
     }
   ],
   "modulesWithoutImage": [
-    "Shop.Plugins.Generated"
+    "libssl.so.3"
   ],
   "images": [],
-  "nativeLibraries": [
-    {
-      "name": "libcoreclr.so",
-      "path": "<path>",
-      "imageBase": "0x7f3a81400000",
-      "sizeBytes": 5630216,
-      "format": "elf",
-      "buildId": "2e5299ab22fd653a381ea8fe12c9b89646056681",
-      "version": "11.0.26.53018"
-    }
-  ],
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,
@@ -52,8 +41,8 @@
       "tool": "list_modules",
       "arguments": {
         "handle": "abcd-1",
-        "cursor": "c3",
-        "maxItems": 3
+        "cursor": "c2",
+        "maxItems": 2
       },
       "reason": "More modules follow."
     }

@@ -141,9 +141,6 @@ internal ref struct ElfNoteReader(ReadOnlySpan<byte> notes)
     /// <summary>The current note's type.</summary>
     public uint Type { get; private set; }
 
-    /// <summary>The current note's name, with its terminating NUL, such as <c>CORE\0</c> or <c>GNU\0</c>.</summary>
-    public ReadOnlySpan<byte> Name { get; private set; }
-
     /// <summary>The current note's description.</summary>
     public ReadOnlySpan<byte> Description { get; private set; }
 
@@ -168,7 +165,6 @@ internal ref struct ElfNoteReader(ReadOnlySpan<byte> notes)
         }
 
         Type = BinaryPrimitives.ReadUInt32LittleEndian(_rest[8..]);
-        Name = _rest.Slice(12, (int)nameSize);
         Description = _rest.Slice((int)descriptionStart, (int)descriptionSize);
         ulong next = descriptionStart + Align4(descriptionSize);
         _rest = next < (ulong)_rest.Length ? _rest[(int)next..] : [];

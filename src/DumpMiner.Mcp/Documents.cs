@@ -138,10 +138,7 @@ public sealed record EvidenceList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
-/// <summary>
-/// Result of <c>list_modules</c>: one page of the dump's modules, the PE modules by address and then the native
-/// libraries that are not PE files, by address.
-/// </summary>
+/// <summary>Result of <c>list_modules</c>: one page of the dump's PE modules, by address.</summary>
 public sealed record ModuleList
 {
     /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
@@ -161,12 +158,6 @@ public sealed record ModuleList
 
     /// <summary>What the files of the modules on this page say about themselves; empty unless asked for with <c>image</c>.</summary>
     public IReadOnlyList<ModuleImageInfo> Images { get; init; } = [];
-
-    /// <summary>
-    /// The native libraries on this page that are not PE files: Linux's ELF files and macOS's Mach-O images. They
-    /// follow the PE modules, so the page counts both; <c>image</c> and <c>extract_modules</c> do not read them.
-    /// </summary>
-    public IReadOnlyList<NativeLibrary> NativeLibraries { get; init; } = [];
 
     /// <summary>What was left out of this result to protect personal data.</summary>
     public required Redactions Redactions { get; init; }

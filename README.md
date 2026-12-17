@@ -17,11 +17,6 @@
   <a href="docs/README.md">Documentation</a>
 </p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/report-dark.png">
-  <img alt="The desktop app's report on a deadlock: the verdict names the two threads and the locked type, each a link to its evidence, then where it happens in the program's code, the finding and what to do about it." src="docs/images/report-light.png">
-</picture>
-
 > [!NOTE]
 > **DumpMiner 2.0 is in release candidates.** Installers come with each release
 > on the [Releases page](https://github.com/dudikeleti/DumpMiner/releases); until
@@ -116,22 +111,6 @@ on and rejected when they do not hold. Models: [Ollama](https://ollama.com) on
 your machine (the default), OpenAI, or a local server with an OpenAI-compatible
 API such as LM Studio, vLLM or llama.cpp. The command-line tool can also use any
 other OpenAI-compatible service ([details](docs/ai.md)).
-
-<table>
-  <tr>
-    <td width="50%"><img alt="The Threads view: threads 4 and 5 wait for each other's locks, drawn as a red loop, each lock named by its type, address and Name field." src="docs/images/wait-for-graph.png"></td>
-    <td width="50%"><img alt="The Code view: the decompiled C# of the method a deadlocked thread is in, with the line it waits in marked, and where the frame is in the IL and the native code." src="docs/images/code.png"></td>
-  </tr>
-  <tr>
-    <td><img alt="The Memory view: the process's committed memory as one bar split by category, then each category with its size and what it is." src="docs/images/memory.png"></td>
-    <td><img alt="The Compare view on three dumps of a growing process: the chain from a static event to the objects that pile up, and a chart per growing type." src="docs/images/compare.png"></td>
-  </tr>
-  <tr>
-    <td colspan="2"><img alt="The reference graph of a leaked object: the chain from a static event, through the event's delegate and its list of subscribers, to the object and the buffer it holds." src="docs/images/reference-graph.png"></td>
-  </tr>
-</table>
-
-<sub>The desktop app on synthetic dumps from the project's [test corpus](corpus/README.md).</sub>
 
 ## Install
 

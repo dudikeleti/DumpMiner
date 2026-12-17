@@ -265,7 +265,7 @@ public sealed class ThreadRuleTests
                     Assert.Null(fatal.DuringGarbageCollection);
                     Assert.Equal("Thread {0} ended the process with {1}, in {2}, which {3} called through {4}.", finding.Message.Template);
                     Assert.Equal(
-                        $"Thread {thread} ended the process with signal 11 (SIGSEGV, an access to memory it may not touch), accessing address 0x0, near 0, as through a null pointer, in native code at {fault}, which {facts["caller"]!.GetValue<string>()} called through {facts["nativeMethod"]!.GetValue<string>()}.",
+                        $"Thread {thread} ended the process with signal 11 (SIGSEGV, an access to memory it may not touch), accessing address 0x0, a null pointer, in native code at {fault}, which {facts["caller"]!.GetValue<string>()} called through {facts["nativeMethod"]!.GetValue<string>()}.",
                         finding.Message.Text);
                 }
 

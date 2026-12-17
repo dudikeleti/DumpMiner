@@ -193,7 +193,7 @@ internal sealed partial class CliApp
         {
             Description = "Also read what each module's file says about itself: PE headers, CLI and ReadyToRun headers, assembly attributes, PDB, signature, imports, exports and version resource.",
         };
-        var modules = new Command("modules", "List the modules in a dump, PE modules and native libraries, and write the PE modules back as files with --extract.")
+        var modules = new Command("modules", "List the PE modules in a dump, and write them back as files with --extract.")
         {
             dumpArgument,
             extractOption,
@@ -488,7 +488,7 @@ internal sealed partial class CliApp
                 }
             }
 
-            ModuleReport report = extractor.Report(selected, extractions, images, extractor.SelectNative(names));
+            ModuleReport report = extractor.Report(selected, extractions, images);
             if (json)
             {
                 _output.WriteLine(JsonSerializer.Serialize(report, Json.ModuleReport));
@@ -773,18 +773,6 @@ internal sealed partial class CliApp
         if (report.ModulesWithoutImage.Count > 0)
         {
             _output.WriteLine(string.Create(c, $"Modules without an image in memory: {string.Join(", ", report.ModulesWithoutImage)}"));
-        }
-
-        if (report.NativeLibraries is [var first, ..])
-        {
-            string files = first.Format == NativeLibraryFormat.MachO ? "Mach-O images" : "ELF files";
-            _output.WriteLine();
-            _output.WriteLine(string.Create(c, $"{report.NativeLibraries.Count} native libraries, {files}, not PE modules: --extract and --image do not read them."));
-            _output.WriteLine(string.Create(c, $"{"Address",-20}{"Size",14}  {"Version",-16}{"Build ID",-42}Native library"));
-            foreach (NativeLibrary library in report.NativeLibraries)
-            {
-                _output.WriteLine(string.Create(c, $"{library.ImageBase,-20}{library.SizeBytes,14:N0}  {library.Version ?? "-",-16}{library.BuildId ?? "-",-42}{library.Path ?? library.Name}"));
-            }
         }
 
         foreach (ModuleExtraction extraction in report.Extractions)

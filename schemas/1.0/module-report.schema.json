@@ -1216,72 +1216,6 @@
           "version"
         ]
       }
-    },
-    "nativeLibraries": {
-      "description": "Native libraries that are not PE files, by address: the ELF executable, shared objects and dynamic loader of a Linux process, the Mach-O images of a macOS one. Empty for a Windows dump, whose native modules are PE files and in Modules.",
-      "type": "array",
-      "items": {
-        "description": "A native library loaded in the dumped process that is not a PE file: an ELF file or a Mach-O image.",
-        "type": "object",
-        "properties": {
-          "name": {
-            "description": "File name, such as libcoreclr.so.",
-            "type": "string"
-          },
-          "path": {
-            "description": "Path recorded in the dump, or null when it records none.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "imageBase": {
-            "description": "Address the library is loaded at, in hexadecimal.",
-            "type": "string"
-          },
-          "sizeBytes": {
-            "description": "Size of its image in memory, in bytes; for a Mach-O image, that of its __TEXT segment.",
-            "type": "integer"
-          },
-          "format": {
-            "description": "Its file format.",
-            "oneOf": [
-              {
-                "const": "elf",
-                "description": "An ELF file, as on Linux."
-              },
-              {
-                "const": "mach-o",
-                "description": "A Mach-O image, as on macOS."
-              }
-            ],
-            "x-dumpminer-open": true
-          },
-          "buildId": {
-            "description": "The ELF file's GNU build ID or the Mach-O image's UUID, in lowercase hexadecimal: it names the exact build, as debuggers and symbol servers look files up by it. Null when the dump lacks it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "version": {
-            "description": "The file version the library stamps into itself as @(#)Version, as .NET's own native files do, such as 11.0.26.53018: read from the dump or, for .NET's own files when the dump lacks the page that holds it, from the file at Path on this machine when it is the same build. Null for a library that records none, as most do, and when neither holds it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "name",
-          "path",
-          "imageBase",
-          "sizeBytes",
-          "format",
-          "buildId",
-          "version"
-        ]
-      }
     }
   },
   "required": [
@@ -1290,7 +1224,6 @@
     "modules",
     "modulesWithoutImage",
     "extractions",
-    "images",
-    "nativeLibraries"
+    "images"
   ]
 }
