@@ -314,7 +314,8 @@ export function DiffResult({ report }: { report: DiffReport }) {
     return (
         <section aria-labelledby="diff-result" className="diff-result">
             <h2 id="diff-result">What grew</h2>
-            <Verdict kind={report.verdict.kind} text={report.verdict.text} />
+            {/* Its sizes exact in the expert view, as the tables below and SOS give them. */}
+            <Verdict kind={report.verdict.kind} text={expert ? (report.verdict.exactText ?? report.verdict.text) : report.verdict.text} />
             {report.sameProcess === false && (
                 <p className="small banner">
                     <b>Different processes</b>: growth between these dumps can be a difference between the processes, not growth over time.

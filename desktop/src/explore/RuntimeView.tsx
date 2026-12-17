@@ -131,6 +131,7 @@ function DomainPart({ domain }: { domain: Domain }) {
 
 function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
     const size = useSize();
+    const expert = useExpert();
     if (heaps.length === 0) {
         return <p className="small mute">No heap.</p>;
     }
@@ -144,8 +145,9 @@ function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
                     <tr>
                         <th scope="col">Kind</th>
                         <th scope="col">Heaps</th>
-                        <th scope="col">Size</th>
-                        <th scope="col">In the dump</th>
+                        {/* SOS's eeheap -loader calls what the dump holds the heaps' Size, so the span they reserve is named apart. */}
+                        <th scope="col">Reserved</th>
+                        <th scope="col">In the dump{expert && <span className="small mute"> (eeheap -loader&apos;s Size)</span>}</th>
                     </tr>
                 </thead>
                 <tbody>

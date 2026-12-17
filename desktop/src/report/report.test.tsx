@@ -3,13 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { AnalysisReport, Finding, RuleCatalog } from '../host/protocol';
 import { DEFAULT_OPTIONS } from '../app/analysis-options';
+import { setExpert } from '../app/expert';
 import { withoutCulprit } from './AnalyseAgain';
 import { FULL_DUMP } from './reasons';
 import golden from '../../../tests/golden/1.0/analysis-report.json';
 import goldenCatalog from '../../../tests/golden/1.0/rule-catalog.json';
 import { EvidenceBody } from './Evidence';
 import { ruleGloss, when } from './format';
-import { Report } from './Report';
+import { Message, Report } from './Report';
 import { textOf } from '../testing/text';
 
 const catalog = goldenCatalog as unknown as RuleCatalog;
@@ -334,6 +335,48 @@ describe('Report', () => {
         expect(markup).not.toContain('<img');
         // A GC state holds numbers and generations only; a counter shows its machine name only in the expert view.
         expect(textOf(markup).includes(MARKUP)).toBe(evidence.kind !== 'gc-state' && evidence.kind !== 'counter');
+    });
+
+    it('gives a size that a sentence cites from a count of bytes exact in the expert view, in the sentence and in its drawer', () => {
+        const report = sample();
+        const [, holds] = report.findings;
+        if (holds === undefined) {
+            throw new Error('The golden report changed: it has fewer than two findings.');
+        }
+
+        // The finding cites the counter of 64 MiB as the engine writes sizes.
+        Object.assign(holds, {
+            message: { text: 'Shop.Cache holds 64.0 MiB.', template: 'Shop.Cache holds {0}.', arguments: [{ text: '64.0 MiB', evidenceId: 'E4' }] },
+        });
+        const counter = report.evidence.E4;
+        if (counter?.kind !== 'counter') {
+            throw new Error('The golden report changed: E4 is not a counter.');
+        }
+
+        const sentence = () => textOf(renderToStaticMarkup(<Message report={report} finding={holds} onOpen={() => undefined} />));
+        expect(sentence()).toBe('Shop.Cache holds 64.0 MiB.');
+        setExpert(true);
+        try {
+            expect(sentence()).toBe('Shop.Cache holds 67,108,864 bytes.');
+            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toContain('67,108,864 bytes');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it("gives the GC's generation sizes rounded, and exact in the expert view as eeheap -gc prints them", () => {
+        const gc = Object.values(sample().evidence).find((evidence) => evidence.kind === 'gc-state');
+        if (gc === undefined) {
+            throw new Error('The golden report changed: it has no GC state.');
+        }
+
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh64.0 MiB');
+        setExpert(true);
+        try {
+            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh67,108,864 bytes');
+        } finally {
+            setExpert(false);
+        }
     });
 
     it('labels every other finding as the lead is labelled, with its confidence, in the order the lead is picked', () => {
