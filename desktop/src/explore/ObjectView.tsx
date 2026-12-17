@@ -146,7 +146,9 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                             ...(report.structs ?? []).flatMap((s) =>
                                                 s.typeMethodTable === null ? [] : [`dumpvc ${s.typeMethodTable} ${s.address}`],
                                             ),
+                                            ...structElementCommand(report),
                                         ]}
+                                        {...(structElementCommand(report).length > 0 ? { note: STRUCT_ELEMENTS } : {})}
                                     />
                                 )}
                                 <Roots address={address} />
@@ -468,6 +470,7 @@ function KnownRows({ struct, holder, module }: { struct: KnownStruct; holder: In
 
 function Elements({ report, elementOffset }: { report: ObjectReport; elementOffset: number }) {
     const explorer = useExplorer();
+    const expert = useExpert();
     const elements = report.elements;
     if (elements === null || report.target === null) {
         return null;
@@ -490,6 +493,12 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
                     </>
                 )}
                 .
+                {expert && elements.elementMethodTable !== null && (
+                    <>
+                        {' '}
+                        Its element method table, as dumparray prints it: <span className="mono">{elements.elementMethodTable}</span>.
+                    </>
+                )}
             </p>
             {elements.items.length > 0 && elements.items.every((item) => item.kind === 'value') && <ValueGrid items={elements.items} />}
             {elements.items.length > 0 && !elements.items.every((item) => item.kind === 'value') && <ElementTable items={elements.items} />}
@@ -506,6 +515,17 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
         </section>
     );
 }
+
+/** The dumpvc of the first struct element shown, with the element method table; none for other arrays. */
+function structElementCommand(report: ObjectReport): string[] {
+    const methodTable = report.elements?.elementMethodTable ?? null;
+    const first = report.elements?.items.find(isLocatedStruct);
+    return methodTable === null || first?.address == null ? [] : [`dumpvc ${methodTable} ${first.address}`];
+}
+
+const isLocatedStruct = (item: ArrayElement): boolean => item.kind === 'struct' && item.address !== null;
+
+const STRUCT_ELEMENTS = 'dumpvc reads any other element the same way, with the address beside it.';
 
 /** One struct element's cells: the element read as one value, or its fields, a struct of the base library as one. */
 type StructCells = { readonly known: KnownStruct } | { readonly rows: readonly FieldRow[] };
@@ -579,6 +599,7 @@ function ElementTable({ items }: { items: readonly ArrayElement[] }) {
                                             </span>
                                         </>
                                     )}
+                                    {expert && item.kind === 'struct' && item.address !== null && <span className="small mute mono"> at {item.address}</span>}
                                     {item.fields !== null && item.fields.length > 0 && <FieldTable fields={item.fields} />}
                                 </td>
                             </tr>

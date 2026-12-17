@@ -976,7 +976,7 @@
                     ]
                   },
                   "address": {
-                    "description": "The address of the object a reference element references; null for other elements and for a null reference.",
+                    "description": "The address of the object a reference element references, or where a struct element is held in the array, as dumparray prints them; null for value elements, a null reference, and a struct element the runtime does not locate.",
                     "type": [
                       "string",
                       "null"
@@ -1212,7 +1212,7 @@
                     ]
                   },
                   "address": {
-                    "description": "The address of the object a reference element references; null for other elements and for a null reference.",
+                    "description": "The address of the object a reference element references, or where a struct element is held in the array, as dumparray prints them; null for value elements, a null reference, and a struct element the runtime does not locate.",
                     "type": [
                       "string",
                       "null"

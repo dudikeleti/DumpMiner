@@ -252,14 +252,25 @@ function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Find
  * dots, never inside a word.
  */
 export function Message({ report, finding, onOpen }: { report: AnalysisReport; finding: Finding; onOpen: Open }) {
+    const expert = useExpert();
     return messageSegments(finding).map((segment, i) => {
         const evidenceId = segment.argument?.evidenceId;
+        const text = expert ? exactSize(report, evidenceId, segment.text) : segment.text;
         return evidenceId == null || !opens(report, evidenceId) ? (
-            <NameBreaks key={i} text={segment.text} />
+            <NameBreaks key={i} text={text} />
         ) : (
-            <Claim key={i} text={segment.text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />
+            <Claim key={i} text={text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />
         );
     });
+}
+
+/**
+ * A size the sentence gives rounded, exact for the expert view, as SOS prints sizes: when the evidence it cites counts
+ * bytes, and the sentence's text is that count rounded. Any other text stays as the report wrote it.
+ */
+function exactSize(report: AnalysisReport, evidenceId: string | null | undefined, text: string): string {
+    const evidence = evidenceId == null ? undefined : report.evidence[evidenceId];
+    return evidence?.kind === 'counter' && evidence.unit === 'bytes' && text === bytes(evidence.value) ? `${count(evidence.value)} bytes` : text;
 }
 
 /** Whether a claim's evidence has more to show than the claim: a count that the sentence already states has not. */
