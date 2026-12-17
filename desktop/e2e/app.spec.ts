@@ -35,7 +35,7 @@ interface CliReport {
     dump: { entryAssembly: string | null; capturedAt: string | null };
     status: string;
     verdict: { kind: string; text: string };
-    rules: { ruleId: string; outcome: string; reasonCode?: string | null; message: string | null; findingIds: string[] }[];
+    rules: { ruleId: string; outcome: string; reasonCode?: string | null; message: string | null; exactMessage?: string | null; findingIds: string[] }[];
     findings: {
         id: string;
         ruleId: string;
@@ -1234,6 +1234,15 @@ test.describe('on the corpus', () => {
         await expertView.click();
         await expect(page.locator('p.sentence')).toContainText(exactSentence);
         await expect(page.locator('.checks li[data-rule="DM0100"] .found-text')).toHaveText([exactSentence]);
+        expect(root?.exactMessage).toMatch(/\d{1,3}(,\d{3})+ bytes/);
+        await expect(page.locator('.checks li[data-rule="DM0102"] .found-text')).toHaveText([
+            (root?.exactMessage ?? '').replace(`which ${leak?.id} `, 'which the check “Event subscribers kept alive only by the event” '),
+        ]);
+        const reason = expected.rules.find((r) => r.outcome === 'ruled-out' && r.exactMessage != null);
+        const ruledOut = page.locator('section[aria-labelledby="ruled-out"]');
+        await ruledOut.getByRole('button', { name: /^Show \d+ more$/ }).click();
+        await expect(ruledOut).toContainText(reason?.exactMessage ?? 'a ruled-out reason that states a size');
+        await ruledOut.getByRole('button', { name: 'Show fewer' }).click();
         await page
             .getByRole('button', { name: /^Show the evidence/ })
             .first()
