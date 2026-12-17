@@ -23,12 +23,9 @@
 </picture>
 
 > [!NOTE]
-> **DumpMiner 2.0 is in release candidates.** Installers come with each release
-> on the [Releases page](https://github.com/dudikeleti/DumpMiner/releases); until
-> the first one is published, [build from source](#building-from-source). The
-> JSON formats are at version 1.0, and a minor version only adds to them
-> ([ADR 0015](docs/adr/0015-contract-1-0.md)). Version 1.x, the WPF app, is kept
-> on the [`legacy/wpf`](https://github.com/dudikeleti/DumpMiner/tree/legacy/wpf)
+> **DumpMiner 2.0 is a rewrite**: a desktop app for Windows, macOS and Linux, a
+> command-line tool and an MCP server. Version 1.x, the WPF app for Windows, is
+> kept on the [`legacy/wpf`](https://github.com/dudikeleti/DumpMiner/tree/legacy/wpf)
 > branch and the [`v1-wpf`](https://github.com/dudikeleti/DumpMiner/tree/v1-wpf) tag.
 
 ## Why DumpMiner
@@ -59,12 +56,13 @@ ruled out.
 
 | Kind | Problems ([rules](docs/rules/README.md)) |
 |---|---|
-| Crashes | Unhandled exception ([DM0002](docs/rules/DM0002.md)), exception in flight ([DM0001](docs/rules/DM0001.md)), unobserved task exception ([DM0009](docs/rules/DM0009.md)) |
+| Crashes | Unhandled exception ([DM0002](docs/rules/DM0002.md)), exception in flight ([DM0001](docs/rules/DM0001.md)), fatal error: a stack overflow, `Environment.FailFast`, or a crash in native code such as an access violation, with the address it accessed, why it could not (a null pointer, memory not mapped) and the module and function where it faulted ([DM0013](docs/rules/DM0013.md)), broken IL from a CLR profiler or an IL rewriter ([DM0014](docs/rules/DM0014.md)), unobserved task exception ([DM0009](docs/rules/DM0009.md)) |
 | Hangs | Deadlock ([DM0003](docs/rules/DM0003.md)), lock contention ([DM0004](docs/rules/DM0004.md)), sync over async, UI threads included ([DM0006](docs/rules/DM0006.md)), thread-pool starvation ([DM0007](docs/rules/DM0007.md)), async calls that wait forever ([DM0010](docs/rules/DM0010.md)), blocked finalizer ([DM0005](docs/rules/DM0005.md)), excessive threads ([DM0008](docs/rules/DM0008.md)) |
-| Memory | Event subscribers kept alive only by the event ([DM0100](docs/rules/DM0100.md)), collection that only grows ([DM0101](docs/rules/DM0101.md)), memory held by one root ([DM0102](docs/rules/DM0102.md)), finalization queue backlog ([DM0103](docs/rules/DM0103.md)), fragmented large object heap ([DM0104](docs/rules/DM0104.md)), timer leak ([DM0105](docs/rules/DM0105.md)), `HttpClient` created per use ([DM0106](docs/rules/DM0106.md)), native memory outside the runtime ([DM0200](docs/rules/DM0200.md)) |
+| High CPU | Threads that run without waiting, as an endless loop or a backtracking regular expression does ([DM0011](docs/rules/DM0011.md)), exceptions thrown and caught by the thousand ([DM0012](docs/rules/DM0012.md)) |
+| Memory | Event subscribers kept alive only by the event ([DM0100](docs/rules/DM0100.md)), collection that only grows ([DM0101](docs/rules/DM0101.md)), memory held by one root ([DM0102](docs/rules/DM0102.md)), finalization queue backlog ([DM0103](docs/rules/DM0103.md)), fragmented large object heap ([DM0104](docs/rules/DM0104.md)), timer leak ([DM0105](docs/rules/DM0105.md)), `HttpClient` created per use ([DM0106](docs/rules/DM0106.md)), `IMemoryCache` without a size limit ([DM0107](docs/rules/DM0107.md)), Entity Framework Core `DbContext` that lives as long as the app ([DM0108](docs/rules/DM0108.md)), native memory outside the runtime ([DM0200](docs/rules/DM0200.md)) |
 
-The rules find only the problems they know. For anything else, such as high CPU,
-the explorer below shows what the dump holds, without a verdict.
+The rules find only the problems they know. For anything else, the explorer
+below shows what the dump holds, without a verdict.
 
 ## What else it does
 
@@ -74,22 +72,29 @@ read what a debugger reads, without its commands:
 - **Threads**: every thread's stack, grouped by identical stacks, with the
   program's own frames marked; one thread's frames with their IL offsets, source
   lines where symbols allow, arguments and locals with their values, and the
-  objects each frame keeps alive. Locks are drawn as
-  a graph of who waits for whom, with a deadlock as a red loop.
+  objects each frame keeps alive, and on x64 Windows and Linux dumps the native
+  frames between them, named from each module's symbols as a native debugger
+  names them. Locks are drawn as a graph of who waits for whom, with a deadlock
+  as a red loop. Also the thread pool's queues, the timers, and the chains of
+  async calls that have not completed.
 - **Heap**: live objects by type; an object's fields, elements or text, its
   header, which thread holds its lock, and the methods a delegate calls; the roots
-  that keep it alive, what freeing it would free, and a graph of its references.
-  Also two objects compared field by field, the exceptions on the heap, the
-  finalizer queue, GC handles and heap segments.
+  that keep it alive, what freeing it would free, and a graph of its references;
+  its memory layout, byte by byte, with the header word bit by bit as the runtime
+  that wrote the dump lays it out. Also two objects compared field by field, the
+  exceptions on the heap, the finalizer queue, GC handles and heap segments.
 - **Code**: any method on a stack as decompiled C#, as IL with its exception
   handlers and locals, and as native code grouped by the IL it came from, with the
   frame's instruction marked; and what the runtime kept of the compiled code: each
   tiered version, prologs and epilogs, where its GC information is, and its
-  exception handlers as compiled.
-- **Modules**: the loaded assemblies and native modules, saved back as files; an
-  assembly's references, types and members; and what the runtime keeps of loaded
-  types: application domains, loader heaps, and a type's method table, slots and
-  static fields with their values.
+  exception handlers as compiled. IL that a CLR profiler gave a method is shown
+  beside the module's own and checked as the runtime would check it.
+- **Modules**: the loaded assemblies and native modules, saved back as files, and
+  on Linux and macOS the native libraries with their build IDs; what each PE
+  module's file says about itself: its version and commit, PE headers, PDB, and
+  whether it carries a signature; an assembly's references, types and members;
+  and what the runtime keeps of loaded types: application domains, loader heaps,
+  and a type's method table, slots and static fields with their values.
 - **Go to anything**: <kbd>Ctrl</kbd> <kbd>K</kbd> opens a view, a thread, a type
   or a module, and tells what a pasted address or metadata token is: an object or
   a field inside one, a method table, a method descriptor, native code, a stack, a
@@ -109,13 +114,16 @@ sandbox, with the arguments and state the dump holds, to show which frame throws
 it again, and whether a fixed build still does. On Linux and Windows; on macOS the
 frames are read but not run ([details](docs/cli.md#reproduce-dump)).
 
-**Ask AI.** Off until you turn it on. Ask about the dump or whatever is on screen;
-the model calls DumpMiner's tools, shows each call, and answers with statements
-grouped as facts, conclusions and suggestions, each linked to the results it rests
-on and rejected when they do not hold. Models: [Ollama](https://ollama.com) on
-your machine (the default), OpenAI, or a local server with an OpenAI-compatible
-API such as LM Studio, vLLM or llama.cpp. The command-line tool can also use any
-other OpenAI-compatible service ([details](docs/ai.md)).
+**Ask AI.** Off until you turn it on, and experimental. Ask about the dump or
+whatever is on screen; the model calls DumpMiner's tools, shows each call, and
+answers with statements grouped as facts, conclusions and suggestions, each
+linked to the results it rests on and rejected when they do not hold. The app
+shows how often each measured model was right on the labelled corpus
+([measured results](docs/investigate.md#measured-results)).
+Models: [Ollama](https://ollama.com) on your machine (the default), OpenAI, or a
+local server with an OpenAI-compatible API such as LM Studio, vLLM or llama.cpp.
+The command-line tool can also use any other OpenAI-compatible service
+([details](docs/ai.md)).
 
 <table>
   <tr>
@@ -159,9 +167,9 @@ ways ([Installing DumpMiner](docs/install.md)):
 
 - **In each release**, as an archive for each system, self-contained: extract it
   and run `dumpminer`.
-- **As a .NET tool**, with the .NET 10 SDK or later, once a release is
-  published: `dotnet tool install --global dumpminer`, with `--prerelease` for a
-  release candidate.
+- **As a .NET tool**, with the .NET 10 SDK or later:
+  `dotnet tool install --global dumpminer`, with `--prerelease` for a release
+  candidate.
 - **With the desktop app**, which does not add it to your `PATH`; it is at:
 
 | System | Path |
@@ -234,19 +242,23 @@ Limits worth knowing before you start:
   another architecture, such as a 32-bit one, usually needs a DumpMiner built for
   that architecture.
 - **Take dumps with the heap.** A mini or triage dump holds thread stacks but no
-  objects. Rules that need objects then report *inconclusive*, never *ruled out*,
-  and the heap views have nothing to show.
-- **Not yet.** Native code analysis, `.gcdump` files, and WinDbg and LLDB
-  extensions are on the [roadmap](docs/roadmap.md). Native code is disassembled for
-  x64 and x86 only.
+  objects: enough for a crash, not for a hang or a memory problem. Rules that
+  need objects then report *inconclusive*, never *ruled out*, and the heap views
+  have nothing to show.
+- **Arm64 code.** Native frames are unwound in x64 dumps of Windows and Linux
+  processes, and machine code is disassembled for x64 and x86, so dumps of Apple
+  silicon Macs show neither yet.
+- **Not yet.** `.gcdump` files, and WinDbg and LLDB extensions, are on the
+  [roadmap](docs/roadmap.md).
 
 ## For AI agents
 
 DumpMiner treats agents as first-class users:
 
-- **MCP server.** `dumpminer mcp` serves 32 tools over standard input and output:
-  open a dump, analyze it, read each finding's evidence, and explore threads,
-  locks, objects, roots, code, memory and dump comparisons
+- **MCP server.** `dumpminer mcp` serves 37 tools over standard input and
+  output, and 4 more when it may write files or run code from a dump: open a
+  dump, analyze it, read each finding's evidence, and explore threads, locks,
+  objects, roots, code, modules, memory and dump comparisons
   ([tools and setup](docs/mcp.md)). In Claude Code:
 
   ```shell
@@ -258,9 +270,11 @@ DumpMiner treats agents as first-class users:
 - **Privacy by default.** Results leave out file paths, exception messages and
   object contents unless the person who starts the server allows them. No tool
   writes files, other than downloads into the symbol cache, or runs code from a
-  dump unless the server was started with the option that allows it.
+  dump unless that person starts the server with the option that allows it.
 - **Contracts.** Every result is JSON with a `schemaVersion` and a published
-  [JSON Schema](schemas); errors carry a stable code. Paged results give their
+  [JSON Schema](schemas); errors carry a stable code. The formats are at version
+  1.0, and a later minor version only adds to them
+  ([ADR 0015](docs/adr/0015-contract-1-0.md)). Paged results give their
   total and a cursor for the next page, and most results suggest the calls that
   usually come next. Without MCP, every reporting command of the command-line
   tool writes the same JSON with `--json`.
@@ -273,9 +287,11 @@ DumpMiner treats agents as first-class users:
 Dumps hold secrets and personal data, and they are untrusted input.
 
 - DumpMiner never uploads a dump. It downloads only what it needs to read one:
-  the runtime's DAC, and the runtime's own files that a dump lacks, requested by
-  file name, timestamp and size, so your program's module names never leave the
-  machine. With `--offline` it uses only the machine and its cache.
+  the runtime's DAC, and the runtime's own files that a dump lacks, such as its
+  modules and the symbols that name their functions, requested by file name and
+  build identity, so your program's module names never leave the machine. With
+  `--offline` it uses only the machine and its cache
+  ([what it sends](docs/privacy.md)).
 - Downloaded files are verified before they enter the cache and every time they
   are used ([ADR 0013](docs/adr/0013-download-dacs-into-a-verified-cache.md)).
 - The app and the MCP server read each dump in an engine process of its own, and
@@ -308,6 +324,7 @@ including with the rules of each case's problem held out
 
 | | |
 |---|---|
+| [Installing DumpMiner](docs/install.md) | Each download, how to check it, and the first start on each system. |
 | [Command-line tool](docs/cli.md) | Every command, option, exit code and output format. |
 | [Analysis rules](docs/rules/README.md) | What each rule detects, what to do, and when it can be wrong. |
 | [The analysis report](docs/analysis-report.md) | The JSON format every front end reads, and its versioning rules. |
@@ -316,6 +333,9 @@ including with the rules of each case's problem held out
 | [The desktop app](docs/desktop.md) | What it shows, its processes, installers and updates. |
 | [Opening dumps](docs/dump-access.md) | DAC lookup, symbol servers, offline use, errors. |
 | [Memory](docs/memory.md), [retained size](docs/retained-report.md), [what if](docs/whatif-report.md), [comparing dumps](docs/diff.md) | Where memory goes and what keeps it. |
+| [Extracting modules](docs/modules.md) | A dump's modules written back as files, and what each file says about itself. |
+| [Privacy](docs/privacy.md) | When DumpMiner uses the network, what it sends, and what it keeps on the machine. |
+| [Troubleshooting](docs/troubleshooting.md) | When the app does not start or a dump does not open, the app's log, and what to put in a report. |
 | [Roadmap](docs/roadmap.md) and [decisions](docs/adr/README.md) | What comes next, and why things are the way they are. |
 
 ## Building from source

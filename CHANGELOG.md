@@ -62,11 +62,13 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     exception (DM0002), deadlock (DM0003), lock contention (DM0004), blocked
     finalizer (DM0005), sync over async (DM0006), thread-pool starvation
     (DM0007), excessive threads (DM0008), unobserved task exception (DM0009),
-    async hang (DM0010).
+    async hang (DM0010), high CPU (DM0011), exception storm (DM0012).
   - The managed heap: event subscribers kept alive only by the event (DM0100),
     collection that only grows (DM0101), memory held by one root (DM0102),
     finalization queue backlog (DM0103), fragmented large object heap (DM0104),
-    timer leak (DM0105), HttpClient created per use (DM0106).
+    timer leak (DM0105), HttpClient created per use (DM0106), memory cache
+    without a size limit (DM0107), database context that lives as long as the
+    app (DM0108).
   - The process's memory: native memory outside the runtime (DM0200). Where
     the dump tells the allocations apart (glibc's own mappings of large
     `malloc` blocks, Windows allocation bases), it cites the sizes many of
