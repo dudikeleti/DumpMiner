@@ -28,8 +28,9 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   struct element is held, as `dumparray` prints them, and the expert view offers
   `dumpvc` with them. The JSON of `diff` also gives its verdict with exact byte
   counts (`exactText`), which the expert view shows.
-- An object's memory layout: the JSON of `object` says where each part of the
-  object lies, from the header word in front of it, with its bytes, and the
+- An object's memory layout: the JSON of `object` and MCP's `get_object` say
+  where each part of the object lies, from the header word in front of it, with
+  its bytes (withheld from MCP unless it includes object contents), and the
   desktop app draws it, byte by byte, with the header word bit by bit as the
   runtime that wrote the dump lays it out.
 - Analysis rules, each with a stable ID, run by `dumpminer analyze` and every
