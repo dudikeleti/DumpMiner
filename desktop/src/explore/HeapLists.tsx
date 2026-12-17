@@ -245,6 +245,7 @@ export const finalizerVerdict = (ready: number, registered: number): string =>
         : `${plural(ready, 'object')} ${ready === 1 ? 'waits' : 'wait'} for the finalizer thread, with everything ${ready === 1 ? 'it references' : 'they reference'}; ${count(registered)} more ${registered === 1 ? 'is' : 'are'} registered.`;
 
 function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
+    const expert = useExpert();
     const turn = useTurn((skip) => ({ kind: 'finalizer', skip }));
     const size = useSize();
     const { objects } = report;
@@ -301,7 +302,9 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                         <caption className="small mute">
                             {report.ready === 0
                                 ? 'Every object registered for finalization'
-                                : 'Ready ones first, in the order the queue stores them, as finalizequeue lists them. The finalizer thread takes the last one first, and those with a critical finalizer (CriticalFinalizerObject) after all others.'}
+                                : expert
+                                  ? 'Ready ones first, as the queue stores them and finalizequeue lists them. The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others.'
+                                  : 'Ready ones first, as the queue stores them: the finalizer thread takes the last ready one first.'}
                         </caption>
                         <thead>
                             <tr>

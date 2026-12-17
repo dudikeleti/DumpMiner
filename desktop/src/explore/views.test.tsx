@@ -726,6 +726,7 @@ describe('HeapView', () => {
         expect(shown).not.toContain('Which objects to count');
         expect(shown).not.toContain('Find types by name');
         expect(shown).not.toContain('One row per method table');
+        expect(shown).not.toContain('Pick a type to list its objects');
     });
 
     it('lists the dead objects of one method table, and the command that lists them in SOS', async () => {
@@ -1519,6 +1520,10 @@ describe('HeapView', () => {
         const queue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
         expect(queue).toMatch(/(Nothing waits for the finalizer thread|wait for the finalizer thread)/);
         expect(queue).toContain('NativeBuffer10,0000234.4 KiB');
+        // The order in words; the SOS command and the runtime's type that say the same are for the expert.
+        expect(queue).toContain('Ready ones first, as the queue stores them: the finalizer thread takes the last ready one first.');
+        expect(queue).not.toContain('finalizequeue');
+        expect(queue).not.toContain('CriticalFinalizerObject');
         expect(finalizerVerdict(0, 44)).toBe(
             'Nothing waits for the finalizer thread: no object is ready. 44 objects are registered, which is normal, not a backlog.',
         );
@@ -1532,7 +1537,11 @@ describe('HeapView', () => {
         expect(expertHandles).toContain('0x7f74afb413c8dependent Dependent0x7f679dc03a1048Shop.Session keeps Shop.SessionState alive');
         expect(expertHandles).toContain('gchandles');
         // Exact, as finalizequeue prints them.
-        expect(text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).toContain('Shop.NativeBuffer10,0000240,000');
+        const expertQueue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
+        expect(expertQueue).toContain('Shop.NativeBuffer10,0000240,000');
+        expect(expertQueue).toContain(
+            'Ready ones first, as the queue stores them and finalizequeue lists them. The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others.',
+        );
         setExpert(false);
         expect(text(<HeapView place={{ kind: 'segments' }} />)).toMatch(/The (server|workstation) garbage collector, with \d+ heaps?/);
     });

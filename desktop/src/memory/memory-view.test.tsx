@@ -120,15 +120,30 @@ describe('Composition', () => {
         }
 
         Object.assign(report.totals, { committedBytes: null });
-        const text = textOf(renderToStaticMarkup(<Composition report={report} />));
-        expect(text).toContain(
-            "Only these parts could be measured: The GC's own structures, 120.0 KiB; Generation 0, 103.2 KiB; Committed for new objects, 101.3 KiB; Frozen objects, such as string literals, 63.5 KiB; GC handles, 8.0 KiB; Pinned objects, 8.0 KiB.",
-        );
-        expect(text).toContain('Partly measured:');
-        expect(text).not.toContain('No part');
+        const markup = renderToStaticMarkup(<Composition report={report} />);
+        expect(textOf(markup)).toContain('Only these parts could be measured:');
+        // One line each, largest first, the empty ones too: a generation measured at nothing was measured.
+        expect(
+            [...markup.matchAll(/<ul class="plain measured-parts">(.*?)<\/ul>/g)].flatMap(([, list]) =>
+                [...(list ?? '').matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) => item),
+            ),
+        ).toEqual([
+            'The GC&#x27;s own structures: 120.0 KiB',
+            'Generation 0: 103.2 KiB',
+            'Committed for new objects: 101.3 KiB',
+            'Frozen objects, such as string literals: 63.5 KiB',
+            'GC handles: 8.0 KiB',
+            'Pinned objects: 8.0 KiB',
+            'Generation 1: 0 bytes',
+            'Generation 2: 0 bytes',
+            'Large objects: 0 bytes',
+            'Free regions the GC keeps: 0 bytes',
+        ]);
+        expect(textOf(markup)).toContain('Partly measured:');
+        expect(textOf(markup)).not.toContain('No part');
         setExpert(true);
         try {
-            expect(textOf(renderToStaticMarkup(<Composition report={report} />))).toContain('Generation 0, 105,672 bytes;');
+            expect(textOf(renderToStaticMarkup(<Composition report={report} />))).toContain('Generation 0: 105,672 bytes');
         } finally {
             setExpert(false);
         }
@@ -300,6 +315,17 @@ describe('MemoryView', () => {
         expect(text).toContain('Write a full dump.');
         expect(text).toContain('alive: 99.3%');
         expect(markup).not.toContain('<img');
+    });
+
+    it('calls a run partly measured when a report left a part out, as on a minidump', () => {
+        const composition = memory();
+        Object.assign(composition, { status: 'partial', reasonCode: 'memory-not-in-dump', note: null });
+        const owners = retained();
+        Object.assign(owners, { status: 'partial', reasonCode: 'heap-not-in-dump', heap: null, roots: null, owners: null });
+        expect(textOf(view({ composition, retained: owners }))).toContain('Partly measured.');
+        expect(textOf(view({ composition: memory(), retained: owners }))).toContain('Partly measured.');
+        expect(textOf(view({ composition: memory(), retained: retained() }))).toContain('Measured.');
+        expect(textOf(view({ composition: memory(), retained: retained() }))).not.toContain('Partly');
     });
 
     it('does not call a run measured when it measured nothing', () => {

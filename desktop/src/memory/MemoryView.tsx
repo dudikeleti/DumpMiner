@@ -32,7 +32,9 @@ export function MemoryView({ session }: { session: MemorySession }) {
                             : state.compositionError === null && state.retainedError === null
                               ? nothingMeasured(state.composition, state.retained)
                                   ? 'Nothing could be measured.'
-                                  : 'Measured.'
+                                  : partlyMeasured(state.composition, state.retained)
+                                    ? 'Partly measured.'
+                                    : 'Measured.'
                               : 'Part of it could not be measured.'}
                 </p>
                 {running && (
@@ -52,19 +54,25 @@ export function MemoryView({ session }: { session: MemorySession }) {
 /** A run that measured no part of the memory and no owner, as for a dump whose runtime could not be read. */
 function nothingMeasured(composition: MemoryReport | null, retained: RetainedReport | null): boolean {
     return (
-        (composition === null || (composition.categories.every((c) => c.bytes === null || c.bytes === 0) && measuredParts(composition).length === 0)) &&
+        (composition === null ||
+            (composition.categories.every((c) => c.bytes === null || c.bytes === 0) && measuredParts(composition).every((part) => part.bytes === 0))) &&
         retained?.heap == null
     );
 }
 
+/** A run whose reports left a part out, as on a minidump, which holds the sizes of the heap's generations but not its objects. */
+function partlyMeasured(composition: MemoryReport | null, retained: RetainedReport | null): boolean {
+    return (composition !== null && composition.status !== 'complete') || (retained !== null && retained.status !== 'complete');
+}
+
 /**
- * The parts measured of categories that could not be measured whole, largest first: on a minidump, the size of each
- * generation of the managed heap, from the runtime's own records.
+ * The parts measured of categories that could not be measured whole, largest first, empty ones too: on a minidump, the
+ * size of each generation of the managed heap, from the runtime's own records.
  */
 function measuredParts(report: MemoryReport): MemoryCategory['children'][number][] {
     return report.categories
         .filter((c) => c.bytes === null)
-        .flatMap((c) => c.children.filter((part) => part.bytes !== null && part.bytes > 0))
+        .flatMap((c) => c.children.filter((part) => part.bytes !== null))
         .sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
 }
 
@@ -109,9 +117,7 @@ export function Composition({ report }: { report: MemoryReport }) {
                     </>
                 ) : measured.length === 0 ? (
                     // With nothing measured, the status above already says so.
-                    parts.length > 0 && (
-                        <>Only these parts could be measured: {parts.map((part) => `${categoryLabel(part.category)}, ${size(part.bytes ?? 0)}`).join('; ')}.</>
-                    )
+                    parts.length > 0 && <>Only these parts could be measured:</>
                 ) : (
                     <>
                         The parts that could be measured add up to <b>{bytes(total)}</b>; the shares below are of that, not of the whole process.
@@ -124,6 +130,15 @@ export function Composition({ report }: { report: MemoryReport }) {
                     </>
                 )}
             </p>
+            {parts.length > 0 && (
+                <ul className="plain measured-parts">
+                    {parts.map((part) => (
+                        <li key={part.category}>
+                            {categoryLabel(part.category)}: {size(part.bytes ?? 0)}
+                        </li>
+                    ))}
+                </ul>
+            )}
             {report.status !== 'complete' && (
                 <p className="small banner">
                     <b>{measured.length === 0 && parts.length === 0 ? 'Not measured' : 'Partly measured'}</b>:{' '}
