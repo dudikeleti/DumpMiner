@@ -230,6 +230,7 @@ pre.text {
 }
 
 .code-title {
+    /* A signature breaks at its dots and commas (Breakable); inside a word only when one piece is wider than the window. */
     overflow-wrap: anywhere;
     font-size: var(--fs-3);
 }

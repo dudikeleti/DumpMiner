@@ -12,7 +12,8 @@ import type {
     SyncBlockReport,
 } from '../host/protocol';
 import { Breakable } from '../report/Breakable';
-import { count, plural } from '../report/format';
+import { Sos } from '../report/Evidence';
+import { count, exactBytes, plural } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
@@ -397,6 +398,7 @@ function CorruptionTable({ report }: { report: HeapVerificationReport }) {
 
 /** The allocations each GC heap could not satisfy for lack of memory, as SOS's analyzeoom reads them. */
 export function OutOfMemoryList() {
+    const expert = useExpert();
     const explorer = useExplorer();
     const query = ask.outOfMemory();
     const answer = useAnswer(explorer?.session ?? null, query);
@@ -413,7 +415,12 @@ export function OutOfMemoryList() {
             <Answered answer={answer} query={query} doing="Reading the records of the GC heaps">
                 {(report) => <OutOfMemoryRecords report={report} />}
             </Answered>
-            <SosHeap commands={['analyzeoom']} />
+            {expert && (
+                <Sos
+                    commands={['analyzeoom']}
+                    note="analyzeoom prints the reason, and the details when the garbage collector failed to get memory, but not the bytes asked for or the collection's number: those come from the same record of the runtime (each GC heap's oom_info), which it reads without printing them."
+                />
+            )}
         </section>
     );
 }
@@ -521,7 +528,7 @@ function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
                                         <td>
                                             {record.failure === 'none'
                                                 ? 'none'
-                                                : `${record.largeObjectHeap === true ? 'LOH' : 'SOH'} ${FAILURE[record.failure]} ${count(record.failureBytes)} bytes`}
+                                                : `${record.largeObjectHeap === true ? 'LOH' : 'SOH'} ${FAILURE[record.failure]} ${exactBytes(record.failureBytes)}`}
                                         </td>
                                     )}
                                     {expert && (

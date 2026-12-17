@@ -60,7 +60,7 @@ describe('The open screen', () => {
         const text = textOf(screen(failure));
         expect(text).toContain('This is a folder, not a dump: /dumps/app Name a dump file in it.');
         expect(text).toContain('The dumps in this folder, the one written last first:');
-        expect(text).toMatch(/dump\.dmp 78\.8 MiB · written .+dump\.mini\.dmp 1\.0 MiB · written /);
+        expect(text).toMatch(/dump\.dmp 78\.8\u00a0MiB · written .+dump\.mini\.dmp 1\.0\u00a0MiB · written /);
         expect(textOf(screen({ ...failure, folder: { ...folder, dumps: [] } }))).toContain('No dump is in this folder.');
         expect(textOf(screen({ ...failure, folder: { ...folder, truncated: true } }))).toContain('The 2 dumps written last in this folder, which holds more:');
     });

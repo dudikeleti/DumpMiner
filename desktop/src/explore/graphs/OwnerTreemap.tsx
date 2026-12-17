@@ -80,10 +80,11 @@ function tileText(tile: Tile, report: RetainedReport, names: Names) {
     // the type alone, else the root alone.
     const root = tile.kind === 'owner' && tile.depth === 0 && tile.owner?.root.name != null ? names.member(tile.owner.root.name) : null;
     const { w, h } = tile.rect;
-    const label =
-        (root === null ? [] : [{ root: `${root}: `, type: true }])
-            .concat([{ root: '', type: true }], root === null ? [] : [{ root, type: false }])
-            .find((l) => fits(`${l.root}${l.type ? typeName : ''}`, w)) ?? null;
+    const labels = (root === null ? [] : [{ root: `${root}: `, type: true }]).concat([{ root: '', type: true }], root === null ? [] : [{ root, type: false }]);
+    const text = (l: { root: string; type: boolean }): string => `${l.root}${l.type ? typeName : ''}`;
+    // A strip keeps its size before its longest name: a shorter form of the name with the size, when one fits, as the
+    // largest tile, whose full names are long in the expert view, is the one whose size matters most.
+    const label = (tile.header ? labels.find((l) => fits(`${text(l)}  ${size}`, w)) : undefined) ?? labels.find((l) => fits(text(l), w)) ?? null;
     const name = label === null ? typeName : `${label.root}${label.type ? typeName : ''}`;
     // A tile with tiles inside it but no strip for its name has nowhere to show it.
     const showName = label !== null && (tile.header || !tile.holds) && h >= (tile.header ? HEADER : LINE + 2);
