@@ -1467,6 +1467,10 @@
                         "description": "The method that holds the clause.",
                         "type": "string"
                       },
+                      "methodDesc": {
+                        "description": "The runtime's descriptor of Method, in hex, which SOS's dumpil and ehinfo take.",
+                        "type": "string"
+                      },
                       "catchType": {
                         "description": "The full name of the type the clause catches: the exception's type or a base type of it.",
                         "type": "string"
@@ -1492,7 +1496,7 @@
                         "type": "integer"
                       },
                       "runsAt": {
-                        "description": "The offset the thread runs, inside the handler.",
+                        "description": "The offset the thread runs, inside the handler: like PassedAt, where the IL-to-native map starts the statement the thread runs, which can be an instruction before it.",
                         "type": "integer"
                       },
                       "source": {
@@ -1553,6 +1557,7 @@
                     },
                     "required": [
                       "method",
+                      "methodDesc",
                       "catchType",
                       "passedAt",
                       "tryOffset",

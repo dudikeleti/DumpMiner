@@ -2169,6 +2169,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             RuleIds = request.Rules?.Select(r => r.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal),
             MaxCost = request.MaxCost,
             TimeLimit = budget.Remaining,
+            StatedTimeLimit = budget.Limit,
         };
         // One notification per rule, out of every rule the analysis reports on; the one that completes the rules of a
         // cost adds the verdict so far, since the stack rules end in seconds and the heap rules can take minutes.

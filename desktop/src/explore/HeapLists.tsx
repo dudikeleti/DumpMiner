@@ -305,8 +305,8 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                             {report.ready === 0
                                 ? 'Every object registered for finalization'
                                 : expert
-                                  ? 'Ready ones first, as the queue stores them and finalizequeue lists them. The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others.'
-                                  : `Ready ones first, in the order the runtime stores them. The finalizer thread works backwards from the last ready one${lastReady} and leaves objects with a critical finalizer, such as SafeHandles, for last.`}
+                                  ? 'Ready ones first, as the queue stores them and finalizequeue lists them'
+                                  : 'Ready ones first, in the order the runtime stores them'}
                         </caption>
                         <thead>
                             <tr>
@@ -335,6 +335,14 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                         </tbody>
                     </table>
                 </div>
+            )}
+            {/* The order the finalizer thread takes them in goes below the table, at the page's width, and not in the table's name. */}
+            {objects !== null && objects.items.length > 0 && report.ready > 0 && (
+                <p className="small mute">
+                    {expert
+                        ? 'The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others.'
+                        : `The finalizer thread works backwards from the last ready one${lastReady} and leaves objects with a critical finalizer, such as SafeHandles, for last.`}
+                </p>
             )}
             {objects !== null && objects.total > objects.items.length && (
                 <Pager first={objects.skip} shown={objects.items.length} total={objects.total} noun="objects" hasNext={objects.truncated} onTurn={turn} />

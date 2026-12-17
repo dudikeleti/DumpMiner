@@ -169,6 +169,7 @@ export function Composition({ report }: { report: MemoryReport }) {
                         dotnetThreads={report.dump.runtimes[0]?.threads ?? null}
                         os={report.dump.os}
                         nativeShare={report.nativeShare}
+                        privateBytes={report.totals.privateBytes}
                     />
                 ))}
             </ul>
@@ -199,7 +200,11 @@ function StoredComposition({ report }: { report: MemoryReport }) {
                 {processCounters !== null &&
                     ` The process's own counters: private ${exact(processCounters.privateBytes)}${NBSP}bytes, working set ${exact(processCounters.workingSetBytes)}, virtual ${exact(processCounters.virtualBytes)}.`}
                 {report.nativeShare !== null &&
-                    ` DM0200 counts ${exact(report.nativeShare.nativeBytes)}${NBSP}bytes of native memory, ${String(report.nativeShare.percent)}% of ${exact(report.nativeShare.privateBytes)}${NBSP}bytes of private memory.`}{' '}
+                    ` DM0200 counts ${exact(report.nativeShare.nativeBytes)}${NBSP}bytes of native memory, ${String(report.nativeShare.percent)}% of ${exact(report.nativeShare.privateBytes)}${NBSP}bytes of private memory${
+                        totals.privateBytes !== null && report.nativeShare.privateBytes < totals.privateBytes
+                            ? `: the private ${exact(totals.privateBytes)} less the ${exact(totals.privateBytes - report.nativeShare.privateBytes)}${NBSP}bytes of native pages that hold no data or that the dump lacks, which it leaves out of the native memory too`
+                            : ''
+                    }.`}{' '}
                 A dash is a number the report does not have.
             </p>
             <div className="table-wrap" role="region" aria-label="The categories as the report stores them" tabIndex={0}>
@@ -304,6 +309,7 @@ function Part({
     dotnetThreads = null,
     os = 'windows',
     nativeShare = null,
+    privateBytes = null,
 }: {
     category: MemoryCategory | MemoryCategory['children'][number];
     total: number;
@@ -314,6 +320,8 @@ function Part({
     os?: MemoryReport['dump']['os'];
     /** The share of the private memory the Report gives native memory, where the list gives a share of the committed memory. */
     nativeShare?: MemoryReport['nativeShare'];
+    /** The process's private memory, of which the share's can leave out the native pages that hold no data. */
+    privateBytes?: number | null;
 }) {
     const size = category.bytes ?? 0;
     const children = category.children.filter((c) => c.bytes !== null && c.bytes > 0).sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
@@ -357,7 +365,7 @@ function Part({
                 <p className="small mute">
                     {bytes(category.writtenBytes)} of it holds data{category.missingBytes ? ', or more: the dump lacks some of its pages' : ''}.
                     {nativeShare !== null &&
-                        ` The Report counts ${nativeShare.nativeBytes === category.writtenBytes ? 'that part' : nativeShare.nativeBytes === size ? 'all of it' : `${bytes(nativeShare.nativeBytes)} of it`}: ${String(nativeShare.percent)}% of the process's private memory, where the ${share(size, total)} above is of all the memory it committed.`}{' '}
+                        ` The Report counts ${nativeShare.nativeBytes === category.writtenBytes ? 'that part' : nativeShare.nativeBytes === size ? 'all of it' : `${bytes(nativeShare.nativeBytes)} of it`}: ${String(nativeShare.percent)}% of ${bytes(nativeShare.privateBytes)} of private memory${privateBytes !== null && nativeShare.privateBytes < privateBytes ? `, which, like the ${bytes(nativeShare.nativeBytes)}, leaves out native pages that hold no data${category.missingBytes ? ' or that the dump lacks' : ''}` : ''}. The ${share(size, total)} above is of all the memory the process committed.`}{' '}
                     A native leak or a native cache shows up here while the .NET heap stays small.
                 </p>
             )}

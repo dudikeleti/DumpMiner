@@ -109,6 +109,7 @@ public sealed partial class AnalysisTests
             Assert.Equal(exceptionId, caught.Message.Arguments[3].EvidenceId);
             CaughtBy by = Assert.IsType<CaughtBy>(((ExceptionEvidence)report.Evidence[exceptionId]).CaughtBy);
             Assert.Equal((retrier["catchingMethod"]!.GetValue<string>(), corpusCase.Facts["exceptionType"]!.GetValue<string>()), (by.Method, by.CatchType));
+            Assert.Matches("^0x[0-9a-f]+$", by.MethodDesc);
             Assert.InRange(by.PassedAt, by.TryOffset, by.TryOffset + by.TryLength - 1);
             Assert.InRange(by.RunsAt, by.HandlerOffset, by.HandlerOffset + by.HandlerLength - 1);
             Assert.NotNull(by.Source);
