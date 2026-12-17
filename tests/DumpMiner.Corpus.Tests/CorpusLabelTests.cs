@@ -4,6 +4,9 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -32,6 +35,7 @@ public sealed class CorpusLabelTests
         "exception-storm",
         "high-cpu",
         "fatal-error",
+        "invalid-il",
     ];
 
     // Task.m_stateFlags: TASK_STATE_STARTED, and RAN_TO_COMPLETION | FAULTED | CANCELED.
@@ -1627,9 +1631,96 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "profiler-rewritten-il":
+            case "profiler-rewritten-il-crash":
+                {
+                    AssertProfilerRewrittenMethods(dump, facts);
+                    if (corpusCase.Scenario == "profiler-rewritten-il-crash")
+                    {
+                        // The JIT rejected the ReJIT body of RejitBroken on the thread that called it, and nothing caught it.
+                        AssertException(dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>()).CurrentException, facts);
+                        break;
+                    }
+
+                    // The program keeps every exception it caught, at the labelled index.
+                    ClrArray failures = dump.StaticObject(facts["failuresField"]!.GetValue<string>()).AsArray();
+                    var thrown = facts["methods"]!.AsArray().Select(static m => m!["exception"]).OfType<JsonObject>().ToList();
+                    Assert.NotEmpty(thrown);
+                    foreach (JsonObject exception in thrown)
+                    {
+                        ClrException caught = failures.GetObjectValue(exception["failureIndex"]!.GetValue<int>()).AsException()!;
+                        Assert.Equal(exception["type"]!.GetValue<string>(), caught.Type.Name);
+                        Assert.Equal(exception["message"]!.GetValue<string>(), caught.Message);
+                    }
+
+                    Assert.Equal(thrown.Count, Enumerable.Range(0, failures.Length).Count(i => !failures.GetObjectValue(i).IsNull));
+
+                    // The waiter waits inside the body that passes an int32 as a string once the wait ends.
+                    JsonNode waiter = facts["waiter"]!;
+                    IReadOnlyList<string> frames = OpenDump.Frames(dump.Thread(waiter["managedThreadId"]!.GetValue<int>()));
+                    int parked = frames.ToList().IndexOf(waiter["method"]!.GetValue<string>());
+                    Assert.True(parked > 0, $"The waiter does not run {waiter["method"]}: {string.Join(", ", frames)}.");
+                    Assert.Contains("System.Threading.ManualResetEventSlim.Wait", frames.Take(parked));
+                    break;
+                }
+
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Asserts what the corpus profiler did to the methods of the profiler-rewritten-il scenarios: each labelled method that
+    /// ClrMD lists, which leaves out the ones the runtime never prepared, has its token; each body the profiler set when
+    /// the module loaded is in the dump where the profiler put it, and is not the method's IL in the module's file; and
+    /// every reference the profiler added lies past the module's own tables.
+    /// </summary>
+    private static void AssertProfilerRewrittenMethods(OpenDump dump, JsonObject facts)
+    {
+        ClrType type = dump.Type(facts["type"]!.GetValue<string>())!;
+        Assert.NotNull(type);
+        using PEReader? image = type.Module.Name is { } file && File.Exists(file) ? new PEReader(File.OpenRead(file)) : null;
+        foreach (JsonObject method in facts["methods"]!.AsArray().Select(static m => m!.AsObject()))
+        {
+            (_, string name) = OpenDump.SplitMember(method["name"]!.GetValue<string>());
+            int token = method["token"]!.GetValue<int>();
+            if (type.Methods.SingleOrDefault(m => m.Name == name) is { } listed)
+            {
+                Assert.Equal(token, listed.MetadataToken);
+            }
+
+            if (method["ilAddress"]?.GetValue<ulong>() is not { } address)
+            {
+                continue;
+            }
+
+            byte[] body = Convert.FromHexString(method["il"]!.GetValue<string>());
+            byte[] read = new byte[body.Length];
+            Assert.Equal(body.Length, dump.Runtime.DataTarget.DataReader.Read(address, read));
+            Assert.Equal(body, read);
+            if (image is null)
+            {
+                continue;
+            }
+
+            // The whole body, header included: a body can break the module's own code only by its header, as one whose
+            // maximum stack is too small does.
+            MetadataReader metadata = image.GetMetadataReader();
+            MethodDefinition definition = metadata.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(token & 0xFFFFFF));
+            Assert.Equal(name, metadata.GetString(definition.Name));
+            int rva = definition.RelativeVirtualAddress;
+            Assert.NotEqual(body, image.GetSectionData(rva).GetContent(0, image.GetMethodBody(rva).Size));
+        }
+
+        JsonObject tables = facts["imageTables"]!.AsObject();
+        foreach (JsonObject reference in facts["references"]!.AsArray().Select(static r => r!.AsObject()))
+        {
+            string table = reference["table"]!.GetValue<string>();
+            int index = reference["token"]!.GetValue<int>() & 0xFFFFFF;
+            Assert.True(
+                table == "UserString" ? index >= tables["UserStringHeapBytes"]!.GetValue<int>() : index > tables[table]!.GetValue<int>(),
+                $"{table} {reference["name"] ?? reference["value"]} is not past the module's own.");
         }
     }
 

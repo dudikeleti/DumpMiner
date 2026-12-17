@@ -806,9 +806,10 @@ public sealed partial class SosAgreementTests
         if (exception.ThrowSite is { } site)
         {
             // pe prints the address the runtime recorded: for a call, its return address, which ClrMD moves back a byte
-            // into the call unless the runtime already did, so that it is always in the frame's own method.
+            // into the call unless the runtime already did, so that it is always in the frame's own method. A method that
+            // threw while the runtime prepared it, as one whose IL the JIT rejected, has no code, and the address is 0.
             ulong printed = Parse(frames[0][1]);
-            Assert.InRange(Address(site.InstructionPointer), printed - 1, printed);
+            Assert.InRange(Address(site.InstructionPointer), printed == 0 ? 0 : printed - 1, printed);
             // "Module!Type.Method(...)": the module's file name on Linux and macOS, without its extension on Windows.
             string printedSite = WithoutGenericArguments(string.Join(' ', frames[0][2..]));
             int bang = printedSite.IndexOf('!', StringComparison.Ordinal);
