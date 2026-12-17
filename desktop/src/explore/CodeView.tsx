@@ -214,10 +214,22 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     <>
                         <dt>Native code</dt>
                         <dd>
-                            {plural(hot.sizeBytes, 'byte')} at <span className="mono">{hot.start}</span>
+                            {plural(hot.sizeBytes, 'byte')}
+                            {expert && (
+                                <>
+                                    {' '}
+                                    at <span className="mono">{hot.start}</span>
+                                </>
+                            )}
                             {cold !== undefined && (
                                 <>
-                                    , and {plural(cold.sizeBytes, 'byte')} of rarely run code at <span className="mono">{cold.start}</span>
+                                    , and {plural(cold.sizeBytes, 'byte')} of rarely run code
+                                    {expert && (
+                                        <>
+                                            {' '}
+                                            at <span className="mono">{cold.start}</span>
+                                        </>
+                                    )}
                                 </>
                             )}
                         </dd>
@@ -228,13 +240,17 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                         <dt>The frame</dt>
                         <dd>
                             {call === undefined ? (
-                                <>
-                                    at <span className="mono">{address}</span>
-                                    {at === undefined ? '' : `, ${mappingWords(at)}`}
-                                </>
+                                expert ? (
+                                    <>
+                                        at <span className="mono">{address}</span>
+                                        {at === undefined ? '' : `, ${mappingWords(at, true)}`}
+                                    </>
+                                ) : (
+                                    `${at === undefined ? 'in native code the dump maps to no line of the method' : mappingWords(at, false)}.`
+                                )
                             ) : (
                                 <>
-                                    in the call
+                                    in {callee === null && !expert ? 'a' : 'the'} call
                                     {callee !== null && (
                                         <>
                                             {' '}
@@ -244,13 +260,23 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                             </span>
                                         </>
                                     )}
-                                    {ilCall !== undefined ? ` at ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}, at{' '}
-                                    <span className="mono nowrap">{call.address}</span> in the native code
-                                    {expert && ilCall !== undefined && at?.kind === 'il' && at.ilOffset !== ilCall.offset
-                                        ? ` for ${ilLabel(at.ilOffset ?? 0)}`
-                                        : ''}
-                                    . The stack records <span className="mono nowrap">{`${address}:`}</span> not where the thread is, but where it goes on once
-                                    the call returns.
+                                    {expert ? (
+                                        <>
+                                            {ilCall !== undefined
+                                                ? ` at ${ilLabel(ilCall.offset)} in the IL`
+                                                : at === undefined
+                                                  ? ''
+                                                  : `, ${mappingWords(at, true)}`}
+                                            , at <span className="mono nowrap">{call.address}</span> in the native code
+                                            {ilCall !== undefined && at?.kind === 'il' && at.ilOffset !== ilCall.offset
+                                                ? ` for ${ilLabel(at.ilOffset ?? 0)}`
+                                                : ''}
+                                            . The stack records <span className="mono nowrap">{`${address}:`}</span> not where the thread is, but where it goes
+                                            on once the call returns.
+                                        </>
+                                    ) : (
+                                        '.'
+                                    )}
                                 </>
                             )}
                         </dd>
@@ -286,7 +312,7 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                       noIL:
                                           report.ilToNative.length === 0
                                               ? 'the dump keeps no map from the method’s native code to its IL'
-                                              : `the frame is ${at === undefined ? 'outside the code the map covers' : mappingWords(at)}`,
+                                              : `the frame is ${at === undefined ? 'outside the code the map covers' : mappingWords(at, expert)}`,
                                   }
                                 : null
                         }
@@ -347,16 +373,19 @@ export function methodSos(
     return notes.length === 0 ? { commands } : { commands, note: notes.join(' ') };
 }
 
-function mappingWords(mapping: ILToNative): string {
+/** Where in a method's code a frame is; outside the expert view, without IL offsets or the names of the code's parts. */
+function mappingWords(mapping: ILToNative, expert: boolean): string {
     switch (mapping.kind) {
         case 'il':
-            return `in the code for ${ilLabel(mapping.ilOffset ?? 0)}`;
+            return expert ? `in the code for ${ilLabel(mapping.ilOffset ?? 0)}` : 'at the place marked in its code below';
         case 'prolog':
-            return 'in the prolog, which sets up the frame';
+            return expert ? 'in the prolog, which sets up the frame' : 'at the method’s start, before its first line runs';
         case 'epilog':
-            return 'in an epilog, which tears the frame down';
+            return expert ? 'in an epilog, which tears the frame down' : 'at the method’s end, as it returns';
         default:
-            return 'in code made for no IL instruction, such as a call to a helper';
+            return expert
+                ? 'in code made for no IL instruction, such as a call to a helper'
+                : 'in code made for no line of the method, such as a call into the runtime';
     }
 }
 

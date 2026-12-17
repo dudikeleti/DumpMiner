@@ -403,8 +403,20 @@ describe('ThreadsView', () => {
         expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter)).toBe('In the code for IL_002a, in its call to Monitor.Enter.');
         expect(whereWords(frame, enter)).toBe('In the code for IL_002a, line 28 of /src/Shop/Banking/Account.cs, in its call to Monitor.Enter.');
         expect(whereWords(frame, enter, csharpNames, false)).toBe('At line 28 of /src/Shop/Banking/Account.cs, in its call to Monitor.Enter.');
-        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter, csharpNames, false)).toBe(
-            'In the code for IL_002a, in its call to Monitor.Enter.',
+        // Outside the expert view, no IL offset: without a source line, the call is where the frame is in words the user reads.
+        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter, csharpNames, false)).toBe('In its call to Monitor.Enter.');
+        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, null, csharpNames, false)).toBe('');
+        expect(whereWords({ ...frame, source: null, sourceNote: 'no-sequence-point' }, enter, csharpNames, false)).toBe(
+            'In its call to Monitor.Enter; no source line for this instruction, as for code the compiler generated.',
+        );
+        expect(whereWords({ ...frame, source: null, sourceNote: 'no-sequence-point' }, null, csharpNames, false)).toBe(
+            'No source line for this instruction, as for code the compiler generated.',
+        );
+        expect(whereWords({ ...frame, ilOffset: null, ilOffsetNote: 'prolog', source: null, sourceNote: 'no-il-offset' }, null, csharpNames, false)).toBe(
+            'At the method’s start, before its first line runs.',
+        );
+        expect(whereWords({ ...frame, ilOffset: null, ilOffsetNote: 'no-map', source: null, sourceNote: 'no-il-offset' }, enter, csharpNames, false)).toBe(
+            'In code the runtime made for the method, such as a stub, in its call to Monitor.Enter.',
         );
         const runtime = goldenStack.frames.items[1] as StackFrame;
         expect(calleeOf([runtime, frame, enter], enter)).toBe(frame);
@@ -429,6 +441,7 @@ describe('ThreadsView', () => {
             'Gen.dll has no PDB, the symbol file that maps code to source lines, so its frames have no source line.',
             'Nothing is wrong with the dump: each frame still names its method and where it is in its IL.',
         ]);
+        expect(sourceNotes([without('Gen.dll', 'no-pdb')], false).at(-1)).toBe('Nothing is wrong with the dump: each frame still names its method.');
         expect(sourceNotes([frame])).toEqual([]);
         const unmapped: StackFrame = { ...frame, ilOffset: null, ilOffsetNote: 'map-not-read', source: null, sourceNote: 'no-il-offset' };
         expect(whereWords(unmapped)).toBe('At an IL offset that is not known.');
@@ -1707,8 +1720,12 @@ describe('Reproduction', () => {
             'Arguments: this not held by the dump, guessed as 0x7f894dc05028; order not held by the dump, guessed as 0x7f894dc05098 of 2 candidates.',
         );
         expect(shown).toContain('Threw the dump’s exception againWith the fixed build: Returned without throwingFrame 1 ');
-        expect(shown).toContain('At IL_0023. Code compiled once, without tiering, optimized.');
-        expect(shown).toContain('Code compiled once, without tiering, optimized.');
+        // Where each frame is in its IL, and the tier of its code, are for the expert.
+        expect(shown).not.toContain('IL_0023');
+        expect(shown).not.toContain('Code compiled once');
+        setExpert(true);
+        expect(textOf(renderToStaticMarkup(<Reproduction report={report} />))).toContain('At IL_0023. Code compiled once, without tiering, optimized.');
+        setExpert(false);
         expect(sandboxWords(report)).toBe(
             'Sandbox: Linux namespaces, with no capabilities; no network, no reading your files, writing only in an empty temporary folder, deleted after, no other processes, the real clock; each rerun up to 20 seconds and 2.0 GiB of heap. The reruns ran on .NET 11.0.0; the process ran on .NET 11.0.0.',
         );
@@ -2114,14 +2131,17 @@ describe('CodeView', () => {
         const shown = text(<CodeView target={frame} />);
         expect(shown).toContain(method.method?.signature);
         expect(shown).toContain('Compiledby the JIT, while the process ran');
-        expect(shown).toContain(
-            'The framein the call to Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code. The stack records 0x7f49ac0c4562: not where the thread is, but where it goes on once the call returns.',
-        );
+        // Where the frame is, in words: IL offsets and addresses are for the expert.
+        expect(shown).toContain('The framein the call to Monitor.Enter.C#');
+        expect(shown).not.toMatch(/IL_0019|0x7f49ac0c455c|0x7f49ac0c4562/);
+        expect(shown).toMatch(/Native code\d[\d,]* bytes(, and [\d,]+ bytes of rarely run code)?The frame/);
         expect(shown).toContain('Made by ICSharpCode.Decompiler 11.3.0.10298');
         expect(shown).toContain('public static');
         // The IL offset the native code's map gives for the call, when it is not the call's own, is for the expert.
         setExpert(true);
-        expect(text(<CodeView target={frame} />)).toContain('at 0x7f49ac0c455c in the native code for IL_0016. The stack records');
+        expect(text(<CodeView target={frame} />)).toContain(
+            'The framein the call to System.Threading.Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code for IL_0016. The stack records 0x7f49ac0c4562: not where the thread is, but where it goes on once the call returns.',
+        );
     });
 
     it('gives ip2md the call a frame waits in, whose source line is the one the stack names, not the return address after it', async () => {
