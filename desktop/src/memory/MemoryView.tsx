@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { useExpert } from '../app/expert';
 import { Button } from 'react-aria-components';
 import type { MemoryCategory, MemoryReport, Owner, RetainedReport } from '../host/protocol';
-import { bytes, count, plural, rootKind, rootName, share, type Names } from '../report/format';
+import { bytes, count, NBSP, plural, rootKind, rootName, share, type Names } from '../report/format';
 import { MemberName, TypeName, useNames } from '../report/names';
 import { useBytes } from '../explore/HeapParts';
 import { categoryLabel } from './categories';
@@ -178,10 +178,10 @@ function StoredComposition({ report }: { report: MemoryReport }) {
         <div className="stored-composition">
             <h3 className="small">As the report stores it</h3>
             <p className="small">
-                Read from the dump&apos;s <span className="mono">{report.source}</span>: committed {exact(totals.committedBytes)} bytes, private{' '}
+                Read from the dump&apos;s <span className="mono">{report.source}</span>: committed {exact(totals.committedBytes)}&nbsp;bytes, private{' '}
                 {exact(totals.privateBytes)}, reserved {exact(totals.reservedBytes)}, resident {exact(totals.residentBytes)}.
                 {processCounters !== null &&
-                    ` The process's own counters: private ${exact(processCounters.privateBytes)} bytes, working set ${exact(processCounters.workingSetBytes)}, virtual ${exact(processCounters.virtualBytes)}.`}{' '}
+                    ` The process's own counters: private ${exact(processCounters.privateBytes)}${NBSP}bytes, working set ${exact(processCounters.workingSetBytes)}, virtual ${exact(processCounters.virtualBytes)}.`}{' '}
                 A dash is a number the report does not have.
             </p>
             <div className="table-wrap" role="region" aria-label="The categories as the report stores them" tabIndex={0}>

@@ -12,7 +12,7 @@ import type {
     SyncBlockReport,
 } from '../host/protocol';
 import { Breakable } from '../report/Breakable';
-import { count, plural } from '../report/format';
+import { count, exactBytes, plural } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
@@ -521,7 +521,7 @@ function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
                                         <td>
                                             {record.failure === 'none'
                                                 ? 'none'
-                                                : `${record.largeObjectHeap === true ? 'LOH' : 'SOH'} ${FAILURE[record.failure]} ${count(record.failureBytes)} bytes`}
+                                                : `${record.largeObjectHeap === true ? 'LOH' : 'SOH'} ${FAILURE[record.failure]} ${exactBytes(record.failureBytes)}`}
                                         </td>
                                     )}
                                     {expert && (

@@ -190,8 +190,8 @@ describe('a counter', () => {
 
     it('shows its value only when its title does not say it, and never its machine name', () => {
         expect(hasBody(counter)).toBe(true);
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toBe('64.0 MiB');
-        const said = { ...counter, title: '64.0 MiB in Shop.Cache' };
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toBe('64.0\u00a0MiB');
+        const said = { ...counter, title: '64.0\u00a0MiB in Shop.Cache' };
         expect(hasBody(said)).toBe(false);
         expect(renderToStaticMarkup(<EvidenceBody evidence={said} />)).toBe('');
     });
@@ -331,7 +331,7 @@ describe("the rest of a finding's evidence", () => {
 
     it('says what the rule counted as a line, with its value where the title lacks it', () => {
         const text = textOf(renderToStaticMarkup(<RestOfFinding report={report} finding={finding('F2')} current="E3" />));
-        expect(text).toContain('64 MB in Shop.Cache: 64.0 MiB.');
+        expect(text).toContain('64 MB in Shop.Cache: 64.0\u00a0MiB.');
         expect(text).not.toContain('retained-bytes');
     });
 });

@@ -48,7 +48,7 @@ describe('DiffResult', () => {
         expect(text).toContain(golden.verdict.text);
         // Its first sentence is the headline; a name in it breaks at its dots, a number such as 12,000 does not.
         expect(markup).toContain(
-            '<span class="lead">The static field Shop.<wbr/>Auditing.<wbr/>AuditTrail.<wbr/>Entries kept more and more objects alive over the 3 dumps compared: 6.5 MiB and 12,000 objects more.</span> 2 types grew',
+            '<span class="lead">The static field Shop.<wbr aria-hidden="true"/>Auditing.<wbr aria-hidden="true"/>AuditTrail.<wbr aria-hidden="true"/>Entries kept more and more objects alive over the 3 dumps compared: 6.5 MiB and 12,000 objects more.</span> 2 types grew',
         );
         expect(text).toContain('A shop-1.dmp : 3.3 MiB live in 6,565 objects.');
         expect(text).toContain('C shop-3.dmp : 9.8 MiB live in 18,566 objects.');
@@ -220,7 +220,7 @@ describe('the growth charts', () => {
         expect(sizes.match(/Drawn to its own scale, 0 to 281\.3 KiB: on the scale the other charts share, its rise would look flat\./g)).toHaveLength(1);
         const markup = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' });
         expect(markup.match(/class="growth-chart own-scale"/g)).toHaveLength(1);
-        expect(markup).toContain('own scale: 281.3 KiB at the top</text>');
+        expect(markup).toContain('own scale: 281.3\u00a0KiB at the top</text>');
         expect(sizes).toContain("A type's bytes are its objects' own size");
         expect(counts).not.toContain("A type's bytes are its objects' own size");
         // The expert view gives the bytes exactly, as the tables do; the plot's own labels stay short.
@@ -228,7 +228,7 @@ describe('the growth charts', () => {
         try {
             const exact = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' });
             expect(wordsOf(exact)).toContain('A 3,165,018 · B 6,309,018 · C 9,453,018 bytes +6,288,000 bytes , +6,000 objects');
-            expect(exact).toContain('own scale: 281.3 KiB at the top</text>');
+            expect(exact).toContain('own scale: 281.3\u00a0KiB at the top</text>');
         } finally {
             setExpert(false);
         }
