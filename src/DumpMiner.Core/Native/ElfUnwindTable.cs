@@ -109,7 +109,12 @@ internal sealed class ElfUnwindTable : UnwindTable
         ulong lookup = frame.RipIsExact ? frame.Rip : frame.Rip - 1;
         if (FindFde(lookup) is not { } fde)
         {
-            return UnwindStep.Failed(UnwindNote.NoUnwindInfo);
+            // Linkers write no call frame information for the procedure linkage table, the entries a call to a function
+            // of another module goes through. A thread stopped at an entry's jump has pushed nothing yet: its return
+            // address is on top of the stack, as debuggers also unwind it.
+            return frame.RipIsExact && JumpsThroughPointer(frame.Rip)
+                ? UnwindStep.ReturnAddress(frame.Clone(), stack, NativeFrameSource.LeafFunction)
+                : UnwindStep.Failed(UnwindNote.NoUnwindInfo);
         }
 
         if (Execute(fde, lookup) is not { } row)
@@ -118,6 +123,26 @@ internal sealed class ElfUnwindTable : UnwindTable
         }
 
         return Apply(row, fde.Cie, frame, stack);
+    }
+
+    // Whether the instruction at the address jumps through a pointer next to the code, as an entry of the procedure
+    // linkage table starts: jmp *disp32(%rip), with a bnd prefix, or after endbr64 as in .plt.sec. Code that jumps away
+    // like that has already given back what it took of the stack.
+    private bool JumpsThroughPointer(ulong address)
+    {
+        Span<byte> code = stackalloc byte[7];
+        if (!_module.TryRead(address, code))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> jump = code.StartsWith((ReadOnlySpan<byte>)[0xF3, 0x0F, 0x1E, 0xFA]) ? code[4..] : code;
+        if (jump[0] == 0xF2)
+        {
+            jump = jump[1..];
+        }
+
+        return jump[0] == 0xFF && jump[1] == 0x25;
     }
 
     private static UnwindStep Apply(Row row, Cie cie, X64Registers frame, StackMemory stack)
