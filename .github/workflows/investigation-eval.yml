@@ -17,6 +17,17 @@ on:
       model:
         description: Model to measure (Ollama's name, or the OpenAI API's model ID)
         default: qwen3.5:9b
+      cases:
+        description: Cases to investigate (all, or comparison for corpus/comparison-cases.txt)
+        type: choice
+        options: [all, comparison]
+        default: all
+      conditions:
+        description: Conditions to measure, among all-rules, held-out and opening-only
+        default: all-rules held-out opening-only
+      shards:
+        description: Jobs per condition
+        default: "10"
       parallel:
         description: Most jobs at once (fewer for an API with low rate limits)
         default: "12"
@@ -37,27 +48,51 @@ env:
   DUMPMINER_CLI: src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll
   PROVIDER: ${{ inputs.provider || 'ollama' }}
   MODEL: ${{ inputs.model || 'qwen3.5:9b' }}
-  SHARDS: 10
+  CASES: ${{ inputs.cases || 'all' }}
+  CONDITIONS: ${{ inputs.conditions || 'all-rules held-out opening-only' }}
+  SHARDS: ${{ inputs.shards || '10' }}
 
 jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: One job per condition and part
+        id: plan
+        shell: python
+        run: |
+          import json, os, sys
+          arguments = {
+              "all-rules": "--max-tool-calls 8",
+              "held-out": "--held-out --max-tool-calls 8",
+              "opening-only": "--held-out --max-tool-calls 0",
+          }
+          conditions = os.environ["CONDITIONS"].split()
+          unknown = [c for c in conditions if c not in arguments]
+          if unknown or not conditions:
+              print(f"::error title=Conditions::unknown or none: {unknown}")
+              sys.exit(1)
+          shards = int(os.environ["SHARDS"])
+          if not 1 <= shards <= 40:
+              print("::error title=Shards::from 1 to 40")
+              sys.exit(1)
+          jobs = [{"condition": c, "arguments": arguments[c], "shard": s} for c in conditions for s in range(shards)]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write("matrix=" + json.dumps({"include": jobs}) + "\n")
+
   investigate:
     name: Investigate (${{ matrix.condition }}, part ${{ matrix.shard }})
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 340
     strategy:
       fail-fast: false
       # Leaves runners for pull requests while the evaluation runs.
       max-parallel: ${{ fromJSON(inputs.parallel || '12') }}
-      matrix:
-        condition: [all-rules, held-out, opening-only]
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-        include:
-          - condition: all-rules
-            arguments: --max-tool-calls 8
-          - condition: held-out
-            arguments: --held-out --max-tool-calls 8
-          - condition: opening-only
-            arguments: --held-out --max-tool-calls 0
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 
     steps:
       - name: Check out
@@ -104,9 +139,14 @@ jobs:
           dotnet build --no-restore --configuration Release corpus/DumpMiner.Corpus
 
       - name: Generate dump corpus
-        run: >-
-          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
-          generate --out "$RUNNER_TEMP/corpus" --framework net11.0
+        run: |
+          # The comparison's cases only, when only they are investigated.
+          scenarios=()
+          if [ "$CASES" = comparison ]; then
+            for name in $(grep -v '^#' corpus/comparison-cases.txt); do scenarios+=(--scenario "$name"); done
+          fi
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- \
+            generate --out "$RUNNER_TEMP/corpus" --framework net11.0 "${scenarios[@]}"
 
       - name: Investigate this part's cases
         env:
@@ -178,8 +218,8 @@ jobs:
       - name: Combine the reports of each condition
         run: |
           mkdir -p accuracy
-          echo "Model: $MODEL ($PROVIDER)" >> "$GITHUB_STEP_SUMMARY"
-          for condition in all-rules held-out opening-only; do
+          echo "Model: $MODEL ($PROVIDER), cases: $CASES" >> "$GITHUB_STEP_SUMMARY"
+          for condition in $CONDITIONS; do
             reports=$(find parts -path "*investigations-$condition-*" -path '*/reports/*.json' | sort)
             if [ -z "$reports" ]; then
               echo "::warning title=$condition::no report"

@@ -384,7 +384,11 @@ OpenAI API instead (`provider: openai`, `model:` its model ID), with the
 repository secret `OPENAI_API_KEY`; the run's notices then also give the tokens
 each condition used, from which its cost follows, and it is billed to the key's
 account. `parallel` lowers how many jobs ask the API at once, for a key with low
-rate limits.
+rate limits. `conditions` and `cases` keep a paid run small: `cases: comparison`
+investigates only the cases of
+[`corpus/comparison-cases.txt`](../corpus/comparison-cases.txt), one or two of
+each kind of problem, the controls and a trap for each kind, on which models are
+compared.
 
 The measure has limits. The corpus is synthetic, from one OS and runtime, and
 each case is about one problem. Domain names, such as a `Ledger.Transfer` on
