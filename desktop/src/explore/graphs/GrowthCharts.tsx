@@ -104,7 +104,8 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
                     )}
                     {own && (
                         <span className="mute">
-                            Drawn to its own scale, 0 to {say(plot.top)}: on the scale the other charts share, its rise would look flat.
+                            {/* The scale in the form the plot's own label gives it. */}
+                            Drawn to its own scale, 0 to {axis(plot.top)}: on the scale the other charts share, its rise would look flat.
                             {measure === 'bytes' && " A type's bytes are its objects' own size: the arrays and strings they hold count under their own types."}
                         </span>
                     )}

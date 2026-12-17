@@ -143,6 +143,10 @@ describe('Composition', () => {
         ]);
         expect(textOf(markup)).toContain('Partly measured:');
         expect(textOf(markup)).not.toContain('No part');
+        // What was not measured of the heap is its objects: its parts were, as the list has just said.
+        expect(textOf(markup)).toContain(
+            'Not measured: Native memory nothing else accounts for; Loaded modules; Thread stacks; The .NET runtime; The objects of the managed heap; Mapped files.',
+        );
         setExpert(true);
         try {
             expect(textOf(renderToStaticMarkup(<Composition report={report} />))).toContain('Generation 0: 105,672\u00a0bytes');
@@ -216,6 +220,15 @@ describe('Owners', () => {
         expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toContain(
             'The static field AuditTrail.Entries keeps 9.7\u00a0MiB alive: 99.3% of the 9.8\u00a0MiB in 18,566 live objects.',
         );
+        // Exact in the expert view, as SOS prints sizes.
+        setExpert(true);
+        try {
+            expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toMatch(
+                /The static field Shop\.Auditing\.AuditTrail\.Entries keeps [\d,]+\u00a0bytes alive: 99\.3% of the [\d,]+\u00a0bytes in 18,566 live objects\./,
+            );
+        } finally {
+            setExpert(false);
+        }
     });
 
     it('names the finalization queue once, though its name only says its kind', () => {

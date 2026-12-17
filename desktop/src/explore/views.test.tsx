@@ -811,6 +811,8 @@ describe('HeapView', () => {
         const expert = textOf(render(<HeapView place={{ kind: 'out-of-memory' }} />));
         expect(expert).toContain("Didn't have enough memory to commitnonenot recorded");
         expect(expert).toContain('analyzeoom');
+        // Which of the values SOS prints, so that the others are not looked for in its output.
+        expect(expert).toContain("but not the bytes asked for or the collection's number");
 
         const [record] = goldenOutOfMemory.records;
         const recorded = await explorer([ask.outOfMemory()], {
@@ -891,12 +893,13 @@ describe('HeapView', () => {
     });
 
     it('sets struct elements in one table, a column for each field, and in the expert view lists each struct as it is stored', async () => {
+        // A struct element's address is where it is held in the array, as dumparray prints it.
         const element = (index: number, address: string) => ({
             index,
             kind: 'struct',
             value: null,
             enumMember: null,
-            address: null,
+            address: `0x7fa0d60200${(0x90 + index * 8).toString(16)}`,
             objectType: null,
             fields: [
                 {
@@ -963,7 +966,7 @@ describe('HeapView', () => {
             ...goldenObject,
             target: { address: '0x7fa0d6020080', type: `${elementType}[]`, size: 1024, generation: 'large' },
             fields: null,
-            elements: { length: items.length, elementType, truncated: false, items },
+            elements: { total: items.length, skip: 0, elementType, elementMethodTable: '0x7fa0d7bbbef0', truncated: false, items },
         });
         const place = { kind: 'object', address: '0x7fa0d6020080', elementOffset: 0 } as const;
         const wrappers = await explorer([ask.object('0x7fa0d6020080')], {
@@ -976,7 +979,15 @@ describe('HeapView', () => {
         expect(plain.match(/<table/g)).toHaveLength(1);
         setExpert(true);
         const expert = wrappers.text(<HeapView place={place} />);
-        expect(expert).toContain('0a struct, its fields followFieldOffsetDeclared typeMTTokenValueValue0x0generic reference0x040000010x7fa0d5c0c0c8');
+        expect(expert).toContain(
+            '0a struct, its fields follow at 0x7fa0d6020090FieldOffsetDeclared typeMTTokenValueValue0x0generic reference0x040000010x7fa0d5c0c0c8',
+        );
+        expect(expert).toContain('1a struct, its fields follow at 0x7fa0d6020098Field');
+        // The element method table once, and the dumpvc of an element, which takes it with the element's address.
+        expect(expert).toContain('Its element method table, as dumparray prints it: 0x7fa0d7bbbef0.');
+        expect(expert).toContain('dumpvc 0x7fa0d7bbbef0 0x7fa0d6020090dumpvc reads any other element the same way, with the address beside it.');
+        expect(textOf(plain)).not.toContain('0x7fa0d6020090');
+        expect(textOf(plain)).not.toContain('element method table');
         setExpert(false);
 
         const decimals = await explorer([ask.object('0x7fa0d6020080')], {
@@ -2830,15 +2841,16 @@ describe('RuntimeView', () => {
             'Low-frequency heap: data the runtime reads rarely once a type is loaded, such as EEClasses and field descriptors2128.0\u00a0KiB12.0\u00a0KiB',
         );
         expect(shown).toContain('All of them3132.0\u00a0KiB16.0\u00a0KiB');
-        expect(shown).toContain("The JIT compiler's codeKindHeapsSizeIn the dumpCode heap: the JIT compiler's code1256.0\u00a0KiB96.0\u00a0KiB");
+        expect(shown).toContain("The JIT compiler's codeKindHeapsReservedIn the dumpCode heap: the JIT compiler's code1256.0\u00a0KiB96.0\u00a0KiB");
 
         // Folded in the plain view, which is for anyone; open in the expert view.
         const { render } = await explorer([ask.runtime()], { ...GOLDEN, runtime: report });
         expect(render(<Domains />)).toContain('<details><summary>Show the domains and their loader heaps</summary>');
         setExpert(true);
         expect(render(<Domains />)).not.toContain('<details><summary>Show the domains');
-        // Exact, as eeheap -loader prints them.
+        // Exact, as eeheap -loader prints them, which calls what the dump holds their Size.
         expect(text(<Domains />)).toContain('All of them3135,16816,384');
+        expect(text(<Domains />)).toContain("KindHeapsReservedIn the dump (eeheap -loader's Size)");
     });
 
     it('offers to compare an object with the objects opened, those of its type first, and with the other objects of its type', async () => {

@@ -305,6 +305,20 @@ describe('ownerTiles', () => {
         }
     });
 
+    it('keeps the size on the strip of a tile with tiles inside, naming it shorter when its full name and size do not fit', () => {
+        const long = `Shop.${'X'.repeat(85)}`;
+        const holder = { ...owner('a', null, 900), steps: [{ type: long, field: null }] } as unknown as Owner;
+        setExpert(true);
+        try {
+            const markup = renderToStaticMarkup(<OwnerTreemap report={report([holder, owner('b', 'a', 800)], 1000, 0)} />);
+            const strip = textOf(/<div class="tile-label one-line">(.*?)<\/div>/.exec(markup)?.[1] ?? '');
+            // The root and the type, or the type alone, leave no room for the size, so the strip names the root alone, with its size.
+            expect(strip).toBe('Shop.Cache.Items 900\u00a0bytes, 90% · 1 object');
+        } finally {
+            setExpert(false);
+        }
+    });
+
     it('draws nothing for a heap that was not measured', () => {
         const r = retained();
         Object.assign(r, { heap: null });
