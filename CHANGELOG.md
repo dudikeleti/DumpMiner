@@ -91,6 +91,13 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   130 MB) are downloaded from the symbol servers unless `--offline`. C++ names
   are decoded, as `WKS::gc_heap::mark_object_simple`. AI help hides a native
   function name that reads as a sentence, as it hides other names from the dump.
+  In a Linux core, frames in the dynamic loader (`ld-linux-x86-64.so.2`), which
+  ClrMD does not list, are named too, so a thread inside `dlopen`, such as one
+  running a library's initializer, shows the whole call.
+- `modules`, the MCP tool `list_modules` and the desktop app's Modules view list
+  the native libraries of a Linux or macOS dump, which are not PE files: each
+  ELF file or Mach-O image with its address, size, build ID and, for .NET's own
+  libraries, the version they stamp into themselves.
 - The analysis report: a verdict, findings with their severity, confidence and
   links to the evidence (threads, stacks, objects, GC roots), and the outcome of
   every rule, with the problems ruled out and the checks that could not decide.

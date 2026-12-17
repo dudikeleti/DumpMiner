@@ -660,6 +660,13 @@ NativeExceptionClause.tryStart           dump-name
 NativeInstruction.address                dump-name
 NativeInstruction.bytes                  dump-name
 NativeInstruction.text                   dump-name        # the instruction as decoded from the code bytes, with the addresses and constants the code holds
+NativeLibrary.buildId                    dump-name        # the GNU build ID or Mach-O UUID the library's headers in the dump record
+NativeLibrary.format                     generated
+NativeLibrary.imageBase                  dump-name
+NativeLibrary.name                       dump-name
+NativeLibrary.path                       path
+NativeLibrary.sizeBytes                  dump-name
+NativeLibrary.version                    dump-name        # the @(#)Version stamp in the library, from the dump or the same build's file
 NativeShare.nativeBytes                  generated
 NativeShare.percent                      generated
 NativeShare.privateBytes                 generated

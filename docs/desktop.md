@@ -275,7 +275,8 @@ needs each, the file and the types each forwards to another assembly, among
 them those the module names. Modules lists the loaded .NET assemblies
 and native modules, and the modules the runtime lists without an image, and
 saves their files, all of them or those a filter shows, into a folder the
-user chooses. A .NET module's types list its assembly, the assemblies it
+user chooses; on Linux and macOS it lists the native libraries apart, with
+their version and, in the Expert view, build ID. A .NET module's types list its assembly, the assemblies it
 references and whether the process loaded them, and its types a page at a
 time with whether the runtime loaded each; a type lists its declaration,
 attributes, layout and members, and a member method opens in Code: its IL

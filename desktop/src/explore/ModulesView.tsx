@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
 import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { LoadedModule, ModuleReport } from '../host/protocol';
+import type { LoadedModule, ModuleReport, NativeLibrary } from '../host/protocol';
 import { Sos } from '../report/Evidence';
 import { bytes, count, hex, plural } from '../report/format';
 import { Answered } from './Answered';
@@ -17,7 +17,7 @@ import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 import { Breakable } from '../report/Breakable';
 
 /** Whether a module matches what the user typed, in its file name or its path, ignoring case. */
-export const moduleMatches = (module: LoadedModule, text: string): boolean => {
+export const moduleMatches = (module: Pick<LoadedModule, 'name' | 'path'>, text: string): boolean => {
     const wanted = text.trim().toLowerCase();
     return wanted === '' || module.name.toLowerCase().includes(wanted) || (module.path?.toLowerCase().includes(wanted) ?? false);
 };
@@ -161,6 +161,11 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
             ? 'your program'
             : `${m.inRuntimeList ? '.NET assembly' : 'native DLL'}${own.folder !== null && m.path !== null && folderOf(m.path) === own.folder ? (fromMicrosoft(m) ? ", a Microsoft package in your program's folder" : ", in your program's folder") : ''}`;
     const shown = report.modules.filter((m) => m.name === focus || moduleMatches(m, filter));
+    const libraries = report.nativeLibraries;
+    const librariesShown = libraries.filter((l) => l.name === focus || moduleMatches(l, filter));
+    // Mach-O images on macOS, ELF files on Linux: one dump holds one kind.
+    const libraryFiles = libraries[0]?.format === 'mach-o' ? 'Mach-O images (.dylib)' : 'ELF files (.so)';
+    const focusedLibrary = shown.some((m) => m.name === focus) ? null : focus;
     return (
         <>
             <p>
@@ -173,8 +178,9 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                     </>
                 )}
                 <span className="small mute">
-                    The list holds .NET assemblies, and on Windows native DLLs too. The native libraries of Linux and macOS, .so and .dylib files, are not in
-                    it.
+                    {libraries.length === 0
+                        ? 'The list holds .NET assemblies, and on Windows native DLLs too.'
+                        : `The list holds .NET assemblies. The ${plural(libraries.length, 'native library', 'native libraries')}, ${libraryFiles}, are in their own list, below.`}
                 </span>
             </p>
             {report.modulesWithoutImage.length > 0 && (
@@ -191,7 +197,13 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
             </SearchField>
             {filter.trim() !== '' && (
                 <p className="small mute" role="status">
-                    {shown.length === 0 ? 'No module matches.' : `${plural(shown.length, 'module')} of ${count(report.modules.length)}.`}
+                    {libraries.length === 0
+                        ? shown.length === 0
+                            ? 'No module matches.'
+                            : `${plural(shown.length, 'module')} of ${count(report.modules.length)}.`
+                        : shown.length === 0 && librariesShown.length === 0
+                          ? 'No module or native library matches.'
+                          : `${plural(shown.length, 'module')} of ${count(report.modules.length)}, ${plural(librariesShown.length, 'native library', 'native libraries')} of ${count(libraries.length)}.`}
                 </p>
             )}
             {shown.length > 0 && (
@@ -289,7 +301,7 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                     for a Mapped or Loaded one.
                 </p>
             )}
-            {expert && <Sos commands={native > 0 ? ['clrmodules -v', 'lm'] : ['clrmodules -v']} />}
+            {expert && <Sos commands={native > 0 || libraries.length > 0 ? ['clrmodules -v', 'lm'] : ['clrmodules -v']} />}
             <SaveModules
                 // What was written belongs to the modules chosen then: another choice starts with no result shown.
                 key={chosen?.imageBase ?? (filter.trim() === '' ? 'all' : `shown:${shown.map((m) => m.imageBase).join(' ')}`)}
@@ -299,7 +311,94 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                 onAll={() => setChosen(null)}
                 heading={saveHeading}
             />
+            {librariesShown.length > 0 && <NativeLibraries libraries={librariesShown} files={libraryFiles} focus={focusedLibrary} focused={focused} />}
         </>
+    );
+}
+
+/**
+ * The native libraries that are not PE files: the ELF files of a Linux process, the Mach-O images of a macOS one. They
+ * are listed, not saved: saving rebuilds PE files only.
+ */
+function NativeLibraries({
+    libraries,
+    files,
+    focus,
+    focused,
+}: {
+    libraries: readonly NativeLibrary[];
+    files: string;
+    focus: string | null;
+    focused: RefObject<HTMLTableRowElement | null>;
+}) {
+    const expert = useExpert();
+    return (
+        <section aria-labelledby="native-libraries">
+            <h3 id="native-libraries" tabIndex={-1}>
+                Native libraries
+            </h3>
+            <p>
+                The native code the process loaded, as {files}: the executable that started it, the libraries of the .NET runtime and those of the system. Their
+                files cannot be saved here.{' '}
+                <span className="small mute">
+                    .NET&apos;s own libraries record their version in the file, read from the dump or, where the dump lacks it, from the same build&apos;s file
+                    on this machine; other libraries record none.{' '}
+                    {expert
+                        ? 'The build ID names the exact build: debuggers and symbol servers look files up by it.'
+                        : 'The Expert view shows the build ID, which names the exact build.'}
+                </span>
+            </p>
+            <div className="table-wrap">
+                <table className="changes explore-table native-libraries">
+                    <thead>
+                        <tr>
+                            <th scope="col">Library</th>
+                            <th scope="col">Version</th>
+                            <th scope="col" className="num">
+                                Size
+                            </th>
+                            {expert && (
+                                <>
+                                    <th scope="col">ImageBase</th>
+                                    <th scope="col">Build ID</th>
+                                </>
+                            )}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {libraries.map((l) => (
+                            <tr
+                                key={l.imageBase}
+                                ref={l.name === focus ? focused : undefined}
+                                tabIndex={l.name === focus ? -1 : undefined}
+                                className={l.name === focus ? 'focused' : undefined}
+                            >
+                                <th scope="row">
+                                    <span className="mono">
+                                        <Breakable text={l.name} />
+                                    </span>
+                                    {l.path !== null && (
+                                        <span className="small mute mono module-path">
+                                            <Breakable text={l.path} />
+                                        </span>
+                                    )}
+                                </th>
+                                <td className={l.version === null ? 'mute' : 'mono'}>{l.version ?? 'unknown'}</td>
+                                <td className={expert ? 'num mono small' : 'num'}>{expert ? hex(l.sizeBytes) : bytes(l.sizeBytes)}</td>
+                                {expert && (
+                                    <>
+                                        <td className="mono small">{l.imageBase}</td>
+                                        <td className="mono small">
+                                            {l.buildId === null ? <span className="mute">none in the dump</span> : <Breakable text={l.buildId} />}
+                                        </td>
+                                    </>
+                                )}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </section>
     );
 }
 

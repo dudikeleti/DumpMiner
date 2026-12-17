@@ -107,6 +107,7 @@ export type ArrayElement = NonNullable<ObjectReport['elements']>['items'][number
 export type RootPath = NonNullable<RootPathReport['roots']>['items'][number];
 export type StackRootSlot = NonNullable<RootPath['stackSlots']>[number];
 export type LoadedModule = ModuleReport['modules'][number];
+export type NativeLibrary = ModuleReport['nativeLibraries'][number];
 export type Statement = Explanation['statements'][number];
 export type TypeChange = DiffReport['types']['items'][number];
 export type OwnerChange = NonNullable<DiffReport['owners']>['items'][number];
