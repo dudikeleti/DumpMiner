@@ -83,3 +83,13 @@ export function NameBreaks({ text }: { text: string }): ReactNode[] {
         .map((part, i) => (i % 2 === 1 ? <Breakable key={i} text={part} /> : part))
         .filter((part) => part !== '');
 }
+
+/** Text that breaks only at its spaces, not at the hyphen in a word such as "fully-initialized" or "Transfer-1". */
+export function Words({ text }: { text: string }) {
+    return text.split(' ').map((word, i) => (
+        <Fragment key={i}>
+            {i > 0 && ' '}
+            <span className="nowrap">{word}</span>
+        </Fragment>
+    ));
+}

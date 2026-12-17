@@ -165,6 +165,49 @@ public sealed partial class SosAgreementTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Module_images_have_the_file_version_and_PDB_modules_v_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        ModuleReport report = Read(AnalysisJsonContext.Default.ModuleReport, "modules", dump, "--offline", "--image");
+        string output = Sos(sos, dump, runtimeDirectory, ["modules -v"])[0];
+
+        // modules -v: a block per module, "N path" and then "Name: value" lines; Version and PdbInfo are "<none>" when it reads none.
+        Dictionary<ulong, ModuleImageInfo> images = report.Images.ToDictionary(i => Address(i.ImageBase));
+        int compared = 0;
+        foreach (string block in ModuleBlock().Split(output).Where(b => b.Contains("IsPEImage:       True", StringComparison.Ordinal)))
+        {
+            // PdbInfo comes once for each CodeView entry of the debug directory, which may name more than one PDB.
+            ILookup<string, string> lines = ModuleField().Matches(block).ToLookup(m => m.Groups["name"].Value, m => m.Groups["value"].Value.Trim());
+            Dictionary<string, string> fields = lines.ToDictionary(l => l.Key, l => l.First());
+            // A part the dump lacks, with no file of the same build on this machine, is said to be missing, not read.
+            if (!images.TryGetValue(Parse(fields["Address"]), out ModuleImageInfo? image) || image.Missing.Count > 0)
+            {
+                continue;
+            }
+
+            string where = $"{block.Split('\n')[0].Trim()} ({string.Join(" ", image.Notes)})";
+            if (fields.TryGetValue("Version", out string? version) && version != "<none>")
+            {
+                Assert.True(version == image.Version?.FileVersion, $"{where}: modules -v prints version {version}, DumpMiner {image.Version?.FileVersion ?? "none"}.");
+                compared++;
+            }
+
+            // On Windows dumps modules -v prints no PdbInfo line for some modules; "<none>" says the same.
+            if (lines["PdbInfo"].Any(p => p != "<none>"))
+            {
+                string printedPdbs = string.Join(" | ", lines["PdbInfo"]);
+                string expected = string.Join(" | ", image.Debug.Select(d => d.Pdb).OfType<PdbReference>().Select(pdb => $"{pdb.Signature} {pdb.Age}{(pdb.Portable ? " (portable)" : "")} {pdb.Path}"));
+                Assert.True(printedPdbs == expected, $"{where}: modules -v prints PdbInfo {printedPdbs}, DumpMiner {expected}.");
+                compared++;
+            }
+        }
+
+        Assert.True(compared > 0, "modules -v printed no version or PDB of a module DumpMiner lists.");
+        TestContext.Current.SendDiagnosticMessage($"{id}: {compared} versions and PDBs compared with modules -v.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Delegates_call_the_methods_sos_names(string id)
     {
         (string sos, string dump, RuntimeSummary runtime, string runtimeDirectory) = SosCase(id);

@@ -4,7 +4,9 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Reflection.PortableExecutable;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
 using DumpMiner.Symbols;
@@ -84,6 +86,53 @@ public sealed class ModuleExtractionTests : IDisposable
         else
         {
             AssertDumpPagesMatchTheFile(session, application.Module);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Every_module_image_says_what_its_file_on_disk_says(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        var options = new DumpOpenOptions { Symbols = new SymbolStoreOptions { Offline = true, CacheDirectory = _cache } };
+        using var session = DumpSession.Open(corpusCase.DumpPath, options, TestContext.Current.CancellationToken);
+        var extractor = new ModuleExtractor(session);
+
+        var sources = new List<string>();
+        foreach (DumpModule module in extractor.Modules)
+        {
+            ModuleImageInfo image = extractor.ReadImage(module);
+            string where = $"{module.Name} at {module.ImageBase}: {string.Join(" ", image.Notes)}";
+
+            // Every file is on this machine, so a part the dump lacks is read from it.
+            Assert.True(image.Missing.Count == 0, where);
+            sources.Add($"{module.Name}: {image.Source}");
+            if (module.Path is not { } path || !File.Exists(path) || Headers(path) is var headers && $"0x{(uint)headers.CoffHeader.TimeDateStamp:x8}" != image.Headers!.TimeStamp)
+            {
+                continue;
+            }
+
+            ModuleImageInfo file = ModuleImageReader.FromFile(path, ModuleFileSource.LocalFile, module.ImageBase, []);
+            bool converted = file.Headers!.Format != image.Headers!.Format;
+            Assert.True(Comparable(file, converted) == Comparable(image, converted), $"{where}\nThe file:\n{Comparable(file, converted)}\nThe dump:\n{Comparable(image, converted)}");
+        }
+
+        TestContext.Current.SendDiagnosticMessage($"{id}: {string.Join("; ", sources)}");
+
+        // What only the dump can differ in: where it came from, the header's ImageBase, which Windows rewrites when it
+        // relocates an image, the headers of a 32-bit IL-only assembly that 64-bit .NET Framework converts, and the
+        // certificate table, which a loaded image never holds.
+        static string Comparable(ModuleImageInfo image, bool converted)
+        {
+            ModuleImageInfo comparable = image with
+            {
+                Source = ModuleFileSource.Dump,
+                SourcePath = null,
+                Notes = [],
+                Headers = converted ? null : image.Headers! with { HeaderImageBase = "" },
+                Signature = image.Signature is { } signature ? new ImageSignature(signature.TableSize, Held: false) : null,
+            };
+            return JsonSerializer.Serialize(comparable, AnalysisJsonContext.Default.ModuleImageInfo);
         }
     }
 
