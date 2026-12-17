@@ -36,7 +36,9 @@ const topLevelParts = (markup: string): string[] => {
 describe('Composition', () => {
     it('gives the total and the largest part, and lists the parts largest first', () => {
         const markup = renderToStaticMarkup(<Composition report={memory()} />);
-        expect(textOf(markup)).toContain('The process had 371.8 MiB committed. The largest part: Native memory nothing else accounts for, 260.4 MiB (70%).');
+        expect(textOf(markup)).toContain(
+            'The process had 371.8\u00a0MiB committed. The largest part: Native memory nothing else accounts for, 260.4\u00a0MiB (70%).',
+        );
         expect(topLevelParts(markup)).toEqual(['native-unclaimed', 'images', 'stacks', 'runtime', 'managed-heap', 'mapped-files']);
     });
 
@@ -59,7 +61,7 @@ describe('Composition', () => {
         setExpert(true);
         try {
             const text = textOf(renderToStaticMarkup(<Composition report={memory()} />));
-            expect(text).toContain("Read from the dump's elf-core: committed 389,849,088 bytes, private 327,614,464, reserved –, resident –.");
+            expect(text).toContain("Read from the dump's elf-core: committed 389,849,088\u00a0bytes, private 327,614,464, reserved –, resident –.");
             expect(text).toContain('native-unclaimed273,027,072––270,348,2880');
             expect(text).toContain('└ managed-images');
             expect(text).toContain('maddress -summaryeeheap -gc');
@@ -69,7 +71,7 @@ describe('Composition', () => {
     });
 
     it('says how much of the native memory holds data', () => {
-        expect(textOf(renderToStaticMarkup(<Composition report={memory()} />))).toContain('257.8 MiB of it holds data.');
+        expect(textOf(renderToStaticMarkup(<Composition report={memory()} />))).toContain('257.8\u00a0MiB of it holds data.');
     });
 
     it('says what could not be measured, and why', () => {
@@ -128,16 +130,16 @@ describe('Composition', () => {
                 [...(list ?? '').matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) => item),
             ),
         ).toEqual([
-            'The GC&#x27;s own structures: 120.0 KiB',
-            'Generation 0: 103.2 KiB',
-            'Committed for new objects: 101.3 KiB',
-            'Frozen objects, such as string literals: 63.5 KiB',
-            'GC handles: 8.0 KiB',
-            'Pinned objects: 8.0 KiB',
-            'Generation 1: 0 bytes',
-            'Generation 2: 0 bytes',
-            'Large objects: 0 bytes',
-            'Free regions the GC keeps: 0 bytes',
+            'The GC&#x27;s own structures: 120.0\u00a0KiB',
+            'Generation 0: 103.2\u00a0KiB',
+            'Committed for new objects: 101.3\u00a0KiB',
+            'Frozen objects, such as string literals: 63.5\u00a0KiB',
+            'GC handles: 8.0\u00a0KiB',
+            'Pinned objects: 8.0\u00a0KiB',
+            'Generation 1: 0\u00a0bytes',
+            'Generation 2: 0\u00a0bytes',
+            'Large objects: 0\u00a0bytes',
+            'Free regions the GC keeps: 0\u00a0bytes',
         ]);
         expect(textOf(markup)).toContain('Partly measured:');
         expect(textOf(markup)).not.toContain('No part');
@@ -147,7 +149,7 @@ describe('Composition', () => {
         );
         setExpert(true);
         try {
-            expect(textOf(renderToStaticMarkup(<Composition report={report} />))).toContain('Generation 0: 105,672 bytes');
+            expect(textOf(renderToStaticMarkup(<Composition report={report} />))).toContain('Generation 0: 105,672\u00a0bytes');
         } finally {
             setExpert(false);
         }
@@ -167,8 +169,8 @@ describe('the graphs of the memory view', () => {
         const markup = renderToStaticMarkup(<Composition report={memory()} />);
         const order = ['native-unclaimed', 'images', 'stacks', 'runtime', 'managed-heap', 'mapped-files'];
         expect([...markup.matchAll(/data-category="([^"]+)"/g)].map((m) => m[1])).toEqual(order);
-        expect(markup).toContain('aria-label="The parts of the memory: Native memory nothing else accounts for, 260.4 MiB (70%); ');
-        expect(markup).toContain('data-bytes="273027072" title="Native memory nothing else accounts for: 260.4 MiB (70%)"');
+        expect(markup).toContain('aria-label="The parts of the memory: Native memory nothing else accounts for, 260.4\u00a0MiB (70%); ');
+        expect(markup).toContain('data-bytes="273027072" title="Native memory nothing else accounts for: 260.4\u00a0MiB (70%)"');
         expect(topLevelParts(markup)).toEqual(order);
         // The slot of a part is its color, the same in the bar's block, the legend's swatch and the list's row.
         const slots = { 'managed-heap': 1, runtime: 2, stacks: 3, images: 4, 'native-unclaimed': 5, 'mapped-files': 6 } as const;
@@ -198,8 +200,8 @@ describe('the graphs of the memory view', () => {
             ['shared', '', 18518],
         ]);
         expect(drawn).not.toContain('class="owner"');
-        expect(drawn).toContain('AuditEntry: 9.3 MiB, 94% of the live heap · 9,000 objects"');
-        expect(textOf(drawn)).toContain('The static field AuditTrail.Entries keeps 9.7 MiB alive');
+        expect(drawn).toContain('AuditEntry: 9.3\u00a0MiB, 94% of the live heap · 9,000 objects"');
+        expect(textOf(drawn)).toContain('The static field AuditTrail.Entries keeps 9.7\u00a0MiB alive');
 
         const listed = explored(<Owners report={retained()} />, { tab: 'memory', owners: 'list' });
         expect(listed).not.toContain('data-graph="owners"');
@@ -216,13 +218,13 @@ describe('the graphs of the memory view', () => {
 describe('Owners', () => {
     it('names the root that keeps the most alive, and its share of the live heap', () => {
         expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toContain(
-            'The static field AuditTrail.Entries keeps 9.7 MiB alive: 99.3% of the 9.8 MiB in 18,566 live objects.',
+            'The static field AuditTrail.Entries keeps 9.7\u00a0MiB alive: 99.3% of the 9.8\u00a0MiB in 18,566 live objects.',
         );
         // Exact in the expert view, as SOS prints sizes.
         setExpert(true);
         try {
             expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toMatch(
-                /The static field Shop\.Auditing\.AuditTrail\.Entries keeps [\d,]+ bytes alive: 99\.3% of the [\d,]+ bytes in 18,566 live objects\./,
+                /The static field Shop\.Auditing\.AuditTrail\.Entries keeps [\d,]+\u00a0bytes alive: 99\.3% of the [\d,]+\u00a0bytes in 18,566 live objects\./,
             );
         } finally {
             setExpert(false);
@@ -236,18 +238,18 @@ describe('Owners', () => {
         }
 
         const text = textOf(renderToStaticMarkup(<Owners report={report} />));
-        expect(text).toContain('The finalization queue keeps 9.7 MiB alive');
+        expect(text).toContain('The finalization queue keeps 9.7\u00a0MiB alive');
         expect(text).not.toContain('finalization queue finalization queue');
     });
 
     it('says what each size of the heap counts, and why a check of the Report says at least', () => {
         const alone = textOf(renderToStaticMarkup(<Owners report={retained()} />));
-        expect(alone).toContain('Sizes of the heap count different things: the live objects, 9.8 MiB, are those still in use. An owner');
+        expect(alone).toContain('Sizes of the heap count different things: the live objects, 9.8\u00a0MiB, are those still in use. An owner');
         expect(alone).toContain('Where a check of the Report says “at least”, it counts only objects that a single reference holds');
         const composition = memory();
         Object.assign(composition.categories.find((c) => c.category === 'managed-heap') ?? {}, { bytes: 12 * 1024 * 1024 });
         expect(textOf(renderToStaticMarkup(<Owners report={retained()} composition={composition} />))).toContain(
-            'the live objects, 9.8 MiB, are those still in use; the GC holds 12.0 MiB, with objects it has not freed yet, free space and its own tables.',
+            'the live objects, 9.8\u00a0MiB, are those still in use; the GC holds 12.0\u00a0MiB, with objects it has not freed yet, free space and its own tables.',
         );
     });
 
@@ -262,7 +264,7 @@ describe('Owners', () => {
         setExpert(true);
         try {
             const text = textOf(renderToStaticMarkup(<Owners report={retained()} />));
-            expect(text).toContain('092af16a80b750c4 · its own objects: 80 bytes');
+            expect(text).toContain('092af16a80b750c4 · its own objects: 80\u00a0bytes');
             expect(text).toContain('dumpheap -stat -liveSOS has no view of what each owner keeps alive.');
             expect(text).toContain('do not follow thread-static fields: an object that only a thread-static field keeps alive is live here and dead to SOS');
         } finally {
@@ -272,7 +274,7 @@ describe('Owners', () => {
 
     it('says which owners are left out', () => {
         expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toContain(
-            'Owners that keep less than 1.0 MiB alive are not listed, nor any past the first 3.',
+            'Owners that keep less than 1.0\u00a0MiB alive are not listed, nor any past the first 3.',
         );
     });
 

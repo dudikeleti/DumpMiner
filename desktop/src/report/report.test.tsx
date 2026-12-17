@@ -90,7 +90,7 @@ describe('Report', () => {
             textOf(/<p class="summary[^"]*">(.*?)<\/p>/.exec(renderToStaticMarkup(<Report report={report} catalog={catalog} />))?.[1] ?? '');
         expect(summary(sample())).toMatch(/^app Shop · linux X64 · /);
         // The heap's size says what it counts, apart from the live objects of the Heap tab and the memory of the Memory tab.
-        expect(summary(sample())).toMatch(/ · whole heap read: [\d.]+ [KMG]iB of allocated heap space · /);
+        expect(summary(sample())).toMatch(/ · whole heap read: [\d.]+\u00a0[KMG]iB of allocated heap space · /);
 
         const at = '2026-12-11T05:12:30+00:00';
         const windows = sample();
@@ -258,7 +258,7 @@ describe('Report', () => {
         const claims = [...markup.matchAll(/<span class="claim" role="button" aria-label="([^"]*)" tabindex="0">([\s\S]*?)<\/span>/g)];
         expect(claims.map((m) => m[1])).toEqual(['4 and 5', 'Shop.Account']);
         // A name breaks at its dots, never inside a word, and its break points are no part of the claim's name.
-        expect(claims.map((m) => m[2])).toEqual(['4 and 5', 'Shop.<wbr/>Account']);
+        expect(claims.map((m) => m[2])).toEqual(['4 and 5', 'Shop.<wbr aria-hidden="true"/>Account']);
     });
 
     it('says a partial report may miss problems and lists the checks that could not decide', () => {
@@ -357,8 +357,8 @@ describe('Report', () => {
         expect(sentence()).toBe('Shop.Cache holds 64.0 MiB.');
         setExpert(true);
         try {
-            expect(sentence()).toBe('Shop.Cache holds 67,108,864 bytes.');
-            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toContain('67,108,864 bytes');
+            expect(sentence()).toBe('Shop.Cache holds 67,108,864\u00a0bytes.');
+            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toContain('67,108,864\u00a0bytes');
         } finally {
             setExpert(false);
         }
@@ -370,10 +370,10 @@ describe('Report', () => {
             throw new Error('The golden report changed: it has no GC state.');
         }
 
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh64.0 MiB');
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh64.0\u00a0MiB');
         setExpert(true);
         try {
-            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh67,108,864 bytes');
+            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh67,108,864\u00a0bytes');
         } finally {
             setExpert(false);
         }
