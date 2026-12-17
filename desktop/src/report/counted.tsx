@@ -20,6 +20,8 @@ const POOL: CounterLead = {
     label: 'The thread pool: its counters, its threads and every queued work item',
     sos: ['threadpool -wi'],
 };
+// What the thread pool's hill climbing changed, which only its log keeps.
+const POOL_LOG: CounterLead = { ...POOL, sos: ['threadpool -hc'] };
 const TIMERS: CounterLead = { to: threadsListPlace('timers'), label: 'The timers: what each one calls, when it is due and how often', sos: ['timerinfo'] };
 const ASYNC: CounterLead = { to: threadsListPlace('async'), label: 'The async calls: each chain of awaits and the task it waits for', sos: ['dumpasync'] };
 const FINALIZER: CounterLead = { to: heapListPlace('finalizer'), label: 'The objects ready for finalization', sos: ['finalizequeue'] };
@@ -49,8 +51,11 @@ const LEADS: Readonly<Partial<Record<string, CounterLead>>> = {
     'thread-pool-minimum-threads': POOL,
     'thread-pool-maximum-threads': POOL,
     'thread-pool-cpu-utilization': POOL,
-    'thread-pool-starvation-adjustments': POOL,
-    'thread-pool-blocking-adjustments': POOL,
+    'thread-pool-starvation-adjustments': { ...POOL_LOG, note: 'They are the Starvation entries that threadpool -hc lists.' },
+    'thread-pool-blocking-adjustments': {
+        ...POOL_LOG,
+        note: 'They are the CooperativeBlocking entries that threadpool -hc lists, those that raise the thread count.',
+    },
     'objects-kept-alive-by-timers': TIMERS,
     'bytes-kept-alive-by-timers': TIMERS,
     'sleeps-read-outside-the-dump': ASYNC,

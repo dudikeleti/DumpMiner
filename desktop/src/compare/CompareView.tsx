@@ -21,6 +21,7 @@ import {
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { GrowthCharts, MeasureSwitch, type Measure } from '../explore/graphs/GrowthCharts';
 import { ViewSwitch } from '../explore/graphs/ViewSwitch';
+import { useSize } from '../explore/HeapParts';
 import { stepGloss } from '../explore/chains';
 import { PlaceLink } from '../explore/links';
 import { typePlace } from '../explore/places';
@@ -428,6 +429,7 @@ function Verdict({ kind, text }: { kind: string; text: string }) {
 }
 
 function DumpLine({ dump, index }: { dump: DiffDump; index: number }) {
+    const size = useSize();
     return (
         <li>
             <b>{letter(index)}</b>{' '}
@@ -437,7 +439,7 @@ function DumpLine({ dump, index }: { dump: DiffDump; index: number }) {
             {dump.dump.capturedAt !== null && <span className="mute"> (written {when(dump.dump.capturedAt)})</span>}
             {dump.compared && dump.liveBytes !== null && dump.liveObjects !== null ? (
                 <>
-                    : {bytes(dump.liveBytes)} live in {plural(dump.liveObjects, 'object')}.
+                    : {size(dump.liveBytes)} live in {plural(dump.liveObjects, 'object')}.
                 </>
             ) : (
                 <>: not compared.</>
@@ -652,6 +654,7 @@ function ChangeTable({
     rows: Change[];
     name: (props: { row: Change }) => ReactNode;
 }) {
+    const size = useSize();
     return (
         <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
             <table className="changes">
@@ -681,7 +684,7 @@ function ChangeTable({
                                         <span className="mute">not compared</span>
                                     ) : (
                                         <>
-                                            {bytes(value)}
+                                            {size(value)}
                                             <br />
                                             <span className="small mute">{count(row.counts[j] ?? 0)}</span>
                                         </>
@@ -689,7 +692,7 @@ function ChangeTable({
                                 </td>
                             ))}
                             <td className="num">
-                                {signed(row.bytesDelta, bytes)}
+                                {signed(row.bytesDelta, size)}
                                 <br />
                                 <span className="small mute">{signed(row.countDelta, count)} objects</span>
                             </td>

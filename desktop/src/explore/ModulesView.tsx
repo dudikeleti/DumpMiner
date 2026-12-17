@@ -254,9 +254,11 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
             )}
             {expert && shown.length > 0 && (
                 <p className="small mute">
-                    Size is what the dump&apos;s module list gives, as <span className="mono">lm</span> prints it; for a module only the runtime lists, it is
-                    the runtime&apos;s. The runtime&apos;s size is <span className="mono">clrmodules -v</span>&apos;s Size: the file&apos;s size for a Flat
-                    layout, the PE header&apos;s SizeOfImage for a Mapped or Loaded one.
+                    Size is what the loader&apos;s list in the dump gives for the image at the row&apos;s ImageBase; for a module not in that list, it is the
+                    runtime&apos;s. <span className="mono">lm</span> can list a file at another base, with another size, where the file is mapped too; a .NET
+                    assembly&apos;s ImageBase here is where the runtime loaded it, as <span className="mono">clrmodules -v</span> prints it. The runtime&apos;s
+                    size is <span className="mono">clrmodules -v</span>&apos;s Size: the file&apos;s size for a Flat layout, the PE header&apos;s SizeOfImage
+                    for a Mapped or Loaded one.
                 </p>
             )}
             {expert && <Sos commands={native > 0 ? ['clrmodules -v', 'lm'] : ['clrmodules -v']} />}

@@ -177,7 +177,8 @@ completed from what is awaited out to its callers and to any thread that blocks
 on it, chains that wait alike together; the expert view lists each chain as
 `dumpasync` does, with each frame's method table, state, status and flags and
 what it awaits, and a switch adds the chains of tasks alone, as
-`dumpasync --tasks` does. Every address goes to its object, every thread to its
+`dumpasync --tasks` does. The chains keep the numbers `dumpasync --tasks` gives
+them either way. Every address goes to its object, every thread to its
 stack, and every method the runtime names to its code. Heap lists the live objects by type,
 or the dead ones or all of them, of the whole heap or one part of it, each with the
 live and dead objects and the free space it holds, and why SOS's `-live` can count

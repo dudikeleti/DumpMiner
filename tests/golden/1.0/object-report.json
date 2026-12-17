@@ -144,6 +144,19 @@
       "objectType": null
     }
   ],
+  "structs": [
+    {
+      "name": "LastPrice",
+      "storedName": null,
+      "declaringType": null,
+      "type": "System.Decimal",
+      "typeMethodTable": "0x7f3a2c4b3d20",
+      "typeModule": "System.Private.CoreLib.dll",
+      "offset": 16,
+      "token": "0x04000032",
+      "address": "0x7f3a29c0b098"
+    }
+  ],
   "elements": null,
   "text": null
 }

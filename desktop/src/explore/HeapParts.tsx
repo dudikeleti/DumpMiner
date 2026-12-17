@@ -2,7 +2,7 @@ import { Button, Label, ListBox, ListBoxItem, Popover, Select, SelectValue } fro
 import { useExpert } from '../app/expert';
 import type { Generation, HeapTally, Liveness } from '../host/protocol';
 import { Sos, THREAD_STATIC_LIVE } from '../report/Evidence';
-import { bytes, count } from '../report/format';
+import { bytes, count, hex } from '../report/format';
 import { TypeName } from '../report/names';
 import { PAGE, type HeapFilter } from './explore-session';
 import { Segmented } from './graphs/ViewSwitch';
@@ -172,11 +172,20 @@ export const sosStatistics = (filter: HeapFilter): string[] => [
 
 /**
  * In Expert view, the SOS commands that list what a heap list shows, and for a list of live or dead objects why SOS can
- * count them differently.
+ * count them differently. Nothing when the list's `report` was not read because the dump does not hold the heap, as a
+ * minidump does not: dumpheap prints nothing there.
  */
-export function SosHeap({ commands, liveness = 'all' }: { commands: readonly string[]; liveness?: Liveness }) {
+export function SosHeap({
+    commands,
+    liveness = 'all',
+    report = null,
+}: {
+    commands: readonly string[];
+    liveness?: Liveness;
+    report?: { readonly status: string; readonly reasonCode: string | null } | null;
+}) {
     const expert = useExpert();
-    if (!expert) {
+    if (!expert || (report?.status === 'failed' && report.reasonCode === 'heap-not-in-dump')) {
         return null;
     }
 
@@ -192,6 +201,12 @@ export function SosHeap({ commands, liveness = 'all' }: { commands: readonly str
 export function useSize(): (value: number) => string {
     const expert = useExpert();
     return expert ? count : bytes;
+}
+
+/** An object's size in words: rounded, or in Expert view exact with its hex, as dumpobj prints it: 262,168 bytes (0x40018). */
+export function useObjectSize(): (value: number) => string {
+    const expert = useExpert();
+    return expert ? (value) => `${count(value)} bytes (${hex(value)})` : bytes;
 }
 
 /** The objects of the heap, or of one part of it, live and dead, and the free space between them, as SOS's statistics total them. */

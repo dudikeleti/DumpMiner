@@ -1300,7 +1300,13 @@ metadata token (`0x02...`; none for an array), its header, and
   character, enum or pointer as its value (an enum also by its member's name),
   a reference as the address and type of the object it references, and a
   struct held inline as its own fields, `field.inner`, through three structs
-  held in one another. A struct
+  held in one another. `structs` lists each field that holds such a struct,
+  outermost first: its name, `storedName`, offset and token as for a field, the
+  struct's `type`, its method table (`typeMethodTable`), the module that defines
+  it (`typeModule`, where the tokens of its fields are) and the struct's
+  `address`, as `dumpobj` prints it in `Value`, to read it with
+  `dumpvc <typeMethodTable> <address>`; `type` and `typeMethodTable` are null
+  for a generic struct. A struct
   that is not listed as its fields is listed whole, `kind: struct`, with a
   `structNote` that says why: `no-fields` (its type has none, as the
   `VoidTaskResult` of a `Task` that returns nothing), `too-deep` (it lies inside

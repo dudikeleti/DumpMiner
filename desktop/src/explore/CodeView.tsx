@@ -245,8 +245,9 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                         </>
                                     )}
                                     {ilCall !== undefined ? ` at ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}, at{' '}
-                                    <span className="mono">{call.address}</span> in the native code. The stack records <span className="mono">{address}</span>:
-                                    not where the thread is, but where it goes on once the call returns.
+                                    <span className="mono">{call.address}</span> in the native code
+                                    {ilCall !== undefined && at?.kind === 'il' && at.ilOffset !== ilCall.offset ? ` for ${ilLabel(at.ilOffset ?? 0)}` : ''}. The
+                                    stack records <span className="mono">{address}</span>: not where the thread is, but where it goes on once the call returns.
                                 </>
                             )}
                         </dd>
@@ -309,24 +310,38 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     />
                 </TabPanel>
             </Tabs>
-            {expert && <Sos {...methodSos(method.methodDesc ?? address, fromFrame ? address : null, hot !== undefined)} />}
+            {expert && (
+                <Sos {...methodSos(method.methodDesc ?? address, fromFrame ? where : null, hot !== undefined, fromFrame && report.disassembly === null)} />
+            )}
         </>
     );
 }
 
 /**
  * The SOS commands that show a method, each given what it reads: ip2md an address in the method's native code, the
- * others its MethodDesc. A method with no native code has no EH or GC information and nothing to disassemble, and u
- * runs in WinDbg and cdb only.
+ * others its MethodDesc. ip2md is given the call a frame waits in where that is known, as a return address is in the
+ * code for the line after the call. A method with no native code has no EH or GC information and nothing to
+ * disassemble, and u runs in WinDbg and cdb only.
  */
-export function methodSos(methodDesc: string, instructionPointer: string | null, compiled: boolean): { commands: string[]; note?: string } {
+export function methodSos(
+    methodDesc: string,
+    instructionPointer: string | null,
+    compiled: boolean,
+    mayReturnTo = false,
+): { commands: string[]; note?: string } {
     const commands = [
         ...(instructionPointer === null ? [] : [`ip2md ${instructionPointer}`]),
         `dumpmd ${methodDesc}`,
         `dumpil ${methodDesc}`,
         ...(compiled ? [`ehinfo ${methodDesc}`, `gcinfo ${methodDesc}`, `u ${methodDesc}`] : []),
     ];
-    return compiled ? { commands, note: 'u runs in WinDbg and cdb, not in dotnet-dump.' } : { commands };
+    const notes = [
+        ...(mayReturnTo && instructionPointer !== null
+            ? ['If the frame waits in a call, its address is where the call returns to, and ip2md can give the source line after the call.']
+            : []),
+        ...(compiled ? ['u runs in WinDbg and cdb, not in dotnet-dump.'] : []),
+    ];
+    return notes.length === 0 ? { commands } : { commands, note: notes.join(' ') };
 }
 
 function mappingWords(mapping: ILToNative): string {
@@ -510,7 +525,7 @@ export function markedWords(point: SequencePoint, frame: FrameAt, expert: boolea
     const what = frame.inCall ? `make${many ? '' : 's'} the call the frame waits in` : `${many ? 'are' : 'is'} where the frame is`;
     const from =
         expert && frame.il !== null
-            ? `: the decompiler made ${many ? 'them' : 'it'} from ${ilLabel(point.ilOffset)} to the instruction before ${ilLabel(point.endIlOffset)}, and the frame is at ${ilLabel(frame.il)}`
+            ? `: the decompiler made ${many ? 'them' : 'it'} from ${ilLabel(point.ilOffset)} to the instruction before ${ilLabel(point.endIlOffset)}, and the ${frame.inCall ? 'call' : 'frame'} is at ${ilLabel(frame.il)}`
             : '';
     return `The marked line${many ? 's' : ''} ${what}${from}.`;
 }

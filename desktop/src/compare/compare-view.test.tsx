@@ -173,6 +173,17 @@ describe('the growth charts', () => {
         }
     });
 
+    it('give exact bytes in the expert view, as dumpheap -stat prints them', () => {
+        setExpert(true);
+        try {
+            const text = wordsOf(renderToStaticMarkup(<DiffResult report={report()} />));
+            expect(text).toContain('A shop-1.dmp : 3,428,342 live in 6,565 objects.');
+            expect(text).toContain('System.Byte[] Growing 3,165,018 3,015 6,309,018 6,015 9,453,018 9,015 +6,288,000 +6,000 objects');
+        } finally {
+            setExpert(false);
+        }
+    });
+
     it('are only tables outside the views of a dump', () => {
         const markup = renderToStaticMarkup(<DiffResult report={report()} />);
         expect(markup).not.toContain('growth-chart');

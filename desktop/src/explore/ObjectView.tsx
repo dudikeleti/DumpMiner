@@ -1,15 +1,25 @@
 import { useState } from 'react';
 import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport, StackRootSlot } from '../host/protocol';
-import { Frames, GcRootSos, PathSignature, Sos } from '../report/Evidence';
+import type {
+    ArrayElement,
+    DelegateInvocation,
+    InlineStruct,
+    ObjectField,
+    ObjectHeader,
+    ObjectReport,
+    RootPath,
+    RootPathReport,
+    StackRootSlot,
+} from '../host/protocol';
+import { EXCEPTION_FRAME_ADDRESSES, Frames, GcRootSos, PathSignature, Sos } from '../report/Evidence';
 import { bytes, count, hresult, plural, rootKind, rootName } from '../report/format';
 import { TypeName, useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
 import { CompareWith } from './CompareView';
-import { Crumbs, generationText, Pager } from './HeapParts';
+import { Crumbs, generationText, Pager, useObjectSize } from './HeapParts';
 import { MethodLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { ReferenceGraph } from './graphs/ReferenceGraph';
@@ -18,7 +28,7 @@ import { codePlace, memoryPlace, type Place, runtimeTypePlace, typeDefinition, w
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 import { Breakable } from '../report/Breakable';
 import { methodTitle, rootsNoteWords } from './threads';
-import { fieldRows, knownElement, type FieldRow, type KnownStruct } from './known-structs';
+import { fieldRows, holders, knownElement, tokenModule, type FieldRow, type KnownStruct } from './known-structs';
 
 /** The most characters of a string the view asks for at once. */
 const TEXT_LIMIT = 1_048_576;
@@ -37,6 +47,7 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
     const explorer = useExplorer();
     const session = explorer?.session ?? null;
     const expert = useExpert();
+    const size = useObjectSize();
     const [textLength, setTextLength] = useKept(`object.${address}.text`, TEXT_PREVIEW);
     const query = ask.object(address, elementOffset, textLength);
     const answer = useAnswer(session, query);
@@ -98,7 +109,7 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                     )}
                                     <dt>Size</dt>
                                     <dd>
-                                        {bytes(report.target.size)}: this object alone, with its header, not what it references
+                                        {size(report.target.size)}: this object alone, with its header, not what it references
                                         {expert && (
                                             <>
                                                 {' · '}
@@ -124,7 +135,7 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                 {report.exception !== null && <ExceptionPart exception={report.exception} />}
                                 {report.header !== null && <Header address={report.target.address} header={report.header} fields={report.fields ?? []} />}
                                 {report.delegate !== null && <Calls report={report} elementOffset={elementOffset} />}
-                                {report.fields !== null && <Fields fields={report.fields} />}
+                                {report.fields !== null && <Fields fields={report.fields} structs={report.structs ?? []} typeModule={report.typeModule} />}
                                 {report.elements !== null && <Elements report={report} elementOffset={elementOffset} />}
                                 {report.text !== null && <Text text={report.text} onMore={setTextLength} />}
                                 {expert && (
@@ -132,6 +143,9 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                         commands={[
                                             report.elements === null ? `dumpobj ${address}` : `dumparray ${address}`,
                                             ...(report.methodTable === null ? [] : [`dumpmt -md ${report.methodTable}`]),
+                                            ...(report.structs ?? []).flatMap((s) =>
+                                                s.typeMethodTable === null ? [] : [`dumpvc ${s.typeMethodTable} ${s.address}`],
+                                            ),
                                         ]}
                                     />
                                 )}
@@ -236,21 +250,41 @@ export function Quoted({ address }: { address: string }) {
     );
 }
 
-function Fields({ fields }: { fields: readonly ObjectField[] }) {
+function Fields({ fields, structs, typeModule }: { fields: readonly ObjectField[]; structs: readonly InlineStruct[]; typeModule: string | null }) {
     return (
         <section aria-labelledby="fields">
             <h3 id="fields">Fields</h3>
-            {fields.length === 0 ? <p className="mute">It has no fields.</p> : <FieldTable fields={fields} label="Fields" />}
+            {fields.length === 0 ? (
+                <p className="mute">It has no fields.</p>
+            ) : (
+                <FieldTable fields={fields} label="Fields" structs={structs} typeModule={typeModule} />
+            )}
         </section>
     );
 }
 
 /**
  * The fields of an object, or of a struct in an array. A struct of the base library, such as a decimal or a DateTime,
- * reads as one value; Expert also lists its fields as the struct stores them.
+ * reads as one value; Expert also lists its fields as the struct stores them, after the field that holds the struct,
+ * with where it is, and names the module of a token from another module than the object's type.
  */
-function FieldTable({ fields, label }: { fields: readonly ObjectField[]; label?: string }) {
+function FieldTable({
+    fields,
+    label,
+    structs = [],
+    typeModule = null,
+}: {
+    fields: readonly ObjectField[];
+    label?: string;
+    structs?: readonly InlineStruct[];
+    typeModule?: string | null;
+}) {
     const expert = useExpert();
+    const held = holders(expert ? structs : []);
+    const module = (field: ObjectField) => {
+        const found = tokenModule(field, held);
+        return found === typeModule ? null : found;
+    };
     // A table of its own scrolls sideways on a narrow window, so the keyboard reaches it; a struct's fields inside an
     // element's row scroll with the elements.
     const region = label === undefined ? {} : { role: 'region', 'aria-label': label, tabIndex: 0 };
@@ -276,11 +310,13 @@ function FieldTable({ fields, label }: { fields: readonly ObjectField[]; label?:
                     </tr>
                 </thead>
                 <tbody>
-                    {fieldRows(fields).map((row, i) =>
+                    {fieldRows(fields, held).map((row, i) =>
                         row.kind === 'field' ? (
-                            <FieldRow key={`${row.field.declaringType ?? ''}.${row.field.name}.${String(i)}`} field={row.field} />
+                            <FieldRow key={`${row.field.declaringType ?? ''}.${row.field.name}.${String(i)}`} field={row.field} tokenFrom={module(row.field)} />
+                        ) : row.kind === 'known' ? (
+                            <KnownRows key={`${row.struct.name}.${String(i)}`} struct={row.struct} holder={row.holder} module={module} />
                         ) : (
-                            <KnownRows key={`${row.struct.name}.${String(i)}`} struct={row.struct} />
+                            <HolderRow key={`${row.holder.declaringType ?? ''}.${row.holder.name}.${String(i)}`} holder={row.holder} />
                         ),
                     )}
                 </tbody>
@@ -289,35 +325,21 @@ function FieldTable({ fields, label }: { fields: readonly ObjectField[]; label?:
     );
 }
 
-function FieldRow({ field, part = false }: { field: ObjectField; part?: boolean }) {
+/** A field's row; tokenFrom names the module of its token when that is not the object's type's. */
+function FieldRow({ field, part = false, tokenFrom = null }: { field: ObjectField; part?: boolean; tokenFrom?: string | null }) {
     const expert = useExpert();
-    // In Expert, the name as metadata stores it, as dumpobj prints it, such as <Balance>k__BackingField.
-    const stored = expert && typeof field.storedName === 'string' ? field.storedName : null;
     return (
         <tr className={part ? 'part' : undefined}>
-            <th scope="row" className="mono">
-                <span>
-                    <Breakable text={stored ?? field.name} />
-                </span>
-                {stored !== null && (
-                    <span className="small mute">
-                        {' '}
-                        (shown as <Breakable text={field.name} />)
-                    </span>
-                )}
-                {field.declaringType !== null && (
-                    <span className="small mute">
-                        {' '}
-                        of <TypeName type={field.declaringType} />
-                    </span>
-                )}
-            </th>
+            <FieldName field={field} />
             {expert && <td className="num mono small">0x{field.offset.toString(16)}</td>}
             <td className="mono small">{field.type === null ? <UnnamedType kind={field.kind} /> : <TypeName type={field.type} />}</td>
             {expert && (
                 <>
                     <td className="mono small">{field.typeMethodTable ?? ''}</td>
-                    <td className="mono small">{field.token ?? ''}</td>
+                    <td className="mono small">
+                        {tokenFrom !== null && field.token !== null && <span className="mute">{tokenFrom}!</span>}
+                        {field.token ?? ''}
+                    </td>
                 </>
             )}
             <td>
@@ -341,25 +363,99 @@ function UnnamedType({ kind }: { kind: ObjectField['kind'] }) {
     );
 }
 
+/**
+ * A field's name; in Expert, the name as metadata stores it, as dumpobj prints it, such as <Balance>k__BackingField,
+ * with the name shown elsewhere.
+ */
+function FieldName({ field }: { field: Pick<ObjectField, 'name' | 'storedName' | 'declaringType'> }) {
+    const expert = useExpert();
+    const stored = expert && typeof field.storedName === 'string' ? field.storedName : null;
+    return (
+        <th scope="row" className="mono">
+            <span>
+                <Breakable text={stored ?? field.name} />
+            </span>
+            {stored !== null && (
+                <span className="small mute">
+                    {' '}
+                    (shown as <Breakable text={field.name} />)
+                </span>
+            )}
+            {field.declaringType !== null && (
+                <span className="small mute">
+                    {' '}
+                    of <TypeName type={field.declaringType} />
+                </span>
+            )}
+        </th>
+    );
+}
+
+/** Where a struct held inline is, as dumpobj prints it in a struct field's value, to read with dumpvc. */
+function StructAddress({ holder }: { holder: InlineStruct }) {
+    return <span className="small mute mono"> at {holder.address}</span>;
+}
+
+/** In Expert, a field that holds a struct of no known layout, whose fields follow. */
+function HolderRow({ holder }: { holder: InlineStruct }) {
+    return (
+        <tr>
+            <FieldName field={holder} />
+            <td className="num mono small">0x{holder.offset.toString(16)}</td>
+            <td className="mono small">
+                {holder.type === null ? (
+                    <span
+                        className="mute"
+                        title="The type of a generic struct is not given, because ClrMD names it differently depending on what it read before."
+                    >
+                        generic struct
+                    </span>
+                ) : (
+                    <TypeName type={holder.type} />
+                )}
+            </td>
+            <td className="mono small">{holder.typeMethodTable ?? ''}</td>
+            <td className="mono small">{holder.token ?? ''}</td>
+            <td>
+                <span className="mute">its fields follow</span>
+                <StructAddress holder={holder} />
+            </td>
+        </tr>
+    );
+}
+
 /** A struct read as one value, then, in Expert, the fields it is made of. */
-function KnownRows({ struct }: { struct: KnownStruct }) {
+function KnownRows({ struct, holder, module }: { struct: KnownStruct; holder: InlineStruct | null; module: (field: ObjectField) => string | null }) {
     const expert = useExpert();
     return (
         <>
             <tr>
-                <th scope="row" className="mono">
-                    <Breakable text={struct.name} />
-                </th>
+                {holder === null ? (
+                    <th scope="row" className="mono">
+                        <Breakable text={struct.name} />
+                    </th>
+                ) : (
+                    <FieldName field={holder} />
+                )}
                 {expert && <td className="num mono small">0x{struct.offset.toString(16)}</td>}
                 <td className="mono small">
                     <TypeName type={struct.type} />
                 </td>
-                {expert && <td colSpan={2} />}
+                {expert &&
+                    (holder === null ? (
+                        <td colSpan={2} />
+                    ) : (
+                        <>
+                            <td className="mono small">{holder.typeMethodTable ?? ''}</td>
+                            <td className="mono small">{holder.token ?? ''}</td>
+                        </>
+                    ))}
                 <td className="mono">
                     <Breakable text={struct.value} />
+                    {holder !== null && <StructAddress holder={holder} />}
                 </td>
             </tr>
-            {expert && struct.parts.map((part) => <FieldRow key={part.name} field={part} part />)}
+            {expert && struct.parts.map((part) => <FieldRow key={part.name} field={part} part tokenFrom={module(part)} />)}
         </>
     );
 }
@@ -762,9 +858,7 @@ function RootPaths({ address, all, onAll }: { address: string; all: boolean; onA
                             Show all {count(report.roots.total)} roots
                         </Button>
                     )}
-                    {expert && (
-                        <GcRootSos address={address} root={report.roots?.items.map((path) => path.root).find((root) => root.kind === 'thread-static')} />
-                    )}
+                    {expert && <GcRootSos address={address} roots={report.roots?.items.map((path) => path.root) ?? []} />}
                 </>
             )}
         </Answered>
@@ -919,7 +1013,7 @@ function StackSlots({ path }: { path: RootPath }) {
         <div className="small stack-slots">
             <p>
                 {expert
-                    ? `${plural(slots.length, 'slot or register')} of its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it, each a root to gcroot:`
+                    ? `${plural(slots.length, 'slot or register', 'slots or registers')} of its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it, each a root to gcroot:`
                     : `${plural(slots.length, 'reference')} in its frames ${slots.length === 1 ? 'holds' : 'hold'} it or what leads to it:`}
             </p>
             <ul className="plain">
@@ -978,13 +1072,7 @@ function ExceptionPart({ exception }: { exception: ObjectException }) {
                 <>
                     <h4>Where it was thrown</h4>
                     <Frames frames={exception.frames} total={exception.frameCount} lowerBound={exception.frameCountIsLowerBound} />
-                    {expert && (
-                        <p className="small mute">
-                            Each address is a byte before the one the runtime recorded, which SOS&apos;s pe prints, unless the runtime already moved it back:
-                            for a call, whose recorded address is where the frame goes on once it returns, that puts it inside the call, in the frame&apos;s own
-                            method.
-                        </p>
-                    )}
+                    {expert && <p className="small mute">{EXCEPTION_FRAME_ADDRESSES}</p>}
                 </>
             )}
             {inner.length > 0 && (
