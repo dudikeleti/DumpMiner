@@ -12,7 +12,8 @@ import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { Sos } from '../report/Evidence';
 import { Quoted } from './ObjectView';
 import { FrameVariables } from './FrameVariables';
-import { codePlace, memoryPlace } from './places';
+import { offsetText } from './layout';
+import { codePlace, insidePlace, memoryPlace, offsetFrom } from './places';
 import { RunAgain } from './ReproduceView';
 import { frameRootsNoteWords, methodTitle, roleWords, rootsNoteWords } from './threads';
 
@@ -497,11 +498,38 @@ function Roots({ roots, locks }: { roots: readonly StackRoot[]; locks: ThreadLoc
                         {type === 'System.String' && <Quoted address={address} />}
                         <LockRole address={address} locks={locks} />
                         {words !== '' && <span className="mute">, {words}</span>}
+                        <PointsTo object={address} held={held} />
                     </li>
                 );
             })}
             {invalid.length > 0 && <li className="mute">Holds {plural(invalid.length, 'reference')} to no valid object.</li>}
         </ul>
+    );
+}
+
+/** Where the frame's references into an object point, each a link to the object's memory layout with that byte marked. */
+function PointsTo({ object, held }: { object: string; held: readonly StackRoot[] }) {
+    const expert = useExpert();
+    const offsets = [...new Set(held.flatMap((r) => (r.interiorAddress === null ? [] : [offsetFrom(object, r.interiorAddress)])))].sort((a, b) => a - b);
+    if (offsets.length === 0) {
+        return null;
+    }
+
+    return (
+        <>
+            {' '}
+            (to {offsets.length === 1 ? 'byte' : 'bytes'}{' '}
+            {offsets.map((at, i) => (
+                <span key={at}>
+                    {i > 0 && (i === offsets.length - 1 ? ' and ' : ', ')}
+                    <PlaceLink to={insidePlace(object, at)} mono>
+                        {/* An element, so the link does not break the offset after its sign. */}
+                        <span>{offsetText(at, expert)}</span>
+                    </PlaceLink>
+                </span>
+            ))}{' '}
+            of it)
+        </>
     );
 }
 

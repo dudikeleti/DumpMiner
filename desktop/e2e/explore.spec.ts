@@ -725,6 +725,22 @@ test.describe('the explorer', () => {
         await expect(bits).toContainText('BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX');
         await expectReadsWell(page, "an object's memory layout in the expert view", ['light']);
         await page.getByRole('button', { name: 'Expert view' }).click();
+
+        // An address inside the object, as a ref to its first field holds, opens the layout with that byte marked and its part described.
+        const inside = `0x${(BigInt(lock) + 8n).toString(16)}`;
+        const field = layout?.parts[3]?.field ?? '';
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(inside);
+        await page.getByRole('menuitem', { name: new RegExp(`^${inside}: .* into `) }).click();
+        await expect(heap.getByRole('radio', { name: 'Memory layout', exact: true })).toBeChecked();
+        await expect(view.locator('.layout-pointed')).toContainText(
+            `A reference points inside this object: +8 from its address, at ${inside}, in its field ${field}.`,
+        );
+        await expect(view.locator('.layout-byte.pointed')).toHaveCount(1);
+        await expect(view.locator('.layout-byte').nth(8 + 8)).toHaveClass(/\bpointed\b/);
+        await expect(chosen).toHaveAccessibleName(`${field}: bytes +8 to +15, 8 bytes`);
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText(field);
+        await expectReadsWell(page, "an object's memory layout at the byte a reference points to", ['light']);
     });
 
     test("deadlock.net11.0: an object's raw bytes, as bytes and as named pointers, are the bytes the command-line tool reads and saves", async ({ page }) => {

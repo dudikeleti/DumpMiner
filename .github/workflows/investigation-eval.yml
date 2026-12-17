@@ -213,7 +213,8 @@ jobs:
       - name: Download the reports
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download ${{ github.run_id }} --repo ${{ github.repository }} --pattern 'investigations-*' --dir parts
+        # No part may have kept a report, when every part failed: the next step then warns for each condition.
+        run: gh run download ${{ github.run_id }} --repo ${{ github.repository }} --pattern 'investigations-*' --dir parts || mkdir -p parts
 
       - name: Combine the reports of each condition
         run: |

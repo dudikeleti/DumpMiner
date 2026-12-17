@@ -23,9 +23,16 @@ export type HeapPlace =
       }
     /**
      * `graph` true draws the object's references as a graph rather than listing its fields; `layout` true draws its bytes
-     * as they lie in memory.
+     * as they lie in memory, and `at` marks the byte, from the object's address, that a reference into the object points to.
      */
-    | { readonly kind: 'object'; readonly address: string; readonly elementOffset: number; readonly graph?: true; readonly layout?: true }
+    | {
+          readonly kind: 'object';
+          readonly address: string;
+          readonly elementOffset: number;
+          readonly graph?: true;
+          readonly layout?: true;
+          readonly at?: number;
+      }
     | { readonly kind: 'whatif'; readonly cuts: readonly string[] }
     | { readonly kind: 'compare'; readonly left: string; readonly right: string; readonly elementOffset: number }
     | { readonly kind: 'exceptions'; readonly skip: number }
@@ -119,6 +126,18 @@ export function tabStart(tab: Tab): Place {
 }
 
 export const objectPlace = (address: string): Place => ({ tab: 'heap', heap: { kind: 'object', address, elementOffset: 0 } });
+
+/**
+ * The memory layout of an object with the byte marked that an address inside it points to, as a ref, a ref return or a
+ * span does: `at` bytes from the object's address, negative in its header.
+ */
+export const insidePlace = (object: string, at: number): Place => ({
+    tab: 'heap',
+    heap: { kind: 'object', address: object, elementOffset: 0, layout: true, at },
+});
+
+/** How far an address is from an object's address. */
+export const offsetFrom = (object: string, address: string): number => Number(BigInt(address) - BigInt(object));
 
 export const typePlace = (type: string): Place => ({ tab: 'heap', heap: { kind: 'objects', type, skip: 0 } });
 
