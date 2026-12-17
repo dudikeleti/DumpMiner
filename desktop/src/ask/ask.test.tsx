@@ -420,7 +420,7 @@ describe('The Ask AI panel', () => {
         expect(text).toContain('The request to http://127.0.0.1:9/ failed: Connection refused');
         expect(text).toContain('AI help settings');
         expect(text).toContain('Experimental');
-        expect(text).toContain('qwen3.5:9b named the problem in 24 of 25 dumps');
+        expect(text).toContain('How often qwen3.5:9b was right');
     });
 
     it('shows the answer first, links what it mentions, groups the statements and keeps the rejected ones apart, as text', async () => {

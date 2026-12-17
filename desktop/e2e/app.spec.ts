@@ -1139,6 +1139,11 @@ test.describe('on the corpus', () => {
         await expect(settings.getByRole('status')).toContainText('Model: qwen3.5:9b, the one DumpMiner uses unless you choose another.');
         await expect(settings).toContainText('Where the model runs');
         await expect(settings).toContainText('Experimental');
+        // How often the model was right: the model, the day, and one line for each measure.
+        await settings.getByRole('button', { name: /How often it is right/ }).click();
+        await expect(settings).toContainText(/How often qwen3\.5:9b was right on DumpMiner's own test dumps, measured on \d{1,2} \w+ \d{4}:/);
+        await expect(settings.locator('.measured li')).toHaveCount(3);
+        await expect(settings).toContainText('The verdict and the findings always come from the checks, never from the model.');
         await expect(page.getByRole('button', { name: 'AI help: not answering', includeHidden: true })).toBeAttached();
         await expectAccessible(page);
 
