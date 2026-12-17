@@ -1,8 +1,8 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs, ToggleButton, Tooltip, TooltipTrigger, type Key } from 'react-aria-components';
 import { useAiState } from '../ai/model-check';
 import { settingsProblem, showAiSettings, useAiSettings } from '../ai/settings';
-import type { InvestigationPlace, RuleCatalog, Verdict } from '../host/protocol';
+import type { Finding, InvestigationPlace, RuleCatalog, Verdict } from '../host/protocol';
 import { askWith, AskPanel } from '../ask/AskPanel';
 import { AskContext, type AskAbout } from '../ask/context';
 import { EXPLAIN_VERDICT } from '../ask/AskButton';
@@ -30,7 +30,7 @@ import type { AnalysisSession, AnalysisState } from './analysis-session';
 import { setExpert, useCheckIds, useExpert } from './expert';
 import { showSettings } from './SettingsDialog';
 import { Palette, type PaletteItem } from './Palette';
-import { checkLabel, checkSentences, checkTone, fileName, kindLabel, reportStatus, sentenceSaysKind, verdictStatus } from './labels';
+import { CHECK_WORDS, checkLabel, checkSentences, checkTone, fileName, kindLabel, reportStatus, sentenceSaysKind, verdictStatus } from './labels';
 import type { AnalysisOptions } from './analysis-options';
 import { elapsed, plural } from '../report/format';
 
@@ -548,49 +548,48 @@ export function Checks({ state, catalog }: { state: AnalysisState; catalog: Rule
     const titleOf = (ruleId: string) => catalog.rules.find((rule) => rule.id === ruleId)?.title;
     const checkIds = useCheckIds();
     const running = runningCheck(state, catalog);
+    const allFindings = state.report?.findings ?? state.findings;
     const groups = [
         { cost: 'stacks', title: 'Thread checks', note: 'run first, so a first verdict comes early' },
         { cost: 'heap', title: 'Heap checks', note: 'walk every object' },
     ] as const;
+    const checks = catalog.rules.map((rule) => {
+        const run = state.report?.rules.find((r) => r.ruleId === rule.id) ?? state.runs.get(rule.id);
+        const findings = allFindings.filter((f) => run?.findingIds.includes(f.id) === true);
+        const word =
+            run !== undefined
+                ? checkLabel(run.outcome, findings, allFindings, run.reasonCode)
+                : rule.id === running?.id
+                  ? 'Running'
+                  : state.phase === 'analyzing'
+                    ? 'Waiting'
+                    : 'Not run';
+        const tone = run !== undefined ? checkTone(run.outcome, findings) : rule.id === running?.id ? 'pending running' : 'pending';
+        return { rule, run, findings, word, tone };
+    });
     const lists = groups.map(({ cost, title, note }) => (
         <div key={cost}>
             <h3>
                 {title} <span className="mute small">{note}</span>
             </h3>
             <ul className="plain checks">
-                {catalog.rules
-                    .filter((rule) => rule.cost === cost)
-                    .map((rule) => {
-                        const run = state.report?.rules.find((r) => r.ruleId === rule.id) ?? state.runs.get(rule.id);
-                        const findings = (state.report?.findings ?? state.findings).filter((f) => run?.findingIds.includes(f.id) === true);
-                        return (
-                            <li
-                                key={rule.id}
-                                className={run !== undefined ? checkTone(run.outcome, findings) : rule.id === running?.id ? 'pending running' : 'pending'}
-                                data-rule={rule.id}
-                            >
-                                <span className="out">
-                                    {run !== undefined
-                                        ? checkLabel(run.outcome, findings, state.report?.findings ?? state.findings, run.reasonCode)
-                                        : rule.id === running?.id
-                                          ? 'Running'
-                                          : state.phase === 'analyzing'
-                                            ? 'Waiting'
-                                            : 'Not run'}
-                                </span>
-                                <span>
-                                    {rule.title}
-                                    {checkIds && <span className="mute small mono"> {rule.id}</span>}
-                                    {run !== undefined &&
-                                        checkSentences(run, findings, titleOf).map((sentence) => (
-                                            <span key={sentence} className="small mute found-text">
-                                                {sentence}
-                                            </span>
-                                        ))}
-                                </span>
-                            </li>
-                        );
-                    })}
+                {checks
+                    .filter(({ rule }) => rule.cost === cost)
+                    .map(({ rule, run, findings, word, tone }) => (
+                        <li key={rule.id} className={tone} data-rule={rule.id}>
+                            <span className="out">{word}</span>
+                            <span>
+                                {rule.title}
+                                {checkIds && <span className="mute small mono"> {rule.id}</span>}
+                                {run !== undefined &&
+                                    checkSentences(run, findings, titleOf).map((sentence) => (
+                                        <span key={sentence} className="small mute found-text">
+                                            {sentence}
+                                        </span>
+                                    ))}
+                            </span>
+                        </li>
+                    ))}
             </ul>
         </div>
     ));
@@ -604,8 +603,42 @@ export function Checks({ state, catalog }: { state: AnalysisState; catalog: Rule
                     {lists}
                 </details>
             ) : (
-                lists
+                <>
+                    <CheckWords words={checks.map((c) => c.word)} verdict={state.report?.verdict ?? state.firstVerdict} findings={allFindings} />
+                    {lists}
+                </>
             )}
         </section>
+    );
+}
+
+/**
+ * The key to the words the list shows, each once, in the order the list first shows them. The verdict's "not proven"
+ * is about the cause, not about what a check found, so where the verdict says it the key says how the two differ.
+ */
+function CheckWords({ words, verdict, findings }: { words: readonly string[]; verdict: Verdict | null; findings: readonly Finding[] }) {
+    const shown = [...new Set(words)].filter((word) => CHECK_WORDS[word] !== undefined);
+    const lead = verdict?.kind === 'inconclusive' ? findings.find((f) => f.id === verdict.findingIds[0]) : undefined;
+    if (shown.length === 0) {
+        return null;
+    }
+
+    return (
+        <details className="others check-words">
+            <summary>What these words mean</summary>
+            <dl className="facts small">
+                {shown.map((word) => (
+                    <Fragment key={word}>
+                        <dt>{word}</dt>
+                        <dd>{CHECK_WORDS[word]}</dd>
+                    </Fragment>
+                ))}
+            </dl>
+            {lead !== undefined && lead.role !== 'info' && (
+                <p className="small">
+                    The verdict says “not proven” when no check proved what caused the trouble, even where a check is sure of what it found.
+                </p>
+            )}
+        </details>
     );
 }

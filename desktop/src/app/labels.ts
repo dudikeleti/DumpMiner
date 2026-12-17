@@ -212,7 +212,25 @@ export function checkLabel(
 /** How a check's outcome looks: a check that found only facts worth knowing in its own tone, not a problem's. */
 export const checkTone = (outcome: RuleRun['outcome'], findings: readonly Finding[]): string => (onlyFacts(outcome, findings) ? 'fact' : outcome);
 
-/** The texts a finding's card shows about its check: a fact worth knowing gets the rule's texts about facts, where it has them, not those about the problem it looks for. */
+/** What each word the Checks list shows for a check says, for the key beside the list. */
+export const CHECK_WORDS: Readonly<Record<string, string>> = {
+    Found: 'The check found its problem and is sure of it.',
+    'Found, not proven': 'The check found signs of its problem, but they do not prove it.',
+    Fact: 'The check found something worth knowing, which is not a problem by itself.',
+    'Ruled out': 'The check looked, and its problem is not present.',
+    'Does not apply': 'Its problem cannot occur in this process, for example because a feature it needs is not in use.',
+    'Could not decide': 'The check found nothing, but the dump lacks data it reads, or it does not read this .NET runtime, so its problem may be present.',
+    Failed: 'The check hit an error, ran out of memory or lost the process that ran it, so its problem may be present.',
+    Skipped: 'The check was not run: its cost is above the limit set, or no .NET runtime could be opened.',
+    Stopped: 'The analysis was stopped before the check finished.',
+    'Cut off': 'The analysis ran past its time limit before the check finished.',
+    'Engine stopped': 'The process that ran the checks ended before this check finished.',
+    Running: 'The check is running now.',
+    Waiting: 'The check has not started yet.',
+    'Not run': 'The analysis ended before the check ran.',
+};
+
+/** The texts a finding's card shows about its check:a fact worth knowing gets the rule's texts about facts, where it has them, not those about the problem it looks for. */
 export function helpOf(
     rule: RuleCatalog['rules'][number],
     finding: Finding,
