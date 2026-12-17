@@ -29,7 +29,11 @@ public sealed class ProfilerILTests
         {
             string name = fact["name"]!.GetValue<string>();
             MethodReport report = MethodReport.Read(session, MethodDescOf(session, type, fact));
-            MethodIL il = Assert.IsType<MethodIL>(report.IL, exactMatch: true);
+            if (RuntimeILOf(session, report, fact) is not { } il)
+            {
+                continue;
+            }
+
             MethodILOrigin origin = fact["replacement"]!.GetValue<string>() switch
             {
                 "set-il-function-body" => MethodILOrigin.Profiler,
@@ -71,7 +75,11 @@ public sealed class ProfilerILTests
         {
             string name = fact["name"]!.GetValue<string>();
             MethodReport report = MethodReport.Read(session, MethodDescOf(session, type, fact));
-            MethodIL il = Assert.IsType<MethodIL>(report.IL, exactMatch: true);
+            if (RuntimeILOf(session, report, fact) is not { } il)
+            {
+                continue;
+            }
+
             ILCheck check = Assert.IsType<ILCheck>(report.ILCheck, exactMatch: true);
             ILProblem[] met = [.. check.Problems.Where(static p => p.Effect != ILProblemEffect.Unverifiable)];
             if (fact["valid"]!.GetValue<bool>())
@@ -80,10 +88,11 @@ public sealed class ProfilerILTests
                 continue;
             }
 
-            // Where the runtime's metadata cannot be read, what a token the profiler added names is not checked.
-            if (met.Length == 0 && il.MetadataChange == MetadataChange.Unread)
+            // Where the runtime's metadata is not read, what a token the profiler added names is not checked.
+            if (met.Length == 0 && il.MetadataChange is null or MetadataChange.Unread)
             {
-                Assert.NotNull(check.Limits);
+                Assert.NotNull(il.MetadataNote);
+                Assert.Contains("the runtime's copy of the module's metadata was not read", check.Limits, StringComparison.Ordinal);
                 continue;
             }
 
@@ -114,12 +123,11 @@ public sealed class ProfilerILTests
         ClrType type = TypeOf(session, corpusCase.Facts);
         JsonObject uses = Assert.Single(Methods(corpusCase.Facts), static m => m["name"]!.GetValue<string>().EndsWith(".NewTokens", StringComparison.Ordinal));
         MethodIL il = Assert.IsType<MethodIL>(MethodReport.Read(session, MethodDescOf(session, type, uses)).IL, exactMatch: true);
-        Assert.NotNull(il.MetadataChange);
-        if (il.MetadataChange == MetadataChange.Unread)
+        if (Version.Parse(corpusCase.Facts["runtimeVersion"]!.GetValue<string>()).Major < 11)
         {
-            // Only .NET 11 and later describe the metadata the runtime changed.
-            Assert.True(Version.Parse(corpusCase.Facts["runtimeVersion"]!.GetValue<string>()).Major < 11, "The runtime's metadata of a .NET 11 module was not read.");
-            Assert.NotNull(il.MetadataNote);
+            // Only .NET 11 and later describe the metadata the runtime changed, and where it keeps it.
+            Assert.True(il.MetadataChange is null or MetadataChange.Unread, $"The runtime's metadata of a .NET 10 module reads as {il.MetadataChange}.");
+            Assert.Contains("only .NET 11 and later", il.MetadataNote, StringComparison.OrdinalIgnoreCase);
             return;
         }
 
@@ -166,6 +174,27 @@ public sealed class ProfilerILTests
             ILProblem[] met = [.. report.ILCheck?.Problems.Where(static p => p.Effect != ILProblemEffect.Unverifiable) ?? []];
             Assert.True(met.Length == 0, $"{method.Signature}: the check finds {string.Join("; ", met.Select(static p => p.Message))}");
         }
+    }
+
+    // The IL the method runs; null where the dump lacks it, which the report must say, as Windows heap dumps of .NET 10
+    // leave out the runtime's copy of a ReJIT body.
+    private static MethodIL? RuntimeILOf(DumpSession session, MethodReport report, JsonObject fact)
+    {
+        if (report.IL is { } il)
+        {
+            return il;
+        }
+
+        string name = fact["name"]!.GetValue<string>();
+        Assert.True(fact["replacement"]!.GetValue<string>() != "none", $"{name}: the module's IL was not read: {report.ILNote}");
+        Assert.Contains("and the dump lacks that IL at", report.ILNote, StringComparison.Ordinal);
+        if (fact["ilAddress"] is { } allocated)
+        {
+            Assert.True(session.ReadWithImages(allocated.GetValue<ulong>(), new byte[1]) == 0, $"{name}: the dump holds the profiler's body, which was not read: {report.ILNote}");
+        }
+
+        Assert.Null(report.ILCheck);
+        return null;
     }
 
     private static IEnumerable<JsonObject> Methods(JsonObject facts) => facts["methods"]!.AsArray().Select(static m => m!.AsObject());
