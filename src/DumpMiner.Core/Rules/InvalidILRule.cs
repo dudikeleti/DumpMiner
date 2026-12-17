@@ -190,7 +190,7 @@ internal sealed class InvalidILRule : IRule
     private static Thrown? Of(ClrException exception, ClrThread? thread, RewrittenMethods rewritten) =>
         exception.Type?.Name is { } type && (CompileFailures.Contains(type) || UnsafeSymptoms.Contains(type))
             && exception.StackTrace.FirstOrDefault(static f => f.Method is not null)?.Method is { MethodDesc: not 0 } method
-            && (CompileFailures.Contains(type) || rewritten.Has(method.MethodDesc))
+            && (CompileFailures.Contains(type) || rewritten.Has(method))
             ? new Thrown(exception, type, method, thread)
             : null;
 
@@ -324,7 +324,8 @@ internal sealed class InvalidILRule : IRule
         {
             cancellationToken.ThrowIfCancellationRequested();
             IEnumerable<ulong> rejit = dac.RejitMethods(module.Address, out _) ?? [];
-            IEnumerable<ulong> bodies = (session.ProfilerBodies(module, out _) ?? []).Select(b => dac.MethodDescOf(module.Address, b.Token, methodTable: 0));
+            // The bodies of a module emitted while the program ran are its own.
+            IEnumerable<ulong> bodies = module.IsDynamic ? [] : (session.ProfilerBodies(module, out _) ?? []).Select(b => dac.MethodDescOf(module.Address, b.Token, methodTable: 0));
             foreach (ulong methodDesc in rejit.Concat(bodies).Where(static md => md != 0).Distinct())
             {
                 if (runtime.GetMethodByHandle(methodDesc) is { } method)
@@ -349,7 +350,7 @@ internal sealed class InvalidILRule : IRule
             foreach (ClrStackFrame frame in activity.Frames)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (frame.Method is { MethodDesc: not 0 } method && seen.Add(method.MethodDesc) && rewritten.Has(method.MethodDesc)
+                if (frame.Method is { MethodDesc: not 0 } method && seen.Add(method.MethodDesc) && rewritten.Has(method)
                     && CheckOf(session, method, checks) is { } check && check.Problems.Any(static p => p.Effect == ILProblemEffect.TypeUnsafe))
                 {
                     yield return (activity, method, check);
@@ -425,16 +426,23 @@ internal sealed class InvalidILRule : IRule
 
     private sealed record Checked(MethodILOrigin? Origin, IReadOnlyList<ILProblem> Problems, ILCheckEvidence Evidence);
 
-    // Whether a method runs IL a profiler gave it, asked of the runtime's data access library once for each method.
+    // Whether a method runs IL a profiler gave it, asked of the runtime's data access library once for each method. The
+    // runtime keeps the IL of a module emitted while the program ran where it keeps a profiler's bodies; that IL is the
+    // module's own.
     private sealed class RewrittenMethods(DacProcess? dac)
     {
         private readonly Dictionary<ulong, bool> _asked = [];
 
-        public bool Has(ulong methodDesc)
+        public bool Has(ClrMethod method)
         {
-            if (!_asked.TryGetValue(methodDesc, out bool rewritten))
+            if (!_asked.TryGetValue(method.MethodDesc, out bool rewritten))
             {
-                _asked[methodDesc] = rewritten = dac?.RuntimeIL(methodDesc, out _) is { HeaderAddress: not 0 };
+                _asked[method.MethodDesc] = rewritten = dac?.RuntimeIL(method.MethodDesc, out _) switch
+                {
+                    { Origin: DacILOrigin.Profiler } when method.Type.Module.IsDynamic => false,
+                    { HeaderAddress: not 0 } => true,
+                    _ => false,
+                };
             }
 
             return rewritten;

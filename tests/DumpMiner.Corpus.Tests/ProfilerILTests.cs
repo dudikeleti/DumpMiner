@@ -10,7 +10,8 @@ namespace DumpMiner.Tests.Corpus;
 
 /// <summary>
 /// The IL a CLR profiler gave the methods of the profiler scenarios, read from their dumps: whose it is, its bytes as the
-/// profiler wrote them, the IL the module defines beside it, and the problems the check finds in each broken body.
+/// profiler wrote them, the IL the module defines beside it, and the problems the check finds in each broken body; and
+/// the IL a program emitted while it ran, which the runtime keeps in the same place.
 /// </summary>
 public sealed class ProfilerILTests
 {
@@ -134,6 +135,37 @@ public sealed class ProfilerILTests
         }
 
         Assert.Contains(il.Instructions, static i => i.OpCode == "ldstr");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void IL_the_program_emitted_while_it_ran_is_its_modules_own_and_the_check_finds_nothing_in_it(string id)
+    {
+        // The runtime keeps the IL of a module emitted with Reflection.Emit where it keeps a profiler's bodies.
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
+        ClrMethod[] emitted = [.. runtime.Threads
+            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .Select(static f => f.Method)
+            .OfType<ClrMethod>()
+            .Where(static m => m.MethodDesc != 0 && (m.MetadataToken & 0xFFFFFF) != 0 && m.Type.Module.IsDynamic)
+            .DistinctBy(static m => m.MethodDesc)];
+        Assert.SkipWhen(emitted.Length == 0, "No thread runs a method of a module the program emitted.");
+        foreach (ClrMethod method in emitted)
+        {
+            MethodReport report = MethodReport.Read(session, method.MethodDesc);
+            if (report.IL is not { Origin: not null } il)
+            {
+                // Without the runtime's data access library, where the IL comes from is not known.
+                continue;
+            }
+
+            Assert.Equal((MethodILOrigin.Module, MethodBodyReader.EmittedNote), (il.Origin, il.OriginNote));
+            Assert.Null(report.ModuleIL);
+            ILProblem[] met = [.. report.ILCheck?.Problems.Where(static p => p.Effect != ILProblemEffect.Unverifiable) ?? []];
+            Assert.True(met.Length == 0, $"{method.Signature}: the check finds {string.Join("; ", met.Select(static p => p.Message))}");
+        }
     }
 
     private static IEnumerable<JsonObject> Methods(JsonObject facts) => facts["methods"]!.AsArray().Select(static m => m!.AsObject());

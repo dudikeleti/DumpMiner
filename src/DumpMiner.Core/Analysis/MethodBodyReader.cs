@@ -80,9 +80,13 @@ internal static class MethodBodyReader
             return (moduleIL is null ? null : moduleIL with { Origin = MethodILOrigin.Rejit, RejitId = runtime.RejitId }, note, bytes);
         }
 
-        (MethodILOrigin origin, string who) = runtime.Origin == DacILOrigin.Profiler
-            ? (MethodILOrigin.Profiler, "A profiler replaced the method's body with SetILFunctionBody")
-            : (MethodILOrigin.Rejit, $"A profiler made ReJIT version {runtime.RejitId} of the method");
+        (MethodILOrigin origin, string who, string? originNote) = runtime.Origin switch
+        {
+            // The runtime keeps the IL of a module emitted with Reflection.Emit in the table it keeps profilers' bodies in.
+            DacILOrigin.Profiler when method.Type.Module.IsDynamic => (MethodILOrigin.Module, "The program emitted the method while it ran", EmittedNote),
+            DacILOrigin.Profiler => (MethodILOrigin.Profiler, "A profiler replaced the method's body with SetILFunctionBody", null),
+            _ => (MethodILOrigin.Rejit, $"A profiler made ReJIT version {runtime.RejitId} of the method", null),
+        };
         byte[]? body = ReadBodyAt(session.ReadWithImages, runtime.HeaderAddress, out string? unread);
         if (body is null)
         {
@@ -102,6 +106,7 @@ internal static class MethodBodyReader
             MethodIL il = Describe(parts, code, ModuleFileSource.Dump, metadata, method.MetadataToken) with
             {
                 Origin = origin,
+                OriginNote = originNote,
                 RejitId = runtime.RejitId,
                 MetadataChange = change,
                 MetadataNote = MetadataNoteOf(change, metadataNote),
@@ -113,6 +118,10 @@ internal static class MethodBodyReader
             metadata?.Provider.Dispose();
         }
     }
+
+    /// <summary>What the origin of the IL of a method of a module emitted while the program ran leaves open.</summary>
+    internal const string EmittedNote =
+        "The program emitted this module while it ran (Reflection.Emit). The runtime keeps its methods' IL where it keeps a body a profiler gives with SetILFunctionBody, so such a body would read the same.";
 
     private static (MethodIL? IL, string? Note, byte[]? Body) Unconfirmed((MethodIL? IL, string? Note, byte[]? Body) read, string why) =>
         read.IL is null ? read : (read.IL with { Origin = null, OriginNote = why }, read.Note, read.Body);

@@ -27,9 +27,11 @@ public sealed class ILStructureTests : IDisposable
         builder.AddMemberReference(text, builder.GetOrAddString("get_Length"), builder.GetOrAddBlob(getter));
 
         // StandAloneSig 1: one int32 local. 2: a method signature, not a local one. 3: two locals but only one written.
+        // 4: no locals, as Reflection.Emit writes for a method without any.
         builder.AddStandaloneSignature(builder.GetOrAddBlob(new byte[] { 0x07, 0x01, 0x08 }));
         builder.AddStandaloneSignature(builder.GetOrAddBlob(new byte[] { 0x00, 0x00, 0x01 }));
         builder.AddStandaloneSignature(builder.GetOrAddBlob(new byte[] { 0x07, 0x02, 0x08 }));
+        builder.AddStandaloneSignature(builder.GetOrAddBlob(new byte[] { 0x07, 0x00 }));
         builder.GetOrAddUserString("probe");
 
         var image = new BlobBuilder();
@@ -66,12 +68,15 @@ public sealed class ILStructureTests : IDisposable
     {
         Assert.Empty(ILStructure.Locals(Body(locals: "0x11000001"), _metadata));
         Assert.Empty(ILStructure.Locals(Body(locals: null), _metadata));
+
+        // ECMA-335 asks for at least one local; the runtime compiles none, as the methods Reflection.Emit writes.
+        Assert.Empty(ILStructure.Locals(Body(locals: "0x11000004"), _metadata));
     }
 
     [Theory]
     [InlineData("0x01000001", "is not of the StandAloneSig table")]
-    [InlineData("0x11000000", "past the end of the StandAloneSig table, which has 3 rows")]
-    [InlineData("0x11000077", "past the end of the StandAloneSig table, which has 3 rows")]
+    [InlineData("0x11000000", "past the end of the StandAloneSig table, which has 4 rows")]
+    [InlineData("0x11000077", "past the end of the StandAloneSig table, which has 4 rows")]
     [InlineData("0x11000002", "does not start with 0x07")]
     [InlineData("0x11000003", "does not decode")]
     public void A_local_signature_the_runtime_cannot_read_is_a_bad_image(string token, string why)

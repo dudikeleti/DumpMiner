@@ -83,6 +83,11 @@ internal static class ILStructure
             {
                 problem = $"The signature {text} names is not a local variables' signature: it does not start with 0x07.";
             }
+            else if (blob.TryReadCompressedInteger(out int count) && count == 0 && blob.RemainingBytes == 0)
+            {
+                // ECMA-335 asks for at least one local, but the runtime compiles a signature of none, as Reflection.Emit
+                // writes for a method without locals.
+            }
             else
             {
                 try
@@ -133,9 +138,10 @@ internal static class ILStructure
                 }
                 else
                 {
-                    yield return Problem(instruction.Offset, "TokenRange", userString
+                    string message = userString
                         ? $"The string token {text} of {instruction.OpCode} is past the end of the user strings, {rows:N0} bytes."
-                        : $"The token {text} of {instruction.OpCode} is past the end of its table, which has {rows:N0} rows.", BadImageFormat) with { Token = text };
+                        : $"The token {text} of {instruction.OpCode} is past the end of its table, which has {rows:N0} rows.";
+                    yield return Problem(instruction.Offset, "TokenRange", message, BadImageFormat) with { Token = text };
                 }
             }
         }
