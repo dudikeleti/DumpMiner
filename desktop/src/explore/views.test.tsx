@@ -2099,10 +2099,13 @@ describe('CodeView', () => {
         expect(shown).toContain(method.method?.signature);
         expect(shown).toContain('Compiledby the JIT, while the process ran');
         expect(shown).toContain(
-            'The framein the call to Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code for IL_0016. The stack records 0x7f49ac0c4562: not where the thread is, but where it goes on once the call returns.',
+            'The framein the call to Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code. The stack records 0x7f49ac0c4562: not where the thread is, but where it goes on once the call returns.',
         );
         expect(shown).toContain('Made by ICSharpCode.Decompiler 11.3.0.10298');
         expect(shown).toContain('public static');
+        // The IL offset the native code's map gives for the call, when it is not the call's own, is for the expert.
+        setExpert(true);
+        expect(text(<CodeView target={frame} />)).toContain('at 0x7f49ac0c455c in the native code for IL_0016. The stack records');
     });
 
     it('gives ip2md the call a frame waits in, whose source line is the one the stack names, not the return address after it', async () => {
