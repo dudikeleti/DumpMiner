@@ -3,6 +3,7 @@
 
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 
 namespace DumpMiner.Tests.Cli;
 
@@ -25,7 +26,20 @@ public sealed partial class SosAgreementTests
 
         AssertSamePool(pool, outputs[0]);
         AssertSameTimers(timers, outputs[1]);
-        AssertSameChains(calls, outputs[2], tables => [.. Sos(sos, dump, runtimeDirectory, [.. tables.Select(t => $"dumpheap -mt {t}")]).SelectMany(ObjectRows).Select(r => r.Address)]);
+        AssertSameChains(calls, outputs[2], tables =>
+        {
+            HashSet<ulong> reached = WalkedWithoutCare(dump);
+            return [.. Sos(sos, dump, runtimeDirectory, [.. tables.Select(t => $"dumpheap -mt {t}")]).SelectMany(ObjectRows).Select(r => r.Address).Where(reached.Contains)];
+        });
+    }
+
+    // The objects a walk of the heap without care reaches, as dumpasync walks it (ClrHeap.EnumerateObjects()): such a walk
+    // ends a region at the first object whose type it cannot read, where dumpheap and DumpMiner walk with care and step
+    // over it.
+    private static HashSet<ulong> WalkedWithoutCare(string dump)
+    {
+        using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+        return [.. session.Runtime!.Heap.EnumerateObjects(carefully: false).Select(static o => o.Address)];
     }
 
     // threadpool: the counters as "Name: value" rows, or "Failed to obtain ThreadPool data." for a pool that never
@@ -131,10 +145,10 @@ public sealed partial class SosAgreementTests
             return;
         }
 
-        // dumpasync finds the tasks by walking the heap, and the walk of this SOS can stop in a region before the end
-        // DumpMiner's walk reaches: on dumps of Windows and Linux, every object it left out lay past its last object in
-        // one region. An object SOS's own dumpheap does not list either is out of its reach, so the chains are compared on
-        // the objects it walks: each it walks is one dumpasync prints, as the same object, and a chain of only such
+        // dumpasync finds the tasks by walking the heap without care, so its walk can end a region before the end
+        // DumpMiner's careful walk reaches: on dumps of Windows and Linux, every object it left out lay past its last
+        // object in one region. The chains are compared on the objects within its reach, those a walk without care and
+        // SOS's own dumpheap both list: each is one dumpasync prints, as the same object, and a chain of only such
         // objects is the stack it prints from the same first object.
         HashSet<ulong> walked = listedByDumpheap(unprinted.Select(f => f.MethodTable).Distinct(StringComparer.Ordinal));
         AsyncFrame[] missed = [.. unprinted.Where(f => walked.Contains(Address(f.Address)))];
