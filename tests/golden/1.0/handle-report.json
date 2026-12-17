@@ -71,6 +71,7 @@
           "address": "0x7f679d4022e8",
           "type": "System.Threading.WaitSubsystem\u002BWaitableObject"
         },
+        "targetSize": 24,
         "dependent": null,
         "referenceCount": null
       },
@@ -81,6 +82,7 @@
           "address": "0x7f679dc03a10",
           "type": "Shop.Session"
         },
+        "targetSize": 48,
         "dependent": {
           "address": "0x7f679dc03a48",
           "type": "Shop.SessionState"
@@ -94,6 +96,7 @@
           "address": "0x7f679b400028",
           "type": "System.Object[]"
         },
+        "targetSize": 8184,
         "dependent": null,
         "referenceCount": null
       }

@@ -526,10 +526,10 @@ public sealed class McpCompatibilityTests
                     Retained = null,
                     Fields =
                     [
-                        new ObjectField { Name = "Key", DeclaringType = null, Type = null, Offset = 8, Token = "0x04000081", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
-                        new ObjectField { Name = "_state", DeclaringType = null, Type = "Shop.EntryState", Offset = 24, Token = "0x04000083", Kind = ObjectValueKind.Value, StructNote = null, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
-                        new ObjectField { Name = "Created._dateData", DeclaringType = null, Type = "System.UInt64", Offset = 32, Token = "0x04000452", Kind = ObjectValueKind.Value, StructNote = null, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
-                        new ObjectField { Name = "_next", DeclaringType = null, Type = null, Offset = 16, Token = "0x04000082", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "Key", StoredName = null, DeclaringType = null, Type = "System.String", TypeMethodTable = "0x7f3a2c4b1e40", Offset = 8, Token = "0x04000081", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
+                        new ObjectField { Name = "_state", StoredName = null, DeclaringType = null, Type = "Shop.EntryState", TypeMethodTable = null, Offset = 24, Token = "0x04000083", Kind = ObjectValueKind.Value, StructNote = null, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
+                        new ObjectField { Name = "Created._dateData", StoredName = "<Created>k__BackingField._dateData", DeclaringType = null, Type = "System.UInt64", TypeMethodTable = "0x7f3a2c4b2a18", Offset = 32, Token = "0x04000452", Kind = ObjectValueKind.Value, StructNote = null, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "_next", StoredName = null, DeclaringType = null, Type = null, TypeMethodTable = null, Offset = 16, Token = "0x04000082", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = null, ObjectType = null },
                     ],
                     Page = null,
                     Elements = null,

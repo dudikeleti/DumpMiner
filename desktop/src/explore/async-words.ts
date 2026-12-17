@@ -1,5 +1,5 @@
 import type { AsyncChain, AsyncFrame, AsyncReport, QueuedTimer, ThreadPoolReport, TimerReport } from '../host/protocol';
-import { count, plural, shortName } from '../report/format';
+import { count, csharpMember, csharpName, plural } from '../report/format';
 
 type Callback = NonNullable<QueuedTimer['callback']>;
 type WorkItemKind = ThreadPoolReport['callbacks'][number]['kind'];
@@ -12,30 +12,27 @@ type TimerKind = TimerReport['callbacks'][number]['kind'];
 export function methodWords(name: string): string {
     const moveNext = /^(.+)\+<([^>]+)>d__\d+\.MoveNext$/.exec(name);
     if (moveNext?.[1] !== undefined && moveNext[2] !== undefined) {
-        return shortName(`${moveNext[1]}.${moveNext[2]}`);
+        return csharpMember(`${moveNext[1]}.${moveNext[2]}`);
     }
 
     // A lambda in a constructor, whose name the runtime cuts after the dot of `<.ctor>`, as SOS prints it too.
     const constructor = /^(.+?)\+<>c(?:__DisplayClass[\d_]+)?\.(?:<\.)?(c?ctor)>b__[\d_]+$/.exec(name);
     if (constructor?.[1] !== undefined) {
-        return `a lambda in the ${constructor[2] === 'cctor' ? 'static constructor' : 'constructor'} of ${typeWords(constructor[1])}`;
+        return `a lambda in the ${constructor[2] === 'cctor' ? 'static constructor' : 'constructor'} of ${csharpName(constructor[1])}`;
     }
 
     const lambda = /^(.+?)\+<>c(?:__DisplayClass[\d_]+)?\.<([^>]+)>b__[\d_]+$/.exec(name);
     if (lambda?.[1] !== undefined && lambda[2] !== undefined) {
-        return `a lambda in ${shortName(`${lambda[1]}.${lambda[2]}`)}`;
+        return `a lambda in ${csharpMember(`${lambda[1]}.${lambda[2]}`)}`;
     }
 
     const local = /^(.+?)(?:\+<>c__DisplayClass[\d_]+)?\.<([^>]+)>g__([^|]+)\|[\d_]+$/.exec(name);
     if (local?.[1] !== undefined && local[2] !== undefined && local[3] !== undefined) {
-        return `${local[3]}, a local function in ${shortName(`${local[1]}.${local[2]}`)}`;
+        return `${local[3]}, a local function in ${csharpMember(`${local[1]}.${local[2]}`)}`;
     }
 
-    return shortName(name);
+    return csharpMember(name);
 }
-
-/** A type without the namespaces of its name and of its type arguments: `Task<Decimal>`. */
-export const typeWords = (type: string): string => type.replace(/(?:[A-Za-z_]\w*\.)+(?=[A-Za-z_])/g, '');
 
 /** A callback in words, or what is known of it when the runtime could not name it. */
 export const callbackWords = (callback: Callback | null): string => (callback === null ? 'a method the runtime cannot name' : methodWords(callback.name));
@@ -144,11 +141,11 @@ export function stateWords(state: number | null): string {
 export function frameWords(frame: AsyncFrame): string {
     switch (frame.kind) {
         case 'state-machine':
-            return `${frame.method === null ? shortName(frame.stateMachineType ?? frame.type) : shortName(frame.method)}, ${stateWords(frame.state)}`;
+            return `${frame.method === null ? csharpName(frame.stateMachineType ?? frame.type) : csharpMember(frame.method)}, ${stateWords(frame.state)}`;
         case 'promise':
-            return `a ${typeWords(frame.type)} that its owner completes, such as a TaskCompletionSource`;
+            return `a ${csharpName(frame.type)} that its owner completes, such as a TaskCompletionSource`;
         case 'delegate':
-            return frame.method === null ? `a ${typeWords(frame.type)} that runs a delegate` : `a task that runs ${methodWords(frame.method)}`;
+            return frame.method === null ? `a ${csharpName(frame.type)} that runs a delegate` : `a task that runs ${methodWords(frame.method)}`;
         case 'when-all':
             return 'Task.WhenAll, which completes when all its tasks have';
         case 'when-any':
@@ -166,7 +163,7 @@ export function frameWords(frame: AsyncFrame): string {
         case 'runtime-async-continuation':
             return frame.suspendedMethods === null ? 'a runtime-async call' : `a runtime-async call with ${plural(frame.suspendedMethods, 'suspended method')}`;
         case 'other':
-            return `a ${typeWords(frame.type)}`;
+            return `a ${csharpName(frame.type)}`;
     }
 }
 

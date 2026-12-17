@@ -67,8 +67,8 @@ describe('DiffResult', () => {
 
     it('lists what grew first, folds what only changed, and says how many the report left out', () => {
         const markup = renderToStaticMarkup(<DiffResult report={report()} />);
-        expect(rowNames(markup, 'Types that grew')).toEqual(['System.Byte[] Growing', 'Auditing.AuditEntry Growing']);
-        expect(rowNames(markup, 'Types that changed without growing')).toEqual(['Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry>+Entry[]']);
+        expect(rowNames(markup, 'Types that grew')).toEqual(['byte[] Growing', 'AuditEntry Growing']);
+        expect(rowNames(markup, 'Types that changed without growing')).toEqual(['Dictionary<long, AuditEntry>.Entry[]']);
         expect(wordsOf(markup)).toContain('1 more type changed without growing from each dump to the next');
         expect(wordsOf(markup)).toContain(
             'A type or an owner counts as growing when it gains at least 512.0 KiB or 500 objects in each step, A to B and B to C: 1.0 MiB or 1,000 objects in all.',
@@ -81,7 +81,7 @@ describe('DiffResult', () => {
     it('names the root of each top owner and puts an owner under the owner that holds it', () => {
         const markup = renderToStaticMarkup(<DiffResult report={report()} />);
         const owners = rowNames(markup, 'Owners that grew');
-        expect(owners[0]).toBe('static field AuditTrail.Entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry> Growing');
+        expect(owners[0]).toBe('static field AuditTrail.Entries → Dictionary<long, AuditEntry> Growing');
         const indents = [...markup.matchAll(/padding-inline-start:([\d.]+)rem/g)].map((m) => Number(m[1]));
         expect(indents[0]).toBe(0);
         expect(indents.slice(1).every((indent) => indent > 0)).toBe(true);
@@ -141,9 +141,9 @@ describe('the growth charts', () => {
         expect(charts(markup, 'Types that grew')).toEqual(['System.Byte[] 3015,6015,9015', 'Shop.Auditing.AuditEntry 3000,6000,9000']);
         // One chart per chain, its top's values, named from the root down to the chain's end, with the types on it that grew.
         expect(charts(markup, 'Owners that grew')).toEqual(['092af16a80b750c4 6003,12003,18003']);
-        expect(wordsOf(markup)).toContain('The type on it that grew in the heap: Auditing.AuditEntry +6,000 objects.');
+        expect(wordsOf(markup)).toContain('The type on it that grew in the heap: AuditEntry +6,000 objects.');
         expect(wordsOf(markup)).toContain(
-            'static field AuditTrail.Entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry> ._entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry>+Entry[] → Auditing.AuditEntry ',
+            'static field AuditTrail.Entries → Dictionary<long, AuditEntry> ._entries → Dictionary<long, AuditEntry>.Entry[] → AuditEntry ',
         );
         expect(markup).not.toContain('role="region" aria-label="Types that grew"');
         expect(rowNames(markup, 'Types that changed without growing')).not.toEqual([]);

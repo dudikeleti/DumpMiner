@@ -31,8 +31,8 @@ public static class MarkdownHandleWriter
         if (handles.Items.Count > 0)
         {
             writer.WriteLine();
-            writer.WriteLine("| Handle | Kind | Object | Type |");
-            writer.WriteLine("| --- | --- | --- | --- |");
+            writer.WriteLine("| Handle | Kind | Object | Size | Type |");
+            writer.WriteLine("| --- | --- | --- | --- | --- |");
             foreach (GCHandleEntry handle in handles.Items)
             {
                 string kind = handle switch
@@ -41,7 +41,7 @@ public static class MarkdownHandleWriter
                     { Dependent: { } dependent } => $"{Words(handle.Kind)}, keeps {dependent.Address} ({Escape(dependent.Type)}) alive",
                     _ => Words(handle.Kind),
                 };
-                writer.WriteLine($"| {handle.Address} | {kind} | {handle.Target?.Address ?? "none"} | {(handle.Target is { } target ? Escape(target.Type) : string.Empty)} |");
+                writer.WriteLine(string.Create(Invariant, $"| {handle.Address} | {kind} | {handle.Target?.Address ?? "none"} | {handle.TargetSize:N0} | {(handle.Target is { } target ? Escape(target.Type) : string.Empty)} |"));
             }
         }
 

@@ -275,7 +275,7 @@ describe('ownerTiles', () => {
     it('says in the tooltip of each tile that stands for no owner what it holds', () => {
         const { titles } = drawing(finalizable());
         expect(titles.slice(2)).toEqual([
-            'The 10,000 DumpLab.PendingFinalizable objects themselves: 312.5 KiB, 19% of the live heap',
+            'The 10,000 PendingFinalizable objects themselves: 312.5 KiB, 19% of the live heap',
             'Kept alive by owners that are not listed, as each keeps less than 1.0 MiB alive: 80.1 KiB, 5% of the live heap',
             'Kept alive only by several roots together: 2.0 KiB, 0% of the live heap',
         ]);

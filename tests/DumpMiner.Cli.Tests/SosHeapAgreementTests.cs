@@ -235,9 +235,10 @@ public sealed partial class SosAgreementTests
         {
             Assert.Contains(SosReason[record.Reason], output, StringComparison.Ordinal);
             // SOS prints the commit space the GC saw only under a failure to get memory; the record keeps it either way.
+            Assert.Equal(record.Failure == OomFailure.None, record.LargeObjectHeap is null);
             if (record.Failure != OomFailure.None)
             {
-                Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"Details: {(record.LargeObjectHeap ? "LOH" : "SOH")} {SosMemoryFailure[record.Failure]} {record.FailureBytes:N0} bytes"), output, StringComparison.Ordinal);
+                Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"Details: {(record.LargeObjectHeap == true ? "LOH" : "SOH")} {SosMemoryFailure[record.Failure]} {record.FailureBytes:N0} bytes"), output, StringComparison.Ordinal);
                 Assert.Equal(
                     record.AvailableCommitMegabytes != 0,
                     output.Contains(string.Create(CultureInfo.InvariantCulture, $"on GC entry available commit space was {record.AvailableCommitMegabytes:N0} MB"), StringComparison.Ordinal));

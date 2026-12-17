@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import { Button, ToggleButton } from 'react-aria-components';
 import type { ObjectReport, ReferrerReport, RootPath, RootPathReport } from '../../host/protocol';
-import { plural, rootKind, rootName, shortName } from '../../report/format';
+import { plural, rootKind, rootName, type Names } from '../../report/format';
+import { MemberName, TypeName, useNames } from '../../report/names';
 import { useExpert } from '../../app/expert';
 import { Sos } from '../../report/Evidence';
 import { delegateRole, delegateRoles, holderOf, runtimeLabel, stepGloss } from '../chains';
@@ -85,6 +86,7 @@ function useRoom(figure: RefObject<HTMLElement | null>): number | undefined {
 export function ReferenceGraph({ target }: { target: ObjectReport & { target: NonNullable<ObjectReport['target']> } }) {
     const session = useExplorer()?.session ?? null;
     const expert = useExpert();
+    const names = useNames();
     const address = target.target.address;
     const [state, setState] = useKept<GraphState>(`object.${address}.graph`, {
         selected: objectKey(address),
@@ -225,13 +227,14 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                     <div className="graph-ends">
                         {hidden.left > 0 && (
                             <Button className="react-aria-Button quiet" onPress={() => scrollTo('left')}>
-                                ← Show {hidden.leftNodes.length > 0 ? boxesText(hidden.leftNodes) : `the ${plural(hidden.left, 'column')}`} to the left
+                                ← Show {hidden.leftNodes.length > 0 ? boxesText(hidden.leftNodes, names) : `the ${plural(hidden.left, 'column')}`} to the left
                                 {hidden.roots ? ', where the chains start' : ''}
                             </Button>
                         )}
                         {hidden.right > 0 && (
                             <Button className="react-aria-Button quiet end" onPress={() => scrollTo('right')}>
-                                Show {hidden.rightNodes.length > 0 ? boxesText(hidden.rightNodes) : `the ${plural(hidden.right, 'column')}`} to the right →
+                                Show {hidden.rightNodes.length > 0 ? boxesText(hidden.rightNodes, names) : `the ${plural(hidden.right, 'column')}`} to the right
+                                →
                             </Button>
                         )}
                     </div>
@@ -389,7 +392,9 @@ function ChainWords({ path }: { path: RootPath }) {
                 return (
                     <span key={`${step.address}-${String(i)}`}>
                         {i > 0 && (i === through.length - 1 && left === 0 ? ' and ' : ', ')}
-                        <span className="mono">{shortName(step.type)}</span>
+                        <span className="mono">
+                            <TypeName type={step.type} />
+                        </span>
                         {gloss !== null && ` (${gloss})`}
                         {path.omittedAfter === i + 1 && left > 0 && `, ${plural(left, 'object')} left out`}
                     </span>
@@ -401,15 +406,15 @@ function ChainWords({ path }: { path: RootPath }) {
 }
 
 /** The boxes of one column out of view, named as a button that brings them into view says them: at most two by name. */
-function boxesText(nodes: readonly RefNode[]): string {
+function boxesText(nodes: readonly RefNode[], names: Names): string {
     const name = (node: RefNode): string => {
         switch (node.kind) {
             case 'object':
-                return shortName(node.type);
+                return names.type(node.type);
             case 'root':
                 return [rootKind(node.rootKind), rootName({ kind: node.rootKind, name: node.name })]
                     .filter((part) => part !== null)
-                    .map(shortName)
+                    .map(names.member)
                     .join(' ');
             case 'left-out':
                 return plural(node.objects, 'object');
@@ -432,7 +437,7 @@ function NodeText({ node, role }: { node: RefNode; role?: string | undefined }) 
             return (
                 <>
                     <span className="node-title two-lines">
-                        <Breakable text={shortName(node.type)} />
+                        <TypeName type={node.type} />
                     </span>{' '}
                     {role === undefined ? <span className="small mono clip">{node.address}</span> : <span className="small clip role">{role}</span>}
                 </>
@@ -444,7 +449,7 @@ function NodeText({ node, role }: { node: RefNode; role?: string | undefined }) 
                 <>
                     <span className="small clip">{name === null ? 'root' : rootKind(node.rootKind)}</span>{' '}
                     <span className={name === null ? 'node-title two-lines' : 'node-title mono two-lines'}>
-                        <Breakable text={name === null ? rootKind(node.rootKind) : shortName(name)} />
+                        {name === null ? <Breakable text={rootKind(node.rootKind)} /> : <MemberName name={name} />}
                     </span>
                 </>
             );

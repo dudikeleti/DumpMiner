@@ -1,13 +1,13 @@
 import { Button } from 'react-aria-components';
-import { Breakable } from '../report/Breakable';
 import { useExpert } from '../app/expert';
 import type { ExceptionListReport, FinalizerQueueReport, HandleReport, SegmentReport } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { bytes, count, plural, shortName } from '../report/format';
+import { bytes, count, csharpNames, plural, type Names } from '../report/format';
+import { MemberName, TypeName, useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
-import { generationText, Pager } from './HeapParts';
+import { generationText, Pager, useSize } from './HeapParts';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { codePlace, heapListPlace, type HeapList, type HeapPlace } from './places';
 
@@ -80,7 +80,7 @@ type ListedException = NonNullable<ExceptionListReport['exceptions']>['items'][n
 const madeAtStart = (item: ListedException): boolean => item.throwSite === null && item.frameCount === 0 && MADE_AT_START.has(item.type);
 
 /** What the listed exceptions add up to: which are being thrown, which were thrown before, which never were. */
-export function exceptionsSummary(items: readonly ListedException[], all: boolean): string {
+export function exceptionsSummary(items: readonly ListedException[], all: boolean, names: Names = csharpNames): string {
     const throwing = items.filter((i) => i.thread !== null);
     const before = items.filter((i) => i.thread === null && i.throwSite !== null);
     const atStart = items.filter(madeAtStart);
@@ -90,7 +90,7 @@ export function exceptionsSummary(items: readonly ListedException[], all: boolea
     return [
         all ? '' : `Of the first ${count(items.length)}: `,
         throwing.length > 0 &&
-            `${is(throwing.length, 'is', 'are')} being thrown${throwing.length <= 3 ? ` (${throwing.map((i) => shortName(i.type)).join(', ')})` : ''}, by ${threads.includes(',') ? 'threads' : 'thread'} ${threads}. `,
+            `${is(throwing.length, 'is', 'are')} being thrown${throwing.length <= 3 ? ` (${throwing.map((i) => names.type(i.type)).join(', ')})` : ''}, by ${threads.includes(',') ? 'threads' : 'thread'} ${threads}. `,
         before.length > 0 && `${is(before.length, 'was', 'were')} thrown before the dump: ${count(before.filter((i) => i.live).length)} still referenced. `,
         atStart.length > 0 &&
             `${is(atStart.length, 'was', 'were')} never thrown: the runtime makes ${atStart.length === 1 ? 'it' : 'them'} at start, to have ${atStart.length === 1 ? 'it' : 'them'} ready. `,
@@ -103,13 +103,16 @@ export function exceptionsSummary(items: readonly ListedException[], all: boolea
 
 function ExceptionTable({ report }: { report: ExceptionListReport }) {
     const turn = useTurn((skip) => ({ kind: 'exceptions', skip }));
+    const names = useNames();
     const { exceptions } = report;
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {exceptions !== null && exceptions.total === 0 && <p>The heap holds no exception object.</p>}
             {exceptions !== null && exceptions.items.length > 0 && (
-                <p className="verdict-line">{exceptionsSummary(exceptions.items, exceptions.skip === 0 && exceptions.items.length === exceptions.total)}</p>
+                <p className="verdict-line">
+                    {exceptionsSummary(exceptions.items, exceptions.skip === 0 && exceptions.items.length === exceptions.total, names)}
+                </p>
             )}
             {report.types.length > 0 && (
                 <div className="table-wrap">
@@ -156,7 +159,9 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                             {exceptions.items.map((item) => (
                                 <tr key={item.address}>
                                     <th scope="row">
-                                        <ObjectLink address={item.address}>{shortName(item.type)}</ObjectLink>
+                                        <ObjectLink address={item.address}>
+                                            <TypeName type={item.type} />
+                                        </ObjectLink>
                                         <span className="small mute mono"> {item.address}</span>
                                     </th>
                                     <td>{item.message ?? <span className="mute">none</span>}</td>
@@ -169,7 +174,7 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                                             </span>
                                         ) : item.throwSite.kind === 'managed' ? (
                                             <PlaceLink to={codePlace(item.throwSite.instructionPointer)} mono>
-                                                <Breakable text={shortName(item.throwSite.name)} />
+                                                <MemberName name={item.throwSite.name} />
                                             </PlaceLink>
                                         ) : (
                                             <span className="mono">{item.throwSite.name}</span>
@@ -309,7 +314,9 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                             {objects.items.map((item) => (
                                 <tr key={item.address}>
                                     <th scope="row">
-                                        <ObjectLink address={item.address}>{shortName(item.type)}</ObjectLink>
+                                        <ObjectLink address={item.address}>
+                                            <TypeName type={item.type} />
+                                        </ObjectLink>
                                         <span className="small mute mono"> {item.address}</span>
                                     </th>
                                     <td className="num">{bytes(item.size)}</td>
@@ -330,17 +337,28 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
 
 type HandleKind = HandleReport['kinds'][number]['kind'];
 
-const HANDLE_KIND: Readonly<Record<HandleKind, { name: string; does: string }>> = {
-    strong: { name: 'strong', does: 'keeps its object alive' },
-    pinned: { name: 'pinned', does: 'keeps its object alive and stops the garbage collector from moving it' },
-    'async-pinned': { name: 'async pinned', does: 'a pinned handle the runtime keeps for an I/O operation until it completes' },
-    'weak-short': { name: 'weak', does: 'lets its object go, before its finalizer runs' },
-    'weak-long': { name: 'weak, tracking resurrection', does: 'lets its object go, and follows it through its finalizer' },
-    dependent: { name: 'dependent', does: 'keeps a second object alive while its object lives, as a ConditionalWeakTable does' },
-    'ref-counted': { name: 'reference-counted', does: 'strong while its count is above 0, for COM interop' },
-    'sized-ref': { name: 'sized', does: 'a strong handle that also measures what it keeps alive (.NET Framework)' },
-    'weak-win-rt': { name: 'weak Windows Runtime', does: 'a weak handle to a Windows Runtime object' },
+/** Each kind of handle: its name in words, SOS gchandles' name for it, and what it does. */
+const HANDLE_KIND: Readonly<Record<HandleKind, { name: string; sos: string; does: string }>> = {
+    strong: { name: 'strong', sos: 'Strong', does: 'keeps its object alive' },
+    pinned: { name: 'pinned', sos: 'Pinned', does: 'keeps its object alive and stops the garbage collector from moving it' },
+    'async-pinned': { name: 'async pinned', sos: 'AsyncPinned', does: 'a pinned handle the runtime keeps for an I/O operation until it completes' },
+    'weak-short': { name: 'weak', sos: 'WeakShort', does: 'lets its object go, before its finalizer runs' },
+    'weak-long': { name: 'weak, tracking resurrection', sos: 'WeakLong', does: 'lets its object go, and follows it through its finalizer' },
+    dependent: { name: 'dependent', sos: 'Dependent', does: 'keeps a second object alive while its object lives, as a ConditionalWeakTable does' },
+    'ref-counted': { name: 'reference-counted', sos: 'RefCounted', does: 'strong while its count is above 0, for COM interop' },
+    'sized-ref': { name: 'sized', sos: 'SizedRef', does: 'a strong handle that also measures what it keeps alive (.NET Framework)' },
+    'weak-win-rt': { name: 'weak Windows Runtime', sos: 'WeakWinRT', does: 'a weak handle to a Windows Runtime object' },
 };
+
+/** A kind of handle in words, with SOS's name for it in the expert view. */
+function KindName({ kind, expert }: { kind: HandleKind; expert: boolean }) {
+    return (
+        <>
+            {HANDLE_KIND[kind].name}
+            {expert && <span className="small mute mono"> {HANDLE_KIND[kind].sos}</span>}
+        </>
+    );
+}
 
 /** The runtime's GC handles: what each refers to, and what it does to it. */
 export function HandlesList({ skip }: { skip: number }) {
@@ -367,6 +385,7 @@ export function HandlesList({ skip }: { skip: number }) {
 }
 
 function HandleTable({ report }: { report: HandleReport }) {
+    const expert = useExpert();
     const turn = useTurn((skip) => ({ kind: 'handles', skip }));
     const { handles } = report;
     return (
@@ -388,7 +407,9 @@ function HandleTable({ report }: { report: HandleReport }) {
                         <tbody>
                             {report.kinds.map((item) => (
                                 <tr key={item.kind}>
-                                    <th scope="row">{HANDLE_KIND[item.kind].name}</th>
+                                    <th scope="row">
+                                        <KindName kind={item.kind} expert={expert} />
+                                    </th>
                                     <td className="num">{count(item.count)}</td>
                                     <td>{HANDLE_KIND[item.kind].does}</td>
                                 </tr>
@@ -405,7 +426,13 @@ function HandleTable({ report }: { report: HandleReport }) {
                             <tr>
                                 <th scope="col">Handle</th>
                                 <th scope="col">Kind</th>
-                                <th scope="col">Object</th>
+                                {expert && <th scope="col">Object address</th>}
+                                {expert && (
+                                    <th scope="col" className="num">
+                                        Size
+                                    </th>
+                                )}
+                                <th scope="col">{expert ? 'Type' : 'Object'}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -415,20 +442,27 @@ function HandleTable({ report }: { report: HandleReport }) {
                                         {item.address}
                                     </th>
                                     <td>
-                                        {HANDLE_KIND[item.kind].name}
+                                        <KindName kind={item.kind} expert={expert} />
                                         {item.referenceCount !== null && <span className="small mute">, count {count(item.referenceCount)}</span>}
                                     </td>
+                                    {expert && <td className="mono small">{item.target?.address ?? <span className="mute">0x0</span>}</td>}
+                                    {expert && <td className="num">{item.targetSize == null ? '' : count(item.targetSize)}</td>}
                                     <td>
                                         {item.target === null ? (
                                             <span className="mute">none: its object was collected</span>
                                         ) : (
-                                            <ObjectLink address={item.target.address}>{shortName(item.target.type)}</ObjectLink>
+                                            <ObjectLink address={item.target.address}>
+                                                <TypeName type={item.target.type} />
+                                            </ObjectLink>
                                         )}
                                         {item.dependent !== null && (
                                             <span className="small">
                                                 {' '}
-                                                keeps <ObjectLink address={item.dependent.address}>{shortName(item.dependent.type)}</ObjectLink> alive while it
-                                                lives
+                                                keeps{' '}
+                                                <ObjectLink address={item.dependent.address}>
+                                                    <TypeName type={item.dependent.type} />
+                                                </ObjectLink>{' '}
+                                                alive while it lives
                                             </span>
                                         )}
                                     </td>
@@ -486,6 +520,7 @@ export function SegmentsList() {
 
 function SegmentTables({ report }: { report: SegmentReport }) {
     const expert = useExpert();
+    const size = useSize();
     const [all, setAll] = useKept('segments.all', false);
     const shown = all ? report.segments.items : report.segments.items.slice(0, SEGMENTS_SHOWN);
     return (
@@ -524,9 +559,9 @@ function SegmentTables({ report }: { report: SegmentReport }) {
                                 <tr key={item.kind}>
                                     <th scope="row">{SEGMENT_KIND[item.kind]}</th>
                                     <td className="num">{count(item.count)}</td>
-                                    <td className="num">{bytes(item.allocatedBytes)}</td>
-                                    <td className="num">{bytes(item.committedBytes)}</td>
-                                    <td className="num">{bytes(item.reservedBytes)}</td>
+                                    <td className="num">{size(item.allocatedBytes)}</td>
+                                    <td className="num">{size(item.committedBytes)}</td>
+                                    <td className="num">{size(item.reservedBytes)}</td>
                                 </tr>
                             ))}
                         </tbody>
@@ -554,7 +589,14 @@ function SegmentTables({ report }: { report: SegmentReport }) {
                                     <th scope="col" className="num">
                                         Reserved
                                     </th>
-                                    {expert && <th scope="col">Described at</th>}
+                                    {expert && (
+                                        <>
+                                            <th scope="col">Allocated to</th>
+                                            <th scope="col">Committed to</th>
+                                            <th scope="col">Reserved to</th>
+                                            <th scope="col">Described at</th>
+                                        </>
+                                    )}
                                 </tr>
                             </thead>
                             <tbody>
@@ -565,10 +607,17 @@ function SegmentTables({ report }: { report: SegmentReport }) {
                                         </th>
                                         <td className="num">{String(segment.heap)}</td>
                                         <td>{SEGMENT_KIND[segment.kind]}</td>
-                                        <td className="num">{bytes(segment.allocatedBytes)}</td>
-                                        <td className="num">{bytes(segment.committedBytes)}</td>
-                                        <td className="num">{bytes(segment.reservedBytes)}</td>
-                                        {expert && <td className="mono small">{segment.address}</td>}
+                                        <td className="num">{size(segment.allocatedBytes)}</td>
+                                        <td className="num">{size(segment.committedBytes)}</td>
+                                        <td className="num">{size(segment.reservedBytes)}</td>
+                                        {expert && (
+                                            <>
+                                                <td className="mono small">{segment.allocated}</td>
+                                                <td className="mono small">{segment.committed}</td>
+                                                <td className="mono small">{segment.reserved}</td>
+                                                <td className="mono small">{segment.address}</td>
+                                            </>
+                                        )}
                                     </tr>
                                 ))}
                             </tbody>

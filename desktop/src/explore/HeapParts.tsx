@@ -2,8 +2,8 @@ import { Button, Label, ListBox, ListBoxItem, Popover, Select, SelectValue } fro
 import { useExpert } from '../app/expert';
 import type { Generation, HeapTally, Liveness } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { Breakable } from '../report/Breakable';
-import { bytes, count, shortName } from '../report/format';
+import { bytes, count } from '../report/format';
+import { TypeName } from '../report/names';
 import { PAGE, type HeapFilter } from './explore-session';
 import { Segmented } from './graphs/ViewSwitch';
 import { PlaceLink } from './links';
@@ -23,10 +23,12 @@ export function Crumbs({ place, type }: { place: HeapPlace; type: string | null 
                     <li aria-current={place.kind === 'objects' ? 'page' : undefined}>
                         {place.kind === 'objects' ? (
                             <span className="mono">
-                                <Breakable text={shortName(type)} />
+                                <TypeName type={type} />
                             </span>
                         ) : (
-                            <PlaceLink to={typePlace(type)}>{shortName(type)}</PlaceLink>
+                            <PlaceLink to={typePlace(type)}>
+                                <TypeName type={type} />
+                            </PlaceLink>
                         )}
                     </li>
                 )}

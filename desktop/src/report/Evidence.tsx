@@ -3,7 +3,8 @@ import { Breakable } from './Breakable';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding, StackFrame } from '../host/protocol';
 import { useExpert } from '../app/expert';
-import { bytes, count, duration, hresult, isUserFrame, plural, rootKind, rootName, shortName } from './format';
+import { bytes, count, csharpNames, duration, fullNames, hresult, isUserFrame, plural, rootKind, rootName, type Names } from './format';
+import { MemberName, TypeName, useNames } from './names';
 import { methodWords } from '../explore/async-words';
 import { stepGloss } from '../explore/chains';
 import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
@@ -26,15 +27,24 @@ export interface OpenEvidence {
     readonly findingId: string | null;
 }
 
+/** A method in the view's words: in full in the expert view, otherwise as its source names it, a lambda by the method it is in. */
+const methodText = (names: Names, name: string): string => (names === fullNames ? name : methodWords(name));
+
+/** A method's name as the view writes it, as {@link methodText} does, with its full name as its title when shorter. */
+function MethodName({ name }: { name: string }) {
+    const names = useNames();
+    return names === fullNames ? <MemberName name={name} /> : <span title={name}>{methodText(names, name)}</span>;
+}
+
 /**
  * The title of a piece of evidence in the user's terms. A group of threads is named by the program's own method that
  * the threads are in, rather than by the runtime method at the top of their stack.
  */
-export function evidenceTitle(evidence: Evidence): string {
+export function evidenceTitle(evidence: Evidence, names: Names = csharpNames): string {
     if (evidence.kind === 'thread-group') {
         const user = evidence.frames.find(isUserFrame);
         if (user !== undefined) {
-            return `${plural(evidence.threads.length, 'thread')} stopped in ${methodWords(user.name)}`;
+            return `${plural(evidence.threads.length, 'thread')} stopped in ${methodText(names, user.name)}`;
         }
     }
 
@@ -46,15 +56,15 @@ export function evidenceTitle(evidence: Evidence): string {
  * called, such as "Thread.Sleep" or "Monitor.Enter". The runtime methods above that, such as a wait inside the runtime,
  * are how every blocking call ends and say nothing about which one it was.
  */
-export function whereItStopped(frames: readonly Frame[], title: string): string {
+export function whereItStopped(frames: readonly Frame[], title: string, names: Names = csharpNames): string {
     const user = frames.findIndex(isUserFrame);
     if (user < 0) {
         return `The top of the stack: ${title.replace(/^(\d+ threads?|Thread \d+) in /, '')}.`;
     }
 
     const called = frames.slice(0, user).findLast((frame) => frame.kind === 'managed');
-    const method = methodWords(frames[user]?.name ?? '');
-    return called === undefined ? `Your code at the top of the stack: ${method}.` : `Your code: ${method}, in a call to ${shortName(called.name)}.`;
+    const method = methodText(names, frames[user]?.name ?? '');
+    return called === undefined ? `Your code at the top of the stack: ${method}.` : `Your code: ${method}, in a call to ${names.member(called.name)}.`;
 }
 
 /**
@@ -124,11 +134,11 @@ export function YourLine({ evidence, lead = false }: { evidence: Of<'thread-grou
             {lead ? (
                 where === null ? (
                     <>
-                        Where in your code: {methodWords(line.frame.name)}, with no source line: {line.note}.
+                        Where in your code: <MethodName name={line.frame.name} />, with no source line: {line.note}.
                     </>
                 ) : (
                     <>
-                        Where in your code: {methodWords(line.frame.name)}, {where}.
+                        Where in your code: <MethodName name={line.frame.name} />, {where}.
                     </>
                 )
             ) : where === null ? (
@@ -189,7 +199,8 @@ export function pathDelegate(path: Of<'object-path'>): string | undefined {
 }
 
 function CodeNameLink({ code }: { code: CodeName }) {
-    const words = code.kind === 'field' ? shortName(code.name) : methodWords(code.name);
+    const names = useNames();
+    const words = code.kind === 'field' ? names.member(code.name) : methodText(names, code.name);
     const place = code.methodDesc !== null ? codePlace(code.methodDesc) : typeCodePlace(declaringType(code.name));
     const name = place === null ? <span className="mono">{words}</span> : <PlaceLink to={place}>{words}</PlaceLink>;
     return code.kind === 'field' ? <>the field {name}</> : code.kind === 'handler' ? <>the handler {name} it calls</> : name;
@@ -233,6 +244,7 @@ export function YourCode({ report, finding }: { report: AnalysisReport; finding:
 export function EvidenceDrawer({ report, open, onClose }: { report: AnalysisReport; open: OpenEvidence | null; onClose: () => void }) {
     const evidence = open === null ? undefined : report.evidence[open.evidenceId];
     const finding = open?.findingId == null ? undefined : report.findings.find((f) => f.id === open.findingId);
+    const names = useNames();
     return (
         <ModalOverlay
             className="drawer-overlay"
@@ -251,7 +263,7 @@ export function EvidenceDrawer({ report, open, onClose }: { report: AnalysisRepo
                             <div className="drawer-head">
                                 <div>
                                     {finding !== undefined && <p className="small mute">{ruleTitle(report, finding)}</p>}
-                                    <Heading slot="title">{evidenceTitle(evidence)}</Heading>
+                                    <Heading slot="title">{evidenceTitle(evidence, names)}</Heading>
                                 </div>
                                 <Button slot="close" className="react-aria-Button quiet">
                                     Close
@@ -274,6 +286,7 @@ const ruleTitle = (report: AnalysisReport, finding: Finding): string => report.r
  * the rule counted as one line each, and every other piece folded under its title, to open in place.
  */
 export function RestOfFinding({ report, finding, current }: { report: AnalysisReport; finding: Finding; current: string }) {
+    const names = useNames();
     const others = finding.evidenceIds.flatMap((id) => {
         const evidence = id === current ? undefined : report.evidence[id];
         return evidence === undefined ? [] : [{ id, evidence }];
@@ -292,7 +305,7 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
                 ({ id, evidence }) =>
                     !isLine(evidence) && (
                         <details key={id} className="more-evidence">
-                            <summary>{evidenceTitle(evidence)}</summary>
+                            <summary>{evidenceTitle(evidence, names)}</summary>
                             <EvidenceBody evidence={evidence} />
                         </details>
                     ),
@@ -382,6 +395,7 @@ export function lockSos(locks: readonly { readonly lockObject: { readonly addres
 
 export function EvidenceBody({ evidence }: { evidence: Evidence }) {
     const expert = useExpert();
+    const names = useNames();
     switch (evidence.kind) {
         case 'thread-group':
             return (
@@ -391,7 +405,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         <ThreadList threads={evidence.threads.slice(0, 40)} expert={false} />
                         {evidence.threads.length > 40 && `, and ${count(evidence.threads.length - 40)} more`}.
                     </p>
-                    <p className="small mute">{whereItStopped(evidence.frames, evidence.title)}</p>
+                    <p className="small mute">{whereItStopped(evidence.frames, evidence.title, names)}</p>
                     <YourLine evidence={evidence} />
                     {expert && (
                         <p className="small mute">
@@ -444,9 +458,9 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             return (
                                 <li key={`${step.address}-${String(i)}`}>
                                     {step.field !== null && <span className="mute">.{step.field} → </span>}
-                                    <span title={step.type}>
-                                        <ObjectLink address={step.address}>{shortName(step.type)}</ObjectLink>
-                                    </span>
+                                    <ObjectLink address={step.address}>
+                                        <TypeName type={step.type} />
+                                    </ObjectLink>
                                     {expert && <span className="small mute mono"> {step.address}</span>}
                                     {gloss !== null && <span className="small mute">: {gloss}</span>}
                                 </li>
@@ -557,8 +571,8 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             <dd>
                                 <ol className="path-steps">
                                     {evidence.recursion.map((method) => (
-                                        <li key={method} className="mono" title={method}>
-                                            <Breakable text={shortName(method)} />
+                                        <li key={method} className="mono">
+                                            <MemberName name={method} />
                                         </li>
                                     ))}
                                 </ol>
@@ -665,7 +679,7 @@ function AsyncCalls({ evidence }: { evidence: Of<'async-calls'> }) {
             <p>
                 {which} of{' '}
                 <span className="mono">
-                    <Breakable text={shortName(evidence.method)} />
+                    <MemberName name={evidence.method} />
                 </span>
                 {only === undefined ? (
                     ', each with the task it awaits.'
@@ -717,9 +731,9 @@ function AsyncCalls({ evidence }: { evidence: Of<'async-calls'> }) {
 function AwaitedTask({ task }: { task: Awaited }) {
     return (
         <>
-            <span title={task.type}>
-                <ObjectLink address={task.address}>{shortName(task.type)}</ObjectLink>
-            </span>{' '}
+            <ObjectLink address={task.address}>
+                <TypeName type={task.type} />
+            </ObjectLink>{' '}
             <span className="small mute mono">{task.address}</span>
         </>
     );
@@ -751,9 +765,9 @@ function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
                         {/* Named with its address and owner, so that the locks of a cycle, often of one type, read apart. */}
                         <p>
                             Lock on{' '}
-                            <span title={lock.lockObject.type}>
-                                <ObjectLink address={lock.lockObject.address}>{shortName(lock.lockObject.type)}</ObjectLink>
-                            </span>
+                            <ObjectLink address={lock.lockObject.address}>
+                                <TypeName type={lock.lockObject.type} />
+                            </ObjectLink>
                             <span className="small mute mono"> {lock.lockObject.address}</span>
                             {lock.owner === null ? (
                                 ', held by no live thread'
@@ -795,9 +809,9 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
         <div key={`${ex.address}-${String(i)}`} className="box">
             <h3>
                 {i > 0 && 'Inner exception: '}
-                <span title={ex.type}>
-                    <ObjectLink address={ex.address}>{shortName(ex.type)}</ObjectLink>
-                </span>
+                <ObjectLink address={ex.address}>
+                    <TypeName type={ex.type} />
+                </ObjectLink>
             </h3>
             <p>{ex.message === null ? <span className="mute">No message.</span> : `“${ex.message}”`}</p>
             <p className="small mute">
