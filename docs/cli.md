@@ -1273,7 +1273,7 @@ own libraries come from the runtime DumpMiner runs on; where its version is not
 the dump's, only the program's own frames of a rerun's exception are compared.
 What cannot be rebuilt as the dump holds it, such as operating system handles
 and addresses of the dumped process, is set to null or zero and listed in the
-report's notes. A rerun that depends on time, on other threads or on resources
+report's notes, the addresses in one note that names their types. A rerun that depends on time, on other threads or on resources
 of the dumped process, such as an `OutOfMemoryException`, may not throw again.
 
 | Option | Meaning |
