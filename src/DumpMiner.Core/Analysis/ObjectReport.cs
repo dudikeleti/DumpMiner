@@ -430,7 +430,14 @@ public enum StructNote
 /// <param name="Skip">Number of elements before the first of <see cref="Items"/>; at most <see cref="Total"/>.</param>
 /// <param name="Truncated">Whether elements follow the last of <see cref="Items"/>; false when they were withheld.</param>
 /// <param name="Items">The elements read; none when they were withheld.</param>
-public sealed record ArrayElements(string? ElementType, int Total, int Skip, bool Truncated, IReadOnlyList<ArrayElement> Items);
+public sealed record ArrayElements(string? ElementType, int Total, int Skip, bool Truncated, IReadOnlyList<ArrayElement> Items)
+{
+    /// <summary>
+    /// The method table of the element type, as dumparray prints it as the element method table: with the address of a
+    /// struct element, what dumpvc takes. Null when the dump does not describe the element type.
+    /// </summary>
+    public string? ElementMethodTable { get; init; }
+}
 
 /// <summary>An element of an array.</summary>
 public sealed record ArrayElement
@@ -447,7 +454,10 @@ public sealed record ArrayElement
     /// <summary>The name of the enum member whose value <see cref="Value"/> is; null when there is none.</summary>
     public required string? EnumMember { get; init; }
 
-    /// <summary>The address of the object a reference element references; null for other elements and for a null reference.</summary>
+    /// <summary>
+    /// The address of the object a reference element references, or where a struct element is held in the array, as
+    /// dumparray prints them; null for value elements, a null reference, and a struct element the runtime does not locate.
+    /// </summary>
     public required string? Address { get; init; }
 
     /// <summary>The type of the object a reference element references; null when there is none.</summary>

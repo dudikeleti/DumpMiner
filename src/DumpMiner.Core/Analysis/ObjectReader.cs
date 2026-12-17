@@ -147,7 +147,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             items.Add(Element(kind, elementType, index, address, checkTarget: elementType is null));
         }
 
-        return new ArrayElements(elementType?.Name, length, page.Skip, page.Truncated, items);
+        return new ArrayElements(elementType?.Name, length, page.Skip, page.Truncated, items) { ElementMethodTable = MethodTableOf(elementType) };
     }
 
     /// <summary>
@@ -186,7 +186,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 StructNote.NoFields => [],
                 _ => null,
             };
-            return new ArrayElement { Index = index, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null, Fields = fields, StructNote = note };
+            return new ArrayElement { Index = index, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = address == 0 ? null : Hex.Address(address), ObjectType = null, Fields = fields, StructNote = note };
         }
 
         (string? value, string? member) = address == 0 ? (null, null) : Value(kind, elementType, address);

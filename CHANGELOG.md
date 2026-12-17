@@ -24,6 +24,10 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   `clrmodules -v` prints them; segments show exact sizes and where each part
   ends. Type names are written in full in the expert view and as C# writes them
   in the plain view.
+- The JSON of `object` gives an array's element method table and where each
+  struct element is held, as `dumparray` prints them, and the expert view offers
+  `dumpvc` with them. The JSON of `diff` also gives its verdict with exact byte
+  counts (`exactText`), which the expert view shows.
 - An object's memory layout: the JSON of `object` says where each part of the
   object lies, from the header word in front of it, with its bytes, and the
   desktop app draws it, byte by byte, with the header word bit by bit as the

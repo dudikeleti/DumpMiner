@@ -5,6 +5,7 @@ import { plural, rootKind, rootName, type Names } from '../../report/format';
 import { ClampedMemberName, ClampedTypeName, TypeName, useNames } from '../../report/names';
 import { useExpert } from '../../app/expert';
 import { gcRootSos, Sos } from '../../report/Evidence';
+import { BreakPoint } from '../../report/Breakable';
 import { delegateRole, delegateRoles, holderOf, runtimeLabel, stepGloss } from '../chains';
 import { useExplorer, useKept } from '../context';
 import { ask, GRAPH_STEP, type Answer, type ExploreSession, type Query } from '../explore-session';
@@ -469,7 +470,7 @@ function Breakable({ text }: { text: string }) {
     const parts = text.split(/(?<=[.+<,])|(?<=\[)(?!\])/);
     return parts.map((part, i) => (
         <span key={i}>
-            {i > 0 && <wbr />}
+            {i > 0 && <BreakPoint />}
             {part}
         </span>
     ));
