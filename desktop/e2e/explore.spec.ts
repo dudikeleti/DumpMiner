@@ -20,7 +20,7 @@ import {
 } from './explorer';
 import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
 import { methodTitle } from '../src/explore/threads';
-import type { AnalysisReport, ReproduceReport } from '../src/host/protocol';
+import type { AnalysisReport, ObjectReport, ReproduceReport } from '../src/host/protocol';
 import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
 interface CliReferenceField {
@@ -654,6 +654,77 @@ test.describe('the explorer', () => {
         } finally {
             await rm(folder, { recursive: true, force: true });
         }
+    });
+
+    test("deadlock.net11.0: a lock's object in memory, byte by byte from its header word, is what the command-line tool reads, and the keyboard walks its parts", async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const locks = await cliJson<CliLocks>('locks', dump);
+        const lock = locks.locks.items[0]?.lockObject.address ?? '';
+        const [cli] = await Promise.all([cliJson<ObjectReport>('object', dump, lock), analyze(page, dump)]);
+        const layout = cli.layout;
+        expect(layout?.parts.map((p) => p.kind).slice(0, 3)).toEqual(['header-padding', 'header-word', 'method-table']);
+        expect(cli.header?.content).toBe('sync-block');
+
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(lock);
+        await page.getByRole('menuitem', { name: `Open the object at ${lock}` }).click();
+        const heap = await answered(page, 'Heap', 'object');
+        // The object opens on its details, as before: the memory layout is there for whoever asks for it.
+        await expect(heap.getByRole('radio', { name: 'Details', exact: true })).toBeChecked();
+        await expect(heap.locator('section.layout')).toHaveCount(0);
+        await choose(heap, 'Memory layout');
+        const view = heap.locator('section.layout');
+        await expect(view.getByRole('heading', { name: 'Memory layout', level: 3 })).toBeVisible();
+
+        // Every byte from the header slot, 8 bytes in front of the object, as the command-line tool read them, and each part named.
+        expect((await view.locator('.layout-byte').allTextContents()).join('')).toBe(layout?.bytes);
+        const parts = view.getByRole('listbox', { name: 'Parts of the object, in address order' }).getByRole('option');
+        await expect(parts).toHaveCount(layout?.parts.length ?? 0);
+        await expect(parts.first()).toHaveAccessibleName('Unused half of the header slot: bytes −8 to −5, 4 bytes');
+        await expect(parts.nth(3)).toHaveAccessibleName(`${layout?.parts[3]?.field ?? ''}: bytes +8 to +15, 8 bytes`);
+
+        // The header word is described first, bit by bit: this lock went to a sync block.
+        const detail = view.locator('section.layout-detail');
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText('Header word');
+        await expect(detail).toContainText(`Read lowest byte first, they are ${cli.header?.value ?? ''}:`);
+        const bits = detail.getByRole('table');
+        await expect(bits.getByRole('row', { name: /^27 / })).toContainText('Holds a hash code or a sync block index: yes.');
+        await expect(bits.getByRole('row', { name: /^25–0 / })).toContainText(`Sync block index: ${String(cli.header?.syncBlockIndex ?? '')}.`);
+
+        // The arrows walk the parts in address order; the part reached is the one described.
+        const chosen = parts.and(page.locator('[aria-selected="true"]'));
+        await chosen.focus();
+        await page.keyboard.press('ArrowDown');
+        await expect(chosen).toHaveAccessibleName('Method table pointer: bytes +0 to +7, 8 bytes');
+        await expect(chosen).toBeFocused();
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText('Method table pointer');
+        await expect(detail.getByRole('link', { name: /^Method table / })).toBeVisible();
+        await page.keyboard.press('End');
+        const last = layout?.parts.at(-1);
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText(last?.field ?? '');
+        await expect(detail).toContainText('It is a field of the struct');
+        await page.keyboard.press('Home');
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText('Unused half of the header slot');
+        // A byte pressed chooses its part.
+        await view
+            .locator('.layout-byte')
+            .nth(8 + 8)
+            .click();
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText(layout?.parts[3]?.field ?? '');
+        await expect(detail).toContainText('A reference: these 8 bytes are the address of an object stored elsewhere on the heap');
+        await expectReadsWell(page, "an object's memory layout");
+        await expectReadsWellInChosenThemes(page, "an object's memory layout");
+        await expectKeyboardReachesEverything(page);
+
+        // The expert view writes offsets as SOS does, and the address of each part.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await parts.nth(1).click();
+        await expect(detail).toContainText(`bytes −0x4 to −0x1 from the object’s address, 4 bytes, at 0x${(BigInt(lock) - 4n).toString(16)}:`);
+        await expect(bits).toContainText('BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX');
+        await expectReadsWell(page, "an object's memory layout in the expert view", ['light']);
+        await page.getByRole('button', { name: 'Expert view' }).click();
     });
 
     test("deadlock.net11.0: an object's raw bytes, as bytes and as named pointers, are the bytes the command-line tool reads and saves", async ({ page }) => {

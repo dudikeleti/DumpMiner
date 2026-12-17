@@ -148,6 +148,20 @@ public sealed class DumpDiffTests
         Assert.Equal([Widget, "Shrinking"], report.Types.Items.Select(t => t.Type));
         Assert.All(report.Types.Items, t => Assert.True(t.Growing, t.Type));
         Assert.Contains("the most, App.Widget, by 12.0 MiB and 2 objects.", report.Verdict.Text, StringComparison.Ordinal);
+        // The same sentence with exact sizes, for a viewer that shows them as SOS prints them.
+        Assert.Equal(report.Verdict.Text.Replace("12.0 MiB", "12,582,912 bytes", StringComparison.Ordinal), report.Verdict.ExactText);
+    }
+
+    [Fact]
+    public void A_verdict_without_a_size_has_no_exact_text()
+    {
+        DiffReport report = Build(
+            Census(1, (Widget, 1000, 3 * MiB)),
+            Census(1, (Widget, 2000, 2 * MiB)),
+            Census(1, (Widget, 3000, 1 * MiB)));
+
+        Assert.Contains("the most, App.Widget, by 2,000 objects.", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.Null(report.Verdict.ExactText);
     }
 
     [Fact]

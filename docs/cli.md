@@ -1365,6 +1365,28 @@ The header is the 32-bit word the runtime keeps in front of the object, as
 | `finalizerSuppressed` | `GC.SuppressFinalize` was called on the object (and not undone by `GC.ReRegisterForFinalize`): its finalizer will not run. |
 | `monitor` | The thread that holds the object's monitor (`lock`, `Monitor.Enter`): its managed thread ID, the thread, how many times it entered without leaving (`acquisitions`, 1 for once), and on .NET 11 the `System.Threading.Lock` that implements a monitor that outgrew the header. Null when no thread holds it. |
 
+`layout` says where each part of the object lies in memory, from the header
+slot in front of it, as the memory layout of the desktop app draws it. Each of
+its `parts` has an `offset` from the object's address (negative for the
+header), a `size` in bytes and a `kind`: `header-padding` (on 64-bit, the 4
+bytes of the header slot that the header word leaves unused), `header-word`,
+`method-table`, `field` (named as in `fields`, so a struct held inline is each of
+its fields, `Balance._flags`), `unlisted-struct` (a struct whose fields are not
+listed, up to the next field), `padding` (bytes nothing uses), for an array
+`array-length`, `array-bounds` (a multidimensional array's lengths, then its
+lower bounds; `count` is its rank) and `elements` (`count` of them), and for a
+string `string-length`, `characters` (`count` of them, UTF-16) and `terminator`.
+`pointerSize` is 4 or 8, `boxed` says that the object is a boxed struct, and
+`headerWord` says where the runtime keeps a thin lock in the header word:
+`wide` for .NET 7 and later (the owner's managed thread ID in bits 0-15, the
+recursion level in bits 16-21), `narrow` for .NET Core up to 6 (bits 0-9 and
+10-15; .NET Core 1.0 to 2.2 also kept an app domain index in bits 16-26), and
+`narrow-with-app-domain` for .NET Framework. `bytes` are the object's bytes
+from the header slot, as hexadecimal, at most 512 of them; null when the dump
+lacks them. The corpus tests check on every dump that the parts cover each
+object's bytes once, in order, that the fields are where `fields` puts them,
+and that `bytes` are the bytes the dump holds there.
+
 With `--retained`, the report also says what the object keeps alive by itself:
 the bytes and the number of objects the garbage collector would free if nothing
 referenced it, and what keeps it alive: the nearest object that every path from a

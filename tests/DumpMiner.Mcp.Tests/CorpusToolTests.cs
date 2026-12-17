@@ -27,7 +27,7 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
     public static TheoryData<string> Cases()
     {
         var data = new TheoryData<string>();
-        foreach (string dump in CorpusDumps())
+        foreach (string dump in CorpusPart.Of(CorpusDumps()))
         {
             data.Add(Path.GetFileName(Path.GetDirectoryName(dump))!);
         }
@@ -795,6 +795,13 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             JsonSerializer.Serialize(redactor.Elements(report.Elements)?.Items ?? [], AnalysisJsonContext.Default.IReadOnlyListArrayElement),
             JsonSerializer.Serialize<IReadOnlyList<ArrayElement>>(elements, AnalysisJsonContext.Default.IReadOnlyListArrayElement));
         Assert.Equal(redactor.Text(report.Text), lastPage.GetProperty("text").Deserialize(AnalysisJsonContext.Default.StringText));
+        // The layout's parts as the command line lays them out, its bytes withheld.
+        ObjectLayout? layout = lastPage.GetProperty("layout").Deserialize(AnalysisJsonContext.Default.ObjectLayout);
+        Assert.NotNull(layout);
+        Assert.Equal(report.Layout!.Parts, layout.Parts);
+        Assert.Equal((report.Layout.PointerSize, report.Layout.Boxed, report.Layout.HeaderWord), (layout.PointerSize, layout.Boxed, layout.HeaderWord));
+        Assert.Equal(redactor.Layout(report.Layout)?.Bytes, layout.Bytes);
+        Assert.Null(layout.Bytes);
         Assert.Equal(redactor.Redactions.ObjectContents, lastPage.GetProperty("redactions").GetProperty("objectContents").GetInt32());
     }
 

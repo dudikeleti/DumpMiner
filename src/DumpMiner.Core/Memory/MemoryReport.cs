@@ -59,6 +59,13 @@ public sealed record MemoryReport
     /// </summary>
     public required IReadOnlyList<MemoryCategoryNode> Categories { get; init; }
 
+    /// <summary>
+    /// The native memory that nothing accounts for as a share of the process's private memory, as DM0200 measures both
+    /// and its finding gives it; null when the report is partial. It differs from the share <c>native-unclaimed</c>
+    /// takes of <see cref="MemoryTotals.CommittedBytes"/>.
+    /// </summary>
+    public required NativeShare? NativeShare { get; init; }
+
     /// <summary>How long the measurement took. Not deterministic: ignore it when comparing reports.</summary>
     public required MemoryTiming Timing { get; init; }
 }
@@ -85,6 +92,26 @@ public sealed record MemoryTotals
     /// which pages were resident, so resident memory has no categories.
     /// </summary>
     public required ulong? ResidentBytes { get; init; }
+}
+
+/// <summary>The native memory that nothing accounts for as a share of the process's private memory, as DM0200 measures it.</summary>
+public sealed record NativeShare
+{
+    /// <summary>
+    /// The native memory counted: on Windows the bytes of <c>native-unclaimed</c>, which the system charges whether or
+    /// not they were written; on Linux and macOS its <c>writtenBytes</c>, because those systems back a page with memory
+    /// only once it is written.
+    /// </summary>
+    public required ulong NativeBytes { get; init; }
+
+    /// <summary>
+    /// The private memory it is a share of: <see cref="MemoryTotals.PrivateBytes"/>, less on Linux and macOS the pages
+    /// of <c>native-unclaimed</c> that hold no data or that the dump lacks.
+    /// </summary>
+    public required ulong PrivateBytes { get; init; }
+
+    /// <summary><see cref="NativeBytes"/> as a whole percent of <see cref="PrivateBytes"/>, rounded down.</summary>
+    public required int Percent { get; init; }
 }
 
 /// <summary>The process's memory counters as the operating system reported them when the dump was written.</summary>

@@ -9,7 +9,7 @@ import { EvidenceDrawer, evidenceTitle, hasBody, YourCode, YourLine, type OpenEv
 import { useNames } from './names';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help, plainHelp } from './Help';
-import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
+import { bytes, count, duration, exactBytes, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText, VERDICT_ADVISES } from './reasons';
 import { Breakable, NameBreaks } from './Breakable';
@@ -252,14 +252,27 @@ function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Find
  * dots, never inside a word.
  */
 export function Message({ report, finding, onOpen }: { report: AnalysisReport; finding: Finding; onOpen: Open }) {
+    const expert = useExpert();
     return messageSegments(finding).map((segment, i) => {
         const evidenceId = segment.argument?.evidenceId;
+        const text = expert ? exactSize(report, evidenceId, segment.text) : segment.text;
         return evidenceId == null || !opens(report, evidenceId) ? (
-            <NameBreaks key={i} text={segment.text} />
+            <NameBreaks key={i} text={text} />
         ) : (
-            <Claim key={i} text={segment.text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />
+            <Claim key={i} text={text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />
         );
     });
+}
+
+/**
+ * A size the sentence gives rounded, exact for the expert view, as SOS prints sizes: when the evidence it cites counts
+ * bytes, and the sentence's text is that count rounded. Any other text stays as the report wrote it.
+ */
+function exactSize(report: AnalysisReport, evidenceId: string | null | undefined, text: string): string {
+    const evidence = evidenceId == null ? undefined : report.evidence[evidenceId];
+    return evidence?.kind === 'counter' && evidence.unit === 'bytes' && text.replace(/\s/g, ' ') === bytes(evidence.value).replace(/\s/g, ' ')
+        ? exactBytes(evidence.value)
+        : text;
 }
 
 /** Whether a claim's evidence has more to show than the claim: a count that the sentence already states has not. */
