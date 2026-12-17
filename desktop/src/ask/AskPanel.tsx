@@ -79,7 +79,7 @@ export function AskPanel({
 }) {
     const state = useSyncExternalStore(session?.subscribe ?? nothing, session?.getSnapshot ?? (() => NO_STATE), session?.getSnapshot ?? (() => NO_STATE));
     const settings = useAiSettings();
-    const problem = settings.on ? settingsProblem(settings) : 'Turn on AI help and choose a model first.';
+    const problem = settings.on ? settingsProblem(settings) : OFF;
     const reach = useAiState(settings);
     // A model that did not answer may have been started since: the panel asks again when it opens.
     useEffect(() => {
@@ -141,7 +141,11 @@ export function AskPanel({
                         <Composer session={session} state={state} settings={settings} about={about} onAbout={setAbout} input={input} words={words} />
                     ) : (
                         <div className="box">
-                            <p>A language model answers questions about this dump by reading it with DumpMiner&apos;s own tools, as you would. {problem}</p>
+                            {/* Ask AI needs AI help: with it off, that comes first. */}
+                            <p>
+                                {problem === OFF ? <strong>{OFF} </strong> : null}A language model answers questions about this dump by reading it with
+                                DumpMiner&apos;s own tools, as you would. {problem === OFF ? 'Turn it on and choose a model first.' : problem}
+                            </p>
                             <Button onPress={() => showAiSettings(true)}>Set up AI help</Button>
                         </div>
                     )}
@@ -172,6 +176,9 @@ function findingTitle(report: AnalysisReport | null, findingId: string): string 
     const finding = report?.findings.find((f) => f.id === findingId);
     return finding === undefined ? undefined : (report?.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? undefined);
 }
+
+/** What the Ask AI panel says first while AI help is off. */
+const OFF = 'AI help is off.';
 
 /** What the check found when the place did not answer or lacked what it needs, which may have changed since. */
 const UNANSWERED: readonly string[] = ['not answering', 'no key', 'no model'];
