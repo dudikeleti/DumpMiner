@@ -454,7 +454,7 @@ function KnownRows({ struct, holder, module }: { struct: KnownStruct; holder: In
                         <td colSpan={2} />
                     ) : (
                         <>
-                            <td className="mono small">{holder.typeMethodTable ?? ''}</td>
+                            <td className="mono small">{holder.typeMethodTable !== null && <MethodTableLink methodTable={holder.typeMethodTable} />}</td>
                             <td className="mono small">{holder.token ?? ''}</td>
                         </>
                     ))}
