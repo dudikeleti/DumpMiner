@@ -242,20 +242,26 @@ export function helpOf(
  * The sentences a check shows under its title: the sentence of each finding it reports, and, when it only cites what
  * another check already reports, its own note. The page shows no finding ids, so the note names each cited finding by
  * the title of the check that reports it (an id inside a dotted name is a name), and the cited finding's sentence is
- * not repeated.
+ * not repeated. `text` and `message` give the finding sentences and the note in the form the view shows.
  */
-export function checkSentences(run: RuleRun, findings: readonly Finding[], titleOf: (ruleId: string) => string | undefined): string[] {
+export function checkSentences(
+    run: RuleRun,
+    findings: readonly Finding[],
+    titleOf: (ruleId: string) => string | undefined,
+    text: (finding: Finding) => string = (f) => f.message.text,
+    message: string | null = run.message,
+): string[] {
     const cited = findings.filter((f) => f.ruleId !== run.ruleId);
-    if (cited.length === 0 || !run.message) {
-        return findings.map((f) => f.message.text);
+    if (cited.length === 0 || !message) {
+        return findings.map(text);
     }
 
     const titles = new Map(cited.map((f) => [f.id, titleOf(f.ruleId)]));
-    const note = run.message.replace(/(?<![\w.])F\d+(?![\w.])/g, (id) => {
+    const note = message.replace(/(?<![\w.])F\d+(?![\w.])/g, (id) => {
         const title = titles.get(id);
         return title === undefined ? id : `the check “${title}”`;
     });
-    return [...findings.filter((f) => f.ruleId === run.ruleId).map((f) => f.message.text), note];
+    return [...findings.filter((f) => f.ruleId === run.ruleId).map(text), note];
 }
 
 export const outcomeLabel = (outcome: RuleRun['outcome']): string => OUTCOME[outcome] ?? outcome;

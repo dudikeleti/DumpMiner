@@ -36,8 +36,15 @@ interface CliReport {
     status: string;
     verdict: { kind: string; text: string };
     rules: { ruleId: string; outcome: string; reasonCode?: string | null; message: string | null; findingIds: string[] }[];
-    findings: { id: string; ruleId: string; role: string; message: { text: string }; doubt?: string | null }[];
+    findings: {
+        id: string;
+        ruleId: string;
+        role: string;
+        message: { text: string; arguments: { text: string; evidenceId: string | null }[] };
+        doubt?: string | null;
+    }[];
     links: { from: string; to: string; relation: string }[];
+    evidence: Record<string, { kind: string; title: string; unit?: string; value?: number; exactTitle?: string | null }>;
 }
 
 /** The command-line tool's report on the same dump, which the page must show. */
@@ -1212,6 +1219,30 @@ test.describe('on the corpus', () => {
         await expect(page.locator('.checks li[data-rule="DM0102"] .found-text')).toHaveText([
             (root?.message ?? '').replace(`which ${leak?.id} `, 'which the check “Event subscribers kept alive only by the event” '),
         ]);
+
+        // The expert view says each size of the finding to the byte, as SOS prints sizes, wherever the page repeats it.
+        const exactSentence = (leak?.message.arguments ?? []).reduce((text, argument) => {
+            const cited = argument.evidenceId === null ? undefined : expected.evidence[argument.evidenceId];
+            return cited?.kind === 'counter' && cited.unit === 'bytes'
+                ? text.replace(argument.text, `${(cited.value ?? 0).toLocaleString('en-US')}\u00a0bytes`)
+                : text;
+        }, leak?.message.text ?? '');
+        const kept = Object.values(expected.evidence).find((e) => e.kind === 'counter' && e.unit === 'bytes' && e.exactTitle != null);
+        expect(exactSentence).not.toBe(leak?.message.text);
+        expect(kept?.exactTitle).toMatch(/\d{1,3}(,\d{3})+ bytes/);
+        const expertView = page.getByRole('button', { name: 'Expert view' });
+        await expertView.click();
+        await expect(page.locator('p.sentence')).toContainText(exactSentence);
+        await expect(page.locator('.checks li[data-rule="DM0100"] .found-text')).toHaveText([exactSentence]);
+        await page
+            .getByRole('button', { name: /^Show the evidence/ })
+            .first()
+            .click();
+        const rest = page.getByRole('dialog').locator('.rest-of-finding');
+        await expect(rest).toContainText(`${kept?.exactTitle ?? ''}.`);
+        await expect(rest).not.toContainText('MiB');
+        await page.keyboard.press('Escape');
+        await expertView.click();
     });
 
     test('dictionary-cache.net11.0: the memory view shows where the memory goes and what keeps it, as the command-line tool does', async ({ page }) => {
@@ -1249,7 +1280,7 @@ test.describe('on the corpus', () => {
         await native.click();
         await expect(native).toHaveAttribute('aria-expanded', 'true');
         await expect(stored.locator(`#${(await native.getAttribute('aria-controls')) ?? ''}`)).toContainText(
-            'What is left of the committed memory once every category above took its part.',
+            "What is left of the committed memory once every other category, in the legend's order, took its part.",
         );
         const heap = stored.getByRole('button', { name: '.NET objects (the managed heap)', exact: true });
         await heap.click();

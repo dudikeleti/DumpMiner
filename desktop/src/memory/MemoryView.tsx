@@ -237,11 +237,14 @@ function StoredComposition({ report }: { report: MemoryReport }) {
                                                 <span>
                                                     {hasHelp(id) ? (
                                                         <Button
-                                                            className="react-aria-Button link"
+                                                            className="react-aria-Button link toggle"
                                                             aria-expanded={explained}
                                                             {...(explained ? { 'aria-controls': `memory-help-${id}` } : {})}
                                                             onPress={() => toggle(id)}
                                                         >
+                                                            <span className="twisty" aria-hidden="true">
+                                                                ▸
+                                                            </span>{' '}
                                                             {categoryLabel(id)}
                                                         </Button>
                                                     ) : (
@@ -272,7 +275,7 @@ function StoredComposition({ report }: { report: MemoryReport }) {
             </div>
             <ul className="plain small mute column-legend">
                 <li>
-                    <b>Category</b>: press a name for what it counts, how DumpMiner measured it, and where SOS and the other views show it. Each byte counts
+                    <b>Category</b>: open a name for what it counts, how DumpMiner measured it, and where SOS and the other views show it. Each byte counts
                     once, in the first category that claims it, in this order: the GC&apos;s memory, the runtime&apos;s heaps, thread stacks, images, mapped
                     files; native memory nothing else accounts for is what is left.
                 </li>

@@ -700,6 +700,13 @@
                 ],
                 "x-dumpminer-open": true
               },
+              "exactTitle": {
+                "description": "The title with each size it states to the byte, as SOS prints sizes, for a viewer that shows sizes so; null when the title states no size.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "objects": {
                 "description": "The objects the counter counts, the first 20 by address; null when it counts no objects or the rule keeps none.",
                 "type": [
@@ -732,6 +739,7 @@
               "name",
               "value",
               "unit",
+              "exactTitle",
               "objects"
             ]
           },

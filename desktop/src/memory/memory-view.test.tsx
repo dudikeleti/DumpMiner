@@ -64,7 +64,7 @@ describe('Composition', () => {
             expect(text).toContain("Read from the dump's elf-core: committed 389,849,088\u00a0bytes, private 327,614,464, reserved –, resident –.");
             expect(text).toContain('DM0200 counts 270,348,288\u00a0bytes of native memory, 83% of 324,935,680\u00a0bytes of private memory.');
             expect(text).toContain('Native memory nothing else accounts for native-unclaimed273,027,072––270,348,2880');
-            expect(text).toContain('└.NET assemblies managed-images');
+            expect(text).toContain('└▸ .NET assemblies managed-images');
             expect(text).toContain('maddress -summaryeeheap -gc');
         } finally {
             setExpert(false);
@@ -77,7 +77,9 @@ describe('Composition', () => {
             const markup = renderToStaticMarkup(<Composition report={memory()} />);
             // Each name is a button that shows its explanation under its row; none is open at first.
             const buttons = [
-                ...markup.matchAll(/<button[^>]*aria-expanded="false"[^>]*>([^<]+)<\/button> <span class="mono mute nowrap">([a-z0-9-]+)<\/span>/g),
+                ...markup.matchAll(
+                    /<button class="react-aria-Button link toggle"[^>]*aria-expanded="false"[^>]*><span class="twisty" aria-hidden="true">▸<\/span> ([^<]+)<\/button> <span class="mono mute nowrap">([a-z0-9-]+)<\/span>/g,
+                ),
             ];
             expect(buttons.map(([, label, id]) => `${id ?? ''}: ${label ?? ''}`)).toContain('native-unclaimed: Native memory nothing else accounts for');
             expect(buttons).toHaveLength(memory().categories.reduce((sum, c) => sum + 1 + c.children.length, 0));

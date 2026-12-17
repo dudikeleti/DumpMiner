@@ -112,22 +112,24 @@ internal sealed class NativeMemoryRule : IRule
         switch (Decide(native, missing, privateBytes))
         {
             case null:
-                return new Inconclusive(OutcomeReason.MemoryNotInDump, string.Create(
+                string Lacks(Func<long, string> size) => string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Nothing else holds {Bytes((long)native)} of {measure} native memory, {share} of the {Bytes((long)privateBytes)} private memory, and the dump lacks {Bytes((long)missing)} more of it; if enough of those pages hold data, they make a finding."));
+                    $"Nothing else holds {size((long)native)} of {measure} native memory, {share} of the {size((long)privateBytes)} private memory, and the dump lacks {size((long)missing)} more of it; if enough of those pages hold data, they make a finding.");
+                return new Inconclusive(OutcomeReason.MemoryNotInDump, Lacks(Bytes)) { ExactReason = Lacks(ExactBytes) };
             case false:
-                string notCounted = missing > 0 ? $", not counting {Bytes((long)missing)} of it that the dump lacks" : "";
                 string evenIf = missing > 0 ? ", even if those pages hold data" : "";
-                return new RuledOut(string.Create(
+                string TooLittle(Func<long, string> size) => string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Nothing else holds {Bytes((long)native)} of {measure} native memory, {share} of the {Bytes((long)privateBytes)} private memory{notCounted}; a finding needs at least {Bytes((long)MinBytes)} and {MinPercent}% of it{evenIf}."));
+                    $"Nothing else holds {size((long)native)} of {measure} native memory, {share} of the {size((long)privateBytes)} private memory{(missing > 0 ? $", not counting {size((long)missing)} of it that the dump lacks" : "")}; a finding needs at least {size((long)MinBytes)} and {MinPercent}% of it{evenIf}.");
+                return new RuledOut(TooLittle(Bytes)) { ExactReason = TooLittle(ExactBytes) };
         }
 
-        string lacking = missing > 0 ? $"; the dump lacks {Bytes((long)missing)} more of it, which may hold data" : "";
+        string Lacking(Func<long, string> size) => missing > 0 ? $"; the dump lacks {size((long)missing)} more of it, which may hold data" : "";
         long managed = (long)(report.Categories.FirstOrDefault(static c => c.Category == MemoryCategory.ManagedHeap)?.Bytes ?? 0);
         string nativeId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"{Bytes((long)native)} of {measure} native memory belongs to no managed heap, runtime heap, thread stack, image or mapped file{lacking}",
+            Title = $"{Bytes((long)native)} of {measure} native memory belongs to no managed heap, runtime heap, thread stack, image or mapped file{Lacking(Bytes)}",
+            ExactTitle = $"{ExactBytes((long)native)} of {measure} native memory belongs to no managed heap, runtime heap, thread stack, image or mapped file{Lacking(ExactBytes)}",
             Name = "unclaimed-native-bytes",
             Value = (long)native,
             Unit = CounterUnit.Bytes,
@@ -135,6 +137,7 @@ internal sealed class NativeMemoryRule : IRule
         string shareId = context.AddEvidence(new CounterEvidence
         {
             Title = $"It is {share} of the {Bytes((long)privateBytes)} private memory",
+            ExactTitle = $"It is {share} of the {ExactBytes((long)privateBytes)} private memory",
             Name = "share-of-private-memory",
             Value = nativeShare.Percent,
             Unit = CounterUnit.Percent,
@@ -142,6 +145,7 @@ internal sealed class NativeMemoryRule : IRule
         string managedId = context.AddEvidence(new CounterEvidence
         {
             Title = $"The managed heap is {Bytes(managed)}",
+            ExactTitle = $"The managed heap is {ExactBytes(managed)}",
             Name = "managed-heap-bytes",
             Value = managed,
             Unit = CounterUnit.Bytes,
@@ -149,6 +153,7 @@ internal sealed class NativeMemoryRule : IRule
         string largestId = context.AddEvidence(new CounterEvidence
         {
             Title = $"The contiguous block with the most of it holds {Bytes((long)largestBytes)}, at {Hex.Address(largest.Start)}",
+            ExactTitle = $"The contiguous block with the most of it holds {ExactBytes((long)largestBytes)}, at {Hex.Address(largest.Start)}",
             Name = "largest-unclaimed-block-bytes",
             Value = (long)largestBytes,
             Unit = CounterUnit.Bytes,

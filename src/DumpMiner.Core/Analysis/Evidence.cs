@@ -278,6 +278,12 @@ public sealed record CounterEvidence : Evidence
     public required CounterUnit Unit { get; init; }
 
     /// <summary>
+    /// The title with each size it states to the byte, as SOS prints sizes, for a viewer that shows sizes so; null when
+    /// the title states no size.
+    /// </summary>
+    public string? ExactTitle { get; init; }
+
+    /// <summary>
     /// The objects the counter counts, the first 20 by address; null when it counts no objects or the
     /// rule keeps none.
     /// </summary>

@@ -219,6 +219,10 @@ the caller did not select, such as with `--rule`, are left out.
 | `skipped` | The rule was not run: its cost is above the limit the caller set, or no runtime in the dump could be opened. |
 | `cancelled` | The analysis stopped before the rule finished: the caller cancelled it, or `reasonCode` says why. |
 
+A `message` rounds the sizes it states, as findings do; `exactMessage` is the
+same sentence with each size to the byte, and `null` when the message states no
+size. A `counter`'s `title` and `exactTitle` are the same pair.
+
 `reasonCode` gives the cause for programs. It is `null` for `found`,
 `ruled-out` and `not-applicable`, and for a `failed` or `cancelled` rule unless
 it gives the cause: `null` on a `failed` rule means the rule threw, and on a
@@ -397,6 +401,10 @@ installed version. In .NET, `PublishedSchema` opens them.
   native memory nothing else accounts for as a share of the process's private
   memory, as DM0200 measures both and its finding gives it; null when the report
   is partial.
+- `counter` evidence gives `exactTitle`, and each rule run `exactMessage`: the
+  title or the sentence with each size it states to the byte, as SOS prints
+  sizes (`84,320,000 bytes` for `80.4 MiB`), and otherwise the same; null when it
+  states no size. The desktop app's expert view shows them.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2
