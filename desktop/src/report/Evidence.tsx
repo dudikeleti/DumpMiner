@@ -377,11 +377,12 @@ export const hasBody = (evidence: Evidence): boolean =>
 
 /**
  * Whether a counter's title states its value: the value as a whole, not as part of another number, so that "the last
- * 200 changes" does not state a value of 2.
+ * 200 changes" does not state a value of 2. The engine joins a number and its unit with a plain space, the app with a
+ * no-break space, so any space matches any other.
  */
 export function statesValue(evidence: Of<'counter'>): boolean {
-    const value = counterValue(evidence);
-    const { title } = evidence;
+    const value = counterValue(evidence).replace(/\s/gu, ' ');
+    const title = evidence.title.replace(/\s/gu, ' ');
     // A digit, or a separator between digits, joins the text next to the value into a longer number.
     const digit = (at: number) => /\d/u.test(title[at] ?? '');
     const joins = (at: number, step: number) => digit(at) || (/[.,]/u.test(title[at] ?? '') && digit(at + step)) || title[at] === '%';
