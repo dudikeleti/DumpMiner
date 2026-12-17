@@ -147,8 +147,8 @@ public sealed class AnalysisRunner
     {
         using var deadline = new AnalysisDeadline(options.TimeLimit, _time, cancellationToken);
         using AnalysisState? state = session.Runtime is not { } runtime ? null
-            : heap is null ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap, Session = session }
-            : new AnalysisState(session.Summary, runtime, heap, deadline.Token) { MemoryMap = session.MemoryMap, Session = session };
+            : heap is null ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap, Session = session, MaxCost = options.MaxCost }
+            : new AnalysisState(session.Summary, runtime, heap, deadline.Token) { MemoryMap = session.MemoryMap, Session = session, MaxCost = options.MaxCost };
         foreach (AnalysisUpdate update in Execute(session.Summary, state, options, _time.GetTimestamp(), openMs: 0, deadline))
         {
             yield return update;
@@ -203,7 +203,7 @@ public sealed class AnalysisRunner
         double openMs = Elapsed(started);
         yield return new DumpOpened(session.Summary);
 
-        using AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap, Session = session } : null;
+        using AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap, Session = session, MaxCost = options.MaxCost } : null;
         foreach (AnalysisUpdate update in Execute(session.Summary, state, options, started, openMs, deadline))
         {
             yield return update;
