@@ -246,9 +246,11 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                     )}
                                     {ilCall !== undefined ? ` at ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}, at{' '}
                                     <span className="mono nowrap">{call.address}</span> in the native code
-                                    {ilCall !== undefined && at?.kind === 'il' && at.ilOffset !== ilCall.offset ? ` for ${ilLabel(at.ilOffset ?? 0)}` : ''}. The
-                                    stack records <span className="mono nowrap">{`${address}:`}</span> not where the thread is, but where it goes on once the
-                                    call returns.
+                                    {expert && ilCall !== undefined && at?.kind === 'il' && at.ilOffset !== ilCall.offset
+                                        ? ` for ${ilLabel(at.ilOffset ?? 0)}`
+                                        : ''}
+                                    . The stack records <span className="mono nowrap">{`${address}:`}</span> not where the thread is, but where it goes on once
+                                    the call returns.
                                 </>
                             )}
                         </dd>
