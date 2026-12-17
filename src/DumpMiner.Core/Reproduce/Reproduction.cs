@@ -71,6 +71,7 @@ internal static class Reproduction
             // program's frames are compared.
             bool sameRuntime = Version.TryParse(runtimes.Dump?.Split('-', 2)[0], out Version? dumped) && dumped.Major == Environment.Version.Major;
             List<string> notes = [.. read.Notes];
+            SortedSet<string> addressTypes = new(StringComparer.Ordinal);
             if (!sameRuntime)
             {
                 notes.Add($"The dumped process ran .NET {runtimes.Dump ?? "of an unknown version"} and the reruns ran on .NET {runtimes.Rerun}: only the program's own frames of a rerun's exception are compared with the dump's.");
@@ -139,7 +140,7 @@ internal static class Reproduction
                     continue;
                 }
 
-                (described, int[]? chosen) = Guess(described, read.State, frame, statePath, work, options, sameRuntime, notes, cancellationToken);
+                (described, int[]? chosen) = Guess(described, read.State, frame, statePath, work, options, sameRuntime, notes, addressTypes, cancellationToken);
                 if (described.Outcome == RerunOutcome.Reproduced)
                 {
                     reproduced = true;
@@ -157,6 +158,11 @@ internal static class Reproduction
             bool? fixConfirmed = options.FixedFolder is null || frames.LastOrDefault(f => f.Fixed is not null) is not { Fixed: { } outermost }
                 ? null
                 : outermost.Outcome != RerunOutcome.Reproduced;
+            if (addressTypes.Count > 0)
+            {
+                notes.Add(AddressesNote(addressTypes));
+            }
+
             bool sandboxed = sandbox.Unavailable is null;
             return new ReproduceReport
             {
@@ -189,18 +195,29 @@ internal static class Reproduction
         }
     }
 
+    /// <summary>
+    /// The values a rerun set to zero because they held an address in the dumped process, said once for every frame
+    /// and every type: native integers and pointers, such as handles, mean nothing in the rerun's process.
+    /// </summary>
+    internal static string AddressesNote(IReadOnlyCollection<string> types)
+    {
+        string listed = types.Count == 1 ? types.First() : $"{string.Join(", ", types.SkipLast(1))} and {types.Last()}";
+        return $"Values of {(types.Count == 1 ? "type" : "types")} {listed} are set to zero: they hold addresses in the dumped process, such as native handles and pointers, which mean nothing in the rerun's process. Code that uses one of them can fail in the rerun where the process did not.";
+    }
+
     private static ExceptionInfo Describe(ClrException exception) => new() { Type = exception.Type?.Name ?? "?", Message = exception.Message };
 
     // Runs the frame; where the dump does not hold some arguments, runs it with choices of their candidate objects, the
     // nearest to the frame first, until one throws the dump's exception again.
     private static (ReproducedFrame Frame, int[]? Chosen) Guess(
-        ReproducedFrame described, FrameState state, FrameStateReader.ReadFrame frame, string statePath, string work, ReproduceOptions options, bool sameRuntime, List<string> notes, CancellationToken cancellationToken)
+        ReproducedFrame described, FrameState state, FrameStateReader.ReadFrame frame, string statePath, string work, ReproduceOptions options, bool sameRuntime, List<string> notes, SortedSet<string> addressTypes, CancellationToken cancellationToken)
     {
         int[] counts = [.. frame.Arguments!.Where(a => !a.Available).Select(a => a.Candidates ?? 0)];
         if (counts.Length == 0)
         {
             (RerunOutcome outcome, string? reason, RerunThrow? thrown, RerunAttempt? attempt) = Attempt(state, frame.Index, statePath, work, options.ProgramFolder, choice: null, options, sameRuntime, cancellationToken);
             notes.AddRange(attempt?.Notes ?? []);
+            addressTypes.UnionWith(attempt?.AddressTypes ?? []);
             return (described with { Outcome = outcome, Reason = reason, Thrown = thrown }, null);
         }
 
@@ -213,6 +230,7 @@ internal static class Reproduction
             (RerunOutcome outcome, string? reason, RerunThrow? thrown, RerunAttempt? attempt) = Attempt(state, frame.Index, statePath, work, options.ProgramFolder, choice, options, sameRuntime, cancellationToken);
             tried++;
             notes.AddRange(attempt?.Notes ?? []);
+            addressTypes.UnionWith(attempt?.AddressTypes ?? []);
             nearest ??= (outcome, reason, thrown);
             if (outcome == RerunOutcome.Reproduced)
             {

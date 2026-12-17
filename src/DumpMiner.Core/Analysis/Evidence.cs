@@ -72,6 +72,53 @@ public sealed record ExceptionEvidence : Evidence
 
     /// <summary>The exception.</summary>
     public required ExceptionDetail Exception { get; init; }
+
+    /// <summary>
+    /// The catch clause whose handler the thread runs for the exception, which shows it caught; null when the dump does
+    /// not show the thread in such a handler.
+    /// </summary>
+    public CaughtBy? CaughtBy { get; init; }
+}
+
+/// <summary>
+/// The catch clause that caught an exception: the exception passed through the clause's try block, and the thread runs
+/// the clause's handler. Offsets are IL offsets in <see cref="Method"/>.
+/// </summary>
+public sealed record CaughtBy
+{
+    /// <summary>The method that holds the clause.</summary>
+    public required string Method { get; init; }
+
+    /// <summary>The full name of the type the clause catches: the exception's type or a base type of it.</summary>
+    public required string CatchType { get; init; }
+
+    /// <summary>
+    /// Where the exception passed through the method, inside the try block: the offset that the method's IL-to-native map
+    /// gives the call it came out of. The map marks where each statement starts, so this can be an instruction before the
+    /// call.
+    /// </summary>
+    public required int PassedAt { get; init; }
+
+    /// <summary>Where the try block starts.</summary>
+    public required int TryOffset { get; init; }
+
+    /// <summary>The try block's length in bytes.</summary>
+    public required int TryLength { get; init; }
+
+    /// <summary>Where the handler starts.</summary>
+    public required int HandlerOffset { get; init; }
+
+    /// <summary>The handler's length in bytes.</summary>
+    public required int HandlerLength { get; init; }
+
+    /// <summary>The offset the thread runs, inside the handler.</summary>
+    public required int RunsAt { get; init; }
+
+    /// <summary>The source line the thread runs, from the module's PDB; null when not known, and <see cref="SourceNote"/> says why.</summary>
+    public required SourceLocation? Source { get; init; }
+
+    /// <summary>Why <see cref="Source"/> is not known.</summary>
+    public required SourceNote? SourceNote { get; init; }
 }
 
 /// <summary>A managed exception object.</summary>

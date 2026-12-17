@@ -343,6 +343,19 @@ internal sealed class GroundingContext : IGrounding
         {
             JsonObject node = Node<Evidence>(evidence);
             node["exception"] = Exception(evidence.Exception);
+            // Where the exception was caught, by name and line: the try and handler offsets tell a model nothing more.
+            node.Remove("caughtBy");
+            if (evidence.CaughtBy is { } caught)
+            {
+                node["caughtBy"] = new JsonObject
+                {
+                    ["method"] = caught.Method,
+                    ["catchType"] = caught.CatchType,
+                    ["file"] = caught.Source is { } source ? Redaction.FileNameOf(source.File) : null,
+                    ["line"] = caught.Source?.Line,
+                };
+            }
+
             return node;
         }
 

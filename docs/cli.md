@@ -390,7 +390,10 @@ its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
 - The objects a frame keeps alive are the references the runtime's garbage
   collector reports for it: each in a stack slot, with the register and offset
   the slot is addressed from (`rbp-0x90`), or in a register, and whether it points
-  inside the object or pins it. A catch or finally block runs as a separate frame
+  inside the object or pins it. A reference that points inside the object, as a
+  `ref` local, an `in`, `out` or `ref` argument or a `Span<T>` does, has the
+  address it holds, read from its slot, in `interiorAddress`; a register's is
+  not read, and is null. A catch or finally block runs as a separate frame
   and reports the locals of the method it belongs to, so its slots can lie in
   that method's frame further out. An argument can lie in the caller's frame,
   where the caller passed it or, on Windows x64, where the callee stores it. A ref
@@ -1273,7 +1276,7 @@ own libraries come from the runtime DumpMiner runs on; where its version is not
 the dump's, only the program's own frames of a rerun's exception are compared.
 What cannot be rebuilt as the dump holds it, such as operating system handles
 and addresses of the dumped process, is set to null or zero and listed in the
-report's notes. A rerun that depends on time, on other threads or on resources
+report's notes, the addresses in one note that names their types. A rerun that depends on time, on other threads or on resources
 of the dumped process, such as an `OutOfMemoryException`, may not throw again.
 
 | Option | Meaning |
@@ -1725,7 +1728,8 @@ or register of the thread's frames that holds the object or an object that leads
 to it, as SOS's `gcroot` lists them, each of which `gcroot` counts as a root: the
 frame's index on the thread's [stack](#stack-dump---thread-id), its method with
 its signature, its stack pointer, the slot with the register and offset it is
-addressed from (`rbp-0x30`) or the register, the object it holds, and `length`,
+addressed from (`rbp-0x30`) or the register, the object it holds (and, for a
+reference that points inside it, the address in `interiorAddress`), and `length`,
 the objects on a shortest chain from that object to this one, both counted. The
 stack's own chain is the shortest of them. The slots are the references the
 runtime reports for the frames. The heap walk scans every word of a stack, so it

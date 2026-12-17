@@ -43,6 +43,33 @@ public sealed class McpRedactorTests
     }
 
     [Theory]
+    [InlineData(false, "Ledger.cs")]
+    [InlineData(true, "/src/Shop/Ledger.cs")]
+    public void The_source_file_of_the_catch_that_caught_an_exception_becomes_its_name_unless_paths_are_included(bool includePaths, string expected)
+    {
+        var caught = Exception with
+        {
+            CaughtBy = new CaughtBy
+            {
+                Method = "Shop.Ledger.TryTransfer",
+                CatchType = "System.InvalidOperationException",
+                PassedAt = 0x12,
+                TryOffset = 0x10,
+                TryLength = 0x08,
+                HandlerOffset = 0x18,
+                HandlerLength = 0x0c,
+                RunsAt = 0x1a,
+                Source = new SourceLocation("/src/Shop/Ledger.cs", 57, 13),
+                SourceNote = null,
+            },
+        };
+
+        var redacted = (ExceptionEvidence)new McpRedactor(includePaths, includeExceptionMessages: false).Evidence(caught, maxFrames: 2);
+
+        Assert.Equal(caught.CaughtBy with { Source = new SourceLocation(expected, 57, 13) }, redacted.CaughtBy);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void An_objects_bytes_are_withheld_from_its_layout_unless_contents_are_included_and_its_parts_stay(bool includeObjectContents)

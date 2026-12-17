@@ -347,12 +347,16 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     /// <summary>
     /// The evidence with exception messages, the message given to <c>Environment.FailFast</c> and the message the C
     /// library recorded before it aborted withheld, each stack cut to <paramref name="maxFrames"/> innermost frames, and
-    /// the source file of an await reduced to its name unless paths are included.
+    /// the source file of an await or of a catch block reduced to its name unless paths are included.
     /// </summary>
     public Evidence Evidence(Evidence evidence, int maxFrames) => evidence switch
     {
         ThreadGroupEvidence group => group with { Frames = Frames(group.Frames, maxFrames) },
-        ExceptionEvidence exception => exception with { Exception = Exception(exception.Exception, maxFrames) },
+        ExceptionEvidence exception => exception with
+        {
+            Exception = Exception(exception.Exception, maxFrames),
+            CaughtBy = exception.CaughtBy is { Source: { } source } caught && !includePaths ? caught with { Source = source with { File = Redaction.FileNameOf(source.File) } } : exception.CaughtBy,
+        },
         FatalErrorEvidence fatal when !includeExceptionMessages && (fatal.Message is not null || fatal.AbortMessage is not null) => Withheld(fatal),
         AsyncCallsEvidence calls when !includePaths => calls with { Calls = [.. calls.Calls.Select(Await)] },
         _ => evidence,

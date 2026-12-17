@@ -643,7 +643,7 @@ public sealed class McpCompatibilityTests
                             IlOffsetNote = null,
                             Source = new SourceLocation("/src/Shop/Banking/Account.cs", 28, 13),
                             SourceNote = null,
-                            Roots = [new StackRoot("0x7f3a24ffdc00", "rbp-0x30", new ObjectRef { Address = "0x7f3a29c0b088", Type = "Shop.Banking.Account" }, Interior: false, Pinned: false)],
+                            Roots = [new StackRoot("0x7f3a24ffdc00", "rbp-0x30", new ObjectRef { Address = "0x7f3a29c0b088", Type = "Shop.Banking.Account" }, Interior: false, Pinned: false, InteriorAddress: null)],
                             RootsNote = null,
                             Arguments =
                             [
@@ -959,7 +959,7 @@ public sealed class McpCompatibilityTests
                                     Method = new MethodRef { Name = "Shop.Ledger.Transfer", Signature = "Shop.Ledger.Transfer(Shop.Account, Shop.Account)", Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f2baa738bd0" },
                                     StackPointer = "0x7f1eee119b10",
                                     InstructionPointer = "0x7f2baa0b4492",
-                                    Root = new StackRoot("0x7f1eee119b80", "rbp-0x30", new ObjectRef { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false),
+                                    Root = new StackRoot("0x7f1eee119b80", "rbp-0x30", new ObjectRef { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false, InteriorAddress: null),
                                     RootsNote = null,
                                     Length = 1,
                                 },
@@ -1038,6 +1038,7 @@ public sealed class McpCompatibilityTests
                         Category(MemoryCategory.Stacks, 12_582_912, count: 24),
                         Category(MemoryCategory.MappedFiles, 0),
                     ],
+                    NativeShare = new NativeShare { NativeBytes = 52_428_800, PrivateBytes = 411_041_792, Percent = 12 },
                     Redactions = redactor.Redactions,
                     Next = [Next("get_retained", "The managed heap holds the most memory; list who keeps its objects alive.")],
                 },

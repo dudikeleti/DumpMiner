@@ -193,7 +193,7 @@ the title.
 | Kind | Content |
 |---|---|
 | `thread-group` | Threads with identical stacks, the stack, and a `stackSignature` that is the same for the same stack in another dump of the same code. A single thread's stack is a group of one. |
-| `exception` | A managed exception, its stack, inner exceptions, and the thread it was thrown on. |
+| `exception` | A managed exception, its stack, inner exceptions, and the thread it was thrown on. When the dump shows the thread running the handler of a catch clause for it, `caughtBy` gives that clause: the method, the type it catches, its try and handler ranges as IL offsets, where the exception passed through the try block (`passedAt`) and where the thread runs in the handler (`runsAt`), with that line's `source`, or a `sourceNote` that says why it is not known. |
 | `lock-table` | Locks, their owners and their waiters. `sync-block` is a monitor on .NET 10 and earlier; `threading-lock` is a `System.Threading.Lock`, which also backs `Monitor` from .NET 11. |
 | `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps: the root's kind and name (not the thread, for a stack) and the steps' types, computed as an [owner signature](retained-report.md#signatures). The stack of a thread that runs no managed code is not a root ([`stack`](cli.md#stack-dump---thread-id)). |
 | `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). A counter of objects lists them in `objects`, up to the first 20 by address, each to open or to give to SOS's `dumpobj`: the timers' objects, the unobserved faulted tasks, an event's subscribers, the objects of a type in the finalization queue and the HttpClient handlers a rule counts; `null` where the counter counts no objects. |
@@ -272,7 +272,7 @@ The verdict is built from the findings by fixed templates, never by a model.
 | `kind` | When |
 |---|---|
 | `diagnosed` | A finding with role `cause` has high confidence. When some rules did not decide, because they were `inconclusive`, `failed` or `cancelled`, the text also says how many checks did not decide and why, and, when it helps, what can decide: a dump that includes the heap, a longer time limit, or leaving out the check that stopped the engine, which it names by its title. It names the rules that failed by ID. |
-| `inconclusive` | There are findings, but no cause with high confidence. The text names the best candidate, as the likely cause when it is a cause and as the best lead otherwise, with what keeps it from being proven; when every finding has role `info`, it gives the fact worth knowing instead, as one to check, and the kind stays `inconclusive`, never `no-findings`, because a rule found something. Either way it adds the checks that did not decide, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks, which checks could not be done because they do not read the dump's runtime, or what stopped the rules, and what can decide. |
+| `inconclusive` | There are findings, but no cause with high confidence. The text names the best candidate, as the likely cause when it is a cause and as the best lead otherwise, with what keeps it from being proven; when every finding has role `info`, it gives the fact worth knowing instead, as one to check, and the kind stays `inconclusive`, never `no-findings`, because a rule found something. Either way it adds the checks that did not decide, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks, which checks could not be done because they do not read the dump's runtime, or what stopped the rules, naming the time limit when it was that, and what can decide. When what the dump lacks keeps more than half of the rules from deciding, as a minidump does, the text opens by saying that the dump cannot answer most checks, or the checks, rather than that no known problem was found. |
 | `no-findings` | No rule found its problem, and every rule that ran decided: none was `inconclusive`, `failed` or `cancelled`. Rules that are `skipped` or `not-applicable` still allow it, and the text counts them apart from the checks that ruled their problem out. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
@@ -393,6 +393,10 @@ installed version. In .NET, `PublishedSchema` opens them.
   as an exception a thread caught, what such a finding is, what to do about it
   and when it can be wrong, in the Markdown of `whatToDo`; `null` for other
   rules.
+- The memory report and the MCP server's `get_memory` give `nativeShare`: the
+  native memory nothing else accounts for as a share of the process's private
+  memory, as DM0200 measures both and its finding gives it; null when the report
+  is partial.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2

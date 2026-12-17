@@ -73,4 +73,18 @@ public sealed class NativeMemoryRuleTests
         Assert.Equal((39 * MiB, 20 * MiB, (400 - 50 - 1 - 20) * MiB), (native, missing, privateBytes));
         Assert.Equal((0x10000UL, 30 * MiB), (largest.Start, largestBytes));
     }
+
+    // The blocks of the two tests above: on Windows 110 MiB of 400; elsewhere 39 MiB of 329, 11.9%, which stays 11%.
+    [Theory]
+    [InlineData(MemoryMapKind.MinidumpMemoryInfo, 110, 400, 27)]
+    [InlineData(MemoryMapKind.ElfCore, 39, 329, 11)]
+    [InlineData(MemoryMapKind.MachOCore, 39, 329, 11)]
+    public void The_memory_report_gives_the_share_of_the_private_memory_as_the_finding_does(MemoryMapKind source, int nativeMiB, int privateMiB, int percent)
+    {
+        NativeBlock[] blocks = [new(new(0x10000, 0x10000 + (100 * MiB)), 30 * MiB, 20 * MiB), new(new(0x9000_0000, 0x9000_0000 + (10 * MiB)), 9 * MiB, 0)];
+
+        NativeShare share = NativeMemoryRule.ShareOf(blocks, 400 * MiB, source);
+
+        Assert.Equal(((ulong)nativeMiB * MiB, (ulong)privateMiB * MiB, percent), (share.NativeBytes, share.PrivateBytes, share.Percent));
+    }
 }

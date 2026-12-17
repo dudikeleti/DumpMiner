@@ -249,6 +249,11 @@
       "children": []
     }
   ],
+  "nativeShare": {
+    "nativeBytes": 270348288,
+    "privateBytes": 324935680,
+    "percent": 83
+  },
   "timing": {
     "totalMs": 901,
     "heapWalkMs": 16

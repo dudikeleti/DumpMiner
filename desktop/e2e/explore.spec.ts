@@ -93,6 +93,7 @@ interface CliMethod {
     } | null;
     disassembly: { instructions: { target: { method: { name: string; signature: string } | null } | null }[] } | null;
     ilToNative: { kind: string }[];
+    code: { kind: string; start: string }[];
     codeHeader: { gcInfo: string } | null;
     codeVersions: { holdsAddress: boolean }[] | null;
     nativeExceptionClauses: unknown[] | null;
@@ -400,6 +401,18 @@ test.describe('the explorer', () => {
         const panel = await answered(page, 'Code', 'code');
         await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
         await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+        // Where the frame is, in words: the call it waits in; its IL offset and native addresses are for the expert view.
+        const facts = panel.locator('dl.facts').first();
+        await expect(facts.locator('dt', { hasText: 'The frame' }).locator('+ dd')).toHaveText('in the call to Monitor.Enter.');
+        await expect(facts).not.toContainText(/IL_[0-9a-f]{4}|0x[0-9a-f]{6,}/);
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await expect(facts.locator('dt', { hasText: 'The frame' }).locator('+ dd')).toContainText(
+            /^in the call to System\.Threading\.Monitor\.Enter at IL_[0-9a-f]{4} in the IL, at 0x[0-9a-f]+ in the native code/,
+        );
+        await expect(facts.locator('dt', { hasText: 'Native code' }).locator('+ dd')).toContainText(
+            `at ${method.code.find((c) => c.kind === 'hot')?.start ?? ''}`,
+        );
+        await page.getByRole('button', { name: 'Expert view' }).click();
 
         // The C# comes first; without it, the IL, and the C# tab says why the decompiler could not make it.
         await answered(page, 'Code', 'code');
@@ -712,6 +725,22 @@ test.describe('the explorer', () => {
         await expect(bits).toContainText('BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX');
         await expectReadsWell(page, "an object's memory layout in the expert view", ['light']);
         await page.getByRole('button', { name: 'Expert view' }).click();
+
+        // An address inside the object, as a ref to its first field holds, opens the layout with that byte marked and its part described.
+        const inside = `0x${(BigInt(lock) + 8n).toString(16)}`;
+        const field = layout?.parts[3]?.field ?? '';
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(inside);
+        await page.getByRole('menuitem', { name: new RegExp(`^${inside}: .* into `) }).click();
+        await expect(heap.getByRole('radio', { name: 'Memory layout', exact: true })).toBeChecked();
+        await expect(view.locator('.layout-pointed')).toContainText(
+            `A reference points inside this object: +8 from its address, at ${inside}, in its field ${field}.`,
+        );
+        await expect(view.locator('.layout-byte.pointed')).toHaveCount(1);
+        await expect(view.locator('.layout-byte').nth(8 + 8)).toHaveClass(/\bpointed\b/);
+        await expect(chosen).toHaveAccessibleName(`${field}: bytes +8 to +15, 8 bytes`);
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText(field);
+        await expectReadsWell(page, "an object's memory layout at the byte a reference points to", ['light']);
     });
 
     test("deadlock.net11.0: an object's raw bytes, as bytes and as named pointers, are the bytes the command-line tool reads and saves", async ({ page }) => {
@@ -1287,7 +1316,14 @@ test.describe('the explorer', () => {
         await expect(rows).toHaveCount(cli.frames.length);
         for (const [i, frame] of cli.frames.entries()) {
             await expect(rows.nth(i).locator('div').first()).toContainText(`Frame ${String(frame.index)} ${csharpMember(frame.method.name)}`);
+            // Where the frame is in its IL, and its code's tier, are for the expert view.
+            await expect(rows.nth(i)).not.toContainText(/IL_[0-9a-f]{4}|tier/);
         }
+
+        // What the rerun set to zero is said once, as the tool says it.
+        await expect(rerun.locator('.reproduction > ul > li')).toHaveText(cli.notes);
+        await expect(rerun.getByText('set to zero')).toHaveCount(cli.notes.filter((note) => note.includes('set to zero')).length);
+        expect(cli.notes.filter((note) => note.includes('set to zero')).length).toBeLessThanOrEqual(1);
 
         await expect(rerun).toContainText(sandboxWords(cli));
         await expectAccessible(page);
@@ -1327,12 +1363,15 @@ test.describe('the explorer', () => {
             stack.frames.items.map((f) => (f.kind === 'managed' ? methodTitle(f.name, f.method?.signature ?? null, false) : f.name)),
         );
         for (const [i, frame] of stack.frames.items.entries()) {
-            // Outside the expert view a source line says where without the IL offset.
+            // Outside the expert view a frame says its source line and the call it is in, never its IL offset.
+            const callee = stack.frames.items[i - 1];
             if (frame.source !== null) {
                 await expect(frames.nth(i)).toContainText(`At line ${String(frame.source.line)} of `);
-            } else if (frame.ilOffset !== null) {
-                await expect(frames.nth(i)).toContainText(`In the code for IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
+            } else if (frame.kind === 'managed' && callee?.kind === 'managed') {
+                await expect(frames.nth(i)).toContainText(`its call to ${csharpMember(callee.name)}`);
             }
+
+            await expect(frames.nth(i)).not.toContainText(/IL_[0-9a-f]{4}/);
         }
 
         // Each frame's arguments and locals, with the tool's values where it stands.

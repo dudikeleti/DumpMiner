@@ -100,6 +100,31 @@ public sealed class VerdictBuilderTests
             verdict.Text);
     }
 
+    [Theory]
+    [InlineData(30 * 60, "30 minutes")]
+    [InlineData(2 * 60 * 60, "2 hours")]
+    [InlineData(1, "1 second")]
+    [InlineData(90, "90 seconds")]
+    public void A_verdict_names_the_time_limit_the_checks_ran_past(int seconds, string limit)
+    {
+        var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Cancelled, OutcomeReason.TimeLimit)], OneRuntime, TimeSpan.FromSeconds(seconds));
+
+        Assert.Contains($"because the analysis ran past its time limit of {limit}.", verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_dump_that_keeps_most_checks_from_deciding_says_so_first_instead_of_that_no_problem_was_found()
+    {
+        var verdict = VerdictBuilder.Build(
+            [],
+            [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump), Run(RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump)],
+            OneRuntime);
+        var few = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(RuleOutcome.RuledOut), Run(RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump)], OneRuntime);
+
+        Assert.StartsWith("Inconclusive. This dump cannot answer most checks: 2 of 3 checks could not decide, so their problems may be present", verdict.Text, StringComparison.Ordinal);
+        Assert.StartsWith("Inconclusive. No known problem was found, but 1 of 3 checks could not decide", few.Text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Checks_that_do_not_read_the_runtime_make_the_verdict_inconclusive_and_say_that_they_could_not_be_done()
     {

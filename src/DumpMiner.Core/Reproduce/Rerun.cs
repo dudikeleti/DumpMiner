@@ -28,6 +28,7 @@ internal sealed class Rerun
     private readonly ProgramContext _context;
     private readonly TypeNames _types;
     private readonly List<string> _notes = [];
+    private readonly HashSet<string> _addresses = [];
 
     private Rerun(FrameState state, string? programFolder)
     {
@@ -196,7 +197,7 @@ internal sealed class Rerun
     }
 
     private RerunAttempt Attempt(AttemptOutcome outcome, string? reason) =>
-        new() { Outcome = outcome, Reason = reason, Runtime = Environment.Version.ToString(), Notes = _notes };
+        new() { Outcome = outcome, Reason = reason, Runtime = Environment.Version.ToString(), Notes = _notes, AddressTypes = [.. _addresses] };
 
     private Dictionary<string, object?> Rebuild()
     {
@@ -397,7 +398,7 @@ internal sealed class Rerun
             // Native integers and pointers are addresses in the dumped process, which mean nothing in this one.
             if (bits != 0)
             {
-                _notes.Add($"A value of type {type.Name} is an address in the dumped process; it is set to zero.");
+                _addresses.Add(type.Name);
             }
 
             return type.IsValueType ? RuntimeHelpers.GetUninitializedObject(primitive) : null;
@@ -747,6 +748,9 @@ internal sealed record RerunAttempt
     public required string Runtime { get; init; }
 
     public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>The types of the values that held an address in the dumped process and were set to zero.</summary>
+    public IReadOnlyList<string> AddressTypes { get; init; } = [];
 }
 
 /// <summary>A frame of the exception a rerun threw.</summary>

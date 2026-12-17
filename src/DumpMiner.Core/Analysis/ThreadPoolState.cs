@@ -691,7 +691,7 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
             }
 
             declared ??= Declared(session, type);
-            if (slot.Token is { } token && declared.TryGetValue(token, out string? name) && OfModule(session, type, slot, token))
+            if (slot.Token is { } token && declared.TryGetValue(token, out string? name) && OfModule(session, type, slot, token, name))
             {
                 named.Add(token);
                 yield return new TypeMethod(name, null, UnreadMethod(type, name, slot.Name, token, slot.MethodDesc), slot.Entry);
@@ -710,9 +710,15 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
     }
 
     // The runtime gives no module for a method it cannot describe, which is why ClrMD cannot read it, as for one that never
-    // ran; the module's map of its definitions then says whether the token names the slot's method there.
-    private static bool OfModule(DumpSession session, ClrType type, DacSlot slot, uint token) =>
-        slot.Module == type.Module.Address || (slot.Module == 0 && session.Dac?.MappedMethodDesc(type.Module.Address, token) == slot.MethodDesc);
+    // ran. The module's map of its definitions then says whether the token names the slot's method there. A method can have
+    // more than one descriptor under one token, of which the map gives one: a value type's virtual slot holds the unboxing
+    // stub of its method, and .NET 11 makes two of an async method. For another, the runtime's own name of the slot's
+    // method says whether the type declares it.
+    private static bool OfModule(DumpSession session, ClrType type, DacSlot slot, uint token, string name) =>
+        slot.Module == type.Module.Address
+        || (slot.Module == 0 && session.Dac is { } dac
+            && (dac.MappedMethodDesc(type.Module.Address, token) == slot.MethodDesc
+                || (type.Name is { } typeName && slot.Name?.StartsWith($"{typeName}.{name}(", StringComparison.Ordinal) == true)));
 
     private static MethodRef UnreadMethod(ClrType type, string name, string? signature, uint token, ulong methodDesc) => new()
     {
