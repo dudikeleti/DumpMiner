@@ -199,12 +199,12 @@ public sealed class MemoryCompositionTests
         Assert.InRange(Assert.Single(leaked.Select(static a => a.Range.Length).Distinct()), (ulong)bufferBytes + header, (ulong)bufferBytes + header + 4096);
         Assert.True(scan.Complete);
 
-        // Every allocation called lost is a leaked buffer. A word elsewhere can still point into a buffer, as three words
-        // of one value in another native block do on Linux: a scan cannot tell such a word from a pointer, so some
-        // buffers can stay unnamed (up to 2 of 64 in the runs measured, on Linux and Windows).
+        // Every allocation called lost is a leaked buffer, and a buffer is called lost unless a word the scan counts points
+        // to its start. The scenario keeps no such word, but native memory can hold a value that falls there by chance,
+        // which no scan can tell from a pointer: so the buffers kept are exactly those a search of the dump finds one for.
         ulong[] lost = [.. scan.Allocations.Where((a, i) => a.HandedOut && scan.References[i].Words == 0).Select(static a => a.Range.Start)];
         Assert.Subset(buffers, lost.ToHashSet());
-        Assert.InRange(lost.Length, buffers.Count * 3 / 4, buffers.Count);
+        Assert.Equal(buffers.Except(PointedToTheirStart(session, leaked)).Order(), lost.Order());
 
         // The scenario keeps no live object that points into a buffer; the addresses it boxed to format are garbage.
         Assert.All(scan.Allocations.Index().Where(a => buffers.Contains(a.Item.Range.Start)), a => Assert.Empty(scan.References[a.Index].Holders));
@@ -235,6 +235,71 @@ public sealed class MemoryCompositionTests
             long stackBytes = corpusCase.Facts["stackBytes"]!.GetValue<long>();
             Assert.True(stacks.Bytes >= (ulong)(threads * (stackBytes - 4096)), $"{stacks.Bytes:N0} bytes of stacks");
         }
+    }
+
+    /// <summary>
+    /// The starts of the <paramref name="allocations"/> that a word of the dump outside them points to the start of, the
+    /// memory the allocator handed out after its header or up to a page past it: a word outside the GC's memory (the
+    /// scenario keeps no live object that points to one) and outside each thread's stack below its stack pointer, or a
+    /// thread's register.
+    /// </summary>
+    private static HashSet<ulong> PointedToTheirStart(DumpSession session, NativeAllocation[] allocations)
+    {
+        ClrRuntime runtime = session.Runtime!;
+        DumpMemoryMap map = session.MemoryMap!;
+        IDataReader reader = runtime.DataTarget.DataReader;
+        List<AddressRange> skipped = [.. MemoryComposition.GcMemory(runtime).Ranges];
+        var registers = new List<ulong>();
+        byte[] context = new byte[ThreadRegisters.ContextSize];
+        foreach (uint id in ((IThreadReader)reader).EnumerateOSThreadIds())
+        {
+            if (ThreadRegisters.Read(reader, id, context) is var (stackPointer, values))
+            {
+                registers.AddRange(values);
+                if (map.RegionAt(stackPointer) is { } stack)
+                {
+                    skipped.Add(new(stack.Range.Start, stackPointer));
+                }
+            }
+        }
+
+        AddressRanges notCounted = AddressRanges.From(skipped);
+        NativeAllocation? Into(ulong value) => allocations.Cast<NativeAllocation?>().FirstOrDefault(a => value - (a!.Value.Range.Start + a.Value.HeaderBytes) <= NativeAllocations.MaxStartOffset);
+        var pointed = new HashSet<ulong>();
+        foreach (ulong value in registers)
+        {
+            if (Into(value) is { } allocation)
+            {
+                pointed.Add(allocation.Range.Start);
+            }
+        }
+
+        ulong low = allocations.Min(static a => a.Range.Start), high = allocations.Max(static a => a.Range.End);
+        byte[] chunk = new byte[1 << 20];
+        foreach (AddressRange part in map.Held.Ranges)
+        {
+            for (ulong address = part.Start & ~7UL; address < part.End;)
+            {
+                int got = reader.Read(address, chunk.AsSpan(0, (int)Math.Min((ulong)chunk.Length, part.End - address)));
+                if (got <= 0)
+                {
+                    break;
+                }
+
+                for (int offset = 0; offset + 8 <= got; offset += 8)
+                {
+                    ulong value = BitConverter.ToUInt64(chunk, offset), at = address + (ulong)offset;
+                    if (value >= low && value < high && Into(value) is { } allocation && !allocation.Range.Contains(at) && !notCounted.Contains(at))
+                    {
+                        pointed.Add(allocation.Range.Start);
+                    }
+                }
+
+                address += (ulong)Math.Max(8, got & ~7);
+            }
+        }
+
+        return pointed;
     }
 
     private static (MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed) Measure(string path, DumpOpenOptions options)
