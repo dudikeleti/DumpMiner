@@ -996,6 +996,36 @@ describe('HeapView', () => {
         expect(decimals.text(<HeapView place={place} />)).toContain('01.50 System.DecimalFieldOffsetDeclared typeMTTokenValue_flags0x0System.Int32131072');
     });
 
+    it("draws the object's bytes when asked, from its header word, each part named and the header word bit by bit", async () => {
+        const { render } = await explorer([ask.object('0x7f3a29c0b088')]);
+        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 } as const;
+        // Details stay what the view shows first; the layout is a mode of its own.
+        expect(render(<HeapView place={place} />)).not.toContain('class="layout"');
+        const markup = render(<HeapView place={{ ...place, layout: true }} />);
+        const text = textOf(markup);
+        expect(text).toContain(
+            '40 bytes on 64-bit. They start with the header, 8 bytes in front of the object’s address: a reference to the object points at its method table pointer, not at its first byte.',
+        );
+        expect(text).toContain('The runtime’s own bytesValuesReferencesUnderlined: the fields of a struct the object holds, stored in the object itself');
+        expect(markup).toContain('role="listbox" aria-label="Parts of the object, in address order"');
+        expect(markup.match(/role="option"/g)).toHaveLength(7);
+        expect(markup).toContain('aria-label="Header word: bytes −4 to −1, 4 bytes"');
+        expect(markup).toContain('aria-label="LastPrice._lo64: bytes +24 to +31, 8 bytes"');
+        // The header word is the part described first: 0x08000003, sync block 3, which holds the object's lock.
+        expect(text).toContain('Read lowest byte first, they are 0x08000003');
+        expect(text).toContain('Holds a hash code or a sync block index: yes.');
+        expect(text).toContain('It is a hash code: no.');
+        expect(text).toContain('Sync block index: 3. The object’s lock, hash code or interop data are in that sync block.');
+        expect(text).toContain('Bits from the highest, as .NET 7 and later lays them out');
+        expect(markup).toContain('aria-label="binary 00000000000000000000000011"');
+        expect(text).not.toContain('BIT_SBLK');
+        setExpert(true);
+        const expert = textOf(render(<HeapView place={{ ...place, layout: true }} />));
+        expect(expert).toContain('bytes −0x4 to −0x1 from the object’s address, 4 bytes, at 0x7f3a29c0b084: 03 00 00 08');
+        expect(expert).toContain('Holds a hash code or a sync block index BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX: yes.');
+        expect(expert).toContain('Sync block index MASK_SYNCBLOCKINDEX: 3.');
+    });
+
     it('says what the graph does not show before the roots are searched', async () => {
         const { render } = await explorer([ask.object('0x7f3a29c0b088')]);
         const text = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />));

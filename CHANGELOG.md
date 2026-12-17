@@ -24,6 +24,10 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   `clrmodules -v` prints them; segments show exact sizes and where each part
   ends. Type names are written in full in the expert view and as C# writes them
   in the plain view.
+- An object's memory layout: the JSON of `object` says where each part of the
+  object lies, from the header word in front of it, with its bytes, and the
+  desktop app draws it, byte by byte, with the header word bit by bit as the
+  runtime that wrote the dump lays it out.
 - Analysis rules, each with a stable ID, run by `dumpminer analyze` and every
   other front end, and listed by `dumpminer rules` (`docs/rules/README.md`):
   - Threads, locks and exceptions: exception in flight (DM0001), unhandled

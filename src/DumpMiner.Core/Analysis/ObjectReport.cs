@@ -90,6 +90,12 @@ public sealed record ObjectReport
     /// <summary>The text of a string; null for any other object.</summary>
     public required StringText? Text { get; init; }
 
+    /// <summary>
+    /// How the object lies in memory, part by part from its header word, with its first bytes; null when the object was
+    /// not read.
+    /// </summary>
+    public required ObjectLayout? Layout { get; init; }
+
     /// <summary>Reads the object that starts at <paramref name="address"/> in an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="address">Where the object starts, as findings, paths and other objects' fields give it.</param>
@@ -134,6 +140,7 @@ public sealed record ObjectReport
                 Structs = null,
                 Elements = null,
                 Text = null,
+                Layout = null,
             };
         }
 
@@ -143,6 +150,8 @@ public sealed record ObjectReport
         var reader = new ObjectReader(heap, cancellationToken);
         SavedObject? saved = options.Save is { } save ? ObjectFile.Save(runtime.DataTarget.DataReader, obj, type, save, cancellationToken) : null;
         List<InlineStruct>? structs = type.IsString || type.IsArray ? null : [];
+        List<int>? sizes = structs is null ? null : [];
+        List<ObjectField>? fields = structs is null ? null : reader.Fields(type, address, interior: false, sizes, structs);
         return new ObjectReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -159,10 +168,11 @@ public sealed record ObjectReport
             Delegate = DelegateCallReader.Read(obj, type, options),
             Retained = options.Retained ? Retention(session, address, dominators, cancellationToken) : null,
             Saved = saved,
-            Fields = structs is null ? null : reader.Fields(type, address, interior: false, structs: structs),
+            Fields = fields,
             Structs = structs,
             Elements = type.IsArray ? reader.Elements(obj, options) : null,
             Text = type.IsString ? reader.Text(obj, options.MaxTextLength) : null,
+            Layout = ObjectLayouts.Read(runtime, obj, type, fields, sizes),
         };
     }
 

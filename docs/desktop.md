@@ -203,6 +203,21 @@ free, and the object or root that alone holds it; and from a chain, what a fix
 would free: the heap measured without its root or one of its fields, as
 `whatif` measures it, with what would still keep the most alive, which can be
 cut too.
+The same switch shows an object's memory layout: its bytes from the header
+slot in front of its address, a pointer's bytes to a row, each byte colored by
+what it holds (the runtime's own bytes, values, references or padding) and each
+part named beside its first byte; the fields of a struct held inline are
+underlined, to show that a struct lives inside what holds it, and an array or a
+string shows its length, its elements or characters and what lies between. The
+arrow keys walk the parts in address order, and the part reached is described
+below the map: its bytes and offsets, its value and what it means. The header
+word is described bit by bit, each run of bits named as the runtime that wrote
+the dump lays it out (.NET 7 and later, .NET Core up to 6, or .NET Framework),
+with its value: the thread that holds a thin lock and how many times it entered,
+the hash code, the sync block index, whether the finalizer was suppressed. The
+expert view writes offsets in hexadecimal, as SOS does, the address of each
+part, and the names `syncblk.h` gives the bits. The view opens on the details,
+as before; the layout is there for whoever asks for it.
 A switch draws an object as a graph of references instead: the object, what it
 references, and on request what references it and the chains from the roots that
 keep it alive, which it also says in words: each root and the objects on its way,
