@@ -604,7 +604,7 @@ internal sealed record GetMethodArguments
     [Description("The method's descriptor (methodDesc of a method reference), or an address in its native code such as a frame's instructionPointer, as 0x and hexadecimal digits.")]
     public required string Address { get; init; }
 
-    [Description("il, the default, returns the method's IL with exception clauses and locals; native returns its native instructions with what each call reaches.")]
+    [Description("il, the default, returns the IL the runtime compiles the method from, with exception clauses and locals; native returns its native instructions with what each call reaches; module-il returns the IL the method's module defines, when a profiler gave the method other IL.")]
     public MethodList List { get; init; } = MethodList.IL;
 
     [Range(1, Limits.MaxInstructions)]
@@ -624,6 +624,9 @@ internal enum MethodList
 
     /// <summary>The native instructions, with what each call or jump out of the method reaches.</summary>
     Native,
+
+    /// <summary>The IL the method's module defines, when a profiler gave the method other IL.</summary>
+    ModuleIL,
 }
 
 /// <summary>Arguments of <c>decompile</c>.</summary>
