@@ -72,6 +72,36 @@ table.explore-table tr.focused > th {
     display: block;
 }
 
+/* The modules table may scroll sideways: a module's file panel stays in the part of the table in view, as wide as that part,
+   so its sentences never run out of sight while the user scrolls to a column. */
+.modules-wrap {
+    container-type: inline-size;
+}
+
+.module-image {
+    position: sticky;
+    inset-inline-start: 0;
+    max-inline-size: min(60rem, calc(100cqi - 1.5rem));
+    padding-block: 0.25rem 0.5rem;
+}
+
+.module-image h4 {
+    margin: 1rem 0 0.25rem;
+}
+
+/* A name beside its value leaves too little room for a value such as a commit hash in a narrow window: the value goes
+   under its name there. */
+@container (inline-size < 40rem) {
+    .module-image .facts {
+        grid-template-columns: 1fr;
+        gap: 0;
+    }
+
+    .module-image .facts dd {
+        margin-block-end: 0.4rem;
+    }
+}
+
 /* Stacked links need room for a pointer: 24px targets (axe). */
 .module-actions {
     display: flex;
@@ -690,13 +720,13 @@ table.memory-grid mark.object-bytes {
 .layout-pointed {
     max-inline-size: 72ch;
     padding: 0.5rem 0.75rem;
-    border-inline-start: 3px solid var(--focus-ring);
+    border-inline-start: 3px solid var(--edge);
     background: var(--surface-raised);
 }
 
-/* The bytes of the part chosen. */
+/* The bytes of the part chosen: a bar in ink, as its name is ringed in ink; the focus ring marks focus only. */
 .layout-byte.chosen {
-    --line-chosen: 0 3px 0 0 var(--focus-ring);
+    --line-chosen: 0 3px 0 0 var(--text);
 
     font-weight: var(--weight-strong);
 }
@@ -724,9 +754,9 @@ table.changes.layout-bits {
 }
 
 .layout-name.chosen {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 1px;
-    font-weight: var(--weight-medium);
+    border-color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--text);
+    font-weight: var(--weight-strong);
 }
 
 .layout-name:focus-visible {
@@ -741,7 +771,7 @@ table.changes.layout-bits {
 /* On a narrow window the names go under the bytes. */
 @media (max-width: 40rem) {
     .layout-row {
-        grid-template-columns: 3rem max-content;
+        grid-template-columns: 3rem minmax(0, 1fr);
         row-gap: 0.2rem;
     }
 
@@ -770,24 +800,28 @@ table.changes.layout-bits {
     margin-block: 0 0.25rem;
 }
 
-/* The header word's 32 bits, highest first, each run of bits apart from the next. */
+/*
+ * The header word's 32 bits on one line, highest first: each run of bits apart from the next, its bits in fours as the
+ * table groups them, closer than the table's.
+ */
 .layout-binary {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.2rem 0.6rem;
+    gap: 0.2rem 1.1rem;
     font-size: 1rem;
-    letter-spacing: 0.06em;
+}
+
+.layout-binary .layout-cells {
+    flex-wrap: wrap;
+    gap: 0.15rem 0.35em;
+}
+
+.layout-binary .layout-cells .bit {
+    min-inline-size: 0.8em;
 }
 
 .layout-run.alt {
     color: var(--text-quiet);
-}
-
-.layout-run.set {
-    font-weight: var(--weight-medium);
-    color: var(--text);
-    text-decoration: underline 2px var(--focus-ring);
-    text-underline-offset: 4px;
 }
 
 .layout-cells {
@@ -805,6 +839,7 @@ table.changes.layout-bits {
 
 .layout-cells .group {
     display: inline-flex;
+    gap: 1px;
     white-space: nowrap;
 }
 
@@ -813,9 +848,18 @@ table.changes.layout-bits {
     text-align: center;
 }
 
+/* A set bit is ink with the page's color in it: no part's fill, so a 1 does not read as a value's byte. */
 .layout-cells .bit.one {
-    background: var(--layout-value);
+    color: var(--layout-bit-set-text);
+    background: var(--layout-bit-set);
     border-radius: 2px;
-    box-shadow: inset 0 0 0 1px var(--edge);
     font-weight: var(--weight-strong);
+}
+
+/* High contrast drops the fill, so a line boxes a set bit. */
+@media (forced-colors: active) {
+    .layout-cells .bit.one {
+        outline: 1px solid CanvasText;
+        outline-offset: -1px;
+    }
 }

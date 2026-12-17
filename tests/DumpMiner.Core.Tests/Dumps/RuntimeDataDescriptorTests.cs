@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers.Binary;
 using DumpMiner.Dumps;
 
 namespace DumpMiner.Tests.Dumps;
@@ -70,5 +71,57 @@ public sealed class RuntimeDataDescriptorTests
 
         Assert.False(descriptor.TryGetGlobal("SyncTableEntries", out _));
         Assert.True(descriptor.TryGetGlobal("SyncBlockCache", out _));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_descriptor_is_read_from_memory_through_its_header(bool pointers32)
+    {
+        const ulong Base = 0x1000;
+        byte[] memory = new byte[0x1000];
+        int pointer = pointers32 ? 4 : 8;
+        BinaryPrimitives.WriteUInt64LittleEndian(memory, 0x0043414443434e44);
+        BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(8), pointers32 ? 2u : 0u);
+        BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(12), (uint)Json.Length);
+        WritePointer(16, Base + 0x100);
+        BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(16 + pointer), 2);
+        WritePointer(16 + pointer + 8, Base + 0x80);
+        WritePointer(0x80, 0x1000);
+        WritePointer(0x80 + pointer, 0x2000);
+        Json.CopyTo(memory, 0x100);
+
+        RuntimeDataDescriptor? descriptor = RuntimeDataDescriptor.TryRead(Read, Base);
+
+        Assert.NotNull(descriptor);
+        Assert.True(descriptor.TryGetOffset("SyncTableEntry", "Object", out int offset));
+        Assert.True(descriptor.TryGetGlobal("SyncTableEntries", out ulong entries));
+        Assert.Equal((8, 0x2000ul), (offset, entries));
+        Assert.Null(RuntimeDataDescriptor.TryRead(Read, Base + 8));
+        Assert.Null(RuntimeDataDescriptor.TryRead(Read, 0));
+
+        void WritePointer(int at, ulong value)
+        {
+            if (pointers32)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at), (uint)value);
+            }
+            else
+            {
+                BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(at), value);
+            }
+        }
+
+        int Read(ulong address, Span<byte> buffer)
+        {
+            if (address < Base || address >= Base + (ulong)memory.Length)
+            {
+                return 0;
+            }
+
+            int count = Math.Min(buffer.Length, memory.Length - (int)(address - Base));
+            memory.AsSpan((int)(address - Base), count).CopyTo(buffer);
+            return count;
+        }
     }
 }

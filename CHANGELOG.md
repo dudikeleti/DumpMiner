@@ -16,6 +16,16 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
 
 ### Added
 
+- `modules --image`, the MCP tool `list_modules` with `image`, and **About its
+  file** in the desktop app's Modules view read what each module's file says
+  about itself: PE headers (machine, time stamp, ASLR, DEP and Control Flow
+  Guard), CLI and ReadyToRun headers, assembly identity and attributes (file and
+  informational version, commit, repository, target framework), the debug
+  directory (PDB path, ID and age, deterministic build, embedded PDB), whether
+  the header points to an Authenticode signature, imports, exports and the
+  version resource. Parts the dump lacks are read from a file of the same
+  build, and the report says which file. The Plain view tells it in sentences;
+  the Expert view lists every field as the file stores it.
 - The expert view and the JSON of `object` show each field as `dumpobj` does:
   the name as metadata stores it (`<Name>k__BackingField`), the declared type
   of a reference, the declared type's method table and the field's token; GC
@@ -49,6 +59,25 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     finalization queue backlog (DM0103), fragmented large object heap (DM0104),
     timer leak (DM0105), HttpClient created per use (DM0106).
   - The process's memory: native memory outside the runtime (DM0200).
+  - Crashes: fatal error (DM0013), a stack overflow, a call to
+    `Environment.FailFast` or a crash in native code. A native crash names the
+    address the faulting instruction accessed and why it could not (from a
+    Linux core's signal information or a minidump's access violation record),
+    and the module and function where it faulted, read where the
+    thread's signal frame or exception dispatch says it was interrupted; it
+    says when a crash in the runtime's own code happened during a garbage
+    collection, which most often means a damaged managed heap, and quotes the
+    message glibc recorded when it aborted, such as for a double free.
+    `SIGBUS` counts as a crash.
+- Native frames are named as native debuggers name them: by an ELF module's
+  full symbol table or its separate debug file (found by build ID, by
+  `.gnu_debuglink`, next to the module or in the symbol cache), by a Windows
+  module's PDB (its procedures, or its public symbols), else by the module's
+  exports; `symbolFrom` says which. For a .NET runtime's own ELF modules, the
+  parts of the debug file that name functions (about 2 MB of libcoreclr.so's
+  130 MB) are downloaded from the symbol servers unless `--offline`. C++ names
+  are decoded, as `WKS::gc_heap::mark_object_simple`. AI help hides a native
+  function name that reads as a sentence, as it hides other names from the dump.
 - The analysis report: a verdict, findings with their severity, confidence and
   links to the evidence (threads, stacks, objects, GC roots), and the outcome of
   every rule, with the problems ruled out and the checks that could not decide.
@@ -78,6 +107,19 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   holds, as on a Windows heap dump, of which the runtime reports nothing, and
   `roots` no longer says an object such a frame may hold can be freed. GC
   information missing from a heap dump is read from the module's file.
+- `method` shows the IL the runtime compiles: a body a CLR profiler gave the
+  method with `SetILFunctionBody`, or a ReJIT version, is read from the dump and
+  marked as such, beside the IL the module defines; on .NET 11 and later the
+  references and strings a profiler added are named from the runtime's metadata
+  in the dump. It checks that IL as the runtime would (body header, local
+  signature, tokens, exception clauses, and the evaluation stack and its types
+  with ILVerify) and says what the runtime does with each problem: rejects the
+  method, cannot resolve a token, throws, or runs IL that is not type-safe.
+  Rule DM0014 (invalid IL) ties an `InvalidProgramException`,
+  `BadImageFormatException`, `TypeLoadException` or `MissingMethodException` to
+  the method and the problem in its IL, reports threads that run type-unsafe IL
+  a profiler wrote and the exceptions it throws, and finds broken IL a profiler
+  gave a method before anything calls it.
 - Memory: `memory` shows where the process's memory goes, each byte counted
   once; `retained` shows what keeps the heap alive, by root and by owner;
   `whatif` shows what removing some references would free; `diff` compares

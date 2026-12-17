@@ -53,6 +53,7 @@ internal sealed class GroundingContext : IGrounding
             [typeof(ActivityEvidence)] = static (e, _) => Node(e),
             [typeof(AsyncCallsEvidence)] = static (e, _) => FirstCalls((AsyncCallsEvidence)e),
             [typeof(FatalErrorEvidence)] = static (e, p) => p.FatalError((FatalErrorEvidence)e),
+            [typeof(ILCheckEvidence)] = static (e, _) => ILCheck((ILCheckEvidence)e),
         }.ToFrozenDictionary();
 
     private readonly FrozenDictionary<string, Item> _items;
@@ -225,6 +226,24 @@ internal sealed class GroundingContext : IGrounding
     }
 
     /// <summary>A lock's state belongs to the lock report; an analysis report's lock table holds none, so it is not sent.</summary>
+    // A check of a method's IL: the method by name, whose IL it is, and each problem by where it is, what the runtime does
+    // with it and what it is. A problem's message already names the types and the token it is about, and the number of
+    // a ReJIT version tells a model nothing.
+    private static JsonObject ILCheck(ILCheckEvidence check)
+    {
+        JsonObject node = Without(Node<Evidence>(check), "rejitId");
+        node["method"] = check.Method.Name;
+        foreach (JsonNode? problem in node["problems"]!.AsArray())
+        {
+            foreach (string property in (ReadOnlySpan<string>)["found", "expected", "token"])
+            {
+                problem!.AsObject().Remove(property);
+            }
+        }
+
+        return node;
+    }
+
     private static JsonObject WithoutLockState(JsonObject node)
     {
         foreach (JsonNode? entry in node["locks"]!.AsArray())
@@ -319,6 +338,13 @@ internal sealed class GroundingContext : IGrounding
                 WithheldMessages++;
                 node.Remove("message");
                 node["messageWithheld"] = true;
+            }
+
+            if (evidence.AbortMessage is not null && !includeExceptionMessages)
+            {
+                WithheldMessages++;
+                node.Remove("abortMessage");
+                node["abortMessageWithheld"] = true;
             }
 
             return node;

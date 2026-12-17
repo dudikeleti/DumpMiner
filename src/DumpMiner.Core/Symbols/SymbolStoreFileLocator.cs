@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
+using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Symbols;
@@ -184,6 +185,46 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
             ? store.Fetch(key, check, cancellationToken)
             : store.FetchCached(key, check, NotRuntimeFile)).Path;
     }
+
+    /// <summary>
+    /// Finds the separate debug file of the ELF module recorded at <paramref name="modulePath"/> by the module's build ID:
+    /// the cache, then, for a module of a runtime installation, the parts of the symbol servers' file that name its
+    /// functions. The whole file is mostly DWARF that DumpMiner does not read (about 130 MB for libcoreclr.so).
+    /// </summary>
+    /// <param name="modulePath">Path of the module, as recorded in the dump.</param>
+    /// <param name="buildId">The module's GNU build ID.</param>
+    /// <param name="check">Decides whether a cached or downloaded file is that module's debug file.</param>
+    public string? FindElfDebugFile(string modulePath, ImmutableArray<byte> buildId, SymbolFileCheck check)
+    {
+        if (buildId.IsDefaultOrEmpty)
+        {
+            return null;
+        }
+
+        var key = SymbolKey.ForElfDebugFile(buildId.AsSpan());
+        return IsRuntimeFile(modulePath)
+            ? Record(store.FetchParts(key, check, ElfSymbolParts.Write, cancellationToken)).Path
+            : Quiet(store.FetchCached(key, check, NotRuntimeFile)).Path;
+    }
+
+    /// <summary>
+    /// Finds the PDB of a Windows module by the GUID and age its debug directory records, in the cache only: a PDB is
+    /// read whole, and the runtime's are large (about 45 MB for coreclr.dll), so none is downloaded.
+    /// </summary>
+    /// <param name="pdbFileName">The PDB's file name, as the module's debug directory records it.</param>
+    /// <param name="id">The PDB's GUID.</param>
+    /// <param name="age">The PDB's age.</param>
+    /// <param name="check">Decides whether a cached file is that PDB.</param>
+    public string? FindPdb(string pdbFileName, Guid id, uint age, SymbolFileCheck check) =>
+        SymbolKey.TryNormalizeFileName(pdbFileName) is null
+            ? null
+            : Quiet(store.FetchCached(SymbolKey.ForPdb(pdbFileName, id, age), check, "a PDB is not downloaded.")).Path;
+
+    private bool IsRuntimeFile(string modulePath) => _runtimeInstallations.Any(root => DacLocator.IsRuntimeFile(modulePath, root));
+
+    // A module without debug symbols in the cache is the usual case, not worth a note in every report; a cached file
+    // that cannot be used is.
+    private SymbolFetchResult Quiet(SymbolFetchResult result) => result.Status == SymbolFetchStatus.Failed ? Record(result) : result;
 
     private SymbolFetchResult Record(SymbolFetchResult result)
     {

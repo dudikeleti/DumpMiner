@@ -32,6 +32,33 @@ describe('breakPoints', () => {
     it('breaks a path after each separator, and a sentence nowhere a space does not already', () => {
         expect(breakPoints('C:\\Program Files\\dotnet\\System.Runtime.dll')).toEqual(['C:\\', 'Program Files\\', 'dotnet\\', 'System.', 'Runtime.', 'dll']);
         expect(breakPoints('/usr/share/dotnet/')).toEqual(['/', 'usr/', 'share/', 'dotnet/']);
+        expect(breakPoints('libc.so.6!__memset_avx512_unaligned_erms+0x7a')).toEqual([
+            'libc.',
+            'so.',
+            '6!',
+            '__memset_',
+            'avx512_',
+            'unaligned_',
+            'erms+',
+            '0x7a',
+        ]);
+        expect(breakPoints('libcoreclr.so!WKS::gc_heap::mark_object_simple+0x4d')).toEqual([
+            'libcoreclr.',
+            'so!',
+            'WKS::',
+            'gc_',
+            'heap::',
+            'mark_',
+            'object_',
+            'simple+',
+            '0x4d',
+        ]);
+        expect(breakPoints('class Box`1<!0>::Get')).toEqual(['class Box`1<!0>::', 'Get']);
+        expect(breakPoints('<Name>k__BackingField')).toEqual(['<Name>k__BackingField']);
+        // A break would split what these mean: an accessor's prefix, and a closure class's number.
+        expect(breakPoints('Account.get_Balance')).toEqual(['Account.', 'get_Balance']);
+        expect(breakPoints('Account.remove_Changed')).toEqual(['Account.', 'remove_Changed']);
+        expect(breakPoints('ScenarioContext+<>c__DisplayClass3_0')).toEqual(['ScenarioContext+', '<>c__DisplayClass3_0']);
         expect(breakPoints('The module references it. Read here.')).toEqual(['The module references it. Read here.']);
         expect(breakPoints('Close')).toEqual(['Close']);
     });

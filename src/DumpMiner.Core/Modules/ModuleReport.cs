@@ -32,14 +32,18 @@ public sealed record ModuleReport
     /// <summary>Extraction results; empty when no files were extracted.</summary>
     public required IReadOnlyList<ModuleExtraction> Extractions { get; init; }
 
+    /// <summary>What the modules' files say about themselves, one per module listed; empty unless it was asked for.</summary>
+    public IReadOnlyList<ModuleImageInfo> Images { get; init; } = [];
+
     /// <summary>Creates the document of the current version.</summary>
-    public static ModuleReport Create(DumpSummary dump, IReadOnlyList<DumpModule> modules, IReadOnlyList<string> modulesWithoutImage, IReadOnlyList<ModuleExtraction> extractions) => new()
+    public static ModuleReport Create(DumpSummary dump, IReadOnlyList<DumpModule> modules, IReadOnlyList<string> modulesWithoutImage, IReadOnlyList<ModuleExtraction> extractions, IReadOnlyList<ModuleImageInfo>? images = null) => new()
     {
         SchemaVersion = AnalysisReport.CurrentSchemaVersion,
         Dump = dump,
         Modules = modules,
         ModulesWithoutImage = modulesWithoutImage,
         Extractions = extractions,
+        Images = images ?? [],
     };
 }
 

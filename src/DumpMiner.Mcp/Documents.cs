@@ -156,6 +156,9 @@ public sealed record ModuleList
     /// <summary>Names of modules the runtime lists without a PE image in memory, such as those emitted at run time.</summary>
     public required IReadOnlyList<string> ModulesWithoutImage { get; init; }
 
+    /// <summary>What the files of the modules on this page say about themselves; empty unless asked for with <c>image</c>.</summary>
+    public IReadOnlyList<ModuleImageInfo> Images { get; init; } = [];
+
     /// <summary>What was left out of this result to protect personal data.</summary>
     public required Redactions Redactions { get; init; }
 
@@ -1039,13 +1042,28 @@ public sealed record MethodView
     public required Page? Page { get; init; }
 
     /// <summary>
-    /// The method's IL with the instructions of this page; null when the call asked for the native instructions, or the IL
-    /// was not read, with <see cref="ILNote"/> saying which.
+    /// The IL the runtime compiles the method from, with the instructions of this page; null when the call asked for other
+    /// instructions, or the IL was not read, with <see cref="ILNote"/> saying which.
     /// </summary>
     public required MethodIL? IL { get; init; }
 
     /// <summary>Why <see cref="IL"/> is null; null when it is not.</summary>
     public required string? ILNote { get; init; }
+
+    /// <summary>
+    /// The IL the method's module defines, with the instructions of this page, when a profiler gave the method other IL and
+    /// the call asked for it; null otherwise, with <see cref="ModuleILNote"/> saying how to ask when there is one.
+    /// </summary>
+    public required MethodIL? ModuleIL { get; init; }
+
+    /// <summary>Why <see cref="ModuleIL"/> is null although the module's IL differs, or why there is none to list; null otherwise.</summary>
+    public required string? ModuleILNote { get; init; }
+
+    /// <summary>What a check of the IL the runtime compiles the method from found; null, with <see cref="ILCheckNote"/> saying why, when it was not checked.</summary>
+    public required ILCheck? ILCheck { get; init; }
+
+    /// <summary>Why <see cref="ILCheck"/> is null; null when it is not.</summary>
+    public required string? ILCheckNote { get; init; }
 
     /// <summary>Which native code each IL offset became, from the runtime's debug information.</summary>
     public required IReadOnlyList<ILToNative> ILToNative { get; init; }

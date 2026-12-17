@@ -282,12 +282,12 @@ internal sealed record RuntimeEntry(int Index, UnwindNote? Note) : StackEntry;
 /// <param name="Note">Why the frames past it were not found; null when they were, or it started the thread.</param>
 internal sealed record NativeEntry(ulong InstructionPointer, ulong StackPointer, bool InstructionPointerIsExact, NativeModule? Module, NativeFrameSource Source, UnwindNote? Note) : StackEntry
 {
-    /// <summary>The exported function that holds the frame's instruction, with the instruction's offset in it; null when not known.</summary>
-    public ExportSymbol? Symbol()
+    /// <summary>The function that holds the frame's instruction, with the instruction's offset in it; null when not known.</summary>
+    public NativeSymbol? Symbol()
     {
         // A return address can be the first byte after its function, when the call is the function's last instruction.
         ulong lookup = InstructionPointerIsExact ? InstructionPointer : InstructionPointer - 1;
-        return Module?.Exports?.Find(lookup, Module.Unwind) is { } found
+        return Module?.FindSymbol(lookup) is { } found
             ? found with { Offset = found.Offset + (InstructionPointer - lookup) }
             : null;
     }

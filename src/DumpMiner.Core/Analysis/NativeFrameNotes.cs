@@ -110,3 +110,32 @@ public enum NativeFramesNote
     /// </summary>
     UnsupportedPlatform,
 }
+
+/// <summary>
+/// Where the name of a native frame's function comes from. New values may be added; treat an unknown one as "named
+/// some other way".
+/// </summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<NativeSymbolSource>))]
+public enum NativeSymbolSource
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The functions the module exports for other modules to call, which it keeps in memory.</summary>
+    Exports,
+
+    /// <summary>The full symbol table of the module's own file, which names its functions that are not exported too.</summary>
+    SymbolTable,
+
+    /// <summary>
+    /// The separate debug file of the module's build, which keeps the symbol table that was stripped from the module's
+    /// file: found by its GNU build ID or the name the module's file records, on this machine or in the symbol cache.
+    /// </summary>
+    DebugFile,
+
+    /// <summary>
+    /// The module's PDB, the file of debug information that its build wrote for it: the functions its compiler
+    /// described, with their sizes, or in a PDB stripped of them, as symbol servers publish most, its public symbols.
+    /// </summary>
+    Pdb,
+}

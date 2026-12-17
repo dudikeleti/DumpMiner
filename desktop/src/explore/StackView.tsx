@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { LockReport, StackFrame, StackReport, StackRoot, ThreadDetails } from '../host/protocol';
+import { symbolFromWords } from './native-names';
 import { csharpNames, isUserFrame, plural, type Names } from '../report/format';
 import { useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
@@ -89,7 +90,11 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                     </>
                 )}
                 {frames.items.some((f) => f.kind === 'native') && (
-                    <> A native frame names its module and, where the module exports it, its function; names from debug symbols are not read.</>
+                    <>
+                        {' '}
+                        A native frame names its module and the function that holds it, from the module’s symbol table, debug file, PDB or exports; each frame
+                        says which in the Expert view.
+                    </>
                 )}
             </p>
             {expert && report.threadDetails !== null && <ThreadFacts details={report.threadDetails} />}
@@ -278,6 +283,7 @@ function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: Stac
                 </span>
             )}
             {expert && frame.foundBy !== null && <span className="small mute">, {foundByWords(frame.foundBy)}</span>}
+            {expert && frame.symbolFrom !== null && <span className="small mute">, {symbolFromWords(frame.symbolFrom)}</span>}
             {where !== '' && <div className="small">{where}</div>}
             {frame.unwindNote !== null && <div className="small">{unwindNoteWords(frame.unwindNote)}</div>}
             <FrameVariables frame={frame} open={user} />
@@ -363,7 +369,11 @@ type UnwindNote = NonNullable<StackFrame['unwindNote']>;
 export function nativeWords(frame: StackFrame): string {
     return [
         ', native code',
-        frame.symbolIsExact === false ? ', named by the nearest function its module exports before it' : '',
+        frame.symbolIsExact === false
+            ? frame.symbolFrom === 'pdb'
+                ? ', named by the nearest function its PDB names before it'
+                : ', named by the nearest function its module exports before it'
+            : '',
         frame.foundBy === 'interrupted-context' ? ', where the thread was interrupted, as by a signal or an exception' : '',
     ].join('');
 }
@@ -380,6 +390,8 @@ const FOUND_BY: Record<NativeFrameSource, string> = {
 export function foundByWords(source: string): string {
     return Object.hasOwn(FOUND_BY, source) ? FOUND_BY[source as NativeFrameSource] : 'found by native unwinding';
 }
+
+export { symbolFromWords };
 
 const UNWIND_NOTES: Record<UnwindNote, string> = {
     'image-not-found': 'its module is not in the dump and no file of the same build was found, so its unwind information was not read',

@@ -146,6 +146,50 @@ public sealed class McpRedactorTests
         Assert.Equal(include ? 0 : 3, redactor.Redactions.ExceptionMessages);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_C_library_s_abort_message_is_withheld_from_the_finding_the_verdict_and_the_evidence(bool include)
+    {
+        const string Reported = "free(): double free detected in tcache 2";
+        static string Sentence(string quoted) =>
+            $"Thread 4 ended the process with signal 6 (SIGABRT, an abort) after the C library reported \"{quoted}\", in native code that Shop.Codec.Release called through Shop.Codec.Free.";
+        AnalysisReport sample = SampleReport.WithFailFast();
+        Finding abort = sample.Findings[^1] with
+        {
+            Message = new FindingMessage
+            {
+                Text = Sentence(Reported),
+                Template = "Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code that {3} called through {4}.",
+                Arguments =
+                [
+                    new() { Text = "4", EvidenceId = "E9" }, new() { Text = "signal 6 (SIGABRT, an abort)", EvidenceId = "E9" }, new() { Text = Reported, EvidenceId = "E9" },
+                    new() { Text = "Shop.Codec.Release", EvidenceId = "E9" }, new() { Text = "Shop.Codec.Free", EvidenceId = "E9" },
+                ],
+            },
+        };
+        AnalysisReport report = sample with
+        {
+            Findings = [.. sample.Findings.Take(sample.Findings.Count - 1), abort],
+            Verdict = sample.Verdict with { Text = Sentence(Reported) },
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
+            {
+                ["E9"] = (FatalErrorEvidence)sample.Evidence["E9"] with { Error = FatalErrorKind.NativeCrash, Message = null, AbortMessage = Reported },
+            },
+        };
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: include);
+
+        Finding finding = redactor.Finding(report.Findings[^1], report);
+        Verdict verdict = redactor.Verdict(report);
+        var evidence = Assert.IsType<FatalErrorEvidence>(redactor.Evidence(report.Evidence["E9"], maxFrames: 2));
+
+        string shown = include ? Reported : "(message withheld)";
+        Assert.Equal(Sentence(shown), finding.Message.Text);
+        Assert.Equal(Sentence(shown), verdict.Text);
+        Assert.Equal(include ? Reported : null, evidence.AbortMessage);
+        Assert.Equal(include ? 0 : 3, redactor.Redactions.ExceptionMessages);
+    }
+
     [Fact]
     public void String_text_and_the_elements_of_primitive_arrays_are_withheld_and_counted()
     {

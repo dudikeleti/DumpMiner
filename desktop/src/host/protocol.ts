@@ -81,6 +81,8 @@ export type ExceptionClause = NonNullable<MethodReport['il']>['exceptionClauses'
 export type MethodBodyHeader = NonNullable<MethodReport['il']>['header'];
 export type LocalVariable = NonNullable<MethodReport['il']>['locals'][number];
 export type NativeExceptionClause = NonNullable<MethodReport['nativeExceptionClauses']>[number];
+export type ILCheck = NonNullable<MethodReport['ilCheck']>;
+export type ILProblem = ILCheck['problems'][number];
 export type ILToNative = MethodReport['ilToNative'][number];
 export type NativeInstruction = NonNullable<MethodReport['disassembly']>['instructions'][number];
 export type ObjectHeader = NonNullable<ObjectReport['header']>;
@@ -177,6 +179,10 @@ export interface ModulesParams {
     handle: string;
     /** Parts of file names to list; all modules when left out. */
     names?: string[];
+    /** The modules loaded at these addresses, each module's `imageBase`; not with `names`. */
+    imageBases?: string[];
+    /** Whether to read what each listed module's file says about itself into the report's `images`. */
+    image?: boolean;
 }
 
 /** Parameters of the engine's `types` method on an open dump. */

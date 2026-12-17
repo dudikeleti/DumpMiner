@@ -37,11 +37,15 @@ public sealed partial class AnalysisTests
             $"{r.RuleId}: {r.Outcome} {r.Message}"));
         Assert.NotNull(report.Timing.FirstVerdictMs);
 
-        // A message names only what its subjects name: the AI layer hides a name the dump writes as a sentence through
-        // the subjects, wherever a message quotes it.
+        // A message names only what its subjects name, and the native function where a crash faulted: the AI layer hides
+        // a name the dump writes as a sentence through the subjects and that function, wherever a message quotes it.
         foreach (Finding finding in report.Findings)
         {
-            string[] names = [.. finding.Subjects.Where(s => s.Kind is SubjectKind.Type or SubjectKind.Method or SubjectKind.Field or SubjectKind.Module).Select(s => s.Id)];
+            string[] names =
+            [
+                .. finding.Subjects.Where(s => s.Kind is SubjectKind.Type or SubjectKind.Method or SubjectKind.Field or SubjectKind.Module).Select(s => s.Id),
+                .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<FatalErrorEvidence>().Select(e => e.FaultLocation?.Function).OfType<string>(),
+            ];
             foreach (Match name in finding.Message.Arguments.SelectMany(a => DottedName().Matches(a.Text)))
             {
                 Assert.True(
