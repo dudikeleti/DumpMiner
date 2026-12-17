@@ -49,7 +49,7 @@ public sealed partial class SosAgreementTests
         var data = new TheoryData<string>();
         if (Environment.GetEnvironmentVariable("DUMPMINER_CORPUS") is { Length: > 0 } root && Directory.Exists(root))
         {
-            foreach (string dump in Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            foreach (string dump in CorpusPart.Of(Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)))
             {
                 data.Add(Path.GetFileName(Path.GetDirectoryName(dump))!);
             }

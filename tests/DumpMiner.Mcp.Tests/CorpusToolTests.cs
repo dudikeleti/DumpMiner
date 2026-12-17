@@ -27,7 +27,7 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
     public static TheoryData<string> Cases()
     {
         var data = new TheoryData<string>();
-        foreach (string dump in CorpusDumps())
+        foreach (string dump in CorpusPart.Of(CorpusDumps()))
         {
             data.Add(Path.GetFileName(Path.GetDirectoryName(dump))!);
         }
