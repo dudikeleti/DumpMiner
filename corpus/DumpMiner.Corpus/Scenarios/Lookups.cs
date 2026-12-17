@@ -27,6 +27,9 @@ internal static class ProductLookup
 
     public static void Reserve(int capacity) => Index.EnsureCapacity(capacity);
 
+    /// <summary>The node of an item, without marking it used.</summary>
+    public static LinkedListNode<CachedProduct>? Peek(string sku) => Index.GetValueOrDefault(sku);
+
     public static void Add(string sku, byte[] details)
     {
         LinkedListNode<CachedProduct> node = Recency.AddFirst(new CachedProduct(sku, details) { LastUsed = Index.Count });

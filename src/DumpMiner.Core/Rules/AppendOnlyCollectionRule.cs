@@ -30,7 +30,8 @@ internal sealed class AppendOnlyCollectionRule : IRule
             + "count, so every change added one item. That is the shape of a cache without eviction or a registry that "
             + "is never cleaned. When other collections hold the same items, as the index and the list of a "
             + "least-recently-used cache do, neither keeps them alive alone: the finding then names them and counts what "
-            + "they keep alive together. A collection that only a thread's stack holds is work in progress and is skipped, "
+            + "they keep alive together, leaving out references from threads' stacks, which hold an object only while a "
+            + "method uses it. A collection that only a thread's stack holds is work in progress and is skipped, "
             + "and so are the maps of Entity Framework Core's change tracker: they grow as long as their context lives, "
             + "and DM0108 reports a context that lives too long. "
             + "Medium confidence: a collection whose keys are limited, such as one entry per customer, stops growing on "
@@ -93,7 +94,9 @@ internal sealed class AppendOnlyCollectionRule : IRule
 
     // What each collection keeps alive by itself comes from the dominator tree, which DM0102 shares; for one that keeps
     // too little alive alone, what it keeps alive with the other collections that hold its items comes from a walk that
-    // does not enter any collection a thread's stack does not hold.
+    // does not enter any collection a thread's stack does not hold, nor any thread's stack: a stack holds an object only
+    // while a method uses it, and one node of a linked list there, or a value left from earlier work that points to
+    // one, would reach every item of the list.
     private static IEnumerable<Growth> Growing(RuleContext context, HeapGraph heap, List<HeapCollection> candidates, long threshold, CancellationToken cancellationToken)
     {
         HeapDominators dominators = context.Dominators;
@@ -120,7 +123,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
             {
                 yield return new Growth(candidate, alone, []);
             }
-            else if ((joint ??= JointRetention.Compute(graph.Graph, dominators.Index, graph.Size, holders.Keys, cancellationToken)).Measure(node, threshold, cancellationToken) is { } holding)
+            else if ((joint ??= JointRetention.Compute(graph.Graph, dominators.Index, graph.Size, holders.Keys, StackRoots(graph), cancellationToken)).Measure(node, threshold, cancellationToken) is { } holding)
             {
                 yield return new Growth(FromOutside(candidate, node), holding.Bytes, [.. holding.CoHolders
                     .OrderByDescending(dominators.Retained)
@@ -158,6 +161,9 @@ internal sealed class AppendOnlyCollectionRule : IRule
             };
         }
     }
+
+    private static IEnumerable<int> StackRoots(ReferenceGraph graph) =>
+        Enumerable.Range(ReferenceGraph.VirtualRoot + 1, graph.Roots.Count).Where(node => graph.Root(node)!.Kind == RootKind.Stack);
 
     private static Finding Report(RuleContext context, HeapGraph heap, Growth growth)
     {

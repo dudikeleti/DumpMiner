@@ -66,7 +66,8 @@ public sealed class WhatIfTests
     /// <summary>
     /// Removing the holder a retention label names frees the objects of the type it names, unless the case names another
     /// holder that keeps them. When other collections hold them too, they stay alive until all of those let go: then
-    /// removing every collection that the finding matching the label names does.
+    /// removing every collection that the finding matching the label names does, once no thread's stack holds them
+    /// either, as the finding counts them.
     /// </summary>
     [Theory]
     [MemberData(nameof(HeldCases))]
@@ -83,24 +84,30 @@ public sealed class WhatIfTests
         {
             List<HeapCut> cuts = [Cut(roots, holder)];
             WhatIfReport report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
-            if (alone && !report.Freed!.Types.Items.Any(t => t.Type == type))
+            bool freesType = report.Freed!.Types.Items.Any(t => t.Type == type);
+            if (alone && !freesType)
             {
                 analysis ??= Analyze(corpusCase, "DM0101");
                 Finding together = Assert.Single(analysis.Findings, label.IsMatchedBy);
                 Assert.True(HoldsWithOthers(together), $"{cuts[0]} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}, and {together.Id} names no other collection that holds them.");
-                cuts = [.. Fields(together).Select(field => Cut(roots, field))];
+                HeapCut[] stacks = [.. retained.Roots.Items.Where(r => r.Kind == RootKind.Stack).Select(r => r.Name).Distinct().Select(name => new HeapCut(HeapCutKind.Root, name))];
+                cuts = [.. Fields(together).Select(field => Cut(roots, field)), .. stacks];
                 report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
+                long byStacks = stacks.Length == 0 ? 0 : WhatIfAnalysis.Measure(session, stacks, All, TestContext.Current.CancellationToken).Freed!.Types.Items.Where(t => t.Type == type).Sum(t => t.Bytes);
+                freesType = report.Freed!.Types.Items.Where(t => t.Type == type).Sum(t => t.Bytes) > byStacks;
             }
 
             // When the case names another holder of what the field holds, cutting the field alone frees none of it.
-            Assert.True(report.Freed!.Types.Items.Any(t => t.Type == type) == alone, $"{string.Join(", ", cuts)} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}: {type} {(alone ? "missing" : "freed")}");
+            Assert.True(freesType == alone, $"{string.Join(", ", cuts)} frees {string.Join(", ", report.Freed!.Types.Items.Take(5).Select(t => t.Type))}: {type} {(alone ? "missing" : "freed")}");
         }
     }
 
     /// <summary>
     /// Removing the collections a growth finding names frees at least what it says they keep alive, and exactly that when
     /// it names one collection that a root holds. When it names other collections that hold the items too, removing the
-    /// collection alone frees less.
+    /// collection alone frees less. Threads' stacks hold what a running method uses, and their scan also reads values
+    /// left from earlier work, so what the collections keep alive with others is counted once no stack holds any of it:
+    /// what cutting every stack too frees, less what cutting the stacks alone does.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
@@ -113,28 +120,39 @@ public sealed class WhatIfTests
         using DumpSession session = Open(id);
         var heap = new HeapGraph(session.Runtime!, cancellationToken);
         HashSet<string> roots = [.. heap.RootReferences.Select(r => r.Name)];
+        string[] stacks;
+        using (ReferenceGraph graph = ReferenceGraph.Build(heap, cancellationToken))
+        {
+            stacks = [.. graph.Roots.Where(r => r.Kind == RootKind.Stack).Select(r => r.Name)];
+        }
+
         long Freed(params string[] fields) => WhatIfAnalysis.Measure(session.Summary, heap, [.. fields.Select(field => Cut(roots, field))], All, Stopwatch.GetTimestamp(), cancellationToken).Freed!.Bytes;
+        long heldByStacks = stacks.Length == 0 ? 0 : Freed(stacks);
+        long FreedOnceStacksLetGo(params string[] fields) => Freed([.. fields, .. stacks]) - heldByStacks;
 
         foreach (Finding growth in analysis.Findings)
         {
             long claimed = (long)growth.EvidenceIds.Select(e => analysis.Evidence[e]).OfType<CounterEvidence>().Single(c => c.Name == "retained-bytes").Value;
             string[] fields = [.. Fields(growth)];
-            long freed = Freed(fields);
-            Assert.True(freed >= claimed, $"Cutting {string.Join(", ", fields)} frees {freed:N0} bytes, less than the {claimed:N0} that {growth.Id} claims.");
+            long freed = FreedOnceStacksLetGo(fields);
+            Assert.True(freed >= claimed, $"Cutting {string.Join(", ", fields)} and every stack frees {freed:N0} bytes more than the stacks alone, less than the {claimed:N0} that {growth.Id} claims.");
             if (!HoldsWithOthers(growth))
             {
-                Assert.True(!roots.Contains(fields[0]) || freed == claimed, $"Cutting {fields[0]} frees {freed:N0} bytes, more than the {claimed:N0} that {growth.Id} claims.");
+                // What the collection keeps alive by itself, or, when a stack also holds some of it, what it keeps alive
+                // once the stacks let go.
+                Assert.True(!roots.Contains(fields[0]) || Freed(fields[0]) == claimed || freed == claimed, $"Cutting {fields[0]} frees {Freed(fields[0]):N0} bytes, and {freed:N0} once the stacks let go, not the {claimed:N0} that {growth.Id} claims.");
                 continue;
             }
 
             string collection = growth.Message.Arguments[0].Text;
-            long alone = Freed(collection);
-            Assert.True(alone < claimed, $"Cutting {collection} alone frees {alone:N0} bytes, as much as the {claimed:N0} that {growth.Id} says it keeps alive with others.");
+            long alone = FreedOnceStacksLetGo(collection);
+            Assert.True(alone < claimed, $"Cutting {collection} alone frees {alone:N0} bytes once the stacks let go, as much as the {claimed:N0} that {growth.Id} says it keeps alive with others.");
 
-            // The index's own arrays are all that the scenario's index keeps alive by itself, and the finding counts the rest.
+            // The index's own arrays are all that the scenario's index keeps alive by itself, and the finding counts the
+            // rest, which a thread's stack holds too through the node of one item.
             if (corpusCase.Facts["index"]?.GetValue<string>() is { } index && corpusCase.Facts["recency"]?.GetValue<string>() is { } recency)
             {
-                Assert.Equal(Freed(recency, index) - Freed(index), claimed);
+                Assert.Equal(FreedOnceStacksLetGo(recency, index) - FreedOnceStacksLetGo(index), claimed);
             }
         }
     }
