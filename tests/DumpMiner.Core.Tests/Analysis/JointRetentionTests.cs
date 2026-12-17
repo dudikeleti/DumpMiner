@@ -19,6 +19,7 @@ public sealed class JointRetentionTests
     private const int FirstKey = FirstItem + Items;
     private const int FirstDetails = FirstKey + Items;
     private const int Other = FirstDetails + Items;
+    private const int StackRoot = Other + 1;
 
     // Bytes of a list node, an item, its key and its details.
     private const long ItemBytes = 48 + 40 + 40 + 56;
@@ -28,7 +29,7 @@ public sealed class JointRetentionTests
     {
         (CompressedGraph graph, RetainedIndex index) = Cache(otherReferrer: false);
 
-        var joint = JointRetention.Compute(graph, index, Size, [Dictionary, List], TestContext.Current.CancellationToken);
+        var joint = JointRetention.Compute(graph, index, Size, [Dictionary, List], [], TestContext.Current.CancellationToken);
 
         // The list keeps nothing alive alone: its nodes reference it, and the index references them.
         Assert.Equal(40, index.Retained(List));
@@ -48,12 +49,35 @@ public sealed class JointRetentionTests
     {
         (CompressedGraph graph, RetainedIndex index) = Cache(otherReferrer: true);
 
-        var joint = JointRetention.Compute(graph, index, Size, [Dictionary, List], TestContext.Current.CancellationToken);
+        var joint = JointRetention.Compute(graph, index, Size, [Dictionary, List], [], TestContext.Current.CancellationToken);
 
         // The first item, its key and its details stay alive through the other object.
         JointHolding list = joint.Measure(List, 0, TestContext.Current.CancellationToken)!;
         Assert.Equal(40 + (Items * ItemBytes) - (40 + 40 + 56), list.Bytes);
         Assert.Equal([Dictionary], list.CoHolders);
+    }
+
+    [Fact]
+    public void A_stack_that_holds_one_node_of_the_list_hides_nothing_when_left_out()
+    {
+        (CompressedGraph graph, RetainedIndex index) = Cache(otherReferrer: false, stackHoldsNode: true);
+
+        // Entered, the stack reaches every node through the ring, and every item through the nodes: neither collection
+        // seems to keep anything alive but its own objects.
+        var entered = JointRetention.Compute(graph, index, Size, [Dictionary, List], [], TestContext.Current.CancellationToken);
+        JointHolding enteredList = entered.Measure(List, 0, TestContext.Current.CancellationToken)!;
+        Assert.Equal(40, enteredList.Bytes);
+        Assert.Empty(enteredList.CoHolders);
+
+        var joint = JointRetention.Compute(graph, index, Size, [Dictionary, List], [StackRoot], TestContext.Current.CancellationToken);
+
+        JointHolding list = joint.Measure(List, 0, TestContext.Current.CancellationToken)!;
+        Assert.Equal(40 + (Items * ItemBytes), list.Bytes);
+        Assert.Equal([Dictionary], list.CoHolders);
+        JointHolding dictionary = joint.Measure(Dictionary, 0, TestContext.Current.CancellationToken)!;
+        Assert.Equal(80 + 100 + (Items * ItemBytes), dictionary.Bytes);
+        Assert.Equal([List], dictionary.CoHolders);
+        Assert.Equal(ListRoot, joint.Referrer(List));
     }
 
     [Fact]
@@ -64,7 +88,7 @@ public sealed class JointRetentionTests
         long[] sizes = [0, 0, 10, 20, 30];
         var index = RetainedIndex.Compute(graph, node => sizes[node], TestContext.Current.CancellationToken);
 
-        var joint = JointRetention.Compute(graph, index, node => sizes[node], [2, 3], TestContext.Current.CancellationToken);
+        var joint = JointRetention.Compute(graph, index, node => sizes[node], [2, 3], [], TestContext.Current.CancellationToken);
 
         Assert.Null(joint.Measure(3, 0, TestContext.Current.CancellationToken));
         Assert.Equal(-1, joint.Referrer(3));
@@ -91,9 +115,19 @@ public sealed class JointRetentionTests
             var index = RetainedIndex.Compute(graph, node => sizes[node], TestContext.Current.CancellationToken);
             HashSet<int> holders = [.. Enumerable.Range(1, nodeCount - 1).Where(_ => random.NextDouble() < 0.15)];
 
-            var joint = JointRetention.Compute(graph, index, node => sizes[node], holders, TestContext.Current.CancellationToken);
+            // In every other heap, node 0 also references transient roots, which the marking does not enter from node 0;
+            // other objects can still reference them.
+            HashSet<int> transient = round % 2 == 0 ? [] : [.. graph.Successors(0).ToArray().Where(node => !holders.Contains(node) && random.NextDouble() < 0.5)];
+            bool[] FromNodeZero(Func<int, bool> enters)
+            {
+                bool[] reached = Reach(graph, [.. graph.Successors(0).ToArray().Where(node => !transient.Contains(node) && enters(node))], enters);
+                reached[0] = true;
+                return reached;
+            }
 
-            bool[] marked = Reach(graph, [0], node => !holders.Contains(node));
+            var joint = JointRetention.Compute(graph, index, node => sizes[node], holders, transient, TestContext.Current.CancellationToken);
+
+            bool[] marked = FromNodeZero(node => !holders.Contains(node));
             bool[] entries = new bool[nodeCount];
             for (int node = 0; node < nodeCount; node++)
             {
@@ -129,16 +163,16 @@ public sealed class JointRetentionTests
                 // Without the holder and its co-holders, none of it is reachable. With one co-holder left, an object of it
                 // is, or something only holders lead to references the holder, which would keep it alive if only the
                 // references from outside the holders to it were gone.
-                bool[] kept = Reach(graph, [0], node => node != holder && !measured.CoHolders.Contains(node));
+                bool[] kept = FromNodeZero(node => node != holder && !measured.CoHolders.Contains(node));
                 bool frees = Enumerable.Range(0, nodeCount).All(node => !reached[node] || !kept[node]);
                 bool needsEach = measured.CoHolders.All(coHolder =>
                 {
-                    bool[] withIt = Reach(graph, [0], node => node != holder && (node == coHolder || !measured.CoHolders.Contains(node)));
+                    bool[] withIt = FromNodeZero(node => node != holder && (node == coHolder || !measured.CoHolders.Contains(node)));
                     return Enumerable.Range(0, nodeCount).Any(node => withIt[node] && (reached[node] || (!marked[node] && graph.Successors(node).Contains(holder))));
                 });
 
                 if (measured.Bytes != expectedBytes || !expectedCoHolders.SetEquals(measured.CoHolders) || !frees || !needsEach
-                    || (measured.CoHolders.Count == 0 && measured.Bytes != index.Retained(holder)))
+                    || (measured.CoHolders.Count == 0 && transient.Count == 0 && measured.Bytes != index.Retained(holder)))
                 {
                     mismatches++;
                 }
@@ -166,8 +200,9 @@ public sealed class JointRetentionTests
 
     // A least-recently-used cache: 0 -> index root -> dictionary -> entries -> each node and each key; 0 -> list root
     // -> list -> its head; the nodes form a ring both ways, and each references the list and its item, which references
-    // its key and its details. Another object, reached from the index root, can also reference the first item.
-    private static (CompressedGraph Graph, RetainedIndex Index) Cache(bool otherReferrer)
+    // its key and its details. Another object, reached from the index root, can also reference the first item, and a
+    // thread's stack the second node.
+    private static (CompressedGraph Graph, RetainedIndex Index) Cache(bool otherReferrer, bool stackHoldsNode = false)
     {
         List<(int, int)> edges = [(0, IndexRoot), (0, ListRoot), (IndexRoot, Dictionary), (Dictionary, Entries), (ListRoot, List), (List, FirstNode)];
         for (int i = 0; i < Items; i++)
@@ -182,7 +217,12 @@ public sealed class JointRetentionTests
             edges.AddRange([(IndexRoot, Other), (Other, FirstItem)]);
         }
 
-        var graph = CompressedGraph.FromEdges(Other + 1, edges);
+        if (stackHoldsNode)
+        {
+            edges.AddRange([(0, StackRoot), (StackRoot, FirstNode + 1)]);
+        }
+
+        var graph = CompressedGraph.FromEdges(StackRoot + 1, edges);
         return (graph, RetainedIndex.Compute(graph, Size, TestContext.Current.CancellationToken));
     }
 
