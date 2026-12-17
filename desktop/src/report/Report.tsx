@@ -6,6 +6,7 @@ import { useCheckIds, useExpert } from '../app/expert';
 import { byLeadOrder, confidenceWords, findingLabel, findingTone, kindLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, hasBody, YourLine, type OpenEvidence } from './Evidence';
+import { useNames } from './names';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help } from './Help';
 import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
@@ -353,6 +354,7 @@ function NotAnalyzed({ report, onAgain }: { report: AnalysisReport; onAgain?: ((
 function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; catalog: RuleCatalog; stations: readonly Station[]; onOpen: Open }) {
     const checkIds = useCheckIds();
     const expert = useExpert();
+    const names = useNames();
     const lead = report.verdict.findingIds[0];
     const title = (finding: Finding) => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
     return (
@@ -406,7 +408,7 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                             )}
                             {first !== undefined && evidence !== undefined && (
                                 <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: first, findingId: finding.id })}>
-                                    Show the evidence: <Breakable text={evidenceTitle(evidence)} />
+                                    Show the evidence: <Breakable text={evidenceTitle(evidence, names)} />
                                 </Button>
                             )}{' '}
                             <AskButton place={{ kind: 'finding', value: finding.id }} question={EXPLAIN_FINDING}>

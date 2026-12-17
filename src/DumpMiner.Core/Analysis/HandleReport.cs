@@ -73,6 +73,9 @@ public sealed record GCHandleEntry
     /// <summary>The object the handle refers to; null when it refers to none, as a weak handle whose object was collected.</summary>
     public required ObjectRef? Target { get; init; }
 
+    /// <summary>Size of <see cref="Target"/> in bytes, as SOS <c>gchandles</c> prints it; null when the handle refers to no object.</summary>
+    public long? TargetSize { get; init; }
+
     /// <summary>
     /// For a dependent handle, the object it keeps alive for as long as <see cref="Target"/> is alive; null for other
     /// handles and when there is none.
@@ -185,11 +188,13 @@ public sealed class HandleTable
         {
             cancellationToken.ThrowIfCancellationRequested();
             GCHandleKind kind = KindOf(handle.HandleKind);
+            ObjectRef? target = ClrMapping.Reference(handle.Object);
             handles.Add(new GCHandleEntry
             {
                 Address = Hex.Address(handle.Address),
                 Kind = kind,
-                Target = ClrMapping.Reference(handle.Object),
+                Target = target,
+                TargetSize = target is null ? null : (long)handle.Object.Size,
                 Dependent = kind == GCHandleKind.Dependent ? ClrMapping.Reference(handle.Dependent) : null,
                 ReferenceCount = kind == GCHandleKind.RefCounted ? handle.ReferenceCount : null,
             });

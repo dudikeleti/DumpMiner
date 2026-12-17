@@ -3,7 +3,8 @@ import { useExpert } from '../app/expert';
 import type { AsyncChain, AsyncReport, QueuedTimer, QueuedWorkItem, ThreadPoolReport, TimerReport } from '../host/protocol';
 import { Breakable } from '../report/Breakable';
 import { Sos } from '../report/Evidence';
-import { count, plural, shortName } from '../report/format';
+import { count, plural } from '../report/format';
+import { MemberName, TypeName } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import {
     alike,
@@ -300,7 +301,9 @@ function ThreadPool({ report }: { report: ThreadPoolReport }) {
                                                 )}
                                             </>
                                         ) : (
-                                            <ObjectLink address={item.address}>{shortName(item.type ?? item.address)}</ObjectLink>
+                                            <ObjectLink address={item.address}>
+                                                <TypeName type={item.type ?? item.address} />
+                                            </ObjectLink>
                                         )}
                                     </th>
                                     <td>
@@ -738,7 +741,7 @@ function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number)
                                             <TypeLink type={method.stateMachineType} full />
                                         ) : (
                                             <span className="mono">
-                                                <Breakable text={shortName(method.method)} />
+                                                <MemberName name={method.method} />
                                             </span>
                                         )}
                                     </th>

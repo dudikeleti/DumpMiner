@@ -1,12 +1,12 @@
 import { open as chooseFiles } from '@tauri-apps/plugin-dialog';
-import { Breakable } from '../report/Breakable';
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useExpert } from '../app/expert';
 import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-components';
 import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/protocol';
 import { isFullPath } from '../host/paths';
 import { inTauri } from '../host/tauri-transport';
-import { bytes, count, plural, rootKind, rootName, shortName, when } from '../report/format';
+import { bytes, count, plural, rootKind, rootName, when } from '../report/format';
+import { MemberName, TypeName } from '../report/names';
 import {
     MAX_DUMPS,
     againstFileTimes,
@@ -354,7 +354,7 @@ export function DiffResult({ report }: { report: DiffReport }) {
                 </>
             )}
             <h3>Types whose live objects changed</h3>
-            <Changes label="types" rows={types.items} dumps={report.dumps.length} name={drawn?.graph === true ? TypeLinkName : TypeName} drawn={drawn} />
+            <Changes label="types" rows={types.items} dumps={report.dumps.length} name={drawn?.graph === true ? TypeLinkName : TypeRowName} drawn={drawn} />
             {owners === null && (
                 <p className="small mute">
                     <GrowthRule report={report} />
@@ -455,11 +455,11 @@ function withDepth(items: readonly OwnerChange[]): (OwnerChange & { depth: numbe
     });
 }
 
-function TypeName({ row }: { row: Change }) {
+function TypeRowName({ row }: { row: Change }) {
     const type = (row as TypeChange).type;
     return (
-        <span className="mono" title={type}>
-            <Breakable text={shortName(type)} />
+        <span className="mono">
+            <TypeName type={type} />
         </span>
     );
 }
@@ -479,8 +479,8 @@ function ChainChartName({ row }: { row: Change }) {
             {name !== null && (
                 <>
                     {' '}
-                    <span className="mono" title={name}>
-                        <Breakable text={shortName(name)} />
+                    <span className="mono">
+                        <MemberName name={name} />
                     </span>
                 </>
             )}
@@ -490,7 +490,9 @@ function ChainChartName({ row }: { row: Change }) {
                     return (
                         <li key={index}>
                             {step.field !== null && <span className="mute mono">.{step.field} </span>}→{' '}
-                            <PlaceLink to={typePlace(step.type)}>{shortName(step.type)}</PlaceLink>
+                            <PlaceLink to={typePlace(step.type)}>
+                                <TypeName type={step.type} />
+                            </PlaceLink>
                             {gloss !== null && <span className="small mute">: {gloss}</span>}
                         </li>
                     );
@@ -503,7 +505,7 @@ function ChainChartName({ row }: { row: Change }) {
                         <span key={type.type}>
                             {index === 0 ? '' : index === grew.length - 1 ? ' and ' : ', '}
                             <span className="mono">
-                                <Breakable text={shortName(type.type)} />
+                                <TypeName type={type.type} />
                             </span>{' '}
                             {signed(type.countDelta, count)}
                         </span>
@@ -518,7 +520,11 @@ function ChainChartName({ row }: { row: Change }) {
 /** A type's name as a link to its objects in the dump of the report. */
 function TypeLinkName({ row }: { row: Change }) {
     const type = (row as TypeChange).type;
-    return <PlaceLink to={typePlace(type)}>{shortName(type)}</PlaceLink>;
+    return (
+        <PlaceLink to={typePlace(type)}>
+            <TypeName type={type} />
+        </PlaceLink>
+    );
 }
 
 function OwnerName({ row }: { row: Change }) {
@@ -533,8 +539,8 @@ function OwnerName({ row }: { row: Change }) {
                 <span className="mute">
                     <span className="small">{rootKind(owner.root.kind)}</span>{' '}
                     {name !== null && (
-                        <span className="mono" title={name}>
-                            <Breakable text={shortName(name)} />
+                        <span className="mono">
+                            <MemberName name={name} />
                         </span>
                     )}{' '}
                     →{' '}
@@ -542,8 +548,8 @@ function OwnerName({ row }: { row: Change }) {
             )}
             {owner.depth > 0 && last?.field !== null && last?.field !== undefined && <span className="mute mono">.{last.field} → </span>}
             {last !== undefined && (
-                <span className="mono" title={last.type}>
-                    <Breakable text={shortName(last.type)} />
+                <span className="mono">
+                    <TypeName type={last.type} />
                 </span>
             )}
             {gloss !== null && <span className="small mute">: {gloss}</span>}

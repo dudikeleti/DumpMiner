@@ -28,8 +28,10 @@
   "fields": [
     {
       "name": "Key",
+      "storedName": null,
       "declaringType": null,
-      "type": null,
+      "type": "System.String",
+      "typeMethodTable": "0x7f3a2c4b1e40",
       "offset": 8,
       "token": "0x04000081",
       "kind": "reference",
@@ -41,8 +43,10 @@
     },
     {
       "name": "_state",
+      "storedName": null,
       "declaringType": null,
       "type": "Shop.EntryState",
+      "typeMethodTable": null,
       "offset": 24,
       "token": "0x04000083",
       "kind": "value",
@@ -54,8 +58,10 @@
     },
     {
       "name": "Created._dateData",
+      "storedName": "<Created>k__BackingField._dateData",
       "declaringType": null,
       "type": "System.UInt64",
+      "typeMethodTable": "0x7f3a2c4b2a18",
       "offset": 32,
       "token": "0x04000452",
       "kind": "value",
@@ -67,8 +73,10 @@
     },
     {
       "name": "_next",
+      "storedName": null,
       "declaringType": null,
       "type": null,
+      "typeMethodTable": null,
       "offset": 16,
       "token": "0x04000082",
       "kind": "reference",

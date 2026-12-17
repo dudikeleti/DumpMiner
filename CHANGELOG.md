@@ -16,6 +16,14 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
 
 ### Added
 
+- The expert view and the JSON of `object` show each field as `dumpobj` does:
+  the name as metadata stores it (`<Name>k__BackingField`), the declared type
+  of a reference, the declared type's method table and the field's token; GC
+  handles show the object's address, size and SOS's kind name; modules show the
+  runtime's module and assembly addresses, layout and size, as
+  `clrmodules -v` prints them; segments show exact sizes and where each part
+  ends. Type names are written in full in the expert view and as C# writes them
+  in the plain view.
 - Analysis rules, each with a stable ID, run by `dumpminer analyze` and every
   other front end, and listed by `dumpminer rules` (`docs/rules/README.md`):
   - Threads, locks and exceptions: exception in flight (DM0001), unhandled

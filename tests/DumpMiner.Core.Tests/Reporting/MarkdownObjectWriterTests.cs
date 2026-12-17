@@ -173,7 +173,7 @@ public sealed class MarkdownObjectWriterTests
     }
 
     private static ObjectField Field(string name, ObjectValueKind kind, string? value = null, string? address = null, string? objectType = null, StructNote? structNote = null) =>
-        new() { Name = name, DeclaringType = null, Type = null, Offset = 8, Token = null, Kind = kind, StructNote = structNote, Value = value, EnumMember = null, Address = address, ObjectType = objectType };
+        new() { Name = name, StoredName = null, DeclaringType = null, Type = null, TypeMethodTable = null, Offset = 8, Token = null, Kind = kind, StructNote = structNote, Value = value, EnumMember = null, Address = address, ObjectType = objectType };
 
     private static ObjectReport Report(HeapObject target) => new()
     {

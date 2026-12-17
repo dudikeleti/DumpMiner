@@ -1,5 +1,5 @@
 import type { RootPath } from '../host/protocol';
-import { rootKind, shortName } from '../report/format';
+import { csharpNames, rootKind, type Names } from '../report/format';
 
 /** The type of the object whose field references a step of a chain; null for the first step, and after steps left out. */
 export const holderOf = (path: RootPath, i: number): string | null => (i === 0 || path.omittedAfter === i ? null : (path.steps[i - 1]?.type ?? null));
@@ -88,7 +88,7 @@ export function runtimeLabel(label: string, to: string | null): string | null {
 }
 
 /** The cuts that would remove a chain's references: its root, when it has a name a cut can take, and each field on it. */
-export function chainCuts(path: RootPath): { cut: string; words: string }[] {
+export function chainCuts(path: RootPath, names: Names = csharpNames): { cut: string; words: string }[] {
     const cuts: { cut: string; words: string }[] = [];
     const { root, steps } = path;
     if ((root.kind === 'static-field' || root.kind === 'thread-static' || root.kind === 'handle') && root.name !== '') {
@@ -101,7 +101,7 @@ export function chainCuts(path: RootPath): { cut: string; words: string }[] {
             const field = `${holder}.${step.field}`;
             if (!cuts.some((c) => c.cut === `field:${field}`)) {
                 const gloss = stepGloss(holder, step);
-                cuts.push({ cut: `field:${field}`, words: `every ${shortName(holder)} let go of its ${step.field}${gloss === null ? '' : `, ${gloss}`}` });
+                cuts.push({ cut: `field:${field}`, words: `every ${names.type(holder)} let go of its ${step.field}${gloss === null ? '' : `, ${gloss}`}` });
             }
         }
     });
