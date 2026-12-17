@@ -179,6 +179,13 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     public DumpModule Module(DumpModule module) =>
         includePaths || module.Path is null ? module : module with { Path = Redaction.PathPlaceholder };
 
+    /// <summary>The image with the file read and the PDB paths its debug directory names reduced to their file names, unless paths are included.</summary>
+    public ModuleImageInfo Image(ModuleImageInfo image) => includePaths ? image : image with
+    {
+        SourcePath = image.SourcePath is { } path ? Redaction.FileNameOf(path) : null,
+        Debug = [.. image.Debug.Select(d => d.Pdb is { } pdb ? d with { Pdb = pdb with { Path = Redaction.FileNameOf(pdb.Path) } } : d)],
+    };
+
     /// <summary>The extraction with its module's path replaced and the file written reduced to its name, unless paths are included.</summary>
     public ModuleExtraction Extraction(ModuleExtraction extraction) => includePaths ? extraction : extraction with
     {

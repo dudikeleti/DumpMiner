@@ -156,6 +156,9 @@ public sealed record ModuleList
     /// <summary>Names of modules the runtime lists without a PE image in memory, such as those emitted at run time.</summary>
     public required IReadOnlyList<string> ModulesWithoutImage { get; init; }
 
+    /// <summary>What the files of the modules on this page say about themselves; empty unless asked for with <c>image</c>.</summary>
+    public IReadOnlyList<ModuleImageInfo> Images { get; init; } = [];
+
     /// <summary>What was left out of this result to protect personal data.</summary>
     public required Redactions Redactions { get; init; }
 

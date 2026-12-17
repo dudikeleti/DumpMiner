@@ -378,8 +378,20 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Modules, request, EngineJsonContext.Default.ModulesRequest, AnalysisJsonContext.Default.ModuleReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
+        DumpModule[] listed = [.. report.Modules.Skip(offset).Take(maxItems)];
+        IReadOnlyList<ModuleImageInfo> images = [];
+        if (arguments.Image && listed.Length > 0)
+        {
+            // Only the modules of this page: reading every module's image can take a while on a big dump.
+            var imageRequest = new ModulesRequest { ImageBases = [.. listed.Select(m => m.ImageBase)], Image = true };
+            images = (await _dumps.UseAnyAsync(
+                arguments.Handle,
+                (_, engine, budget) => engine.RequestAsync(EngineProtocol.Modules, imageRequest, EngineJsonContext.Default.ModulesRequest, AnalysisJsonContext.Default.ModuleReport, null, budget.Token),
+                cancellationToken).ConfigureAwait(false)).Images;
+        }
+
         var redactor = Redactor();
-        DumpModule[] page = [.. report.Modules.Skip(offset).Take(maxItems).Select(redactor.Module)];
+        DumpModule[] page = [.. listed.Select(redactor.Module)];
         Page position = Paging.PageOf(report.Modules.Count, offset, page.Length, query);
         var document = new ModuleList
         {
@@ -388,9 +400,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             Modules = page,
             ModulesWithoutImage = report.ModulesWithoutImage,
+            Images = [.. images.Select(redactor.Image)],
             Redactions = redactor.Redactions,
             Next = position.NextCursor is { } cursor
-                ? [Next("list_modules", arguments.Handle, "More modules follow.", ("cursor", cursor), ("maxItems", arguments.MaxItems), ("nameContains", arguments.NameContains))]
+                ? [Next("list_modules", arguments.Handle, "More modules follow.", ("cursor", cursor), ("maxItems", arguments.MaxItems), ("nameContains", arguments.NameContains), ("image", arguments.Image ? true : null))]
                 : [],
         };
         return Success(document, McpJsonContext.Default.ModuleList, redactor);

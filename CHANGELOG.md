@@ -16,6 +16,16 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
 
 ### Added
 
+- `modules --image`, the MCP tool `list_modules` with `image`, and **About its
+  file** in the desktop app's Modules view read what each module's file says
+  about itself: PE headers (machine, time stamp, ASLR, DEP and Control Flow
+  Guard), CLI and ReadyToRun headers, assembly identity and attributes (file and
+  informational version, commit, repository, target framework), the debug
+  directory (PDB path, ID and age, deterministic build, embedded PDB), whether
+  the header points to an Authenticode signature, imports, exports and the
+  version resource. Parts the dump lacks are read from a file of the same
+  build, and the report says which file. The Plain view tells it in sentences;
+  the Expert view lists every field as the file stores it.
 - The expert view and the JSON of `object` show each field as `dumpobj` does:
   the name as metadata stores it (`<Name>k__BackingField`), the declared type
   of a reference, the declared type's method table and the field's token; GC

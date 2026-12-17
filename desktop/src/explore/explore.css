@@ -72,6 +72,36 @@ table.explore-table tr.focused > th {
     display: block;
 }
 
+/* The modules table may scroll sideways: a module's file panel stays in the part of the table in view, as wide as that part,
+   so its sentences never run out of sight while the user scrolls to a column. */
+.modules-wrap {
+    container-type: inline-size;
+}
+
+.module-image {
+    position: sticky;
+    inset-inline-start: 0;
+    max-inline-size: min(60rem, calc(100cqi - 1.5rem));
+    padding-block: 0.25rem 0.5rem;
+}
+
+.module-image h4 {
+    margin: 1rem 0 0.25rem;
+}
+
+/* A name beside its value leaves too little room for a value such as a commit hash in a narrow window: the value goes
+   under its name there. */
+@container (inline-size < 40rem) {
+    .module-image .facts {
+        grid-template-columns: 1fr;
+        gap: 0;
+    }
+
+    .module-image .facts dd {
+        margin-block-end: 0.4rem;
+    }
+}
+
 /* Stacked links need room for a pointer: 24px targets (axe). */
 .module-actions {
     display: flex;

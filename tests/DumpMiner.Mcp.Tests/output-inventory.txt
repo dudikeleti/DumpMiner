@@ -31,6 +31,18 @@ ArrayElements.elementType                dump-name
 ArrayElements.skip                       generated
 ArrayElements.total                      dump-name
 ArrayElements.truncated                  generated
+AssemblyImageIdentity.company            dump-name
+AssemblyImageIdentity.configuration      dump-name
+AssemblyImageIdentity.culture            dump-name
+AssemblyImageIdentity.fileVersion        dump-name
+AssemblyImageIdentity.informationalVersion dump-name
+AssemblyImageIdentity.name               dump-name
+AssemblyImageIdentity.product            dump-name
+AssemblyImageIdentity.publicKeyToken     generated
+AssemblyImageIdentity.repositoryUrl      dump-name
+AssemblyImageIdentity.sourceRevision     dump-name
+AssemblyImageIdentity.targetFramework    dump-name
+AssemblyImageIdentity.version            dump-name
 AsyncAwaiter.address                     dump-name
 AsyncAwaiter.field                       dump-name
 AsyncAwaiter.methodTable                 dump-name
@@ -87,6 +99,12 @@ CausalLink.relation                      generated
 CausalLink.to                            generated
 ClosedDump.handle                        generated
 ClosedDump.schemaVersion                 generated
+ClrImageHeader.entryPointToken           dump-name
+ClrImageHeader.flags                     generated
+ClrImageHeader.headerVersion             dump-name
+ClrImageHeader.metadataVersion           dump-name
+ClrImageHeader.nGenImage                 generated
+ClrImageHeader.strongNameSignatureSize   dump-name
 CodeItem.kind                      generated
 CodeItem.metadataToken             dump-name
 CodeItem.module                    dump-name
@@ -130,6 +148,15 @@ CrashEvidence.unhandled                  generated
 DacCandidate.path                        path
 DacCandidate.source                      generated
 DacCandidate.verification                generated
+DebugDirectoryItem.checksum              dump-name
+DebugDirectoryItem.checksumAlgorithm     dump-name
+DebugDirectoryItem.dataSize              dump-name
+DebugDirectoryItem.exDllCharacteristics  generated
+DebugDirectoryItem.majorVersion          dump-name
+DebugDirectoryItem.minorVersion          dump-name
+DebugDirectoryItem.perfMapFile           dump-name
+DebugDirectoryItem.type                  generated
+DebugDirectoryItem.typeValue             dump-name
 DecompileView.code                       dump-name        # C# that the decompiler writes from the module's metadata and IL; string literals are withheld like dump-contents
 DecompileView.handle                     generated
 DecompileView.notes                      generated-text
@@ -358,6 +385,20 @@ ILToNative.end                           dump-name
 ILToNative.ilOffset                      dump-name
 ILToNative.kind                          generated
 ILToNative.start                         dump-name
+ImageExports.functions                   dump-name
+ImageExports.name                        dump-name
+ImageExports.names                       dump-name
+ImageImports.functions                   generated
+ImageSection.characteristics             generated
+ImageSection.name                        dump-name
+ImageSection.rawSize                     dump-name
+ImageSection.virtualAddress              dump-name
+ImageSection.virtualSize                 dump-name
+ImageSignature.certificateType           generated
+ImageSignature.held                      generated
+ImageSignature.tableSize                 dump-name
+ImportedModule.functions                 generated
+ImportedModule.name                      dump-name
 LegacyWorkRequestView.context            dump-name
 LegacyWorkRequestView.function           dump-name
 LegacyWorkRequestView.isTimerCallback    generated
@@ -539,6 +580,11 @@ ModuleExtraction.outputPath              path             # the file written; it
 ModuleExtraction.pagesMissing            generated
 ModuleExtraction.signatureOmitted        generated
 ModuleExtraction.source                  generated
+ModuleImageInfo.imageBase                dump-name
+ModuleImageInfo.missing                  generated
+ModuleImageInfo.notes                    generated-text
+ModuleImageInfo.source                   generated
+ModuleImageInfo.sourcePath               path             # the file of the same build read; its name unless --include-paths
 ModuleList.handle                        generated
 ModuleList.modulesWithoutImage           dump-name
 ModuleList.schemaVersion                 generated
@@ -666,6 +712,23 @@ PathRoot.name                            dump-name
 PathStep.address                         dump-name
 PathStep.field                           dump-name
 PathStep.type                            dump-name
+PdbReference.age                         dump-name
+PdbReference.path                        path             # where the PDB was when the module was built; its name unless --include-paths
+PdbReference.portable                    generated
+PdbReference.signature                   dump-name
+PeImageHeaders.characteristics           generated
+PeImageHeaders.checkSum                  dump-name
+PeImageHeaders.dllCharacteristics        generated
+PeImageHeaders.entryPoint                dump-name
+PeImageHeaders.format                    generated
+PeImageHeaders.headerImageBase           dump-name
+PeImageHeaders.linkerVersion             dump-name
+PeImageHeaders.machine                   generated
+PeImageHeaders.machineTargetOS           generated
+PeImageHeaders.machineValue              dump-name
+PeImageHeaders.sizeOfImage               dump-name
+PeImageHeaders.subsystem                 generated
+PeImageHeaders.timeStamp                 dump-name
 ProcessMemoryCounters.privateBytes       dump-name        # the operating system's counters, as the dump recorded them
 ProcessMemoryCounters.virtualBytes       dump-name
 ProcessMemoryCounters.workingSetBytes    dump-name
@@ -679,6 +742,13 @@ QueuedWorkItemView.kind                  generated
 QueuedWorkItemView.queue                 generated
 QueuedWorkItemView.queueIndex            dump-name
 QueuedWorkItemView.type                  dump-name
+ReadyToRunImage.compiler                 dump-name
+ReadyToRunImage.componentAssemblies      dump-name
+ReadyToRunImage.composite                generated
+ReadyToRunImage.flags                    generated
+ReadyToRunImage.majorVersion             dump-name
+ReadyToRunImage.minorVersion             dump-name
+ReadyToRunImage.ownerComposite           dump-name
 Redactions.exceptionMessages             generated
 Redactions.frames                        generated
 Redactions.objectContents                generated
@@ -1063,6 +1133,12 @@ TypeModule.file                          dump-name
 Verdict.findingIds                       generated
 Verdict.kind                             generated
 Verdict.text                             generated-text
+VersionResource.fileFlags                generated
+VersionResource.fileVersion              dump-name
+VersionResource.language                 dump-name
+VersionResource.productVersion           dump-name
+VersionString.key                        dump-name
+VersionString.value                      dump-name
 WhatIfCut.cut                            dump-name        # the cut as the agent gave it, which names roots, fields and owners of the dump
 WhatIfCut.matchedReferences              generated
 WhatIfView.handle                        generated
