@@ -35,8 +35,15 @@ export type HeapPlace =
     | { readonly kind: 'sync-blocks'; readonly skip: number; readonly heldOnly?: true }
     | { readonly kind: 'heap-check'; readonly skip: number }
     | { readonly kind: 'out-of-memory' }
-    /** The memory from an address on, shown as `unit`. */
-    | { readonly kind: 'memory'; readonly address: string; readonly unit: MemoryUnit };
+    /** The memory from an address on, shown as `unit`; `mark` marks an object's bytes in it. */
+    | { readonly kind: 'memory'; readonly address: string; readonly unit: MemoryUnit; readonly mark?: MemoryMark };
+
+/** An object's bytes, which a memory view marks: from its header word in front of it, as many as its size. */
+export interface MemoryMark {
+    readonly object: string;
+    readonly start: string;
+    readonly length: number;
+}
 
 /** The heap's lists, which the heap view leads to from each of them. */
 export type HeapList = Extract<
@@ -143,10 +150,10 @@ export const PART_WORDS: Readonly<Record<Generation, string>> = {
 
 export const threadPlace = (thread: number): Place => ({ tab: 'threads', thread });
 
-/** The process's memory from an address on, as bytes unless another unit is given. */
-export const memoryPlace = (address: string, unit: MemoryUnit = 'bytes'): Place => ({
+/** The process's memory from an address on, as bytes unless another unit is given, with an object's bytes marked. */
+export const memoryPlace = (address: string, unit: MemoryUnit = 'bytes', mark?: MemoryMark): Place => ({
     tab: 'heap',
-    heap: { kind: 'memory', address: address.toLowerCase(), unit },
+    heap: { kind: 'memory', address: address.toLowerCase(), unit, ...(mark === undefined ? {} : { mark }) },
 });
 
 export const whatIfPlace = (cuts: readonly string[]): Place => ({ tab: 'heap', heap: { kind: 'whatif', cuts } });

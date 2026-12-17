@@ -71,7 +71,7 @@ const FULL_DUMP_DECIDES = new Set(['memory-not-in-dump', 'memory-map-not-in-dump
 
 /**
  * The status line of a finished analysis. It never says "Done" of a report that is not whole: it says how the analysis
- * ended (the engine stopped, the time limit, the user), then the verdict, then how many checks did not run or could not
+ * ended (the engine stopped, the time limit, the user), then the verdict, then how many checks did not finish or could not
  * decide, so that it never reads as more than the verdict says. `leftOut` names the checks this analysis was asked to
  * leave out.
  */
@@ -80,8 +80,8 @@ export function reportStatus(report: AnalysisReport, leftOut: readonly string[] 
         return 'Could not analyse this dump.';
     }
 
-    const total = report.rules.length + leftOut.length;
-    const of = (n: number) => `${String(n)} of ${String(total)} checks`;
+    // Counted as the verdict counts them: of the checks this analysis ran, which leaves out those it was asked to leave out.
+    const of = (n: number) => `${String(n)} of ${String(report.rules.length)} checks`;
     const words = verdictStatus(report.verdict, report.findings);
     const left =
         leftOut.length === 0
@@ -94,7 +94,7 @@ export function reportStatus(report: AnalysisReport, leftOut: readonly string[] 
         const notRun = report.rules.filter((r) => r.outcome === 'cancelled' || (r.outcome === 'failed' && r.reasonCode !== null)).length;
         // The checks that did not run are why nothing may have been found, so it is said of the checks that did.
         const found = report.findings.length === 0 ? 'no known problem found so far' : lower(words);
-        return `${CUT_WORDS[cut]}: ${found}, ${of(notRun)} did not run.${left}`;
+        return `${CUT_WORDS[cut]}: ${found}, ${of(notRun)} did not finish.${left}`;
     }
 
     const failed = report.rules.filter((r) => r.outcome === 'failed').length;

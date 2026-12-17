@@ -194,12 +194,13 @@ public sealed record MemoryReadReport
     public static string Label(WhatIsMeaning meaning, IReadOnlyDictionary<int, ulong>? stackPointers = null)
     {
         ArgumentNullException.ThrowIfNull(meaning);
-        string offset = meaning.Offset is { } value ? string.Create(CultureInfo.InvariantCulture, $"+0x{value:x}") : string.Empty;
+        string offset = meaning.Offset is { } value ? (value < 0 ? string.Create(CultureInfo.InvariantCulture, $"-0x{-value:x}") : string.Create(CultureInfo.InvariantCulture, $"+0x{value:x}")) : string.Empty;
         return meaning.Kind switch
         {
             WhatIsKind.ObjectStart => meaning.Type ?? "an object",
             WhatIsKind.InsideObject => $"{meaning.Type ?? "an object"}{offset}" + (meaning.Field is { } field ? $" ({field})"
-                : meaning.Index is { } index ? string.Create(CultureInfo.InvariantCulture, $" [{index}]") : string.Empty),
+                : meaning.Index is { } index ? string.Create(CultureInfo.InvariantCulture, $" [{index}]")
+                : meaning.Offset < 0 ? " (header word)" : string.Empty),
             WhatIsKind.Free => $"free space{offset}",
             WhatIsKind.HeapSegment => $"heap segment {meaning.Start}{offset}",
             WhatIsKind.MethodTable => $"method table of {meaning.Type ?? "a type without a name"}",

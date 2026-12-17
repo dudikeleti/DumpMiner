@@ -32,7 +32,7 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
             byte[] image = new byte[module.MetadataLength];
             if (session.Target.DataReader.Read(module.MetadataAddress, image) == image.Length && image.AsSpan().StartsWith("BSJB"u8))
             {
-                return (MetadataReaderProvider.FromMetadataImage([.. image]), ModuleFileSource.Dump);
+                return (MetadataReaderProvider.FromMetadataImage(ImmutableCollectionsMarshal.AsImmutableArray(image)), ModuleFileSource.Dump);
             }
         }
 

@@ -7,7 +7,7 @@ import { useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
-import { Crumbs } from './HeapParts';
+import { Crumbs, useSize } from './HeapParts';
 import { PlaceLink, TypeLink } from './links';
 import { whatIfPlace } from './places';
 
@@ -133,6 +133,7 @@ const ownerWords = (owner: WhatIfOwner, names: Names): string => {
 function Freed({ report, cuts }: { report: WhatIfReport; cuts: readonly string[] }) {
     const expert = useExpert();
     const names = useNames();
+    const size = useSize();
     const [allOwners, setAllOwners] = useState(false);
     const { before, after, freed, owners } = report;
     const top = (owners?.items ?? []).filter((owner) => owner.parent === null);
@@ -171,10 +172,10 @@ function Freed({ report, cuts }: { report: WhatIfReport; cuts: readonly string[]
                                 {freed.types.items.map((item) => (
                                     <tr key={item.type}>
                                         <th scope="row">
-                                            <TypeLink type={item.type} full />
+                                            <TypeLink type={item.type} />
                                         </th>
                                         <td className="num">{count(item.objects)}</td>
-                                        <td className="num">{bytes(item.bytes)}</td>
+                                        <td className="num">{size(item.bytes)}</td>
                                     </tr>
                                 ))}
                             </tbody>

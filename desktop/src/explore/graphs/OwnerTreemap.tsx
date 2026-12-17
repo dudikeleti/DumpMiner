@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { RetainedReport } from '../../host/protocol';
-import { bytes, count, csharpMember, csharpName, plural, rootKind, rootName, share, type Names } from '../../report/format';
+import { bytes, count, plural, rootKind, rootName, share, type Names } from '../../report/format';
 import { TypeName, useNames } from '../../report/names';
 import { PlaceLink } from '../links';
 import { typePlace } from '../places';
@@ -49,11 +49,11 @@ export function OwnerTreemap({ report }: { report: RetainedReport }) {
     );
 }
 
-/** A tile's name in its box, as C# writes it to fit there: an owner's type, or what the tiles that stand for no single owner hold. */
-function boxName(tile: Tile): string {
+/** A tile's name in its box, as the view writes names: an owner's type, or what the tiles that stand for no single owner hold. */
+function boxName(tile: Tile, names: Names): string {
     switch (tile.kind) {
         case 'owner':
-            return csharpName(tile.owner?.steps.at(-1)?.type ?? '');
+            return names.type(tile.owner?.steps.at(-1)?.type ?? '');
         case 'own':
             return tile.owner?.objectCount === 1 ? 'Its own object' : 'Its own objects';
         case 'unlisted':
@@ -68,17 +68,17 @@ const holderType = (tile: Tile, report: RetainedReport, names: Names): string =>
     names.type((tile.owner ?? report.owners?.items.find((o) => o.signature === tile.parent))?.steps.at(-1)?.type ?? '');
 
 /** What a tile says inside it: its name, when there is room, and its size, when there is room for that too. */
-function tileText(tile: Tile, report: RetainedReport) {
+function tileText(tile: Tile, report: RetainedReport, names: Names) {
     const live = report.heap?.liveBytes ?? 0;
     const objects = tile.kind === 'owner' && tile.owner !== null ? ` · ${plural(tile.owner.objectCount, 'object')}` : '';
     const measured = `${bytes(tile.bytes)}, ${share(tile.bytes, live)}`;
     const size = `${measured}${objects}`;
     const title = `${measured} of the live heap${objects}`;
     const last = tile.kind === 'owner' ? tile.owner?.steps.at(-1) : undefined;
-    const typeName = boxName(tile);
+    const typeName = boxName(tile, names);
     // An owner at the top names the root that keeps it, such as a static field: with its type when there is room, else
     // the type alone, else the root alone.
-    const root = tile.kind === 'owner' && tile.depth === 0 && tile.owner?.root.name != null ? csharpMember(tile.owner.root.name) : null;
+    const root = tile.kind === 'owner' && tile.depth === 0 && tile.owner?.root.name != null ? names.member(tile.owner.root.name) : null;
     const { w, h } = tile.rect;
     const label =
         (root === null ? [] : [{ root: `${root}: `, type: true }])
@@ -110,7 +110,7 @@ function tileClass(tile: Tile): string {
 
 function TileBox({ tile, report, width }: { tile: Tile; report: RetainedReport; width: number }) {
     const names = useNames();
-    const { size, title, last, typeName, label, showName, showSize } = tileText(tile, report);
+    const { size, title, last, typeName, label, showName, showSize } = tileText(tile, report, names);
     const { x, y, w, h } = tile.rect;
     return (
         <div
@@ -148,8 +148,9 @@ const VISIBLE = 4;
  * names the dashed tiles at the top, which nothing else in the drawing explains.
  */
 function Unnamed({ tiles, report }: { tiles: readonly Tile[]; report: RetainedReport }) {
+    const names = useNames();
     const unnamed = tiles
-        .filter((tile) => tile.bytes > 0 && (tile.kind === 'owner' || Math.min(tile.rect.w, tile.rect.h) >= VISIBLE) && !tileText(tile, report).showName)
+        .filter((tile) => tile.bytes > 0 && (tile.kind === 'owner' || Math.min(tile.rect.w, tile.rect.h) >= VISIBLE) && !tileText(tile, report, names).showName)
         .sort((a, b) => b.bytes - a.bytes);
     const always = unnamed.filter((tile) => tile.parent === null && tile.kind !== 'owner');
     const largest = unnamed.filter((tile) => !always.includes(tile)).slice(0, Math.max(0, UNNAMED_SHOWN - always.length));
@@ -162,7 +163,7 @@ function Unnamed({ tiles, report }: { tiles: readonly Tile[]; report: RetainedRe
             {shown.map((tile, i) => (
                 <span key={tile.key} data-key={tile.key}>
                     {i > 0 && '; '}
-                    <LineName tile={tile} report={report} /> <span className="mute">{tileText(tile, report).size}</span>
+                    <LineName tile={tile} report={report} /> <span className="mute">{tileText(tile, report, names).size}</span>
                 </span>
             ))}
             {hidden.length > 0 &&

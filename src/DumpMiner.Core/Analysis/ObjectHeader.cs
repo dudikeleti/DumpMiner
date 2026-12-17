@@ -14,6 +14,12 @@ namespace DumpMiner.Analysis;
 /// </summary>
 public sealed record ObjectHeader
 {
+    /// <summary>
+    /// Where the object's bytes start: the pointer-sized slot in front of it that holds the header word, the upper half
+    /// of the slot on 64-bit. The object's size counts the slot.
+    /// </summary>
+    public required string Address { get; init; }
+
     /// <summary>The 32-bit header word as <c>0x</c> and 8 hexadecimal digits.</summary>
     public required string Value { get; init; }
 
@@ -110,6 +116,7 @@ internal static class ObjectHeaders
 
         return new ObjectHeader
         {
+            Address = Hex.Address(obj.Address - (ulong)runtime.DataTarget.DataReader.PointerSize),
             Value = string.Create(CultureInfo.InvariantCulture, $"0x{value:x8}"),
             Content = content,
             HashCode = content switch

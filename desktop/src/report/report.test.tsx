@@ -89,7 +89,7 @@ describe('Report', () => {
             textOf(/<p class="summary[^"]*">(.*?)<\/p>/.exec(renderToStaticMarkup(<Report report={report} catalog={catalog} />))?.[1] ?? '');
         expect(summary(sample())).toMatch(/^app Shop · linux X64 · /);
         // The heap's size says what it counts, apart from the live objects of the Heap tab and the memory of the Memory tab.
-        expect(summary(sample())).toMatch(/ · whole heap read: [\d.]+ [KMG]iB of objects, dead ones and free space included · /);
+        expect(summary(sample())).toMatch(/ · whole heap read: [\d.]+ [KMG]iB of allocated heap space · /);
 
         const at = '2026-12-11T05:12:30+00:00';
         const windows = sample();

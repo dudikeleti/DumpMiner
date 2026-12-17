@@ -691,9 +691,10 @@ p.elapsed {
     gap: 0.25rem 1rem;
 }
 
+/* A value breaks inside a word only when the word alone is wider than the line, never to fill one: an address split to
+   fill a line reads as a shorter address. */
 .facts dd {
     margin: 0;
-    word-break: break-all;
 }
 
 .sizes th {
@@ -775,12 +776,14 @@ ul.chips {
     margin: 0.2rem 0 0.4rem;
 }
 
-/* Data, not something to press: a part's bar takes the part's color, an owner's the ink of the axes. */
+/* Data, not something to press: a part's bar takes the part's color, an owner's the ink of the axes; a theme whose
+   parts do not all stand 3:1 on the track outlines them, as in the bar above the list. */
 .meter > span {
     display: block;
     block-size: 100%;
     background: var(--part, var(--viz-axis));
     border-radius: 3px;
+    box-shadow: inset 0 0 0 1px var(--viz-cat-edge);
 }
 
 ul.parts ul.parts {
@@ -883,10 +886,57 @@ details.others > summary {
     margin: 0.5rem 0;
 }
 
-.table-wrap:focus-visible,
 summary:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
+}
+
+/* Inside the box: the fade below masks what is drawn outside it. */
+.table-wrap:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}
+
+/* A table wider than its column scrolls sideways. While more of it lies out of view on a side, that side fades out, so
+   a value cut at the edge, such as an address short of its last digit, does not read as complete. The fade follows the
+   scroll position; a table that fits has no scroll timeline, so nothing fades. A mask rather than a shadow, as a table
+   sits on every surface of every theme. */
+@property --table-fade-start {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
+@property --table-fade-end {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
+@keyframes table-scrolled {
+    0% {
+        --table-fade-start: 0px;
+        --table-fade-end: 2.5rem;
+    }
+    5% {
+        --table-fade-start: 2.5rem;
+    }
+    95% {
+        --table-fade-end: 2.5rem;
+    }
+    100% {
+        --table-fade-start: 2.5rem;
+        --table-fade-end: 0px;
+    }
+}
+
+@supports (animation-timeline: scroll(x self)) {
+    .table-wrap {
+        animation: table-scrolled linear both;
+        animation-timeline: scroll(x self);
+        /* A mask reads only how opaque its colors are: any opaque color of the theme shows the table as it is. */
+        mask-image: linear-gradient(to right, transparent, var(--text) var(--table-fade-start), var(--text) calc(100% - var(--table-fade-end)), transparent);
+    }
 }
 
 table.changes {
@@ -1058,6 +1108,13 @@ kbd {
     background: var(--surface-page);
     border: 1px solid var(--edge);
     border-radius: 4px;
+}
+
+/* The field keeps the keyboard while an item of the list is the active one, and react-aria then no longer marks the
+   field focused: it keeps the theme's ring, not the browser's. */
+.palette .react-aria-Input:focus {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
 }
 
 /* Tall enough for every view and piece of evidence at once; once text is typed, arrow keys move through a longer list. */

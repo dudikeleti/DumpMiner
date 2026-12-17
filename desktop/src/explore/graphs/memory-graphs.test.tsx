@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { setExpert } from '../../app/expert';
 import type { MemoryReport, Owner, RetainedReport } from '../../host/protocol';
 import goldenMemory from '../../../../tests/golden/1.0/memory-report.json';
 import goldenRetained from '../../../../tests/golden/1.0/retained-report.json';
@@ -286,6 +287,22 @@ describe('ownerTiles', () => {
         expect(tiles.find((t) => t.key === 'a')?.parent).toBeNull();
         expect(tiles.find((t) => t.key === 's')?.holds).toBe(false);
         expect(tiles.some((t) => t.key === 't')).toBe(false);
+    });
+
+    it('names the boxes as the view writes names: as C# writes them, or in full in the expert view', () => {
+        const label = (): string =>
+            textOf(
+                /<div class="tile-label[^"]*">(.*?)<\/div>/.exec(
+                    renderToStaticMarkup(<OwnerTreemap report={report([owner('a', null, 900)], 1000, 0)} />),
+                )?.[1] ?? '',
+            );
+        expect(label()).toMatch(/^Cache\.Items: a/);
+        setExpert(true);
+        try {
+            expect(label()).toMatch(/^Shop\.Cache\.Items: Shop\.a/);
+        } finally {
+            setExpert(false);
+        }
     });
 
     it('draws nothing for a heap that was not measured', () => {
