@@ -24,8 +24,9 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   `clrmodules -v` prints them; segments show exact sizes and where each part
   ends. Type names are written in full in the expert view and as C# writes them
   in the plain view.
-- An object's memory layout: the JSON of `object` says where each part of the
-  object lies, from the header word in front of it, with its bytes, and the
+- An object's memory layout: the JSON of `object` and MCP's `get_object` say
+  where each part of the object lies, from the header word in front of it, with
+  its bytes (withheld from MCP unless it includes object contents), and the
   desktop app draws it, byte by byte, with the header word bit by bit as the
   runtime that wrote the dump lays it out.
 - Analysis rules, each with a stable ID, run by `dumpminer analyze` and every

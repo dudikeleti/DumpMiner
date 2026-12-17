@@ -358,6 +358,11 @@ ILToNative.end                           dump-name
 ILToNative.ilOffset                      dump-name
 ILToNative.kind                          generated
 ILToNative.start                         dump-name
+LayoutPart.count                         dump-name
+LayoutPart.field                         dump-name
+LayoutPart.kind                          generated
+LayoutPart.offset                        dump-name
+LayoutPart.size                          dump-name
 LegacyWorkRequestView.context            dump-name
 LegacyWorkRequestView.function           dump-name
 LegacyWorkRequestView.isTimerCallback    generated
@@ -599,6 +604,10 @@ ObjectHeader.hashCode                    dump-name
 ObjectHeader.hashCodeKnown               generated
 ObjectHeader.syncBlockIndex              dump-name
 ObjectHeader.value                       dump-name
+ObjectLayout.boxed                       dump-name
+ObjectLayout.bytes                       dump-contents
+ObjectLayout.headerWord                  generated
+ObjectLayout.pointerSize                 dump-name
 ObjectListView.bytes                     generated
 ObjectListView.generation                generated
 ObjectListView.handle                    generated

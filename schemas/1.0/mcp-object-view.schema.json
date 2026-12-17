@@ -1100,6 +1100,148 @@
         "truncated"
       ]
     },
+    "layout": {
+      "description": "Where each part of the object lies in memory, from the header slot in front of it, as dumpminer object --json gives it; its bytes withheld unless the server includes object contents. Null when the object was not read.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "pointerSize": {
+          "description": "Bytes in a pointer of the dumped process: 8 on 64-bit, 4 on 32-bit.",
+          "type": "integer"
+        },
+        "boxed": {
+          "description": "Whether the object is a boxed value type: a struct copied to the heap, whose fields follow the method table pointer as they do in the struct.",
+          "type": "boolean"
+        },
+        "headerWord": {
+          "description": "Which bits of the header word the runtime gives its thin lock.",
+          "oneOf": [
+            {
+              "const": "wide",
+              "description": ".NET 7 and later: the owner's managed thread ID in bits 0-15, the recursion level in bits 16-21."
+            },
+            {
+              "const": "narrow",
+              "description": ".NET Core up to 6: the thread ID in bits 0-9, the recursion level in bits 10-15. .NET Core 1.0 to 2.2 also kept an app domain index in bits 16-26, which 3.0 dropped."
+            },
+            {
+              "const": "narrow-with-app-domain",
+              "description": ".NET Framework: as Narrow, with an app domain index in bits 16-26."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "parts": {
+          "description": "The parts in address order, from the header slot, at minus PointerSize, to the object's last byte: they leave no gap, and overlap only where an explicit layout puts fields at the same bytes.",
+          "type": "array",
+          "items": {
+            "description": "One part of an object's bytes.",
+            "type": "object",
+            "properties": {
+              "offset": {
+                "description": "Where it starts, in bytes from the object's address; negative for the header.",
+                "type": "integer"
+              },
+              "size": {
+                "description": "How many bytes it takes.",
+                "type": "integer"
+              },
+              "kind": {
+                "description": "What the bytes hold.",
+                "oneOf": [
+                  {
+                    "const": "header-padding",
+                    "description": "On 64-bit, the lower half of the pointer-sized slot that holds the header word: unused."
+                  },
+                  {
+                    "const": "header-word",
+                    "description": "The 32-bit header word: the object's lock, hash code or sync block index, and flags."
+                  },
+                  {
+                    "const": "method-table",
+                    "description": "The pointer to the type's method table: where the object's address points."
+                  },
+                  {
+                    "const": "field",
+                    "description": "A field: a value, a reference to another object, or a field of a struct held inline."
+                  },
+                  {
+                    "const": "unlisted-struct",
+                    "description": "A field that holds a struct whose fields are not listed: its size is not known, so the part runs to the next part."
+                  },
+                  {
+                    "const": "padding",
+                    "description": "Bytes no field uses: padding that keeps the next field, or the next object, aligned."
+                  },
+                  {
+                    "const": "array-length",
+                    "description": "An array's length, its number of elements."
+                  },
+                  {
+                    "const": "array-bounds",
+                    "description": "A multidimensional array's length and lower bound of each dimension; Count is the number of dimensions."
+                  },
+                  {
+                    "const": "elements",
+                    "description": "An array's elements, one after another; Count is how many."
+                  },
+                  {
+                    "const": "string-length",
+                    "description": "A string's length, its number of UTF-16 characters."
+                  },
+                  {
+                    "const": "characters",
+                    "description": "A string's UTF-16 characters; Count is how many."
+                  },
+                  {
+                    "const": "terminator",
+                    "description": "The null character the runtime keeps after a string's characters."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "field": {
+                "description": "For a field, its name, as the object's fields name it; null for other parts.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "count": {
+                "description": "The number of elements, characters or array dimensions the part holds; null for other parts.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "offset",
+              "size",
+              "kind",
+              "field",
+              "count"
+            ]
+          }
+        },
+        "bytes": {
+          "description": "The object's first bytes as the dump holds them, from its header slot, as two hexadecimal digits each: all of them, or the first MaxBytes. Null when the dump lacks them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "pointerSize",
+        "boxed",
+        "headerWord",
+        "parts",
+        "bytes"
+      ]
+    },
     "redactions": {
       "description": "What was left out of this result to protect personal data or to keep it short.",
       "type": "object",
@@ -1176,6 +1318,7 @@
     "page",
     "elements",
     "text",
+    "layout",
     "redactions",
     "next"
   ]
