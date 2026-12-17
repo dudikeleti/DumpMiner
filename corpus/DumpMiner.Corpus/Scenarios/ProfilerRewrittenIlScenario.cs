@@ -66,20 +66,30 @@ internal sealed class ProfilerRewrittenIlScenario : Scenario
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts)
     {
+        var methods = facts["methods"]!.AsArray().Select(static m => m!.AsObject()).ToList();
+
+        // A broken body that no call reached shows no failure, but the dump says where the runtime keeps it: a ReJIT
+        // body always, and on .NET 11 a body set when the module loaded too, since only .NET 11's data contracts describe
+        // the module's table of such bodies.
+        bool loadBodiesListed = Version.Parse(facts["runtimeVersion"]!.GetValue<string>()).Major >= 11;
+        IEnumerable<ExpectedFinding> uncalled = methods
+            .Where(m => !m["valid"]!.GetValue<bool>() && m["outcome"]!.GetValue<string>() == "never-called"
+                && (loadBodiesListed || m["replacement"]!.GetValue<string>() == "rejit"))
+            .Select(m => new ExpectedFinding(Problem, [Subject.Method(m["name"]!.GetValue<string>())]));
         if (_crash)
         {
             Subject[] crash = [ThreadOf(facts["thread"]!), Subject.Type(facts["exceptionType"]!.GetValue<string>()), Subject.Method(facts["throwingMethod"]!.GetValue<string>())];
-            return [new("unhandled-exception", crash), new(Problem, crash)];
+            return [new("unhandled-exception", crash), new(Problem, crash), .. uncalled];
         }
 
         // Each method whose body the JIT or the type loader rejected, or that the JIT accepted and that threw for its type
         // error, with what it threw, and the thread that waits inside a body that runs wrong once the wait ends.
-        var methods = facts["methods"]!.AsArray().Select(static m => m!.AsObject()).ToList();
         return
         [
             .. methods.Where(static m => !m["valid"]!.GetValue<bool>() && m["exception"] is not null).Select(m => new ExpectedFinding(Problem, [
                 Subject.Method(m["name"]!.GetValue<string>()), Subject.Type(m["exception"]!["type"]!.GetValue<string>())])),
             new(Problem, [ThreadOf(facts["waiter"]!), Subject.Method(facts["waiter"]!["method"]!.GetValue<string>())]),
+            .. uncalled,
         ];
     }
 
@@ -323,6 +333,7 @@ internal sealed class ProfilerRewrittenIlScenario : Scenario
         return new JsonObject
         {
             ["type"] = Methods,
+            ["runtimeVersion"] = Environment.Version.ToString(),
             ["module"] = Path.GetFileName(typeof(InstrumentedMethods).Assembly.Location),
             ["profiler"] = new JsonObject { ["file"] = CorpusProfiler.FileName, ["classId"] = CorpusProfiler.ClassId },
             ["imageTables"] = tables,

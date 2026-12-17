@@ -238,8 +238,25 @@ public sealed class CorpusLabelTests
         using var dump = corpusCase.Open();
 
         var subjects = corpusCase.Expected.Concat(corpusCase.Tolerated).SelectMany(f => f.Subjects).Distinct();
+        List<Subject> missing = [.. subjects.Where(s => !dump.Contains(s))];
+        if (missing.Count > 0 && missing.All(static s => s.Kind == SubjectKind.Method))
+        {
+            // The runtime's method list leaves out a method the runtime never prepared, but its module's map of the methods
+            // it defines has the method's descriptor.
+            using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { Offline = true } }, TestContext.Current.CancellationToken);
+            missing.RemoveAll(s => HasMethodDescriptor(session, s.Id));
+        }
 
-        Assert.All(subjects, s => Assert.True(dump.Contains(s), $"{s.Kind} {s.Id} is not in the dump"));
+        Assert.All(missing, s => Assert.Fail($"{s.Kind} {s.Id} is not in the dump"));
+    }
+
+    /// <summary>Whether the module of the method's type maps the method's definition to a method descriptor of that type.</summary>
+    private static bool HasMethodDescriptor(DumpSession session, string method)
+    {
+        (string typeName, string name) = OpenDump.SplitMember(method);
+        return session.Runtime?.EnumerateModules().Select(m => m.GetTypeByName(typeName)).FirstOrDefault(t => t is not null) is { } type
+            && MethodBodyReader.ReadDefined(session, type, name, out int token) is not null && token != 0
+            && session.Dac?.MethodDescOf(type.Module.Address, (uint)token, type.MethodTable) is not (null or 0);
     }
 
     [Theory]
