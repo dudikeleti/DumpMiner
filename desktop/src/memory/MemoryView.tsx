@@ -365,7 +365,7 @@ function Part({
                 <p className="small mute">
                     {bytes(category.writtenBytes)} of it holds data{category.missingBytes ? ', or more: the dump lacks some of its pages' : ''}.
                     {nativeShare !== null &&
-                        ` The Report counts ${nativeShare.nativeBytes === category.writtenBytes ? 'that part' : nativeShare.nativeBytes === size ? 'all of it' : `${bytes(nativeShare.nativeBytes)} of it`}: ${String(nativeShare.percent)}% of ${bytes(nativeShare.privateBytes)} of private memory${privateBytes !== null && nativeShare.privateBytes < privateBytes ? ', which leaves out the same pages' : ''}. The ${share(size, total)} above is of all the memory the process committed.`}{' '}
+                        ` The Report counts ${nativeShare.nativeBytes === category.writtenBytes ? 'that part' : nativeShare.nativeBytes === size ? 'all of it' : `${bytes(nativeShare.nativeBytes)} of it`}: ${String(nativeShare.percent)}% of ${bytes(nativeShare.privateBytes)} of private memory${privateBytes !== null && nativeShare.privateBytes < privateBytes ? `, which, like the ${bytes(nativeShare.nativeBytes)}, leaves out native pages that hold no data${category.missingBytes ? ' or that the dump lacks' : ''}` : ''}. The ${share(size, total)} above is of all the memory the process committed.`}{' '}
                     A native leak or a native cache shows up here while the .NET heap stays small.
                 </p>
             )}
