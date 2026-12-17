@@ -56,11 +56,13 @@
         "arguments": [
           {
             "text": "4 and 5",
-            "evidenceId": "E1"
+            "evidenceId": "E1",
+            "exactText": null
           },
           {
             "text": "Shop.Account",
-            "evidenceId": "E2"
+            "evidenceId": "E2",
+            "exactText": null
           }
         ]
       },
@@ -112,7 +114,8 @@
         "arguments": [
           {
             "text": "Shop.Cache",
-            "evidenceId": null
+            "evidenceId": null,
+            "exactText": null
           }
         ]
       },

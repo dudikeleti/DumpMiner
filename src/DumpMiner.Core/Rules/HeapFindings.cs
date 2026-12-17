@@ -29,7 +29,7 @@ internal static class HeapFindings
     public static string SignificantBytesReason(long heapBytes, string heap = "live heap", Func<long, string>? size = null)
     {
         size ??= Bytes;
-        return string.Create(CultureInfo.InvariantCulture, $"the larger of {size(MinSignificantBytes)} and {MinSignificantPercent}% of the {size(heapBytes)} {heap}");
+        return string.Create(CultureInfo.InvariantCulture, $"the larger of {size(MinSignificantBytes)} and {MinSignificantPercent}% of the {heap}'s {size(heapBytes)}");
     }
 
     /// <summary>High when the memory is at least half of the heap it is measured against.</summary>

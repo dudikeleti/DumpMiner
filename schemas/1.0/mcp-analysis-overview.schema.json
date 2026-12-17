@@ -200,11 +200,19 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "exactText": {
+                      "description": "The inserted text with each size it states to the byte, as SOS prints sizes, for a viewer that shows sizes so; null when it states no size.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
                     "text",
-                    "evidenceId"
+                    "evidenceId",
+                    "exactText"
                   ]
                 }
               }
