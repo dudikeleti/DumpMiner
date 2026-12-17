@@ -222,6 +222,12 @@ the hash code, the sync block index, whether the finalizer was suppressed. The
 expert view writes offsets in hexadecimal, as SOS does, the address of each
 part, and the names `syncblk.h` gives the bits. The view opens on the details,
 as before; the layout is there for whoever asks for it.
+A reference that points inside an object, as a `ref` local, an `in`, `out` or
+`ref` argument or a `Span<T>` does, says on the thread's stack which byte it
+points to, and links there: the layout opens with that byte outlined, its part
+described first, and what such an interior pointer means to the garbage
+collector. An address inside an object typed in the palette (Ctrl K) opens the
+same way.
 A switch draws an object as a graph of references instead: the object, what it
 references, and on request what references it and the chains from the roots that
 keep it alive, which it also says in words: each root and the objects on its way,

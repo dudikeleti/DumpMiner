@@ -136,7 +136,8 @@
               "type": "Shop.Banking.Account"
             },
             "interior": false,
-            "pinned": false
+            "pinned": false,
+            "interiorAddress": null
           },
           {
             "slot": null,
@@ -146,7 +147,8 @@
               "type": "Shop.Banking.Account"
             },
             "interior": false,
-            "pinned": false
+            "pinned": false,
+            "interiorAddress": null
           }
         ],
         "rootsNote": null,

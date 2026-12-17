@@ -669,9 +669,10 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
 
     // A slot's method that ClrMD cannot read is named from the type's metadata by the token the runtime gives for it, when
     // the method is of the type's module and the type declares it: the slot of a base type's method holds a token of the
-    // base type's module, and the same token names another method in this one. A method the type declares that no slot
-    // names, as when a heap dump lacks the slot, is named from the metadata alone, with the method descriptor its module
-    // maps the token to.
+    // base type's module, and the same token names another method in this one. Each slot of a method keeps its address,
+    // as both of a value type's: its virtual slot, which holds the unboxing stub, and its own. A method the type declares
+    // that no slot names, as when a heap dump lacks the slot, is named from the metadata alone, with the method descriptor
+    // its module maps the token to.
     internal static IEnumerable<TypeMethod> Listed(DumpSession session, ClrRuntime runtime, ClrType type, IReadOnlyList<DacSlot> slots)
     {
         Dictionary<uint, string>? declared = null;
@@ -690,8 +691,9 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
             }
 
             declared ??= Declared(session, type);
-            if (slot.Token is { } token && declared.TryGetValue(token, out string? name) && OfModule(session, type, slot, token) && named.Add(token))
+            if (slot.Token is { } token && declared.TryGetValue(token, out string? name) && OfModule(session, type, slot, token, name))
             {
+                named.Add(token);
                 yield return new TypeMethod(name, null, UnreadMethod(type, name, slot.Name, token, slot.MethodDesc), slot.Entry);
             }
         }
@@ -708,12 +710,15 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
     }
 
     // The runtime gives no module for a method it cannot describe, which is why ClrMD cannot read it, as for one that never
-    // ran; the module's map of its definitions then says whether the token names the slot's method there. A value type's
-    // virtual slot holds the unboxing stub of its method, which the map does not give, under the method's own name.
-    private static bool OfModule(DumpSession session, ClrType type, DacSlot slot, uint token) =>
+    // ran. The module's map of its definitions then says whether the token names the slot's method there. A method can have
+    // more than one descriptor under one token, of which the map gives one: a value type's virtual slot holds the unboxing
+    // stub of its method, and .NET 11 makes two of an async method. For another, the runtime's own name of the slot's
+    // method says whether the type declares it.
+    private static bool OfModule(DumpSession session, ClrType type, DacSlot slot, uint token, string name) =>
         slot.Module == type.Module.Address
-        || (slot.Module == 0 && session.Dac is { } dac && dac.MappedMethodDesc(type.Module.Address, token) is not 0 and var mapped
-            && (mapped == slot.MethodDesc || (type.IsValueType && slot.Name is not null && dac.MethodName(mapped) == slot.Name)));
+        || (slot.Module == 0 && session.Dac is { } dac
+            && (dac.MappedMethodDesc(type.Module.Address, token) == slot.MethodDesc
+                || (type.Name is { } typeName && slot.Name?.StartsWith($"{typeName}.{name}(", StringComparison.Ordinal) == true)));
 
     private static MethodRef UnreadMethod(ClrType type, string name, string? signature, uint token, ulong methodDesc) => new()
     {

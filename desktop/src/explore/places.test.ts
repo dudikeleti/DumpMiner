@@ -3,10 +3,12 @@ import {
     describePlace,
     filterOf,
     heapListPlace,
+    insidePlace,
     memoryPlace,
     Navigation,
     objectPlace,
     objectsPlace,
+    offsetFrom,
     tabStart,
     threadPlace,
     typeCodePlace,
@@ -145,6 +147,18 @@ describe('typeDefinition', () => {
         expect(describePlace(heapListPlace('sync-blocks'))).toBe('the sync block table');
         expect(describePlace(heapListPlace('heap-check'))).toBe('the check of the heap for corruption');
         expect(describePlace(heapListPlace('out-of-memory'))).toBe('the allocations that failed for lack of memory');
+    });
+
+    it("opens an object's memory layout at the byte an address inside it points to", () => {
+        expect(insidePlace('0x7f3a29c0b088', 24)).toEqual({
+            tab: 'heap',
+            heap: { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, layout: true, at: 24 },
+        });
+        expect(describePlace(insidePlace('0x7f3a29c0b088', 24))).toBe('the object at 0x7f3a29c0b088');
+        expect(offsetFrom('0x7f3a29c0b088', '0x7f3a29c0b0a0')).toBe(24);
+        expect(offsetFrom('0x7f3a29c0b088', '0x7f3a29c0b084')).toBe(-4);
+        // Addresses past 2^53, as kernel-half or tagged pointers are, still give the exact offset.
+        expect(offsetFrom('0xffff800000000001', '0xffff800000000015')).toBe(20);
     });
 
     it('carries which objects a list counts to the objects of a type, and names them', () => {
