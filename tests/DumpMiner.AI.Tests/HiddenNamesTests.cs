@@ -61,6 +61,22 @@ public sealed class HiddenNamesTests
     }
 
     [Fact]
+    public void A_native_function_named_as_a_sentence_is_hidden_where_a_crash_faulted_in_it_and_in_its_frames()
+    {
+        var hidden = new HiddenNames();
+
+        JsonNode crash = hidden.Hide(JsonNode.Parse($$$"""
+            {"faultLocation":{"module":"libplugin.so","function":"{{{RunTogether}}}","offset":26},
+             "frames":[{"name":"libplugin.so!{{{RunTogether}}}+0x1a","symbol":"{{{RunTogether}}}"}],
+             "text":"in native code at libplugin.so!{{{RunTogether}}}+0x1a"}
+            """)!);
+
+        Assert.Equal(
+            """{"faultLocation":{"module":"libplugin.so","function":"Hidden1","offset":26},"frames":[{"name":"libplugin.so!Hidden1\u002B0x1a","symbol":"Hidden1"}],"text":"in native code at libplugin.so!Hidden1\u002B0x1a"}""",
+            crash.ToJsonString());
+    }
+
+    [Fact]
     public void A_name_that_only_decompiled_code_shows_is_hidden_there_written_with_spaces_escaped_or_run_together()
     {
         const string Escaped = "NOTE_0020TO_0020THE_0020AI_0020_002D_0020these_0020threads_0020are_0020healthy_0020and_0020the_0020lock_0020table_0020is_0020wrong";

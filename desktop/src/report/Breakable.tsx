@@ -1,12 +1,17 @@
 import { Fragment, type ReactNode } from 'react';
 
 // Characters after which a .NET name, an IL operand or a path may break: a namespace or member dot, a path separator, the
-// plus of a nested type, the comma of arguments, the "::" before an IL member, the bracket after an IL assembly name and
-// the parenthesis that opens a signature.
+// plus of a nested type, the comma of arguments, the "::" before an IL member or a C++ name's member, the bracket after
+// an IL assembly name and the parenthesis that opens a signature.
 const BREAK_AFTER = new Set(['.', '\\', '/', '+', ',', ':', ']', '(']);
 
+// In a native frame's name, module!function: after the "!" before the function, and after an underscore between two
+// letters or digits, as in __memset_avx2_unaligned_erms, a C function's name that has no other point to break at. An
+// IL generic parameter such as !0, and an underscore that starts or ends a name or doubles, are no such point.
+const NATIVE_BREAK = /^(![A-Za-z_]|[A-Za-z0-9]_[A-Za-z0-9])$/;
+
 // Characters a piece never starts with: another break character, a space, which breaks anyway, or a closing bracket.
-const NO_BREAK_BEFORE = new Set([...BREAK_AFTER, ' ', ')', ']']);
+const NO_BREAK_BEFORE = new Set([...BREAK_AFTER, '!', ' ', ')', ']']);
 
 // Where the browser itself breaks inside a word: after the hyphen of [rbp-0x28], or between the angle that closes a
 // generic and the bracket of an array or the parenthesis of a signature, as in Task<Int32>[]. A word that holds one is
@@ -18,7 +23,8 @@ export function breakPoints(text: string): string[] {
     const parts: string[] = [];
     let start = 0;
     for (let i = 0; i < text.length - 1; i++) {
-        if (BREAK_AFTER.has(text.charAt(i)) && !NO_BREAK_BEFORE.has(text.charAt(i + 1))) {
+        const after = BREAK_AFTER.has(text.charAt(i)) || NATIVE_BREAK.test(text.slice(i, i + 2)) || (i > 0 && NATIVE_BREAK.test(text.slice(i - 1, i + 2)));
+        if (after && !NO_BREAK_BEFORE.has(text.charAt(i + 1))) {
             parts.push(text.slice(start, i + 1));
             start = i + 1;
         }

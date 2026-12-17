@@ -504,13 +504,41 @@ lists, innermost first; on other platforms `nativeFramesNote` is
 - A module's unwind information is read from the dump, else from a file of the
   same build: where the dump says the module was, in the symbol cache, and, for
   the files of a .NET runtime only, on the symbol servers.
-- A native frame is named `module!function+0x1d` when the module exports the
-  function that holds the instruction, else `module+0x98e31` (`moduleOffset`),
-  else by its address when no module holds it. Names from debug symbols (PDB,
-  DWARF) are not read. An ELF symbol has a size, so its name is exact; on Windows
-  the function table says where a function starts, and a frame in a function the
-  module does not export is named by the nearest export before it only when no
-  other function starts between them, with `symbolIsExact` false.
+- A native frame is named `module!function+0x1d` when the function that holds
+  the instruction is named, else `module+0x98e31` (`moduleOffset`), else by its
+  address when no module holds it. `symbolFrom` says where the name comes from,
+  in the order native debuggers look:
+  - an ELF module's full symbol table, in its file of the same build
+    (`symbol-table`), which names the functions it does not export too;
+  - the separate debug file that a stripped ELF module's symbol table went to
+    (`debug-file`): by the module's build ID under `/usr/lib/debug/.build-id/`;
+    by the name its `.gnu_debuglink` records (checked by its CRC-32) next to the
+    module, in a `.debug` folder next to it, or under `/usr/lib/debug`; as
+    `<module>.dbg` next to the module, where `dotnet-symbol` puts the .NET
+    runtime's; and in the symbol cache as `_.debug/elf-buildid-sym-<build ID>/_.debug`;
+  - a Windows module's PDB (`pdb`), matched by the GUID and age its debug
+    directory records: at the path its build wrote, next to the module, and in the
+    symbol cache as `<name>.pdb/<GUID><age>/<name>.pdb`. Its procedures name every
+    function the compiler described, static ones too; a PDB stripped to its public
+    symbols, as symbol servers publish most, names the others;
+  - the functions the module exports (`exports`), which it keeps in memory.
+
+  For the modules of a .NET runtime only, as for its unwind information, the
+  debug file is also read from the symbol servers, unless `--offline`; no name of
+  the application's own files leaves the machine. Only the parts that name
+  functions are downloaded, with range requests, and kept in the symbol cache:
+  about 2 MB of libcoreclr.so's 130 MB debug file, which is mostly DWARF. A server
+  that sends only whole files is not used for them. PDBs are not downloaded: a PDB
+  is read whole, and coreclr.dll's is about 45 MB; put one in the symbol cache or
+  next to the module to have it read. A C++
+  name is shown as debuggers show a frame's function: decoded, without its
+  parameter types, with template arguments as `<…>`
+  (`WKS::gc_heap::mark_object_simple`); a name DumpMiner does not fully decode is
+  shown as recorded. A symbol with a size names its function exactly; a PE export
+  or a PDB's public symbol has none, so on Windows the function table says where a
+  function starts, and a frame in a function with no symbol is named by the
+  nearest symbol before it only when no other function starts between them, with
+  `symbolIsExact` false.
 - The runtime keeps no record of the native code that called the outermost
   managed frame, such as the runtime code that runs the program's entry point.
   When that frame's method was precompiled, the unwind information its module

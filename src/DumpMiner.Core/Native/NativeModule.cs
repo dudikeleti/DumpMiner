@@ -14,19 +14,29 @@ internal sealed class NativeModule : IDisposable
 {
     private readonly IDataReader _memory;
     private readonly Func<ModuleInfo, LoadedImageFile?> _findFile;
+    private readonly Func<NativeModule, SymbolTable?>? _findSymbols;
     private readonly Lock _lock = new();
+    private readonly Lock _symbolsLock = new();
     private bool _fileSought;
     private LoadedImageFile? _file;
     private bool _unwindRead;
     private UnwindTable? _unwind;
     private bool _exportsRead;
-    private ExportTable? _exports;
+    private SymbolTable? _exports;
+    private bool _symbolsRead;
+    private SymbolTable? _symbols;
 
-    public NativeModule(ModuleInfo info, IDataReader memory, Func<ModuleInfo, LoadedImageFile?> findFile)
+    /// <summary>A module of the dump.</summary>
+    /// <param name="info">The module, as the dump records it.</param>
+    /// <param name="memory">The dump's memory.</param>
+    /// <param name="findFile">Finds the same build of the module's file, for what the dump's memory lacks.</param>
+    /// <param name="findSymbols">Finds the names of the module's functions beyond its exports; null to read its exports only.</param>
+    public NativeModule(ModuleInfo info, IDataReader memory, Func<ModuleInfo, LoadedImageFile?> findFile, Func<NativeModule, SymbolTable?>? findSymbols = null)
     {
         Info = info;
         _memory = memory;
         _findFile = findFile;
+        _findSymbols = findSymbols;
         FileName = DacLocator.FileName(info.FileName);
     }
 
@@ -85,8 +95,14 @@ internal sealed class NativeModule : IDisposable
         }
     }
 
+    /// <summary>
+    /// The path of the same build of the module's file that reads of what the dump lacks use: on this machine, or in
+    /// the symbol cache; null when none was found.
+    /// </summary>
+    public string? ImagePath => Image()?.Path;
+
     /// <summary>The functions the module exports, read on first use; null when they could not be read.</summary>
-    public ExportTable? Exports
+    public SymbolTable? Exports
     {
         get
         {
@@ -103,6 +119,34 @@ internal sealed class NativeModule : IDisposable
         }
     }
 
+    /// <summary>
+    /// The names of the module's functions from its symbol table, debug file or PDB, found on first use; null when none
+    /// was found, and its exports are all that name its functions.
+    /// </summary>
+    public SymbolTable? Symbols
+    {
+        get
+        {
+            // Finding the files reads the module's memory, which takes the other lock, and can download them.
+            lock (_symbolsLock)
+            {
+                if (!_symbolsRead)
+                {
+                    _symbols = _findSymbols?.Invoke(this);
+                    _symbolsRead = true;
+                }
+
+                return _symbols;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The function that holds <paramref name="address"/>, named by the module's symbols where they were found, else by
+    /// its exports; null when neither names one there.
+    /// </summary>
+    public NativeSymbol? FindSymbol(ulong address) => Symbols?.Find(address, Unwind) ?? Exports?.Find(address, Unwind);
+
     public void Dispose()
     {
         lock (_lock)
@@ -115,13 +159,22 @@ internal sealed class NativeModule : IDisposable
     {
         lock (_lock)
         {
+            LoadedImageFile? file = Image();
+            FileMissing |= file is null;
+            return file;
+        }
+    }
+
+    private LoadedImageFile? Image()
+    {
+        lock (_lock)
+        {
             if (!_fileSought)
             {
                 _fileSought = true;
                 _file = _findFile(Info);
             }
 
-            FileMissing |= _file is null;
             return _file;
         }
     }

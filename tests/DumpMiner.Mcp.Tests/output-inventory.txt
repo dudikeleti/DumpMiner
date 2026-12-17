@@ -1025,8 +1025,9 @@ ThreadFrame.name                         dump-name
 ThreadFrame.rootsNote                    generated
 ThreadFrame.sourceNote                   generated
 ThreadFrame.stackPointer                 dump-name
-ThreadFrame.symbol                       dump-name        # the name a native module exports for the function that holds the instruction
+ThreadFrame.symbol                       dump-name        # the name of the native function that holds the instruction, from the module's exports or own symbols
 ThreadFrame.symbolIsExact                generated
+ThreadFrame.symbolFrom                   generated
 ThreadFrame.symbolOffset                 dump-name
 ThreadFrame.unwindNote                   generated
 ThreadFrame.variablesNote                generated
