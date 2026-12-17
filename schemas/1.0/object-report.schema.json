@@ -1519,7 +1519,7 @@
             },
             {
               "const": "narrow",
-              "description": ".NET Core up to 6: the thread ID in bits 0-9, the recursion level in bits 10-15."
+              "description": ".NET Core up to 6: the thread ID in bits 0-9, the recursion level in bits 10-15. .NET Core 1.0 to 2.2 also kept an app domain index in bits 16-26, which 3.0 dropped."
             },
             {
               "const": "narrow-with-app-domain",
