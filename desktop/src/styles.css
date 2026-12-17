@@ -468,6 +468,12 @@ code.command .nowrap {
     color: var(--ok);
 }
 
+/* A fact worth knowing is no problem: it reads as text, not in the cause's color. */
+.checks .fact .out {
+    color: var(--text);
+    font-weight: var(--weight-strong);
+}
+
 .checks .inconclusive .out,
 .checks .failed .out,
 .checks .cancelled .out {

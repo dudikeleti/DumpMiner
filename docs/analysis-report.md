@@ -388,6 +388,11 @@ installed version. In .NET, `PublishedSchema` opens them.
 - An object gives `structs`, the fields that hold a struct inline whose fields
   it lists, each with the struct's type, method table, module and address, as
   SOS `dumpvc` takes them.
+- The rule catalog gives each rule's `fact`: for a rule whose facts worth
+  knowing (findings with role `info`) differ from the problem it looks for, such
+  as an exception a thread caught, what such a finding is, what to do about it
+  and when it can be wrong, in the Markdown of `whatToDo`; `null` for other
+  rules.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2

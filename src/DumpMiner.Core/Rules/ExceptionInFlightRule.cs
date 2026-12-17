@@ -143,7 +143,17 @@ internal sealed class ExceptionInFlightRule : IRule
             return null;
         }
 
-        HashSet<ulong> passedThrough = [.. exception.StackTrace.Select(static f => f.Method?.MethodDesc ?? 0).Where(static md => md != 0)];
+        // Where the exception passed through each method, by the IL offset of its stack trace's frame: a return
+        // address, so the call that threw or that the exception passed through is the instruction before it.
+        Dictionary<ulong, int?> passedThrough = [];
+        foreach (ClrStackFrame traced in exception.StackTrace)
+        {
+            if (traced.Method is { MethodDesc: not 0 } through && !passedThrough.ContainsKey(through.MethodDesc))
+            {
+                passedThrough.Add(through.MethodDesc, traced.InstructionPointer == 0 ? null : StackReport.IlOffset(through, traced.InstructionPointer - 1, session.Dac).Offset);
+            }
+        }
+
         HashSet<string> catches = [];
         for (ClrType? at = type; at is not null; at = at.BaseType)
         {
@@ -158,14 +168,18 @@ internal sealed class ExceptionInFlightRule : IRule
         {
             ulong ip = innermost ? frame.InstructionPointer : frame.InstructionPointer - 1;
             innermost = false;
-            if (frame is not { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } || !passedThrough.Contains(method.MethodDesc)
+            if (frame is not { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method }
+                || !passedThrough.TryGetValue(method.MethodDesc, out int? thrownAt) || thrownAt is not { } through
                 || StackReport.IlOffset(method, ip, session.Dac).Offset is not { } offset
                 || MethodBodyReader.Read(session, method).IL is not { } il)
             {
                 continue;
             }
 
+            // The exception passed through the clause's try block and the frame runs its handler: an exception thrown
+            // inside that handler, which no clause has caught yet, passed through the handler, not the try block.
             if (il.ExceptionClauses.Any(c => c.Kind == ExceptionClauseKind.Catch
+                && through >= c.TryOffset && through < c.TryOffset + c.TryLength
                 && offset >= c.HandlerOffset && offset < c.HandlerOffset + c.HandlerLength
                 && c.CatchType is { } caught && catches.Contains(caught[(caught.StartsWith('[') ? caught.IndexOf(']', StringComparison.Ordinal) + 1 : 0)..])))
             {
