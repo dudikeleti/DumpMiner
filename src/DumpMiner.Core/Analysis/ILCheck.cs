@@ -18,8 +18,8 @@ public sealed record ILCheck
     public required IReadOnlyList<ILProblem> Problems { get; init; }
 
     /// <summary>
-    /// What the check could not cover, such as the types of an assembly that was not found or tokens a profiler added
-    /// that could not be read; null when it covered the whole method.
+    /// What the check could not cover, such as the types of an assembly that was not found, tokens a profiler added
+    /// that could not be read, or the code after a problem ILVerify stops at; null when it covered the whole method.
     /// </summary>
     public required string? Limits { get; init; }
 }

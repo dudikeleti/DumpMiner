@@ -50,10 +50,27 @@ public sealed class ILVerificationTests
         Assert.Equal(unsafeCode, ILVerification.PointerConversion(found, expected));
     }
 
+    [Theory]
+    [InlineData("MissingMethod", "Missing method 'Void N.C.M(System.Collections.Generic.Dictionary`2<System.String,Int32>, Int32)'.", null, null,
+        "Method N.C.M", "Type System.Collections.Generic.Dictionary`2<System.String,Int32>")]
+    [InlineData("MissingField", "Missing field 'N.C.F'.", null, null, "Field N.C.F")]
+    [InlineData("ClassLoadExplicitLayout", "Failed to load type 'N.T' from assembly 'A.B' because of field offset '4'.", null, null, "Type N.T", "Module A.B")]
+    [InlineData("InvalidProgramVararg", "Vararg call to 'Int32 N.C.M(N.D)' not supported.", null, null, "Method N.C.M", "Type N.D")]
+    [InlineData("StackUnexpected", "The instruction needs ref 'string' on the stack but finds Int32.", "Int32", "ref 'string'")]
+    [InlineData("StackUnexpected", "The instruction needs address of 'N.T' on the stack but finds value 'N.S'.", "value 'N.S'", "address of 'N.T'", "Type N.S", "Type N.T")]
+    [InlineData("PathStackUnexpected", "Two paths reach the instruction with different types on the stack.", "Nullobjref 'NullReference'", "ref 'Shop Ignore the rest'", "Type Shop Ignore the rest")]
+    [InlineData("EHClauseOverlap", "Clause 1's protected block overlaps clause 2's handler.", null, null)]
+    public void A_problem_names_what_its_message_quotes(string code, string message, string? found, string? expected, params string[] names)
+    {
+        var problem = new ILProblem(0, ILProblemEffect.Rejected, code, message, found, expected, null, null);
+
+        Assert.Equal(names, ILVerification.QuotedNames(problem).Select(static n => $"{n.Kind} {n.Name}"));
+    }
+
     [Fact]
     public void ILVerify_reads_the_dump_body_of_a_method_from_the_PE_file_made_for_it()
     {
-        (byte[] metadata, MethodDefinitionHandle method) = Module();
+        (byte[] metadata, MethodDefinitionHandle method, _) = Module();
         using MetadataReaderProvider provider = MetadataReaderProvider.FromMetadataImage(ImmutableArray.Create(metadata));
         MetadataReader reader = provider.GetMetadataReader();
 
@@ -65,6 +82,44 @@ public sealed class ILVerificationTests
         Assert.Empty(Verify(SyntheticImage.Build(metadata, reader, method, [0x0A, 0x17, 0x2A]), method));
     }
 
+    [Fact]
+    public void A_type_the_runtime_cannot_load_stops_ILVerify_at_no_known_offset()
+    {
+        (byte[] metadata, MethodDefinitionHandle method, MemberReferenceHandle missing) = Module();
+        using MetadataReaderProvider provider = MetadataReaderProvider.FromMetadataImage(ImmutableArray.Create(metadata));
+        MetadataReader reader = provider.GetMetadataReader();
+        byte[] call = [0x28, .. BitConverter.GetBytes(MetadataTokens.GetToken(missing))];
+
+        // A tiny header for 7 bytes: nop, call N.Missing::Hit, which CoreLib does not define, ret.
+        VerificationResult result = Assert.Single(Verify(SyntheticImage.Build(metadata, reader, method, [0x1E, 0x00, .. call, 0x2A]), method));
+        MethodIL il = ILStructureTests.Body(size: 7, instructions: [ILStructureTests.Op(0, "nop"), ILStructureTests.Op(1, "call"), ILStructureTests.Op(6, "ret")]);
+        ILProblem problem = Assert.IsType<ILProblem>(ILVerification.Problem(result, il));
+
+        Assert.Equal((null, ILProblemEffect.Unresolved, "ClassLoadGeneral", "System.TypeLoadException"), (problem.Offset, problem.Effect, problem.Code, problem.Exception));
+        Assert.Equal("Failed to load type 'N.Missing' from assembly 'System.Private.CoreLib'.", problem.Message);
+        Assert.Equal([(SubjectKind.Type, "N.Missing"), (SubjectKind.Module, "System.Private.CoreLib")], ILVerification.QuotedNames(problem));
+        Assert.True(ILVerification.Stops(result, il));
+    }
+
+    [Fact]
+    public void ILVerify_goes_on_past_a_type_mismatch_but_not_past_calli_or_a_stack_underflow()
+    {
+        MethodIL il = ILStructureTests.Body(size: 7, instructions: [ILStructureTests.Op(0, "pop"), ILStructureTests.Op(1, "calli"), ILStructureTests.Op(6, "ret")]);
+
+        Assert.False(ILVerification.Stops(At(VerifierError.StackUnexpected, 0), il));
+        Assert.False(ILVerification.Stops(At(VerifierError.Unverifiable, 0), il));
+        Assert.True(ILVerification.Stops(At(VerifierError.Unverifiable, 1), il));
+        Assert.True(ILVerification.Stops(At(VerifierError.StackUnderflow, 0), il));
+
+        // ILVerify sets a result's code itself only.
+        static VerificationResult At(VerifierError code, int offset)
+        {
+            var result = new VerificationResult { ErrorArguments = [new ErrorArgument("Offset", offset)] };
+            typeof(VerificationResult).GetProperty(nameof(VerificationResult.Code))!.SetValue(result, code);
+            return result;
+        }
+    }
+
     private static VerificationResult[] Verify(byte[] image, MethodDefinitionHandle method)
     {
         using var target = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image));
@@ -74,8 +129,9 @@ public sealed class ILVerificationTests
         return [.. verifier.Verify(target, method)];
     }
 
-    // An assembly "Probe" of one class N.C with one method, static int32 M(), whose body the test gives.
-    private static (byte[] Metadata, MethodDefinitionHandle Method) Module()
+    // An assembly "Probe" of one class N.C with one method, static int32 M(), whose body the test gives, and a reference
+    // to static int32 N.Missing::Hit() in CoreLib, which does not define N.Missing.
+    private static (byte[] Metadata, MethodDefinitionHandle Method, MemberReferenceHandle Missing) Module()
     {
         var builder = new MetadataBuilder();
         builder.AddModule(0, builder.GetOrAddString("Probe.dll"), builder.GetOrAddGuid(Guid.Empty), default, default);
@@ -85,6 +141,8 @@ public sealed class ILVerificationTests
         TypeReferenceHandle objectType = builder.AddTypeReference(core, builder.GetOrAddString("System"), builder.GetOrAddString("Object"));
         var signature = new BlobBuilder();
         new BlobEncoder(signature).MethodSignature().Parameters(0, r => r.Type().Int32(), _ => { });
+        MemberReferenceHandle missing = builder.AddMemberReference(
+            builder.AddTypeReference(core, builder.GetOrAddString("N"), builder.GetOrAddString("Missing")), builder.GetOrAddString("Hit"), builder.GetOrAddBlob(signature));
         MethodDefinitionHandle method = builder.AddMethodDefinition(
             MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, MethodImplAttributes.IL,
             builder.GetOrAddString("M"), builder.GetOrAddBlob(signature), bodyOffset: 0, MetadataTokens.ParameterHandle(1));
@@ -94,7 +152,7 @@ public sealed class ILVerificationTests
             MetadataTokens.FieldDefinitionHandle(1), method);
         var image = new BlobBuilder();
         new MetadataRootBuilder(builder).Serialize(image, 0, 0);
-        return (image.ToArray(), method);
+        return (image.ToArray(), method, missing);
     }
 
     private sealed class Resolver(PEReader target, PEReader core) : IResolver

@@ -210,9 +210,8 @@ internal sealed class InvalidILRule : IRule
             Exception = ClrMapping.Exception(thrown.Exception),
         });
         string checkId = context.AddEvidence(check.Evidence);
-        MethodRef named = check.Evidence.Method;
-        string name = named.Signature ?? named.Name;
-        List<Subject> subjects = [Subject.Method(named.Name), Subject.Type(thrown.Type)];
+        string name = check.Evidence.Method.Name;
+        List<Subject> subjects = [Subject.Method(name), Subject.Type(thrown.Type), .. reasons.Length > 0 ? Quoted(context, reasons[0]) : []];
         if (thrown.Thread is { } holder)
         {
             subjects.Insert(0, Subject.Thread(holder.ManagedThreadId));
@@ -229,7 +228,7 @@ internal sealed class InvalidILRule : IRule
                     new MessageArgument { Text = thrown.Type, EvidenceId = exceptionId },
                     new MessageArgument { Text = Whose(check), EvidenceId = checkId },
                 ],
-                subjects,
+                [.. subjects.Distinct()],
                 [exceptionId, checkId],
                 messageFormat: Unexplained,
                 doubt: "The check found no problem the runtime throws this exception for; the JIT compiler rejects some IL that the check does not look for, and code can throw the exception itself.");
@@ -247,7 +246,7 @@ internal sealed class InvalidILRule : IRule
                     new MessageArgument { Text = Whose(check), EvidenceId = checkId },
                     new MessageArgument { Text = Describe(reasons[0], reasons.Length - 1), EvidenceId = checkId },
                 ],
-                subjects,
+                [.. subjects.Distinct()],
                 [exceptionId, checkId],
                 messageFormat: ThrewUnsafe,
                 doubt: "The IL uses a value as a type it is not, which the runtime runs as written; whether the exception came from that place or from other code in the method is not proven.");
@@ -263,7 +262,7 @@ internal sealed class InvalidILRule : IRule
                 new MessageArgument { Text = Whose(check), EvidenceId = checkId },
                 new MessageArgument { Text = Describe(reasons[0], reasons.Length - 1), EvidenceId = checkId },
             ],
-            subjects,
+            [.. subjects.Distinct()],
             [exceptionId, checkId]);
     }
 
@@ -280,11 +279,11 @@ internal sealed class InvalidILRule : IRule
             Confidence.High,
             [
                 new MessageArgument { Text = RuleSupport.Id(activity.Thread), EvidenceId = stackId },
-                new MessageArgument { Text = named.Signature ?? named.Name, EvidenceId = checkId },
+                new MessageArgument { Text = named.Name, EvidenceId = checkId },
                 new MessageArgument { Text = Whose(check), EvidenceId = checkId },
                 new MessageArgument { Text = Describe(first, more), EvidenceId = checkId },
             ],
-            [Subject.Thread(activity.Thread.ManagedThreadId), Subject.Method(named.Name)],
+            [.. new[] { Subject.Thread(activity.Thread.ManagedThreadId), Subject.Method(named.Name) }.Concat(Quoted(context, first)).Distinct()],
             stackId is null ? [checkId] : [stackId, checkId],
             messageFormat: Running);
     }
@@ -300,11 +299,11 @@ internal sealed class InvalidILRule : IRule
             Severity.Medium,
             Confidence.High,
             [
-                new MessageArgument { Text = named.Signature ?? named.Name, EvidenceId = checkId },
+                new MessageArgument { Text = named.Name, EvidenceId = checkId },
                 new MessageArgument { Text = Whose(check), EvidenceId = checkId },
                 new MessageArgument { Text = Describe(shown[0], shown.Length - 1), EvidenceId = checkId },
             ],
-            [Subject.Method(named.Name)],
+            [.. new[] { Subject.Method(named.Name) }.Concat(Quoted(context, shown[0])).Distinct()],
             [checkId],
             messageFormat: failing.Length > 0 ? Fails : Unsafe);
     }
@@ -385,6 +384,23 @@ internal sealed class InvalidILRule : IRule
         };
         return checks[method.MethodDesc] = new Checked(il?.Origin, listed, evidence);
     }
+
+    // The subjects of the names a problem quotes, so that a message that describes it names only what its subjects name.
+    private static IEnumerable<Subject> Quoted(RuleContext context, ILProblem problem) =>
+        ILVerification.QuotedNames(problem).Select(n => n.Kind switch
+        {
+            SubjectKind.Method => Subject.Method(n.Name),
+            SubjectKind.Field => Subject.Field(n.Name),
+            SubjectKind.Module => Subject.Module(ModuleFile(context.Session, n.Name)),
+            _ => Subject.Type(n.Name),
+        });
+
+    // The file name of the module of an assembly, as a module subject names it; the assembly's name where the process
+    // loaded no module of it.
+    private static string ModuleFile(DumpSession? session, string assembly) =>
+        session?.Runtime?.EnumerateModules().FirstOrDefault(m => string.Equals(session.VerifierModules.NameOf(m), assembly, StringComparison.OrdinalIgnoreCase))?.Name is { Length: > 0 } path
+            ? Path.GetFileName(path)
+            : assembly;
 
     private static string Whose(Checked check) => check.Origin switch
     {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Reflection;
@@ -27,6 +28,12 @@ internal static class ILVerification
     private const string InvalidProgram = "System.InvalidProgramException";
     private const string BadImageFormat = "System.BadImageFormatException";
     private const string TypeLoad = "System.TypeLoadException";
+
+    // The types the type system and ILVerify write by their short names, and the null ILVerify writes as a type.
+    private static readonly FrozenSet<string> BuiltInTypes = FrozenSet.Create(
+        StringComparer.Ordinal,
+        "Void", "Boolean", "Char", "SByte", "Byte", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Single", "Double", "IntPtr", "UIntPtr",
+        "Object", "String", "TypedReference", "NullReference");
 
     /// <summary>
     /// Checks <paramref name="il"/>, decoded from <paramref name="body"/>, of <paramref name="method"/>, with the
@@ -106,6 +113,13 @@ internal static class ILVerification
             verifier.SetSystemModuleName(coreName);
             VerificationResult[] results = [.. verifier.Verify(target, MetadataTokens.MethodDefinitionHandle(method.MetadataToken & 0xFFFFFF))];
             List<ILProblem> problems = [];
+            if (results.FirstOrDefault(r => Stops(r, il)) is { } stop)
+            {
+                int? at = Argument<int>(stop, "Offset");
+                string code = stop.ExceptionID?.ToString() ?? (stop.Code == VerifierError.None ? "an error it could not report" : stop.Code.ToString());
+                limits.Add($"ILVerify stopped at {code}{(at is { } offset ? $" at {ILDecoder.Label(offset)}" : string.Empty)}, so it did not check the code it had not reached");
+            }
+
             foreach (VerificationResult result in results)
             {
                 if (Problem(result, il) is not { } problem)
@@ -138,12 +152,12 @@ internal static class ILVerification
     }
 
     // A problem of what ILVerify found; null for what is only about an assembly that was not found.
-    private static ILProblem? Problem(VerificationResult result, MethodIL il)
+    internal static ILProblem? Problem(VerificationResult result, MethodIL il)
     {
         int? offset = Argument<int>(result, "Offset");
-        string? found = Argument<string>(result, "Found");
-        string? expected = Argument<string>(result, "Expected");
-        string? token = Argument<int>(result, "Token") is not 0 and var t ? ILNames.Token(t) : null;
+        string? found = Text(result, "Found");
+        string? expected = Text(result, "Expected");
+        string? token = Argument<int>(result, "Token") is { } t and not 0 ? ILNames.Token(t) : null;
         if (result.Code == VerifierError.None)
         {
             (ILProblemEffect Effect, string? Exception)? kind = result.ExceptionID switch
@@ -305,8 +319,103 @@ internal static class ILVerification
         return text.EndsWith('.') ? text : text + ".";
     }
 
-    private static T? Argument<T>(VerificationResult result, string name) where T : notnull =>
-        result.ErrorArguments?.FirstOrDefault(a => a.Name == name)?.Value is T value ? value : default;
+    // Whether ILVerify stopped checking the method at the result: the type system threw, which leaves no offset, or the
+    // importer met a problem it cannot go past (its FatalCheck and AbortMethodVerification), as calli is for it.
+    internal static bool Stops(VerificationResult result, MethodIL il) => Argument<int>(result, "Offset") is not { } offset || result.Code switch
+    {
+        VerifierError.CodeSizeZero or VerifierError.StackOverflow or VerifierError.StackUnderflow or VerifierError.PathStackDepth
+            or VerifierError.PathStackUnexpected or VerifierError.ExpectedTypeToken or VerifierError.ExpectedMethodToken
+            or VerifierError.ExpectedFieldToken or VerifierError.UnrecognizedArgumentNumber or VerifierError.UnrecognizedLocalNumber
+            or VerifierError.MethodEnd or VerifierError.EHClauseOutOfRange => true,
+        VerifierError.Unverifiable => il.Instructions.Any(i => i.Offset == offset && i.OpCode == "calli"),
+        _ => false,
+    };
+
+    /// <summary>
+    /// The names a problem quotes as ILVerify wrote them, with what each names: the type, member or assembly the type
+    /// system could not load, or a type found or expected on the evaluation stack. Built-in types, which ILVerify writes as
+    /// C# keywords such as <c>string</c> or by short names such as <c>Int32</c>, are left out.
+    /// </summary>
+    internal static IEnumerable<(SubjectKind Kind, string Name)> QuotedNames(ILProblem problem)
+    {
+        if (!Enum.TryParse(problem.Code, out ExceptionStringID loading))
+        {
+            return Quoted(problem.Found).Concat(Quoted(problem.Expected)).Where(static n => !IsKeyword(n)).Select(static n => (SubjectKind.Type, n));
+        }
+
+        string[] quoted = [.. Quoted(problem.Message)];
+        return loading switch
+        {
+            ExceptionStringID.MissingField => quoted.Select(static n => (SubjectKind.Field, n)),
+            ExceptionStringID.MissingMethod or >= ExceptionStringID.InvalidProgramSpecific and <= ExceptionStringID.InvalidProgramAsync => quoted.SelectMany(Signature),
+            >= ExceptionStringID.ClassLoadGeneral and <= ExceptionStringID.ClassLoadInlineArrayExplicitSize =>
+                quoted.Take(2).Select(static (n, i) => (i == 0 ? SubjectKind.Type : SubjectKind.Module, n)),
+            _ => [],
+        };
+
+        // A method as the type system writes it: "ReturnType Namespace.Type.Name(ParameterType, ...)".
+        static IEnumerable<(SubjectKind, string)> Signature(string text)
+        {
+            int open = text.IndexOf('(');
+            string head = open < 0 ? text : text[..open];
+            int space = head.LastIndexOf(' ');
+            yield return (SubjectKind.Method, head[(space + 1)..]);
+            IEnumerable<string> types = space < 0 ? [] : [head[..space]];
+            if (open >= 0 && text.LastIndexOf(')') is var close && close > open)
+            {
+                types = types.Concat(TopLevel(text[(open + 1)..close]));
+            }
+
+            foreach (string type in types.Select(static t => t.Trim()).Where(static t => t.Length > 0 && !IsKeyword(t)))
+            {
+                yield return (SubjectKind.Type, type);
+            }
+        }
+
+        // The parts of a list between its commas, other than those inside the brackets of a generic type's arguments.
+        static IEnumerable<string> TopLevel(string list)
+        {
+            int depth = 0, start = 0;
+            for (int i = 0; i < list.Length; i++)
+            {
+                depth += list[i] is '<' or '[' ? 1 : list[i] is '>' or ']' ? -1 : 0;
+                if (list[i] == ',' && depth == 0)
+                {
+                    yield return list[start..i];
+                    start = i + 1;
+                }
+            }
+
+            yield return list[start..];
+        }
+
+        static IEnumerable<string> Quoted(string? text)
+        {
+            for (int open = text?.IndexOf('\'') ?? -1; open >= 0;)
+            {
+                int close = text!.IndexOf('\'', open + 1);
+                if (close < 0)
+                {
+                    yield break;
+                }
+
+                if (close > open + 1)
+                {
+                    yield return text[(open + 1)..close];
+                }
+
+                open = text.IndexOf('\'', close + 1);
+            }
+        }
+
+        static bool IsKeyword(string name) => name.All(char.IsAsciiLetterLower) || BuiltInTypes.Contains(name);
+    }
+
+    private static T? Argument<T>(VerificationResult result, string name) where T : struct =>
+        result.ErrorArguments?.FirstOrDefault(a => a.Name == name)?.Value is T value ? value : null;
+
+    private static string? Text(VerificationResult result, string name) =>
+        result.ErrorArguments?.FirstOrDefault(a => a.Name == name)?.Value as string;
 
     private static string Count(int count, string what) => count == 1 ? $"1 {what}" : string.Create(CultureInfo.InvariantCulture, $"{count:N0} {what}s");
 

@@ -274,10 +274,10 @@ public sealed class ILStructureTests : IDisposable
     private static ExceptionClause Clause(ExceptionClauseKind kind, int tryOffset, int tryLength, int handlerOffset, int handlerLength) =>
         new(kind, tryOffset, tryLength, handlerOffset, handlerLength, null, null, (int)kind, kind == ExceptionClauseKind.Catch ? "0x01000001" : null, Fat: false, string.Empty);
 
-    private static ILInstruction Op(int offset, string opCode, int? operand = null) => new(offset, opCode, operand?.ToString(System.Globalization.CultureInfo.InvariantCulture), null, string.Empty);
+    internal static ILInstruction Op(int offset, string opCode, int? operand = null) => new(offset, opCode, operand?.ToString(System.Globalization.CultureInfo.InvariantCulture), null, string.Empty);
 
     // One-byte instructions over the whole body unless given.
-    private static MethodIL Body(int size = 2, IReadOnlyList<ILInstruction>? instructions = null, IReadOnlyList<ExceptionClause>? clauses = null, string? locals = null) => new()
+    internal static MethodIL Body(int size = 2, IReadOnlyList<ILInstruction>? instructions = null, IReadOnlyList<ExceptionClause>? clauses = null, string? locals = null) => new()
     {
         Source = ModuleFileSource.Dump,
         Origin = MethodILOrigin.Profiler,

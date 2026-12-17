@@ -1580,7 +1580,8 @@ apply, the token, and its `effect`: what the runtime does with it and, in
 | `unverifiable` | Legal IL that only a verifier objects to, as compilers emit for unsafe code, pointers and `Unsafe`; it runs as written |
 
 `ilCheck.limits` says what was not checked, such as tokens a profiler added
-that could not be read, or assemblies the process did not load; `ilCheckNote`
+that could not be read, assemblies the process did not load, or the code after
+a problem ILVerify stops at, such as a stack underflow; `ilCheckNote`
 says why there is no check. In Markdown, the IL check is a table of the
 problems that are not `unverifiable`, with a count of those that are, and the
 IL the module defines follows when it differs.
