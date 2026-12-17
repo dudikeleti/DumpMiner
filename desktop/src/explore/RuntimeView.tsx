@@ -6,7 +6,7 @@ import { Answered } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
 import { useSize } from './HeapParts';
-import { ObjectLink, PlaceLink } from './links';
+import { MethodTableLink, ObjectLink, PlaceLink } from './links';
 import { structWords } from './ObjectView';
 import { codePlace, runtimeTypePlace, threadPlace, typePlace } from './places';
 import { Breakable } from '../report/Breakable';
@@ -208,8 +208,10 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
     const expert = useExpert();
     return (
         <>
+            {/* Expert reaches this view from a method table's address, as dumpmt: the heading names what it opened. */}
             <h2 id="runtime-type" tabIndex={-1}>
-                What the runtime keeps of <span className="mono">{type.name}</span>
+                {expert ? 'Method table of ' : 'What the runtime keeps of '}
+                <span className="mono">{type.name}</span>
             </h2>
             <p className="small">
                 The runtime describes each type it loaded in a method table: its size, its methods&apos; slots, the interfaces it implements and where its
@@ -247,7 +249,12 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
                             <PlaceLink to={runtimeTypePlace(type.parent.methodTable)} mono>
                                 {type.parent.name}
                             </PlaceLink>
-                            {expert && <span className="small mute mono"> · parent method table {type.parent.methodTable}</span>}
+                            {expert && (
+                                <span className="small mute">
+                                    {' · parent method table '}
+                                    <MethodTableLink methodTable={type.parent.methodTable} />
+                                </span>
+                            )}
                         </>
                     )}
                 </dd>
