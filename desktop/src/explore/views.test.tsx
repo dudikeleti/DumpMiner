@@ -1952,13 +1952,15 @@ describe('ModulesView', () => {
         const { text } = await explorer([ask.modules()]);
         const shown = text(<ModulesView module={null} />);
         expect(shown).toContain(
-            '2 modules loaded: 2 .NET assemblies. The list holds .NET assemblies. The 2 native libraries, ELF files (.so), are in their own list, below.',
+            '4 modules loaded: 2 .NET assemblies and 2 native libraries. The list holds .NET assemblies; the native libraries are in their own list, below it.',
         );
         expect(shown).toContain('/app/Shop.dll');
         // The native libraries, with the version only .NET's own record; the build ID is for the expert.
-        expect(shown).toContain('Native librariesThe native code the process loaded, as ELF files (.so):');
+        expect(shown).toContain('Native librariesThe native code the process loaded, as ELF files: the executable and its .so libraries:');
+        // The native libraries come before the save form, which saves the modules of the list above them only.
+        expect(shown.indexOf('Native libraries')).toBeLessThan(shown.indexOf("Save the modules' files"));
         expect(shown).toContain('LibraryVersionSizelibcoreclr.so/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so11.0.26.530185.4\u00a0MiB');
-        expect(shown).toContain('libc.so.6/usr/lib/x86_64-linux-gnu/libc.so.6unknown2.1\u00a0MiB');
+        expect(shown).toContain('libc.so.6/usr/lib/x86_64-linux-gnu/libc.so.6not read2.1\u00a0MiB');
         expect(shown).not.toContain('2e5299ab22fd653a381ea8fe12c9b89646056681');
         expect(shown).toContain("Save the modules' filesTo read a module's code in a decompiler, save its file.");
         expect(shown).toContain('Full path of a folder on this machine');
@@ -1983,7 +1985,8 @@ describe('ModulesView', () => {
         );
         expect(shown).not.toContain('as lm prints it');
         expect(shown).toContain("The runtime's size is clrmodules -v's Size: the file's size for a Flat layout");
-        expect(shown).toContain('The same in SOS (dotnet-dump analyze, or WinDbg with !):clrmodules -vlmSave');
+        expect(shown).toContain('The same in SOS (dotnet-dump analyze, or WinDbg with !):clrmodules -vlmNative libraries');
+        expect(shown).toContain("Size is the span of the library's loadable segments in memory, from its ImageBase, the zero-filled .bss at the end included;");
         expect(shown).toContain('LibraryVersionSizeImageBaseBuild IDlibcoreclr.so');
         expect(shown).toContain('11.0.26.530180x55e9080x7f3a814000002e5299ab22fd653a381ea8fe12c9b89646056681');
     });
