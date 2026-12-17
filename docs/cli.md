@@ -215,7 +215,9 @@ it could be opened. See [Memory composition](memory.md).
 
 Lists the PE modules in the dump. `--extract <folder>` writes them as files into
 a new or empty folder, `--name <text>` keeps only modules whose file name
-contains the text (repeat it for several), and `--json` writes the result
+contains the text (repeat it for several), `--image` also reads what each
+module's file says about itself (PE and CLI headers, assembly attributes, PDB,
+signature, imports, exports and version resource), and `--json` writes the result
 ([`module-report.schema.json`](../schemas/1.0/module-report.schema.json)). It takes
 the same DAC and symbol options as `analyze`. The exit code is 1 when a runtime
 could not be opened or a module could not be extracted complete. See
