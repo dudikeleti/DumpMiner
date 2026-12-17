@@ -231,8 +231,8 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
  * rest of the finding's evidence opened in place, which must give focus back when it closes.
  */
 async function expectEveryState(page: Page): Promise<void> {
-    // With every rule's advice and limits open, which are the longest texts of the report.
-    const folded = page.locator('details.help:not([open]) > summary');
+    // With every rule's advice and limits open, which are the longest texts of the report, and the key to the checks' words.
+    const folded = page.locator('details:is(.help, .check-words):not([open]) > summary');
     while ((await folded.count()) > 0) {
         await folded.first().click();
     }
