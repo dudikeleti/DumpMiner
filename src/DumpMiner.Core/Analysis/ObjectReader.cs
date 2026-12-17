@@ -235,10 +235,10 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             {
                 // A struct is listed as its fields; one nested too deep, of a type the dump does not describe, or without
                 // fields appears whole, with why.
-                // ClrMD's type for the field describes it only when it is not the generic definition and its fields fit the
-                // bytes the field has: the type it gives can be another instantiation than the field's.
+                // ClrMD's type for the field describes it only when it is not a generic definition laid out otherwise and its
+                // fields fit the bytes the field has: the type it gives can be another instantiation than the field's.
                 ulong room = RoomOf(at, starts, limit);
-                bool described = fieldType is not null && !IsGenericDefinition(fieldType) && (room == ulong.MaxValue || Extent(fieldType) <= (long)(room - at));
+                bool described = fieldType is not null && !IsOtherLayout(fieldType) && (room == ulong.MaxValue || Extent(fieldType) <= (long)(room - at));
                 StructNote? note = !described ? StructNote.TypeNotDescribed
                     : fieldType!.Fields.Length == 0 ? FieldlessNote(fieldType)
                     : depth >= MaxStructDepth ? StructNote.TooDeep
@@ -282,7 +282,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
 
     /// <summary>
     /// How many bytes a struct's fields span, from its first byte to the end of its last field, as its type lays them
-    /// out. A struct it holds of a generic definition counts one byte: the definition's layout is not the field's.
+    /// out. A struct it holds of a generic definition laid out otherwise counts one byte: that layout is not the field's.
     /// </summary>
     private long Extent(ClrType type)
     {
@@ -296,7 +296,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         foreach (ClrInstanceField field in type.Fields)
         {
             long size = IsReference(field.ElementType) ? _memory.PointerSize
-                : field.ElementType == ClrElementType.Struct && field.Type is { IsEnum: false } inner ? (IsGenericDefinition(inner) ? 1 : Extent(inner))
+                : field.ElementType == ClrElementType.Struct && field.Type is { IsEnum: false } inner ? (IsOtherLayout(inner) ? 1 : Extent(inner))
                 : SizeOf(ValueKind(field.ElementType, field.Type));
             extent = Math.Max(extent, field.Offset + size);
         }
@@ -307,22 +307,38 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
 
     /// <summary>
     /// Whether ClrMD gives a struct field its type's generic definition, the method table the module maps the type's
-    /// token to, rather than the field's instantiation. It does when the runtime records only the definition for the
-    /// field, as for a <c>Nullable&lt;NumberStyles&gt;</c> field of a closure: the definition lays its type parameters
-    /// out as references, so its fields' offsets and sizes are not the instantiation's.
+    /// token to, laid out otherwise than the field's instantiation. It gives the definition when the runtime records only
+    /// that for the field, as for a <c>Nullable&lt;NumberStyles&gt;</c> field of a closure or the <c>Vector64&lt;byte&gt;</c>
+    /// halves of a <c>Vector128&lt;byte&gt;</c>. The definition lays a field of a type parameter out as a reference, so
+    /// one with such a field, or with a struct laid out otherwise, does not give the instantiation's offsets and sizes;
+    /// one whose fields all have types of their own, as <c>Vector64&lt;T&gt;</c>'s one <c>ulong</c>, gives every
+    /// instantiation's.
     /// </summary>
-    internal bool IsGenericDefinition(ClrType type)
+    internal bool IsOtherLayout(ClrType type)
     {
-        if (!_definitions.TryGetValue(type, out bool definition))
+        if (_definitions.TryGetValue(type, out bool other))
         {
-            definition = type is { MethodTable: not 0, Module: { } module }
-                && type.EnumerateGenericParameters().Any()
-                && module.EnumerateTypeDefToMethodTableMap().FirstOrDefault(p => p.Token == type.MetadataToken).MethodTable == type.MethodTable;
-            _definitions.Add(type, definition);
+            return other;
         }
 
-        return definition;
+        // A type that holds itself, which only a wrong type can, is laid out otherwise.
+        _definitions[type] = true;
+        other = type is { MethodTable: not 0, Module: { } module }
+            && type.EnumerateGenericParameters().Any()
+            && module.EnumerateTypeDefToMethodTableMap().FirstOrDefault(p => p.Token == type.MetadataToken).MethodTable == type.MethodTable
+            && type.Fields.Any(DependsOnTypeArguments);
+        _definitions[type] = other;
+        return other;
     }
+
+    /// <summary>
+    /// Whether a generic definition's field lies otherwise in some instantiation: a type parameter, which ClrMD gives as a
+    /// class without a method table, or a struct laid out otherwise. A reference, a primitive or a pointer has one size.
+    /// </summary>
+    private bool DependsOnTypeArguments(ClrInstanceField field) =>
+        IsReference(field.ElementType) ? field.ElementType == ClrElementType.Class && field.Type is not { MethodTable: not 0 }
+        : field.ElementType == ClrElementType.Struct ? field.Type is not { MethodTable: not 0 } inner || (!inner.IsEnum && IsOtherLayout(inner))
+        : field.ElementType is ClrElementType.Var or ClrElementType.MVar;
 
     /// <summary>
     /// Why a struct type that lists no fields shows none: it has none, or, without a method table, the runtime never

@@ -76,7 +76,7 @@ public sealed class ObjectReportTests
             foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is not { IsEnum: true }))
             {
                 string name = HeapGraph.FieldName(field.Name);
-                StructNote? expected = field.Type is null or { MethodTable: 0 } || IsGenericDefinition(field.Type) || !Fits(obj, field, pointerSize) ? StructNote.TypeNotDescribed
+                StructNote? expected = field.Type is null or { MethodTable: 0 } || IsOtherLayout(field.Type) || !Fits(obj, field, pointerSize) ? StructNote.TypeNotDescribed
                     : field.Type.Fields.Length == 0 ? StructNote.NoFields
                     : null;
                 ObjectField[] whole = [.. report.Fields!.Where(f => f.Name == name && (f.DeclaringType ?? field.ContainingType?.Name) == field.ContainingType?.Name)];
@@ -137,8 +137,8 @@ public sealed class ObjectReportTests
         }
 
         // Every type's fields lie within its objects, not only the sampled ones'. A struct field ClrMD types as its generic
-        // definition is listed whole: the definition lays its type parameters out as references, not as the field's
-        // instantiation lays them out.
+        // definition is listed whole when the definition lays a type parameter out as a reference, which is not how the
+        // field's instantiation lays it out, and as its fields when every instantiation lays out alike.
         var reader = new ObjectReader(heap, TestContext.Current.CancellationToken);
         HashSet<ulong> seen = [];
         foreach (ClrObject obj in objects)
@@ -154,8 +154,15 @@ public sealed class ObjectReportTests
             foreach (ClrInstanceField field in type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is { IsEnum: false } fieldType && IsGenericDefinition(fieldType)))
             {
                 string name = HeapGraph.FieldName(field.Name);
-                Assert.Contains(fields, f => f.Name == name && f.StructNote == StructNote.TypeNotDescribed && f.Type is null);
-                Assert.DoesNotContain(fields, f => f.Name.StartsWith(name + ".", StringComparison.Ordinal));
+                if (IsOtherLayout(field.Type!))
+                {
+                    Assert.Contains(fields, f => f.Name == name && f.StructNote == StructNote.TypeNotDescribed && f.Type is null);
+                    Assert.DoesNotContain(fields, f => f.Name.StartsWith(name + ".", StringComparison.Ordinal));
+                }
+                else if (Fits(obj, field, pointerSize))
+                {
+                    Assert.DoesNotContain(fields, f => f.Name == name && f.StructNote == StructNote.TypeNotDescribed);
+                }
             }
         }
     }
@@ -170,10 +177,10 @@ public sealed class ObjectReportTests
         return field.Type is { } type && Span(type, pointerSize, 0) <= room;
     }
 
-    // The bytes a struct type's fields span as ClrMD lays them out; a struct of a generic definition counts one byte.
+    // The bytes a struct type's fields span as ClrMD lays them out; a struct of a definition laid out otherwise counts one byte.
     private static long Span(ClrType type, int pointerSize, int depth) => depth > ObjectReader.MaxStructDepth + 4 ? 0 : type.Fields.Select(f => f.Offset + (
         f.IsObjectReference ? pointerSize
-        : f.ElementType == ClrElementType.Struct && f.Type is { IsEnum: false } inner ? (IsGenericDefinition(inner) ? 1 : Span(inner, pointerSize, depth + 1))
+        : f.ElementType == ClrElementType.Struct && f.Type is { IsEnum: false } inner ? (IsOtherLayout(inner) ? 1 : Span(inner, pointerSize, depth + 1))
         : f.Size)).DefaultIfEmpty(0).Max();
 
     // ClrMD's type is the generic definition: the method table the module maps the type's token to, of a type with type parameters.
@@ -181,6 +188,18 @@ public sealed class ObjectReportTests
         type.Module is { } module
         && type.EnumerateGenericParameters().Any()
         && module.EnumerateTypeDefToMethodTableMap().Any(p => p.Token == type.MetadataToken && p.MethodTable == type.MethodTable);
+
+    // A generic definition some instantiation lays out otherwise: it has a field of a type parameter, which ClrMD types as a
+    // class with no method table, or of a struct type with no method table or laid out otherwise.
+    private static bool IsOtherLayout(ClrType type, int depth = 0) =>
+        IsGenericDefinition(type)
+        && (depth > ObjectReader.MaxStructDepth + 4 || type.Fields.Any(f => f.ElementType switch
+        {
+            ClrElementType.Class => f.Type is null or { MethodTable: 0 },
+            ClrElementType.Struct => f.Type is null or { MethodTable: 0 } || (!f.Type.IsEnum && IsOtherLayout(f.Type, depth + 1)),
+            ClrElementType.Var or ClrElementType.MVar => true,
+            _ => false,
+        }));
 
     /// <summary>
     /// The layout covers the object's bytes from its header slot to its end, part after part, with the bytes the dump
@@ -304,7 +323,8 @@ public sealed class ObjectReportTests
         ObjectField result = Assert.Single(Read(session, task).Fields!, f => f.Name == "m_result");
         Assert.Equal(("System.Threading.Tasks.VoidTaskResult", ObjectValueKind.Struct, StructNote.NoFields), (result.Type, result.Kind, result.StructNote));
 
-        // The bitmap of a SearchValues holds vectors of vectors: the innermost lie deeper than structs are listed.
+        // The bitmap of a SearchValues holds vectors of vectors: the innermost lie deeper than structs are listed. ClrMD
+        // types them as Vector64's generic definition, whose one ulong every instantiation lays out alike.
         ClrObject search = heap.EnumerateObjects().First(o => o.Type?.Name?.StartsWith("System.Buffers.ProbabilisticWithAsciiCharSearchValues<", StringComparison.Ordinal) == true);
         ObjectField[] deep = [.. Read(session, search).Fields!.Where(f => f.Name.StartsWith("_asciiState.Bitmap.", StringComparison.Ordinal))];
         Assert.Equal(["_asciiState.Bitmap._lower._lower", "_asciiState.Bitmap._lower._upper", "_asciiState.Bitmap._upper._lower", "_asciiState.Bitmap._upper._upper"], deep.Select(f => f.Name).Order(StringComparer.Ordinal));
