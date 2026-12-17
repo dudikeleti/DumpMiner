@@ -134,8 +134,12 @@ CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
 CounterEvidence.value                    generated
 CrashEvidence.exceptionCode              dump-name
+CrashEvidence.faultAccess                generated
+CrashEvidence.faultAddress               dump-name
+CrashEvidence.instructionAddress         dump-name
 CrashEvidence.osThreadId                 dump-name
 CrashEvidence.signal                     dump-name
+CrashEvidence.signalCode                 dump-name
 CrashEvidence.unhandled                  generated
 DacCandidate.path                        path
 DacCandidate.source                      generated
@@ -246,6 +250,8 @@ ExtractedModules.folder                  path             # the new folder insid
 ExtractedModules.handle                  generated
 ExtractedModules.modulesWithoutImage     dump-name
 ExtractedModules.schemaVersion           generated
+FatalErrorEvidence.abortMessage          dump-text        # the message glibc recorded before it aborted; withheld unless --include-exception-messages
+FatalErrorEvidence.duringGarbageCollection generated
 FatalErrorEvidence.error                 generated
 FatalErrorEvidence.message               dump-text        # the message given to Environment.FailFast; withheld unless --include-exception-messages
 FatalErrorEvidence.osThreadId            dump-name
@@ -454,7 +460,7 @@ MemoryView.schemaVersion                 generated
 MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
-MessageArgument.text                     dump-name        # an argument that quotes FatalErrorEvidence.message is withheld with it, and the sentence is rebuilt
+MessageArgument.text                     dump-name        # an argument that quotes FatalErrorEvidence.message or abortMessage is withheld with it, and the sentence is rebuilt
 MetadataAssemblyReference.culture        dump-name
 MetadataAssemblyReference.loaded         generated
 MetadataAssemblyReference.name           dump-name
@@ -568,6 +574,11 @@ NativeCodeHeader.madeBy                  generated
 NativeCodeHeader.sizeBytes               dump-name
 NativeCodeHeader.start                   dump-name
 NativeCodeHeader.stopPointsNote          generated-text
+NativeCodeLocation.address               dump-name
+NativeCodeLocation.function              dump-name
+NativeCodeLocation.inRuntime             generated
+NativeCodeLocation.module                dump-name        # a module's file name, never its path
+NativeCodeLocation.offset                dump-name
 NativeExceptionClause.catchType          dump-name
 NativeExceptionClause.catchesAll         dump-name
 NativeExceptionClause.duplicate          dump-name

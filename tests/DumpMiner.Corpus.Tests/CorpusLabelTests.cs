@@ -1935,12 +1935,20 @@ public sealed class CorpusLabelTests
         }
     }
 
-    /// <summary>Asserts that a Linux core records <paramref name="signal"/> pending on <paramref name="thread"/>; the dumps the runtime writes on Windows record no crash.</summary>
+    /// <summary>
+    /// Asserts that a Linux core records <paramref name="signal"/> pending on <paramref name="thread"/>, with the signal's
+    /// information: an abort, which the runtime raises itself, was sent, and a fault the kernel raised; the dumps the
+    /// runtime writes on Windows record no crash.
+    /// </summary>
     private static void AssertSignal(CorpusCase corpusCase, ClrThread thread, int signal)
     {
         if (corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux")
         {
-            Assert.Equal(new CrashRecord(CrashRecordKind.Signal, thread.OSThreadId, (uint)signal), CrashRecord.Read(corpusCase.DumpPath));
+            CrashRecord crash = CrashRecord.Read(corpusCase.DumpPath);
+            Assert.Equal((CrashRecordKind.Signal, thread.OSThreadId, (uint)signal), (crash.Kind, crash.OSThreadId, crash.Code));
+            Assert.NotNull(crash.SignalCode);
+            Assert.Equal(signal != 6, crash.SignalCode > 0);
+            Assert.Equal(signal != 6, crash.FaultAddress is not null);
         }
     }
 

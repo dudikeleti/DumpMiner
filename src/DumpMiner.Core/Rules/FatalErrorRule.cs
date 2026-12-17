@@ -25,17 +25,50 @@ internal sealed class FatalErrorRule : IRule
     private static readonly CompositeFormat FailFastWithException = CompositeFormat.Parse("Thread {0} ended the process: {1} called Environment.FailFast with the exception {2}.");
     private static readonly CompositeFormat FailFastWithBoth = CompositeFormat.Parse("Thread {0} ended the process: {1} called Environment.FailFast with the message \"{2}\" and the exception {3}.");
     private static readonly CompositeFormat FailFastAlone = CompositeFormat.Parse("Thread {0} ended the process: {1} called Environment.FailFast.");
-    private static readonly CompositeFormat ThroughNativeMethod = CompositeFormat.Parse("Thread {0} ended the process with {1} in native code that {2} called through {3}.");
-    private static readonly CompositeFormat CalledFrom = CompositeFormat.Parse("Thread {0} ended the process with {1} in native code called from {2}.");
-    private static readonly CompositeFormat NoManagedFrame = CompositeFormat.Parse("Thread {0} ended the process with {1} in native code; its stack shows no managed frame.");
-    private static readonly CompositeFormat NativeThread = CompositeFormat.Parse("OS thread {0}, which runs no managed code, ended the process with {1}.");
-    private static readonly CompositeFormat WrittenThroughNativeMethod = CompositeFormat.Parse("The dump was written for {1} on thread {0}, in native code that {2} called through {3}.");
-    private static readonly CompositeFormat WrittenCalledFrom = CompositeFormat.Parse("The dump was written for {1} on thread {0}, in native code called from {2}.");
-    private static readonly CompositeFormat WrittenWithoutManagedFrame = CompositeFormat.Parse("The dump was written for {1} on thread {0}, in native code; its stack shows no managed frame.");
-    private static readonly CompositeFormat WrittenOnNativeThread = CompositeFormat.Parse("The dump was written for {1} on OS thread {0}, which runs no managed code.");
-    private static readonly CompositeFormat FatalThroughNativeMethod = CompositeFormat.Parse("Thread {0} ended the process with a fatal error in native code that {1} called through {2}.");
-    private static readonly CompositeFormat FatalCalledFrom = CompositeFormat.Parse("Thread {0} ended the process with a fatal error in native code called from {1}.");
-    private static readonly CompositeFormat FatalWithoutFrames = CompositeFormat.Parse("Thread {0} ended the process with a fatal error in native code; its stack shows no managed frame.");
+    // A crash in the runtime's own code while a garbage collection runs, or a fatal error the runtime raises then, is
+    // almost never the runtime's own bug: the collector follows every reference, so it is the first to trip over a
+    // damaged heap.
+    private const string RuntimeCrashDuringGc = " A garbage collection was in progress: a crash in the runtime's own code then most often means that the managed heap was damaged earlier, as by unsafe code or by native code that wrote past a buffer.";
+    private const string FatalErrorDuringGc = " A garbage collection was in progress: a fatal error then most often means that the runtime found the managed heap damaged, as by unsafe code or by native code that wrote past a buffer.";
+
+    private const string ThroughNativeMethodText = "Thread {0} ended the process with {1}, in {2}, which {3} called through {4}.";
+    private const string CalledFromText = "Thread {0} ended the process with {1}, in {2}, called from {3}.";
+    private const string NoManagedFrameText = "Thread {0} ended the process with {1}, in {2}; its stack shows no managed frame.";
+    private const string NativeThreadText = "OS thread {0}, which runs no managed code, ended the process with {1}, in {2}.";
+    private const string WrittenThroughNativeMethodText = "The dump was written for {1} on thread {0}, in {2}, which {3} called through {4}.";
+    private const string WrittenCalledFromText = "The dump was written for {1} on thread {0}, in {2}, called from {3}.";
+    private const string WrittenWithoutManagedFrameText = "The dump was written for {1} on thread {0}, in {2}; its stack shows no managed frame.";
+    private const string WrittenOnNativeThreadText = "The dump was written for {1} on OS thread {0}, which runs no managed code, in {2}.";
+    private const string FatalThroughNativeMethodText = "Thread {0} ended the process with a fatal error in {1}, which {2} called through {3}.";
+    private const string FatalCalledFromText = "Thread {0} ended the process with a fatal error in {1}, called from {2}.";
+    private const string FatalWithoutFramesText = "Thread {0} ended the process with a fatal error in {1}; its stack shows no managed frame.";
+
+    private static readonly CompositeFormat ThroughNativeMethod = CompositeFormat.Parse(ThroughNativeMethodText);
+    private static readonly CompositeFormat CalledFrom = CompositeFormat.Parse(CalledFromText);
+    private static readonly CompositeFormat NoManagedFrame = CompositeFormat.Parse(NoManagedFrameText);
+    private static readonly CompositeFormat NativeThread = CompositeFormat.Parse(NativeThreadText);
+    private static readonly CompositeFormat WrittenThroughNativeMethod = CompositeFormat.Parse(WrittenThroughNativeMethodText);
+    private static readonly CompositeFormat WrittenCalledFrom = CompositeFormat.Parse(WrittenCalledFromText);
+    private static readonly CompositeFormat WrittenWithoutManagedFrame = CompositeFormat.Parse(WrittenWithoutManagedFrameText);
+    private static readonly CompositeFormat WrittenOnNativeThread = CompositeFormat.Parse(WrittenOnNativeThreadText);
+    private static readonly CompositeFormat FatalThroughNativeMethod = CompositeFormat.Parse(FatalThroughNativeMethodText);
+    private static readonly CompositeFormat FatalCalledFrom = CompositeFormat.Parse(FatalCalledFromText);
+    private static readonly CompositeFormat FatalWithoutFrames = CompositeFormat.Parse(FatalWithoutFramesText);
+    private static readonly CompositeFormat GcThroughNativeMethod = CompositeFormat.Parse(ThroughNativeMethodText + RuntimeCrashDuringGc);
+    private static readonly CompositeFormat GcCalledFrom = CompositeFormat.Parse(CalledFromText + RuntimeCrashDuringGc);
+    private static readonly CompositeFormat GcNoManagedFrame = CompositeFormat.Parse(NoManagedFrameText + RuntimeCrashDuringGc);
+    private static readonly CompositeFormat GcNativeThread = CompositeFormat.Parse(NativeThreadText + RuntimeCrashDuringGc);
+    private static readonly CompositeFormat GcWrittenThroughNativeMethod = CompositeFormat.Parse(WrittenThroughNativeMethodText + RuntimeCrashDuringGc);
+    private static readonly CompositeFormat GcWrittenCalledFrom = CompositeFormat.Parse(WrittenCalledFromText + RuntimeCrashDuringGc);
+    private static readonly CompositeFormat GcWrittenWithoutManagedFrame = CompositeFormat.Parse(WrittenWithoutManagedFrameText + RuntimeCrashDuringGc);
+    private static readonly CompositeFormat GcWrittenOnNativeThread = CompositeFormat.Parse(WrittenOnNativeThreadText + RuntimeCrashDuringGc);
+    private static readonly CompositeFormat GcFatalThroughNativeMethod = CompositeFormat.Parse(FatalThroughNativeMethodText + FatalErrorDuringGc);
+    private static readonly CompositeFormat GcFatalCalledFrom = CompositeFormat.Parse(FatalCalledFromText + FatalErrorDuringGc);
+    private static readonly CompositeFormat GcFatalWithoutFrames = CompositeFormat.Parse(FatalWithoutFramesText + FatalErrorDuringGc);
+    private static readonly CompositeFormat AbortThroughNativeMethod = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code that {3} called through {4}.");
+    private static readonly CompositeFormat AbortCalledFrom = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code called from {3}.");
+    private static readonly CompositeFormat AbortWithoutManagedFrame = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code; its stack shows no managed frame.");
+    private static readonly CompositeFormat AbortOnNativeThread = CompositeFormat.Parse("OS thread {0}, which runs no managed code, ended the process with {1} after the C library reported \"{2}\".");
 
     public RuleDescriptor Descriptor { get; } = new()
     {
@@ -48,8 +81,12 @@ internal sealed class FatalErrorRule : IRule
             "Reports a process that the runtime ended without an exception that code threw: a stack overflow, a call to "
             + "Environment.FailFast, or a crash in native code. A stack overflow names the methods that called each other "
             + "until the stack ran out, read from return addresses on the stack when the stack walk stops before them; "
-            + "Environment.FailFast, its caller, message and exception; a native crash, the signal or exception code and "
-            + "the managed code that called into native code. A Linux core records the thread whose signal ended the "
+            + "Environment.FailFast, its caller, message and exception; a native crash, the signal or exception code, the "
+            + "address the faulting instruction accessed, the function where it faulted (from the crash record, or where "
+            + "the thread's signal frame or exception dispatch says it was interrupted), the managed code that called into "
+            + "native code, and for an abort, the message glibc recorded, such as a double free it found. A crash in the "
+            + "runtime's own code while a garbage collection ran is reported as most likely a damaged managed heap. A Linux "
+            + "core records the thread whose signal ended the "
             + "process, and then the finding has high confidence; so does a Windows minidump's exception record of a stack "
             + "overflow or a fail-fast. Without such a record, as in the crash dumps the runtime writes on Windows and "
             + "macOS, the thread is the one that holds the runtime's own exception for the error, with medium confidence. "
@@ -64,6 +101,10 @@ internal sealed class FatalErrorRule : IRule
             ThroughNativeMethod, CalledFrom, NoManagedFrame, NativeThread,
             WrittenThroughNativeMethod, WrittenCalledFrom, WrittenWithoutManagedFrame, WrittenOnNativeThread,
             FatalThroughNativeMethod, FatalCalledFrom, FatalWithoutFrames,
+            GcThroughNativeMethod, GcCalledFrom, GcNoManagedFrame, GcNativeThread,
+            GcWrittenThroughNativeMethod, GcWrittenCalledFrom, GcWrittenWithoutManagedFrame, GcWrittenOnNativeThread,
+            GcFatalThroughNativeMethod, GcFatalCalledFrom, GcFatalWithoutFrames,
+            AbortThroughNativeMethod, AbortCalledFrom, AbortWithoutManagedFrame, AbortOnNativeThread,
         ],
     };
 
@@ -218,20 +259,27 @@ internal sealed class FatalErrorRule : IRule
             subjects.Add(Subject.Method(native.Name));
         }
 
+        if (evidence.FaultLocation is { Module: { } module })
+        {
+            subjects.Add(Subject.Module(module));
+        }
+
         MessageArgument? callerArgument = evidence.Caller is { } named ? new MessageArgument { Text = named.Name, EvidenceId = errorId } : null;
         MessageArgument? nativeArgument = evidence.NativeMethod is { } through ? new MessageArgument { Text = through.Name, EvidenceId = errorId } : null;
+        var place = new MessageArgument { Text = Place(evidence.FaultLocation), EvidenceId = errorId };
+        bool duringGc = evidence.DuringGarbageCollection == true;
         if (error.Crash is null)
         {
             string doubt = $"{NoRecord}, nor its exception code; the runtime's exception for a fatal error, which this thread holds outside managed code, shows that the runtime ended the process from it, as it also does when it finds its own data damaged.";
             return (callerArgument, nativeArgument) switch
             {
-                ({ } from, { } via) => (FatalThroughNativeMethod, [thread, from, via], doubt),
-                ({ } from, null) => (FatalCalledFrom, [thread, from], doubt),
-                _ => (FatalWithoutFrames, [thread], doubt),
+                ({ } from, { } via) => (duringGc ? GcFatalThroughNativeMethod : FatalThroughNativeMethod, [thread, place, from, via], doubt),
+                ({ } from, null) => (duringGc ? GcFatalCalledFrom : FatalCalledFrom, [thread, place, from], doubt),
+                _ => (duringGc ? GcFatalWithoutFrames : FatalWithoutFrames, [thread, place], doubt),
             };
         }
 
-        var code = new MessageArgument { Text = CrashText.Describe(context.Crash), EvidenceId = crashId };
+        var code = new MessageArgument { Text = CrashText.DescribeFault(context.Crash), EvidenceId = crashId };
         if (context.Crash.Kind == CrashRecordKind.Exception)
         {
             // A tool can write the dump at the first chance to handle the exception, so the sentence does not say that the
@@ -239,19 +287,43 @@ internal sealed class FatalErrorRule : IRule
             const string FirstChance = "A tool can write a dump when an exception is raised, before native code that handles it runs, so the process may have gone on.";
             return (error.Activity, callerArgument, nativeArgument) switch
             {
-                (null, _, _) => (WrittenOnNativeThread, [thread, code], FirstChance),
-                (_, { } from, { } via) => (WrittenThroughNativeMethod, [thread, code, from, via], FirstChance),
-                (_, { } from, null) => (WrittenCalledFrom, [thread, code, from], FirstChance),
-                _ => (WrittenWithoutManagedFrame, [thread, code], FirstChance),
+                (null, _, _) => (duringGc ? GcWrittenOnNativeThread : WrittenOnNativeThread, [thread, code, place], FirstChance),
+                (_, { } from, { } via) => (duringGc ? GcWrittenThroughNativeMethod : WrittenThroughNativeMethod, [thread, code, place, from, via], FirstChance),
+                (_, { } from, null) => (duringGc ? GcWrittenCalledFrom : WrittenCalledFrom, [thread, code, place, from], FirstChance),
+                _ => (duringGc ? GcWrittenWithoutManagedFrame : WrittenWithoutManagedFrame, [thread, code, place], FirstChance),
+            };
+        }
+
+        if (evidence.AbortMessage is { } reported)
+        {
+            // Text the dump holds, which a redacted report withholds as it does the message given to Environment.FailFast.
+            var message = new MessageArgument { Text = reported, EvidenceId = errorId };
+            return (error.Activity, callerArgument, nativeArgument) switch
+            {
+                (null, _, _) => (AbortOnNativeThread, [thread, code, message], null),
+                (_, { } from, { } via) => (AbortThroughNativeMethod, [thread, code, message, from, via], null),
+                (_, { } from, null) => (AbortCalledFrom, [thread, code, message, from], null),
+                _ => (AbortWithoutManagedFrame, [thread, code, message], null),
             };
         }
 
         return (error.Activity, callerArgument, nativeArgument) switch
         {
-            (null, _, _) => (NativeThread, [thread, code], null),
-            (_, { } from, { } via) => (ThroughNativeMethod, [thread, code, from, via], null),
-            (_, { } from, null) => (CalledFrom, [thread, code, from], null),
-            _ => (NoManagedFrame, [thread, code], null),
+            (null, _, _) => (duringGc ? GcNativeThread : NativeThread, [thread, code, place], null),
+            (_, { } from, { } via) => (duringGc ? GcThroughNativeMethod : ThroughNativeMethod, [thread, code, place, from, via], null),
+            (_, { } from, null) => (duringGc ? GcCalledFrom : CalledFrom, [thread, code, place, from], null),
+            _ => (duringGc ? GcNoManagedFrame : NoManagedFrame, [thread, code, place], null),
         };
     }
+
+    /// <summary>
+    /// Where native code crashed, as a sentence says it after "in": "native code at libc.so.6!memset+0x1a", "the .NET
+    /// runtime's own code at libcoreclr.so+0x4a706d", or "native code" when the dump does not show where.
+    /// </summary>
+    internal static string Place(NativeCodeLocation? fault) => fault switch
+    {
+        null => "native code",
+        { InRuntime: true } => $"the .NET runtime's own code at {fault}",
+        _ => $"native code at {fault}",
+    };
 }

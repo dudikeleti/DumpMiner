@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using DumpMiner.Analysis;
 
 namespace DumpMiner.Dumps;
 
@@ -35,6 +36,31 @@ internal sealed record CrashRecord(CrashRecordKind Kind, uint OSThreadId = 0, ui
 {
     private const uint ExceptionStream = 6;
 
+    // MINIDUMP_EXCEPTION_STREAM: ThreadId, alignment, then MINIDUMP_EXCEPTION: ExceptionCode, ExceptionFlags,
+    // ExceptionRecord, ExceptionAddress, NumberParameters, alignment, ExceptionInformation[15].
+    private const int ExceptionCodeOffset = 8;
+    private const int ExceptionAddressOffset = 24;
+    private const int ParameterCountOffset = 32;
+    private const int ParametersOffset = 40;
+    private const int MaxParameters = 15;
+    private const int ExceptionStreamSize = ParametersOffset + (MaxParameters * 8);
+
+    // STATUS_ACCESS_VIOLATION and STATUS_IN_PAGE_ERROR: parameter 0 says how the memory was accessed, parameter 1 where.
+    private const uint AccessViolation = 0xc0000005;
+    private const uint InPageError = 0xc0000006;
+
+    // siginfo_t on 64-bit Linux: si_signo, si_errno, si_code, padding, then the union, whose first field for a fault is
+    // si_addr.
+    private const int SignalInfoCode = 8;
+    private const int SignalInfoAddress = 16;
+    private const int SignalInfoSize = 24;
+
+    // The signals whose si_addr is the address of the memory accessed, and those whose si_addr is the faulting instruction.
+    private const uint SigIll = 4;
+    private const uint SigBus = 7;
+    private const uint SigFpe = 8;
+    private const uint SigSegv = 11;
+
     // Bounds for damaged or hostile files: a core's notes take a few kilobytes per thread, and a minidump has a few
     // dozen streams.
     private const int MaxNotesBytes = 64 << 20;
@@ -43,6 +69,30 @@ internal sealed record CrashRecord(CrashRecordKind Kind, uint OSThreadId = 0, ui
     public static readonly CrashRecord Unknown = new(CrashRecordKind.Unknown);
 
     public static readonly CrashRecord None = new(CrashRecordKind.None);
+
+    /// <summary>
+    /// For a signal, why it was raised (si_code): above 0 when the kernel raised it for a fault, such as 1
+    /// (<c>SEGV_MAPERR</c>, the address is not mapped) or 2 (<c>SEGV_ACCERR</c>, the access is not allowed); 0 or below
+    /// when a process sent it, as <c>abort</c> does. Null when the core does not record it, and for a minidump.
+    /// </summary>
+    public int? SignalCode { get; init; }
+
+    /// <summary>
+    /// The address of the memory that the faulting instruction accessed: a Linux core's si_addr of a <c>SIGSEGV</c> or
+    /// <c>SIGBUS</c> that the kernel raised, or a minidump's address of an access violation or an in-page error. Null when
+    /// the record does not give one.
+    /// </summary>
+    public ulong? FaultAddress { get; init; }
+
+    /// <summary>How the faulting instruction accessed <see cref="FaultAddress"/>, which only a minidump's access violation or in-page error records; null otherwise.</summary>
+    public FaultAccess? Access { get; init; }
+
+    /// <summary>
+    /// The address of the instruction that raised it: a minidump's exception address, or a Linux core's si_addr of a
+    /// <c>SIGILL</c> or <c>SIGFPE</c> that the kernel raised. Null when the record does not give one, as for a
+    /// <c>SIGSEGV</c>, whose instruction only the thread's registers in its signal frame show.
+    /// </summary>
+    public ulong? InstructionAddress { get; init; }
 
     /// <summary>Reads the record of the dump at <paramref name="dumpPath"/>.</summary>
     public static CrashRecord Read(string dumpPath)
@@ -127,14 +177,52 @@ internal sealed record CrashRecord(CrashRecordKind Kind, uint OSThreadId = 0, ui
                 continue;
             }
 
-            ReadOnlySpan<byte> stream = Read(file, BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]), 12);
-            return new CrashRecord(CrashRecordKind.Exception, BinaryPrimitives.ReadUInt32LittleEndian(stream), BinaryPrimitives.ReadUInt32LittleEndian(stream[8..]));
+            // The thread and the code are read as before; the rest only as far as the stream and the file hold it.
+            uint offset = BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]);
+            long available = Math.Max(0, file.Length - offset);
+            int count = (int)Math.Clamp(Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(entry[4..]), available), ExceptionCodeOffset + 4, ExceptionStreamSize);
+            return Exception(Read(file, offset, count));
         }
 
         return Unknown;
     }
 
-    /// <summary>Walks a note segment; false when a note runs past its end.</summary>
+    /// <summary>The record of a minidump's exception stream, of which at least the thread and the code were read.</summary>
+    private static CrashRecord Exception(ReadOnlySpan<byte> stream)
+    {
+        uint code = BinaryPrimitives.ReadUInt32LittleEndian(stream[ExceptionCodeOffset..]);
+        var record = new CrashRecord(CrashRecordKind.Exception, BinaryPrimitives.ReadUInt32LittleEndian(stream), code);
+        if (stream.Length < ParametersOffset)
+        {
+            return record;
+        }
+
+        ulong instruction = BinaryPrimitives.ReadUInt64LittleEndian(stream[ExceptionAddressOffset..]);
+        record = record with { InstructionAddress = instruction == 0 ? null : instruction };
+        uint parameters = Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(stream[ParameterCountOffset..]), MaxParameters);
+        if (code is not (AccessViolation or InPageError) || parameters < 2 || stream.Length < ParametersOffset + 16)
+        {
+            return record;
+        }
+
+        FaultAccess access = BinaryPrimitives.ReadUInt64LittleEndian(stream[ParametersOffset..]) switch
+        {
+            0 => FaultAccess.Read,
+            1 => FaultAccess.Write,
+            8 => FaultAccess.Execute,
+            _ => FaultAccess.Unknown,
+        };
+        return record with
+        {
+            Access = access == FaultAccess.Unknown ? null : access,
+            FaultAddress = BinaryPrimitives.ReadUInt64LittleEndian(stream[(ParametersOffset + 8)..]),
+        };
+    }
+
+    /// <summary>
+    /// Walks a note segment; false when a note runs past its end. The siginfo_t of the signal follows the status note
+    /// of the thread it ended, before the next thread's, as the kernel and the .NET runtime's createdump write them.
+    /// </summary>
     private static bool TryFindSignalledThread(ReadOnlySpan<byte> notes, ref int statusNotes, out CrashRecord? record)
     {
         // elf_prstatus on 64-bit: pr_cursig is a short at 12.
@@ -145,16 +233,47 @@ internal sealed record CrashRecord(CrashRecordKind Kind, uint OSThreadId = 0, ui
             ReadOnlySpan<byte> description = reader.Description;
             if (reader.Type == DumpFormat.NoteProcessStatus && description.Length >= DumpFormat.StatusThreadId + 4)
             {
+                if (record is not null)
+                {
+                    return true;
+                }
+
                 statusNotes++;
                 if (BinaryPrimitives.ReadInt16LittleEndian(description[12..]) is var signal and > 0)
                 {
                     record = new CrashRecord(CrashRecordKind.Signal, BinaryPrimitives.ReadUInt32LittleEndian(description[DumpFormat.StatusThreadId..]), (uint)signal);
-                    return true;
                 }
+            }
+            else if (record is not null && reader.Type == DumpFormat.NoteSignalInfo && description.Length >= SignalInfoSize
+                && BinaryPrimitives.ReadInt32LittleEndian(description) == record.Code)
+            {
+                record = WithSignalInfo(record, description);
+                return true;
             }
         }
 
-        return !reader.Damaged;
+        return record is not null || !reader.Damaged;
+    }
+
+    /// <summary><paramref name="record"/> with what the signal's siginfo_t says.</summary>
+    private static CrashRecord WithSignalInfo(CrashRecord record, ReadOnlySpan<byte> info)
+    {
+        int code = BinaryPrimitives.ReadInt32LittleEndian(info[SignalInfoCode..]);
+        record = record with { SignalCode = code };
+
+        // Only a signal the kernel raised for a fault has an address; a process that sends one puts its own ID there.
+        if (code <= 0)
+        {
+            return record;
+        }
+
+        ulong address = BinaryPrimitives.ReadUInt64LittleEndian(info[SignalInfoAddress..]);
+        return record.Code switch
+        {
+            SigSegv or SigBus => record with { FaultAddress = address },
+            SigIll or SigFpe => record with { InstructionAddress = address },
+            _ => record,
+        };
     }
 
     private static byte[] Read(Stream file, ulong offset, int count)

@@ -330,7 +330,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the heap was not checked: no-runtime, or heap-not-in-dump when the dump lacks the objects; null when it was.",
+      "description": "Why the heap was not checked: no-runtime, or heap-not-in-dump when the dump lacks the objects or was written during a garbage collection, when a walk of the heap can miss objects (the runtime's managedHeapCoverage and managedHeapWalkable tell the two apart); null when it was.",
       "oneOf": [
         {
           "const": "cost-limit",

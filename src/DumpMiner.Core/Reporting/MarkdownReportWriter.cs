@@ -201,6 +201,23 @@ public static class MarkdownReportWriter
                     WriteCode([$"Message: {message}"], writer);
                 }
 
+                if (fatal.FaultLocation is { } fault)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine($"Faulted at: {Escape(fault.ToString())}{(fault.ToString() == fault.Address ? string.Empty : $" ({fault.Address})")}{(fault.InRuntime ? ", in the .NET runtime's own code" : string.Empty)}.");
+                }
+
+                if (fatal.DuringGarbageCollection == true)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine("A garbage collection was in progress when the dump was written.");
+                }
+
+                if (fatal.AbortMessage is { } abort)
+                {
+                    WriteCode([$"C library message: {abort}"], writer);
+                }
+
                 break;
             case GcStateEvidence gc:
                 writer.WriteLine();
