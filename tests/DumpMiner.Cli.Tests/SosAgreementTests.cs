@@ -186,13 +186,14 @@ public sealed partial class SosAgreementTests
             }
 
             string where = $"{block.Split('\n')[0].Trim()} ({string.Join(" ", image.Notes)})";
-            if (fields["Version"] != "<none>")
+            if (fields.TryGetValue("Version", out string? version) && version != "<none>")
             {
-                Assert.True(fields["Version"] == image.Version?.FileVersion, $"{where}: modules -v prints version {fields["Version"]}, DumpMiner {image.Version?.FileVersion ?? "none"}.");
+                Assert.True(version == image.Version?.FileVersion, $"{where}: modules -v prints version {version}, DumpMiner {image.Version?.FileVersion ?? "none"}.");
                 compared++;
             }
 
-            if (fields["PdbInfo"] != "<none>")
+            // On Windows dumps modules -v prints no PdbInfo line for some modules; "<none>" says the same.
+            if (lines["PdbInfo"].Any(p => p != "<none>"))
             {
                 string printedPdbs = string.Join(" | ", lines["PdbInfo"]);
                 string expected = string.Join(" | ", image.Debug.Select(d => d.Pdb).OfType<PdbReference>().Select(pdb => $"{pdb.Signature} {pdb.Age}{(pdb.Portable ? " (portable)" : "")} {pdb.Path}"));
