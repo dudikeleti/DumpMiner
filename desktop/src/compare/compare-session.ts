@@ -1,5 +1,6 @@
 import { HostError, type HostClient } from '../host/client';
 import type { DiffReport, DumpFolder, DumpSummary } from '../host/protocol';
+import { FULL_DUMP, reasonText } from '../report/reasons';
 
 /** Most dumps one comparison takes: as many as the host keeps open by default, the dump of the report included. */
 export const MAX_DUMPS = 8;
@@ -107,6 +108,26 @@ export interface CompareFailure {
     readonly hint: string | null;
 }
 
+/**
+ * Why the engine would leave a dump out of a comparison, as a clause, with what helps; null when it would compare it.
+ * As the engine's census decides: the first runtime that opened, and a heap whose walk sees every object and reference.
+ * Only an open dump tells: neither its format nor its size says how much of the heap it holds.
+ */
+export function notComparable(dump: DumpSummary): CompareFailure | null {
+    const runtime = dump.runtimes.find((r) => r.error === null);
+    if (runtime === undefined) {
+        return { message: reasonText('no-runtime'), hint: null };
+    }
+
+    if (runtime.managedHeapWalkable === true) {
+        return null;
+    }
+
+    return runtime.managedHeapCoverage === 1
+        ? { message: 'the dump was written during a garbage collection, so a heap walk can miss objects', hint: 'Take the dump again.' }
+        : { message: `${reasonText('heap-not-in-dump')}, so a heap walk can miss objects`, hint: FULL_DUMP };
+}
+
 /** `opening`: a dump being added is opening; `comparing`: the host measures each heap. */
 export type ComparePhase = 'idle' | 'opening' | 'comparing';
 
@@ -128,6 +149,8 @@ export interface CompareState {
     readonly beside: DumpFolder | null;
     /** Why the folder could not be listed. */
     readonly besideError: CompareFailure | null;
+    /** The dumps that were not added because they cannot be compared, by path, with why (see `notComparable`). */
+    readonly cannotCompare: ReadonlyMap<string, CompareFailure>;
 }
 
 const failure = (error: unknown): CompareFailure =>
@@ -161,6 +184,7 @@ export class CompareSession {
             error: null,
             beside: null,
             besideError: null,
+            cannotCompare: new Map(),
         };
         void this.#listBeside(handle);
     }
@@ -236,6 +260,21 @@ export class CompareSession {
                     phase: 'idle',
                     addError: { path, message: 'This dump is in the list already.', hint: null },
                     dumps: this.#state.dumps.filter((d) => d.path !== path),
+                });
+                return;
+            }
+
+            // The engine would only say so once asked to compare; the list keeps none it would leave out.
+            const why = notComparable(info.dump);
+            if (why !== null) {
+                await this.#client.close(handle).catch(() => undefined);
+                // A dump the folder offers says why where it is offered; one added by its path, here.
+                const offered = this.#state.beside?.dumps.some((file) => file.path === path) === true;
+                this.#update({
+                    phase: 'idle',
+                    addError: offered ? null : { path, message: `It cannot be compared: ${why.message}.`, hint: why.hint },
+                    dumps: this.#state.dumps.filter((d) => d.path !== path),
+                    cannotCompare: new Map([...this.#state.cannotCompare, [path, why]]),
                 });
                 return;
             }

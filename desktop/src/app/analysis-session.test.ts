@@ -214,7 +214,8 @@ describe('AnalysisSession', () => {
         expect(comparing?.getSnapshot().dumps).toEqual([
             { path: '/dumps/app.dmp', handle: 'h-1', own: true, capturedAt: '2026-12-11T05:00:00+00:00', app: 'Shop', modifiedAt: null },
         ]);
-        open.mockResolvedValueOnce({ handle: 'h-2', info: { dump: { capturedAt: null, entryAssembly: 'Shop' } } } as unknown as OpenResult);
+        const runtimes = [{ error: null, managedHeapCoverage: 1, managedHeapWalkable: true }];
+        open.mockResolvedValueOnce({ handle: 'h-2', info: { dump: { capturedAt: null, entryAssembly: 'Shop', runtimes } } } as unknown as OpenResult);
         await comparing?.add('/dumps/app-2.dmp');
 
         await session.close();
