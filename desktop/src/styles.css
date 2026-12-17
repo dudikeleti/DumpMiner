@@ -996,6 +996,77 @@ summary:focus-visible {
     }
 }
 
+/* The measured models side by side: a model's name, where it runs under it, then its scores. */
+table.scores {
+    border-collapse: collapse;
+    inline-size: 100%;
+    font-size: var(--fs-2);
+}
+
+table.scores th,
+table.scores td {
+    padding: 0.4rem 0.6rem;
+    border-bottom: 1px solid var(--rule);
+    text-align: start;
+    vertical-align: top;
+}
+
+table.scores thead th {
+    color: var(--text-quiet);
+}
+
+table.scores tbody th {
+    font-weight: var(--weight-text);
+}
+
+table.scores .num {
+    text-align: end;
+    white-space: nowrap;
+}
+
+table.scores .where {
+    display: block;
+    color: var(--text-quiet);
+    font-size: var(--fs-1);
+}
+
+/* The range that likely holds a score's true rate, under the score. */
+table.scores .likely {
+    display: block;
+    font-size: var(--fs-1);
+}
+
+table.scores tr.yours > th {
+    border-inline-start: 3px solid var(--claim);
+}
+
+/* The model the settings use: marked in the claim's color, as what the user chose, not as a cause. */
+table.scores .tag.yours {
+    color: var(--claim);
+    background: var(--claim-wash);
+    white-space: nowrap;
+}
+
+.measured ul {
+    margin: 0.25rem 0;
+    padding-inline-start: 1.25rem;
+}
+
+.measured li {
+    margin: 0.2rem 0;
+    max-inline-size: var(--measure);
+}
+
+.score-key dt {
+    font-weight: var(--weight-strong);
+    margin-block-start: 0.5rem;
+}
+
+.score-key dd {
+    margin: 0.1rem 0 0;
+    max-inline-size: var(--measure);
+}
+
 table.changes {
     border-collapse: collapse;
     inline-size: 100%;
