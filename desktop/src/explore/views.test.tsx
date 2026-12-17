@@ -1058,8 +1058,11 @@ describe('HeapView', () => {
         expect(render(<HeapView place={place} />)).not.toContain('class="layout"');
         const markup = render(<HeapView place={{ ...place, layout: true }} />);
         const text = textOf(markup);
+        // The heading says what the view shows, and in the plain view a line says what it is for.
+        expect(markup).toContain('<h3 id="layout">40 bytes, from the header slot</h3>');
+        expect(text).toContain('How the object lies in memory, byte by byte: what the runtime keeps with it, and where each of its parts is. Details gives');
         expect(text).toContain(
-            '40 bytes on 64-bit. They start with the header, 8 bytes in front of the object’s address: a reference to the object points at its method table pointer, not at its first byte.',
+            'On 64-bit, they start with the header, 8 bytes in front of the object’s address: a reference to the object points at its method table pointer, not at its first byte.',
         );
         expect(text).toContain('The runtime’s own bytesValuesReferencesUnderlined: the fields of a struct the object holds, stored in the object itself');
         expect(markup).toContain('role="listbox" aria-label="Parts of the object, in address order"');
@@ -1073,12 +1076,42 @@ describe('HeapView', () => {
         expect(text).toContain('Sync block index: 3. The object’s lock, hash code or interop data are in that sync block.');
         expect(text).toContain('Bits from the highest, as .NET 7 and later lays them out');
         expect(markup).toContain('aria-label="binary 00000000000000000000000011"');
+        // The strip groups each run's bits by four, as the table does; a set bit is marked, not underlined as a link is.
+        const strip = markup.slice(markup.indexOf('class="layout-binary'), markup.indexOf('</p>', markup.indexOf('class="layout-binary')));
+        expect(strip.match(/class="group"/g)?.length).toBe(markup.slice(markup.indexOf('<tbody>'), markup.indexOf('</tbody>')).match(/class="group"/g)?.length);
+        expect(strip).not.toContain(' set');
         expect(text).not.toContain('BIT_SBLK');
         setExpert(true);
         const expert = textOf(render(<HeapView place={{ ...place, layout: true }} />));
         expect(expert).toContain('bytes −0x4 to −0x1 from the object’s address, 4 bytes, at 0x7f3a29c0b084: 03 00 00 08');
         expect(expert).toContain('Holds a hash code or a sync block index BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX: yes.');
         expect(expert).toContain('Sync block index MASK_SYNCBLOCKINDEX: 3.');
+        expect(expert).not.toContain('How the object lies in memory');
+    });
+
+    it('names a field in the expert layout as metadata stores it, and a reference field by its type once', async () => {
+        const stored = (name: string) => (name.startsWith('LastPrice.') ? `<LastPrice>k__BackingField.${name.slice('LastPrice.'.length)}` : null);
+        const object = {
+            ...goldenObject,
+            fields: goldenObject.fields.map((f) => ({ ...f, storedName: stored(f.name), type: f.name === '_buffer' ? 'System.Byte[]' : f.type })),
+        };
+        const { render } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
+        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, layout: true } as const;
+        // Plain names a field as C# does.
+        expect(render(<HeapView place={{ ...place, at: 24 }} />)).toContain('aria-label="LastPrice._lo64: bytes +24 to +31, 8 bytes"');
+        setExpert(true);
+        const markup = render(<HeapView place={{ ...place, at: 24 }} />);
+        expect(markup).toContain('aria-label="&lt;LastPrice&gt;k__BackingField._lo64: bytes +0x18 to +0x1f, 8 bytes"');
+        expect(textOf(markup)).toContain('<LastPrice>k__BackingField._lo64 (shown as LastPrice._lo64)bytes +0x18 to +0x1f');
+        // The bytes of a part stay on one line, 8 to a group.
+        expect(markup).toContain('<span class="nowrap">00 00 00 00 00 00 00 00</span>');
+        // The chosen part is marked as chosen, not with the focus ring.
+        expect(markup).toMatch(/class="layout-name fill-value chosen"[^>]*>&lt;LastPrice&gt;k__BackingField\._lo64</);
+        const buffer = textOf(render(<HeapView place={{ ...place, at: 8 }} />));
+        expect(buffer).toMatch(/A reference points inside this object: \+0x8 from its address, at 0x7f3a29c0b090, in its field _buffer\./);
+        expect(buffer).toContain(
+            'bytes +0x8 to +0xf from the object’s address, 8 bytes, at 0x7f3a29c0b090: b0 b0 c0 29 3a 7f 00 000x7f3a29c0b0b0 System.Byte[]',
+        );
     });
 
     it('marks the byte a reference into the object points to, and describes its part first', async () => {
