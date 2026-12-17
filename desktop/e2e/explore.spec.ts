@@ -276,7 +276,7 @@ interface CliLockStates {
 
 interface CliOutOfMemory {
     heaps: number;
-    records: { heap: number; allocationBytes: number; largeObjectHeap: boolean; gcIndex: number }[];
+    records: { heap: number; allocationBytes: number; largeObjectHeap: boolean | null; gcIndex: number }[];
 }
 
 /** How many items of a list the page shows on its first page. */
@@ -921,9 +921,13 @@ test.describe('the explorer', () => {
         expect(oom.records.length).toBeGreaterThan(0);
         await expect(heap.locator('table.out-of-memory tbody th')).toHaveText(oom.records.map((r) => String(r.heap)));
         await expect(heap.locator('table.out-of-memory tbody td:nth-child(2)')).toHaveText(oom.records.map((r) => count(r.allocationBytes)));
+        // The scenario's 24 MiB array fails with no failure to get memory, so the runtime leaves its heap unrecorded.
         await expect(heap.locator('table.out-of-memory tbody td:nth-child(3)')).toHaveText(
-            oom.records.map((r) => (r.largeObjectHeap ? 'large object heap' : 'small object heap')),
+            oom.records.map((r) =>
+                r.largeObjectHeap == null ? 'large object heap, by its size' : r.largeObjectHeap ? 'large object heap' : 'small object heap',
+            ),
         );
+        await expect(heap.getByText('By its size, an allocation of 85,000 bytes or more is for the large object heap')).toBeVisible();
         await expect(heap.locator('.sos')).toHaveCount(0);
         await expectReadsWell(page, 'an allocation that failed for lack of memory');
     });
@@ -1399,9 +1403,19 @@ test.describe('the explorer', () => {
         await expect(selectedTab(page)).toHaveText('Threads');
         await expect(page.locator('.thread-group.focused .here')).toHaveText(String(thread));
 
-        // An address says what it is, as the command-line tool's whatis does, and goes to the view that shows it.
+        // An address says what it is, as the command-line tool's whatis does, and goes to the view that shows it. The answer
+        // replaces the items made from the address: the first new one is in focus, as the field says, and Enter runs it.
         const lock = locks.locks.items[0]?.lockObject.address ?? '';
-        await go(lock.toUpperCase().replace('0X', '0x'), `${lock}: An object of the type `);
+        await page.keyboard.press('Control+k');
+        await palette.fill(lock.toUpperCase().replace('0X', '0x'));
+        await expect(page.getByRole('menuitem').first()).toContainText(`${lock}: An object of the type `);
+        await expect(async () => {
+            const active = await palette.getAttribute('aria-activedescendant');
+            expect(active).not.toBeNull();
+            await expect(page.locator(`[id="${active ?? ''}"]`)).toContainText(`${lock}: An object of the type `, { timeout: 100 });
+        }).toPass();
+        await expectAccessible(page);
+        await page.keyboard.press('Enter');
         await expect(selectedTab(page)).toHaveText('Heap');
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText(lock);
 

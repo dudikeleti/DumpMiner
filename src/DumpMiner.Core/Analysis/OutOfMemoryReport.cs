@@ -85,7 +85,9 @@ public sealed record OutOfMemoryReport
             GetMemoryFailureReason.CommitTable => OomFailure.CommitTable,
             _ => OomFailure.Unknown,
         },
-        LargeObjectHeap = info.IsLargeObjectHeap,
+        // The runtime copies the flag from its record of the failure to get memory, and that record is empty when
+        // nothing failed (gc.cpp handle_oom), so the flag reads false whatever the allocation was for.
+        LargeObjectHeap = info.GetMemoryFailure == GetMemoryFailureReason.None ? null : info.IsLargeObjectHeap,
         AllocationBytes = checked((long)info.AllocSize),
         FailureBytes = checked((long)info.Size),
         AvailableCommitMegabytes = checked((long)info.AvailablePageFileMB),
@@ -108,10 +110,21 @@ public sealed record OutOfMemoryRecord
     /// </summary>
     public required OomFailure Failure { get; init; }
 
-    /// <summary>Whether the allocation was for the large object heap (SOS: <c>LOH</c>) rather than the small object heap (<c>SOH</c>).</summary>
-    public required bool LargeObjectHeap { get; init; }
+    /// <summary>Size in bytes from which an allocation is for the large object heap unless the process changed it.</summary>
+    public const long LargeObjectHeapThreshold = 85_000;
 
-    /// <summary>Size in bytes of the allocation that failed.</summary>
+    /// <summary>
+    /// Whether the allocation was for the large object heap (SOS: <c>LOH</c>) rather than the small object heap
+    /// (<c>SOH</c>); null when the runtime did not record it, which it records only with a failure to get memory, so
+    /// whenever <see cref="Failure"/> is <c>none</c>. An allocation of 85,000 bytes or more is then for the large object
+    /// heap, unless it is a pinned array (the pinned object heap) or the <c>GCLOHThreshold</c> setting raised that size.
+    /// </summary>
+    public required bool? LargeObjectHeap { get; init; }
+
+    /// <summary>
+    /// Size in bytes of the allocation that failed. For the reason <c>budget</c> the runtime records half of generation
+    /// 0's smallest budget instead, so the size asked for is not known.
+    /// </summary>
     public required long AllocationBytes { get; init; }
 
     /// <summary>

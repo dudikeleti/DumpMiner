@@ -675,7 +675,8 @@ jobs:
           dotnet $env:DUMPMINER_CLI `
             eval (Join-Path $env:RUNNER_TEMP corpus) --json --output (Join-Path $out evaluation.json) --markdown-output $markdown
           $exitCode = $LASTEXITCODE
-          if (Test-Path $markdown) { Get-Content $markdown | Add-Content $env:GITHUB_STEP_SUMMARY }
+          # Also in the job log, which the API serves as text, unlike the summary and the uploaded report.
+          if (Test-Path $markdown) { Get-Content $markdown | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append }
           if ($exitCode -ne 0) { throw "dumpminer eval exited with $exitCode" }
 
       - name: Validate the output against its schemas
