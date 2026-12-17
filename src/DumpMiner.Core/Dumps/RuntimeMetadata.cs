@@ -1,7 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Buffers.Binary;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Text;
@@ -31,7 +30,7 @@ internal static class RuntimeMetadata
     /// <summary>Whether the module at <paramref name="module"/> keeps writable metadata; null when the descriptor or the dump does not tell.</summary>
     public static bool? IsWritable(RuntimeDataDescriptor descriptor, ReadMemory read, ulong module) =>
         PEAssembly(descriptor, read, module) is { } peAssembly && descriptor.TryGetOffset("PEAssembly", "MDImportIsRW", out int isRW)
-        && ReadUInt32(read, peAssembly + (ulong)isRW) is { } flag
+        && read.UInt32(peAssembly + (ulong)isRW) is { } flag
             ? flag != 0
             : null;
 
@@ -113,7 +112,7 @@ internal static class RuntimeMetadata
     }
 
     private static ulong? PEAssembly(RuntimeDataDescriptor descriptor, ReadMemory read, ulong module) =>
-        descriptor.TryGetOffset("Module", "PEAssembly", out int offset) && ReadUInt64(read, module + (ulong)offset) is { } peAssembly and not 0 ? peAssembly : null;
+        descriptor.TryGetOffset("Module", "PEAssembly", out int offset) && read.UInt64(module + (ulong)offset) is { } peAssembly and not 0 ? peAssembly : null;
 
     // A pool of the writable metadata: a chain of segments, each with its data and how much of it is used.
     private static byte[] Pool(ReadMemory read, Layout layout, ulong pool)
@@ -257,9 +256,9 @@ internal static class RuntimeMetadata
 
     private static int Align4(int value) => (value + 3) & ~3;
 
-    private static ulong Pointer(ReadMemory read, ulong address) => ReadUInt64(read, address) ?? throw new UnreadableException($"the dump lacks memory at 0x{address:x}.");
+    private static ulong Pointer(ReadMemory read, ulong address) => read.UInt64(address) ?? throw new UnreadableException($"the dump lacks memory at 0x{address:x}.");
 
-    private static uint UInt32(ReadMemory read, ulong address) => ReadUInt32(read, address) ?? throw new UnreadableException($"the dump lacks memory at 0x{address:x}.");
+    private static uint UInt32(ReadMemory read, ulong address) => read.UInt32(address) ?? throw new UnreadableException($"the dump lacks memory at 0x{address:x}.");
 
     private static ulong UInt64(ReadMemory read, ulong address) => Pointer(read, address);
 
@@ -267,18 +266,6 @@ internal static class RuntimeMetadata
     {
         Span<byte> value = stackalloc byte[1];
         return read(address, value) == 1 ? value[0] : throw new UnreadableException($"the dump lacks memory at 0x{address:x}.");
-    }
-
-    private static ulong? ReadUInt64(ReadMemory read, ulong address)
-    {
-        Span<byte> value = stackalloc byte[sizeof(ulong)];
-        return read(address, value) == value.Length ? BinaryPrimitives.ReadUInt64LittleEndian(value) : null;
-    }
-
-    private static uint? ReadUInt32(ReadMemory read, ulong address)
-    {
-        Span<byte> value = stackalloc byte[sizeof(uint)];
-        return read(address, value) == value.Length ? BinaryPrimitives.ReadUInt32LittleEndian(value) : null;
     }
 
     private sealed record Image(

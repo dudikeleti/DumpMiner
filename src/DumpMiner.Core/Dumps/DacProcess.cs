@@ -77,6 +77,8 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int GetTieredVersions = 3;
     private const int GetReJITInformation = 4;
     private const int GetProfilerModifiedILInformation = 5;
+    private const int GetMethodsWithProfilerModifiedIL = 6;
+    private const int MaxRejitMethods = 1 << 16;
 
     // CLRDATA_SIMPFRAME_UNRECOGNIZED | MANAGED_METHOD | RUNTIME_MANAGED_CODE | RUNTIME_UNMANAGED_CODE.
     private const uint AllFrames = 0xF;
@@ -548,7 +550,8 @@ internal sealed unsafe class DacProcess : IDisposable
 
     /// <summary>
     /// The method descriptor of the method definition <paramref name="token"/> of the module at <paramref name="module"/>,
-    /// from the module's map of its definitions, when it is a method of <paramref name="methodTable"/>; 0 otherwise: when
+    /// from the module's map of its definitions, when it is a method of <paramref name="methodTable"/>, or of any type
+    /// when that is 0; 0 otherwise: when
     /// the map holds none, as for a method the runtime has not loaded, when the dump lacks it, or when it is the method
     /// of the generic definition rather than of an instantiation.
     /// </summary>
@@ -567,7 +570,7 @@ internal sealed unsafe class DacProcess : IDisposable
                 MethodDescData data;
                 return ((delegate* unmanaged<nint, ulong, uint, ulong*, int>)(*(nint**)sos)[GetMethodDescFromToken])(sos, module, token, &methodDesc) == S_OK && methodDesc != 0
                     && ((delegate* unmanaged<nint, ulong, ulong, MethodDescData*, uint, nint, uint*, int>)(*(nint**)sos)[GetMethodDescData])(sos, methodDesc, 0, &data, 0, 0, null) == S_OK
-                    && data.MethodTable == methodTable
+                    && (methodTable == 0 || data.MethodTable == methodTable)
                     ? methodDesc
                     : 0;
             }
@@ -743,6 +746,51 @@ internal sealed unsafe class DacProcess : IDisposable
                     ProfilerILReJit => new DacRuntimeIL(DacILOrigin.ReJit, 0, (int)data.RejitId),
                     _ => null,
                 };
+            }
+            finally
+            {
+                ReleaseInstance(sos7);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The method descriptors of the methods of the module at <paramref name="module"/> that run a version a profiler
+    /// asked for with ReJIT; null, with <paramref name="failure"/> saying why, when the library could not say. A body a
+    /// profiler gave with <c>SetILFunctionBody</c> alone is not among them: the library lists ReJIT versions only.
+    /// </summary>
+    public IReadOnlyList<ulong>? RejitMethods(ulong module, out string? failure)
+    {
+        failure = null;
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface7) is not (not 0 and var sos7))
+            {
+                failure = "the runtime's data access library does not list the methods ReJIT changed";
+                return null;
+            }
+
+            try
+            {
+                // The library fills the buffer and stops, so a full buffer is asked again with a larger one.
+                for (int size = 256; ; size *= 16)
+                {
+                    ulong[] methods = new ulong[size];
+                    int count = 0;
+                    fixed (ulong* buffer = methods)
+                    {
+                        if (((delegate* unmanaged<nint, ulong, ulong*, int, int*, int>)(*(nint**)sos7)[GetMethodsWithProfilerModifiedIL])(sos7, module, buffer, size, &count) is var hr and not S_OK)
+                        {
+                            failure = $"the runtime's data access library could not list the methods ReJIT changed (0x{hr:x8})";
+                            return null;
+                        }
+                    }
+
+                    if (count < size || size >= MaxRejitMethods)
+                    {
+                        return methods.AsSpan(0, Math.Clamp(count, 0, size)).ToArray();
+                    }
+                }
             }
             finally
             {

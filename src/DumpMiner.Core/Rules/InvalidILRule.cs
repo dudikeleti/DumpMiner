@@ -10,12 +10,13 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Rules;
 
 /// <summary>
-/// DM0014: a method's IL is broken where the runtime meets it: the runtime threw because it could not compile the IL, or
-/// a thread runs IL a profiler gave a method that puts values of the wrong type where the code uses them.
+/// DM0014: a method's IL is broken where the runtime meets it: the runtime threw because it could not compile the IL, a
+/// method threw while it runs IL a profiler gave it that is not type-safe, a thread runs such IL, or a profiler gave a
+/// method IL that fails or is not type-safe though nothing has met it yet.
 /// </summary>
 internal sealed class InvalidILRule : IRule
 {
-    private const int MaxFindings = 10;
+    private const int MaxFindings = 30;
 
     // What the runtime throws when it cannot compile a method or resolve what its IL names. TypeLoadException's
     // EntryPointNotFoundException and DllNotFoundException are about native libraries, not IL, so they are not here.
@@ -34,8 +35,19 @@ internal sealed class InvalidILRule : IRule
         "System.Security.VerificationException",
     };
 
+    // What code that is not type-safe throws when it uses a value as what it is not.
+    private static readonly HashSet<string> UnsafeSymptoms = new(StringComparer.Ordinal)
+    {
+        "System.NullReferenceException",
+        "System.AccessViolationException",
+        "System.InvalidCastException",
+    };
+
     private static readonly CompositeFormat Unexplained = CompositeFormat.Parse("{0} threw {1} where the runtime compiles it from {2}, and the check of that IL found no problem the runtime throws it for.");
     private static readonly CompositeFormat Running = CompositeFormat.Parse("Thread {0} runs {1}, and {2} is not type-safe: {3}");
+    private static readonly CompositeFormat ThrewUnsafe = CompositeFormat.Parse("{0} threw {1} while it runs {2}, which is not type-safe: {3}");
+    private static readonly CompositeFormat Fails = CompositeFormat.Parse("{0} has {1}, which fails when the method is called: {2}");
+    private static readonly CompositeFormat Unsafe = CompositeFormat.Parse("{0} has {1}, which is not type-safe and runs as written: {2}");
 
     public RuleDescriptor Descriptor { get; } = new()
     {
@@ -54,10 +66,14 @@ internal sealed class InvalidILRule : IRule
             + "problem the runtime throws it for: high confidence. When the method runs IL a profiler gave it and the "
             + "check finds no such problem, the finding has medium confidence. It also reports a thread that runs a "
             + "method whose IL a profiler gave it and that puts values of the wrong type where the code uses them, "
-            + "which the JIT compiler compiles as written: such code reads memory as what it is not. Exceptions held by "
-            + $"threads are read from every dump; those on the heap only where the dump holds it. At most {MaxFindings} findings.",
+            + "which the JIT compiler compiles as written: such code reads memory as what it is not, and a "
+            + "NullReferenceException, AccessViolationException or InvalidCastException such a method threw. Last, it "
+            + "checks every method a profiler gave IL, those found by ReJIT and, on .NET 11 and later, those given a body "
+            + "with SetILFunctionBody, and reports IL that fails or is not type-safe though nothing has met it yet. "
+            + "Exceptions held by threads are read from every dump; those on the heap only where the dump holds it. "
+            + $"At most {MaxFindings} findings.",
         MessageFormat = CompositeFormat.Parse("{0} threw {1} because of a problem in {2}: {3}"),
-        OtherMessageFormats = [Unexplained, Running],
+        OtherMessageFormats = [Unexplained, Running, ThrewUnsafe, Fails, Unsafe],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -68,10 +84,12 @@ internal sealed class InvalidILRule : IRule
         }
 
         var checks = new Dictionary<ulong, Checked>();
+        var rewritten = new RewrittenMethods(session.Dac);
+        var reported = new HashSet<ulong>();
         List<Finding> findings = [];
         List<CausalLink> links = [];
         List<string> examined = [];
-        foreach (Thrown thrown in Exceptions(context, cancellationToken))
+        foreach (Thrown thrown in Exceptions(context, rewritten, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (findings.Count == MaxFindings)
@@ -80,14 +98,20 @@ internal sealed class InvalidILRule : IRule
             }
 
             Checked check = CheckOf(session, thrown.Method, checks);
-            ILProblem[] reasons = [.. check.Problems.Where(p => Explains(p, thrown.Type))];
-            if (reasons.Length == 0 && check.Origin is not (MethodILOrigin.Profiler or MethodILOrigin.Rejit))
+            bool symptom = UnsafeSymptoms.Contains(thrown.Type);
+            ILProblem[] reasons = [.. check.Problems.Where(p => symptom ? p.Effect == ILProblemEffect.TypeUnsafe : Explains(p, thrown.Type))];
+            if (reasons.Length == 0 && (symptom || check.Origin is not (MethodILOrigin.Profiler or MethodILOrigin.Rejit)))
             {
-                examined.Add($"{thrown.Type} in {check.Evidence.Method.Signature ?? check.Evidence.Method.Name}");
+                if (!symptom)
+                {
+                    examined.Add($"{thrown.Type} in {check.Evidence.Method.Signature ?? check.Evidence.Method.Name}");
+                }
+
                 continue;
             }
 
-            Finding finding = Report(context, thrown, check, reasons);
+            reported.Add(thrown.MethodDesc);
+            Finding finding = Report(context, thrown, check, reasons, symptom);
             findings.Add(finding);
             links.AddRange(context.PriorFindings
                 .Where(f => f.Problem is "unhandled-exception" or "exception-in-flight" && thrown.Thread is { } thread
@@ -95,14 +119,29 @@ internal sealed class InvalidILRule : IRule
                 .Select(f => new CausalLink { From = finding.Id, To = f.Id, Relation = CausalRelation.Causes }));
         }
 
-        foreach ((ThreadActivity activity, ClrMethod method, Checked check) in RunningUnsafe(context, session, checks, cancellationToken))
+        foreach ((ThreadActivity activity, ClrMethod method, Checked check) in RunningUnsafe(context, session, rewritten, checks, cancellationToken))
         {
             if (findings.Count == MaxFindings)
             {
                 break;
             }
 
+            reported.Add(method.MethodDesc);
             findings.Add(ReportRunning(context, activity, method, check));
+        }
+
+        foreach (ClrMethod method in Rewritten(session, cancellationToken))
+        {
+            if (findings.Count == MaxFindings)
+            {
+                break;
+            }
+
+            if (reported.Add(method.MethodDesc) && CheckOf(session, method, checks) is { } check
+                && check.Problems.Any(static p => p.Effect is ILProblemEffect.Rejected or ILProblemEffect.Unresolved or ILProblemEffect.Throws or ILProblemEffect.TypeUnsafe))
+            {
+                findings.Add(ReportLatent(context, check));
+            }
         }
 
         if (findings.Count > 0)
@@ -111,21 +150,22 @@ internal sealed class InvalidILRule : IRule
         }
 
         return new RuledOut(examined.Count == 0
-            ? "No thread holds, and the heap has no, exception the runtime throws when it cannot compile a method, and no thread runs IL a profiler gave a method that is not type-safe."
+            ? "No thread holds, and the heap has no, exception the runtime throws when it cannot compile a method, no thread runs IL a profiler gave a method that is not type-safe, and no IL a profiler gave a method that the dump lists fails or is not type-safe."
             : $"The check of the IL found no problem that explains {string.Join("; ", examined.Distinct(StringComparer.Ordinal).Take(3))}{(examined.Count > 3 ? "; ..." : string.Empty)}, and those methods run their module's IL, so code may have thrown them itself.");
     }
 
     /// <summary>
-    /// The exceptions the runtime throws when it cannot compile a method, with the method in their innermost frame: those
-    /// threads hold, then, where the dump holds the heap, those on it; one for each method and type.
+    /// The exceptions the runtime throws when it cannot compile a method, and those code that is not type-safe throws whose
+    /// innermost method runs IL a profiler gave it, with the method in their innermost frame: those threads hold, then,
+    /// where the dump holds the heap, those on it; one for each method and type.
     /// </summary>
-    private static IEnumerable<Thrown> Exceptions(RuleContext context, CancellationToken cancellationToken)
+    private static IEnumerable<Thrown> Exceptions(RuleContext context, RewrittenMethods rewritten, CancellationToken cancellationToken)
     {
         var seen = new HashSet<(ulong, string)>();
         foreach (ThreadActivity activity in context.Stacks.Activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (activity.Thread.CurrentException is { } exception && Of(exception, activity.Thread) is { } thrown && seen.Add((thrown.MethodDesc, thrown.Type)))
+            if (activity.Thread.CurrentException is { } exception && Of(exception, activity.Thread, rewritten) is { } thrown && seen.Add((thrown.MethodDesc, thrown.Type)))
             {
                 yield return thrown;
             }
@@ -139,17 +179,18 @@ internal sealed class InvalidILRule : IRule
         foreach (ClrObject obj in context.Instances.Of(InstanceKind.Exception))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (obj.Type?.Name is { } name && CompileFailures.Contains(name) && obj.AsException() is { } exception
-                && Of(exception, thread: null) is { } thrown && seen.Add((thrown.MethodDesc, thrown.Type)))
+            if (obj.Type?.Name is { } name && (CompileFailures.Contains(name) || UnsafeSymptoms.Contains(name)) && obj.AsException() is { } exception
+                && Of(exception, thread: null, rewritten) is { } thrown && seen.Add((thrown.MethodDesc, thrown.Type)))
             {
                 yield return thrown;
             }
         }
     }
 
-    private static Thrown? Of(ClrException exception, ClrThread? thread) =>
-        exception.Type?.Name is { } type && CompileFailures.Contains(type)
+    private static Thrown? Of(ClrException exception, ClrThread? thread, RewrittenMethods rewritten) =>
+        exception.Type?.Name is { } type && (CompileFailures.Contains(type) || UnsafeSymptoms.Contains(type))
             && exception.StackTrace.FirstOrDefault(static f => f.Method is not null)?.Method is { MethodDesc: not 0 } method
+            && (CompileFailures.Contains(type) || rewritten.Has(method.MethodDesc))
             ? new Thrown(exception, type, method, thread)
             : null;
 
@@ -158,7 +199,7 @@ internal sealed class InvalidILRule : IRule
         problem.Exception == type
         || (problem.Effect == ILProblemEffect.Unresolved && problem.Exception is null && type is "System.MissingMethodException" or "System.MissingFieldException" or "System.MissingMemberException");
 
-    private static Finding Report(RuleContext context, Thrown thrown, Checked check, ILProblem[] reasons)
+    private static Finding Report(RuleContext context, Thrown thrown, Checked check, ILProblem[] reasons, bool symptom)
     {
         string exceptionId = context.AddEvidence(new ExceptionEvidence
         {
@@ -192,6 +233,24 @@ internal sealed class InvalidILRule : IRule
                 [exceptionId, checkId],
                 messageFormat: Unexplained,
                 doubt: "The check found no problem the runtime throws this exception for; the JIT compiler rejects some IL that the check does not look for, and code can throw the exception itself.");
+        }
+
+        if (symptom)
+        {
+            return context.CreateFinding(
+                FindingRole.Cause,
+                Severity.High,
+                Confidence.Medium,
+                [
+                    new MessageArgument { Text = name, EvidenceId = checkId },
+                    new MessageArgument { Text = thrown.Type, EvidenceId = exceptionId },
+                    new MessageArgument { Text = Whose(check), EvidenceId = checkId },
+                    new MessageArgument { Text = Describe(reasons[0], reasons.Length - 1), EvidenceId = checkId },
+                ],
+                subjects,
+                [exceptionId, checkId],
+                messageFormat: ThrewUnsafe,
+                doubt: "The IL uses a value as a type it is not, which the runtime runs as written; whether the exception came from that place or from other code in the method is not proven.");
         }
 
         return context.CreateFinding(
@@ -230,32 +289,69 @@ internal sealed class InvalidILRule : IRule
             messageFormat: Running);
     }
 
+    private static Finding ReportLatent(RuleContext context, Checked check)
+    {
+        string checkId = context.AddEvidence(check.Evidence);
+        ILProblem[] failing = [.. check.Problems.Where(static p => p.Effect is ILProblemEffect.Rejected or ILProblemEffect.Unresolved or ILProblemEffect.Throws)];
+        ILProblem[] shown = failing.Length > 0 ? failing : [.. check.Problems.Where(static p => p.Effect == ILProblemEffect.TypeUnsafe)];
+        MethodRef named = check.Evidence.Method;
+        return context.CreateFinding(
+            FindingRole.Separate,
+            Severity.Medium,
+            Confidence.High,
+            [
+                new MessageArgument { Text = named.Signature ?? named.Name, EvidenceId = checkId },
+                new MessageArgument { Text = Whose(check), EvidenceId = checkId },
+                new MessageArgument { Text = Describe(shown[0], shown.Length - 1), EvidenceId = checkId },
+            ],
+            [Subject.Method(named.Name)],
+            [checkId],
+            messageFormat: failing.Length > 0 ? Fails : Unsafe);
+    }
+
+    /// <summary>
+    /// The methods a profiler gave IL that the dump lists: those of every module that run a ReJIT version, then those given
+    /// a body with <c>SetILFunctionBody</c> where the runtime describes the module's table of such bodies (.NET 11 and
+    /// later). A body of a method the runtime has not loaded has no method descriptor and is left out.
+    /// </summary>
+    private static IEnumerable<ClrMethod> Rewritten(DumpSession session, CancellationToken cancellationToken)
+    {
+        if (session.Dac is not { } dac || session.Runtime is not { } runtime)
+        {
+            yield break;
+        }
+
+        foreach (ClrModule module in runtime.EnumerateModules())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            IEnumerable<ulong> rejit = dac.RejitMethods(module.Address, out _) ?? [];
+            IEnumerable<ulong> bodies = (session.ProfilerBodies(module, out _) ?? []).Select(b => dac.MethodDescOf(module.Address, b.Token, methodTable: 0));
+            foreach (ulong methodDesc in rejit.Concat(bodies).Where(static md => md != 0).Distinct())
+            {
+                if (runtime.GetMethodByHandle(methodDesc) is { } method)
+                {
+                    yield return method;
+                }
+            }
+        }
+    }
+
     /// <summary>
     /// The threads that run a method whose IL a profiler gave it and that the check finds not type-safe, each method once,
     /// for the innermost thread that runs it. Only methods with such IL are checked, so ordinary stacks cost one question
     /// to the runtime's data access library for each method.
     /// </summary>
-    private static IEnumerable<(ThreadActivity Activity, ClrMethod Method, Checked Check)> RunningUnsafe(RuleContext context, DumpSession session, Dictionary<ulong, Checked> checks, CancellationToken cancellationToken)
+    private static IEnumerable<(ThreadActivity Activity, ClrMethod Method, Checked Check)> RunningUnsafe(
+        RuleContext context, DumpSession session, RewrittenMethods rewritten, Dictionary<ulong, Checked> checks, CancellationToken cancellationToken)
     {
-        if (session.Dac is not { } dac)
-        {
-            yield break;
-        }
-
-        var asked = new Dictionary<ulong, bool>();
+        var seen = new HashSet<ulong>();
         foreach (ThreadActivity activity in context.Stacks.Activities)
         {
             foreach (ClrStackFrame frame in activity.Frames)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (frame.Method is not { MethodDesc: not 0 } method || asked.ContainsKey(method.MethodDesc))
-                {
-                    continue;
-                }
-
-                bool rewritten = dac.RuntimeIL(method.MethodDesc, out _) is { HeaderAddress: not 0 };
-                asked[method.MethodDesc] = rewritten;
-                if (rewritten && CheckOf(session, method, checks) is { } check && check.Problems.Any(static p => p.Effect == ILProblemEffect.TypeUnsafe))
+                if (frame.Method is { MethodDesc: not 0 } method && seen.Add(method.MethodDesc) && rewritten.Has(method.MethodDesc)
+                    && CheckOf(session, method, checks) is { } check && check.Problems.Any(static p => p.Effect == ILProblemEffect.TypeUnsafe))
                 {
                     yield return (activity, method, check);
                 }
@@ -312,4 +408,20 @@ internal sealed class InvalidILRule : IRule
     }
 
     private sealed record Checked(MethodILOrigin? Origin, IReadOnlyList<ILProblem> Problems, ILCheckEvidence Evidence);
+
+    // Whether a method runs IL a profiler gave it, asked of the runtime's data access library once for each method.
+    private sealed class RewrittenMethods(DacProcess? dac)
+    {
+        private readonly Dictionary<ulong, bool> _asked = [];
+
+        public bool Has(ulong methodDesc)
+        {
+            if (!_asked.TryGetValue(methodDesc, out bool rewritten))
+            {
+                _asked[methodDesc] = rewritten = dac?.RuntimeIL(methodDesc, out _) is { HeaderAddress: not 0 };
+            }
+
+            return rewritten;
+        }
+    }
 }

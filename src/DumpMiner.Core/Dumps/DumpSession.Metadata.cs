@@ -58,6 +58,19 @@ public sealed partial class DumpSession
         }
     }
 
+    /// <summary>
+    /// The method definition token and IL header address of each body a profiler gave a method of
+    /// <paramref name="module"/> with <c>SetILFunctionBody</c>; null, with <paramref name="failure"/> saying why, when the
+    /// dump or the runtime's description of its data structures does not tell.
+    /// </summary>
+    internal IReadOnlyList<(uint Token, ulong IL)>? ProfilerBodies(ClrModule module, out string? failure)
+    {
+        lock (_metadataLock)
+        {
+            return Descriptor(out failure) is { } descriptor ? DynamicILTable.Read(descriptor, ReadWithImages, module.Address, out failure) : null;
+        }
+    }
+
     /// <summary>The assemblies the dumped process loaded, as ILVerify reads them, made on first use and kept for the session.</summary>
     internal VerifierModules VerifierModules
     {
@@ -81,9 +94,12 @@ public sealed partial class DumpSession
         if (!_descriptorRead)
         {
             _descriptorRead = true;
-            _descriptor = Runtime is { } runtime ? RuntimeDataDescriptor.TryRead(ReadWithImages, runtime.ClrInfo.ContractDescriptorAddress) : null;
+            // The structures read through the descriptor are read with 8-byte pointers.
+            bool wide = Target.DataReader.PointerSize == 8;
+            _descriptor = Runtime is { } runtime && wide ? RuntimeDataDescriptor.TryRead(ReadWithImages, runtime.ClrInfo.ContractDescriptorAddress) : null;
             _descriptorFailure = _descriptor is not null ? null
                 : Runtime is null ? "No runtime was opened."
+                : !wide ? "Only the runtime's structures of a 64-bit process are read."
                 : "The dump lacks the runtime's description of its data structures, which .NET 10 and later publish.";
         }
 
