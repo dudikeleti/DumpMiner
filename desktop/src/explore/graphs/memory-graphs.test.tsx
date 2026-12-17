@@ -114,7 +114,7 @@ describe('ownerTiles', () => {
         const [first, second, last] = ['092af16a80b750c4', '48b922710edcdf2c', 'a347159348721205'].map((key) => tiles.find((t) => t.key === key));
         expect([first?.header, second?.header]).toEqual([true, true]);
         expect(last?.rect.h).toBeGreaterThanOrEqual(2 * LINE + 2);
-        expect(renderToStaticMarkup(<OwnerTreemap report={chain} />)).toContain('<span class="tile-size mute">9.3 MiB, 94% · 9,000 objects</span>');
+        expect(renderToStaticMarkup(<OwnerTreemap report={chain} />)).toContain('<span class="tile-size mute">9.3\u00a0MiB, 94% · 9,000 objects</span>');
 
         // An owner that holds owners worth a tile, or a top that no owner dominates, keeps the drawing's usual height.
         expect(treemapHeight(report([owner('a', null, 900), owner('b', 'a', 450), owner('c', 'a', 400)], 1000, 0), 960)).toBe(432);
@@ -245,7 +245,7 @@ describe('ownerTiles', () => {
         expect(boxes.filter((b) => !b.named && !under.includes(b.key))).toEqual([]);
         expect(boxes.map((b) => b.key)).toEqual(['pending', 'buffers', 'pending/own', 'rest', 'shared']);
         expect(boxes.filter((b) => b.named).map((b) => b.key)).toEqual(['pending', 'buffers', 'pending/own']);
-        expect(line).toBe('Too small to name in the drawing: owners not listed 80.1 KiB, 5%; several roots together 2.0 KiB, 0%.');
+        expect(line).toBe('Too small to name in the drawing: owners not listed 80.1\u00a0KiB, 5%; several roots together 2.0\u00a0KiB, 0%.');
     });
 
     it('never colors an owner as the owner it sits in, however deep the chain', () => {
@@ -276,9 +276,9 @@ describe('ownerTiles', () => {
     it('says in the tooltip of each tile that stands for no owner what it holds', () => {
         const { titles } = drawing(finalizable());
         expect(titles.slice(2)).toEqual([
-            'The 10,000 PendingFinalizable objects themselves: 312.5 KiB, 19% of the live heap',
-            'Kept alive by owners that are not listed, as each keeps less than 1.0 MiB alive: 80.1 KiB, 5% of the live heap',
-            'Kept alive only by several roots together: 2.0 KiB, 0% of the live heap',
+            'The 10,000 PendingFinalizable objects themselves: 312.5\u00a0KiB, 19% of the live heap',
+            'Kept alive by owners that are not listed, as each keeps less than 1.0\u00a0MiB alive: 80.1\u00a0KiB, 5% of the live heap',
+            'Kept alive only by several roots together: 2.0\u00a0KiB, 0% of the live heap',
         ]);
     });
 
