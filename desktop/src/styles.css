@@ -1047,6 +1047,64 @@ table.scores .tag.yours {
     white-space: nowrap;
 }
 
+/* The comparison on a narrow window: each model's scores go under its name, each named by its column. */
+.scores-wrap {
+    container-type: inline-size;
+}
+
+@container (max-width: 36rem) {
+    table.scores,
+    table.scores tbody,
+    table.scores tr,
+    table.scores th,
+    table.scores td {
+        display: block;
+    }
+
+    /* Out of sight, not out of the table: a screen reader still names each cell's column from it. */
+    table.scores thead {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    table.scores tbody tr {
+        padding-block: 0.4rem;
+        border-bottom: 1px solid var(--rule);
+    }
+
+    table.scores th,
+    table.scores td {
+        padding: 0.15rem 0.6rem;
+        border-bottom: none;
+    }
+
+    table.scores td.num {
+        display: grid;
+        grid-template-columns: 8.5rem 1fr;
+        column-gap: 0.75rem;
+        text-align: start;
+    }
+
+    /* The column's name, which the header row gives a screen reader already. */
+    table.scores td::before {
+        content: attr(data-label);
+        content: attr(data-label) / '';
+        color: var(--text-quiet);
+    }
+
+    table.scores tr.yours {
+        border-inline-start: 3px solid var(--claim);
+    }
+
+    table.scores tr.yours > th {
+        border-inline-start: none;
+    }
+}
+
 .measured ul {
     margin: 0.25rem 0;
     padding-inline-start: 1.25rem;

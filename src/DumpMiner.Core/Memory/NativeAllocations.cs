@@ -35,7 +35,7 @@ internal readonly record struct NativeAllocation(AddressRange Range, NativeAlloc
     /// <summary>
     /// Whether an allocator handed it out to the program, which frees it with the pointer it got: a chunk glibc mapped by
     /// itself or a Windows heap's large block. Other address space can be the system's or the runtime's own, which they
-    /// reach in ways a scan for pointers does not read, so only these are called lost when nothing points to their start.
+    /// reach in ways a scan for pointers does not read, so only these are called lost when nothing points into them.
     /// </summary>
     public bool HandedOut => Kind is NativeAllocationKind.MallocMapped or NativeAllocationKind.HeapBlock;
 
@@ -52,8 +52,8 @@ internal readonly record struct NativeAllocation(AddressRange Range, NativeAlloc
 }
 
 /// <summary>What points into one allocation.</summary>
-/// <param name="Words">Words in the process's memory outside the allocation, including the live part of each thread's stack, and thread registers that point to where the memory the allocator handed out starts, past its header, or up to <see cref="NativeAllocations.MaxStartOffset"/> bytes further; none for a block that is not split.</param>
-/// <param name="Holders">Managed objects that hold such a word pointing to where the memory the allocator handed out starts, or a little further, the first <see cref="NativeAllocations.MaxHolders"/>.</param>
+/// <param name="Words">Words in the process's memory outside the allocation, including the live part of each thread's stack, and thread registers that point into it past the allocator's header; none for a block that is not split.</param>
+/// <param name="Holders">Managed objects that hold such a word pointing to where the memory the allocator handed out starts, past its header, the first <see cref="NativeAllocations.MaxHolders"/>.</param>
 internal sealed record NativeAllocationReferences(int Words, IReadOnlyList<ClrObject> Holders);
 
 /// <summary>The allocations of the native memory nothing claims and what points into them.</summary>
@@ -65,9 +65,8 @@ internal sealed record NativeAllocationScan(IReadOnlyList<NativeAllocation> Allo
 
 /// <summary>
 /// Splits the native memory that nothing claims into the allocations the allocator made, where the dump tells them
-/// apart, and looks through the process's memory for pointers to the start of each, as a leak checker does: an
-/// allocation that no word of the process's memory, no live stack slot and no register points to the start of is one
-/// the program lost.
+/// apart, and looks through the process's memory for pointers into each, as a leak checker does: an allocation that
+/// no word of the process's memory, no live stack slot and no register points into is one the program lost.
 /// </summary>
 internal static class NativeAllocations
 {
@@ -88,15 +87,6 @@ internal static class NativeAllocations
     private const int HeapBlockReserved = 0x28;
     private const int ScanChunkBytes = 1024 * 1024;
     private const int MaxObjectLookups = 100_000;
-
-    /// <summary>
-    /// How far past the start of the memory an allocator handed out a word can point and still keep the allocation. The
-    /// program frees an allocation with the address it got, so a word that points deeper in cannot free it: such words
-    /// are mostly values that only look like addresses, as the hash codes of a table do whose high bits match the heap's
-    /// addresses. An aligned allocation, as _aligned_malloc makes over a larger one, hands out an address up to its
-    /// alignment past the start, so up to a page counts.
-    /// </summary>
-    internal const ulong MaxStartOffset = 4096;
 
     // A pointer the allocator handed out points just past its header, or a little further for an aligned allocation. A
     // pointer further in can be to an allocation the memory holds of its own, as a Windows heap's segment does, so the
@@ -130,18 +120,15 @@ internal static class NativeAllocations
     }
 
     /// <summary>
-    /// Reads every word the dump holds, and the registers of every thread, for pointers to the start of each of
-    /// <paramref name="allocations"/>, up to <paramref name="maxBytes"/> of memory. Words of a thread's stack below its stack pointer are left over from
-    /// calls that returned, and words in <paramref name="gcMemory"/>, the memory the GC keeps for objects, outside an
-    /// object are left over from objects the GC freed: a compacting GC moves the objects that live and leaves the bytes of
-    /// the dead ones behind them. Neither counts. With <paramref name="holds"/>, a word in an object counts only if the
-    /// object holds it, and the object is one of the allocation's holders; without it, every word in an object counts and
-    /// no holder is named.
+    /// Reads every word the dump holds, and the registers of every thread, for pointers into <paramref name="allocations"/>,
+    /// up to <paramref name="maxBytes"/> of memory. Words of a thread's stack below its stack pointer are left over from
+    /// calls that returned, and words in managed memory outside an object are left over from objects the GC freed, so
+    /// neither counts. With <paramref name="holds"/>, a word in an object counts only if the object holds it, and the
+    /// object is one of the allocation's holders; without it, every word in an object counts and no holder is named.
     /// </summary>
     public static NativeAllocationScan Scan(
         IReadOnlyList<NativeAllocation> allocations,
         AddressRanges held,
-        AddressRanges gcMemory,
         ReadMemory read,
         IReadOnlyList<(AddressRange Stack, ulong StackPointer, ulong[] Registers)> threads,
         ClrHeap? heap,
@@ -163,8 +150,7 @@ internal static class NativeAllocations
 
         // A block that is not split holds allocations of its own, so what points into it says nothing of any of them.
         // A word that points into an allocator's header is the allocator's own, such as a Windows heap's link from one
-        // large block to the next, and one that points deeper in than MaxStartOffset is not one the program can free
-        // the allocation with.
+        // large block to the next, and not one the program can free the allocation with.
         int Find(ulong value)
         {
             if (value - low >= high - low)
@@ -175,7 +161,7 @@ internal static class NativeAllocations
             int index = Array.BinarySearch(starts, value);
             index = index >= 0 ? index : ~index - 1;
             return index >= 0 && value < allocations[index].Range.End && allocations[index].Kind != NativeAllocationKind.Block &&
-                value - allocations[index].Range.Start - allocations[index].HeaderBytes <= MaxStartOffset
+                value - allocations[index].Range.Start >= allocations[index].HeaderBytes
                 ? index
                 : -1;
         }
@@ -238,11 +224,6 @@ internal static class NativeAllocations
                     list.Add(holder);
                 }
 
-                return;
-            }
-
-            if (gcMemory.Contains(at))
-            {
                 return;
             }
 

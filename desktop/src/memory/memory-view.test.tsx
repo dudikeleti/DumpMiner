@@ -103,7 +103,7 @@ describe('Composition', () => {
     it('says how much of the native memory holds data, and the share of the private memory the Report gives it', () => {
         // Linux charges only the pages that hold data, and the Report counts those: its 83% is of the private memory, the list's 70% of the committed.
         expect(textOf(renderToStaticMarkup(<Composition report={memory()} />))).toContain(
-            '257.8\u00a0MiB of it holds data. The Report counts that part: 83% of 309.9\u00a0MiB of private memory, which leaves out the same pages. The 70% above is of all the memory the process committed. A native leak',
+            '257.8\u00a0MiB of it holds data. The Report counts that part: 83% of 309.9\u00a0MiB of private memory, which, like the 257.8\u00a0MiB, leaves out native pages that hold no data. The 70% above is of all the memory the process committed. A native leak',
         );
         // Windows charges every committed page, and the Report counts them all.
         const windows = memory();

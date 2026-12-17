@@ -159,6 +159,7 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
             Address = Hex.Address(address),
             Module = module?.FileName,
             Function = exact?.Name,
+            SymbolFrom = exact?.From,
             Offset = module is null ? null : (long)(exact?.Offset ?? address - module.Base),
             InRuntime = module is not null && RuntimeModules.Contains(module.FileName),
         };

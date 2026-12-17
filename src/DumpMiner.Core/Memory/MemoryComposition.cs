@@ -84,22 +84,6 @@ public static class MemoryComposition
     /// A claim takes only addresses the dump describes as committed that no earlier claim took, so the categories
     /// add up to the total by construction.
     /// </summary>
-    /// <summary>
-    /// The memory the GC keeps for objects: the committed memory of each segment, which holds its objects and, past them,
-    /// what objects it freed left behind, and the regions the GC freed.
-    /// </summary>
-    internal static AddressRanges GcMemory(ClrRuntime runtime) => AddressRanges.From(
-    [
-        .. runtime.Heap.Segments.Select(static s => Range(s.CommittedMemory)),
-        .. runtime.EnumerateClrNativeHeaps().Where(IsFreeRegion).Select(static h => Range(h.MemoryRange)),
-    ]);
-
-    private static AddressRange Range(MemoryRange range) => new(range.Start, range.End);
-
-    private static bool IsFreeRegion(ClrNativeHeapInfo heap) =>
-        heap.Kind is NativeHeapKind.GCFreeRegion or NativeHeapKind.GCFreeGlobalHugeRegion or NativeHeapKind.GCFreeGlobalRegion
-            or NativeHeapKind.GCFreeSohSegment or NativeHeapKind.GCFreeUohSegment;
-
     private sealed class Composer
     {
         private readonly DumpMemoryMap? _map;
@@ -507,6 +491,10 @@ public static class MemoryComposition
         private static bool IsGcHeap(ClrNativeHeapInfo heap) =>
             IsFreeRegion(heap) || heap.Kind is NativeHeapKind.GCBookkeeping or NativeHeapKind.HandleTable;
 
+        private static bool IsFreeRegion(ClrNativeHeapInfo heap) =>
+            heap.Kind is NativeHeapKind.GCFreeRegion or NativeHeapKind.GCFreeGlobalHugeRegion or NativeHeapKind.GCFreeGlobalRegion
+                or NativeHeapKind.GCFreeSohSegment or NativeHeapKind.GCFreeUohSegment;
+
         private static MemoryCategory RuntimeCategory(NativeHeapKind kind) => kind switch
         {
             NativeHeapKind.HighFrequencyHeap or NativeHeapKind.LowFrequencyHeap => MemoryCategory.LoaderHeaps,
@@ -516,6 +504,8 @@ public static class MemoryComposition
                 or NativeHeapKind.FixupPrecodeHeap or NativeHeapKind.NewStubPrecodeHeap or NativeHeapKind.ThunkHeap => MemoryCategory.Stubs,
             _ => MemoryCategory.OtherRuntimeHeaps,
         };
+
+        private static AddressRange Range(MemoryRange range) => new(range.Start, range.End);
 
         private static MemoryCategoryNode Leaf(MemoryCategory category, ulong? bytes, ulong? freeBytes = null) =>
             new() { Category = category, Bytes = bytes, Count = null, FreeBytes = freeBytes, WrittenBytes = null, MissingBytes = null, Children = [] };

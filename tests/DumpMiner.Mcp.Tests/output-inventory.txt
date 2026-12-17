@@ -647,6 +647,7 @@ NativeCodeLocation.function              dump-name
 NativeCodeLocation.inRuntime             generated
 NativeCodeLocation.module                dump-name        # a module's file name, never its path
 NativeCodeLocation.offset                dump-name
+NativeCodeLocation.symbolFrom            generated
 NativeExceptionClause.catchType          dump-name
 NativeExceptionClause.catchesAll         dump-name
 NativeExceptionClause.duplicate          dump-name

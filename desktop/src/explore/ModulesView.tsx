@@ -350,7 +350,7 @@ function NativeLibraries({
                         : 'The Expert view shows the build ID, which names the exact build.'}
                 </span>
             </p>
-            <div className="table-wrap" role="region" aria-labelledby="native-libraries" tabIndex={0}>
+            <div className="table-wrap">
                 <table className="changes explore-table native-libraries">
                     <thead>
                         <tr>

@@ -224,12 +224,14 @@ public static class MarkdownMethodWriter
     // Whose IL the runtime compiles the method from, when it is not plainly the module's.
     private static string? Whose(MethodIL il, bool moduleListed) => il.Origin switch
     {
-        MethodILOrigin.Profiler => $"a profiler replaced the module's IL with this body (SetILFunctionBody){(moduleListed ? "; the module's own is under \"IL the module defines\"" : string.Empty)}.",
+        MethodILOrigin.Profiler => $"a profiler replaced the module's IL with this body (SetILFunctionBody){(moduleListed ? "; the module's own is under \"IL the module defines\"" : string.Empty)}.{Also(il)}",
         MethodILOrigin.Rejit when moduleListed => string.Create(Invariant, $"ReJIT version {il.RejitId}, whose IL a profiler gave it after the method was compiled; the module's own is under \"IL the module defines\"."),
-        MethodILOrigin.Rejit => string.Create(Invariant, $"ReJIT version {il.RejitId}, which compiles from the module's IL, as the profiler gave it none of its own."),
+        MethodILOrigin.Rejit => string.Create(Invariant, $"ReJIT version {il.RejitId}.{Also(il)}"),
         null => il.OriginNote is { } why ? Escape(why) : null,
         _ => null,
     };
+
+    private static string Also(MethodIL il) => il.OriginNote is { } note ? $" {Escape(note)}" : string.Empty;
 
     // What the check of the IL found: the problems the runtime meets, by offset, then how much is only unverifiable.
     private static void WriteCheck(ILCheck check, TextWriter writer)

@@ -527,6 +527,20 @@ describe('Report', () => {
                 'Result, provenSomething the check is sure causes trouble, but another finding leads to it, so it is not where the trouble starts.' +
                 'high confidenceThe dump proves it, as threads that wait for each other’s locks prove a deadlock.',
         );
+
+        // "Inconclusive" is explained only where the verdict's sentence starts with it: a verdict with a lead names its label instead.
+        const keyOf = (verdict: Partial<AnalysisReport['verdict']>): string => {
+            const report = sample();
+            Object.assign(report.verdict, verdict);
+            const html = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+            const from = html.indexOf('What the verdict&#x27;s words mean');
+            return from < 0 ? '' : textOf(html.slice(from, html.indexOf('</details>', from)));
+        };
+        const withLead = sample().verdict.findingIds;
+        expect(keyOf({ kind: 'inconclusive', text: 'Likely cause, not proven: 30 calls wait forever.', findingIds: withLead })).not.toContain('Inconclusive');
+        expect(
+            keyOf({ kind: 'inconclusive', text: 'Inconclusive. This dump cannot answer most checks: 17 of 23 checks could not decide.', findingIds: [] }),
+        ).toContain('InconclusiveNo check proved what caused the trouble.');
     });
 
     it('calls a lead that is a fact worth knowing just that, and its confidence that of the measurement', () => {

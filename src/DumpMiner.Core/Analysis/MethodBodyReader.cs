@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
@@ -77,7 +78,8 @@ internal static class MethodBodyReader
         {
             // A ReJIT version a profiler gave no IL of its own compiles from the module's.
             (MethodIL? moduleIL, string? note, byte[]? bytes) = ReadModule(session, method);
-            return (moduleIL is null ? null : moduleIL with { Origin = MethodILOrigin.Rejit, RejitId = runtime.RejitId }, note, bytes);
+            string own = string.Create(CultureInfo.InvariantCulture, $"The profiler gave ReJIT version {runtime.RejitId} no IL of its own, so the runtime compiles it from the IL the module defines.");
+            return (moduleIL is null ? null : moduleIL with { Origin = MethodILOrigin.Rejit, OriginNote = own, RejitId = runtime.RejitId }, note, bytes);
         }
 
         (MethodILOrigin origin, string who, string? originNote) = runtime.Origin switch
@@ -126,7 +128,7 @@ internal static class MethodBodyReader
     private static (MethodIL? IL, string? Note, byte[]? Body) Unconfirmed((MethodIL? IL, string? Note, byte[]? Body) read, string why) =>
         read.IL is null ? read : (read.IL with { Origin = null, OriginNote = why }, read.Note, read.Body);
 
-    private static string Sentence(string text) =>
+    internal static string Sentence(string text) =>
         text.Length == 0 ? text : char.ToLowerInvariant(text[0]) + text[1..].TrimEnd('.') + ".";
 
     /// <summary>

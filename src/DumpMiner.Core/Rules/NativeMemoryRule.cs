@@ -28,9 +28,9 @@ internal sealed class NativeMemoryRule : IRule
     // What the finding says about the allocations needs this share of the native memory, so that it names what matters.
     private const int MinShareOfNative = 10;
 
-    private static readonly CompositeFormat Lost = CompositeFormat.Parse("{0} of native memory, {1} of the process's private memory, belongs to no managed heap, runtime heap, thread stack, image or mapped file; the managed heap is {2}, and the largest block of the native memory is {3} at {4}. Nothing points to the start of {5} of it, {6}: no word of the process's memory outside objects the GC can free, no live stack slot and no register holds the address the allocator handed out or one up to a page past it, so the program kept no pointer to free it with.");
+    private static readonly CompositeFormat Lost = CompositeFormat.Parse("{0} of native memory, {1} of the process's private memory, belongs to no managed heap, runtime heap, thread stack, image or mapped file; the managed heap is {2}, and the largest block of the native memory is {3} at {4}. Nothing points into {5} of it, {6}: no word of the process's memory outside objects the GC can free, no live stack slot and no register, so the program kept no pointer to free it with.");
     private static readonly CompositeFormat Held = CompositeFormat.Parse("{0} of native memory, {1} of the process's private memory, belongs to no managed heap, runtime heap, thread stack, image or mapped file; the managed heap is {2}, and the largest block of the native memory is {3} at {4}. Objects of type {5} hold pointers into {6} of it.");
-    private static readonly CompositeFormat LostAndHeld = CompositeFormat.Parse("{0} of native memory, {1} of the process's private memory, belongs to no managed heap, runtime heap, thread stack, image or mapped file; the managed heap is {2}, and the largest block of the native memory is {3} at {4}. Nothing points to the start of {5} of it, {6}: no word of the process's memory outside objects the GC can free, no live stack slot and no register holds the address the allocator handed out or one up to a page past it, so the program kept no pointer to free it with. Objects of type {7} hold pointers into {8} of it.");
+    private static readonly CompositeFormat LostAndHeld = CompositeFormat.Parse("{0} of native memory, {1} of the process's private memory, belongs to no managed heap, runtime heap, thread stack, image or mapped file; the managed heap is {2}, and the largest block of the native memory is {3} at {4}. Nothing points into {5} of it, {6}: no word of the process's memory outside objects the GC can free, no live stack slot and no register, so the program kept no pointer to free it with. Objects of type {7} hold pointers into {8} of it.");
 
     public RuleDescriptor Descriptor { get; } = new()
     {
@@ -208,7 +208,7 @@ internal sealed class NativeMemoryRule : IRule
             {
                 string lostId = context.AddEvidence(new CounterEvidence
                 {
-                    Title = $"Nothing points to the start of {lostCount} of its allocations, {Bytes((long)lostBytes)}: no word of the {Bytes((long)scan.ScannedBytes)} of memory the dump holds outside objects the GC can free, no live stack slot and no register holds the address the allocator handed out or one up to a page past it",
+                    Title = $"Nothing points into {lostCount} of its allocations, {Bytes((long)lostBytes)}: no word of the {Bytes((long)scan.ScannedBytes)} of memory the dump holds outside objects the GC can free, no live stack slot and no register",
                     Name = "unreferenced-native-bytes",
                     Value = (long)lostBytes,
                     Unit = CounterUnit.Bytes,
@@ -279,7 +279,7 @@ internal sealed class NativeMemoryRule : IRule
             }
         }
 
-        return NativeAllocations.Scan(allocations, map.Held, MemoryComposition.GcMemory(runtime), reader.Read, threads, runtime.Heap, holds, MaxScanBytes, cancellationToken);
+        return NativeAllocations.Scan(allocations, map.Held, reader.Read, threads, runtime.Heap, holds, MaxScanBytes, cancellationToken);
     }
 
     /// <summary>Sizes that two or more allocations share and that hold at least <paramref name="floor"/> bytes, the most bytes first.</summary>
@@ -291,7 +291,7 @@ internal sealed class NativeMemoryRule : IRule
         .OrderByDescending(static g => g.Size * (ulong)g.Count)
         .Take(3);
 
-    /// <summary>The allocations nothing points to the start of, and how the finding names them, as "64 allocations of 4.0 MiB".</summary>
+    /// <summary>The allocations nothing points into, and how the finding names them, as "64 allocations of 4.0 MiB".</summary>
     internal static (ulong Bytes, int Count, string Text) LostAllocations(NativeAllocationScan scan)
     {
         // Only what an allocator handed out: a block that is not split holds allocations of its own, and other address

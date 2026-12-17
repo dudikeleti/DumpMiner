@@ -72,6 +72,8 @@ const TEXT: [string[], string[]][] = [
     [['--text'], RAMP],
     // The parts of an object's memory layout, whose bytes and names are in ink, quiet ink for padding.
     [['--text'], ['--layout-runtime', '--layout-value']],
+    // A set bit of the header word.
+    [['--layout-bit-set-text'], ['--layout-bit-set']],
 ];
 
 /** The edges of controls, the focus ring and the line under what the AI cited, at 3:1 (WCAG 1.4.11), on every surface. */
@@ -175,6 +177,16 @@ describe.each(themes)("$file's palette", ({ css }) => {
 
         it.each(FILLS)('draws %s 3 apart in OKLab from the page', (fill) => {
             expect(distance(color(fill), color('--surface-page'))).toBeGreaterThanOrEqual(3);
+        });
+
+        // A set bit of the header word, drawn under the map, is marked so that it reads as no part's fill.
+        it.each(FILLS)('tells a set bit from %s, 8 apart in OKLab', (fill) => {
+            expect(distance(color('--layout-bit-set'), color(fill))).toBeGreaterThanOrEqual(8);
+        });
+
+        it.each(Object.keys(DEFICIENCIES) as (keyof typeof DEFICIENCIES)[])('tells a set bit from every fill with %s, 5 apart in OKLab', (deficiency) => {
+            const closest = Math.min(...FILLS.map((fill) => distance(seenWith(color('--layout-bit-set'), deficiency), seenWith(color(fill), deficiency))));
+            expect(closest).toBeGreaterThanOrEqual(5);
         });
     });
 

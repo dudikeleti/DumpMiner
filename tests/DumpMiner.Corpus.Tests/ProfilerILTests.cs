@@ -57,6 +57,9 @@ public sealed class ProfilerILTests
                 Assert.Equal(Hex.Address(allocated.GetValue<ulong>() + (ulong)header), il.Address);
             }
 
+            // Where the module's IL is not beside the profiler's, the IL says why, and never that it is the module's.
+            Assert.True(origin == MethodILOrigin.Module || report.ModuleIL is not null || il.OriginNote is not null, $"{name}: no IL the module defines, and no word why.");
+            Assert.DoesNotContain("no IL of its own", il.OriginNote ?? string.Empty, StringComparison.Ordinal);
             Assert.Equal(origin != MethodILOrigin.Module, report.ModuleIL is not null);
             Assert.Equal(MethodILOrigin.Module, report.ModuleIL?.Origin ?? MethodILOrigin.Module);
             Assert.NotEqual(il.Address, report.ModuleIL?.Address);
