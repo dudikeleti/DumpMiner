@@ -94,6 +94,7 @@
       "name": "retained-bytes",
       "value": 67108864,
       "unit": "bytes",
+      "exactTitle": null,
       "objects": null
     },
     "E5": {

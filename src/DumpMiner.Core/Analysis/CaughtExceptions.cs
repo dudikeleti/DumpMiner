@@ -69,6 +69,7 @@ internal static class CaughtExceptions
                 return new CaughtBy
                 {
                     Method = ClrMapping.MethodName(method),
+                    MethodDesc = Hex.Address(method.MethodDesc),
                     CatchType = Unscoped(catchType),
                     PassedAt = through,
                     TryOffset = clause.TryOffset,

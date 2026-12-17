@@ -86,7 +86,8 @@ internal sealed class LongLivedDbContextRule : IRule
         string live = string.Create(CultureInfo.InvariantCulture, $"Live contexts: {Count(trackers.Count)}, tracking {Count(trackers.Sum(static t => t.Entities))} entities.");
         if (large.Count == 0)
         {
-            return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"No Entity Framework Core change tracker keeps {Bytes(threshold)} alive ({SignificantBytesReason(heap.LiveBytes)}). {live}"));
+            string NoneLarge(Func<long, string> size) => string.Create(CultureInfo.InvariantCulture, $"No Entity Framework Core change tracker keeps {size(threshold)} alive ({SignificantBytesReason(heap.LiveBytes, size: size)}). {live}");
+            return new RuledOut(NoneLarge(Bytes)) { ExactReason = NoneLarge(ExactBytes) };
         }
 
         HashSet<ulong> rootServices = ClrServiceScopes.RootServices(
@@ -108,11 +109,12 @@ internal sealed class LongLivedDbContextRule : IRule
             }
         }
 
+        string InUse(Func<long, string> size) => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{RuleSupport.Count(inUse, "change tracker keeps", "change trackers keep")} {size(threshold)} or more alive, but no root service scope, singleton or static field keeps its context: a scope or a thread uses it. {live}");
         return findings.Count > 0
             ? new Detected(findings)
-            : new RuledOut(string.Create(
-                CultureInfo.InvariantCulture,
-                $"{RuleSupport.Count(inUse, "change tracker keeps", "change trackers keep")} {Bytes(threshold)} or more alive, but no root service scope, singleton or static field keeps its context: a scope or a thread uses it. {live}"));
+            : new RuledOut(InUse(Bytes)) { ExactReason = InUse(ExactBytes) };
     }
 
     // How long the context lives: as long as the app when a singleton's field or a static field holds it, or a root scope

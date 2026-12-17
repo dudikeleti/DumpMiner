@@ -176,11 +176,21 @@ public sealed record MethodReport
             : ClrCode.MethodAt(runtime, address) is { } byCode ? (byCode, MethodFoundBy.InstructionPointer)
             : throw UnknownMethodException.At(session, address);
         (MethodIL? il, string? ilNote, byte[]? body) = MethodBodyReader.ReadWithBody(session, method);
-        // A ReJIT version a profiler gave no IL of its own runs the module's, which is then the IL itself.
-        MethodIL? moduleIL = il?.Origin is MethodILOrigin.Profiler or MethodILOrigin.Rejit
-            && MethodBodyReader.ReadModule(session, method).IL is { } own && own.Address != il.Address
-            ? own
-            : null;
+        MethodIL? moduleIL = null;
+        if (il?.Origin is MethodILOrigin.Profiler or MethodILOrigin.Rejit)
+        {
+            (MethodIL? own, string? ownNote, _) = MethodBodyReader.ReadModule(session, method);
+            if (own is null)
+            {
+                // The IL of a ReJIT version a profiler gave none of its own is the module's, read the same way: this IL is the profiler's.
+                string why = $"The IL the module defines is not shown beside it: {MethodBodyReader.Sentence(ownNote ?? "it could not be read.")}";
+                il = il with { OriginNote = il.Origin == MethodILOrigin.Rejit ? $"A profiler gave this ReJIT version its IL. {why}" : why };
+            }
+            else if (own.Address != il.Address)
+            {
+                moduleIL = own;
+            }
+        }
         (ILCheck? check, string? checkNote) = ILVerification.Check(session, method, il, body);
         HotColdRegions regions = method.HotColdInfo;
         (ulong Start, ulong Size)[] code = [
@@ -404,7 +414,11 @@ public sealed record MethodIL
     /// </summary>
     public required MethodILOrigin? Origin { get; init; }
 
-    /// <summary>Why <see cref="Origin"/> is null; null when it is not.</summary>
+    /// <summary>
+    /// What <see cref="Origin"/> leaves open: why it is null; that the IL of a module emitted while the program ran is
+    /// kept where a profiler's body would be; that a ReJIT version compiles the module's IL, as the profiler gave it none
+    /// of its own; or why the IL the module defines is not given beside a profiler's. Null when nothing is open.
+    /// </summary>
     public required string? OriginNote { get; init; }
 
     /// <summary>The ReJIT version the IL belongs to, when <see cref="Origin"/> is <see cref="MethodILOrigin.Rejit"/>; null otherwise.</summary>

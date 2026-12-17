@@ -365,11 +365,10 @@ public static class DumpDiff
     private static DiffVerdict Verdict(IReadOnlyList<HeapCensus> censuses, LiveHeap[] heaps, List<TypeChange> types, List<OwnerChange>? owners, int ownersMissing, bool? sameProcess, DiffOptions options)
     {
         DiffVerdict verdict = Verdict(censuses, heaps, types, owners, ownersMissing, sameProcess, options, HeapFindings.Bytes);
-        string exact = Verdict(censuses, heaps, types, owners, ownersMissing, sameProcess, options, ExactBytes).Text;
+        string exact = Verdict(censuses, heaps, types, owners, ownersMissing, sameProcess, options, HeapFindings.ExactBytes).Text;
         return verdict with { ExactText = exact == verdict.Text ? null : exact };
     }
 
-    private static string ExactBytes(long value) => string.Create(CultureInfo.InvariantCulture, $"{HeapFindings.Count(value)} bytes");
 
     private static DiffVerdict Verdict(IReadOnlyList<HeapCensus> censuses, LiveHeap[] heaps, List<TypeChange> types, List<OwnerChange>? owners, int ownersMissing, bool? sameProcess, DiffOptions options, Func<long, string> size)
     {

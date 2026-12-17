@@ -32,9 +32,10 @@ function originText(il: MethodIL, moduleIL: boolean): string {
         case 'profiler':
             return 'A profiler gave the method this IL while the program ran, in place of the IL its module defines: the runtime compiles this IL.';
         case 'rejit':
+            // Without the module's IL beside it, the IL's own note says whose IL this is.
             return moduleIL
                 ? `A profiler had the runtime compile the method again from this IL (ReJIT version ${String(il.rejitId)}), in place of the IL its module defines.`
-                : `A profiler had the runtime compile the method again (ReJIT version ${String(il.rejitId)}), from the IL its module defines.`;
+                : `A profiler had the runtime compile the method again (ReJIT version ${String(il.rejitId)}).`;
         default:
             return 'IL is what the C# compiler made of the method; .NET compiles it to native code as the program runs.';
     }

@@ -37,7 +37,9 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
 - The JSON of `object` gives an array's element method table and where each
   struct element is held, as `dumparray` prints them, and the expert view offers
   `dumpvc` with them. The JSON of `diff` also gives its verdict with exact byte
-  counts (`exactText`), which the expert view shows.
+  counts (`exactText`), which the expert view shows. A rule's sentences and
+  the titles of its counters give their sizes to the byte too (`exactMessage`,
+  `exactTitle`), so the expert view states every size of the report in one form.
 - An object's memory layout: the JSON of `object` and MCP's `get_object` say
   where each part of the object lies, from the header word in front of it, with
   its bytes (withheld from MCP unless it includes object contents), and the

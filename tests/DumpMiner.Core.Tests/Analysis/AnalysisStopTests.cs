@@ -41,7 +41,7 @@ public sealed class AnalysisStopTests
             report.Rules.Select(r => (r.Outcome, r.ReasonCode, r.Message)));
         Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 2 of 3 checks did not finish, because the analysis ran past its time limit of 10 seconds. "
+            "Inconclusive. The time limit stopped most checks: 2 of 3 checks did not finish, because the analysis ran past its time limit of 10 seconds. "
             + "Ruled out 1 of 3 checks. A longer time limit can check them.",
             report.Verdict.Text);
     }
@@ -141,6 +141,17 @@ public sealed class AnalysisStopTests
         AnalysisReport report = recorder.Stop(AnalysisStop.TimeLimit(), ruleWasRunning: false);
 
         Assert.All(report.Rules, r => Assert.Equal("The analysis ran past its time limit before the check started.", r.Message));
+    }
+
+    [Fact]
+    public void The_verdict_names_the_time_limit_as_it_was_set_not_the_part_left_after_opening_the_dump()
+    {
+        var runner = new AnalysisRunner([FakeRule.RulingOut("DM0001")]);
+        var options = new AnalysisOptions { TimeLimit = TimeSpan.FromSeconds(1_742.4), StatedTimeLimit = TimeSpan.FromMinutes(30) };
+
+        AnalysisReport report = runner.Record(Dump, options, opening: TimeSpan.Zero).Stop(AnalysisStop.TimeLimit(), ruleWasRunning: false);
+
+        Assert.Contains("ran past its time limit of 30 minutes.", report.Verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
