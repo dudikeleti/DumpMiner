@@ -1238,18 +1238,6 @@ test.describe('the explorer', () => {
         await expect(file.locator('table.image-sections > tbody > tr')).toHaveCount(image?.headers?.sections.length ?? 0);
         await expect(file.locator('table.image-debug > tbody > tr')).toHaveCount(image?.debug.length ?? 0);
         await expect(file).toContainText(image?.headers?.machineValue ?? '');
-        // The fact lists share one column of names, so that every value starts at the same x.
-        const size = page.viewportSize();
-        await page.setViewportSize({ width: 1440, height: 900 });
-        const starts = await file
-            .locator('.image-fields > .facts > dd')
-            .evaluateAll((values) => [...new Set(values.map((v) => Math.round(v.getBoundingClientRect().left)))]);
-        const names = await file.locator('.image-fields > .facts > dt').evaluateAll((dts) => dts.map((d) => Math.round(d.getBoundingClientRect().left)));
-        expect(starts).toHaveLength(1);
-        expect(names.every((x) => x < (starts[0] ?? 0))).toBe(true);
-        if (size !== null) {
-            await page.setViewportSize(size);
-        }
         await expectReadsWell(page, 'a module file in the Expert view');
         await expectReadsWellInChosenThemes(page, 'a module file in the Expert view');
         await expertView.click();

@@ -38,7 +38,7 @@ const assembly: ModuleImage = {
     source: 'local-file',
     sourcePath: '/app/DumpMiner.Corpus.dll',
     missing: [],
-    notes: ['The dump lacks the version resource.'],
+    notes: ['The dump lacks the version resource.', 'Read from /app/DumpMiner.Corpus.dll, which has the same build.'],
     headers: assemblyHeaders,
     clr: {
         headerVersion: '2.5',
@@ -94,7 +94,7 @@ const native: ModuleImage = {
     source: 'dump',
     sourcePath: null,
     missing: ['version-resource'],
-    notes: ['No file of the same build was found.'],
+    notes: ['The dump lacks the version resource.'],
     headers: {
         ...assemblyHeaders,
         format: 'PE32+',
@@ -158,23 +158,10 @@ describe('ModuleImageDetails', () => {
         expect(plain).not.toContain('has an Authenticode signature (');
     });
 
-    it('says once where the values come from in the Expert view: what the dump lacks, then the file of the same build', () => {
-        setExpert(true);
-        const expert = text(assembly);
-        expect(expert).toContain(
-            'The dump lacks the version resource.Read from the file at the path the dump names, on this machine, which has the same build: /app/DumpMiner.Corpus.dll.',
-        );
-        expect(expert.split('/app/DumpMiner.Corpus.dll')).toHaveLength(2);
-        expect(expert).not.toContain('The dump lacks part of this file');
-    });
-
     it('lists every field as the file stores it in the Expert view, with the notes on where each came from', () => {
         setExpert(true);
         const expert = text(native);
-        // Each fact once: what the dump lacks, then why no file of the same build stands in for it.
-        expect(expert).toContain('Read from the dump, which lacks the version resource, so that part is not shown.No file of the same build was found.');
-        expect(expert.split('lacks the version resource')).toHaveLength(2);
-        expect(expert.split('No file of the same build was found')).toHaveLength(2);
+        expect(expert).toContain('The dump lacks the version resource.');
         expect(expert).toContain('PE headers');
         expect(expert).toContain('0x8664');
         expect(expert).toContain('HIGH_ENTROPY_VA DYNAMIC_BASE NX_COMPAT GUARD_CF');

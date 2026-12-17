@@ -235,7 +235,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
             }
         }
 
-        arguments.Add(new MessageArgument { Text = Bytes(growth.Bytes), ExactText = ExactBytes(growth.Bytes), EvidenceId = bytesId });
+        arguments.Add(new MessageArgument { Text = Bytes(growth.Bytes), EvidenceId = bytesId });
 
         return context.CreateFinding(
             FindingRole.Cause,

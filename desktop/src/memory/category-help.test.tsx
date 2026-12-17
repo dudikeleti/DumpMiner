@@ -44,9 +44,7 @@ describe('CategoryHelp', () => {
         );
         // It comes last in the claim order, not last in the table, where it can be the first row.
         expect(help('native-unclaimed')).toContain('Committed memory that no other category accounts for');
-        // The categories claim memory in this order, which is not the order of the legend: that one is by size.
-        expect(help('native-unclaimed')).toContain("once the GC's memory, the runtime's heaps, thread stacks, images and mapped files took their parts");
-        expect(help('mapped-files')).toContain("once the GC's memory, the runtime's heaps, thread stacks and images took their parts");
+        expect(help('native-unclaimed')).toContain("once every other category, in the legend's order, took its part");
         expect(help('native-unclaimed')).not.toContain('above');
         // dotnet-dump's threads lists every OS thread; WinDbg's !threads only the .NET ones.
         expect(help('stacks')).toContain(

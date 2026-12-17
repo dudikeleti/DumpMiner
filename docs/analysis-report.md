@@ -196,7 +196,7 @@ the title.
 | `exception` | A managed exception, its stack, inner exceptions, and the thread it was thrown on. When the dump shows the thread running the handler of a catch clause for it, `caughtBy` gives that clause: the method and its `methodDesc`, the type it catches, its try and handler ranges as IL offsets, where the exception passed through the try block (`passedAt`) and where the thread runs in the handler (`runsAt`), both where the method's IL-to-native map starts that statement, with that line's `source`, or a `sourceNote` that says why it is not known. |
 | `lock-table` | Locks, their owners and their waiters. `sync-block` is a monitor on .NET 10 and earlier; `threading-lock` is a `System.Threading.Lock`, which also backs `Monitor` from .NET 11. |
 | `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps: the root's kind and name (not the thread, for a stack) and the steps' types, computed as an [owner signature](retained-report.md#signatures). The stack of a thread that runs no managed code is not a root ([`stack`](cli.md#stack-dump---thread-id)). |
-| `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). A counter of objects lists them in `objects`, up to the first 20 by address, each to open or to give to SOS's `dumpobj`: the timers' objects, the unobserved faulted tasks, an event's subscribers, the objects of a type in the finalization queue and the HttpClient handlers a rule counts; `null` where the counter counts no objects. A counter of native allocations lists them in `allocations`, up to the first 20 by address, each with `start` (where the allocation starts, the allocator's header included), `address` (the address the allocator handed out to the program) and `sizeBytes`; `null` where the counter counts no allocations. |
+| `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). A counter of objects lists them in `objects`, up to the first 20 by address, each to open or to give to SOS's `dumpobj`: the timers' objects, the unobserved faulted tasks, an event's subscribers, the objects of a type in the finalization queue and the HttpClient handlers a rule counts; `null` where the counter counts no objects. |
 | `async-calls` | Calls of an async method that wait for a task: the `method`, how many calls wait (`count`), and up to the first 100 of them by address (`calls`), each by the object that holds the call (the box of its state machine), the task it `awaits`, and the await it `waitsAt`: its state machine's `state`, the IL offset in `MoveNext` where the method stores that state before it waits (`ilOffset`, null when that IL cannot be read, as when the dump lacks the module's image and no file of the same build is found, or holds no such store), and the await's `source` line from the module's PDB, or why it has none (`sourceNote`); `waitsAt` is null when the call's state cannot be read, as for a call runtime async runs. |
 | `gc-state` | Server or workstation GC, the number of heaps, and the size of each generation. |
 | `activity` | The `System.Diagnostics.Activity` current on a thread: `traceId`, `spanId`, `parentSpanId` (null when not known, as for an activity that starts its trace), `operationName` (as the program set it, so untrusted, at most 256 characters; for an ASP.NET Core request it is `Microsoft.AspNetCore.Hosting.HttpRequestIn`), `startTime` (when the activity started, in UTC, with offset `+00:00`; null when not known), and the `thread`. |
@@ -222,8 +222,7 @@ the caller did not select, such as with `--rule`, are left out.
 
 A `message` rounds the sizes it states, as findings do; `exactMessage` is the
 same sentence with each size to the byte, and `null` when the message states no
-size. A `counter`'s `title` and `exactTitle` are the same pair, and so are a
-finding's message argument's `text` and `exactText`.
+size. A `counter`'s `title` and `exactTitle` are the same pair.
 
 `reasonCode` gives the cause for programs. It is `null` for `found`,
 `ruled-out` and `not-applicable`, and for a `failed` or `cancelled` rule unless
@@ -403,10 +402,9 @@ installed version. In .NET, `PublishedSchema` opens them.
   native memory nothing else accounts for as a share of the process's private
   memory, as DM0200 measures both and its finding gives it; null when the report
   is partial.
-- `counter` evidence gives `exactTitle`, each rule run `exactMessage`, and each
-  argument of a finding's message `exactText`: the title, the sentence or the
-  argument with each size it states to the byte, as SOS prints sizes
-  (`84,320,000 bytes` for `80.4 MiB`), and otherwise the same; null when it
+- `counter` evidence gives `exactTitle`, and each rule run `exactMessage`: the
+  title or the sentence with each size it states to the byte, as SOS prints
+  sizes (`84,320,000 bytes` for `80.4 MiB`), and otherwise the same; null when it
   states no size. The desktop app's expert view shows them.
 - Schemas are published in `schemas/1.0/`.
 

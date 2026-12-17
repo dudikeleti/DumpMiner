@@ -51,8 +51,10 @@ Windows dump has none there: its native DLLs are PE modules.
   frames too, so a thread inside `dlopen` shows the whole call.
 - On macOS, the Mach-O images ClrMD lists for the core.
 
-Each library has its `name`, `path`, `imageBase`, `sizeBytes` (for a Mach-O
-image, that of its `__TEXT` segment), `format` (`elf` or `mach-o`) and:
+Each library has its `name`, `path`, `imageBase`, `sizeBytes` (for an ELF file,
+the span of its loadable segments in memory, the zero-filled `.bss` at the end
+included, where `lm` prints the size of the file's mappings; for a Mach-O image,
+that of its `__TEXT` segment), `format` (`elf` or `mach-o`) and:
 
 - `buildId`: the ELF file's GNU build ID or the Mach-O image's UUID, in
   lowercase hexadecimal, null when the dump lacks it. It names the exact build:
@@ -62,8 +64,8 @@ image, that of its `__TEXT` segment), `format` (`elf` or `mach-o`) and:
   `libSystem.Native.so`, `libhostfxr.so`, the `dotnet` host and others), such
   as `11.0.26.53018`. A heap dump often lacks the read-only page that holds it;
   for .NET's own files the version is then read from the file at `path` on this
-  machine when its build ID is the same. Other libraries record no version, so
-  theirs is null.
+  machine when its build ID is the same. DumpMiner reads no version of other
+  libraries, which record it in forms of their own, if at all: theirs is null.
 
 ## Where the bytes come from
 

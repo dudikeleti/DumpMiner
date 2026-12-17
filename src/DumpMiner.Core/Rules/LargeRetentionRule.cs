@@ -190,8 +190,8 @@ internal sealed class LargeRetentionRule : IRule
         string bytesId = context.AddEvidence(retained with { Title = retained.Title + threads, ExactTitle = retained.ExactTitle + threads });
         string shareId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"{share} of the live managed heap's {Bytes(heap.LiveBytes)}",
-            ExactTitle = $"{share} of the live managed heap's {ExactBytes(heap.LiveBytes)}",
+            Title = $"{share} of the {Bytes(heap.LiveBytes)} live managed heap",
+            ExactTitle = $"{share} of the {ExactBytes(heap.LiveBytes)} live managed heap",
             Name = "share-of-live-heap",
             Value = Percent(bytes, heap.LiveBytes),
             Unit = CounterUnit.Percent,
@@ -204,7 +204,7 @@ internal sealed class LargeRetentionRule : IRule
             arguments:
             [
                 new MessageArgument { Text = root.Name, EvidenceId = pathId },
-                new MessageArgument { Text = Bytes(bytes), ExactText = ExactBytes(bytes), EvidenceId = bytesId },
+                new MessageArgument { Text = Bytes(bytes), EvidenceId = bytesId },
                 new MessageArgument { Text = share, EvidenceId = shareId },
                 new MessageArgument { Text = through, EvidenceId = pathId },
                 new MessageArgument { Text = dominant ?? HeapGraph.UnknownType, EvidenceId = bytesId },

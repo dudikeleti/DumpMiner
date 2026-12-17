@@ -235,7 +235,14 @@ describe('a fatal error', () => {
                 <EvidenceBody
                     evidence={fatal({
                         error: 'native-crash',
-                        faultLocation: { address: '0x7f22160a706d', module: 'libcoreclr.so', function: null, offset: 0x4a706d, inRuntime: true },
+                        faultLocation: {
+                            address: '0x7f22160a706d',
+                            module: 'libcoreclr.so',
+                            function: null,
+                            offset: 0x4a706d,
+                            inRuntime: true,
+                            symbolFrom: null,
+                        },
                         duringGarbageCollection: true,
                     })}
                 />,
@@ -248,7 +255,14 @@ describe('a fatal error', () => {
                 <EvidenceBody
                     evidence={fatal({
                         error: 'native-crash',
-                        faultLocation: { address: '0x7fe505ffc19d', module: 'libcrash.so', function: 'write_record', offset: 4, inRuntime: false },
+                        faultLocation: {
+                            address: '0x7fe505ffc19d',
+                            module: 'libcrash.so',
+                            function: 'write_record',
+                            offset: 4,
+                            inRuntime: false,
+                            symbolFrom: 'debug-file',
+                        },
                         abortMessage: 'free(): double free detected in tcache 2',
                     })}
                 />,
@@ -362,40 +376,6 @@ describe('a counter of objects', () => {
         expect(memory).toContain('maddress runs in WinDbg and cdb, not in dotnet-dump.');
     });
 
-    it('lists the native allocations it counts, each opening the memory from its header, and reads the first with db and dq', () => {
-        const allocation = (start: number) => ({
-            start: `0x${start.toString(16)}`,
-            address: `0x${(start + 0x10).toString(16)}`,
-            sizeBytes: 4_198_400,
-        });
-        const lost = {
-            ...base,
-            title: 'Nothing points to the start of 64 of its allocations, 256.3 MiB',
-            name: 'unreferenced-native-bytes',
-            value: 268_697_600,
-            unit: 'bytes',
-            objects: null,
-            allocations: Array.from({ length: 20 }, (_, i) => allocation(0x7f3d00000000 + i * 0x401000)),
-        } as typeof base;
-        expect(hasBody(lost)).toBe(true);
-        const plain = textOf(renderToStaticMarkup(<EvidenceBody evidence={lost} />));
-        expect(plain).toContain(
-            "The first 20 by address, each at the address the program got from the allocator. Each opens the memory from the allocator's header in front of it.",
-        );
-        expect(plain).toContain('0x7f3d00000010 4.0\u00a0MiB');
-        setExpert(true);
-        const expert = textOf(renderToStaticMarkup(<EvidenceBody evidence={lost} />));
-        expect(expert).toContain('0x7f3d00000010 4,198,400\u00a0bytes, from 0x7f3d00000000');
-        expect(expert).toContain('db -c 64 0x7f3d00000010dq -c 2 0x7f3d00000000');
-        expect(expert).toContain('WinDbg and cdb take db <address> L40');
-        expect(expert).not.toContain('maddress');
-        // A counter of allocations counts them all, so it says how many it leaves out.
-        const sized = { ...lost, name: 'native-allocations-of-one-size', unit: 'count', value: 64 } as typeof base;
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={sized} />))).toContain('The first 20 of the 64 by address');
-        const two = { ...sized, value: 2, allocations: lost.allocations?.slice(0, 2) ?? null } as typeof base;
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={two} />))).toContain('All 2, each at the address');
-    });
-
     it('leads exceptions to the exceptions on the heap, live or dropped as dumpexceptions takes them, and threads with one stack to the stacks', () => {
         setExpert(true);
         const read = (name: string) => textOf(renderToStaticMarkup(<EvidenceBody evidence={{ ...base, name, objects: null }} />));
@@ -416,12 +396,14 @@ describe('a crash', () => {
     afterEach(() => setExpert(false));
     const crash = { kind: 'crash', title: 'SIGSEGV on thread 0xa4b', osThreadId: 0xa4b, signal: 11, exceptionCode: null, unhandled: null } as Evidence;
 
-    it('names the address a faulting instruction accessed, and how when the record says', () => {
+    it('leaves the signal, the address and the thread to its title, and says what ended the process', () => {
         const fault = { ...crash, signalCode: 1, faultAddress: '0xc', faultAccess: null, instructionAddress: null } as Evidence;
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={fault} />))).toContain('The faulting instruction accessed address 0xc.');
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fault} />));
+        expect(text).toBe('No .NET exception was thrown for it: the signal ended the process.');
+        const abort = { ...crash, signal: 6 } as Evidence;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={abort} />))).toBe('The signal ended the process.');
         const write = { ...crash, signal: null, exceptionCode: '0xc0000005', faultAddress: '0x10', faultAccess: 'write' } as Evidence;
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={write} />))).toContain('The faulting instruction wrote to address 0x10.');
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={crash} />))).not.toContain('faulting instruction');
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={write} />))).toBe('');
     });
 
     it('gives the commands that show the crashing thread, with the OS thread ID in decimal as setthread takes it', () => {
@@ -429,8 +411,12 @@ describe('a crash', () => {
         const markup = renderToStaticMarkup(<EvidenceBody evidence={crash} />);
         expect(markup).toContain('<code>setthread -t 2635</code>');
         expect(markup).toContain('<code>clrstack -f</code>');
-        expect(markup).toContain('<code>pe -nested</code>');
         expect(textOf(markup)).toContain('~~[0xa4b]s');
+        // A fault signal that ended the process threw no .NET exception, so pe has none to print.
+        expect(markup).not.toContain('<code>pe -nested</code>');
+        expect(textOf(markup)).toContain('No SOS command shows the signal');
+        const abort = renderToStaticMarkup(<EvidenceBody evidence={{ ...crash, signal: 6 } as Evidence} />);
+        expect(abort).toContain('<code>pe -nested</code>');
     });
 });
 

@@ -82,61 +82,41 @@ export function ModuleImageDetails({ image, name }: { image: ModuleImage; name: 
     );
 }
 
-/**
- * Where the values come from, said once. The expert view lists the engine's notes first: of a file read in the dump's
- * place, the first says what the dump lacks, and the source follows it.
- */
 function SourceOf({ image }: { image: ModuleImage }) {
     const expert = useExpert();
     const missing = image.missing.map((part) => PART[part]);
-    const notes = expert && image.notes.length > 0 && (
-        <ul className="plain small mute">
-            {image.notes.map((note) => (
-                <li key={note}>
-                    <Breakable text={note} />
-                </li>
-            ))}
-        </ul>
-    );
-    if (image.source === 'dump') {
-        return (
-            <>
-                <p>
-                    {missing.length === 0 ? (
+    return (
+        <>
+            <p>
+                {image.source === 'dump' ? (
+                    missing.length === 0 ? (
                         "Read from the file's copy in the dump."
-                    ) : expert ? (
-                        // The notes say why no file of the same build was read.
-                        <>
-                            Read from the dump, which lacks {inWords(missing)}, so {missing.length === 1 ? 'that part is' : 'those parts are'} not shown.
-                        </>
                     ) : (
                         <>
                             Read from the dump, which lacks {inWords(missing)}. No file of the same build was found, so{' '}
                             {missing.length === 1 ? 'that part is' : 'those parts are'} not shown.
                         </>
-                    )}
-                </p>
-                {notes}
-            </>
-        );
-    }
-
-    const path = (
-        <span className="mono">
-            <Breakable text={image.sourcePath ?? ''} />
-        </span>
-    );
-    return expert ? (
-        <>
-            {notes}
-            <p>
-                Read from {FILE_SOURCE[image.source]}, which has the same build: {path}.
+                    )
+                ) : (
+                    <>
+                        The dump lacks part of this file, so it was read from {FILE_SOURCE[image.source]}, which has the same build:{' '}
+                        <span className="mono">
+                            <Breakable text={image.sourcePath ?? ''} />
+                        </span>
+                        .
+                    </>
+                )}
             </p>
+            {expert && image.notes.length > 0 && (
+                <ul className="plain small mute">
+                    {image.notes.map((note) => (
+                        <li key={note}>
+                            <Breakable text={note} />
+                        </li>
+                    ))}
+                </ul>
+            )}
         </>
-    ) : (
-        <p>
-            The dump lacks part of this file, so it was read from {FILE_SOURCE[image.source]}, which has the same build: {path}.
-        </p>
     );
 }
 
@@ -195,7 +175,7 @@ function Summary({ image }: { image: ModuleImage }) {
     if (assembly !== null) {
         facts.push(
             <>
-                .NET assembly <span className="mono">{assembly.name}</span>, version <span className="mono">{assembly.version}</span>
+                .NET assembly <span className="mono">{assembly.name}</span>, version {assembly.version}
                 {assembly.targetFramework !== null && <>, built for {frameworkWords(assembly.targetFramework)}</>}
                 {assembly.configuration !== null && <> in its {assembly.configuration} configuration</>}.
             </>,
@@ -211,11 +191,7 @@ function Summary({ image }: { image: ModuleImage }) {
     if (fileVersion !== null || productVersion !== null) {
         facts.push(
             <>
-                {fileVersion !== null && (
-                    <>
-                        File version <span className="mono">{fileVersion}</span>.{' '}
-                    </>
-                )}
+                {fileVersion !== null && <>File version {fileVersion}. </>}
                 {productVersion !== null && (
                     <>
                         Product version{' '}
@@ -263,7 +239,7 @@ function Summary({ image }: { image: ModuleImage }) {
                         <Breakable text={pdb.path.slice(Math.max(pdb.path.lastIndexOf('/'), pdb.path.lastIndexOf('\\')) + 1)} />
                     </span>
                     , a {pdb.portable ? 'portable' : 'Windows'} PDB, which a symbol server finds by the ID <span className="mono nowrap">{pdb.signature}</span>{' '}
-                    and age <span className="mono">{pdb.age}</span>.
+                    and age {pdb.age}.
                 </>
             ) : (
                 'It names no PDB.'
@@ -322,34 +298,6 @@ function Summary({ image }: { image: ModuleImage }) {
     );
 }
 
-/**
- * The fields whose values are names, which read as words; every other value is a number, a version or an ID, which
- * the lists set in the code font, so that equal values look the same in every list.
- */
-const NAMES: ReadonlySet<string> = new Set([
-    'AssemblyConfiguration',
-    'AssemblyCompany',
-    'AssemblyProduct',
-    'Comments',
-    'CompanyName',
-    'FileDescription',
-    'LegalCopyright',
-    'LegalTrademarks',
-    'PrivateBuild',
-    'ProductName',
-    'SpecialBuild',
-]);
-
-function Value({ text, id }: { text: string; id: boolean }) {
-    return id ? (
-        <span className="mono">
-            <Breakable text={text} />
-        </span>
-    ) : (
-        <Breakable text={text} />
-    );
-}
-
 function Row({ name, children }: { name: string; children: ReactNode }) {
     return (
         <>
@@ -366,7 +314,7 @@ const flagList = (flags: readonly string[]): ReactNode =>
 function Fields({ image, name }: { image: ModuleImage; name: string }) {
     const { headers, clr, readyToRun, assembly, version } = image;
     return (
-        <div className="image-fields">
+        <>
             {headers !== null && (
                 <>
                     <h4>PE headers</h4>
@@ -386,9 +334,7 @@ function Fields({ image, name }: { image: ModuleImage; name: string }) {
                             <span className="mono">{headers.subsystem}</span>
                         </Row>
                         <Row name="DllCharacteristics">{flagList(headers.dllCharacteristics)}</Row>
-                        <Row name="Linker">
-                            <span className="mono">{headers.linkerVersion}</span>
-                        </Row>
+                        <Row name="Linker">{headers.linkerVersion}</Row>
                         <Row name="ImageBase">
                             <span className="mono">{headers.headerImageBase}</span>
                         </Row>
@@ -439,13 +385,9 @@ function Fields({ image, name }: { image: ModuleImage; name: string }) {
                 <>
                     <h4>CLI header</h4>
                     <dl className="facts">
-                        <Row name="Runtime version">
-                            <span className="mono">{clr.headerVersion}</span>
-                        </Row>
+                        <Row name="Runtime version">{clr.headerVersion}</Row>
                         <Row name="Flags">{flagList(clr.flags)}</Row>
-                        <Row name="Metadata version">
-                            {clr.metadataVersion === null ? <span className="mute">not read</span> : <span className="mono">{clr.metadataVersion}</span>}
-                        </Row>
+                        <Row name="Metadata version">{clr.metadataVersion ?? <span className="mute">not read</span>}</Row>
                         {clr.entryPointToken !== null && (
                             <Row name="EntryPointToken">
                                 <span className="mono">{clr.entryPointToken}</span>
@@ -463,9 +405,7 @@ function Fields({ image, name }: { image: ModuleImage; name: string }) {
                     <h4>ReadyToRun header</h4>
                     <dl className="facts">
                         <Row name="Version">
-                            <span className="mono">
-                                {readyToRun.majorVersion}.{readyToRun.minorVersion}
-                            </span>
+                            {readyToRun.majorVersion}.{readyToRun.minorVersion}
                         </Row>
                         <Row name="Flags">{flagList(readyToRun.flags)}</Row>
                         {readyToRun.compiler !== null && <Row name="Compiler">{readyToRun.compiler}</Row>}
@@ -504,7 +444,9 @@ function Fields({ image, name }: { image: ModuleImage; name: string }) {
                             ([name, value]) =>
                                 value !== null && (
                                     <Row key={name} name={name}>
-                                        <Value text={value} id={!NAMES.has(name)} />
+                                        <span className="mono">
+                                            <Breakable text={value} />
+                                        </span>
                                     </Row>
                                 ),
                         )}
@@ -593,12 +535,8 @@ function Fields({ image, name }: { image: ModuleImage; name: string }) {
                 <>
                     <h4>Version resource</h4>
                     <dl className="facts">
-                        <Row name="FILEVERSION">
-                            <span className="mono">{version.fileVersion}</span>
-                        </Row>
-                        <Row name="PRODUCTVERSION">
-                            <span className="mono">{version.productVersion}</span>
-                        </Row>
+                        <Row name="FILEVERSION">{version.fileVersion}</Row>
+                        <Row name="PRODUCTVERSION">{version.productVersion}</Row>
                         <Row name="FILEFLAGS">{flagList(version.fileFlags)}</Row>
                         {version.language !== null && (
                             <Row name="String table">
@@ -607,7 +545,7 @@ function Fields({ image, name }: { image: ModuleImage; name: string }) {
                         )}
                         {version.strings.map((s) => (
                             <Row key={s.key} name={s.key}>
-                                <Value text={s.value} id={!NAMES.has(s.key)} />
+                                <Breakable text={s.value} />
                             </Row>
                         ))}
                     </dl>
@@ -618,7 +556,7 @@ function Fields({ image, name }: { image: ModuleImage; name: string }) {
                 <span className="mono nowrap">lmv m name</span> its version resource. From a saved file,{' '}
                 <span className="mono nowrap">dumpbin /headers /imports /exports</span> and <span className="mono nowrap">corflags</span> read the same fields.
             </p>
-        </div>
+        </>
     );
 }
 

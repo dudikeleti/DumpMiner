@@ -498,19 +498,11 @@
                         "string",
                         "null"
                       ]
-                    },
-                    "exactText": {
-                      "description": "The inserted text with each size it states to the byte, as SOS prints sizes, for a viewer that shows sizes so; null when it states no size.",
-                      "type": [
-                        "string",
-                        "null"
-                      ]
                     }
                   },
                   "required": [
                     "text",
-                    "evidenceId",
-                    "exactText"
+                    "evidenceId"
                   ]
                 }
               }
@@ -1403,36 +1395,6 @@
                     "type"
                   ]
                 }
-              },
-              "allocations": {
-                "description": "The allocations of native memory the counter counts, the first 20 by address; null when it counts no allocations.",
-                "type": [
-                  "array",
-                  "null"
-                ],
-                "items": {
-                  "description": "An allocation of native memory, as the allocator that made it laid it out.",
-                  "type": "object",
-                  "properties": {
-                    "start": {
-                      "description": "Where the allocation starts, with the allocator's header for it, such as glibc's chunk header.",
-                      "type": "string"
-                    },
-                    "address": {
-                      "description": "The address the allocator handed out to the program, past its header: what the program got from malloc or HeapAlloc and frees it with. The same as Start for address space with no header.",
-                      "type": "string"
-                    },
-                    "sizeBytes": {
-                      "description": "The bytes the allocation spans from Start, as the allocator mapped or committed them.",
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "start",
-                    "address",
-                    "sizeBytes"
-                  ]
-                }
               }
             },
             "required": [
@@ -1442,8 +1404,7 @@
               "value",
               "unit",
               "exactTitle",
-              "objects",
-              "allocations"
+              "objects"
             ]
           },
           {
@@ -2046,11 +2007,36 @@
                     ]
                   },
                   "function": {
-                    "description": "The function that holds it, as the module exports it; null when the module exports none that holds the instruction, or no file of the module was read.",
+                    "description": "The function that holds it, from the module's symbol table, debug file, PDB or exports; null when none of them names a function that holds the instruction, or no file of the module was read.",
                     "type": [
                       "string",
                       "null"
                     ]
+                  },
+                  "symbolFrom": {
+                    "description": "Where function's name comes from, as a stack frame's symbolFrom says it; null when function is, and in reports of an earlier version.",
+                    "oneOf": [
+                      {
+                        "const": "exports",
+                        "description": "The functions the module exports for other modules to call, which it keeps in memory."
+                      },
+                      {
+                        "const": "symbol-table",
+                        "description": "The full symbol table of the module's own file, which names its functions that are not exported too."
+                      },
+                      {
+                        "const": "debug-file",
+                        "description": "The separate debug file of the module's build, which keeps the symbol table that was stripped from the module's file: found by its GNU build ID or the name the module's file records, on this machine or in the symbol cache."
+                      },
+                      {
+                        "const": "pdb",
+                        "description": "The module's PDB, the file of debug information that its build wrote for it: the functions its compiler described, with their sizes, or in a PDB stripped of them, as symbol servers publish most, its public symbols."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
                   },
                   "offset": {
                     "description": "The instruction's offset in function, or in the module when function is null; null when module is.",
@@ -2068,6 +2054,7 @@
                   "address",
                   "module",
                   "function",
+                  "symbolFrom",
                   "offset",
                   "inRuntime"
                 ]

@@ -194,7 +194,7 @@ internal sealed class ExceptionStormRule : IRule
                 new MessageArgument { Text = Count(dropped.Count), EvidenceId = droppedId },
                 new MessageArgument { Text = site.Type, EvidenceId = sampleId },
                 new MessageArgument { Text = site.Method, EvidenceId = sampleId },
-                new MessageArgument { Text = Bytes(allocated / dropped.Count), ExactText = ExactBytes(allocated / dropped.Count), EvidenceId = allocatedId },
+                new MessageArgument { Text = Bytes(allocated / dropped.Count), EvidenceId = allocatedId },
             ],
             subjects: [Subject.Type(site.Type), Subject.Method(site.Method)],
             evidenceIds: [droppedId, referencedId, allocatedId, sampleId, .. throwing.Select(t => context.AddEvidence(t.Exception)), .. StackGapEvidence(context, heap)],

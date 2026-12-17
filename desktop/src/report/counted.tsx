@@ -1,8 +1,7 @@
 import type { AnalysisReport } from '../host/protocol';
-import { useExpert } from '../app/expert';
-import { heapListPlace, memoryPlace, threadsListPlace, type Place } from '../explore/places';
-import { ObjectLink, PlaceLink } from '../explore/links';
-import { bytes, count, exactBytes } from './format';
+import { heapListPlace, threadsListPlace, type Place } from '../explore/places';
+import { ObjectLink } from '../explore/links';
+import { count } from './format';
 import { TypeName } from './names';
 
 type Counter = Extract<AnalysisReport['evidence'][string], { kind: 'counter' }>;
@@ -86,82 +85,17 @@ const LEADS: Readonly<Partial<Record<string, CounterLead>>> = {
     'native-memory-held-by-type': NATIVE,
 };
 
-const ALLOCATIONS_NOTE =
-    "dotnet-dump runs db and dq as written; WinDbg and cdb take db <address> L40 and dq <start> L2. glibc's header records the chunk's size with 2 added, the flag of a chunk it mapped by itself; a Windows heap's large block records the bytes committed for it at +0x20.";
+/** Where the explorer lists what a counter counts; undefined for a counter it has no list for. */
+export const leadOf = (counter: Counter): CounterLead | undefined => LEADS[counter.name];
 
-/**
- * Where the explorer lists what a counter counts; undefined for a counter it has no list for. A counter of native
- * allocations leads to the process's memory, and its SOS commands read the first allocation, which maddress does not list.
- */
-export const leadOf = (counter: Counter): CounterLead | undefined =>
-    (counter.allocations?.length ?? 0) > 0 ? { ...NATIVE, sos: [], note: ALLOCATIONS_NOTE } : LEADS[counter.name];
-
-/**
- * The SOS commands that show what a counter counts: its list's command, then the first object it names; for allocations
- * of native memory, which maddress does not list, the bytes of the first one and the allocator's header in front of it.
- */
+/** The SOS commands that show what a counter counts: its list's command, then the first object it names. */
 export function counterSos(counter: Counter): string[] {
-    const allocation = counter.allocations?.[0];
-    if (allocation !== undefined) {
-        return [`db -c 64 ${allocation.address}`, ...(allocation.start === allocation.address ? [] : [`dq -c 2 ${allocation.start}`])];
-    }
-
     const first = counter.objects?.[0];
     return [...(leadOf(counter)?.sos ?? []), ...(first === undefined ? [] : [`dumpobj ${first.address}`])];
 }
 
-/** The most allocations a counter lists, as the engine keeps them. */
-const MAX_ALLOCATIONS = 20;
-
-/**
- * The allocations of native memory a counter counts, the first ones by address: each the address the program got from
- * the allocator, which opens the memory from the allocator's header in front of it.
- */
-function CountedAllocations({ counter }: { counter: Counter }) {
-    const expert = useExpert();
-    const allocations = counter.allocations ?? [];
-    if (allocations.length === 0) {
-        return null;
-    }
-
-    // A counter of allocations counts them; another, such as one of bytes, lists at most the first ones.
-    const total = counter.unit === 'count' ? counter.value : undefined;
-    const which =
-        total !== undefined && allocations.length < total
-            ? `The first ${count(allocations.length)} of the ${count(total)} by address`
-            : total === undefined && allocations.length >= MAX_ALLOCATIONS
-              ? `The first ${count(allocations.length)} by address`
-              : allocations.length === 1
-                ? 'The allocation'
-                : `All ${count(allocations.length)}`;
-    return (
-        <>
-            <p>{which}, each at the address the program got from the allocator. Each opens the memory from the allocator's header in front of it.</p>
-            <ul className="plain value-grid">
-                {allocations.map((a) => (
-                    <li key={a.start}>
-                        <PlaceLink to={memoryPlace(a.start)}>{a.address}</PlaceLink>
-                        <span className="small mute">
-                            {' '}
-                            {expert ? exactBytes(a.sizeBytes) : bytes(a.sizeBytes)}
-                            {expert && a.start !== a.address ? `, from ${a.start}` : ''}
-                        </span>
-                    </li>
-                ))}
-            </ul>
-        </>
-    );
-}
-
-/** What a counter counts, the first ones by address: its objects, each a link to its object, or its native allocations. */
-export const CountedObjects = ({ counter }: { counter: Counter }) => (
-    <>
-        <Objects counter={counter} />
-        <CountedAllocations counter={counter} />
-    </>
-);
-
-function Objects({ counter }: { counter: Counter }) {
+/** The objects a counter counts, the first ones by address, each a link to its object. */
+export function CountedObjects({ counter }: { counter: Counter }) {
     const objects = counter.objects ?? [];
     if (objects.length === 0) {
         return null;

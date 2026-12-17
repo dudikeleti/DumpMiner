@@ -217,9 +217,7 @@ public sealed partial class ModuleExtractor
             return image;
         }
 
-        // Missing says what the dump lacks of an image read from the dump; of one read from a file, only this note does.
-        string lacks = $"The dump lacks {InWords([.. image.Missing.Select(PartName)])}.";
-        var notes = new List<string>();
+        var notes = new List<string> { $"The dump lacks {InWords([.. image.Missing.Select(PartName)])}." };
         (int timeStamp, int imageSize) = build ?? (candidate.TimeStamp, candidate.ImageSize);
         if (timeStamp == 0 || imageSize == 0)
         {
@@ -229,7 +227,7 @@ public sealed partial class ModuleExtractor
         {
             try
             {
-                return ModuleImageReader.FromFile(file.Path, file.Source, module.ImageBase, [lacks, .. notes]);
+                return ModuleImageReader.FromFile(file.Path, file.Source, module.ImageBase, [.. notes, $"Read from {file.Path}, which has the same build."]);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

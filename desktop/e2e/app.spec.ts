@@ -1294,7 +1294,7 @@ test.describe('on the corpus', () => {
         await native.click();
         await expect(native).toHaveAttribute('aria-expanded', 'true');
         await expect(stored.locator(`#${(await native.getAttribute('aria-controls')) ?? ''}`)).toContainText(
-            "What is left of the committed memory once the GC's memory, the runtime's heaps, thread stacks, images and mapped files took their parts.",
+            "What is left of the committed memory once every other category, in the legend's order, took its part.",
         );
         const heap = stored.getByRole('button', { name: '.NET objects (the managed heap)', exact: true });
         await heap.click();

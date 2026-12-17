@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { LockReport, StackFrame, StackReport, StackRoot, ThreadDetails } from '../host/protocol';
+import { symbolFromWords } from './native-names';
 import { csharpNames, isUserFrame, plural, type Names } from '../report/format';
 import { useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
@@ -89,7 +90,11 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                     </>
                 )}
                 {frames.items.some((f) => f.kind === 'native') && (
-                    <> A native frame names its module and, where the module exports it, its function; names from debug symbols are not read.</>
+                    <>
+                        {' '}
+                        A native frame names its module and the function that holds it, from the module’s symbol table, debug file, PDB or exports; each frame
+                        says which in the Expert view.
+                    </>
                 )}
             </p>
             {expert && report.threadDetails !== null && <ThreadFacts details={report.threadDetails} />}
@@ -386,19 +391,7 @@ export function foundByWords(source: string): string {
     return Object.hasOwn(FOUND_BY, source) ? FOUND_BY[source as NativeFrameSource] : 'found by native unwinding';
 }
 
-type NativeSymbolSource = NonNullable<StackFrame['symbolFrom']>;
-
-const SYMBOL_FROM: Record<NativeSymbolSource, string> = {
-    exports: 'named by the functions its module exports',
-    'symbol-table': 'named by its module’s symbol table',
-    'debug-file': 'named by its module’s debug file',
-    pdb: 'named by its module’s PDB',
-};
-
-/** Where a native frame's function name comes from, for the expert view; a value from a newer engine gets a plain phrase. */
-export function symbolFromWords(source: string): string {
-    return Object.hasOwn(SYMBOL_FROM, source) ? SYMBOL_FROM[source as NativeSymbolSource] : 'named by its module’s symbols';
-}
+export { symbolFromWords };
 
 const UNWIND_NOTES: Record<UnwindNote, string> = {
     'image-not-found': 'its module is not in the dump and no file of the same build was found, so its unwind information was not read',

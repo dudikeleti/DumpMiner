@@ -365,33 +365,6 @@ describe('Report', () => {
         }
     });
 
-    it('gives the sizes of an argument to the byte in the expert view as the engine wrote them, also where the evidence it cites counts something else', () => {
-        const report = sample();
-        const [, holds] = report.findings;
-        if (holds === undefined) {
-            throw new Error('The golden report changed: it has fewer than two findings.');
-        }
-
-        // E1 counts no bytes, so only the engine's own exact text can say this size to the byte.
-        Object.assign(holds, {
-            message: {
-                text: 'Nothing points to 64 allocations of 4.0 MiB.',
-                template: 'Nothing points to {0}.',
-                arguments: [{ text: '64 allocations of 4.0 MiB', evidenceId: 'E1', exactText: '64 allocations of 4,194,304 bytes' }],
-            },
-        });
-        const sentence = () => textOf(renderToStaticMarkup(<Message report={report} finding={holds} onOpen={() => undefined} />));
-        expect(sentence()).toBe('Nothing points to 64 allocations of 4.0 MiB.');
-        expect(findingText(report, holds, false)).toBe('Nothing points to 64 allocations of 4.0 MiB.');
-        setExpert(true);
-        try {
-            expect(sentence()).toBe('Nothing points to 64 allocations of 4,194,304 bytes.');
-            expect(findingText(report, holds, true)).toBe('Nothing points to 64 allocations of 4,194,304 bytes.');
-        } finally {
-            setExpert(false);
-        }
-    });
-
     it('gives one finding and its evidence one form per view: the checks list, the evidence titles and lines say the sizes as the sentence does', () => {
         const report = sample();
         const [, holds] = report.findings;

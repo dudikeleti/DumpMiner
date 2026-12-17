@@ -164,13 +164,15 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
     const libraries = report.nativeLibraries;
     const librariesShown = libraries.filter((l) => l.name === focus || moduleMatches(l, filter));
     // Mach-O images on macOS, ELF files on Linux: one dump holds one kind.
-    const libraryFiles = libraries[0]?.format === 'mach-o' ? 'Mach-O images (.dylib)' : 'ELF files (.so)';
+    const libraryFiles =
+        libraries[0]?.format === 'mach-o' ? 'Mach-O images: the executable and its .dylib libraries' : 'ELF files: the executable and its .so libraries';
     const focusedLibrary = shown.some((m) => m.name === focus) ? null : focus;
     return (
         <>
             <p>
-                {plural(report.modules.length, 'module')} loaded: {plural(managed, '.NET assembly', '.NET assemblies')}
-                {native > 0 && ` and ${plural(native, 'native DLL')}`}.{' '}
+                {plural(report.modules.length + libraries.length, 'module')} loaded: {plural(managed, '.NET assembly', '.NET assemblies')}
+                {native > 0 && ` and ${plural(native, 'native DLL')}`}
+                {libraries.length > 0 && ` and ${plural(libraries.length, 'native library', 'native libraries')}`}.{' '}
                 {own.module !== undefined && (
                     <>
                         Your program is <span className="mono">{own.module.name}</span>. <Beside modules={besideIt} />
@@ -180,7 +182,7 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                 <span className="small mute">
                     {libraries.length === 0
                         ? 'The list holds .NET assemblies, and on Windows native DLLs too.'
-                        : `The list holds .NET assemblies. The ${plural(libraries.length, 'native library', 'native libraries')}, ${libraryFiles}, are in their own list, below.`}
+                        : 'The list holds .NET assemblies; the native libraries are in their own list, below it.'}
                 </span>
             </p>
             {report.modulesWithoutImage.length > 0 && (
@@ -246,16 +248,12 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                                 <Breakable text={m.path ?? 'no path: loaded from bytes'} />
                                             </span>
                                             <span className="small module-actions">
-                                                {/* It opens in place, so it is a twisty that turns, as every disclosure is, not a link. */}
                                                 <Button
-                                                    className="react-aria-Button link toggle"
+                                                    className="react-aria-Button link"
                                                     aria-expanded={opened.has(m.imageBase)}
                                                     {...(opened.has(m.imageBase) ? { 'aria-controls': imageRowId(m) } : {})}
                                                     onPress={() => toggle(m.imageBase)}
                                                 >
-                                                    <span className="twisty" aria-hidden="true">
-                                                        ▸
-                                                    </span>{' '}
                                                     About its file
                                                 </Button>
                                                 {m.inRuntimeList && <PlaceLink to={metadataPlace(m.name)}>Its types</PlaceLink>}
@@ -306,6 +304,7 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                 </p>
             )}
             {expert && <Sos commands={native > 0 || libraries.length > 0 ? ['clrmodules -v', 'lm'] : ['clrmodules -v']} />}
+            {librariesShown.length > 0 && <NativeLibraries libraries={librariesShown} files={libraryFiles} focus={focusedLibrary} focused={focused} />}
             <SaveModules
                 // What was written belongs to the modules chosen then: another choice starts with no result shown.
                 key={chosen?.imageBase ?? (filter.trim() === '' ? 'all' : `shown:${shown.map((m) => m.imageBase).join(' ')}`)}
@@ -315,7 +314,6 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                 onAll={() => setChosen(null)}
                 heading={saveHeading}
             />
-            {librariesShown.length > 0 && <NativeLibraries libraries={librariesShown} files={libraryFiles} focus={focusedLibrary} focused={focused} />}
         </>
     );
 }
@@ -346,13 +344,13 @@ function NativeLibraries({
                 files cannot be saved here.{' '}
                 <span className="small mute">
                     .NET&apos;s own libraries record their version in the file, read from the dump or, where the dump lacks it, from the same build&apos;s file
-                    on this machine; other libraries record none.{' '}
+                    on this machine; DumpMiner reads no version of other libraries.{' '}
                     {expert
                         ? 'The build ID names the exact build: debuggers and symbol servers look files up by it.'
                         : 'The Expert view shows the build ID, which names the exact build.'}
                 </span>
             </p>
-            <div className="table-wrap" role="region" aria-labelledby="native-libraries" tabIndex={0}>
+            <div className="table-wrap">
                 <table className="changes explore-table native-libraries">
                     <thead>
                         <tr>
@@ -387,7 +385,7 @@ function NativeLibraries({
                                         </span>
                                     )}
                                 </th>
-                                <td className={l.version === null ? 'mute' : 'mono'}>{l.version ?? 'unknown'}</td>
+                                <td className={l.version === null ? 'mute' : 'mono'}>{l.version ?? 'not read'}</td>
                                 <td className={expert ? 'num mono small' : 'num'}>{expert ? hex(l.sizeBytes) : bytes(l.sizeBytes)}</td>
                                 {expert && (
                                     <>
@@ -402,6 +400,12 @@ function NativeLibraries({
                     </tbody>
                 </table>
             </div>
+            {expert && (
+                <p className="small mute">
+                    Size is the span of the library&apos;s loadable segments in memory, from its ImageBase, the zero-filled .bss at the end included;{' '}
+                    <span className="mono">lm</span> prints the size of the file&apos;s mappings, which can leave the .bss out.
+                </p>
+            )}
         </section>
     );
 }

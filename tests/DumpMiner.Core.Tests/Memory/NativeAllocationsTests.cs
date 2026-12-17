@@ -247,9 +247,7 @@ public sealed class NativeAllocationsTests
         Assert.Equal((ulong)memory.Length, scan.ScannedBytes);
         // Nothing points into the arena or the address space either, but only what an allocator handed out is lost.
         Assert.Equal([0, 1, 1, 0, 0], scan.References.Select(static r => r.Words));
-        (IReadOnlyList<NativeAllocation> lost, ulong bytes, string text, string? exactText) = NativeMemoryRule.LostAllocations(scan);
-        Assert.Equal([allocations[0]], lost);
-        Assert.Equal((0x1000UL, "1 allocation of 4.0 KiB", "1 allocation of 4,096 bytes"), (bytes, text, exactText));
+        Assert.Equal((0x1000UL, 1, "1 allocation of 4.0 KiB"), NativeMemoryRule.LostAllocations(scan));
     }
 
     [Fact]

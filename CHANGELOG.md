@@ -43,10 +43,9 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
 - The JSON of `object` gives an array's element method table and where each
   struct element is held, as `dumparray` prints them, and the expert view offers
   `dumpvc` with them. The JSON of `diff` also gives its verdict with exact byte
-  counts (`exactText`), which the expert view shows. A rule's sentences, the
-  arguments of a finding's message and the titles of its counters give their
-  sizes to the byte too (`exactMessage`, `exactText`, `exactTitle`), so the
-  expert view states every size of the report in one form.
+  counts (`exactText`), which the expert view shows. A rule's sentences and
+  the titles of its counters give their sizes to the byte too (`exactMessage`,
+  `exactTitle`), so the expert view states every size of the report in one form.
 - An object's memory layout: the JSON of `object` and MCP's `get_object` say
   where each part of the object lies, from the header word in front of it, with
   its bytes (withheld from MCP unless it includes object contents), and the
@@ -73,9 +72,7 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     them share, names the allocations nothing points to the start of, from a
     scan of all the memory the dump holds and every thread's registers, as a
     leak checker does, and names the types of the managed objects that hold
-    pointers to them. The evidence lists the first 20 of those allocations by
-    address, each with its header's address and its size, to open in the
-    memory view or read with `db`.
+    pointers to them.
   - Crashes: fatal error (DM0013), a stack overflow, a call to
     `Environment.FailFast` or a crash in native code. A native crash names the
     address the faulting instruction accessed and why it could not (from a
@@ -90,11 +87,12 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   full symbol table or its separate debug file (found by build ID, by
   `.gnu_debuglink`, next to the module or in the symbol cache), by a Windows
   module's PDB (its procedures, or its public symbols), else by the module's
-  exports; `symbolFrom` says which. For a .NET runtime's own ELF modules, the
-  parts of the debug file that name functions (about 2 MB of libcoreclr.so's
-  130 MB) are downloaded from the symbol servers unless `--offline`. C++ names
-  are decoded, as `WKS::gc_heap::mark_object_simple`. AI help hides a native
-  function name that reads as a sentence, as it hides other names from the dump.
+  exports; `symbolFrom` says which, for a frame and for where a crash faulted.
+  For a .NET runtime's own ELF modules, the parts of the debug file that name
+  functions (about 2 MB of libcoreclr.so's 130 MB) are downloaded from the
+  symbol servers unless `--offline`. C++ names are decoded, as
+  `WKS::gc_heap::mark_object_simple`. AI help hides a native function name
+  that reads as a sentence, as it hides other names from the dump.
   In a Linux core, frames in the dynamic loader (`ld-linux-x86-64.so.2`), which
   ClrMD does not list, are named too, so a thread inside `dlopen`, such as one
   running a library's initializer, shows the whole call.

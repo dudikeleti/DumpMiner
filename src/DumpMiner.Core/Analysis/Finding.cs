@@ -192,12 +192,6 @@ public sealed record MessageArgument
 
     /// <summary>Evidence that shows this value, so a viewer can open it from the sentence; null when there is none.</summary>
     public string? EvidenceId { get; init; }
-
-    /// <summary>
-    /// The inserted text with each size it states to the byte, as SOS prints sizes, for a viewer that shows sizes so;
-    /// null when it states no size.
-    /// </summary>
-    public string? ExactText { get; init; }
 }
 
 /// <summary>A machine-readable reference to something a finding is about.</summary>
