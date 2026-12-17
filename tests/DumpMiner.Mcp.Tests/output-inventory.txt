@@ -27,6 +27,7 @@ ArrayElement.kind                        generated
 ArrayElement.objectType                  dump-name
 ArrayElement.structNote                  generated
 ArrayElement.value                       dump-name        # the elements of arrays of numbers, characters and Booleans are withheld like dump-contents
+ArrayElements.elementMethodTable         dump-name
 ArrayElements.elementType                dump-name
 ArrayElements.skip                       generated
 ArrayElements.total                      dump-name
@@ -158,6 +159,7 @@ DiffDumpView.reasonCode                  generated
 DiffDumpView.unscannedStacks             generated
 DiffThresholds.minBytes                  generated
 DiffThresholds.minCount                  generated
+DiffVerdict.exactText                    generated-text
 DiffVerdict.kind                         generated
 DiffVerdict.text                         generated-text
 DiffView.sameProcess                     generated
