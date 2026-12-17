@@ -95,20 +95,20 @@ describe('progress', () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(100_000);
         const text = textOf(renderToStaticMarkup(<Elapsed state={state({ started: 28_000, checkStarted: 55_000 })} catalog={catalog} />));
-        expect(text).toBe(`Running for 1 min 12 s. Now: ${catalog.rules[0]?.title ?? ''}, for 45 s.`);
+        expect(text).toBe(`Running for 1\u00a0min 12\u00a0s. Now: ${catalog.rules[0]?.title ?? ''}, for 45\u00a0s.`);
         expect(textOf(renderToStaticMarkup(<Elapsed state={state({ phase: 'opening', started: 97_500, checkStarted: null })} catalog={catalog} />))).toBe(
-            'Opening for 2 s.',
+            'Opening for 2\u00a0s.',
         );
     });
 
     it('counts seconds, then minutes, then hours', () => {
         expect([elapsed(0), elapsed(59_999), elapsed(60_000), elapsed(3_599_000), elapsed(3_600_000), elapsed(7_500_000)]).toEqual([
-            '0 s',
-            '59 s',
-            '1 min 0 s',
-            '59 min 59 s',
-            '1 h 0 min',
-            '2 h 5 min',
+            '0\u00a0s',
+            '59\u00a0s',
+            '1\u00a0min 0\u00a0s',
+            '59\u00a0min 59\u00a0s',
+            '1\u00a0h 0\u00a0min',
+            '2\u00a0h 5\u00a0min',
         ]);
     });
 });

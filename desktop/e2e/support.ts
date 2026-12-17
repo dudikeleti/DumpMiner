@@ -45,6 +45,28 @@ export function expectHost(): void {
 async function checkWithAxe(page: Page): Promise<void> {
     const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+    await expectWholeNames(page);
+}
+
+// A .NET name read in pieces, as Chrome names System.<wbr>String when the break point is in the accessibility tree.
+const NAME_IN_PIECES = /\b(?:System|Microsoft|DumpMiner)\.\s+[A-Z]/u;
+
+/**
+ * Checks that the names Chrome gives assistive technology keep .NET names whole. Playwright computes names on its own and
+ * does not read a line break into them, so this asks Chrome for its accessibility tree.
+ */
+async function expectWholeNames(page: Page): Promise<void> {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+        const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+        const names = nodes.map((node) => {
+            const name: unknown = node.name?.value;
+            return typeof name === 'string' ? name : '';
+        });
+        expect(names.filter((name) => NAME_IN_PIECES.test(name))).toEqual([]);
+    } finally {
+        await cdp.detach();
+    }
 }
 
 export async function expectAccessible(page: Page): Promise<void> {

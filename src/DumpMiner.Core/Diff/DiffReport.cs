@@ -78,6 +78,12 @@ public sealed record DiffVerdict
 
     /// <summary>The conclusion as a sentence, with the evidence it rests on.</summary>
     public required string Text { get; init; }
+
+    /// <summary>
+    /// The same sentence with each size as an exact number of bytes, such as 16,864,768 bytes for 16.1 MiB, for a viewer
+    /// that shows sizes as SOS prints them; null when the sentence gives no size.
+    /// </summary>
+    public string? ExactText { get; init; }
 }
 
 /// <summary>What a diff concluded.</summary>

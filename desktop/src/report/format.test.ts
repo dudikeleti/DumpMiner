@@ -30,14 +30,14 @@ describe('format', () => {
     });
 
     it('scales sizes in powers of 1024', () => {
-        expect(bytes(1023)).toBe('1,023 bytes');
-        expect(bytes(1536)).toBe('1.5 KiB');
-        expect(bytes(64 * 1024 * 1024)).toBe('64.0 MiB');
+        expect(bytes(1023)).toBe('1,023\u00a0bytes');
+        expect(bytes(1536)).toBe('1.5\u00a0KiB');
+        expect(bytes(64 * 1024 * 1024)).toBe('64.0\u00a0MiB');
     });
 
     it('shows short times in milliseconds and long ones in seconds', () => {
-        expect(duration(12.4)).toBe('12 ms');
-        expect(duration(1250)).toBe('1.3 s');
+        expect(duration(12.4)).toBe('12\u00a0ms');
+        expect(duration(1250)).toBe('1.3\u00a0s');
     });
 
     it('splits names only on dots outside generic arguments', () => {

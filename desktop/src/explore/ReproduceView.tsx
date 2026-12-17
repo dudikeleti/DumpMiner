@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'react-aria-components';
+import { useExpert } from '../app/expert';
 import { HostError } from '../host/client';
 import type { ReproducedFrame, ReproduceReport } from '../host/protocol';
 import { plural } from '../report/format';
@@ -164,6 +165,7 @@ export function Reproduction({ report }: { report: ReproduceReport }) {
 }
 
 function FrameItem({ frame, sharedReason }: { frame: ReproducedFrame; sharedReason: string | null }) {
+    const expert = useExpert();
     const { method } = frame;
     const args = frame.arguments;
     return (
@@ -181,9 +183,12 @@ function FrameItem({ frame, sharedReason }: { frame: ReproducedFrame; sharedReas
                 )}
                 {method.module !== null && <span className="small mute"> {method.module}</span>}
             </div>
-            <div className="small">
-                {frame.ilOffset === null ? 'At an IL offset that is not known.' : `At ${ilLabel(frame.ilOffset)}.`} {tierWords(frame)}
-            </div>
+            {/* Where the frame is in its IL and the tier of its code are for the expert: a missing argument's reason says when optimized code is why. */}
+            {expert && (
+                <div className="small">
+                    {frame.ilOffset === null ? 'At an IL offset that is not known.' : `At ${ilLabel(frame.ilOffset)}.`} {tierWords(frame)}
+                </div>
+            )}
             <div className="small">
                 {args === null ? (
                     'Its arguments were not read.'

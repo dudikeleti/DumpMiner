@@ -157,6 +157,56 @@ public sealed class ThreadPoolStateTests
 
         Assert.Equal(entry, Assert.Single(WorkItemCallback.Listed(session, runtime, type, [Slot(type.Module.Address)]), m => m.Unread?.MetadataToken == declared.Unread.MetadataToken).Entry);
         Assert.Equal(0UL, Assert.Single(WorkItemCallback.Listed(session, runtime, type, [Slot(runtime.BaseClassLibrary.Address)]), m => m.Unread?.MetadataToken == declared.Unread.MetadataToken).Entry);
+
+        // Where the runtime gives no module, as for a method it cannot describe, the module's map of its definitions decides.
+        DacSlot Described(ulong methodDesc) => new(0, entry, methodDesc, DacJitKind.Unknown, 0, null, token, 0);
+        Assert.Equal(0UL, Assert.Single(WorkItemCallback.Listed(session, runtime, type, [Described(8)]), m => m.Unread?.MetadataToken == declared.Unread.MetadataToken).Entry);
+        if (session.Dac.MappedMethodDesc(type.Module.Address, token) is not 0 and var mapped)
+        {
+            Assert.Single(WorkItemCallback.Listed(session, runtime, type, [Described(mapped)]), m => m.Entry == entry);
+        }
+    }
+
+    /// <summary>
+    /// The runtime describes no method that ClrMD cannot read, as one that never ran, and gives no module for it. Its slot
+    /// still names it from the metadata of the type that declares it, with the address the slot keeps: the one a delegate
+    /// that calls the method holds. The runtime's own name of the method says which type declares it.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_slot_clrmd_cannot_read_keeps_its_address_when_its_type_declares_the_method(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipWhen(corpusCase.IsNetFramework, "The library of .NET Framework lists slots by number, without tokens.");
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        Assert.SkipWhen(session.Dac is null, $"The runtime's library of {id} is not loaded.");
+
+        int compared = 0;
+        foreach (ClrType type in runtime.Heap.EnumerateObjects().Select(o => o.Type).OfType<ClrType>().DistinctBy(t => t.MethodTable))
+        {
+            if (type.Name is not { } name || session.Dac.SlotsOf(type.MethodTable, type.Methods.Length) is not { } slots)
+            {
+                continue;
+            }
+
+            DacSlot[] unread = [.. slots.Where(s => s.Entry != 0 && s.MethodDesc != 0 && s.Name?.StartsWith($"{name}.", StringComparison.Ordinal) == true && runtime.GetMethodByHandle(s.MethodDesc) is null)];
+            if (unread.Length == 0)
+            {
+                continue;
+            }
+
+            TypeMethod[] listed = [.. WorkItemCallback.Listed(session, runtime, type, slots)];
+            foreach (DacSlot slot in unread)
+            {
+                Assert.True(
+                    listed.Any(m => m.Entry == slot.Entry && m.Unread?.MethodDesc == Hex.Address(slot.MethodDesc) && slot.Name!.StartsWith($"{name}.{m.Name}(", StringComparison.Ordinal)),
+                    $"{slot.Name}: the list of {name} keeps no entry 0x{slot.Entry:x} for its method 0x{slot.MethodDesc:x} (token {slot.Token:x8}, module 0x{slot.Module:x}).");
+                compared++;
+            }
+        }
+
+        Assert.SkipWhen(compared == 0, $"ClrMD reads the method of every slot of the types on the heap of {id}.");
     }
 
     [Theory]

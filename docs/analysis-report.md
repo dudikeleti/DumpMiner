@@ -393,6 +393,10 @@ installed version. In .NET, `PublishedSchema` opens them.
   as an exception a thread caught, what such a finding is, what to do about it
   and when it can be wrong, in the Markdown of `whatToDo`; `null` for other
   rules.
+- The memory report and the MCP server's `get_memory` give `nativeShare`: the
+  native memory nothing else accounts for as a share of the process's private
+  memory, as DM0200 measures both and its finding gives it; null when the report
+  is partial.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2

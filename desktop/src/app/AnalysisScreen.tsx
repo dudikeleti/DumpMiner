@@ -247,7 +247,16 @@ export function AnalysisScreen({
                   },
               ]
             : []),
-        ...(report === null ? [] : [{ id: 'ask', label: `Ask AI about ${placeWords(askPlace(place), names)}`, group: 'AI', run: () => openAsk(true) }]),
+        ...(report === null
+            ? []
+            : [
+                  {
+                      id: 'ask',
+                      label: `Ask AI about ${placeWords(askPlace(place), names)}${ai.on ? '' : ' (AI help is off)'}`,
+                      group: 'AI',
+                      run: () => openAsk(true),
+                  },
+              ]),
         { id: 'expert', label: expert ? 'Turn the expert view off' : 'Turn the expert view on', group: 'Setting', run: () => setExpert(!expert) },
         { id: 'settings', label: 'Settings', group: 'Setting', run: () => showSettings(true) },
         ...THEME_CHOICES.map((choice) => ({
@@ -309,7 +318,8 @@ export function AnalysisScreen({
                     )}
                     {state.report !== null && (
                         <ToggleButton ref={askToggle} className="react-aria-ToggleButton ask-toggle" isSelected={askOpen} onChange={openAsk}>
-                            Ask AI
+                            {/* Ask AI needs AI help, so the button says when it is off; the panel then says how to turn it on. */}
+                            {ai.on ? 'Ask AI' : 'Ask AI (off)'}
                         </ToggleButton>
                     )}
                     <Button className="react-aria-Button quiet" onPress={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">

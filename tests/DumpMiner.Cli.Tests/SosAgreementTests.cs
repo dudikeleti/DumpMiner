@@ -44,12 +44,15 @@ public sealed partial class SosAgreementTests
     // ehinfo for this many methods of the stacks per dump at most.
     private const int MaxMethods = 30;
 
+    // dumparray for this many elements of each array of structs.
+    private const int StructElements = 4;
+
     public static TheoryData<string> Cases()
     {
         var data = new TheoryData<string>();
         if (Environment.GetEnvironmentVariable("DUMPMINER_CORPUS") is { Length: > 0 } root && Directory.Exists(root))
         {
-            foreach (string dump in Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            foreach (string dump in CorpusPart.Of(Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)))
             {
                 data.Add(Path.GetFileName(Path.GetDirectoryName(dump))!);
             }
@@ -192,6 +195,31 @@ public sealed partial class SosAgreementTests
             Assert.True(
                 sosRows.Length == rows.Length && sosRows.Zip(rows).All(r => r.First.Target == r.Second.Target && (r.First.Method ?? r.Second.Method) == r.Second.Method),
                 $"{report.Target!.Address} ({report.Target.Type}): SOS printed\n{output}\nDumpMiner read\n{string.Join('\n', rows.Select(r => $"{r.Target:x16} {r.Method:x16}"))}");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Struct_arrays_have_the_element_method_table_and_addresses_dumparray_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+        // Two arrays of each struct type, such as the entries of a dictionary.
+        ObjectReport[] reports = [.. session.Runtime!.Heap.EnumerateObjects()
+            .Where(o => o is { IsValid: true, IsArray: true, Type.ComponentType: { IsValueType: true, IsEnum: false, ElementType: ClrElementType.Struct } } && o.AsArray().Length > 0)
+            .GroupBy(o => o.Type!.MethodTable)
+            .SelectMany(g => g.Take(2))
+            .Take(MaxObjects)
+            .Select(o => ObjectReport.Read(session, o.Address, new ObjectOptions { MaxElements = StructElements }, TestContext.Current.CancellationToken))];
+        Assert.NotEmpty(reports);
+        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. reports.Select(r => $"dumparray -length {StructElements} {r.Target!.Address}")]);
+
+        foreach ((ObjectReport report, string output) in reports.Zip(outputs))
+        {
+            ArrayElements elements = report.Elements!;
+            Assert.Equal(Parse(ElementMethodTableLine().Match(output).Groups[1].Value), Address(elements.ElementMethodTable!));
+            ulong[] printed = [.. ArrayElementLine().Matches(output).Select(m => Parse(m.Groups["address"].Value))];
+            Assert.Equal(printed, elements.Items.Select(e => Address(e.Address!)));
         }
     }
 
@@ -1005,6 +1033,12 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex(@"^Total\s+(\d+)", RegexOptions.Multiline)]
     private static partial Regex SyncBlockTotal();
+
+    [GeneratedRegex(@"^Element Methodtable:\s+([0-9a-fA-F]+)", RegexOptions.Multiline)]
+    private static partial Regex ElementMethodTableLine();
+
+    [GeneratedRegex(@"^\[\d+\] (?<address>[0-9a-fA-F]{16})\s*$", RegexOptions.Multiline)]
+    private static partial Regex ArrayElementLine();
 
     [GeneratedRegex(@"^MethodTable:\s+([0-9a-fA-F]+)", RegexOptions.Multiline)]
     private static partial Regex MethodTableLine();

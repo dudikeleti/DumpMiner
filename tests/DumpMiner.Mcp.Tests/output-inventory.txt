@@ -27,6 +27,7 @@ ArrayElement.kind                        generated
 ArrayElement.objectType                  dump-name
 ArrayElement.structNote                  generated
 ArrayElement.value                       dump-name        # the elements of arrays of numbers, characters and Booleans are withheld like dump-contents
+ArrayElements.elementMethodTable         dump-name
 ArrayElements.elementType                dump-name
 ArrayElements.skip                       generated
 ArrayElements.total                      dump-name
@@ -167,6 +168,7 @@ DiffDumpView.reasonCode                  generated
 DiffDumpView.unscannedStacks             generated
 DiffThresholds.minBytes                  generated
 DiffThresholds.minCount                  generated
+DiffVerdict.exactText                    generated-text
 DiffVerdict.kind                         generated
 DiffVerdict.text                         generated-text
 DiffView.sameProcess                     generated
@@ -367,6 +369,11 @@ ILToNative.end                           dump-name
 ILToNative.ilOffset                      dump-name
 ILToNative.kind                          generated
 ILToNative.start                         dump-name
+LayoutPart.count                         dump-name
+LayoutPart.field                         dump-name
+LayoutPart.kind                          generated
+LayoutPart.offset                        dump-name
+LayoutPart.size                          dump-name
 LegacyWorkRequestView.context            dump-name
 LegacyWorkRequestView.function           dump-name
 LegacyWorkRequestView.isTimerCallback    generated
@@ -574,6 +581,9 @@ NativeExceptionClause.tryStart           dump-name
 NativeInstruction.address                dump-name
 NativeInstruction.bytes                  dump-name
 NativeInstruction.text                   dump-name        # the instruction as decoded from the code bytes, with the addresses and constants the code holds
+NativeShare.nativeBytes                  generated
+NativeShare.percent                      generated
+NativeShare.privateBytes                 generated
 NextCall.arguments                       dump-name        # the agent's own arguments, and names from the dump, such as the root a what_if hint cuts
 NextCall.reason                          generated-text
 NextCall.tool                            generated
@@ -608,6 +618,10 @@ ObjectHeader.hashCode                    dump-name
 ObjectHeader.hashCodeKnown               generated
 ObjectHeader.syncBlockIndex              dump-name
 ObjectHeader.value                       dump-name
+ObjectLayout.boxed                       dump-name
+ObjectLayout.bytes                       dump-contents
+ObjectLayout.headerWord                  generated
+ObjectLayout.pointerSize                 dump-name
 ObjectListView.bytes                     generated
 ObjectListView.generation                generated
 ObjectListView.handle                    generated

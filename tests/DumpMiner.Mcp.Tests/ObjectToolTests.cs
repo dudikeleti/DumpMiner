@@ -41,8 +41,14 @@ public sealed class ObjectToolTests
         Assert.Equal(8, text.GetProperty("text").GetProperty("length").GetInt32());
         Assert.Equal(JsonValueKind.Null, text.GetProperty("text").GetProperty("value").ValueKind);
         Assert.False(text.GetProperty("text").GetProperty("truncated").GetBoolean());
-        Assert.Equal(1, text.GetProperty("redactions").GetProperty("objectContents").GetInt32());
-        Assert.Equal(0, first.GetProperty("redactions").GetProperty("objectContents").GetInt32());
+        // The string's text and its bytes in its layout; an array of structs sends its elements, and withholds only its bytes.
+        Assert.Equal(2, text.GetProperty("redactions").GetProperty("objectContents").GetInt32());
+        Assert.Equal(1, first.GetProperty("redactions").GetProperty("objectContents").GetInt32());
+        JsonElement layout = text.GetProperty("layout");
+        Assert.Equal(JsonValueKind.Null, layout.GetProperty("bytes").ValueKind);
+        Assert.Equal(
+            ["header-padding", "header-word", "method-table", "string-length", "characters", "terminator"],
+            layout.GetProperty("parts").EnumerateArray().Select(p => p.GetProperty("kind").GetString()));
 
         // A byte array's elements are withheld too, with no pages to follow.
         string session = first.GetProperty("elements").GetProperty("items")[0].GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "value").GetProperty("address").GetString()!;
@@ -52,14 +58,14 @@ public sealed class ObjectToolTests
         Assert.False(bytes.GetProperty("elements").GetProperty("truncated").GetBoolean());
         Assert.Equal((2048, false), (bytes.GetProperty("page").GetProperty("total").GetInt32(), bytes.GetProperty("page").GetProperty("truncated").GetBoolean()));
         Assert.Empty(bytes.GetProperty("next").EnumerateArray());
-        Assert.Equal(1, bytes.GetProperty("redactions").GetProperty("objectContents").GetInt32());
+        Assert.Equal(2, bytes.GetProperty("redactions").GetProperty("objectContents").GetInt32());
 
         // So are an int array's, the dictionary's buckets.
         string buckets = Field(await server.CallOkAsync("get_object", new { handle, address = dictionary }), "_buckets").GetProperty("address").GetString()!;
         JsonElement numbers = await server.CallOkAsync("get_object", new { handle, address = buckets });
         Assert.Equal("System.Int32", numbers.GetProperty("elements").GetProperty("elementType").GetString());
         Assert.Equal(0, numbers.GetProperty("elements").GetProperty("items").GetArrayLength());
-        Assert.Equal(1, numbers.GetProperty("redactions").GetProperty("objectContents").GetInt32());
+        Assert.Equal(2, numbers.GetProperty("redactions").GetProperty("objectContents").GetInt32());
     }
 
     [Fact]
@@ -75,6 +81,8 @@ public sealed class ObjectToolTests
 
         Assert.Equal("00000000", text.GetProperty("text").GetProperty("value").GetString());
         Assert.Equal(0, text.GetProperty("redactions").GetProperty("objectContents").GetInt32());
+        // The layout's bytes come too: the string's length, 8, then "00000000" in UTF-16 and its null character.
+        Assert.EndsWith("08000000" + string.Concat(Enumerable.Repeat("3000", 8)) + "0000", text.GetProperty("layout").GetProperty("bytes").GetString());
     }
 
     [Fact]

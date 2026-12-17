@@ -70,6 +70,21 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     }
 
     /// <summary>
+    /// An object's bytes withheld from its layout, unless object contents are included: they are its fields' values, a
+    /// string's text and an array's elements. Where each part lies stays.
+    /// </summary>
+    public ObjectLayout? Layout(ObjectLayout? layout)
+    {
+        if (layout?.Bytes is null || includeObjectContents)
+        {
+            return layout;
+        }
+
+        _objectContents++;
+        return layout with { Bytes = null };
+    }
+
+    /// <summary>
     /// The values of differing elements of two arrays of numbers, characters or Booleans withheld, unless object contents
     /// are included; the indexes and whether each pair is equal stay.
     /// </summary>
