@@ -308,7 +308,8 @@
           "frameCountIsLowerBound": false,
           "innerException": null
         }
-      }
+      },
+      "caughtBy": null
     },
     "E7": {
       "kind": "activity",

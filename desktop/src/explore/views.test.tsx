@@ -426,8 +426,20 @@ describe('ThreadsView', () => {
         expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter)).toBe('In the code for IL_002a, in its call to Monitor.Enter.');
         expect(whereWords(frame, enter)).toBe('In the code for IL_002a, line 28 of /src/Shop/Banking/Account.cs, in its call to Monitor.Enter.');
         expect(whereWords(frame, enter, csharpNames, false)).toBe('At line 28 of /src/Shop/Banking/Account.cs, in its call to Monitor.Enter.');
-        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter, csharpNames, false)).toBe(
-            'In the code for IL_002a, in its call to Monitor.Enter.',
+        // Outside the expert view, no IL offset: without a source line, the call is where the frame is in words the user reads.
+        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter, csharpNames, false)).toBe('In its call to Monitor.Enter.');
+        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, null, csharpNames, false)).toBe('');
+        expect(whereWords({ ...frame, source: null, sourceNote: 'no-sequence-point' }, enter, csharpNames, false)).toBe(
+            'In its call to Monitor.Enter; no source line for this instruction, as for code the compiler generated.',
+        );
+        expect(whereWords({ ...frame, source: null, sourceNote: 'no-sequence-point' }, null, csharpNames, false)).toBe(
+            'No source line for this instruction, as for code the compiler generated.',
+        );
+        expect(whereWords({ ...frame, ilOffset: null, ilOffsetNote: 'prolog', source: null, sourceNote: 'no-il-offset' }, null, csharpNames, false)).toBe(
+            'At the method’s start, before its first line runs.',
+        );
+        expect(whereWords({ ...frame, ilOffset: null, ilOffsetNote: 'no-map', source: null, sourceNote: 'no-il-offset' }, enter, csharpNames, false)).toBe(
+            'In code the runtime made for the method, such as a stub, in its call to Monitor.Enter.',
         );
         const runtime = goldenStack.frames.items[1] as StackFrame;
         expect(calleeOf([runtime, frame, enter], enter)).toBe(frame);
@@ -452,6 +464,7 @@ describe('ThreadsView', () => {
             'Gen.dll has no PDB, the symbol file that maps code to source lines, so its frames have no source line.',
             'Nothing is wrong with the dump: each frame still names its method and where it is in its IL.',
         ]);
+        expect(sourceNotes([without('Gen.dll', 'no-pdb')], false).at(-1)).toBe('Nothing is wrong with the dump: each frame still names its method.');
         expect(sourceNotes([frame])).toEqual([]);
         const unmapped: StackFrame = { ...frame, ilOffset: null, ilOffsetNote: 'map-not-read', source: null, sourceNote: 'no-il-offset' };
         expect(whereWords(unmapped)).toBe('At an IL offset that is not known.');
@@ -753,6 +766,11 @@ describe('HeapView', () => {
         expect(shown).not.toContain('Find types by name');
         expect(shown).not.toContain('One row per method table');
         expect(shown).not.toContain('Pick a type to list its objects');
+        // Nor in the plain view: the heading and the banner, with what to capture instead, and no help for a list it cannot show.
+        setExpert(false);
+        const plain = text(<HeapView place={{ kind: 'types' }} />);
+        expect(plain).toMatch(/Objects on the heap, by typeNot read: the dump does not hold the whole managed heap\.Take a full dump/);
+        expect(plain).not.toContain('Find what keeps it alive');
     });
 
     it('lists the dead objects of one method table, and the command that lists them in SOS', async () => {
@@ -1625,10 +1643,19 @@ describe('HeapView', () => {
         const queue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
         expect(queue).toMatch(/(Nothing waits for the finalizer thread|wait for the finalizer thread)/);
         expect(queue).toContain('NativeBuffer10,0000234.4\u00a0KiB');
-        // The order in words; the SOS command and the runtime's type that say the same are for the expert.
-        expect(queue).toContain('Ready ones first, as the queue stores them: the finalizer thread takes the last ready one first.');
+        // The order in words; the SOS command and the runtime's type that say the same are for the expert. On the first of
+        // several pages, "the last ready one" says which object it is.
+        expect(queue).toContain(
+            'Ready ones first, in the order the runtime stores them. The finalizer thread works backwards from the last ready one, object 10,001 of this list, and leaves objects with a critical finalizer, such as SafeHandles, for last.',
+        );
         expect(queue).not.toContain('finalizequeue');
         expect(queue).not.toContain('CriticalFinalizerObject');
+        const onePage = structuredClone(goldenFinalizer);
+        Object.assign(onePage, { ready: 2, registered: 1, objects: { ...onePage.objects, total: 3, truncated: false } });
+        const { text: textOfOnePage } = await explorer([ask.finalizer(0)], { ...GOLDEN, finalizer: onePage });
+        expect(textOfOnePage(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).toContain(
+            'The finalizer thread works backwards from the last ready one and leaves objects with a critical finalizer, such as SafeHandles, for last.',
+        );
         expect(finalizerVerdict(0, 44)).toBe(
             'Nothing waits for the finalizer thread: no object is ready. 44 objects are registered, which is normal, not a backlog.',
         );
@@ -1812,8 +1839,12 @@ describe('Reproduction', () => {
             'Arguments: this not held by the dump, guessed as 0x7f894dc05028; order not held by the dump, guessed as 0x7f894dc05098 of 2 candidates.',
         );
         expect(shown).toContain('Threw the dump’s exception againWith the fixed build: Returned without throwingFrame 1 ');
-        expect(shown).toContain('At IL_0023. Code compiled once, without tiering, optimized.');
-        expect(shown).toContain('Code compiled once, without tiering, optimized.');
+        // Where each frame is in its IL, and the tier of its code, are for the expert.
+        expect(shown).not.toContain('IL_0023');
+        expect(shown).not.toContain('Code compiled once');
+        setExpert(true);
+        expect(textOf(renderToStaticMarkup(<Reproduction report={report} />))).toContain('At IL_0023. Code compiled once, without tiering, optimized.');
+        setExpert(false);
         expect(sandboxWords(report)).toBe(
             'Sandbox: Linux namespaces, with no capabilities; no network, no reading your files, writing only in an empty temporary folder, deleted after, no other processes, the real clock; each rerun up to 20 seconds and 2.0\u00a0GiB of heap. The reruns ran on .NET 11.0.0; the process ran on .NET 11.0.0.',
         );
@@ -2223,14 +2254,17 @@ describe('CodeView', () => {
         const shown = text(<CodeView target={frame} />);
         expect(shown).toContain(method.method?.signature);
         expect(shown).toContain('Compiledby the JIT, while the process ran');
-        expect(shown).toContain(
-            'The framein the call to Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code. The stack records 0x7f49ac0c4562: not where the thread is, but where it goes on once the call returns.',
-        );
+        // Where the frame is, in words: IL offsets and addresses are for the expert.
+        expect(shown).toContain('The framein the call to Monitor.Enter.C#');
+        expect(shown).not.toMatch(/IL_0019|0x7f49ac0c455c|0x7f49ac0c4562/);
+        expect(shown).toMatch(/Native code\d[\d,]* bytes(, and [\d,]+ bytes of rarely run code)?The frame/);
         expect(shown).toContain('Made by ICSharpCode.Decompiler 11.3.0.10298');
         expect(shown).toContain('public static');
         // The IL offset the native code's map gives for the call, when it is not the call's own, is for the expert.
         setExpert(true);
-        expect(text(<CodeView target={frame} />)).toContain('at 0x7f49ac0c455c in the native code for IL_0016. The stack records');
+        expect(text(<CodeView target={frame} />)).toContain(
+            'The framein the call to System.Threading.Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code for IL_0016. The stack records 0x7f49ac0c4562: not where the thread is, but where it goes on once the call returns.',
+        );
     });
 
     it('gives ip2md the call a frame waits in, whose source line is the one the stack names, not the return address after it', async () => {

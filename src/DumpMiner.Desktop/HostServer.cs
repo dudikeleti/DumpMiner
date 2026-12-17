@@ -358,7 +358,7 @@ public sealed class HostServer : IAsyncDisposable
         };
         RegisteredDump dump = await _dumps.OpenAsync(request, cancellationToken).ConfigureAwait(false);
         _paths[dump.Handle] = dump.Path;
-        return new OpenResult { Handle = dump.Handle, Info = dump.Info };
+        return new OpenResult { Handle = dump.Handle, Info = dump.Info, NotCompared = HeapCensus.Shortfall(dump.Info.Dump) };
     }
 
     private static DumpList DumpsIn(string folder)
