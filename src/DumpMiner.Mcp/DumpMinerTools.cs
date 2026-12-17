@@ -78,7 +78,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "Show evidence items of the latest analyze_dump result by ID, such as the stacks of a thread group or a lock table.",
                 McpArgumentsContext.Default.GetEvidenceArguments, McpSchemas.EvidenceList, openWorld: online, GetEvidenceAsync),
             Define("list_modules", "List modules",
-                "List the PE modules loaded in the dumped process, by address, with their size and whether the OS loader and the .NET runtime list them. Paged.",
+                "List the modules loaded in the dumped process: PE modules by address, with their size and whether the OS loader and the .NET runtime list them, then the native libraries that are not PE files (Linux ELF, macOS Mach-O), with build ID and, for .NET's own, version. Paged.",
                 McpArgumentsContext.Default.ListModulesArguments, McpSchemas.ModuleList, openWorld: online, ListModulesAsync),
             .. (settings.WriteFilesTo is null ? (ToolDefinition[])[] :
             [
@@ -390,9 +390,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 cancellationToken).ConfigureAwait(false)).Images;
         }
 
+        // Native libraries follow the PE modules, so one cursor walks both lists.
+        NativeLibrary[] native = [.. report.NativeLibraries.Skip(Math.Max(0, offset - report.Modules.Count)).Take(maxItems - listed.Length)];
         var redactor = Redactor();
         DumpModule[] page = [.. listed.Select(redactor.Module)];
-        Page position = Paging.PageOf(report.Modules.Count, offset, page.Length, query);
+        Page position = Paging.PageOf(report.Modules.Count + report.NativeLibraries.Count, offset, page.Length + native.Length, query);
         var document = new ModuleList
         {
             SchemaVersion = report.SchemaVersion,
@@ -401,6 +403,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Modules = page,
             ModulesWithoutImage = report.ModulesWithoutImage,
             Images = [.. images.Select(redactor.Image)],
+            NativeLibraries = [.. native.Select(redactor.Library)],
             Redactions = redactor.Redactions,
             Next = position.NextCursor is { } cursor
                 ? [Next("list_modules", arguments.Handle, "More modules follow.", ("cursor", cursor), ("maxItems", arguments.MaxItems), ("nameContains", arguments.NameContains), ("image", arguments.Image ? true : null))]

@@ -91,6 +91,52 @@ public sealed class ModuleExtractionTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Native_libraries_are_the_files_that_are_not_PE_modules_with_their_builds(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        var options = new DumpOpenOptions { Symbols = new SymbolStoreOptions { Offline = true, CacheDirectory = _cache } };
+        using var session = DumpSession.Open(corpusCase.DumpPath, options, TestContext.Current.CancellationToken);
+        var extractor = new ModuleExtractor(session);
+        IReadOnlyList<NativeLibrary> libraries = extractor.NativeLibraries;
+        if (session.Summary.OS == DumpOS.Windows)
+        {
+            // Windows' native modules are PE files, in the module list.
+            Assert.Empty(libraries);
+            return;
+        }
+
+        Assert.Equal([.. libraries.OrderBy(l => ulong.Parse(l.ImageBase.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture))], libraries);
+        Assert.DoesNotContain(libraries, l => extractor.Modules.Any(m => m.ImageBase == l.ImageBase));
+        NativeLibraryFormat format = session.Summary.OS == DumpOS.MacOS ? NativeLibraryFormat.MachO : NativeLibraryFormat.Elf;
+        Assert.All(libraries, l => Assert.Equal(format, l.Format));
+        NativeLibrary runtime = Assert.Single(libraries, l => l.Name is "libcoreclr.so" or "libcoreclr.dylib");
+        Assert.NotNull(runtime.BuildId);
+        Assert.True(runtime.SizeBytes > 0);
+
+        // The corpus ran on this machine: each file here of the same build has the build ID the dump records.
+        int compared = 0;
+        foreach (NativeLibrary library in libraries.Where(l => l.Path is { } path && File.Exists(path)))
+        {
+            if (ModuleIdentityReader.TryRead(library.Path!)?.BuildId is { } onDisk)
+            {
+                Assert.Equal(onDisk, library.BuildId, StringComparer.OrdinalIgnoreCase);
+                compared++;
+            }
+        }
+
+        Assert.True(compared > 0, "No native library's file is on this machine.");
+        if (format == NativeLibraryFormat.Elf)
+        {
+            // ClrMD leaves out the dynamic loader, which runs dlopen and lazy binding.
+            Assert.Contains(libraries, l => l.Name.StartsWith("ld-linux", StringComparison.Ordinal) && l.BuildId is not null);
+            Assert.Contains(libraries, l => l.Name.StartsWith("libc.so", StringComparison.Ordinal));
+            Assert.Equal(RuntimeBuildStamp.FileVersion(RuntimeBuildStamp.TryRead(runtime.Path!)), runtime.Version);
+            Assert.All(libraries.Where(l => l.Name.StartsWith("libc.so", StringComparison.Ordinal)), l => Assert.Null(l.Version));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Every_module_image_says_what_its_file_on_disk_says(string id)
     {
         var corpusCase = CorpusCase.Load(id);

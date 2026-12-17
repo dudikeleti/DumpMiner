@@ -156,15 +156,23 @@ public sealed class McpCompatibilityTests
                 {
                     SchemaVersion = report.SchemaVersion,
                     Handle = Handle,
-                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    Page = new Page { Total = 5, Truncated = true, NextCursor = "c3" },
                     Modules =
                     [
-                        redactor.Module(new DumpModule("libcoreclr.so", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so", "0x7f3a2b100000", 7_340_032, InLoaderList: true, InRuntimeList: false)),
+                        redactor.Module(new DumpModule("System.Private.CoreLib.dll", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/System.Private.CoreLib.dll", "0x7f3a2b100000", 18_175_488, InLoaderList: true, InRuntimeList: true)),
                         redactor.Module(new DumpModule("Shop.dll", "/app/Shop.dll", "0x7f3a40000000", 65_536, InLoaderList: true, InRuntimeList: true)),
                     ],
-                    ModulesWithoutImage = ["libssl.so.3"],
+                    ModulesWithoutImage = ["Shop.Plugins.Generated"],
+                    NativeLibraries =
+                    [
+                        redactor.Library(new NativeLibrary("libcoreclr.so", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so", "0x7f3a81400000", 5_630_216, NativeLibraryFormat.Elf)
+                        {
+                            BuildId = "2e5299ab22fd653a381ea8fe12c9b89646056681",
+                            Version = "11.0.26.53018",
+                        }),
+                    ],
                     Redactions = redactor.Redactions,
-                    Next = [Next("list_modules", "More modules follow.", ("cursor", "c2"), ("maxItems", 2))],
+                    Next = [Next("list_modules", "More modules follow.", ("cursor", "c3"), ("maxItems", 3))],
                 },
                 McpJsonContext.Default.ModuleList),
             "mcp-extracted-modules" => Serialize(

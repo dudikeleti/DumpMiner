@@ -213,9 +213,11 @@ it could be opened. See [Memory composition](memory.md).
 
 ### `modules <dump>`
 
-Lists the PE modules in the dump. `--extract <folder>` writes them as files into
-a new or empty folder, `--name <text>` keeps only modules whose file name
-contains the text (repeat it for several), `--image` also reads what each
+Lists the modules in the dump: the PE modules, then on Linux and macOS the
+native libraries, which are not PE files, with their build ID and, for .NET's
+own, version. `--extract <folder>` writes the PE modules as files into
+a new or empty folder, `--name <text>` keeps only modules and libraries whose file name
+contains the text (repeat it for several), `--image` also reads what each PE
 module's file says about itself (PE and CLI headers, assembly attributes, PDB,
 signature, imports, exports and version resource), and `--json` writes the result
 ([`module-report.schema.json`](../schemas/1.0/module-report.schema.json)). It takes

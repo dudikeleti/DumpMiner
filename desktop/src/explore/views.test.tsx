@@ -1953,8 +1953,17 @@ describe('ModulesView', () => {
     it('counts the assemblies and native modules, and offers to save their files in a folder typed in a browser', async () => {
         const { text } = await explorer([ask.modules()]);
         const shown = text(<ModulesView module={null} />);
-        expect(shown).toContain('2 modules loaded: 2 .NET assemblies. The list holds .NET assemblies, and on Windows native DLLs too.');
+        expect(shown).toContain(
+            '4 modules loaded: 2 .NET assemblies and 2 native libraries. The list holds .NET assemblies; the native libraries are in their own list, below it.',
+        );
         expect(shown).toContain('/app/Shop.dll');
+        // The native libraries, with the version only .NET's own record; the build ID is for the expert.
+        expect(shown).toContain('Native librariesThe native code the process loaded, as ELF files: the executable and its .so libraries:');
+        // The native libraries come before the save form, which saves the modules of the list above them only.
+        expect(shown.indexOf('Native libraries')).toBeLessThan(shown.indexOf("Save the modules' files"));
+        expect(shown).toContain('LibraryVersionSizelibcoreclr.so/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so11.0.26.530185.4\u00a0MiB');
+        expect(shown).toContain('libc.so.6/usr/lib/x86_64-linux-gnu/libc.so.6not read2.1\u00a0MiB');
+        expect(shown).not.toContain('2e5299ab22fd653a381ea8fe12c9b89646056681');
         expect(shown).toContain("Save the modules' filesTo read a module's code in a decompiler, save its file.");
         expect(shown).toContain('Full path of a folder on this machine');
         expect(shown).toContain('Save all 2 modules');
@@ -1978,7 +1987,30 @@ describe('ModulesView', () => {
         );
         expect(shown).not.toContain('as lm prints it');
         expect(shown).toContain("The runtime's size is clrmodules -v's Size: the file's size for a Flat layout");
-        expect(shown).toContain('The same in SOS (dotnet-dump analyze, or WinDbg with !):clrmodules -vSave');
+        expect(shown).toContain('The same in SOS (dotnet-dump analyze, or WinDbg with !):clrmodules -vlmNative libraries');
+        expect(shown).toContain("Size is the span of the library's loadable segments in memory, from its ImageBase, the zero-filled .bss at the end included;");
+        expect(shown).toContain('LibraryVersionSizeImageBaseBuild IDlibcoreclr.so');
+        expect(shown).toContain('11.0.26.530180x55e9080x7f3a814000002e5299ab22fd653a381ea8fe12c9b89646056681');
+    });
+
+    it('says the list holds native DLLs on Windows, where no native library is apart', async () => {
+        const report = structuredClone(goldenModules) as unknown as ModuleReport;
+        report.nativeLibraries = [];
+        const { text } = await explorer([ask.modules()], { ...GOLDEN, modules: report });
+        const shown = text(<ModulesView module={null} />);
+        expect(shown).toContain('2 modules loaded: 2 .NET assemblies. The list holds .NET assemblies, and on Windows native DLLs too.');
+        expect(shown).not.toContain('Native libraries');
+    });
+
+    it('finds native libraries by name too, and marks the one gone to', async () => {
+        const { text, render, session } = await explorer([ask.modules()]);
+        expect(render(<ModulesView module="libc.so.6" />)).toContain(
+            '<tr tabindex="-1" class="focused"><th scope="row"><span class="mono">libc.<wbr aria-hidden="true"/>so.<wbr aria-hidden="true"/>6',
+        );
+        session.kept.set('modules.filter', 'libc.so');
+        const shown = text(<ModulesView module={null} />);
+        expect(shown).toContain('0 modules of 2, 1 native library of 2.');
+        expect(shown).not.toContain('libcoreclr.so/usr');
     });
 
     it("names a module from the program's folder as such", async () => {
