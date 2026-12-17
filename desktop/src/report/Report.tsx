@@ -10,7 +10,7 @@ import { useNames } from './names';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help, plainHelp } from './Help';
 import { bytes, count, duration, exactBytes, firstSentence, plural, ruleGloss, when } from './format';
-import { messageSegments } from './message';
+import { messageSegments, type Segment } from './message';
 import { reasonAdvice, reasonText, VERDICT_ADVISES } from './reasons';
 import { Breakable, NameBreaks } from './Breakable';
 import { AnalyseAgain, LeftOut } from './AnalyseAgain';
@@ -291,7 +291,7 @@ export function Message({ report, finding, onOpen }: { report: AnalysisReport; f
     const expert = useExpert();
     return messageSegments(finding).map((segment, i) => {
         const evidenceId = segment.argument?.evidenceId;
-        const text = expert ? exactSize(report, evidenceId, segment.text) : segment.text;
+        const text = expert ? exactText(report, segment) : segment.text;
         return evidenceId == null || !opens(report, evidenceId) ? (
             <NameBreaks key={i} text={text} />
         ) : (
@@ -307,7 +307,7 @@ export function Message({ report, finding, onOpen }: { report: AnalysisReport; f
 export const findingText = (report: AnalysisReport | null, finding: Finding, expert: boolean): string =>
     expert && report !== null
         ? messageSegments(finding)
-              .map((segment) => exactSize(report, segment.argument?.evidenceId, segment.text))
+              .map((segment) => exactText(report, segment))
               .join('')
         : finding.message.text;
 
@@ -315,10 +315,17 @@ export const findingText = (report: AnalysisReport | null, finding: Finding, exp
 export const runText = (run: RuleRun, expert: boolean): string | null => (expert ? (run.exactMessage ?? run.message) : run.message);
 
 /**
- * A size the sentence gives rounded, exact for the expert view, as SOS prints sizes: when the evidence it cites counts
- * bytes, and the sentence's text is that count rounded. Any other text stays as the report wrote it.
+ * A part of the sentence as the expert view shows it: with each size to the byte, as SOS prints sizes. The engine
+ * writes that text beside the rounded one; a report that lacks it still shows a size exactly when the evidence the
+ * part cites counts bytes and the part is that count rounded. Any other text stays as the report wrote it.
  */
-function exactSize(report: AnalysisReport, evidenceId: string | null | undefined, text: string): string {
+function exactText(report: AnalysisReport, segment: Segment): string {
+    const { argument, text } = segment;
+    if (argument?.exactText != null) {
+        return argument.exactText;
+    }
+
+    const evidenceId = argument?.evidenceId;
     const evidence = evidenceId == null ? undefined : report.evidence[evidenceId];
     return evidence?.kind === 'counter' && evidence.unit === 'bytes' && text.replace(/\s/g, ' ') === bytes(evidence.value).replace(/\s/g, ' ')
         ? exactBytes(evidence.value)

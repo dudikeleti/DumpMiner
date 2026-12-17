@@ -516,6 +516,7 @@ MemoryView.schemaVersion                 generated
 MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
+MessageArgument.exactText                generated-text
 MessageArgument.text                     dump-name        # an argument that quotes FatalErrorEvidence.message or abortMessage is withheld with it, and the sentence is rebuilt
 MetadataAssemblyReference.culture        dump-name
 MetadataAssemblyReference.loaded         generated

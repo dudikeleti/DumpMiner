@@ -148,7 +148,7 @@ public sealed class ModuleExtractionTests : IDisposable
         foreach (DumpModule module in extractor.Modules)
         {
             ModuleImageInfo image = extractor.ReadImage(module);
-            string where = $"{module.Name} at {module.ImageBase}: {string.Join(" ", image.Notes)}";
+            string where = $"{module.Name} at {module.ImageBase} lacks {string.Join(", ", image.Missing)}: {string.Join(" ", image.Notes)}";
 
             // Every file is on this machine, so a part the dump lacks is read from it.
             Assert.True(image.Missing.Count == 0, where);

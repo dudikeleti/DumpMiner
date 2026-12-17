@@ -112,7 +112,7 @@ internal sealed class MemoryCacheWithoutLimitRule : IRule
         [
             new MessageArgument { Text = entries, EvidenceId = countId },
             new MessageArgument { Text = valueType, EvidenceId = pathId ?? countId },
-            new MessageArgument { Text = Bytes(bytes), EvidenceId = bytesId },
+            new MessageArgument { Text = Bytes(bytes), ExactText = ExactBytes(bytes), EvidenceId = bytesId },
         ];
         if (holder is { } held)
         {

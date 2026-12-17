@@ -69,8 +69,8 @@ internal sealed class LohFragmentationRule : IRule
         SeparatorGroup? separators = Group(context.Heap, loh.Separators, cancellationToken);
         string freeId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"{Bytes(loh.FreeBytes)} of the {Bytes(loh.Bytes)} large object heap is free",
-            ExactTitle = $"{ExactBytes(loh.FreeBytes)} of the {ExactBytes(loh.Bytes)} large object heap is free",
+            Title = $"{Bytes(loh.FreeBytes)} of the large object heap's {Bytes(loh.Bytes)} is free",
+            ExactTitle = $"{ExactBytes(loh.FreeBytes)} of the large object heap's {ExactBytes(loh.Bytes)} is free",
             Name = "loh-free-bytes",
             Value = loh.FreeBytes,
             Unit = CounterUnit.Bytes,
@@ -84,8 +84,8 @@ internal sealed class LohFragmentationRule : IRule
         });
         string heapShareId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"The free space is {Percent(loh.FreeBytes, loh.ManagedHeapBytes)}% of the {Bytes(loh.ManagedHeapBytes)} managed heap",
-            ExactTitle = $"The free space is {Percent(loh.FreeBytes, loh.ManagedHeapBytes)}% of the {ExactBytes(loh.ManagedHeapBytes)} managed heap",
+            Title = $"The free space is {Percent(loh.FreeBytes, loh.ManagedHeapBytes)}% of the managed heap's {Bytes(loh.ManagedHeapBytes)}",
+            ExactTitle = $"The free space is {Percent(loh.FreeBytes, loh.ManagedHeapBytes)}% of the managed heap's {ExactBytes(loh.ManagedHeapBytes)}",
             Name = "share-of-managed-heap",
             Value = Percent(loh.FreeBytes, loh.ManagedHeapBytes),
             Unit = CounterUnit.Percent,
@@ -131,10 +131,10 @@ internal sealed class LohFragmentationRule : IRule
             outOfMemory.Count > 0 ? Confidence.High : Confidence.Medium,
             arguments:
             [
-                new MessageArgument { Text = Bytes(loh.FreeBytes), EvidenceId = freeId },
+                new MessageArgument { Text = Bytes(loh.FreeBytes), ExactText = ExactBytes(loh.FreeBytes), EvidenceId = freeId },
                 new MessageArgument { Text = string.Create(CultureInfo.InvariantCulture, $"{Percent(loh.FreeBytes, loh.Bytes)}%"), EvidenceId = shareId },
                 new MessageArgument { Text = Count(loh.Holes), EvidenceId = holesId },
-                new MessageArgument { Text = Bytes(loh.LargestHoleBytes), EvidenceId = largestId },
+                new MessageArgument { Text = Bytes(loh.LargestHoleBytes), ExactText = ExactBytes(loh.LargestHoleBytes), EvidenceId = largestId },
                 new MessageArgument { Text = separators?.Type ?? "unknown objects", EvidenceId = separatorsId ?? holesId },
                 new MessageArgument { Text = separators?.Holder ?? "an unknown root", EvidenceId = pathId ?? separatorsId ?? holesId },
             ],

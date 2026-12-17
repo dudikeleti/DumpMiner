@@ -170,7 +170,7 @@ internal sealed class LongLivedDbContextRule : IRule
             new MessageArgument { Text = contextType, EvidenceId = pathId ?? countId },
             new MessageArgument { Text = Count(tracker.Entities), EvidenceId = countId },
             new MessageArgument { Text = entityType ?? HeapGraph.UnknownType, EvidenceId = countId },
-            new MessageArgument { Text = Bytes(bytes), EvidenceId = bytesId },
+            new MessageArgument { Text = Bytes(bytes), ExactText = ExactBytes(bytes), EvidenceId = bytesId },
         ];
         if (holder is { } held)
         {
