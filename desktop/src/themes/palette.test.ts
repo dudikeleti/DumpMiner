@@ -70,6 +70,8 @@ const TEXT: [string[], string[]][] = [
     [['--text'], ['--viz-other']],
     // A tile of the treemap, whose labels, sizes and links are all in ink.
     [['--text'], RAMP],
+    // The parts of an object's memory layout, whose bytes and names are in ink, quiet ink for padding.
+    [['--text'], ['--layout-runtime', '--layout-value']],
 ];
 
 /** The edges of controls, the focus ring and the line under what the AI cited, at 3:1 (WCAG 1.4.11), on every surface. */
@@ -149,6 +151,24 @@ describe.each(themes)("$file's palette", ({ css }) => {
         it.each(Object.keys(DEFICIENCIES) as (keyof typeof DEFICIENCIES)[])('tells every two parts apart with %s, 5 apart in OKLab', (deficiency) => {
             const closest = Math.min(...pairs.map(([one = '', other = '']) => distance(seenWith(color(one), deficiency), seenWith(color(other), deficiency))));
             expect(closest).toBeGreaterThanOrEqual(5);
+        });
+    });
+
+    describe("a memory layout's parts", () => {
+        /**
+         * The fills of an object's bytes: the runtime's own (header, method table, lengths), a value, and a reference,
+         * which is a link. Padding is the page, striped.
+         */
+        const FILLS = ['--layout-runtime', '--layout-value', '--claim-wash'];
+        const pairs = FILLS.flatMap((one, index) => FILLS.slice(index + 1).map((other) => [one, other]));
+
+        // Every part is also named next to its bytes, so color is not the only way to tell them apart (WCAG 1.4.1).
+        it.each(pairs)('tells %s from %s, 3 apart in OKLab', (one, other) => {
+            expect(distance(color(one), color(other))).toBeGreaterThanOrEqual(3);
+        });
+
+        it.each(FILLS)('draws %s 3 apart in OKLab from the page', (fill) => {
+            expect(distance(color(fill), color('--surface-page'))).toBeGreaterThanOrEqual(3);
         });
     });
 
