@@ -57,6 +57,11 @@
   "codeNote": null,
   "il": {
     "source": "dump",
+    "origin": "module",
+    "originNote": null,
+    "rejitId": null,
+    "metadataChange": "unchanged",
+    "metadataNote": null,
     "address": "0x7f4a2a3a0be4",
     "sizeBytes": 97,
     "maxStack": 3,
@@ -411,6 +416,12 @@
     ]
   },
   "ilNote": null,
+  "moduleIL": null,
+  "ilCheck": {
+    "problems": [],
+    "limits": null
+  },
+  "ilCheckNote": null,
   "ilToNative": [
     {
       "ilOffset": null,

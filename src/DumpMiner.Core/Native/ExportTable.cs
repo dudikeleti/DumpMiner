@@ -3,99 +3,24 @@
 
 using System.Buffers.Binary;
 using System.Text;
+using DumpMiner.Analysis;
 
 namespace DumpMiner.Native;
 
 /// <summary>
-/// The functions a module exports, by address: the PE export directory, or the ELF dynamic symbol table. A module's
-/// own debug symbols (PDB, DWARF) are not read, so a function the module does not export has no name here.
+/// Reads the functions a module exports, by address: the PE export directory, or the ELF dynamic symbol table. These
+/// name a function only where the module lets other modules call it; <see cref="NativeSymbolFiles"/> finds the
+/// module's own symbols.
 /// </summary>
-internal sealed class ExportTable
+internal static class ExportTable
 {
     private const int MaxNameLength = 512;
     private const int MaxSymbols = 1 << 20;
 
-    private readonly ulong[] _starts;
-    private readonly ulong[] _ends;
-    private readonly string[] _names;
-
-    private ExportTable(List<(ulong Start, ulong End, string Name)> symbols)
-    {
-        symbols.Sort(static (a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : Preference(a.Name).CompareTo(Preference(b.Name)));
-        _starts = [.. symbols.Select(s => s.Start)];
-        _ends = [.. symbols.Select(s => s.End)];
-        _names = [.. symbols.Select(s => s.Name)];
-    }
-
-    public static ExportTable? TryRead(NativeModule module) =>
+    public static SymbolTable? TryRead(NativeModule module) =>
         module.IsPE ? ReadPE(module) : module.IsElf ? ReadElf(module) : null;
 
-    /// <summary>
-    /// The exported function that holds <paramref name="address"/>, and the address's offset in it. An ELF symbol records
-    /// its size, so the name is exact; a PE export does not, so the name is the nearest export before the address,
-    /// exact when the module's function table says the function holding the address starts at the export, and
-    /// otherwise only when no function the table records starts between the two.
-    /// </summary>
-    public ExportSymbol? Find(ulong address, UnwindTable? unwind)
-    {
-        int index = Array.BinarySearch(_starts, address);
-        if (index < 0)
-        {
-            index = ~index - 1;
-        }
-        else
-        {
-            // Several names for one address: the first is the preferred one.
-            while (index > 0 && _starts[index - 1] == address)
-            {
-                index--;
-            }
-        }
-
-        if (index < 0)
-        {
-            return null;
-        }
-
-        ulong start = _starts[index];
-        if (_ends[index] != 0)
-        {
-            // Sized symbols can nest (aliases of different sizes); take the innermost that holds the address.
-            for (int i = index; i >= 0 && i > index - 64; i--)
-            {
-                if (_ends[i] != 0 && address >= _starts[i] && address < _ends[i])
-                {
-                    int first = i;
-                    while (first > 0 && _starts[first - 1] == _starts[i])
-                    {
-                        first--;
-                    }
-
-                    return new ExportSymbol(_names[first], address - _starts[i], Exact: true);
-                }
-            }
-
-            return null;
-        }
-
-        if (unwind?.FunctionStart(address) is { } functionStart)
-        {
-            return functionStart == start ? new ExportSymbol(_names[index], address - start, Exact: true) : null;
-        }
-
-        // A function with no table entry calls nothing; it is the export's only if no recorded function starts between them.
-        if (unwind?.AnyFunctionStartsIn(start + 1, address) ?? false)
-        {
-            return null;
-        }
-
-        return new ExportSymbol(_names[index], address - start, Exact: false);
-    }
-
-    // Among names for one address: public names before internal ones (fewer leading underscores), then shorter.
-    private static (int, int, string) Preference(string name) => (name.Length - name.TrimStart('_').Length, name.Length, name);
-
-    private static ExportTable? ReadPE(NativeModule module)
+    private static SymbolTable? ReadPE(NativeModule module)
     {
         if (PeHeaders.TryRead(module) is not { Exports: var (rva, size) })
         {
@@ -147,10 +72,79 @@ internal sealed class ExportTable
             }
         }
 
-        return symbols.Count == 0 ? null : new ExportTable(symbols);
+        return symbols.Count == 0 ? null : new SymbolTable(symbols, NativeSymbolSource.Exports);
     }
 
-    private static ExportTable? ReadElf(NativeModule module)
+    /// <summary>
+    /// The address of the data object that the ELF module exports by <paramref name="name"/>, such as a global variable;
+    /// null when it exports none by that name, or its symbol table cannot be read.
+    /// </summary>
+    public static ulong? FindElfObject(NativeModule module, string name)
+    {
+        if (!module.IsElf || ReadElfSymbols(module) is not var (headers, table, names, count))
+        {
+            return null;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            ReadOnlySpan<byte> symbol = table.AsSpan(i * 24, 24);
+            uint nameOffset = BinaryPrimitives.ReadUInt32LittleEndian(symbol);
+            // Defined objects (STT_OBJECT) that other modules can read.
+            if ((symbol[4] & 0xF) != 1 || BinaryPrimitives.ReadUInt16LittleEndian(symbol[6..]) == 0 || nameOffset >= names.Length)
+            {
+                continue;
+            }
+
+            ReadOnlySpan<byte> rest = names.AsSpan((int)nameOffset);
+            int end = rest.IndexOf((byte)0);
+            if (end == name.Length && Encoding.UTF8.GetString(rest[..end]) == name)
+            {
+                return headers.LoadBias + BinaryPrimitives.ReadUInt64LittleEndian(symbol[8..]);
+            }
+        }
+
+        return null;
+    }
+
+    private static SymbolTable? ReadElf(NativeModule module)
+    {
+        if (ReadElfSymbols(module) is not var (headers, table, names, count))
+        {
+            return null;
+        }
+
+        List<(ulong, ulong, string)> symbols = [];
+        for (int i = 0; i < count; i++)
+        {
+            ReadOnlySpan<byte> symbol = table.AsSpan(i * 24, 24);
+            uint nameOffset = BinaryPrimitives.ReadUInt32LittleEndian(symbol);
+            int type = symbol[4] & 0xF, binding = symbol[4] >> 4, visibility = symbol[5] & 3;
+            ushort section = BinaryPrimitives.ReadUInt16LittleEndian(symbol[6..]);
+            ulong value = BinaryPrimitives.ReadUInt64LittleEndian(symbol[8..]);
+            ulong size = BinaryPrimitives.ReadUInt64LittleEndian(symbol[16..]);
+            // Defined functions (and GNU indirect functions) that other modules can call.
+            if (type is not (2 or 10) || binding is not (1 or 2) || visibility is 1 or 2 || section == 0 || size == 0 || nameOffset >= names.Length)
+            {
+                continue;
+            }
+
+            ReadOnlySpan<byte> rest = names.AsSpan((int)nameOffset);
+            int end = rest.IndexOf((byte)0);
+            if (end is <= 0 or > MaxNameLength)
+            {
+                continue;
+            }
+
+            ulong start = headers.LoadBias + value;
+            symbols.Add((start, start + size, Encoding.UTF8.GetString(rest[..end])));
+        }
+
+        return symbols.Count == 0 ? null : new SymbolTable(symbols, NativeSymbolSource.Exports);
+    }
+
+    /// <summary>The module's dynamic symbol table, 24 bytes a symbol, and its string table; null when they cannot be read.</summary>
+    private static (ElfHeaders Headers, byte[] Table, byte[] Names, int Count)? ReadElfSymbols(NativeModule module)
     {
         const long DtNull = 0, DtHash = 4, DtStrtab = 5, DtSymtab = 6, DtStrsz = 10, DtGnuHash = 0x6FFFFEF5;
         if (ElfHeaders.TryRead(module) is not { Dynamic: var (dynamicAddress, dynamicSize) } headers || dynamicSize is 0 or > 0x10000)
@@ -201,38 +195,7 @@ internal sealed class ExportTable
 
         byte[] table = new byte[count * 24];
         byte[] names = new byte[stringSize];
-        if (!module.TryRead(symbolsAddress, table) || !module.TryRead(stringTable, names))
-        {
-            return null;
-        }
-
-        List<(ulong, ulong, string)> symbols = [];
-        for (int i = 0; i < count; i++)
-        {
-            ReadOnlySpan<byte> symbol = table.AsSpan(i * 24, 24);
-            uint nameOffset = BinaryPrimitives.ReadUInt32LittleEndian(symbol);
-            int type = symbol[4] & 0xF, binding = symbol[4] >> 4, visibility = symbol[5] & 3;
-            ushort section = BinaryPrimitives.ReadUInt16LittleEndian(symbol[6..]);
-            ulong value = BinaryPrimitives.ReadUInt64LittleEndian(symbol[8..]);
-            ulong size = BinaryPrimitives.ReadUInt64LittleEndian(symbol[16..]);
-            // Defined functions (and GNU indirect functions) that other modules can call.
-            if (type is not (2 or 10) || binding is not (1 or 2) || visibility is 1 or 2 || section == 0 || size == 0 || nameOffset >= names.Length)
-            {
-                continue;
-            }
-
-            ReadOnlySpan<byte> rest = names.AsSpan((int)nameOffset);
-            int end = rest.IndexOf((byte)0);
-            if (end is <= 0 or > MaxNameLength)
-            {
-                continue;
-            }
-
-            ulong start = headers.LoadBias + value;
-            symbols.Add((start, start + size, Encoding.UTF8.GetString(rest[..end])));
-        }
-
-        return symbols.Count == 0 ? null : new ExportTable(symbols);
+        return module.TryRead(symbolsAddress, table) && module.TryRead(stringTable, names) ? (headers, table, names, count) : null;
     }
 
     // The loader rewrites the dynamic section's addresses to the process's; a file's copy holds the link-time ones.
@@ -330,12 +293,3 @@ internal sealed class ExportTable
         return null;
     }
 }
-
-/// <summary>An exported function that holds an address.</summary>
-/// <param name="Name">The function's exported name.</param>
-/// <param name="Offset">The address's offset from the function's start.</param>
-/// <param name="Exact">
-/// Whether the module records that the function holds the address; false when the name is the nearest export
-/// before it, which is the function's only if the function between them is not exported.
-/// </param>
-internal sealed record ExportSymbol(string Name, ulong Offset, bool Exact);

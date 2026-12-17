@@ -66,14 +66,13 @@ public sealed class NativeUnwindingTests
             {
                 NativeModule module = set.Find(info.ImageBase)!;
                 UnwindTable? unwind = module.Unwind;
-                ExportTable? exports = module.Exports;
                 for (ulong k = 1; k <= 32; k++)
                 {
                     X64Registers registers = context.Clone();
                     registers.Rip = module.Base + (k * 0x9E3779B97F4A7C15 % (ulong)info.ImageSize);
                     _ = unwind?.Unwind(registers, stack);
                     _ = unwind?.FunctionStart(registers.Rip);
-                    _ = exports?.Find(registers.Rip, unwind);
+                    _ = module.FindSymbol(registers.Rip);
                 }
             }
         }

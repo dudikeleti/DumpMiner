@@ -194,6 +194,13 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     public DumpModule Module(DumpModule module) =>
         includePaths || module.Path is null ? module : module with { Path = Redaction.PathPlaceholder };
 
+    /// <summary>The image with the file read and the PDB paths its debug directory names reduced to their file names, unless paths are included.</summary>
+    public ModuleImageInfo Image(ModuleImageInfo image) => includePaths ? image : image with
+    {
+        SourcePath = image.SourcePath is { } path ? Redaction.FileNameOf(path) : null,
+        Debug = [.. image.Debug.Select(d => d.Pdb is { } pdb ? d with { Pdb = pdb with { Path = Redaction.FileNameOf(pdb.Path) } } : d)],
+    };
+
     /// <summary>The extraction with its module's path replaced and the file written reduced to its name, unless paths are included.</summary>
     public ModuleExtraction Extraction(ModuleExtraction extraction) => includePaths ? extraction : extraction with
     {
@@ -345,9 +352,9 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     }
 
     /// <summary>
-    /// The evidence with exception messages, and the message given to <c>Environment.FailFast</c>, withheld, each
-    /// stack cut to <paramref name="maxFrames"/> innermost frames, and the source file of an await or of a catch block
-    /// reduced to its name unless paths are included.
+    /// The evidence with exception messages, the message given to <c>Environment.FailFast</c> and the message the C
+    /// library recorded before it aborted withheld, each stack cut to <paramref name="maxFrames"/> innermost frames, and
+    /// the source file of an await or of a catch block reduced to its name unless paths are included.
     /// </summary>
     public Evidence Evidence(Evidence evidence, int maxFrames) => evidence switch
     {
@@ -357,7 +364,7 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
             Exception = Exception(exception.Exception, maxFrames),
             CaughtBy = exception.CaughtBy is { Source: { } source } caught && !includePaths ? caught with { Source = source with { File = Redaction.FileNameOf(source.File) } } : exception.CaughtBy,
         },
-        FatalErrorEvidence { Message: not null } fatal when !includeExceptionMessages => Withheld(fatal),
+        FatalErrorEvidence fatal when !includeExceptionMessages && (fatal.Message is not null || fatal.AbortMessage is not null) => Withheld(fatal),
         AsyncCallsEvidence calls when !includePaths => calls with { Calls = [.. calls.Calls.Select(Await)] },
         _ => evidence,
     };
@@ -398,8 +405,8 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
 
     private FatalErrorEvidence Withheld(FatalErrorEvidence fatal)
     {
-        _exceptionMessages++;
-        return fatal with { Message = null };
+        _exceptionMessages += (fatal.Message is null ? 0 : 1) + (fatal.AbortMessage is null ? 0 : 1);
+        return fatal with { Message = null, AbortMessage = null };
     }
 
     /// <summary>Removes paths from every string in <paramref name="node"/>, unless paths are included.</summary>

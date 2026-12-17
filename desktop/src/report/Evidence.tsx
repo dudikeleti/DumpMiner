@@ -9,6 +9,7 @@ import { methodWords } from '../explore/async-words';
 import { ilLabel } from '../explore/il';
 import { stepGloss } from '../explore/chains';
 import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
+import { ILCheckNotes, ILProblems } from '../explore/ILCheckView';
 import { codePlace, threadsListPlace, typeCodePlace } from '../explore/places';
 import { useAnswer, useExplorer } from '../explore/context';
 import { ask } from '../explore/explore-session';
@@ -526,6 +527,20 @@ export function lockSos(locks: readonly { readonly lockObject: { readonly addres
     return locks.length > direct.length ? ['syncblk', ...direct] : direct;
 }
 
+/** Whose IL a method runs, in words. */
+function ilOrigin(origin: 'module' | 'profiler' | 'rejit' | null, rejitId: number | null): string {
+    switch (origin) {
+        case 'profiler':
+            return 'A profiler gave it, in place of the IL its module defines';
+        case 'rejit':
+            return `A version a profiler had the runtime compile again (ReJIT version ${String(rejitId)})`;
+        case 'module':
+            return 'The IL its module defines';
+        default:
+            return 'The IL its module defines; whether a profiler replaced it is not known';
+    }
+}
+
 export function EvidenceBody({ evidence }: { evidence: Evidence }) {
     const expert = useExpert();
     const names = useNames();
@@ -674,6 +689,12 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         thread 0x
                         {evidence.osThreadId.toString(16)}.
                     </p>
+                    {(evidence.faultAddress ?? null) !== null && (
+                        <p>
+                            The faulting instruction {FAULT_ACCESS[evidence.faultAccess ?? ''] ?? 'accessed'} address{' '}
+                            <span className="mono">{evidence.faultAddress}</span>.
+                        </p>
+                    )}
                     <p>
                         {evidence.unhandled === true
                             ? 'The runtime marked the exception unhandled: it ended the process.'
@@ -690,7 +711,10 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     )}
                 </>
             );
-        case 'fatal-error':
+        case 'fatal-error': {
+            // A report of an earlier version has none of these.
+            const fault = evidence.faultLocation ?? null;
+            const abortMessage = evidence.abortMessage ?? null;
             return (
                 <dl className="facts">
                     <dt>What ended the process</dt>
@@ -750,7 +774,55 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             </dd>
                         </>
                     )}
+                    {fault !== null && (
+                        <>
+                            <dt>Where it faulted</dt>
+                            <dd>
+                                <span className="mono">{nativeLocation(fault)}</span>
+                                {fault.inRuntime && ", in the .NET runtime's own code"}
+                                {expert && nativeLocation(fault) !== fault.address && <span className="small mute"> at {fault.address}</span>}
+                            </dd>
+                        </>
+                    )}
+                    {evidence.duringGarbageCollection === true && (
+                        <>
+                            <dt>Garbage collection</dt>
+                            <dd>In progress when the dump was written</dd>
+                        </>
+                    )}
+                    {abortMessage !== null && (
+                        <>
+                            <dt>C library message</dt>
+                            <dd>
+                                <Breakable text={abortMessage} />
+                            </dd>
+                        </>
+                    )}
                 </dl>
+            );
+        }
+        case 'il-check':
+            return (
+                <>
+                    <dl className="facts">
+                        <dt>Method</dt>
+                        <dd>
+                            <MethodLink method={evidence.method} />
+                        </dd>
+                        <dt>Its IL</dt>
+                        <dd>{ilOrigin(evidence.origin, evidence.rejitId)}</dd>
+                    </dl>
+                    {evidence.problems.length === 0 ? (
+                        <p>The runtime meets no problem in it.</p>
+                    ) : (
+                        <ILProblems problems={evidence.problems} module={evidence.method.module} label="The problems of the IL" />
+                    )}
+                    <ILCheckNotes unverifiable={evidence.unverifiable} limits={evidence.limits} />
+                    {/* SOS's dumpil finds a body a profiler gave; for a ReJIT version it prints the module's IL. */}
+                    {expert && evidence.origin === 'profiler' && evidence.method.methodDesc !== null && (
+                        <Sos commands={[`dumpil ${evidence.method.methodDesc}`]} />
+                    )}
+                </>
             );
         case 'activity':
             return (
@@ -783,11 +855,23 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
 
 type Awaited = Of<'async-calls'>['calls'][number]['awaits'];
 
+const FAULT_ACCESS: Record<string, string> = {
+    read: 'read',
+    write: 'wrote to',
+    execute: 'ran code at',
+};
+
 const FATAL_ERROR: Record<string, string> = {
     'stack-overflow': 'A stack overflow',
     'fail-fast': 'A call to Environment.FailFast',
     'native-crash': 'A crash in native code',
 };
+
+/** An instruction in native code as a native debugger names it: module!function+0x1c, module+0x4a706d, or its address. */
+const nativeLocation = (location: NonNullable<Of<'fatal-error'>['faultLocation']>): string =>
+    location.module === null || location.offset === null
+        ? (location.module ?? location.address)
+        : `${location.module}${location.function === null ? '' : `!${location.function}`}+0x${location.offset.toString(16)}`;
 
 /** What ended the process, in words; an error a later version names is said to be unknown here. */
 const fatalError = (error: string): string => FATAL_ERROR[error] ?? 'A fatal error this version of DumpMiner does not name';

@@ -42,6 +42,22 @@ public sealed record SymbolKey
     public static SymbolKey ForPortablePdb(string fileName, Guid id) =>
         new(NormalizeFileName(fileName), string.Create(CultureInfo.InvariantCulture, $"{id:N}ffffffff"));
 
+    /// <summary>
+    /// Key of a Windows PDB, indexed by the GUID and the age that the module's debug directory records for it, as
+    /// Microsoft's symbol servers index them.
+    /// </summary>
+    public static SymbolKey ForPdb(string fileName, Guid id, uint age) =>
+        new(NormalizeFileName(fileName), string.Create(CultureInfo.InvariantCulture, $"{id:N}{age:x}"));
+
+    /// <summary>
+    /// Key of the separate debug file of an ELF module, which keeps the symbol table and debug information stripped from
+    /// the module's file, indexed by the module's GNU build ID: <c>_.debug/elf-buildid-sym-1a2b.../_.debug</c>.
+    /// </summary>
+    public static SymbolKey ForElfDebugFile(ReadOnlySpan<byte> buildId) =>
+        buildId.IsEmpty
+            ? throw new ArgumentException("The build ID is empty.", nameof(buildId))
+            : new SymbolKey("_.debug", $"elf-buildid-sym-{Convert.ToHexStringLower(buildId)}");
+
     /// <summary>Key of an ELF file indexed by a GNU build ID.</summary>
     /// <param name="fileName">Name of the file to fetch.</param>
     /// <param name="buildId">The build ID.</param>

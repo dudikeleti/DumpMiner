@@ -215,7 +215,9 @@ it could be opened. See [Memory composition](memory.md).
 
 Lists the PE modules in the dump. `--extract <folder>` writes them as files into
 a new or empty folder, `--name <text>` keeps only modules whose file name
-contains the text (repeat it for several), and `--json` writes the result
+contains the text (repeat it for several), `--image` also reads what each
+module's file says about itself (PE and CLI headers, assembly attributes, PDB,
+signature, imports, exports and version resource), and `--json` writes the result
 ([`module-report.schema.json`](../schemas/1.0/module-report.schema.json)). It takes
 the same DAC and symbol options as `analyze`. The exit code is 1 when a runtime
 could not be opened or a module could not be extracted complete. See
@@ -504,13 +506,41 @@ lists, innermost first; on other platforms `nativeFramesNote` is
 - A module's unwind information is read from the dump, else from a file of the
   same build: where the dump says the module was, in the symbol cache, and, for
   the files of a .NET runtime only, on the symbol servers.
-- A native frame is named `module!function+0x1d` when the module exports the
-  function that holds the instruction, else `module+0x98e31` (`moduleOffset`),
-  else by its address when no module holds it. Names from debug symbols (PDB,
-  DWARF) are not read. An ELF symbol has a size, so its name is exact; on Windows
-  the function table says where a function starts, and a frame in a function the
-  module does not export is named by the nearest export before it only when no
-  other function starts between them, with `symbolIsExact` false.
+- A native frame is named `module!function+0x1d` when the function that holds
+  the instruction is named, else `module+0x98e31` (`moduleOffset`), else by its
+  address when no module holds it. `symbolFrom` says where the name comes from,
+  in the order native debuggers look:
+  - an ELF module's full symbol table, in its file of the same build
+    (`symbol-table`), which names the functions it does not export too;
+  - the separate debug file that a stripped ELF module's symbol table went to
+    (`debug-file`): by the module's build ID under `/usr/lib/debug/.build-id/`;
+    by the name its `.gnu_debuglink` records (checked by its CRC-32) next to the
+    module, in a `.debug` folder next to it, or under `/usr/lib/debug`; as
+    `<module>.dbg` next to the module, where `dotnet-symbol` puts the .NET
+    runtime's; and in the symbol cache as `_.debug/elf-buildid-sym-<build ID>/_.debug`;
+  - a Windows module's PDB (`pdb`), matched by the GUID and age its debug
+    directory records: at the path its build wrote, next to the module, and in the
+    symbol cache as `<name>.pdb/<GUID><age>/<name>.pdb`. Its procedures name every
+    function the compiler described, static ones too; a PDB stripped to its public
+    symbols, as symbol servers publish most, names the others;
+  - the functions the module exports (`exports`), which it keeps in memory.
+
+  For the modules of a .NET runtime only, as for its unwind information, the
+  debug file is also read from the symbol servers, unless `--offline`; no name of
+  the application's own files leaves the machine. Only the parts that name
+  functions are downloaded, with range requests, and kept in the symbol cache:
+  about 2 MB of libcoreclr.so's 130 MB debug file, which is mostly DWARF. A server
+  that sends only whole files is not used for them. PDBs are not downloaded: a PDB
+  is read whole, and coreclr.dll's is about 45 MB; put one in the symbol cache or
+  next to the module to have it read. A C++
+  name is shown as debuggers show a frame's function: decoded, without its
+  parameter types, with template arguments as `<…>`
+  (`WKS::gc_heap::mark_object_simple`); a name DumpMiner does not fully decode is
+  shown as recorded. A symbol with a size names its function exactly; a PE export
+  or a PDB's public symbol has none, so on Windows the function table says where a
+  function starts, and a frame in a function with no symbol is named by the
+  nearest symbol before it only when no other function starts between them, with
+  `symbolIsExact` false.
 - The runtime keeps no record of the native code that called the outermost
   managed frame, such as the runtime code that runs the program's entry point.
   When that frame's method was precompiled, the unwind information its module
@@ -1562,8 +1592,19 @@ its data access library, for 64-bit processes of .NET 5 or later; for other
 dumps `codeHeaderNote`, `codeVersionsNote` and `nativeExceptionClausesNote` say
 why they are null.
 
-The IL is read from the dump, at the address the runtime holds for it, so IL a
-profiler replaced while the process ran is what is shown. When the dump lacks
+The IL is the IL the runtime compiles the method from. A CLR profiler can give a
+method a new body with `ICorProfilerInfo::SetILFunctionBody`, or ask for a new
+version with ReJIT; the runtime's data access library says where that IL is, and
+it is read from the dump. `il.origin` says whose IL it is (`module`, `profiler`
+or `rejit`, with `il.rejitId`), and `moduleIL` holds the IL the module defines
+for comparison. A ReJIT version without IL of its own runs the module's IL.
+Where the library cannot be used, as for the .NET Framework, `il.origin` is null
+and `il.originNote` says why. A profiler also adds the references and strings
+its IL uses to the module's metadata while the process runs; on .NET 11 and
+later that metadata is rebuilt from the runtime's own copy in the dump, so the
+tokens a profiler added are named (`il.metadataChange` `read`); before, or when
+it cannot be read, `il.metadataChange` is `unread` and `il.metadataNote` says
+so. When the dump lacks
 it, as a Windows heap dump lacks module images, the same build of the module is
 used: the file on this machine, the symbol cache, or a symbol server for files of
 the runtime (see [Dump access](dump-access.md)); `il.source` says which. When
@@ -1573,6 +1614,32 @@ it from the module's image. The names come from the module's metadata, read the
 same way; without it, tokens stand for them and `il.metadataSource` is null. A
 method with no IL, such as an abstract method or one the runtime implements, has
 `il` null and an `ilNote` that says why. A string literal is cut after 1,000 characters.
+
+`ilCheck` checks the IL as the runtime would, for broken IL such as a profiler
+can write: the body's header and the local variables' signature, as the
+runtime reads them before it compiles the method; every token against the end
+of its table; how the exception clauses lie and nest (ECMA-335 I.12.4.2.7 and
+II.19); and, with ILVerify, the evaluation stack and the types on it at every
+instruction and what every token names, against the assemblies the process
+loaded. Each problem in `ilCheck.problems` has its IL offset, ILVerify's or
+DumpMiner's code for it, a message, the types found and expected where they
+apply, the token, and its `effect`: what the runtime does with it and, in
+`exception`, what it throws:
+
+| `effect` | What the runtime does |
+|---|---|
+| `rejected` | The JIT compiler, or the runtime before it, refuses the method: `InvalidProgramException`, or `BadImageFormatException` for a bad header, local signature or token |
+| `unresolved` | A token names something the loaded modules do not define: `TypeLoadException`, `MissingMethodException` or `MissingFieldException` when the method is compiled |
+| `throws` | The method compiles, and the instruction throws when it runs, such as `MethodAccessException` |
+| `type-unsafe` | The JIT compiler trusts the types on the stack and compiles the IL as written: the code then uses a value as a type it is not |
+| `unverifiable` | Legal IL that only a verifier objects to, as compilers emit for unsafe code, pointers and `Unsafe`; it runs as written |
+
+`ilCheck.limits` says what was not checked, such as tokens a profiler added
+that could not be read, assemblies the process did not load, or the code after
+a problem ILVerify stops at, such as a stack underflow; `ilCheckNote`
+says why there is no check. In Markdown, the IL check is a table of the
+problems that are not `unverifiable`, with a count of those that are, and the
+IL the module defines follows when it differs.
 
 The native code is read the same way; `disassembly.source` says where. Code for
 other processors, such as Arm64, is not decoded yet: `disassembly` is null and

@@ -181,6 +181,9 @@ describe('a fatal error', () => {
         message: null,
         nativeMethod: null,
         caller: null,
+        faultLocation: null,
+        duringGarbageCollection: null,
+        abortMessage: null,
         ...fields,
     });
 
@@ -220,6 +223,37 @@ describe('a fatal error', () => {
         );
         expect(native).toContain('OS thread 0x4d2, which runs no managed code');
         expect(native).toContain('Called native codePixels.ClearThroughPixels.Memset');
+    });
+
+    it('names where native code faulted, a garbage collection in progress and the C library message', () => {
+        const runtime = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={fatal({
+                        error: 'native-crash',
+                        faultLocation: { address: '0x7f22160a706d', module: 'libcoreclr.so', function: null, offset: 0x4a706d, inRuntime: true },
+                        duringGarbageCollection: true,
+                    })}
+                />,
+            ),
+        );
+        expect(runtime).toContain("Where it faultedlibcoreclr.so+0x4a706d, in the .NET runtime's own code");
+        expect(runtime).toContain('Garbage collectionIn progress when the dump was written');
+        const library = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={fatal({
+                        error: 'native-crash',
+                        faultLocation: { address: '0x7fe505ffc19d', module: 'libcrash.so', function: 'write_record', offset: 4, inRuntime: false },
+                        abortMessage: 'free(): double free detected in tcache 2',
+                    })}
+                />,
+            ),
+        );
+        expect(library).toContain('Where it faultedlibcrash.so!write_record+0x4');
+        expect(library).not.toContain("runtime's own code");
+        expect(library).not.toContain('Garbage collection');
+        expect(library).toContain('C library messagefree(): double free detected in tcache 2');
     });
 
     it('says when a later version names an error this one does not know', () => {
@@ -344,6 +378,14 @@ describe('a crash', () => {
     afterEach(() => setExpert(false));
     const crash = { kind: 'crash', title: 'SIGSEGV on thread 0xa4b', osThreadId: 0xa4b, signal: 11, exceptionCode: null, unhandled: null } as Evidence;
 
+    it('names the address a faulting instruction accessed, and how when the record says', () => {
+        const fault = { ...crash, signalCode: 1, faultAddress: '0xc', faultAccess: null, instructionAddress: null } as Evidence;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={fault} />))).toContain('The faulting instruction accessed address 0xc.');
+        const write = { ...crash, signal: null, exceptionCode: '0xc0000005', faultAddress: '0x10', faultAccess: 'write' } as Evidence;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={write} />))).toContain('The faulting instruction wrote to address 0x10.');
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={crash} />))).not.toContain('faulting instruction');
+    });
+
     it('gives the commands that show the crashing thread, with the OS thread ID in decimal as setthread takes it', () => {
         setExpert(true);
         const markup = renderToStaticMarkup(<EvidenceBody evidence={crash} />);
@@ -390,5 +432,83 @@ describe('lockSos', () => {
         expect(lockSos([lock('0x30', 'System.Threading.Lock')])).toEqual(['dumpobj 0x30']);
         expect(lockSos([lock('0x10', 'Shop.Account'), lock('0x30', 'System.Threading.Lock')])).toEqual(['syncblk', 'dumpobj 0x30']);
         expect(lockSos([])).toEqual([]);
+    });
+});
+
+describe('a check of IL', () => {
+    afterEach(() => setExpert(false));
+    const check = (fields: Partial<Extract<Evidence, { kind: 'il-check' }>>): Evidence => ({
+        kind: 'il-check',
+        title: 'The IL of ILProbe.Target.StackUnderflow: 1 problem the runtime meets',
+        method: {
+            name: 'ILProbe.Target.StackUnderflow',
+            signature: 'ILProbe.Target.StackUnderflow(Int32)',
+            module: 'ILProbe.dll',
+            metadataToken: '0x06000005',
+            methodDesc: '0x7f3f1119f038',
+        },
+        origin: 'profiler',
+        rejitId: null,
+        problems: [
+            {
+                offset: 1,
+                effect: 'rejected',
+                code: 'StackUnderflow',
+                message: 'The instruction takes more values than the evaluation stack holds.',
+                found: null,
+                expected: null,
+                token: null,
+                exception: 'System.InvalidProgramException',
+            },
+        ],
+        unverifiable: 0,
+        limits: null,
+        ...fields,
+    });
+
+    it('says whose IL the method runs and what the runtime does with each problem, where it is', () => {
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={check({})} />));
+        expect(text).toContain('Its ILA profiler gave it, in place of the IL its module defines');
+        expect(text).toContain(
+            'IL_0001Refuses to compile the method: InvalidProgramExceptionThe instruction takes more values than the evaluation stack holds.',
+        );
+        expect(text).not.toContain('dumpil');
+    });
+
+    it('names a ReJIT version, IL that only a verifier objects to, and what was not checked', () => {
+        const text = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={check({ origin: 'rejit', rejitId: 2, problems: [], unverifiable: 3, limits: 'tokens a profiler added could not be read.' })}
+                />,
+            ),
+        );
+        expect(text).toContain('A version a profiler had the runtime compile again (ReJIT version 2)');
+        expect(text).toContain('The runtime meets no problem in it.');
+        expect(text).toContain('3 places are only unverifiable');
+        expect(text).toContain('Not checked: tokens a profiler added could not be read.');
+    });
+
+    it('gives the types on the stack, the code and SOS for a body a profiler gave in the expert view', () => {
+        setExpert(true);
+        const unsafe = check({
+            problems: [
+                {
+                    offset: 1,
+                    effect: 'type-unsafe',
+                    code: 'StackUnexpected',
+                    message: "The instruction needs ref 'string' on the stack but finds Int32.",
+                    found: 'Int32',
+                    expected: "ref 'string'",
+                    token: '0x0a000007',
+                    exception: null,
+                },
+            ],
+        });
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={unsafe} />));
+        expect(text).toContain(
+            "IL_0001Runs it as written, using a value as a type it is notThe instruction needs ref 'string' on the stack but finds Int32.StackUnexpectedInt32ref 'string'0x0a000007",
+        );
+        expect(text).toContain('dumpil 0x7f3f1119f038');
     });
 });

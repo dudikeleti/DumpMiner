@@ -88,6 +88,7 @@ import {
     rootsNoteWords,
     sourceNotes,
     Stack,
+    symbolFromWords,
     unwindNoteWords,
     whereWords,
 } from './StackView';
@@ -412,6 +413,11 @@ describe('ThreadsView', () => {
         );
         expect(unwindNoteWords('from-a-newer-engine')).toBe('The native frames past this one are not shown: native unwinding could not go on.');
         expect(foundByWords('from-a-newer-engine')).toBe('found by native unwinding');
+        expect(nativeWords({ ...native, symbolIsExact: false, symbolFrom: 'pdb' })).toBe(
+            ', native code, named by the nearest function its PDB names before it',
+        );
+        expect(symbolFromWords('debug-file')).toBe('named by its module’s debug file');
+        expect(symbolFromWords('from-a-newer-engine')).toBe('named by its module’s symbols');
         expect(nativeFramesNoteWords('unsupported-platform')).toContain('DumpMiner unwinds native code on x64 Windows and Linux dumps only');
         expect(nativeFramesNoteWords('from-a-newer-engine')).toBe('Native frames are not shown.');
     });
@@ -1923,7 +1929,9 @@ describe('ModulesView', () => {
         setExpert(true);
         const shown = text(<ModulesView module={null} />);
         expect(shown).toContain("SizeImageBaseRuntime's sizeLayoutModule addressAssembly address");
-        expect(shown).toContain('Shop.dll/app/Shop.dllIts typesSave its file.NET assembly0x500000x7f3aff7840000x4d350Flat0x7f3a8059be300x55d0c1e981c0');
+        expect(shown).toContain(
+            'Shop.dll/app/Shop.dllAbout its fileIts typesSave its file.NET assembly0x500000x7f3aff7840000x4d350Flat0x7f3a8059be300x55d0c1e981c0',
+        );
         expect(shown).toContain('0x11556000x7f3a802600000x1155600Mapped0x7f3a802440000x55d0c1ec3540');
         expect(shown).toContain(
             "Size is what the loader's list in the dump gives for the image at the row's ImageBase; for a module not in that list, it is the runtime's. lm can list a file at another base, with another size, where the file is mapped too;",
@@ -1953,7 +1961,7 @@ describe('ModulesView', () => {
         );
         expect(named).toContain(".NET assembly, a Microsoft package in your program's folder");
         expect(shown).toContain(".NET assembly, in your program's folder");
-        expect(shown).toContain('Shop.dll/app/Shop.dllIts typesSave its fileyour program');
+        expect(shown).toContain('Shop.dll/app/Shop.dllAbout its fileIts typesSave its fileyour program');
     });
 
     it('marks the module gone to', async () => {
@@ -2556,6 +2564,61 @@ describe('CodeView', () => {
         expect(markup).toMatch(
             /Monitor::<wbr aria-hidden="true"\/>Exit\(<wbr aria-hidden="true"\/>object\)<\/span><\/span><\/td><td class="mono small"><span class="go mono"[^>]*role="link">0x0a00021e</,
         );
+    });
+
+    it('says when a profiler gave the method its IL, marks what the runtime meets in it, and offers the IL the module defines', async () => {
+        const rewritten = structuredClone(goldenMethod) as MethodReport;
+        if (rewritten.il === null) {
+            throw new Error('The golden method has IL.');
+        }
+
+        rewritten.moduleIL = { ...structuredClone(rewritten.il), origin: 'module' };
+        rewritten.il = { ...rewritten.il, origin: 'profiler' };
+        rewritten.ilCheck = {
+            problems: [
+                {
+                    offset: 0x19,
+                    effect: 'rejected',
+                    code: 'StackUnderflow',
+                    message: 'The instruction takes more values than the evaluation stack holds.',
+                    found: null,
+                    expected: null,
+                    token: null,
+                    exception: 'System.InvalidProgramException',
+                },
+                {
+                    offset: null,
+                    effect: 'unverifiable',
+                    code: 'InitLocals',
+                    message: 'Locals start at zero.',
+                    found: null,
+                    expected: null,
+                    token: null,
+                    exception: null,
+                },
+            ],
+            limits: null,
+        };
+        const { session, text } = await explorer([ask.method(frame)], { ...GOLDEN, method: rewritten });
+        session.kept.set('code.show', 'il');
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain(
+            'A profiler gave the method this IL while the program ran, in place of the IL its module defines: the runtime compiles this IL. 97 bytes',
+        );
+        expect(shown).toContain('Show the IL the module defines');
+        expect(shown).toContain('The runtime meets 1 problem:');
+        expect(shown).toContain(
+            'IL_0019Refuses to compile the method: InvalidProgramExceptionThe instruction takes more values than the evaluation stack holds.',
+        );
+        expect(shown).toContain('1 place is only unverifiable');
+        expect(shown).toContain('IL_0019The frameRejectedcall void');
+
+        // The golden method runs its module's IL, which the check finds nothing wrong with.
+        const { session: plain, text: plainText } = await explorer([ask.method(frame)]);
+        plain.kept.set('code.show', 'il');
+        const unchanged = plainText(<CodeView target={frame} />);
+        expect(unchanged).toContain('The runtime meets no problem in it.');
+        expect(unchanged).not.toContain('Show the IL the module defines');
     });
 
     it('opens a method on its IL when there is no C# to read, until the user picks a tab', async () => {

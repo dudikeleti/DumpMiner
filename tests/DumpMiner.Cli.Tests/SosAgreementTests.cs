@@ -165,6 +165,46 @@ public sealed partial class SosAgreementTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Module_images_have_the_file_version_and_PDB_modules_v_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        ModuleReport report = Read(AnalysisJsonContext.Default.ModuleReport, "modules", dump, "--offline", "--image");
+        string output = Sos(sos, dump, runtimeDirectory, ["modules -v"])[0];
+
+        // modules -v: a block per module, "N path" and then "Name: value" lines; Version and PdbInfo are "<none>" when it reads none.
+        Dictionary<ulong, ModuleImageInfo> images = report.Images.ToDictionary(i => Address(i.ImageBase));
+        int compared = 0;
+        foreach (string block in ModuleBlock().Split(output).Where(b => b.Contains("IsPEImage:       True", StringComparison.Ordinal)))
+        {
+            Dictionary<string, string> fields = ModuleField().Matches(block).ToDictionary(m => m.Groups["name"].Value, m => m.Groups["value"].Value.Trim());
+            // A part the dump lacks, with no file of the same build on this machine, is said to be missing, not read.
+            if (!images.TryGetValue(Parse(fields["Address"]), out ModuleImageInfo? image) || image.Missing.Count > 0)
+            {
+                continue;
+            }
+
+            string where = $"{block.Split('\n')[0].Trim()} ({string.Join(" ", image.Notes)})";
+            if (fields["Version"] != "<none>")
+            {
+                Assert.True(fields["Version"] == image.Version?.FileVersion, $"{where}: modules -v prints version {fields["Version"]}, DumpMiner {image.Version?.FileVersion ?? "none"}.");
+                compared++;
+            }
+
+            if (fields["PdbInfo"] != "<none>")
+            {
+                PdbReference pdb = image.Debug.First(d => d.Pdb is not null).Pdb!;
+                string expected = $"{pdb.Signature} {pdb.Age}{(pdb.Portable ? " (portable)" : "")} {pdb.Path}";
+                Assert.True(fields["PdbInfo"] == expected, $"{where}: modules -v prints PdbInfo {fields["PdbInfo"]}, DumpMiner {expected}.");
+                compared++;
+            }
+        }
+
+        Assert.True(compared > 0, "modules -v printed no version or PDB of a module DumpMiner lists.");
+        TestContext.Current.SendDiagnosticMessage($"{id}: {compared} versions and PDBs compared with modules -v.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Delegates_call_the_methods_sos_names(string id)
     {
         (string sos, string dump, RuntimeSummary runtime, string runtimeDirectory) = SosCase(id);
@@ -834,9 +874,10 @@ public sealed partial class SosAgreementTests
         if (exception.ThrowSite is { } site)
         {
             // pe prints the address the runtime recorded: for a call, its return address, which ClrMD moves back a byte
-            // into the call unless the runtime already did, so that it is always in the frame's own method.
+            // into the call unless the runtime already did, so that it is always in the frame's own method. A method that
+            // threw while the runtime prepared it, as one whose IL the JIT rejected, has no code, and the address is 0.
             ulong printed = Parse(frames[0][1]);
-            Assert.InRange(Address(site.InstructionPointer), printed - 1, printed);
+            Assert.InRange(Address(site.InstructionPointer), printed == 0 ? 0 : printed - 1, printed);
             // "Module!Type.Method(...)": the module's file name on Linux and macOS, without its extension on Windows.
             string printedSite = WithoutGenericArguments(string.Join(' ', frames[0][2..]));
             int bang = printedSite.IndexOf('!', StringComparison.Ordinal);
