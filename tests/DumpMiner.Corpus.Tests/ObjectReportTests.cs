@@ -44,6 +44,7 @@ public sealed class ObjectReportTests
             Assert.Equal((header & 0x40000000) != 0, report.Header.FinalizerSuppressed);
             Assert.Equal(obj.Type.IsException, report.Exception is not null);
             Assert.Null(report.Retained);
+            AssertLayout(session.Runtime.DataTarget.DataReader, obj, report);
 
             // Each field is where ClrMD reads it, with its token; the fields of a struct held inline follow its start.
             foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields)
@@ -130,6 +131,49 @@ public sealed class ObjectReportTests
             // Every report serializes, whatever text the dump holds: no exception.
             _ = JsonSerializer.Serialize(report, AnalysisJsonContext.Default.ObjectReport);
             Assert.Throws<UnknownObjectException>(() => ObjectReport.Read(session, obj.Address + (ulong)pointerSize, new ObjectOptions(), TestContext.Current.CancellationToken));
+        }
+    }
+
+    /// <summary>
+    /// The layout covers the object's bytes from its header slot to its end, part after part, with the bytes the dump
+    /// holds there, each field at its offset, and an array's elements and a string's characters where they are.
+    /// </summary>
+    private static void AssertLayout(IDataReader memory, ClrObject obj, ObjectReport report)
+    {
+        ObjectLayout layout = report.Layout!;
+        int pointerSize = memory.PointerSize;
+        Assert.Equal(pointerSize, layout.PointerSize);
+        Assert.Equal(obj.Type!.IsValueType, layout.Boxed);
+        Assert.Equal(
+            pointerSize == 8 ? [LayoutPartKind.HeaderPadding, LayoutPartKind.HeaderWord, LayoutPartKind.MethodTable] : [LayoutPartKind.HeaderWord, LayoutPartKind.MethodTable],
+            layout.Parts.Take(pointerSize == 8 ? 3 : 2).Select(p => p.Kind));
+        long end = -pointerSize;
+        foreach (LayoutPart part in layout.Parts)
+        {
+            // No gap; only fields an explicit layout puts at the same bytes overlap.
+            Assert.True(part.Offset == end || (part.Offset < end && part.Kind == LayoutPartKind.Field), $"{part} after {end}");
+            Assert.True(part.Size > 0, $"{part} is empty");
+            end = Math.Max(end, part.Offset + part.Size);
+        }
+
+        Assert.Equal((long)obj.Size - pointerSize, end);
+        byte[] bytes = new byte[Math.Min((long)obj.Size, ObjectLayout.MaxBytes)];
+        Assert.Equal(bytes.Length, memory.Read(obj.Address - (ulong)pointerSize, bytes));
+        Assert.Equal(Convert.ToHexStringLower(bytes), layout.Bytes);
+
+        LayoutPart[] fields = [.. layout.Parts.Where(p => p.Kind is LayoutPartKind.Field or LayoutPartKind.UnlistedStruct)];
+        Assert.All(fields, part => Assert.Contains(report.Fields!, f => f.Name == part.Field && f.Offset == part.Offset));
+        Assert.InRange(fields.Length, 0, report.Fields?.Count ?? 0);
+        if (report.Elements is { Total: > 0 } elements && ObjectReader.FirstElement(obj, obj.Type, elements.Total) is var first and not 0)
+        {
+            LayoutPart part = Assert.Single(layout.Parts, p => p.Kind == LayoutPartKind.Elements);
+            Assert.Equal(((long)(first - obj.Address), (long)obj.Type.ComponentSize * elements.Total, (long?)elements.Total), (part.Offset, part.Size, part.Count));
+        }
+
+        if (report.Text is { Length: > 0 } text)
+        {
+            LayoutPart part = Assert.Single(layout.Parts, p => p.Kind == LayoutPartKind.Characters);
+            Assert.Equal((pointerSize + 4L, 2L * text.Length, (long?)text.Length), (part.Offset, part.Size, part.Count));
         }
     }
 

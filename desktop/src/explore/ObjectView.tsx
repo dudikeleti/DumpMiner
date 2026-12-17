@@ -23,7 +23,8 @@ import { Crumbs, generationText, Pager, useObjectSize } from './HeapParts';
 import { MethodLink, MethodTableLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { ReferenceGraph } from './graphs/ReferenceGraph';
-import { ViewSwitch } from './graphs/ViewSwitch';
+import { Segmented } from './graphs/ViewSwitch';
+import { LayoutView } from './LayoutView';
 import { codePlace, memoryPlace, type Place, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 import { Breakable } from '../report/Breakable';
@@ -43,7 +44,17 @@ export const rawBytesPlace = (report: ObjectReport, address: string): Place =>
         : memoryPlace(report.header.address, 'bytes', { object: report.target.address, start: report.header.address, length: report.target.size });
 
 /** One object: what it is, its fields, elements or text, and what keeps it alive; or the objects around it as a graph. */
-export function ObjectView({ address, elementOffset, graph = false }: { address: string; elementOffset: number; graph?: boolean }) {
+export function ObjectView({
+    address,
+    elementOffset,
+    graph = false,
+    layout = false,
+}: {
+    address: string;
+    elementOffset: number;
+    graph?: boolean;
+    layout?: boolean;
+}) {
     const explorer = useExplorer();
     const session = explorer?.session ?? null;
     const expert = useExpert();
@@ -66,14 +77,19 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                 at <span className="mono">{address}</span>
             </h2>
             {explorer !== null && (
-                <ViewSwitch
-                    graph={graph}
-                    list="Details"
+                <Segmented
                     label="Show the object as"
-                    onChange={(drawn) =>
+                    value={graph ? 'graph' : layout ? 'layout' : 'details'}
+                    options={OBJECT_VIEWS}
+                    onChange={(view) =>
                         explorer.replace({
                             tab: 'heap',
-                            heap: drawn ? { kind: 'object', address, elementOffset, graph: true } : { kind: 'object', address, elementOffset },
+                            heap: {
+                                kind: 'object',
+                                address,
+                                elementOffset,
+                                ...(view === 'graph' ? { graph: true } : view === 'layout' ? { layout: true } : {}),
+                            },
                         })
                     }
                 />
@@ -83,7 +99,8 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                     <>
                         <Incomplete status={report.status} reasonCode={report.reasonCode} />
                         {report.target !== null && graph && <ReferenceGraph target={{ ...report, target: report.target }} />}
-                        {report.target !== null && !graph && (
+                        {report.target !== null && !graph && layout && report.layout !== null && <LayoutView report={{ ...report, layout: report.layout }} />}
+                        {report.target !== null && !graph && !layout && (
                             <>
                                 <dl className="facts">
                                     <dt>Type</dt>
@@ -165,6 +182,13 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
         </section>
     );
 }
+
+/** The ways to show an object: its graph of references, its details, and how its bytes lie in memory. */
+const OBJECT_VIEWS = [
+    ['graph', 'Graph'],
+    ['details', 'Details'],
+    ['layout', 'Memory layout'],
+] as const;
 
 /** The way to a type's C#, in the module that defines it when the dump says which; nothing for an array. */
 function TypeCode({ type, module }: { type: string; module: string | null }) {
