@@ -225,7 +225,8 @@ the dump lays it out (.NET 7 and later, .NET Core up to 6, or .NET Framework),
 with its value: the thread that holds a thin lock and how many times it entered,
 the hash code, the sync block index, whether the finalizer was suppressed. The
 expert view writes offsets in hexadecimal, as SOS does, the address of each
-part, and the names `syncblk.h` gives the bits. The view opens on the details,
+part, each field by the name metadata stores (`<Name>k__BackingField`), and the
+names `syncblk.h` gives the bits. The view opens on the details,
 as before; the layout is there for whoever asks for it.
 A reference that points inside an object, as a `ref` local, an `in`, `out` or
 `ref` argument or a `Span<T>` does, says on the thread's stack which byte it
