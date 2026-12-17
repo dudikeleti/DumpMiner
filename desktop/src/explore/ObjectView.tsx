@@ -49,11 +49,14 @@ export function ObjectView({
     elementOffset,
     graph = false,
     layout = false,
+    at,
 }: {
     address: string;
     elementOffset: number;
     graph?: boolean;
     layout?: boolean;
+    /** The byte a reference into the object points to, which the memory layout marks. */
+    at?: number | undefined;
 }) {
     const explorer = useExplorer();
     const session = explorer?.session ?? null;
@@ -88,7 +91,7 @@ export function ObjectView({
                                 kind: 'object',
                                 address,
                                 elementOffset,
-                                ...(view === 'graph' ? { graph: true } : view === 'layout' ? { layout: true } : {}),
+                                ...(view === 'graph' ? { graph: true } : view === 'layout' ? { layout: true, ...(at === undefined ? {} : { at }) } : {}),
                             },
                         })
                     }
@@ -99,7 +102,9 @@ export function ObjectView({
                     <>
                         <Incomplete status={report.status} reasonCode={report.reasonCode} />
                         {report.target !== null && graph && <ReferenceGraph target={{ ...report, target: report.target }} />}
-                        {report.target !== null && !graph && layout && report.layout !== null && <LayoutView report={{ ...report, layout: report.layout }} />}
+                        {report.target !== null && !graph && layout && report.layout !== null && (
+                            <LayoutView key={at ?? 'none'} report={{ ...report, layout: report.layout }} at={at} />
+                        )}
                         {report.target !== null && !graph && !layout && (
                             <>
                                 <dl className="facts">
