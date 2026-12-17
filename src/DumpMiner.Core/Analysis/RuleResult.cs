@@ -26,12 +26,18 @@ public sealed record Detected(IReadOnlyList<Finding> Findings)
 
     /// <summary>What the findings in <see cref="ReportedBy"/> report of this rule's problem, as a sentence.</summary>
     public string? Note { get; init; }
+
+    /// <summary><see cref="Note"/> with each size it states to the byte, as SOS prints sizes; null when it states none.</summary>
+    public string? ExactNote { get; init; }
 }
 
 /// <summary>The rule looked for its problem and showed that it is not present.</summary>
 /// <param name="Reason">Why the problem is ruled out, as a sentence.</param>
 public sealed record RuledOut(string Reason)
 {
+    /// <summary><see cref="Reason"/> with each size it states to the byte, as SOS prints sizes; null when it states none.</summary>
+    public string? ExactReason { get; init; }
+
     /// <summary>Evidence of what was examined.</summary>
     public IReadOnlyList<string> EvidenceIds { get; init; } = [];
 
@@ -64,4 +70,7 @@ public sealed record Inconclusive
 
     /// <summary>Why the rule cannot decide, as a sentence.</summary>
     public string Reason { get; }
+
+    /// <summary><see cref="Reason"/> with each size it states to the byte, as SOS prints sizes; null when it states none.</summary>
+    public string? ExactReason { get; init; }
 }

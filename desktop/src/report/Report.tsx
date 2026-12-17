@@ -301,6 +301,20 @@ export function Message({ report, finding, onOpen }: { report: AnalysisReport; f
 }
 
 /**
+ * A finding's sentence as the view shows it: in the expert view with each size it cites to the byte, as Message shows
+ * it, so that the same finding reads the same wherever the view repeats it.
+ */
+export const findingText = (report: AnalysisReport | null, finding: Finding, expert: boolean): string =>
+    expert && report !== null
+        ? messageSegments(finding)
+              .map((segment) => exactSize(report, segment.argument?.evidenceId, segment.text))
+              .join('')
+        : finding.message.text;
+
+/** A check's own sentence, a ruled-out reason or a note, as the view shows it: in the expert view with each size to the byte. */
+export const runText = (run: RuleRun, expert: boolean): string | null => (expert ? (run.exactMessage ?? run.message) : run.message);
+
+/**
  * A size the sentence gives rounded, exact for the expert view, as SOS prints sizes: when the evidence it cites counts
  * bytes, and the sentence's text is that count rounded. Any other text stays as the report wrote it.
  */
@@ -488,7 +502,7 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                             )}
                             {first !== undefined && evidence !== undefined && (
                                 <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: first, findingId: finding.id })}>
-                                    Show the evidence: <Breakable text={evidenceTitle(evidence, names)} />
+                                    Show the evidence: <Breakable text={evidenceTitle(evidence, names, expert)} />
                                 </Button>
                             )}{' '}
                             <AskButton place={{ kind: 'finding', value: finding.id }} question={EXPLAIN_FINDING}>
@@ -522,6 +536,7 @@ function Stored({ report, finding }: { report: AnalysisReport; finding: Finding 
 /** Checks that could not decide, by reason, and problems a finding did not check: none of these is ruled out. */
 function Undecided({ report }: { report: AnalysisReport }) {
     const checkIds = useCheckIds();
+    const expert = useExpert();
     const open = report.rules.filter((r) => UNDECIDED.includes(r.outcome));
     const notChecked = report.findings.flatMap((finding) => finding.notChecked.map((n) => ({ finding, n })));
     if (open.length === 0 && notChecked.length === 0) {
@@ -556,7 +571,7 @@ function Undecided({ report }: { report: AnalysisReport }) {
             ))}
             {notChecked.map(({ finding, n }) => (
                 <p key={`${finding.id}-${n.problem}`} className="small">
-                    The check that found “{finding.message.text}” did not check for <b>{n.problem}</b>: {reasonText(n.reasonCode)}.
+                    The check that found “{findingText(report, finding, expert)}” did not check for <b>{n.problem}</b>: {reasonText(n.reasonCode)}.
                 </p>
             ))}
         </section>
@@ -570,6 +585,7 @@ function RuleGloss({ rule }: { rule: RuleCatalog['rules'][number] | undefined })
 
 function RuledOut({ report, catalog }: { report: AnalysisReport; catalog: RuleCatalog }) {
     const checkIds = useCheckIds();
+    const expert = useExpert();
     const [all, setAll] = useState(false);
     const out = report.rules.filter((r) => r.outcome === 'ruled-out');
     if (out.length === 0) {
@@ -588,7 +604,7 @@ function RuledOut({ report, catalog }: { report: AnalysisReport; catalog: RuleCa
                         <b>{run.title}</b>
                         {checkIds && <span className="small mute mono"> {run.ruleId}</span>}
                         <RuleGloss rule={catalog.rules.find((r) => r.id === run.ruleId)} />
-                        {run.message !== null && <p className="small mute">{run.message}</p>}
+                        {run.message !== null && <p className="small mute">{runText(run, expert)}</p>}
                     </li>
                 ))}
             </ul>

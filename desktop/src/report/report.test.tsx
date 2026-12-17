@@ -1,16 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { AnalysisReport, Finding, RuleCatalog } from '../host/protocol';
+import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/protocol';
 import { DEFAULT_OPTIONS } from '../app/analysis-options';
 import { setExpert } from '../app/expert';
 import { withoutCulprit } from './AnalyseAgain';
 import { FULL_DUMP } from './reasons';
 import golden from '../../../tests/golden/1.0/analysis-report.json';
 import goldenCatalog from '../../../tests/golden/1.0/rule-catalog.json';
-import { EvidenceBody } from './Evidence';
-import { ruleGloss, when } from './format';
-import { Message, Report } from './Report';
+import { checkSentences } from '../app/labels';
+import { EvidenceBody, evidenceTitle, RestOfFinding } from './Evidence';
+import { csharpNames, ruleGloss, when } from './format';
+import { findingText, Message, Report, runText } from './Report';
 import { textOf } from '../testing/text';
 
 const catalog = goldenCatalog as unknown as RuleCatalog;
@@ -359,6 +360,98 @@ describe('Report', () => {
         try {
             expect(sentence()).toBe('Shop.Cache holds 67,108,864\u00a0bytes.');
             expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toContain('67,108,864\u00a0bytes');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it('gives one finding and its evidence one form per view: the checks list, the evidence titles and lines say the sizes as the sentence does', () => {
+        const report = sample();
+        const [, holds] = report.findings;
+        const counter = report.evidence.E4;
+        if (holds === undefined || counter?.kind !== 'counter') {
+            throw new Error('The golden report changed: it has fewer than two findings, or E4 is not a counter.');
+        }
+
+        Object.assign(holds, {
+            message: { text: 'Shop.Cache holds 64.0 MiB.', template: 'Shop.Cache holds {0}.', arguments: [{ text: '64.0 MiB', evidenceId: 'E4' }] },
+            evidenceIds: ['E4'],
+        });
+        // The engine writes a title that states sizes twice: rounded, and to the byte.
+        Object.assign(counter, {
+            title: '64.0 MiB of the 80.0 MiB heap kept alive by Shop.Cache',
+            exactTitle: '67,108,864 bytes of the 83,886,080 bytes heap kept alive by Shop.Cache',
+        });
+        const run = { ...report.rules[0], ruleId: holds.ruleId, message: null, findingIds: [holds.id] } as unknown as RuleRun;
+        const rest = () => textOf(renderToStaticMarkup(<RestOfFinding report={report} finding={holds} current="none" />));
+
+        expect(findingText(report, holds, false)).toBe('Shop.Cache holds 64.0 MiB.');
+        expect(
+            checkSentences(
+                run,
+                [holds],
+                () => undefined,
+                (f) => findingText(report, f, false),
+            ),
+        ).toEqual(['Shop.Cache holds 64.0 MiB.']);
+        expect(evidenceTitle(counter)).toBe('64.0 MiB of the 80.0 MiB heap kept alive by Shop.Cache');
+        expect(rest()).toContain('64.0 MiB of the 80.0 MiB heap kept alive by Shop.Cache.');
+        setExpert(true);
+        try {
+            expect(findingText(report, holds, true)).toBe('Shop.Cache holds 67,108,864\u00a0bytes.');
+            expect(
+                checkSentences(
+                    run,
+                    [holds],
+                    () => undefined,
+                    (f) => findingText(report, f, true),
+                ),
+            ).toEqual(['Shop.Cache holds 67,108,864\u00a0bytes.']);
+            expect(evidenceTitle(counter, csharpNames, true)).toBe('67,108,864 bytes of the 83,886,080 bytes heap kept alive by Shop.Cache');
+            expect(rest()).toContain('67,108,864 bytes of the 83,886,080 bytes heap kept alive by Shop.Cache.');
+            expect(rest()).not.toContain('MiB');
+            // The exact title states the value, so the drawer does not say it again under it.
+            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).not.toContain('67,108,864');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it("gives a check's own sentence one form per view: a ruled-out reason and a note on a cited finding say sizes to the byte in the expert view", () => {
+        const report = sample();
+        const out = report.rules.find((r) => r.outcome === 'ruled-out');
+        const [cited] = report.findings;
+        if (out === undefined || cited === undefined) {
+            throw new Error('The golden report changed: it has no ruled-out check or no finding.');
+        }
+
+        Object.assign(out, { message: 'No collection holds more than 4.0 MiB.', exactMessage: 'No collection holds more than 4,194,304 bytes.' });
+        const page = () => textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        const noting = {
+            ...out,
+            ruleId: 'DM9999',
+            message: `The object keeps 80.7 MiB alive by itself, which ${cited.id} already reports.`,
+            exactMessage: `The object keeps 84,620,000 bytes alive by itself, which ${cited.id} already reports.`,
+            findingIds: [cited.id],
+        } as RuleRun;
+        const note = (expert: boolean) =>
+            checkSentences(
+                noting,
+                [cited],
+                () => 'Large retention',
+                (f) => f.message.text,
+                runText(noting, expert),
+            ).at(-1);
+
+        expect(page()).toContain('No collection holds more than 4.0 MiB.');
+        expect(note(false)).toBe('The object keeps 80.7 MiB alive by itself, which the check “Large retention” already reports.');
+        setExpert(true);
+        try {
+            expect(page()).toContain('No collection holds more than 4,194,304 bytes.');
+            expect(page()).not.toContain('4.0 MiB');
+            expect(note(true)).toBe('The object keeps 84,620,000 bytes alive by itself, which the check “Large retention” already reports.');
+            // A report from an older engine has no exact sentence: the view shows the one it has.
+            expect(runText({ ...out, exactMessage: undefined } as unknown as RuleRun, true)).toBe('No collection holds more than 4.0 MiB.');
         } finally {
             setExpert(false);
         }
