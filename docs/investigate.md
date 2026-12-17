@@ -379,7 +379,12 @@ GitHub's runners through Ollama (`qwen3.5:9b` by default), in three conditions:
 every rule with 8 calls, rules held out with 8 calls, and rules held out with
 the opening calls alone. It runs weekly and on demand, splits the cases across
 jobs, and writes the scores to the run's summary and the reports and
-investigations to its artifacts.
+investigations to its artifacts. Run by hand, it can measure a model of the
+OpenAI API instead (`provider: openai`, `model:` its model ID), with the
+repository secret `OPENAI_API_KEY`; the run's notices then also give the tokens
+each condition used, from which its cost follows, and it is billed to the key's
+account. `parallel` lowers how many jobs ask the API at once, for a key with low
+rate limits.
 
 The measure has limits. The corpus is synthetic, from one OS and runtime, and
 each case is about one problem. Domain names, such as a `Ledger.Transfer` on

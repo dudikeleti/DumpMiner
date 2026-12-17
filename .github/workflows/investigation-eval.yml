@@ -1,15 +1,25 @@
 name: Investigation accuracy
 
-# Measures how well a local language model investigates the corpus dumps with DumpMiner's tools
-# (dumpminer eval-investigate), on the CPUs of GitHub's runners through Ollama: no API key, no paid service.
-# A model of a few billion parameters takes minutes per answer on a CPU, so the cases are split across jobs.
+# Measures how well a language model investigates the corpus dumps with DumpMiner's tools
+# (dumpminer eval-investigate). By default a local model, on the CPUs of GitHub's runners through Ollama: no API key,
+# no paid service. A model of a few billion parameters takes minutes per answer on a CPU, so the cases are split across
+# jobs. Run by hand, it can measure a model of the OpenAI API instead, with the repository secret OPENAI_API_KEY; that
+# is billed to the key's account.
 
 on:
   workflow_dispatch:
     inputs:
+      provider:
+        description: Where the model runs
+        type: choice
+        options: [ollama, openai]
+        default: ollama
       model:
-        description: Ollama model to measure
+        description: Model to measure (Ollama's name, or the OpenAI API's model ID)
         default: qwen3.5:9b
+      parallel:
+        description: Most jobs at once (fewer for an API with low rate limits)
+        default: "12"
   schedule:
     # Weekly, at night in Europe, when CI is quiet.
     - cron: "0 1 * * 0"
@@ -18,13 +28,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.model || 'default' }}
   cancel-in-progress: false
 
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   DUMPMINER_CLI: src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll
+  PROVIDER: ${{ inputs.provider || 'ollama' }}
   MODEL: ${{ inputs.model || 'qwen3.5:9b' }}
   SHARDS: 10
 
@@ -36,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       # Leaves runners for pull requests while the evaluation runs.
-      max-parallel: 12
+      max-parallel: ${{ fromJSON(inputs.parallel || '12') }}
       matrix:
         condition: [all-rules, held-out, opening-only]
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
@@ -57,7 +68,22 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Check the API key
+        if: env.PROVIDER == 'openai'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error title=No API key::add the repository secret OPENAI_API_KEY to measure a model of the OpenAI API"
+            exit 1
+          fi
+          # The model IDs the key can use, so a mistyped one is plain from the log.
+          curl -fsS https://api.openai.com/v1/models -H "Authorization: Bearer $OPENAI_API_KEY" \
+            | jq -r '.data[].id' | sort | tr '\n' ' '
+          echo
+
       - name: Install Ollama and the model
+        if: env.PROVIDER == 'ollama'
         run: |
           # A download from a runner fails now and then; a job that cannot set up measures nothing.
           for attempt in 1 2 3; do
@@ -83,6 +109,10 @@ jobs:
           generate --out "$RUNNER_TEMP/corpus" --framework net11.0
 
       - name: Investigate this part's cases
+        env:
+          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          # A hosted model answers in seconds to minutes; a local one on a CPU can take half an hour.
+          MODEL_TIMEOUT: ${{ inputs.provider == 'openai' && '10' || '30' }}
         run: |
           mkdir -p reports investigations
           cases=$(find "$RUNNER_TEMP/corpus" -name labels.json -exec dirname {} \; | xargs -n1 basename | sort \
@@ -95,7 +125,7 @@ jobs:
               continue
             fi
             dotnet "$DUMPMINER_CLI" eval-investigate "$RUNNER_TEMP/corpus" --case "$c" ${{ matrix.arguments }} \
-              --provider ollama --model "$MODEL" --model-timeout 30 --json --output "reports/$c.json" --investigations investigations || true
+              --provider "$PROVIDER" --model "$MODEL" --model-timeout "$MODEL_TIMEOUT" --json --output "reports/$c.json" --investigations investigations || true
             if [ -f "reports/$c.json" ]; then
               python3 .github/scripts/investigation-notices.py --investigations investigations "${{ matrix.condition }} $c" "reports/$c.json" \
                 || echo "::warning title=${{ matrix.condition }} $c::the notice could not be written"
@@ -113,7 +143,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Model server log
-        if: failure()
+        if: failure() && env.PROVIDER == 'ollama'
         run: tail -n 50 "$RUNNER_TEMP/ollama.log" || true
 
   summary:
@@ -148,6 +178,7 @@ jobs:
       - name: Combine the reports of each condition
         run: |
           mkdir -p accuracy
+          echo "Model: $MODEL ($PROVIDER)" >> "$GITHUB_STEP_SUMMARY"
           for condition in all-rules held-out opening-only; do
             reports=$(find parts -path "*investigations-$condition-*" -path '*/reports/*.json' | sort)
             if [ -z "$reports" ]; then
@@ -158,6 +189,7 @@ jobs:
               --markdown-output "accuracy/$condition.md" || true
             if [ -f "accuracy/$condition.json" ]; then
               python3 .github/scripts/investigation-notices.py "$condition" "accuracy/$condition.json"
+              python3 .github/scripts/investigation-usage.py "$condition" "accuracy/$condition.json"
               { cat "accuracy/$condition.md"; echo; } >> "$GITHUB_STEP_SUMMARY"
             fi
           done
