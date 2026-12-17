@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { Fragment, useState, useSyncExternalStore } from 'react';
 import { useExpert } from '../app/expert';
 import { Button } from 'react-aria-components';
 import type { MemoryCategory, MemoryReport, Owner, RetainedReport } from '../host/protocol';
@@ -6,6 +6,7 @@ import { bytes, count, NBSP, plural, rootKind, rootName, share, type Names } fro
 import { MemberName, TypeName, useNames } from '../report/names';
 import { useBytes } from '../explore/HeapParts';
 import { categoryLabel } from './categories';
+import { CategoryHelp, hasHelp } from './CategoryHelp';
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { CompositionBar } from '../explore/graphs/CompositionBar';
 import { bySize, slotOf } from '../explore/graphs/composition';
@@ -186,6 +187,8 @@ const exact = (value: number | null): string => (value === null ? '–' : count(
 function StoredComposition({ report }: { report: MemoryReport }) {
     const rows = report.categories.flatMap((category) => [{ category, part: false }, ...category.children.map((child) => ({ category: child, part: true }))]);
     const { totals, processCounters } = report;
+    const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+    const toggle = (category: string) => setOpen((now) => (now.has(category) ? new Set([...now].filter((c) => c !== category)) : new Set([...now, category])));
     return (
         <div className="stored-composition">
             <h3 className="small">As the report stores it</h3>
@@ -219,22 +222,70 @@ function StoredComposition({ report }: { report: MemoryReport }) {
                         </tr>
                     </thead>
                     <tbody>
-                        {rows.map(({ category, part }) => (
-                            <tr key={category.category} className={part ? 'part' : undefined}>
-                                <th scope="row" className="mono small">
-                                    {part && <span aria-hidden="true">└ </span>}
-                                    {category.category}
-                                </th>
-                                <td className="num mono small">{exact(category.bytes)}</td>
-                                <td className="num mono small">{exact(category.count)}</td>
-                                <td className="num mono small">{exact(category.freeBytes)}</td>
-                                <td className="num mono small">{exact(category.writtenBytes)}</td>
-                                <td className="num mono small">{exact(category.missingBytes)}</td>
-                            </tr>
-                        ))}
+                        {rows.map(({ category, part }) => {
+                            const id = category.category;
+                            const explained = open.has(id) && hasHelp(id);
+                            return (
+                                <Fragment key={id}>
+                                    <tr className={part ? 'part' : undefined}>
+                                        <th scope="row" className="small">
+                                            <span className="category-cell">
+                                                {part && <span aria-hidden="true">└</span>}
+                                                <span>
+                                                    {hasHelp(id) ? (
+                                                        <Button
+                                                            className="react-aria-Button link"
+                                                            aria-expanded={explained}
+                                                            {...(explained ? { 'aria-controls': `memory-help-${id}` } : {})}
+                                                            onPress={() => toggle(id)}
+                                                        >
+                                                            {categoryLabel(id)}
+                                                        </Button>
+                                                    ) : (
+                                                        categoryLabel(id)
+                                                    )}{' '}
+                                                    <span className="mono mute nowrap">{id}</span>
+                                                </span>
+                                            </span>
+                                        </th>
+                                        <td className="num mono small">{exact(category.bytes)}</td>
+                                        <td className="num mono small">{exact(category.count)}</td>
+                                        <td className="num mono small">{exact(category.freeBytes)}</td>
+                                        <td className="num mono small">{exact(category.writtenBytes)}</td>
+                                        <td className="num mono small">{exact(category.missingBytes)}</td>
+                                    </tr>
+                                    {explained && (
+                                        <tr className="category-explained" id={`memory-help-${id}`}>
+                                            <td colSpan={6}>
+                                                <CategoryHelp category={id} />
+                                            </td>
+                                        </tr>
+                                    )}
+                                </Fragment>
+                            );
+                        })}
                     </tbody>
                 </table>
             </div>
+            <ul className="plain small mute column-legend">
+                <li>
+                    <b>Category</b>: press a name for what it counts, how DumpMiner measured it, and where SOS and the other views show it. Each byte counts
+                    once, in the first category that claims it, in this order: the GC&apos;s memory, the runtime&apos;s heaps, thread stacks, images, mapped
+                    files; native memory nothing else accounts for is what is left.
+                </li>
+                <li>
+                    <b>Count</b>: the threads of the stacks, the modules of the images.
+                </li>
+                <li>
+                    <b>Free</b>: of the bytes of the managed heap and its parts, the free space between objects, as gcheapstat prints it.
+                </li>
+                <li>
+                    <b>Written</b>: of the native memory nothing else accounts for, the bytes in pages that hold data.
+                </li>
+                <li>
+                    <b>Missing</b>: of the same, the bytes in pages the dump lacks, which may or may not hold data.
+                </li>
+            </ul>
             <Sos
                 commands={['maddress -summary', 'eeheap -gc']}
                 note="maddress breaks the address space down by what uses it, and runs in WinDbg and cdb, not in dotnet-dump; eeheap -gc lists the GC's own heap."
