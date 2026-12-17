@@ -574,7 +574,7 @@ export function Checks({ state, catalog }: { state: AnalysisState; catalog: Rule
                                     >
                                         <span className="out">
                                             {run !== undefined
-                                                ? checkLabel(run.outcome, findings)
+                                                ? checkLabel(run.outcome, findings, state.report?.findings ?? state.findings, run.reasonCode)
                                                 : rule.id === running?.id
                                                   ? 'Running'
                                                   : state.phase === 'analyzing'

@@ -210,7 +210,7 @@ public sealed class VerdictBuilderTests
         var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Info, Confidence.High, Severity.Info), Finding("F2", FindingRole.Info, Confidence.Low, Severity.Info)], [], OneRuntime);
 
         Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
-        Assert.Equal("No cause was found. A fact worth knowing: Sentence F1. There is 1 other finding.", verdict.Text);
+        Assert.Equal("A fact worth knowing, to check: Sentence F1. There is 1 other finding.", verdict.Text);
         Assert.Equal(["F1"], verdict.FindingIds);
     }
 
@@ -219,7 +219,7 @@ public sealed class VerdictBuilderTests
     {
         var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Info, Confidence.High, Severity.Info)], [Run(RuleOutcome.Found), Run(RuleOutcome.Failed, id: "DM0002")], OneRuntime);
 
-        Assert.Equal("No cause was found. A fact worth knowing: Sentence F1. 1 of 2 checks failed (DM0002).", verdict.Text);
+        Assert.Equal("A fact worth knowing, to check: Sentence F1. 1 of 2 checks failed (DM0002).", verdict.Text);
     }
 
     [Fact]
