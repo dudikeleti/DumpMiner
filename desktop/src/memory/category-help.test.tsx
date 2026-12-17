@@ -27,7 +27,8 @@ describe('CategoryHelp', () => {
             "The same in SOS (dotnet-dump analyze, or WinDbg with !):eeheap -gcgcheapstateeheap -gc prints it as generation 0's allocated size; gcheapstat prints it, and its free space, by GC heap.",
         );
         expect(help('committed-unused')).toContain("eeheap -gc's committed size less its allocated size, added up over its rows.");
-        expect(help('frozen-objects')).toContain('eeheap -gc prints it as the NonGC heap’s allocated size.');
+        expect(help('frozen-objects')).toContain("eeheap -gc prints it as the NonGC heap's allocated size.");
+        expect(help('stubs')).toContain('In WinDbg or cdb, maddress -summary names it by those names.');
         expect(help('loader-heaps')).toContain(
             'eeheap -loader prints each heap as (reserved:committed) in hex, and its Size: the committed part, which this counts. This is its LowFrequencyHeap and HighFrequencyHeap lines.',
         );

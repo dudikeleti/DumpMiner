@@ -74,7 +74,7 @@ const HELP: Readonly<Record<MemoryCategory['category'], Help>> = {
         what: 'Objects the runtime allocated outside the GC heap and never frees, such as string literals.',
         how: OBJECTS,
         sos: ['eeheap -gc'],
-        sosNote: 'eeheap -gc prints it as the NonGC heap’s allocated size.',
+        sosNote: "eeheap -gc prints it as the NonGC heap's allocated size.",
         view: SEGMENTS,
     },
     'committed-unused': {
@@ -130,7 +130,7 @@ const HELP: Readonly<Record<MemoryCategory['category'], Help>> = {
         how: `${NATIVE_HEAPS} stubs, such as FixupPrecodeHeap, NewStubPrecodeHeap, IndirectionCellHeap and StubHeap.`,
         sos: ['eeheap -loader'],
         sosNote: `${LOADER_NOTE} This is its lines of those names.`,
-        maddress: 'the same names',
+        maddress: 'by those names',
         view: MODULES,
     },
     'other-runtime-heaps': {
