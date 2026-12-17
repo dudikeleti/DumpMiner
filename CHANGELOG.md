@@ -24,6 +24,10 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   `clrmodules -v` prints them; segments show exact sizes and where each part
   ends. Type names are written in full in the expert view and as C# writes them
   in the plain view.
+- The JSON of `object` gives an array's element method table and where each
+  struct element is held, as `dumparray` prints them, and the expert view offers
+  `dumpvc` with them. The JSON of `diff` also gives its verdict with exact byte
+  counts (`exactText`), which the expert view shows.
 - Analysis rules, each with a stable ID, run by `dumpminer analyze` and every
   other front end, and listed by `dumpminer rules` (`docs/rules/README.md`):
   - Threads, locks and exceptions: exception in flight (DM0001), unhandled
