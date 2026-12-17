@@ -2492,7 +2492,7 @@
                           "x-dumpminer-open": true
                         },
                         "code": {
-                          "description": "What is wrong, by name: one of ILVerify's errors, such as StackUnderflow or StackUnexpected, or one of DumpMiner's own checks of what ILVerify does not check: BodyHeader, BodySection, LocalSignature, EHClauseEmpty, EHClauseBoundary, EHClauseOverlap, EHClauseNesting, EHClauseOrder and EHClauseFilterEnd.",
+                          "description": "What is wrong, by name: one of ILVerify's errors, such as StackUnderflow or StackUnexpected; for a token ILVerify cannot resolve, the kind of its failure, such as MissingMethod or ClassLoadGeneral; or one of DumpMiner's own checks of what ILVerify does not check: BodyHeader, LocalSignature, TokenTable, TokenRange, EHClauseKind, EHClauseCatchType, EHClauseEmpty, EHClauseBoundary, EHClauseOverlap, EHClauseNesting, EHClauseOrder and EHClauseFilterEnd.",
                           "type": "string"
                         },
                         "message": {

@@ -28,10 +28,12 @@ public sealed record ILCheck
 /// <param name="Offset">The offset of the instruction or clause it is at; null when it is about the whole body, such as its header.</param>
 /// <param name="Effect">What the runtime does with it.</param>
 /// <param name="Code">
-/// What is wrong, by name: one of ILVerify's errors, such as <c>StackUnderflow</c> or <c>StackUnexpected</c>, or one of
-/// DumpMiner's own checks of what ILVerify does not check: <c>BodyHeader</c>, <c>BodySection</c>,
-/// <c>LocalSignature</c>, <c>EHClauseEmpty</c>, <c>EHClauseBoundary</c>, <c>EHClauseOverlap</c>,
-/// <c>EHClauseNesting</c>, <c>EHClauseOrder</c> and <c>EHClauseFilterEnd</c>.
+/// What is wrong, by name: one of ILVerify's errors, such as <c>StackUnderflow</c> or <c>StackUnexpected</c>; for a
+/// token ILVerify cannot resolve, the kind of its failure, such as <c>MissingMethod</c> or <c>ClassLoadGeneral</c>; or
+/// one of DumpMiner's own checks of what ILVerify does not check: <c>BodyHeader</c>, <c>LocalSignature</c>,
+/// <c>TokenTable</c>, <c>TokenRange</c>, <c>EHClauseKind</c>, <c>EHClauseCatchType</c>, <c>EHClauseEmpty</c>,
+/// <c>EHClauseBoundary</c>, <c>EHClauseOverlap</c>, <c>EHClauseNesting</c>, <c>EHClauseOrder</c> and
+/// <c>EHClauseFilterEnd</c>.
 /// </param>
 /// <param name="Message">What is wrong, in a sentence.</param>
 /// <param name="Found">The type found on the evaluation stack, as ILVerify names it; null when the problem is not about one.</param>
