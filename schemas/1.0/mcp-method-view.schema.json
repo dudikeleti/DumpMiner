@@ -306,7 +306,7 @@
           "x-dumpminer-open": true
         },
         "originNote": {
-          "description": "Why Origin is null; null when it is not.",
+          "description": "What Origin leaves open: why it is null; that the IL of a module emitted while the program ran is kept where a profiler's body would be; that a ReJIT version compiles the module's IL, as the profiler gave it none of its own; or why the IL the module defines is not given beside a profiler's. Null when nothing is open.",
           "type": [
             "string",
             "null"
@@ -691,7 +691,7 @@
           "x-dumpminer-open": true
         },
         "originNote": {
-          "description": "Why Origin is null; null when it is not.",
+          "description": "What Origin leaves open: why it is null; that the IL of a module emitted while the program ran is kept where a profiler's body would be; that a ReJIT version compiles the module's IL, as the profiler gave it none of its own; or why the IL the module defines is not given beside a profiler's. Null when nothing is open.",
           "type": [
             "string",
             "null"
