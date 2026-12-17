@@ -12,7 +12,7 @@ public sealed partial class DumpSession
     private VerifierModules? _verifierModules;
     private readonly Dictionary<ulong, (byte[]? Image, string? Failure)> _changedMetadata = [];
     private bool _descriptorRead;
-    private RuntimeDescriptor? _descriptor;
+    private RuntimeDataDescriptor? _descriptor;
     private string? _descriptorFailure;
 
     /// <summary>
@@ -76,15 +76,15 @@ public sealed partial class DumpSession
         }
     }
 
-    private RuntimeDescriptor? Descriptor(out string? failure)
+    private RuntimeDataDescriptor? Descriptor(out string? failure)
     {
         if (!_descriptorRead)
         {
             _descriptorRead = true;
-            _descriptor = Runtime is { } runtime
-                ? RuntimeDescriptor.Read(ReadWithImages, runtime.ClrInfo.ContractDescriptorAddress, out _descriptorFailure)
-                : null;
-            _descriptorFailure ??= _descriptor is null ? "No runtime was opened." : null;
+            _descriptor = Runtime is { } runtime ? RuntimeDataDescriptor.TryRead(ReadWithImages, runtime.ClrInfo.ContractDescriptorAddress) : null;
+            _descriptorFailure = _descriptor is not null ? null
+                : Runtime is null ? "No runtime was opened."
+                : "The dump lacks the runtime's description of its data structures, which .NET 10 and later publish.";
         }
 
         failure = _descriptorFailure;

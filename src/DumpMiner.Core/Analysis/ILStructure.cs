@@ -104,10 +104,9 @@ internal static class ILStructure
     }
 
     /// <summary>
-    /// The tokens of the instructions that are past the end of their table, which the runtime rejects as bad tokens;
-    /// with <paramref name="rowsWhenRead"/>, those past the end of the module's file instead are counted in
-    /// <paramref name="unread"/> rather than reported: a profiler added them while the program ran and the dump's metadata
-    /// with them could not be read.
+    /// The tokens of the instructions that are past the end of their table, which the runtime rejects as bad tokens.
+    /// Without <paramref name="rowsWhenRead"/>, the metadata read is the module's file, which lacks what a profiler added
+    /// while the program ran, so such tokens go to <paramref name="unread"/> rather than being reported.
     /// </summary>
     public static IEnumerable<ILProblem> Tokens(MethodIL il, MetadataReader metadata, bool rowsWhenRead, Action<string> unread)
     {

@@ -29,8 +29,8 @@ internal static class RuntimeMetadata
     private const byte LargeBlobs = 0x04;
 
     /// <summary>Whether the module at <paramref name="module"/> keeps writable metadata; null when the descriptor or the dump does not tell.</summary>
-    public static bool? IsWritable(RuntimeDescriptor descriptor, ReadMemory read, ulong module) =>
-        PEAssembly(descriptor, read, module) is { } peAssembly && descriptor.Offset("PEAssembly", "MDImportIsRW") is { } isRW
+    public static bool? IsWritable(RuntimeDataDescriptor descriptor, ReadMemory read, ulong module) =>
+        PEAssembly(descriptor, read, module) is { } peAssembly && descriptor.TryGetOffset("PEAssembly", "MDImportIsRW", out int isRW)
         && ReadUInt32(read, peAssembly + (ulong)isRW) is { } flag
             ? flag != 0
             : null;
@@ -39,7 +39,7 @@ internal static class RuntimeMetadata
     /// The writable metadata of the module at <paramref name="module"/>, rebuilt into one ECMA-335 metadata image; null,
     /// with <paramref name="failure"/> saying why, when it keeps none or it could not be read.
     /// </summary>
-    public static byte[]? Read(RuntimeDescriptor descriptor, ReadMemory read, ulong module, out string? failure)
+    public static byte[]? Read(RuntimeDataDescriptor descriptor, ReadMemory read, ulong module, out string? failure)
     {
         if (IsWritable(descriptor, read, module) is not true)
         {
@@ -112,8 +112,8 @@ internal static class RuntimeMetadata
         }
     }
 
-    private static ulong? PEAssembly(RuntimeDescriptor descriptor, ReadMemory read, ulong module) =>
-        descriptor.Offset("Module", "PEAssembly") is { } offset && ReadUInt64(read, module + (ulong)offset) is { } peAssembly and not 0 ? peAssembly : null;
+    private static ulong? PEAssembly(RuntimeDataDescriptor descriptor, ReadMemory read, ulong module) =>
+        descriptor.TryGetOffset("Module", "PEAssembly", out int offset) && ReadUInt64(read, module + (ulong)offset) is { } peAssembly and not 0 ? peAssembly : null;
 
     // A pool of the writable metadata: a chain of segments, each with its data and how much of it is used.
     private static byte[] Pool(ReadMemory read, Layout layout, ulong pool)
@@ -290,7 +290,7 @@ internal static class RuntimeMetadata
         ulong StringHeap, ulong BlobHeap, ulong UserStringHeap, ulong GuidHeap, ulong Heaps, ulong Sorted, ulong RecordCounts,
         ulong PoolData, ulong PoolSize, ulong PoolNext, ulong SegmentData, ulong SegmentSize, ulong SegmentNext)
     {
-        public static Layout? Of(RuntimeDescriptor d)
+        public static Layout? Of(RuntimeDataDescriptor d)
         {
             bool missing = false;
             var layout = new Layout(
@@ -302,9 +302,9 @@ internal static class RuntimeMetadata
                 At("StgPoolSeg", "SegData"), At("StgPoolSeg", "DataSize"), At("StgPoolSeg", "NextSegment"));
             return missing ? null : layout;
 
-            ulong At(string type, string field) => d.Offset(type, field) is { } offset ? (ulong)offset : Missing();
+            ulong At(string type, string field) => d.TryGetOffset(type, field, out int offset) ? (ulong)offset : Missing();
 
-            ulong SizeOf(string type) => d.Size(type) is { } size ? (ulong)size : Missing();
+            ulong SizeOf(string type) => d.TryGetSize(type, out int size) ? (ulong)size : Missing();
 
             ulong Missing()
             {

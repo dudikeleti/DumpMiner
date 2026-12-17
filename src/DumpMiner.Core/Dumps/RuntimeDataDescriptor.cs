@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Diagnostics.Runtime;
@@ -28,26 +29,29 @@ internal sealed class RuntimeDataDescriptor
     }
 
     /// <summary>Reads the descriptor at <paramref name="address"/>; null when the dump does not hold it or it is not valid.</summary>
-    public static RuntimeDataDescriptor? TryRead(IMemoryReader memory, ulong address)
+    public static RuntimeDataDescriptor? TryRead(IMemoryReader memory, ulong address) => TryRead(memory.Read, address);
+
+    /// <summary>Reads the descriptor at <paramref name="address"/> with <paramref name="read"/>; null when the memory does not hold it or it is not valid.</summary>
+    internal static RuntimeDataDescriptor? TryRead(ReadMemory read, ulong address)
     {
-        if (address == 0 || !memory.Read(address, out ulong magic) || magic != Magic ||
-            !memory.Read(address + 8, out uint flags) || !memory.Read(address + 12, out uint jsonSize) || jsonSize is 0 or > MaxJsonBytes)
+        if (address == 0 || ReadUInt64(read, address) != Magic ||
+            ReadUInt32(read, address + 8) is not { } flags || ReadUInt32(read, address + 12) is not { } jsonSize || jsonSize is 0 or > MaxJsonBytes)
         {
             return null;
         }
 
         // Bit 1 of the flags marks a target with 32-bit pointers; the fields after it move accordingly.
         uint pointerSize = (flags & 2) != 0 ? 4u : 8u;
-        ulong jsonAddress = ReadPointer(memory, address + 16, pointerSize);
+        ulong jsonAddress = ReadPointer(read, address + 16, pointerSize);
         ulong countAddress = address + 16 + pointerSize;
-        if (jsonAddress == 0 || !memory.Read(countAddress, out uint pointerCount) || pointerCount > MaxPointers)
+        if (jsonAddress == 0 || ReadUInt32(read, countAddress) is not { } pointerCount || pointerCount > MaxPointers)
         {
             return null;
         }
 
-        ulong pointerData = ReadPointer(memory, countAddress + 8, pointerSize);
+        ulong pointerData = ReadPointer(read, countAddress + 8, pointerSize);
         byte[] json = new byte[jsonSize];
-        if (memory.Read(jsonAddress, json) != json.Length)
+        if (read(jsonAddress, json) != json.Length)
         {
             return null;
         }
@@ -55,7 +59,7 @@ internal sealed class RuntimeDataDescriptor
         var pointers = new ulong[pointerCount];
         for (uint i = 0; i < pointerCount; i++)
         {
-            pointers[i] = ReadPointer(memory, pointerData + (i * pointerSize), pointerSize);
+            pointers[i] = ReadPointer(read, pointerData + (i * pointerSize), pointerSize);
         }
 
         try
@@ -161,7 +165,18 @@ internal sealed class RuntimeDataDescriptor
         };
     }
 
-    private static ulong ReadPointer(IMemoryReader memory, ulong address, uint pointerSize) => pointerSize == 4
-        ? memory.Read(address, out uint value32) ? value32 : 0
-        : memory.Read(address, out ulong value64) ? value64 : 0;
+    private static ulong ReadPointer(ReadMemory read, ulong address, uint pointerSize) =>
+        (pointerSize == 4 ? ReadUInt32(read, address) : ReadUInt64(read, address)) ?? 0;
+
+    private static uint? ReadUInt32(ReadMemory read, ulong address)
+    {
+        Span<byte> bytes = stackalloc byte[4];
+        return read(address, bytes) == bytes.Length ? BinaryPrimitives.ReadUInt32LittleEndian(bytes) : null;
+    }
+
+    private static ulong? ReadUInt64(ReadMemory read, ulong address)
+    {
+        Span<byte> bytes = stackalloc byte[8];
+        return read(address, bytes) == bytes.Length ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : null;
+    }
 }
