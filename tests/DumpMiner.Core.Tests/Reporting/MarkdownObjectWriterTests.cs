@@ -196,6 +196,7 @@ public sealed class MarkdownObjectWriterTests
         Structs = null,
         Elements = null,
         Text = null,
+        Layout = null,
     };
 
     private static string Write(ObjectReport report)

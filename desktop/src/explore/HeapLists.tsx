@@ -249,6 +249,8 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
     const turn = useTurn((skip) => ({ kind: 'finalizer', skip }));
     const size = useSize();
     const { objects } = report;
+    // The page asks for every object, ready ones first; on one page of several, "the last ready one" must say which.
+    const lastReady = objects !== null && objects.total > objects.items.length ? `, object ${count(report.ready)} of this list,` : '';
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -304,7 +306,7 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                                 ? 'Every object registered for finalization'
                                 : expert
                                   ? 'Ready ones first, as the queue stores them and finalizequeue lists them. The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others.'
-                                  : 'Ready ones first, as the queue stores them: the finalizer thread takes the last ready one first.'}
+                                  : `Ready ones first, in the order the runtime stores them. The finalizer thread works backwards from the last ready one${lastReady} and leaves objects with a critical finalizer, such as SafeHandles, for last.`}
                         </caption>
                         <thead>
                             <tr>

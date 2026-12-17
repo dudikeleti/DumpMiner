@@ -153,7 +153,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                     McpArgumentsContext.Default.ReproduceExceptionArguments, McpSchemas.ReproductionView, openWorld: true, ReproduceExceptionAsync) with { RunsDumpCode = true },
             ]),
             Define("get_object", "Show an object",
-                "Show one object of an open dump's heap by address: its type, size and generation, its method table, module and type token, its header (hash code, sync block, whether its finalizer is suppressed, and the thread that holds its monitor), and its fields with their offsets, values and the objects they reference, or one page of an array's elements, or a string's length. An exception object also shows its type, HRESULT, stack and inner exceptions. With retained, it also measures what the object keeps alive and the object or root that keeps it alive; the first such call walks the whole heap, which takes a while on a large dump. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings, the elements of arrays of numbers, characters and Booleans, and exception messages are withheld unless the user started the server with --include-object-contents and --include-exception-messages.",
+                "Show one object of an open dump's heap by address: its type, size and generation, its method table, module and type token, its header (hash code, sync block, whether its finalizer is suppressed, and the thread that holds its monitor), and its fields with their offsets, values and the objects they reference, or one page of an array's elements, or a string's length, and its memory layout: where its header word, method table pointer, fields, padding and an array's length and elements lie, at offsets from its address. An exception object also shows its type, HRESULT, stack and inner exceptions. With retained, it also measures what the object keeps alive and the object or root that keeps it alive; the first such call walks the whole heap, which takes a while on a large dump. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings, the elements of arrays of numbers, characters and Booleans, the layout's bytes, and exception messages are withheld unless the user started the server with --include-object-contents and --include-exception-messages.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
             Define("compare_objects", "Compare two objects",
                 "Compare two objects of an open dump's heap by address: two objects' fields matched by name, side by side with whether each holds the same bytes (a reference is equal when it is to the same object); two arrays of one type, or of references, element by element, with one page of the elements that differ; or two strings' lengths and the index where they first differ, never their text. Every field, element and character is compared; differences and notCompared count them. Objects of kinds that do not compare (a string and an array, say) give compared: none. Use it to see what sets two instances of a leaking type apart, or whether two buffers or caches hold the same data. The values of differing elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents; their indexes and counts stay.",
@@ -1398,6 +1398,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             Elements = elements,
             Text = redactor.Text(report.Text),
+            Layout = redactor.Layout(report.Layout),
             Redactions = redactor.Redactions,
             Next =
             [
@@ -1896,6 +1897,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Totals = report.Totals,
             ProcessCounters = report.ProcessCounters,
             Categories = report.Categories,
+            NativeShare = report.NativeShare,
             Redactions = redactor.Redactions,
             Next = LargestCost(report) switch
             {
@@ -1917,7 +1919,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     /// </summary>
     private static MemoryCategory? LargestCost(MemoryReport report) =>
         report.Status == AnalysisStatus.Complete
-            ? report.Categories.MaxBy(c => (c.Category == MemoryCategory.NativeUnclaimed && report.Source != MemoryMapKind.MinidumpMemoryInfo ? c.WrittenBytes : c.Bytes) ?? 0)?.Category
+            ? report.Categories.MaxBy(c => (c.Category == MemoryCategory.NativeUnclaimed ? report.NativeShare?.NativeBytes : c.Bytes) ?? 0)?.Category
             : null;
 
     private async Task<ToolResult> GetRetainedAsync(GetRetainedArguments arguments, ToolCall call, CancellationToken cancellationToken)

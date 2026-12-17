@@ -566,9 +566,9 @@ internal sealed unsafe class DacProcess : IDisposable
 
             try
             {
-                ulong methodDesc;
+                ulong methodDesc = Mapped(sos, module, token);
                 MethodDescData data;
-                return ((delegate* unmanaged<nint, ulong, uint, ulong*, int>)(*(nint**)sos)[GetMethodDescFromToken])(sos, module, token, &methodDesc) == S_OK && methodDesc != 0
+                return methodDesc != 0
                     && ((delegate* unmanaged<nint, ulong, ulong, MethodDescData*, uint, nint, uint*, int>)(*(nint**)sos)[GetMethodDescData])(sos, methodDesc, 0, &data, 0, 0, null) == S_OK
                     && (methodTable == 0 || data.MethodTable == methodTable)
                     ? methodDesc
@@ -579,6 +579,37 @@ internal sealed unsafe class DacProcess : IDisposable
                 ReleaseInstance(sos);
             }
         }
+    }
+
+    /// <summary>
+    /// The method descriptor the module at <paramref name="module"/> maps its method definition <paramref name="token"/>
+    /// to, whatever its method table; 0 when the map holds none, as for a method the runtime has not loaded, or when the
+    /// dump lacks it.
+    /// </summary>
+    public ulong MappedMethodDesc(ulong module, uint token)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return 0;
+            }
+
+            try
+            {
+                return Mapped(sos, module, token);
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    private static ulong Mapped(nint sos, ulong module, uint token)
+    {
+        ulong methodDesc;
+        return ((delegate* unmanaged<nint, ulong, uint, ulong*, int>)(*(nint**)sos)[GetMethodDescFromToken])(sos, module, token, &methodDesc) == S_OK ? methodDesc : 0;
     }
 
     /// <summary>
@@ -1059,6 +1090,15 @@ internal sealed unsafe class DacProcess : IDisposable
 
             try
             {
+                // The runtime makes the types of .NET 11's async continuations without metadata and without slots, and the
+                // library crashes the process when asked to list theirs.
+                MethodTableData table;
+                if (((delegate* unmanaged<nint, ulong, MethodTableData*, int>)(*(nint**)sos)[GetMethodTableData])(sos, methodTable, &table) == S_OK
+                    && table.NumMethods == 0 && (table.Token & 0xFFFFFF) == 0)
+                {
+                    return [];
+                }
+
                 List<(uint? Slot, ulong Entry, ulong MethodDesc, uint? Token)>? raw;
                 if (Interface(ISOSDacInterface15) is not 0 and var sos15)
                 {
@@ -1790,7 +1830,10 @@ internal sealed record DacMethodTable(
 /// <param name="NativeCode">Where the method's native code starts; 0 when it has none.</param>
 /// <param name="Name">The method's name as the library writes it; null when it gives none.</param>
 /// <param name="Token">The method's metadata token, from the library's enumerator of slots (.NET 9 and later); null otherwise.</param>
-/// <param name="Module">The module of the method, whose metadata the token is of; 0 when the library does not say.</param>
+/// <param name="Module">
+/// The module of the method, whose metadata the token is of; 0 when the library does not say, as for a method it cannot
+/// describe, such as one that never ran.
+/// </param>
 internal sealed record DacSlot(uint? Slot, ulong Entry, ulong MethodDesc, DacJitKind Code, ulong NativeCode, string? Name, uint? Token, ulong Module = 0);
 
 /// <summary>A version of a method's native code (<c>DacpTieredVersionData</c>).</summary>

@@ -3,9 +3,10 @@ import { Breakable, NameBreaks } from './Breakable';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding, StackFrame } from '../host/protocol';
 import { useExpert } from '../app/expert';
-import { bytes, count, csharpNames, duration, fullNames, hresult, isUserFrame, plural, rootKind, rootName, type Names } from './format';
+import { bytes, count, csharpNames, duration, exactBytes, fullNames, hresult, isUserFrame, plural, rootKind, rootName, type Names } from './format';
 import { MemberName, TypeName, useNames } from './names';
 import { methodWords } from '../explore/async-words';
+import { ilLabel } from '../explore/il';
 import { stepGloss } from '../explore/chains';
 import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
 import { ILCheckNotes, ILProblems } from '../explore/ILCheckView';
@@ -566,6 +567,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             Thrown on thread <ThreadName of={evidence.thread} expert={expert} />.
                         </p>
                     )}
+                    {evidence.caughtBy != null && <Caught by={evidence.caughtBy} />}
                     <ExceptionChain exception={evidence.exception} />
                     {expert && (
                         <Sos commands={[`pe ${evidence.exception.address}`]} {...(hasFrames(evidence.exception) ? { note: EXCEPTION_FRAME_ADDRESSES } : {})} />
@@ -618,7 +620,12 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
             const sos = counterSos(evidence);
             return (
                 <>
-                    {!statesValue(evidence) && <p className="figure">{counterValue(evidence)}</p>}
+                    {/* A size the title states rounded is given exact in the expert view, as SOS prints sizes. */}
+                    {expert && evidence.unit === 'bytes' ? (
+                        <p className="figure">{exactBytes(evidence.value)}</p>
+                    ) : (
+                        !statesValue(evidence) && <p className="figure">{counterValue(evidence)}</p>
+                    )}
                     <CountedObjects counter={evidence} />
                     {lead !== undefined && (
                         <p>
@@ -658,7 +665,8 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             {evidence.generations.map((g) => (
                                 <tr key={g.generation}>
                                     <th scope="row">{g.generation}</th>
-                                    <td>{bytes(g.sizeBytes)}</td>
+                                    {/* Exact in the expert view, as eeheap -gc prints them. */}
+                                    <td>{expert ? exactBytes(g.sizeBytes) : bytes(g.sizeBytes)}</td>
                                 </tr>
                             ))}
                         </tbody>
@@ -1006,6 +1014,44 @@ function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
 }
 
 type ExceptionInfo = Of<'exception'>['exception'];
+
+/**
+ * The catch clause that caught an exception, which proves it caught: the exception came out of a call inside the
+ * clause's try block, and the thread runs the clause's handler, at the source line it runs. The expert view adds the
+ * clause's IL ranges and the offsets in them.
+ */
+export function Caught({ by }: { by: NonNullable<Of<'exception'>['caughtBy']> }) {
+    const expert = useExpert();
+    return (
+        <div className="box caught">
+            <h3>Where it was caught</h3>
+            <p>
+                By the <code>catch</code> for <TypeName type={by.catchType} /> in <MethodName name={by.method} />: the exception came out of a call inside its{' '}
+                <code>try</code> block, and the thread runs the <code>catch</code> block,{' '}
+                {by.source === null ? (
+                    <>with no source line: {noLine({ module: null, sourceNote: by.sourceNote })}.</>
+                ) : (
+                    <>
+                        at line {String(by.source.line)} of{' '}
+                        <span className="mono">
+                            <Breakable text={sourceFile(by.source.file, expert)} />
+                        </span>
+                        .
+                    </>
+                )}
+            </p>
+            {expert && (
+                <p className="small mute">
+                    The exception passed through <span className="mono">{ilLabel(by.passedAt)}</span>, in the try block from{' '}
+                    <span className="mono">{ilLabel(by.tryOffset)}</span> up to <span className="mono">{ilLabel(by.tryOffset + by.tryLength)}</span>; the thread
+                    runs <span className="mono">{ilLabel(by.runsAt)}</span>, in the handler from <span className="mono">{ilLabel(by.handlerOffset)}</span> up to{' '}
+                    <span className="mono">{ilLabel(by.handlerOffset + by.handlerLength)}</span>. The offset where it passed through is where the method&apos;s
+                    IL-to-native map starts the statement of that call.
+                </p>
+            )}
+        </div>
+    );
+}
 
 const hasFrames = (exception: ExceptionInfo['innerException']): boolean =>
     exception !== null && (exception.frames.length > 0 || hasFrames(exception.innerException));

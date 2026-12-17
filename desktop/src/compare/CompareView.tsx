@@ -186,24 +186,36 @@ export function CompareView({ session }: { session: CompareSession }) {
                         <h3 id="beside">Other dumps in the same folder</h3>
                         <p className="small mute mono">{folder}</p>
                         <ul className="plain beside-list">
-                            {beside.map((file) => (
-                                <li key={file.path}>
-                                    <span className="mono">{fileName(file.path)}</span>
-                                    <span className="small mute">
-                                        {' '}
-                                        {timesTell && `· file written ${when(file.modifiedAt)} `}· {bytes(file.bytes)}
-                                    </span>{' '}
-                                    <Button
-                                        className="react-aria-Button quiet"
-                                        aria-label={`Add ${fileName(file.path)}`}
-                                        isDisabled={!idle}
-                                        onPress={() => void session.add(file.path)}
-                                    >
-                                        Add
-                                    </Button>
-                                </li>
-                            ))}
+                            {beside.map((file) => {
+                                const cannot = state.cannotCompare.get(file.path);
+                                return (
+                                    <li key={file.path}>
+                                        <span className="mono">{fileName(file.path)}</span>
+                                        <span className="small mute">
+                                            {' '}
+                                            {timesTell && `· file written ${when(file.modifiedAt)} `}· {bytes(file.bytes)}
+                                        </span>{' '}
+                                        {cannot === undefined ? (
+                                            <Button
+                                                className="react-aria-Button quiet"
+                                                aria-label={`Add ${fileName(file.path)}`}
+                                                isDisabled={!idle}
+                                                onPress={() => void session.add(file.path)}
+                                            >
+                                                Add
+                                            </Button>
+                                        ) : (
+                                            <span className="small">· cannot be compared: {cannot.message}.</span>
+                                        )}
+                                    </li>
+                                );
+                            })}
                         </ul>
+                        {[...new Set(beside.flatMap((file) => state.cannotCompare.get(file.path)?.hint ?? []))].map((hint) => (
+                            <p key={hint} className="small">
+                                {hint}
+                            </p>
+                        ))}
                         {state.beside?.truncated === true && (
                             <p className="small mute">
                                 The folder holds more files than DumpMiner reads; these are the dumps written nearest in time to this one.
@@ -314,7 +326,8 @@ export function DiffResult({ report }: { report: DiffReport }) {
     return (
         <section aria-labelledby="diff-result" className="diff-result">
             <h2 id="diff-result">What grew</h2>
-            <Verdict kind={report.verdict.kind} text={report.verdict.text} />
+            {/* Its sizes exact in the expert view, as the tables below and SOS give them. */}
+            <Verdict kind={report.verdict.kind} text={expert ? (report.verdict.exactText ?? report.verdict.text) : report.verdict.text} />
             {report.sameProcess === false && (
                 <p className="small banner">
                     <b>Different processes</b>: growth between these dumps can be a difference between the processes, not growth over time.

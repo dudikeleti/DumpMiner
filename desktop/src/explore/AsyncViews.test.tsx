@@ -144,8 +144,8 @@ describe('the timers', () => {
         const { text } = await explorer([ask.timers()]);
         const shown = text(<ThreadsLists view="timers" skip={0} />);
         expect(shown).toContain('2 timers are set: 2 fire again and again, 0 once.');
-        expect(shown).toContain('1PriceWatcher.RefreshSystem.Threading.Timerevery 1 min');
-        expect(shown).toContain('System.Timers.Timerevery 10 sAuditFlusher.OnFlush');
+        expect(shown).toContain('1PriceWatcher.RefreshSystem.Threading.Timerevery 1\u00a0min');
+        expect(shown).toContain('System.Timers.Timerevery 10\u00a0sAuditFlusher.OnFlush');
         expect(shown).not.toContain('timerinfo');
     });
 
@@ -160,8 +160,16 @@ describe('the timers', () => {
     });
 
     it('put a time in the largest unit that keeps it short', () => {
-        expect([5, 1_000, 1_500, 60_000, 90_000, 3_600_000, 5_400_000].map(duration)).toEqual(['5 ms', '1 s', '1.5 s', '1 min', '1.5 min', '1 h', '1.5 h']);
-        expect(firesWords({ dueTime: 3_600_000, period: null })).toBe('once, 1 h after it was set');
+        expect([5, 1_000, 1_500, 60_000, 90_000, 3_600_000, 5_400_000].map(duration)).toEqual([
+            '5\u00a0ms',
+            '1\u00a0s',
+            '1.5\u00a0s',
+            '1\u00a0min',
+            '1.5\u00a0min',
+            '1\u00a0h',
+            '1.5\u00a0h',
+        ]);
+        expect(firesWords({ dueTime: 3_600_000, period: null })).toBe('once, 1\u00a0h after it was set');
     });
 });
 

@@ -1264,6 +1264,12 @@ public sealed record ObjectView
     /// <summary>The text of a string; null for any other object.</summary>
     public required StringText? Text { get; init; }
 
+    /// <summary>
+    /// Where each part of the object lies in memory, from the header slot in front of it, as <c>dumpminer object --json</c>
+    /// gives it; its bytes withheld unless the server includes object contents. Null when the object was not read.
+    /// </summary>
+    public required ObjectLayout? Layout { get; init; }
+
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
 
@@ -1574,6 +1580,12 @@ public sealed record MemoryView
     /// every category's children add up to it, when the result is complete.
     /// </summary>
     public required IReadOnlyList<MemoryCategoryNode> Categories { get; init; }
+
+    /// <summary>
+    /// The native memory that nothing accounts for as a share of the process's private memory, as DM0200 measures both;
+    /// null when the result is partial. It differs from the share <c>native-unclaimed</c> takes of the committed total.
+    /// </summary>
+    public required NativeShare? NativeShare { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }

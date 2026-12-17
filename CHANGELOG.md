@@ -24,6 +24,19 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   `clrmodules -v` prints them; segments show exact sizes and where each part
   ends. Type names are written in full in the expert view and as C# writes them
   in the plain view.
+- The JSON of `object` gives an array's element method table and where each
+  struct element is held, as `dumparray` prints them, and the expert view offers
+  `dumpvc` with them. The JSON of `diff` also gives its verdict with exact byte
+  counts (`exactText`), which the expert view shows.
+- An object's memory layout: the JSON of `object` and MCP's `get_object` say
+  where each part of the object lies, from the header word in front of it, with
+  its bytes (withheld from MCP unless it includes object contents), and the
+  desktop app draws it, byte by byte, with the header word bit by bit as the
+  runtime that wrote the dump lays it out. A reference on a thread's stack that
+  points inside an object, as a `ref` or a `Span<T>` does, has the address it
+  holds (`interiorAddress` in `stack` and `roots`), and the desktop app opens
+  the layout with that byte marked, from the stack or from an address typed in
+  the palette.
 - Analysis rules, each with a stable ID, run by `dumpminer analyze` and every
   other front end, and listed by `dumpminer rules` (`docs/rules/README.md`):
   - Threads, locks and exceptions: exception in flight (DM0001), unhandled

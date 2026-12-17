@@ -213,6 +213,38 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     }
 
     [Fact]
+    public async Task An_open_dump_says_why_a_comparison_would_leave_it_out_as_diff_does()
+    {
+        string full = Dump("deadlock.net11.0");
+        string mini = Dump("deadlock.net11.0", "dump.mini.dmp");
+        Assert.SkipUnless(File.Exists(mini), "The corpus has no minidump of deadlock.net11.0.");
+        HostProcess host = fixture.Host;
+        JsonElement opened = await host.ResultAsync("open", new { path = full });
+        JsonElement openedMini = await host.ResultAsync("open", new { path = mini });
+        try
+        {
+            Assert.Equal(JsonValueKind.Null, opened.GetProperty("notCompared").ValueKind);
+            JsonElement shortfall = openedMini.GetProperty("notCompared");
+            Assert.Equal("heap-not-in-dump", shortfall.GetProperty("reason").GetString());
+            Assert.Equal("the dump does not hold the whole managed heap, so a heap walk can miss objects", shortfall.GetProperty("because").GetString());
+            Assert.Equal($"To compare it, {HeapState.FullDumpInstruction}.", shortfall.GetProperty("remedy").GetString());
+
+            // The comparison leaves it out for the same reason.
+            JsonElement report = await host.ResultAsync(
+                "diff", new { handles = new[] { opened.GetProperty("handle").GetString(), openedMini.GetProperty("handle").GetString() } });
+            Assert.Equal("heap-not-in-dump", report.GetProperty("dumps")[1].GetProperty("reasonCode").GetString());
+            Assert.Equal(
+                $"It was not compared because {shortfall.GetProperty("because").GetString()}. {shortfall.GetProperty("remedy").GetString()}",
+                report.GetProperty("dumps")[1].GetProperty("note").GetString());
+        }
+        finally
+        {
+            await host.ResultAsync("close", new { handle = opened.GetProperty("handle").GetString() });
+            await host.ResultAsync("close", new { handle = openedMini.GetProperty("handle").GetString() });
+        }
+    }
+
+    [Fact]
     public async Task The_dumps_beside_an_open_dump_are_the_other_dumps_in_its_folder()
     {
         string step1 = SeriesDump("event-subscriber-growth.net11.0", "step1.dmp");
