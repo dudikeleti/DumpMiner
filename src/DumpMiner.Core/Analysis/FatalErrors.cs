@@ -85,6 +85,9 @@ internal static class FatalErrors
     // STATUS_STACK_OVERFLOW.
     private const uint StackOverflowCode = 0xc00000fd;
 
+    // SIGABRT.
+    private const uint SigAbrt = 6;
+
     // Cycles of more methods, and more frames before the cycle starts, are not looked for.
     private const int MaxCycle = 16;
     private const int MaxLead = 32;
@@ -97,7 +100,12 @@ internal static class FatalErrors
     internal const int MinReadRepeats = 64;
 
     /// <summary>The threads a fatal error ended; at most one when the dump's crash record names a thread.</summary>
-    public static IReadOnlyList<FatalError> Find(CrashRecord crash, ThreadStacks stacks, Func<ClrThread, ExceptionEvidence?> exceptionOf, CancellationToken cancellationToken)
+    /// <param name="crash">What the dump's crash record says.</param>
+    /// <param name="stacks">The threads' stacks.</param>
+    /// <param name="exceptionOf">The exception a thread is throwing.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    /// <param name="site">What the dump's native side shows of a crash in native code; null when it is not read, as in tests.</param>
+    public static IReadOnlyList<FatalError> Find(CrashRecord crash, ThreadStacks stacks, Func<ClrThread, ExceptionEvidence?> exceptionOf, CancellationToken cancellationToken, CrashSite? site = null)
     {
         if (crash.Kind == CrashRecordKind.None)
         {
@@ -109,11 +117,11 @@ internal static class FatalErrors
             ThreadActivity? recorded = stacks.Activities.FirstOrDefault(a => a.Thread.OSThreadId == crash.OSThreadId);
             if (recorded is null)
             {
-                return IsCrash(crash) ? [Create(FatalErrorKind.NativeCrash, crash, activity: null, exception: null, stacks, cancellationToken)] : [];
+                return IsCrash(crash) ? [Create(FatalErrorKind.NativeCrash, crash, activity: null, exception: null, stacks, site, cancellationToken)] : [];
             }
 
             ExceptionEvidence? thrown = exceptionOf(recorded.Thread);
-            return Classify(recorded, thrown, crash) is { } kind ? [Create(kind, crash, recorded, thrown, stacks, cancellationToken)] : [];
+            return Classify(recorded, thrown, crash) is { } kind ? [Create(kind, crash, recorded, thrown, stacks, site, cancellationToken)] : [];
         }
 
         List<FatalError> found = [];
@@ -123,7 +131,7 @@ internal static class FatalErrors
             ExceptionEvidence? thrown = exceptionOf(activity.Thread);
             if (Classify(activity, thrown, crash: null) is { } kind)
             {
-                found.Add(Create(kind, crash: null, activity, thrown, stacks, cancellationToken));
+                found.Add(Create(kind, crash: null, activity, thrown, stacks, site, cancellationToken));
             }
         }
 
@@ -166,13 +174,13 @@ internal static class FatalErrors
         exception is { Type: StackOverflowType or ExecutionEngineType, FrameCount: 0 };
 
     /// <summary>
-    /// Whether the record is of a crash: a Linux signal that a fault or an abort raises, or a Windows exception code of
-    /// an error, such as an access violation. A breakpoint, which tools raise to dump a running process, and the codes of
-    /// managed and C++ exceptions, which code can catch, are not.
+    /// Whether the record is of a crash: a Linux signal that a fault or an abort raises (SIGILL, SIGABRT, SIGBUS, SIGFPE
+    /// or SIGSEGV), or a Windows exception code of an error, such as an access violation. A breakpoint or SIGTRAP, which
+    /// tools raise to dump a running process, and the codes of managed and C++ exceptions, which code can catch, are not.
     /// </summary>
     internal static bool IsCrash(CrashRecord crash) => crash switch
     {
-        { Kind: CrashRecordKind.Signal, Code: 4 or 6 or 8 or 11 } => true,
+        { Kind: CrashRecordKind.Signal, Code: 4 or 6 or 7 or 8 or 11 } => true,
         { Kind: CrashRecordKind.Exception, Code: var code } => (code & 0xf0000000) == 0xc0000000,
         _ => false,
     };
@@ -203,7 +211,7 @@ internal static class FatalErrors
 
     private static bool IsFailFast(ClrMethod method) => method is { Name: "FailFast", Type.Name: "System.Environment" } && ClrMapping.IsCoreLibrary(method);
 
-    private static FatalError Create(FatalErrorKind kind, CrashRecord? crash, ThreadActivity? activity, ExceptionEvidence? exception, ThreadStacks stacks, CancellationToken cancellationToken)
+    private static FatalError Create(FatalErrorKind kind, CrashRecord? crash, ThreadActivity? activity, ExceptionEvidence? exception, ThreadStacks stacks, CrashSite? site, CancellationToken cancellationToken)
     {
         uint osThreadId = activity?.Thread.OSThreadId ?? crash!.OSThreadId;
         IReadOnlyList<ClrStackFrame> frames = activity?.Frames ?? [];
@@ -215,6 +223,9 @@ internal static class FatalErrors
         string? message = kind == FatalErrorKind.FailFast && activity is not null
             ? FailFastMessage(activity.Thread) ?? exception?.Exception.Message
             : null;
+        NativeCodeLocation? fault = kind == FatalErrorKind.NativeCrash ? site?.FaultLocation(crash, osThreadId, cancellationToken) : null;
+        // glibc records why it aborted, as for a double free or a failed assertion; another abort leaves no message.
+        string? abortMessage = kind == FatalErrorKind.NativeCrash && crash is { Kind: CrashRecordKind.Signal, Code: SigAbrt } ? site?.AbortMessage() : null;
         string where = activity is null
             ? string.Create(CultureInfo.InvariantCulture, $"OS thread 0x{osThreadId:x}")
             : string.Create(CultureInfo.InvariantCulture, $"thread {activity.Thread.ManagedThreadId}");
@@ -224,6 +235,7 @@ internal static class FatalErrors
             {
                 FatalErrorKind.StackOverflow => $"Stack overflow on {where}",
                 FatalErrorKind.FailFast => $"Environment.FailFast on {where}",
+                _ when fault is { InRuntime: true } => $"Crash in the .NET runtime's own code on {where}",
                 _ => $"Crash in native code on {where}",
             },
             Error = kind,
@@ -235,6 +247,10 @@ internal static class FatalErrors
             Message = message,
             NativeMethod = nativeMethod is null ? null : ClrMapping.Method(nativeMethod),
             Caller = caller is null ? null : ClrMapping.Method(caller),
+            FaultLocation = fault,
+            // Without a crash record, the runtime itself raised the error, as when it finds its own data damaged.
+            DuringGarbageCollection = fault is { InRuntime: true } || kind == FatalErrorKind.NativeCrash && crash is null ? site?.DuringGarbageCollection : null,
+            AbortMessage = abortMessage,
         };
         return new FatalError(kind, osThreadId, activity, crash is null ? null : CrashEvidenceOf(crash), exception, evidence);
     }
@@ -309,11 +325,15 @@ internal static class FatalErrors
 
     private static CrashEvidence CrashEvidenceOf(CrashRecord crash) => new()
     {
-        Title = $"{CrashText.Describe(crash)} on {CrashText.OSThread(crash.OSThreadId)}",
+        Title = $"{CrashText.DescribeFault(crash)} on {CrashText.OSThread(crash.OSThreadId)}",
         OSThreadId = crash.OSThreadId,
         Signal = crash.Kind == CrashRecordKind.Signal ? (int)crash.Code : null,
         ExceptionCode = crash.Kind == CrashRecordKind.Exception ? CrashText.ExceptionCode(crash.Code) : null,
         Unhandled = null,
+        SignalCode = crash.SignalCode,
+        FaultAddress = crash.FaultAddress is { } address ? Hex.Address(address) : null,
+        FaultAccess = crash.Access,
+        InstructionAddress = crash.InstructionAddress is { } instruction ? Hex.Address(instruction) : null,
     };
 
     /// <summary>

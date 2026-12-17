@@ -150,7 +150,76 @@ internal sealed class ExportTable
         return symbols.Count == 0 ? null : new ExportTable(symbols);
     }
 
+    /// <summary>
+    /// The address of the data object that the ELF module exports by <paramref name="name"/>, such as a global variable;
+    /// null when it exports none by that name, or its symbol table cannot be read.
+    /// </summary>
+    public static ulong? FindElfObject(NativeModule module, string name)
+    {
+        if (!module.IsElf || ReadElfSymbols(module) is not var (headers, table, names, count))
+        {
+            return null;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            ReadOnlySpan<byte> symbol = table.AsSpan(i * 24, 24);
+            uint nameOffset = BinaryPrimitives.ReadUInt32LittleEndian(symbol);
+            // Defined objects (STT_OBJECT) that other modules can read.
+            if ((symbol[4] & 0xF) != 1 || BinaryPrimitives.ReadUInt16LittleEndian(symbol[6..]) == 0 || nameOffset >= names.Length)
+            {
+                continue;
+            }
+
+            ReadOnlySpan<byte> rest = names.AsSpan((int)nameOffset);
+            int end = rest.IndexOf((byte)0);
+            if (end == name.Length && Encoding.UTF8.GetString(rest[..end]) == name)
+            {
+                return headers.LoadBias + BinaryPrimitives.ReadUInt64LittleEndian(symbol[8..]);
+            }
+        }
+
+        return null;
+    }
+
     private static ExportTable? ReadElf(NativeModule module)
+    {
+        if (ReadElfSymbols(module) is not var (headers, table, names, count))
+        {
+            return null;
+        }
+
+        List<(ulong, ulong, string)> symbols = [];
+        for (int i = 0; i < count; i++)
+        {
+            ReadOnlySpan<byte> symbol = table.AsSpan(i * 24, 24);
+            uint nameOffset = BinaryPrimitives.ReadUInt32LittleEndian(symbol);
+            int type = symbol[4] & 0xF, binding = symbol[4] >> 4, visibility = symbol[5] & 3;
+            ushort section = BinaryPrimitives.ReadUInt16LittleEndian(symbol[6..]);
+            ulong value = BinaryPrimitives.ReadUInt64LittleEndian(symbol[8..]);
+            ulong size = BinaryPrimitives.ReadUInt64LittleEndian(symbol[16..]);
+            // Defined functions (and GNU indirect functions) that other modules can call.
+            if (type is not (2 or 10) || binding is not (1 or 2) || visibility is 1 or 2 || section == 0 || size == 0 || nameOffset >= names.Length)
+            {
+                continue;
+            }
+
+            ReadOnlySpan<byte> rest = names.AsSpan((int)nameOffset);
+            int end = rest.IndexOf((byte)0);
+            if (end is <= 0 or > MaxNameLength)
+            {
+                continue;
+            }
+
+            ulong start = headers.LoadBias + value;
+            symbols.Add((start, start + size, Encoding.UTF8.GetString(rest[..end])));
+        }
+
+        return symbols.Count == 0 ? null : new ExportTable(symbols);
+    }
+
+    /// <summary>The module's dynamic symbol table, 24 bytes a symbol, and its string table; null when they cannot be read.</summary>
+    private static (ElfHeaders Headers, byte[] Table, byte[] Names, int Count)? ReadElfSymbols(NativeModule module)
     {
         const long DtNull = 0, DtHash = 4, DtStrtab = 5, DtSymtab = 6, DtStrsz = 10, DtGnuHash = 0x6FFFFEF5;
         if (ElfHeaders.TryRead(module) is not { Dynamic: var (dynamicAddress, dynamicSize) } headers || dynamicSize is 0 or > 0x10000)
@@ -201,38 +270,7 @@ internal sealed class ExportTable
 
         byte[] table = new byte[count * 24];
         byte[] names = new byte[stringSize];
-        if (!module.TryRead(symbolsAddress, table) || !module.TryRead(stringTable, names))
-        {
-            return null;
-        }
-
-        List<(ulong, ulong, string)> symbols = [];
-        for (int i = 0; i < count; i++)
-        {
-            ReadOnlySpan<byte> symbol = table.AsSpan(i * 24, 24);
-            uint nameOffset = BinaryPrimitives.ReadUInt32LittleEndian(symbol);
-            int type = symbol[4] & 0xF, binding = symbol[4] >> 4, visibility = symbol[5] & 3;
-            ushort section = BinaryPrimitives.ReadUInt16LittleEndian(symbol[6..]);
-            ulong value = BinaryPrimitives.ReadUInt64LittleEndian(symbol[8..]);
-            ulong size = BinaryPrimitives.ReadUInt64LittleEndian(symbol[16..]);
-            // Defined functions (and GNU indirect functions) that other modules can call.
-            if (type is not (2 or 10) || binding is not (1 or 2) || visibility is 1 or 2 || section == 0 || size == 0 || nameOffset >= names.Length)
-            {
-                continue;
-            }
-
-            ReadOnlySpan<byte> rest = names.AsSpan((int)nameOffset);
-            int end = rest.IndexOf((byte)0);
-            if (end is <= 0 or > MaxNameLength)
-            {
-                continue;
-            }
-
-            ulong start = headers.LoadBias + value;
-            symbols.Add((start, start + size, Encoding.UTF8.GetString(rest[..end])));
-        }
-
-        return symbols.Count == 0 ? null : new ExportTable(symbols);
+        return module.TryRead(symbolsAddress, table) && module.TryRead(stringTable, names) ? (headers, table, names, count) : null;
     }
 
     // The loader rewrites the dynamic section's addresses to the process's; a file's copy holds the link-time ones.
