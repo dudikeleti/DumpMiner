@@ -75,16 +75,28 @@ internal static class VerdictBuilder
         return $"The dump was not analysed: its process ran as {architecture}, and DumpMiner reads the .NET runtime in it only with a DAC, a file of the .NET build that runs as DumpMiner itself does and reads {architecture}; none was found for this build. {NotTheDump} {instead}";
     }
 
-    /// <summary>The verdict on <paramref name="dump"/>, whose first runtime that opened the rules analysed.</summary>
-    public static Verdict Build(IReadOnlyList<Finding> findings, IReadOnlyList<RuleRun> runs, DumpSummary dump)
+    /// <summary>
+    /// The verdict on <paramref name="dump"/>, whose first runtime that opened the rules analysed, within
+    /// <paramref name="timeLimit"/>, which the verdict names when checks ran past it.
+    /// </summary>
+    public static Verdict Build(IReadOnlyList<Finding> findings, IReadOnlyList<RuleRun> runs, DumpSummary dump, TimeSpan? timeLimit = null)
     {
-        Undecided? undecided = Undecided.Of(runs, HeapState.Of(dump));
+        Undecided? undecided = Undecided.Of(runs, HeapState.Of(dump), timeLimit);
         string scope = Scope(dump);
         if (findings.Count == 0)
         {
             string tally = Tally(runs);
+            // When the dump itself keeps most checks from deciding, "no known problem was found" would read as a clean
+            // bill of health from checks that never looked.
+            string lead = undecided?.DumpCannotAnswer switch
+            {
+                null => string.Empty,
+                Answerable.None => "This dump cannot answer the checks: ",
+                Answerable.Few => "This dump cannot answer most checks: ",
+                _ => "No known problem was found, but ",
+            };
             return undecided is { Clause: var clause, Remedy: var remedy }
-                ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. No known problem was found, but {clause}. {tally}{remedy}{scope}", FindingIds = [] }
+                ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. {lead}{clause}. {tally}{remedy}{scope}", FindingIds = [] }
                 : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the checks look for were checked, so this does not show that the process is healthy.{scope}", FindingIds = [] };
         }
 
@@ -185,11 +197,19 @@ internal static class VerdictBuilder
         _ => "No check proved it to be the cause.",
     };
 
-    private readonly record struct Undecided(string Clause, string Remedy)
+    /// <summary>How many checks a dump lets decide: those that could not decide for what the dump lacks are counted.</summary>
+    private enum Answerable
+    {
+        Most,
+        Few,
+        None,
+    }
+
+    private readonly record struct Undecided(string Clause, string Remedy, Answerable DumpCannotAnswer)
     {
         private const int NamedFailures = 3;
 
-        public static Undecided? Of(IReadOnlyList<RuleRun> runs, HeapState heap)
+        public static Undecided? Of(IReadOnlyList<RuleRun> runs, HeapState heap, TimeSpan? timeLimit)
         {
             List<string> clauses = [];
             List<string> remedies = [];
@@ -217,7 +237,8 @@ internal static class VerdictBuilder
             int timedOut = runs.Count(r => r.ReasonCode == OutcomeReason.TimeLimit);
             if (timedOut > 0)
             {
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{timedOut} of {runs.Count} checks did not finish, because the analysis ran past its time limit"));
+                string limit = timeLimit is { } given ? $" of {Duration(given)}" : string.Empty;
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{timedOut} of {runs.Count} checks did not finish, because the analysis ran past its time limit{limit}"));
                 remedies.Add("A longer time limit can check them.");
             }
 
@@ -258,8 +279,19 @@ internal static class VerdictBuilder
                 clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{cancelled} of {runs.Count} checks did not finish, because the analysis was cancelled"));
             }
 
-            return clauses.Count == 0 ? null : new(string.Join(", and ", clauses), string.Concat(remedies.Select(r => $" {r}")));
+            Answerable answerable = inconclusive == runs.Count ? Answerable.None : inconclusive * 2 > runs.Count ? Answerable.Few : Answerable.Most;
+            return clauses.Count == 0 ? null : new(string.Join(", and ", clauses), string.Concat(remedies.Select(r => $" {r}")), answerable);
         }
+
+        // A time limit as the user chose it: in whole hours, whole minutes or seconds.
+        private static string Duration(TimeSpan limit) => limit switch
+        {
+            { Ticks: var ticks } when ticks % TimeSpan.TicksPerHour == 0 => Count((long)limit.TotalHours, "hour"),
+            { Ticks: var ticks } when ticks % TimeSpan.TicksPerMinute == 0 => Count((long)limit.TotalMinutes, "minute"),
+            _ => Count((long)Math.Ceiling(limit.TotalSeconds), "second"),
+        };
+
+        private static string Count(long n, string unit) => string.Create(CultureInfo.InvariantCulture, $"{n:N0} {unit}{(n == 1 ? "" : "s")}");
 
         private static bool StoppedByLimitOrCrash(RuleRun run) => run.ReasonCode is OutcomeReason.TimeLimit or OutcomeReason.EngineCrashed or OutcomeReason.ResourceLimit;
     }
