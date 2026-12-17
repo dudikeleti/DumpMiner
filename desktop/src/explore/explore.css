@@ -720,13 +720,13 @@ table.memory-grid mark.object-bytes {
 .layout-pointed {
     max-inline-size: 72ch;
     padding: 0.5rem 0.75rem;
-    border-inline-start: 3px solid var(--focus-ring);
+    border-inline-start: 3px solid var(--edge);
     background: var(--surface-raised);
 }
 
-/* The bytes of the part chosen. */
+/* The bytes of the part chosen: a bar in ink, as its name is ringed in ink; the focus ring marks focus only. */
 .layout-byte.chosen {
-    --line-chosen: 0 3px 0 0 var(--focus-ring);
+    --line-chosen: 0 3px 0 0 var(--text);
 
     font-weight: var(--weight-strong);
 }
@@ -754,9 +754,9 @@ table.changes.layout-bits {
 }
 
 .layout-name.chosen {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 1px;
-    font-weight: var(--weight-medium);
+    border-color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--text);
+    font-weight: var(--weight-strong);
 }
 
 .layout-name:focus-visible {
@@ -771,7 +771,7 @@ table.changes.layout-bits {
 /* On a narrow window the names go under the bytes. */
 @media (max-width: 40rem) {
     .layout-row {
-        grid-template-columns: 3rem max-content;
+        grid-template-columns: 3rem minmax(0, 1fr);
         row-gap: 0.2rem;
     }
 
@@ -800,24 +800,28 @@ table.changes.layout-bits {
     margin-block: 0 0.25rem;
 }
 
-/* The header word's 32 bits, highest first, each run of bits apart from the next. */
+/*
+ * The header word's 32 bits on one line, highest first: each run of bits apart from the next, its bits in fours as the
+ * table groups them, closer than the table's.
+ */
 .layout-binary {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.2rem 0.6rem;
+    gap: 0.2rem 1.1rem;
     font-size: 1rem;
-    letter-spacing: 0.06em;
+}
+
+.layout-binary .layout-cells {
+    flex-wrap: wrap;
+    gap: 0.15rem 0.35em;
+}
+
+.layout-binary .layout-cells .bit {
+    min-inline-size: 0.8em;
 }
 
 .layout-run.alt {
     color: var(--text-quiet);
-}
-
-.layout-run.set {
-    font-weight: var(--weight-medium);
-    color: var(--text);
-    text-decoration: underline 2px var(--focus-ring);
-    text-underline-offset: 4px;
 }
 
 .layout-cells {

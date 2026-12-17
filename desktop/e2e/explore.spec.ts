@@ -676,7 +676,8 @@ test.describe('the explorer', () => {
         await expect(heap.locator('section.layout')).toHaveCount(0);
         await choose(heap, 'Memory layout');
         const view = heap.locator('section.layout');
-        await expect(view.getByRole('heading', { name: 'Memory layout', level: 3 })).toBeVisible();
+        await expect(view.getByRole('heading', { name: `${String(cli.target?.size ?? '')} bytes, from the header slot`, level: 3 })).toBeVisible();
+        await expect(view).toContainText('How the object lies in memory, byte by byte');
 
         // Every byte from the header slot, 8 bytes in front of the object, as the command-line tool read them, and each part named.
         expect((await view.locator('.layout-byte').allTextContents()).join('')).toBe(layout?.bytes);

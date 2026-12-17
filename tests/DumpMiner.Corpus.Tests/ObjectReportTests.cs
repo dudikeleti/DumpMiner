@@ -76,7 +76,7 @@ public sealed class ObjectReportTests
             foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is not { IsEnum: true }))
             {
                 string name = HeapGraph.FieldName(field.Name);
-                StructNote? expected = field.Type is null or { MethodTable: 0 } || IsGenericDefinition(field.Type) ? StructNote.TypeNotDescribed
+                StructNote? expected = field.Type is null or { MethodTable: 0 } || IsGenericDefinition(field.Type) || !Fits(obj, field, pointerSize) ? StructNote.TypeNotDescribed
                     : field.Type.Fields.Length == 0 ? StructNote.NoFields
                     : null;
                 ObjectField[] whole = [.. report.Fields!.Where(f => f.Name == name && (f.DeclaringType ?? field.ContainingType?.Name) == field.ContainingType?.Name)];
@@ -159,6 +159,22 @@ public sealed class ObjectReportTests
             }
         }
     }
+
+    // Whether the fields of the struct ClrMD types a field of the object as fit the bytes the field has: up to the next
+    // field, unless the type lays its fields out explicitly, or the object's end.
+    private static bool Fits(ClrObject obj, ClrInstanceField field, int pointerSize)
+    {
+        long end = (long)obj.Size - (2L * pointerSize);
+        bool explicitLayout = (obj.Type!.TypeAttributes & System.Reflection.TypeAttributes.ExplicitLayout) != 0;
+        long room = (explicitLayout ? end : obj.Type.Fields.Select(f => (long)f.Offset).Where(o => o > field.Offset).DefaultIfEmpty(end).Min()) - field.Offset;
+        return field.Type is { } type && Span(type, pointerSize, 0) <= room;
+    }
+
+    // The bytes a struct type's fields span as ClrMD lays them out; a struct of a generic definition counts one byte.
+    private static long Span(ClrType type, int pointerSize, int depth) => depth > ObjectReader.MaxStructDepth + 4 ? 0 : type.Fields.Select(f => f.Offset + (
+        f.IsObjectReference ? pointerSize
+        : f.ElementType == ClrElementType.Struct && f.Type is { IsEnum: false } inner ? (IsGenericDefinition(inner) ? 1 : Span(inner, pointerSize, depth + 1))
+        : f.Size)).DefaultIfEmpty(0).Max();
 
     // ClrMD's type is the generic definition: the method table the module maps the type's token to, of a type with type parameters.
     private static bool IsGenericDefinition(ClrType type) =>

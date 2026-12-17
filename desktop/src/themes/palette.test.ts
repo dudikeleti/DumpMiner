@@ -162,9 +162,15 @@ describe.each(themes)("$file's palette", ({ css }) => {
         const FILLS = ['--layout-runtime', '--layout-value', '--claim-wash'];
         const pairs = FILLS.flatMap((one, index) => FILLS.slice(index + 1).map((other) => [one, other]));
 
-        // Every part is also named next to its bytes, so color is not the only way to tell them apart (WCAG 1.4.1).
-        it.each(pairs)('tells %s from %s, 3 apart in OKLab', (one, other) => {
-            expect(distance(color(one), color(other))).toBeGreaterThanOrEqual(3);
+        // Every part is also named next to its bytes, so color is not the only way to tell them apart (WCAG 1.4.1), but
+        // the map is read by its fills: they are held apart as a chart's parts are.
+        it.each(pairs)('tells %s from %s, 8 apart in OKLab', (one, other) => {
+            expect(distance(color(one), color(other))).toBeGreaterThanOrEqual(8);
+        });
+
+        it.each(Object.keys(DEFICIENCIES) as (keyof typeof DEFICIENCIES)[])('tells every two fills apart with %s, 5 apart in OKLab', (deficiency) => {
+            const closest = Math.min(...pairs.map(([one = '', other = '']) => distance(seenWith(color(one), deficiency), seenWith(color(other), deficiency))));
+            expect(closest).toBeGreaterThanOrEqual(5);
         });
 
         it.each(FILLS)('draws %s 3 apart in OKLab from the page', (fill) => {
