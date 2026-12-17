@@ -22,7 +22,7 @@ import '../explore/explore.css';
 import { evidenceTitle, hasBody, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
 import { Breakable } from '../report/Breakable';
-import { findingText, Report, runText } from '../report/Report';
+import { Report } from '../report/Report';
 import { useNames } from '../report/names';
 import { choiceName, setThemeChoice, THEME_CHOICES, useThemeChoice } from '../themes/theme';
 import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
@@ -221,7 +221,7 @@ export function AnalysisScreen({
                       const finding = report.findings.find((f) => f.evidenceIds.includes(evidenceId));
                       return {
                           id: `evidence-${evidenceId}`,
-                          label: evidenceTitle(item, names, expert),
+                          label: evidenceTitle(item, names),
                           group:
                               finding === undefined
                                   ? 'Evidence'
@@ -557,7 +557,6 @@ export function Elapsed({ state, catalog }: { state: AnalysisState; catalog: Rul
 export function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
     const titleOf = (ruleId: string) => catalog.rules.find((rule) => rule.id === ruleId)?.title;
     const checkIds = useCheckIds();
-    const expert = useExpert();
     const running = runningCheck(state, catalog);
     const allFindings = state.report?.findings ?? state.findings;
     const groups = [
@@ -593,13 +592,11 @@ export function Checks({ state, catalog }: { state: AnalysisState; catalog: Rule
                                 {rule.title}
                                 {checkIds && <span className="mute small mono"> {rule.id}</span>}
                                 {run !== undefined &&
-                                    checkSentences(run, findings, titleOf, (f) => findingText(state.report, f, expert), runText(run, expert)).map(
-                                        (sentence) => (
-                                            <span key={sentence} className="small mute found-text">
-                                                {sentence}
-                                            </span>
-                                        ),
-                                    )}
+                                    checkSentences(run, findings, titleOf).map((sentence) => (
+                                        <span key={sentence} className="small mute found-text">
+                                            {sentence}
+                                        </span>
+                                    ))}
                             </span>
                         </li>
                     ))}

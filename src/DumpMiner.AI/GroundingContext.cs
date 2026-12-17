@@ -47,7 +47,7 @@ internal sealed class GroundingContext : IGrounding
             [typeof(LockTableEvidence)] = static (e, _) => WithoutLockState(Node(e)),
             [typeof(ObjectPathEvidence)] = static (e, _) => Without(Node(e), "signature"),
             // The objects a counter lists are addresses to open, which tell a model nothing the count does not.
-            [typeof(CounterEvidence)] = static (e, _) => Without(Without(Node(e), "objects"), "exactTitle"),
+            [typeof(CounterEvidence)] = static (e, _) => Without(Node(e), "objects"),
             [typeof(GcStateEvidence)] = static (e, _) => Node(e),
             [typeof(CrashEvidence)] = static (e, _) => Node(e),
             [typeof(ActivityEvidence)] = static (e, _) => Node(e),

@@ -1,10 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
-using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Modules;
@@ -14,7 +12,7 @@ namespace DumpMiner.Modules;
 /// <param name="Source">Where it was found.</param>
 internal sealed record ModuleFile(string Path, ModuleFileSource Source);
 
-/// <summary>Lists the modules of a dump, PE modules and native libraries, and writes the PE modules back as files.</summary>
+/// <summary>Lists the PE modules of a dump and writes them back as files.</summary>
 /// <remarks>
 /// Modules come from the loader's list and from the runtime's, which also has assemblies loaded from bytes. Outside
 /// Windows there is no PE loader: ClrMD lists every mapped file that is not ELF or Mach-O as a PE module, including the
@@ -23,12 +21,11 @@ internal sealed record ModuleFile(string Path, ModuleFileSource Source);
 /// some of its pages, the same build is taken from this machine, the symbol cache or, for files of a runtime version
 /// folder, a symbol server.
 /// </remarks>
-public sealed partial class ModuleExtractor
+public sealed class ModuleExtractor
 {
     private readonly DumpSession _session;
     private readonly Dictionary<string, Candidate> _candidates;
     private readonly Dictionary<(string File, int TimeStamp, int ImageSize), ModuleExtraction> _written = [];
-    private readonly Lazy<IReadOnlyList<NativeLibrary>> _nativeLibraries;
 
     /// <summary>Reads the module lists of <paramref name="session"/>.</summary>
     public ModuleExtractor(DumpSession session)
@@ -95,7 +92,6 @@ public sealed partial class ModuleExtractor
 
         Modules = [.. byBase.Values.Select(c => c.Module)];
         ModulesWithoutImage = withoutImage;
-        _nativeLibraries = new(() => ReadNativeLibraries(session), LazyThreadSafetyMode.None);
         _candidates = byBase.Values.ToDictionary(c => c.Module.ImageBase, StringComparer.Ordinal);
     }
 
@@ -104,16 +100,6 @@ public sealed partial class ModuleExtractor
 
     /// <summary>Gets the names of modules the runtime lists without a PE image in memory, which cannot be extracted.</summary>
     public IReadOnlyList<string> ModulesWithoutImage { get; }
-
-    /// <summary>Gets the native libraries that are not PE files, by address; read on first use.</summary>
-    public IReadOnlyList<NativeLibrary> NativeLibraries => _nativeLibraries.Value;
-
-    /// <summary>The native libraries whose file name contains any of <paramref name="names"/>, ignoring case; all of them when it is empty.</summary>
-    public IReadOnlyList<NativeLibrary> SelectNative(IReadOnlyCollection<string> names)
-    {
-        ArgumentNullException.ThrowIfNull(names);
-        return names.Count == 0 ? NativeLibraries : [.. NativeLibraries.Where(m => names.Any(n => m.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))];
-    }
 
     /// <summary>The modules whose file name contains any of <paramref name="names"/>, ignoring case; all of them when it is empty.</summary>
     public IReadOnlyList<DumpModule> Select(IReadOnlyCollection<string> names)
@@ -179,9 +165,9 @@ public sealed partial class ModuleExtractor
     public static string CreateFolder(string parent, string dumpPath) => OutputFolder.Create(parent, dumpPath, "modules");
 
     /// <summary>The report of <paramref name="modules"/>, what was extracted of them and what their files say about themselves.</summary>
-    public ModuleReport Report(IReadOnlyList<DumpModule> modules, IReadOnlyList<ModuleExtraction> extractions, IReadOnlyList<ModuleImageInfo>? images = null, IReadOnlyList<NativeLibrary>? nativeLibraries = null) =>
+    public ModuleReport Report(IReadOnlyList<DumpModule> modules, IReadOnlyList<ModuleExtraction> extractions, IReadOnlyList<ModuleImageInfo>? images = null) =>
         // Lookups for missing pages add symbol notes after the dump was opened.
-        ModuleReport.Create(_session.Summary with { SymbolNotes = _session.SymbolNotes }, modules, ModulesWithoutImage, extractions, images ?? [], nativeLibraries ?? []);
+        ModuleReport.Create(_session.Summary with { SymbolNotes = _session.SymbolNotes }, modules, ModulesWithoutImage, extractions, images ?? []);
 
     /// <summary>
     /// Reads what each of <paramref name="modules"/>' files says about itself, one at a time as the caller reads the
@@ -430,55 +416,6 @@ public sealed partial class ModuleExtractor
         }
 
         return Write(directory, module, file);
-    }
-
-    // .NET's own native files, which stamp their version into themselves: only theirs are looked up on this machine
-    // when the dump lacks the stamp's page, as reading every library's file would be slow.
-    [GeneratedRegex(@"^(dotnet|lib(coreclr|clrjit\w*|clrgc\w*|hostfxr|hostpolicy|mscordaccore|mscordbi|System\.[\w.]+|Microsoft\.[\w.]+)\.(so|dylib))$")]
-    private static partial Regex DotNetFile();
-
-    private static List<NativeLibrary> ReadNativeLibraries(DumpSession session)
-    {
-        IDataReader memory = session.Target.DataReader;
-        var libraries = new SortedDictionary<ulong, NativeLibrary>();
-        foreach (ModuleInfo module in DumpModules.All(session.Target, session.MemoryMap))
-        {
-            if (module.Kind is not (ModuleKind.Elf or ModuleKind.MachO) || module.ImageBase == 0 || libraries.ContainsKey(module.ImageBase))
-            {
-                continue;
-            }
-
-            string name = DacLocator.FileName(module.FileName);
-            long size = (long)ModuleImage.Size(module, memory);
-            libraries[module.ImageBase] = new NativeLibrary(
-                name,
-                string.IsNullOrEmpty(module.FileName) ? null : module.FileName,
-                Hex.Address(module.ImageBase),
-                size,
-                module.Kind == ModuleKind.Elf ? NativeLibraryFormat.Elf : NativeLibraryFormat.MachO)
-            {
-                BuildId = module.BuildId.IsDefaultOrEmpty ? null : Convert.ToHexStringLower(module.BuildId.AsSpan()),
-                Version = RuntimeBuildStamp.FileVersion(DumpSession.ReadRuntimeStamp(memory, module.ImageBase, size) ?? (DotNetFile().IsMatch(name) ? StampOfSameBuild(module) : null)),
-            };
-        }
-
-        return [.. libraries.Values];
-    }
-
-    /// <summary>
-    /// The stamp of the file at <paramref name="module"/>'s path on this machine when it is the same build, by build ID;
-    /// heap dumps leave out the read-only pages that hold it, which the file has.
-    /// </summary>
-    private static string? StampOfSameBuild(ModuleInfo module)
-    {
-        if (module.BuildId.IsDefaultOrEmpty || !DacLocator.IsLocalPath(module.FileName))
-        {
-            return null;
-        }
-
-        var build = new ModuleIdentity(Convert.ToHexString(module.BuildId.AsSpan()), 0, 0);
-        ModuleFormat format = module.Kind == ModuleKind.MachO ? ModuleFormat.MachO : ModuleFormat.Elf;
-        return SymbolFileChecks.Module(format, build: build)(module.FileName) is null ? RuntimeBuildStamp.TryRead(module.FileName) : null;
     }
 
     private sealed record Candidate(DumpModule Module, ulong ImageBase, ImageLayout? Layout, int TimeStamp, int ImageSize);

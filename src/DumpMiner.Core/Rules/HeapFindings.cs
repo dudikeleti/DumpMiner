@@ -25,20 +25,15 @@ internal static class HeapFindings
     /// <summary>The smallest size worth a finding on a heap of <paramref name="heapBytes"/>.</summary>
     public static long SignificantBytes(long heapBytes) => Math.Max(MinSignificantBytes, heapBytes * MinSignificantPercent / 100);
 
-    /// <summary>How the significant size was chosen, for ruled-out messages, with sizes as <paramref name="size"/> writes them: <see cref="Bytes"/> unless given.</summary>
-    public static string SignificantBytesReason(long heapBytes, string heap = "live heap", Func<long, string>? size = null)
-    {
-        size ??= Bytes;
-        return string.Create(CultureInfo.InvariantCulture, $"the larger of {size(MinSignificantBytes)} and {MinSignificantPercent}% of the {size(heapBytes)} {heap}");
-    }
+    /// <summary>How the significant size was chosen, for ruled-out messages.</summary>
+    public static string SignificantBytesReason(long heapBytes, string heap = "live heap") => string.Create(
+        CultureInfo.InvariantCulture,
+        $"the larger of {Bytes(MinSignificantBytes)} and {MinSignificantPercent}% of the {Bytes(heapBytes)} {heap}");
 
     /// <summary>High when the memory is at least half of the heap it is measured against.</summary>
     public static Severity SeverityOf(long bytes, long heapBytes) => bytes * 2 >= heapBytes ? Severity.High : Severity.Medium;
 
     public static string Count(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
-
-    /// <summary>A size to the byte, as SOS prints sizes: the exact form of a text that gives sizes as <see cref="Bytes"/> rounds them.</summary>
-    public static string ExactBytes(long value) => string.Create(CultureInfo.InvariantCulture, $"{Count(value)} bytes");
 
     public static string Bytes(long value) => value switch
     {
@@ -81,18 +76,13 @@ internal static class HeapFindings
         : [];
 
     /// <summary>The bytes <paramref name="owner"/> keeps alive by itself: a lower bound unless <paramref name="exact"/>.</summary>
-    public static CounterEvidence RetainedBytes(long bytes, string owner, bool exact = false)
+    public static CounterEvidence RetainedBytes(long bytes, string owner, bool exact = false) => new()
     {
-        string Title(Func<long, string> size) => exact ? $"{size(bytes)} kept alive by {owner} alone" : $"At least {size(bytes)} kept alive by {owner}";
-        return new()
-        {
-            Title = Title(Bytes),
-            ExactTitle = Title(ExactBytes),
-            Name = "retained-bytes",
-            Value = bytes,
-            Unit = CounterUnit.Bytes,
-        };
-    }
+        Title = exact ? $"{Bytes(bytes)} kept alive by {owner} alone" : $"At least {Bytes(bytes)} kept alive by {owner}",
+        Name = "retained-bytes",
+        Value = bytes,
+        Unit = CounterUnit.Bytes,
+    };
 
     /// <summary>
     /// The chain of references from a root to <paramref name="target"/>, as evidence; null when no chain is found

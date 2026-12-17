@@ -8,7 +8,6 @@ using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
-using DumpMiner.Rules;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -63,18 +62,6 @@ public sealed partial class AnalysisTests
             Assert.Equal(addresses.Order().Distinct(), addresses);
         }
 
-        // A sentence or a title that also states its sizes to the byte says the same with each size rounded as the
-        // report rounds sizes, so the expert view never reads differently from the plain one but in the sizes.
-        IEnumerable<(string? Rounded, string? Exact)> twins =
-        [
-            .. report.Rules.Select(static r => (r.Message, r.ExactMessage)),
-            .. report.Evidence.Values.OfType<CounterEvidence>().Select(static c => ((string?)c.Title, c.ExactTitle)),
-        ];
-        foreach ((string? rounded, string? exact) in twins.Where(static t => t.Exact is not null))
-        {
-            Assert.Equal(rounded, ExactSize().Replace(exact!, static m => HeapFindings.Bytes(long.Parse(m.Groups[1].Value, NumberStyles.AllowThousands, CultureInfo.InvariantCulture))));
-        }
-
         string json = JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport);
         Assert.Equal(json, JsonSerializer.Serialize(JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.AnalysisReport), AnalysisJsonContext.Default.AnalysisReport));
 
@@ -122,7 +109,6 @@ public sealed partial class AnalysisTests
             Assert.Equal(exceptionId, caught.Message.Arguments[3].EvidenceId);
             CaughtBy by = Assert.IsType<CaughtBy>(((ExceptionEvidence)report.Evidence[exceptionId]).CaughtBy);
             Assert.Equal((retrier["catchingMethod"]!.GetValue<string>(), corpusCase.Facts["exceptionType"]!.GetValue<string>()), (by.Method, by.CatchType));
-            Assert.Matches("^0x[0-9a-f]+$", by.MethodDesc);
             Assert.InRange(by.PassedAt, by.TryOffset, by.TryOffset + by.TryLength - 1);
             Assert.InRange(by.RunsAt, by.HandlerOffset, by.HandlerOffset + by.HandlerLength - 1);
             Assert.NotNull(by.Source);
@@ -269,9 +255,6 @@ public sealed partial class AnalysisTests
             File.Delete(damaged);
         }
     }
-
-    [GeneratedRegex(@"(?<![\d,.])(\d{1,3}(?:,\d{3})*) bytes")]
-    private static partial Regex ExactSize();
 
     [GeneratedRegex(@"[A-Za-z_][\w`]*(?:[.+][\w`<>\[\],]+)+")]
     private static partial Regex DottedName();

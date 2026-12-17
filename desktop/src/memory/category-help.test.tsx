@@ -40,15 +40,10 @@ describe('CategoryHelp', () => {
         expect(help('bookkeeping')).toContain('In WinDbg or cdb, maddress -summary names it GCBookkeeping; no command of dotnet-dump measures it.');
         expect(help('bookkeeping')).not.toContain('The same in SOS');
         expect(help('native-unclaimed')).toContain(
-            'so there DM0200 counts all of it.In WinDbg or cdb, maddress -summary names it Heap, or by its protection, such as PAGE_READWRITE; no command of dotnet-dump measures it.',
+            'Written counts those that hold a byte other than 0, Missing those the dump lacks.In WinDbg or cdb, maddress -summary names it Heap, or by its protection, such as PAGE_READWRITE; no command of dotnet-dump measures it.',
         );
-        // It comes last in the claim order, not last in the table, where it can be the first row.
-        expect(help('native-unclaimed')).toContain('Committed memory that no other category accounts for');
-        expect(help('native-unclaimed')).toContain("once every other category, in the legend's order, took its part");
-        expect(help('native-unclaimed')).not.toContain('above');
-        // dotnet-dump's threads lists every OS thread; WinDbg's !threads only the .NET ones.
         expect(help('stacks')).toContain(
-            "In dotnet-dump, threads lists the same threads, not their memory. WinDbg's !threads lists only the .NET threads; its ~ lists them all.In WinDbg or cdb, maddress -summary names it Stack.See Threads and their stacks.",
+            'threads lists the same threads, not their memory.In WinDbg or cdb, maddress -summary names it Stack.See Threads and their stacks.',
         );
         expect(help('handles')).toContain('See GC handles.');
         expect(help('mapped-files')).not.toContain('See ');

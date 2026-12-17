@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AnalysisReport } from '../host/protocol';
+import type { AnalysisReport, Finding } from '../host/protocol';
 import golden from '../../../tests/golden/1.0/analysis-report.json';
 import { setExpert } from '../app/expert';
-import { EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
+import { BrokenIL, EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
 import { textOf } from '../testing/text';
 
 type Evidence = AnalysisReport['evidence'][string];
@@ -71,7 +71,6 @@ describe('a caught exception', () => {
         ...exception,
         caughtBy: {
             method: 'Shop.Ledger.TryTransfer',
-            methodDesc: '0x7f5a0c3b1f28',
             catchType: 'System.InvalidOperationException',
             passedAt: 0x0,
             tryOffset: 0x0,
@@ -90,7 +89,6 @@ describe('a caught exception', () => {
             'Where it was caughtBy the catch for InvalidOperationException in Ledger.TryTransfer: the exception came out of a call inside its try block, and the thread runs the catch block, at line 57 of Ledger.cs.',
         );
         expect(text).not.toContain('IL_');
-        expect(text).not.toContain('dumpil');
     });
 
     it('gives the clause as the IL stores it in the expert view, and says why a line is not known', () => {
@@ -98,10 +96,8 @@ describe('a caught exception', () => {
         const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={caught} />));
         expect(text).toContain('/src/Shop/Ledger.cs');
         expect(text).toContain(
-            'The exception passed through IL_0000, in the try block from IL_0000 up to IL_0009; the thread runs IL_0010, in the handler from IL_0009 up to IL_001e. ' +
-                "Both offsets are where the method's IL-to-native map starts a statement, so the call the exception came out of, and the instruction the thread runs, can come a few bytes after them.",
+            'The exception passed through IL_0000, in the try block from IL_0000 up to IL_0009; the thread runs IL_0010, in the handler from IL_0009 up to IL_001e.',
         );
-        expect(text).toContain('for the method that caught it:dumpil 0x7f5a0c3b1f28ehinfo 0x7f5a0c3b1f28');
         setExpert(false);
         const unknown = { ...caught, caughtBy: { ...caught.caughtBy, source: null, sourceNote: 'pdb-not-found' as const } };
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={unknown} />))).toContain('runs the catch block, with no source line: the PDB of its module');
@@ -535,4 +531,31 @@ describe('a check of IL', () => {
         );
         expect(text).toContain('dumpil 0x7f3f1119f038');
     });
+
+    it('offers dumpmd, whose IL address names the body, for a ReJIT version in the expert view', () => {
+        setExpert(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={check({ origin: 'rejit', rejitId: 3 })} />));
+        expect(text).toContain('dumpmd 0x7f3f1119f038');
+        expect(text).not.toContain('dumpil');
+    });
+
+    it('leads from a finding that causes another to the IL it found broken, and not to IL only a verifier objects to', () => {
+        const report = {
+            evidence: { E1: check({}), E2: check({ method: { ...methodOf(check({})), name: 'ILProbe.Target.Unsafe' }, problems: [], unverifiable: 2 }) },
+        } as unknown as AnalysisReport;
+        const finding = { evidenceIds: ['E1', 'E2'] } as unknown as Finding;
+        const text = textOf(renderToStaticMarkup(<BrokenIL report={report} finding={finding} />));
+        expect(text).toContain('Read the IL a profiler gave');
+        expect(text).toContain('StackUnderflow');
+        expect(text).not.toContain('Unsafe');
+        expect(renderToStaticMarkup(<BrokenIL report={report} finding={{ evidenceIds: ['E2'] } as unknown as Finding} />)).toBe('');
+    });
 });
+
+function methodOf(evidence: Evidence) {
+    if (evidence.kind !== 'il-check') {
+        throw new Error('not an IL check');
+    }
+
+    return evidence.method;
+}

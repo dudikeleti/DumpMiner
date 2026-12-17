@@ -194,10 +194,6 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     public DumpModule Module(DumpModule module) =>
         includePaths || module.Path is null ? module : module with { Path = Redaction.PathPlaceholder };
 
-    /// <summary>The native library with its path replaced, unless paths are included.</summary>
-    public NativeLibrary Library(NativeLibrary library) =>
-        includePaths || library.Path is null ? library : library with { Path = Redaction.PathPlaceholder };
-
     /// <summary>The image with the file read and the PDB paths its debug directory names reduced to their file names, unless paths are included.</summary>
     public ModuleImageInfo Image(ModuleImageInfo image) => includePaths ? image : image with
     {

@@ -1467,10 +1467,6 @@
                         "description": "The method that holds the clause.",
                         "type": "string"
                       },
-                      "methodDesc": {
-                        "description": "The runtime's descriptor of Method, in hex, which SOS's dumpil and ehinfo take.",
-                        "type": "string"
-                      },
                       "catchType": {
                         "description": "The full name of the type the clause catches: the exception's type or a base type of it.",
                         "type": "string"
@@ -1496,7 +1492,7 @@
                         "type": "integer"
                       },
                       "runsAt": {
-                        "description": "The offset the thread runs, inside the handler: like PassedAt, where the IL-to-native map starts the statement the thread runs, which can be an instruction before it.",
+                        "description": "The offset the thread runs, inside the handler.",
                         "type": "integer"
                       },
                       "source": {
@@ -1557,7 +1553,6 @@
                     },
                     "required": [
                       "method",
-                      "methodDesc",
                       "catchType",
                       "passedAt",
                       "tryOffset",
@@ -1897,13 +1892,6 @@
                     ],
                     "x-dumpminer-open": true
                   },
-                  "exactTitle": {
-                    "description": "The title with each size it states to the byte, as SOS prints sizes, for a viewer that shows sizes so; null when the title states no size.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
                   "objects": {
                     "description": "The objects the counter counts, the first 20 by address; null when it counts no objects or the rule keeps none.",
                     "type": [
@@ -1936,7 +1924,6 @@
                   "name",
                   "value",
                   "unit",
-                  "exactTitle",
                   "objects"
                 ]
               },
@@ -2899,13 +2886,6 @@
                   "null"
                 ]
               },
-              "exactMessage": {
-                "description": "Message with each size it states to the byte, as SOS prints sizes, for a viewer that shows sizes so; null when it states no size.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
               "reasonCode": {
                 "description": "Why the rule was skipped, could not decide, or was stopped, for programs. Null for a rule that found, ruled out or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit, an engine crash, or running out of memory. A cancellation the caller asked for has none.",
                 "oneOf": [
@@ -2998,7 +2978,6 @@
               "helpUri",
               "outcome",
               "message",
-              "exactMessage",
               "reasonCode",
               "findingIds",
               "evidenceIds",

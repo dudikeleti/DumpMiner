@@ -115,7 +115,7 @@ public sealed partial class DumpSession : IDisposable
             {
                 if (_nativeModules is null)
                 {
-                    _nativeModules = new NativeModuleSet(Target, MemoryMap, Files);
+                    _nativeModules = new NativeModuleSet(Target, Files);
                     // Disposed first, before the dump it reads.
                     _owned.Add(_nativeModules);
                 }
@@ -378,15 +378,13 @@ public sealed partial class DumpSession : IDisposable
     /// Searches the runtime module's pages that the dump holds for its <see cref="RuntimeBuildStamp"/>. Heap dumps
     /// keep writable data, so the stamp is found when the runtime stores it there (.NET 11 on Linux does).
     /// </summary>
-    internal static string? ReadRuntimeStamp(IDataReader reader, ModuleInfo module) => ReadRuntimeStamp(reader, module.ImageBase, module.ImageSize);
-
-    internal static string? ReadRuntimeStamp(IDataReader reader, ulong imageBase, long imageSize)
+    internal static string? ReadRuntimeStamp(IDataReader reader, ModuleInfo module)
     {
         const int PageSize = 4096;
         const long MaxScannedBytes = 64L * 1024 * 1024;
         Span<byte> buffer = stackalloc byte[PageSize + 256];
-        ulong end = imageBase + (ulong)Math.Clamp(imageSize, 0, MaxScannedBytes);
-        for (ulong page = imageBase; page < end; page += PageSize)
+        ulong end = module.ImageBase + (ulong)Math.Clamp(module.ImageSize, 0, MaxScannedBytes);
+        for (ulong page = module.ImageBase; page < end; page += PageSize)
         {
             int read = reader.Read(page, buffer);
             if (read > 0 && RuntimeBuildStamp.TryFind(buffer[..read]) is { } stamp)

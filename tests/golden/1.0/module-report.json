@@ -63,25 +63,5 @@
   ],
   "modulesWithoutImage": [],
   "extractions": [],
-  "images": [],
-  "nativeLibraries": [
-    {
-      "name": "libcoreclr.so",
-      "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
-      "imageBase": "0x7f3a81400000",
-      "sizeBytes": 5630216,
-      "format": "elf",
-      "buildId": "2e5299ab22fd653a381ea8fe12c9b89646056681",
-      "version": "11.0.26.53018"
-    },
-    {
-      "name": "libc.so.6",
-      "path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
-      "imageBase": "0x7f3a81a00000",
-      "sizeBytes": 2174352,
-      "format": "elf",
-      "buildId": "8cebda42d140fc2b09639f8b13a5d5f2e617ef09",
-      "version": null
-    }
-  ]
+  "images": []
 }

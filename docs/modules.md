@@ -1,10 +1,9 @@
 # Extracting modules
 
-`dumpminer modules` lists the modules of a dump: the PE modules, which are the
-assemblies the .NET runtime loaded and on Windows the native DLLs too, and on
-Linux and macOS the native libraries, which are not PE files. With `--extract`
-it writes the PE modules back as files, for a decompiler, a symbol lookup or a
-comparison with what was deployed (see the limits below).
+`dumpminer modules` lists the PE modules of a dump: the assemblies the .NET
+runtime loaded, and on Windows the native DLLs too. With `--extract` it writes
+them back as files, for a decompiler, a symbol lookup or a comparison with what
+was deployed (see the limits below).
 
 ```shell
 dumpminer modules crash.dmp                          # list the modules
@@ -36,34 +35,6 @@ under `modulesWithoutImage`.
 
 When a runtime in the dump cannot be opened, the modules only it lists are
 missing. The result is then incomplete and the exit code is 1.
-
-## Native libraries
-
-On Linux and macOS, the native code of the process is in files that are not PE
-files: ELF files on Linux, Mach-O images on macOS. They are listed apart, under
-`nativeLibraries`, by address, and `--extract` and `--image` do not read them. A
-Windows dump has none there: its native DLLs are PE modules.
-
-- On Linux, every ELF file the core's file table maps that starts with an ELF
-  header in the dump: the executable that started the process (`dotnet` or the
-  application's own host), the shared objects, and the dynamic loader
-  (`ld-linux-x86-64.so.2`), which ClrMD does not list. Native stacks name its
-  frames too, so a thread inside `dlopen` shows the whole call.
-- On macOS, the Mach-O images ClrMD lists for the core.
-
-Each library has its `name`, `path`, `imageBase`, `sizeBytes` (for a Mach-O
-image, that of its `__TEXT` segment), `format` (`elf` or `mach-o`) and:
-
-- `buildId`: the ELF file's GNU build ID or the Mach-O image's UUID, in
-  lowercase hexadecimal, null when the dump lacks it. It names the exact build:
-  debuggers and symbol servers look files up by it.
-- `version`: the file version the library stamps into itself as
-  `@(#)Version`, as .NET's own native files do (`libcoreclr.so`, `libclrjit.so`,
-  `libSystem.Native.so`, `libhostfxr.so`, the `dotnet` host and others), such
-  as `11.0.26.53018`. A heap dump often lacks the read-only page that holds it;
-  for .NET's own files the version is then read from the file at `path` on this
-  machine when its build ID is the same. Other libraries record no version, so
-  theirs is null.
 
 ## Where the bytes come from
 

@@ -118,31 +118,6 @@ internal sealed class DumpMemoryMap
     /// <summary>The address ranges whose memory the file holds, by its index, for every format.</summary>
     public AddressRanges Held { get; }
 
-    /// <summary>The committed region that holds <paramref name="address"/>, or null.</summary>
-    public MapRegion? RegionAt(ulong address)
-    {
-        IReadOnlyList<MapRegion> regions = Regions;
-        int low = 0, high = regions.Count - 1;
-        while (low <= high)
-        {
-            int middle = low + ((high - low) / 2);
-            if (address < regions[middle].Range.Start)
-            {
-                high = middle - 1;
-            }
-            else if (address >= regions[middle].Range.End)
-            {
-                low = middle + 1;
-            }
-            else
-            {
-                return regions[middle].Committed ? regions[middle] : null;
-            }
-        }
-
-        return null;
-    }
-
     /// <summary>The process counters the dump records, or null.</summary>
     public ProcessMemoryCounters? Counters { get; }
 

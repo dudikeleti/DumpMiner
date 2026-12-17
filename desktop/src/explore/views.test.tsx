@@ -1066,11 +1066,8 @@ describe('HeapView', () => {
         expect(render(<HeapView place={place} />)).not.toContain('class="layout"');
         const markup = render(<HeapView place={{ ...place, layout: true }} />);
         const text = textOf(markup);
-        // The heading says what the view shows, and in the plain view a line says what it is for.
-        expect(markup).toContain('<h3 id="layout">40 bytes, from the header slot</h3>');
-        expect(text).toContain('How the object lies in memory, byte by byte: what the runtime keeps with it, and where each of its parts is. Details gives');
         expect(text).toContain(
-            'On 64-bit, they start with the header, 8 bytes in front of the object’s address: a reference to the object points at its method table pointer, not at its first byte.',
+            '40 bytes on 64-bit. They start with the header, 8 bytes in front of the object’s address: a reference to the object points at its method table pointer, not at its first byte.',
         );
         expect(text).toContain('The runtime’s own bytesValuesReferencesUnderlined: the fields of a struct the object holds, stored in the object itself');
         expect(markup).toContain('role="listbox" aria-label="Parts of the object, in address order"');
@@ -1084,42 +1081,12 @@ describe('HeapView', () => {
         expect(text).toContain('Sync block index: 3. The object’s lock, hash code or interop data are in that sync block.');
         expect(text).toContain('Bits from the highest, as .NET 7 and later lays them out');
         expect(markup).toContain('aria-label="binary 00000000000000000000000011"');
-        // The strip groups each run's bits by four, as the table does; a set bit is marked, not underlined as a link is.
-        const strip = markup.slice(markup.indexOf('class="layout-binary'), markup.indexOf('</p>', markup.indexOf('class="layout-binary')));
-        expect(strip.match(/class="group"/g)?.length).toBe(markup.slice(markup.indexOf('<tbody>'), markup.indexOf('</tbody>')).match(/class="group"/g)?.length);
-        expect(strip).not.toContain(' set');
         expect(text).not.toContain('BIT_SBLK');
         setExpert(true);
         const expert = textOf(render(<HeapView place={{ ...place, layout: true }} />));
         expect(expert).toContain('bytes −0x4 to −0x1 from the object’s address, 4 bytes, at 0x7f3a29c0b084: 03 00 00 08');
         expect(expert).toContain('Holds a hash code or a sync block index BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX: yes.');
         expect(expert).toContain('Sync block index MASK_SYNCBLOCKINDEX: 3.');
-        expect(expert).not.toContain('How the object lies in memory');
-    });
-
-    it('names a field in the expert layout as metadata stores it, and a reference field by its type once', async () => {
-        const stored = (name: string) => (name.startsWith('LastPrice.') ? `<LastPrice>k__BackingField.${name.slice('LastPrice.'.length)}` : null);
-        const object = {
-            ...goldenObject,
-            fields: goldenObject.fields.map((f) => ({ ...f, storedName: stored(f.name), type: f.name === '_buffer' ? 'System.Byte[]' : f.type })),
-        };
-        const { render } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
-        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, layout: true } as const;
-        // Plain names a field as C# does.
-        expect(render(<HeapView place={{ ...place, at: 24 }} />)).toContain('aria-label="LastPrice._lo64: bytes +24 to +31, 8 bytes"');
-        setExpert(true);
-        const markup = render(<HeapView place={{ ...place, at: 24 }} />);
-        expect(markup).toContain('aria-label="&lt;LastPrice&gt;k__BackingField._lo64: bytes +0x18 to +0x1f, 8 bytes"');
-        expect(textOf(markup)).toContain('<LastPrice>k__BackingField._lo64 (shown as LastPrice._lo64)bytes +0x18 to +0x1f');
-        // The bytes of a part stay on one line, 8 to a group.
-        expect(markup).toContain('<span class="nowrap">00 00 00 00 00 00 00 00</span>');
-        // The chosen part is marked as chosen, not with the focus ring.
-        expect(markup).toMatch(/class="layout-name fill-value chosen"[^>]*>&lt;LastPrice&gt;k__BackingField\._lo64</);
-        const buffer = textOf(render(<HeapView place={{ ...place, at: 8 }} />));
-        expect(buffer).toMatch(/A reference points inside this object: \+0x8 from its address, at 0x7f3a29c0b090, in its field _buffer\./);
-        expect(buffer).toContain(
-            'bytes +0x8 to +0xf from the object’s address, 8 bytes, at 0x7f3a29c0b090: b0 b0 c0 29 3a 7f 00 000x7f3a29c0b0b0 System.Byte[]',
-        );
     });
 
     it('marks the byte a reference into the object points to, and describes its part first', async () => {
@@ -1680,18 +1647,14 @@ describe('HeapView', () => {
     });
 
     it('lists the finalizer queue, the handles and the segments', async () => {
-        const { text, render } = await explorer([ask.finalizer(0), ask.handles(0), ask.segments()]);
+        const { text } = await explorer([ask.finalizer(0), ask.handles(0), ask.segments()]);
         const queue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
         expect(queue).toMatch(/(Nothing waits for the finalizer thread|wait for the finalizer thread)/);
         expect(queue).toContain('NativeBuffer10,0000234.4\u00a0KiB');
         // The order in words; the SOS command and the runtime's type that say the same are for the expert. On the first of
         // several pages, "the last ready one" says which object it is.
-        // The table's name is its caption, so the caption stays short, and the order the thread takes them in follows the table.
-        expect(render(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).toMatch(
-            /<caption[^>]*>Ready ones first, in the order the runtime stores them<\/caption>/,
-        );
         expect(queue).toContain(
-            'The finalizer thread works backwards from the last ready one, object 10,001 of this list, and leaves objects with a critical finalizer, such as SafeHandles, for last.',
+            'Ready ones first, in the order the runtime stores them. The finalizer thread works backwards from the last ready one, object 10,001 of this list, and leaves objects with a critical finalizer, such as SafeHandles, for last.',
         );
         expect(queue).not.toContain('finalizequeue');
         expect(queue).not.toContain('CriticalFinalizerObject');
@@ -1716,9 +1679,8 @@ describe('HeapView', () => {
         // Exact, as finalizequeue prints them.
         const expertQueue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
         expect(expertQueue).toContain('Shop.NativeBuffer10,0000240,000');
-        expect(expertQueue).toContain('Ready ones first, as the queue stores them and finalizequeue lists them');
         expect(expertQueue).toContain(
-            'The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others.',
+            'Ready ones first, as the queue stores them and finalizequeue lists them. The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others.',
         );
         setExpert(false);
         expect(text(<HeapView place={{ kind: 'segments' }} />)).toMatch(/The (server|workstation) garbage collector, with \d+ heaps?/);
@@ -1953,15 +1915,8 @@ describe('ModulesView', () => {
     it('counts the assemblies and native modules, and offers to save their files in a folder typed in a browser', async () => {
         const { text } = await explorer([ask.modules()]);
         const shown = text(<ModulesView module={null} />);
-        expect(shown).toContain(
-            '2 modules loaded: 2 .NET assemblies. The list holds .NET assemblies. The 2 native libraries, ELF files (.so), are in their own list, below.',
-        );
+        expect(shown).toContain('2 modules loaded: 2 .NET assemblies. The list holds .NET assemblies, and on Windows native DLLs too.');
         expect(shown).toContain('/app/Shop.dll');
-        // The native libraries, with the version only .NET's own record; the build ID is for the expert.
-        expect(shown).toContain('Native librariesThe native code the process loaded, as ELF files (.so):');
-        expect(shown).toContain('LibraryVersionSizelibcoreclr.so/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so11.0.26.530185.4\u00a0MiB');
-        expect(shown).toContain('libc.so.6/usr/lib/x86_64-linux-gnu/libc.so.6unknown2.1\u00a0MiB');
-        expect(shown).not.toContain('2e5299ab22fd653a381ea8fe12c9b89646056681');
         expect(shown).toContain("Save the modules' filesTo read a module's code in a decompiler, save its file.");
         expect(shown).toContain('Full path of a folder on this machine');
         expect(shown).toContain('Save all 2 modules');
@@ -1985,29 +1940,7 @@ describe('ModulesView', () => {
         );
         expect(shown).not.toContain('as lm prints it');
         expect(shown).toContain("The runtime's size is clrmodules -v's Size: the file's size for a Flat layout");
-        expect(shown).toContain('The same in SOS (dotnet-dump analyze, or WinDbg with !):clrmodules -vlmSave');
-        expect(shown).toContain('LibraryVersionSizeImageBaseBuild IDlibcoreclr.so');
-        expect(shown).toContain('11.0.26.530180x55e9080x7f3a814000002e5299ab22fd653a381ea8fe12c9b89646056681');
-    });
-
-    it('says the list holds native DLLs on Windows, where no native library is apart', async () => {
-        const report = structuredClone(goldenModules) as unknown as ModuleReport;
-        report.nativeLibraries = [];
-        const { text } = await explorer([ask.modules()], { ...GOLDEN, modules: report });
-        const shown = text(<ModulesView module={null} />);
-        expect(shown).toContain('2 modules loaded: 2 .NET assemblies. The list holds .NET assemblies, and on Windows native DLLs too.');
-        expect(shown).not.toContain('Native libraries');
-    });
-
-    it('finds native libraries by name too, and marks the one gone to', async () => {
-        const { text, render, session } = await explorer([ask.modules()]);
-        expect(render(<ModulesView module="libc.so.6" />)).toContain(
-            '<tr tabindex="-1" class="focused"><th scope="row"><span class="mono">libc.<wbr aria-hidden="true"/>so.<wbr aria-hidden="true"/>6',
-        );
-        session.kept.set('modules.filter', 'libc.so');
-        const shown = text(<ModulesView module={null} />);
-        expect(shown).toContain('0 modules of 2, 1 native library of 2.');
-        expect(shown).not.toContain('libcoreclr.so/usr');
+        expect(shown).toContain('The same in SOS (dotnet-dump analyze, or WinDbg with !):clrmodules -vSave');
     });
 
     it("names a module from the program's folder as such", async () => {
@@ -2696,6 +2629,27 @@ describe('CodeView', () => {
         expect(text(<CodeView target={frame} />)).toContain('IL is what the C# compiler made of the method');
         session.kept.set('code.show', 'csharp');
         expect(text(<CodeView target={frame} />)).toContain('No C# on this machine.');
+    });
+
+    it('opens a method a profiler gave IL of its own on that IL, says its C# is not what runs, and links the method its frame calls', async () => {
+        const rewritten = structuredClone(goldenMethod) as MethodReport;
+        if (rewritten.il === null) {
+            throw new Error('The golden method has IL.');
+        }
+
+        rewritten.moduleIL = { ...structuredClone(rewritten.il), origin: 'module' };
+        rewritten.il = { ...rewritten.il, origin: 'rejit', rejitId: 3 };
+        const { render, text } = await explorer([ask.method(frame)], { ...GOLDEN, method: rewritten });
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain('A profiler gave this method IL of its own while the program ran. The C# is the method as it was built');
+        expect(shown).toContain('A profiler had the runtime compile the method again from this IL (ReJIT version 3)');
+        expect(render(<CodeView target={frame} />)).toMatch(/in the call to <span class="go mono"[^>]*role="link">/);
+
+        // A ReJIT version the profiler gave no IL of its own compiles the module's, which its C# shows.
+        const own = structuredClone(goldenMethod) as MethodReport;
+        own.il = own.il === null ? null : { ...own.il, origin: 'rejit', rejitId: 2, originNote: 'The profiler gave ReJIT version 2 no IL of its own.' };
+        const { text: ownText } = await explorer([ask.method(frame)], { ...GOLDEN, method: own });
+        expect(ownText(<CodeView target={frame} />)).not.toContain('A profiler gave this method IL of its own');
     });
 
     it('marks the native code by the IL it was made for, and names what each call reaches', async () => {

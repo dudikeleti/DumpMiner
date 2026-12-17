@@ -65,7 +65,6 @@
     "helpUri": "https://example.com/rules/DM9001",
     "outcome": "found",
     "message": null,
-    "exactMessage": null,
     "reasonCode": null,
     "findingIds": [
       "F1"

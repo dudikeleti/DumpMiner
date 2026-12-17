@@ -102,7 +102,7 @@ internal sealed partial class CliApp
                 engine,
                 _runner,
                 opened.Dump,
-                options with { TimeLimit = options.TimeLimit - time.GetElapsedTime(started), StatedTimeLimit = options.StatedTimeLimit ?? options.TimeLimit },
+                options with { TimeLimit = options.TimeLimit - time.GetElapsedTime(started) },
                 time.GetElapsedTime(openStarted),
                 completed: null,
                 cancellationToken).ConfigureAwait(false);

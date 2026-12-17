@@ -145,7 +145,7 @@ const HELP: Readonly<Record<MemoryCategory['category'], Help>> = {
         what: "The threads' stacks, of every thread of the process, native ones too. Count is the number of threads.",
         how: "For each thread, the memory its stack pointer is in: on Windows the committed part of its stack, elsewhere the stack's mapping, up to the thread's control block where the dump shows it.",
         sos: ['threads'],
-        sosNote: "In dotnet-dump, threads lists the same threads, not their memory. WinDbg's !threads lists only the .NET threads; its ~ lists them all.",
+        sosNote: 'threads lists the same threads, not their memory.',
         maddress: 'Stack',
         view: { to: threadsListPlace(null), words: 'Threads and their stacks' },
     },
@@ -173,12 +173,12 @@ const HELP: Readonly<Record<MemoryCategory['category'], Help>> = {
     },
     'mapped-files': {
         what: 'Files and shared memory mapped into the process that are not executable images.',
-        how: "The memory the dump marks as mapped from a file, once the categories before it in the legend's order took their part.",
+        how: 'The memory the dump marks as mapped from a file that no category above took.',
         maddress: 'FileMapping, or by its protection, such as MAPPED_READONLY',
     },
     'native-unclaimed': {
-        what: "Committed memory that no other category accounts for: what native code allocated, with malloc, HeapAlloc, NativeMemory.Alloc or Marshal.AllocHGlobal, the runtime's own allocations from the C runtime, and on Linux the writable second view of the runtime's executable memory.",
-        how: "What is left of the committed memory once every other category, in the legend's order, took its part. DumpMiner reads each of its pages: Written counts those that hold a byte other than 0, Missing those the dump lacks. Linux and macOS back a page with memory only once it is written, so there DM0200 counts only Written as native memory and leaves the rest out of the private memory too; Windows charges every committed page, so there DM0200 counts all of it.",
+        what: "Private memory nothing above accounts for: what native code allocated, with malloc, HeapAlloc, NativeMemory.Alloc or Marshal.AllocHGlobal, the runtime's own allocations from the C runtime, and on Linux the writable second view of the runtime's executable memory.",
+        how: 'What is left of the committed memory once every category above took its part. DumpMiner reads each of its pages: Written counts those that hold a byte other than 0, Missing those the dump lacks.',
         maddress: 'Heap, or by its protection, such as PAGE_READWRITE',
     },
 };

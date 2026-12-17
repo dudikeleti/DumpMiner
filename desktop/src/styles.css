@@ -825,34 +825,6 @@ ul.parts ul.parts {
     container-type: inline-size;
 }
 
-/*
- * A category's name opens its explanation as the list above opens a part: a twisty that turns when it is open, in the
- * table's own ink, not a link's, which would promise to go somewhere.
- */
-.react-aria-Button.link.toggle {
-    color: inherit;
-    text-decoration: none;
-}
-
-.react-aria-Button.link.toggle[data-hovered] {
-    text-decoration: underline;
-}
-
-.react-aria-Button.toggle .twisty {
-    display: inline-block;
-    color: var(--text-quiet);
-}
-
-.react-aria-Button.toggle[aria-expanded='true'] .twisty {
-    transform: rotate(90deg);
-}
-
-/* A part is a row of its category's; it is not a heading, so its name and ID weigh what its parent's do. */
-table.explore-table.stored-categories tr.part > th {
-    padding-block-start: 0.35rem;
-    font-weight: var(--weight-text);
-}
-
 /* A part's mark stays beside its name when the name wraps. */
 .category-cell {
     display: flex;
@@ -994,77 +966,6 @@ summary:focus-visible {
         /* A mask reads only how opaque its colors are: any opaque color of the theme shows the table as it is. */
         mask-image: linear-gradient(to right, transparent, var(--text) var(--table-fade-start), var(--text) calc(100% - var(--table-fade-end)), transparent);
     }
-}
-
-/* The measured models side by side: a model's name, where it runs under it, then its scores. */
-table.scores {
-    border-collapse: collapse;
-    inline-size: 100%;
-    font-size: var(--fs-2);
-}
-
-table.scores th,
-table.scores td {
-    padding: 0.4rem 0.6rem;
-    border-bottom: 1px solid var(--rule);
-    text-align: start;
-    vertical-align: top;
-}
-
-table.scores thead th {
-    color: var(--text-quiet);
-}
-
-table.scores tbody th {
-    font-weight: var(--weight-text);
-}
-
-table.scores .num {
-    text-align: end;
-    white-space: nowrap;
-}
-
-table.scores .where {
-    display: block;
-    color: var(--text-quiet);
-    font-size: var(--fs-1);
-}
-
-/* The range that likely holds a score's true rate, under the score. */
-table.scores .likely {
-    display: block;
-    font-size: var(--fs-1);
-}
-
-table.scores tr.yours > th {
-    border-inline-start: 3px solid var(--claim);
-}
-
-/* The model the settings use: marked in the claim's color, as what the user chose, not as a cause. */
-table.scores .tag.yours {
-    color: var(--claim);
-    background: var(--claim-wash);
-    white-space: nowrap;
-}
-
-.measured ul {
-    margin: 0.25rem 0;
-    padding-inline-start: 1.25rem;
-}
-
-.measured li {
-    margin: 0.2rem 0;
-    max-inline-size: var(--measure);
-}
-
-.score-key dt {
-    font-weight: var(--weight-strong);
-    margin-block-start: 0.5rem;
-}
-
-.score-key dd {
-    margin: 0.1rem 0 0;
-    max-inline-size: var(--measure);
 }
 
 table.changes {

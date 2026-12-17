@@ -49,6 +49,3 @@ commits or remote services, and do not attach dumps anywhere.
   calls to the app's page.
 - Never commit a dump, a core file or anything generated from one, and never add
   a `Signed-off-by` line for a person ([CONTRIBUTING.md](CONTRIBUTING.md#ai-assisted-contributions)).
-  The one exception to the first rule: the README's screenshots in `docs/images/`,
-  which show the desktop app on synthetic dumps that the [corpus](corpus/README.md)
-  generates, never a dump of a real process.

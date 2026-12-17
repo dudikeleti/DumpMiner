@@ -80,9 +80,6 @@ const LEADS: Readonly<Partial<Record<string, CounterLead>>> = {
     'share-of-private-memory': NATIVE,
     'managed-heap-bytes': NATIVE,
     'largest-unclaimed-block-bytes': NATIVE,
-    'native-allocations-of-one-size': NATIVE,
-    'unreferenced-native-bytes': NATIVE,
-    'native-memory-held-by-type': NATIVE,
 };
 
 /** Where the explorer lists what a counter counts; undefined for a counter it has no list for. */

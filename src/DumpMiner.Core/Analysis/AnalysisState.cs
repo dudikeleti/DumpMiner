@@ -84,9 +84,6 @@ internal sealed class AnalysisState : IDisposable
     /// <summary>The open dump, for what a rule reads through it, such as a method's IL; null where a test builds the state from a runtime alone.</summary>
     internal DumpSession? Session { get; init; }
 
-    /// <summary>The most a rule of this analysis may cost; a rule of a lower cost reads the marked heap only when this allows it.</summary>
-    internal RuleCost MaxCost { get; init; } = RuleCost.Heap;
-
     public HeapState HeapState { get; }
 
     public ClrRuntime Runtime { get; }

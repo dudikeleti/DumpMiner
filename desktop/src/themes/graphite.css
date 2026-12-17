@@ -112,8 +112,8 @@
     --viz-ramp-3: color-mix(in oklab, var(--tone-ramp) 70%, var(--tone-page));
     --viz-ramp-4: color-mix(in oklab, var(--tone-ramp) 85%, var(--tone-page));
     --viz-ramp-5: var(--tone-ramp);
-    --layout-value: color-mix(in oklab, var(--tone-chart-3) 34%, var(--tone-page));
-    --layout-runtime: color-mix(in oklab, var(--tone-edge) 62%, var(--tone-page));
+    --layout-value: color-mix(in oklab, var(--tone-chart-3) 40%, var(--tone-page));
+    --layout-runtime: color-mix(in oklab, var(--tone-edge) 22%, var(--tone-page));
     --viz-ramp-edge: var(--tone-ramp);
     --viz-grid: var(--tone-rule);
     --viz-axis: var(--tone-quiet);

@@ -450,15 +450,12 @@ public sealed class HostServer : IAsyncDisposable
             parameters.Handle,
             async (dump, engine, budget) =>
             {
-                // The analysis stops at the chosen limit or at the call's, whichever comes first; the verdict names that
-                // limit as it was set, not the part of the call's left after opening the dump.
-                TimeSpan? chosen = parameters.TimeLimitSeconds is { } requested ? TimeSpan.FromSeconds(requested) : null;
+                TimeSpan limit = parameters.TimeLimitSeconds is { } requested && TimeSpan.FromSeconds(requested) < budget.Remaining ? TimeSpan.FromSeconds(requested) : budget.Remaining;
                 var options = new AnalysisOptions
                 {
                     RuleIds = parameters.Rules?.Select(r => r.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal),
                     MaxCost = parameters.MaxCost ?? RuleCost.Heap,
-                    TimeLimit = chosen < budget.Remaining ? chosen : budget.Remaining,
-                    StatedTimeLimit = chosen <= budget.Limit ? chosen : budget.Limit,
+                    TimeLimit = limit,
                 };
                 AnalysisReport report;
                 try

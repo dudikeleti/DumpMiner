@@ -24,13 +24,6 @@ public sealed record AnalysisOptions
     /// </summary>
     public TimeSpan? TimeLimit { get; init; }
 
-    /// <summary>
-    /// The time limit as it was set, which the verdict names when checks ran past it; null names <see cref="TimeLimit"/>.
-    /// A caller that spent part of a longer limit before the analysis started, opening the dump for one, passes the rest
-    /// in <see cref="TimeLimit"/> and the whole limit here.
-    /// </summary>
-    public TimeSpan? StatedTimeLimit { get; init; }
-
     /// <summary>The longest <see cref="TimeLimit"/>, about 24 days.</summary>
     public static TimeSpan MaxTimeLimit { get; } = TimeSpan.FromMilliseconds(int.MaxValue);
 }

@@ -1020,7 +1020,6 @@ public sealed class EngineServer : IDisposable
             RuleIds = request.Rules is { } rules ? rules.Select(r => r.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal) : null,
             MaxCost = request.MaxCost,
             TimeLimit = request.TimeLimitSeconds is { } limit ? TimeSpan.FromSeconds(limit) : null,
-            StatedTimeLimit = request.StatedTimeLimitSeconds is { } stated && stated > 0 && stated <= AnalysisOptions.MaxTimeLimit.TotalSeconds ? TimeSpan.FromSeconds(stated) : null,
         };
 
         IEnumerable<AnalysisUpdate> updates;
@@ -1086,12 +1085,7 @@ public sealed class EngineServer : IDisposable
     {
         var extractor = new ModuleExtractor(SessionOrFail());
         IReadOnlyList<DumpModule> selected = Select(extractor, request.Names, request.ImageBases);
-        // Native libraries are chosen by name only: image bases name PE modules, whose images are read.
-        return extractor.Report(
-            selected,
-            [],
-            request.Image ? [.. extractor.ReadImages(selected, cancellationToken)] : [],
-            request.ImageBases.Count == 0 ? extractor.SelectNative(request.Names) : []);
+        return extractor.Report(selected, [], request.Image ? [.. extractor.ReadImages(selected, cancellationToken)] : []);
     }
 
     /// <summary>The modules chosen by name or by address; both together are refused.</summary>

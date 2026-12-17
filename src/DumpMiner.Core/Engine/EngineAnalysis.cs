@@ -126,7 +126,6 @@ public static class EngineAnalysis
             Rules = options.RuleIds?.Order(StringComparer.Ordinal).ToList(),
             MaxCost = options.MaxCost,
             TimeLimitSeconds = options.TimeLimit?.TotalSeconds,
-            StatedTimeLimitSeconds = options.StatedTimeLimit?.TotalSeconds,
         };
         using var backstop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (options.TimeLimit is { } limit)

@@ -99,7 +99,6 @@ CaughtBy.catchType                       dump-name        # the type the catch c
 CaughtBy.handlerLength                   dump-name        # read from the method's IL
 CaughtBy.handlerOffset                   dump-name        # read from the method's IL
 CaughtBy.method                          dump-name
-CaughtBy.methodDesc                      dump-name
 CaughtBy.passedAt                        dump-name        # the IL offset of the exception's stack trace frame
 CaughtBy.runsAt                          dump-name        # the IL offset of the thread's frame
 CaughtBy.sourceNote                      generated
@@ -149,7 +148,6 @@ CompletionPortView.maxFree               dump-name
 CompletionPortView.maxLimit              dump-name
 CompletionPortView.minLimit              dump-name
 CompletionPortView.total                 dump-name
-CounterEvidence.exactTitle               generated-text
 CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
 CounterEvidence.value                    generated
@@ -661,13 +659,6 @@ NativeExceptionClause.tryStart           dump-name
 NativeInstruction.address                dump-name
 NativeInstruction.bytes                  dump-name
 NativeInstruction.text                   dump-name        # the instruction as decoded from the code bytes, with the addresses and constants the code holds
-NativeLibrary.buildId                    dump-name        # the GNU build ID or Mach-O UUID the library's headers in the dump record
-NativeLibrary.format                     generated
-NativeLibrary.imageBase                  dump-name
-NativeLibrary.name                       dump-name
-NativeLibrary.path                       path
-NativeLibrary.sizeBytes                  dump-name
-NativeLibrary.version                    dump-name        # the @(#)Version stamp in the library, from the dump or the same build's file
 NativeShare.nativeBytes                  generated
 NativeShare.percent                      generated
 NativeShare.privateBytes                 generated
@@ -907,7 +898,6 @@ RuleInfo.whatToDo                        generated-text
 RuleInfo.whenItCanBeWrong                generated-text
 RuleRun.cost                             generated
 RuleRun.evidenceIds                      generated
-RuleRun.exactMessage                     generated-text
 RuleRun.findingIds                       generated
 RuleRun.helpUri                          generated
 RuleRun.message                          generated-text   # a failed rule's exception message is withheld like dump-text

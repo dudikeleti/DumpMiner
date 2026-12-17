@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/1.0/mcp-module-list.schema.json",
   "title": "DumpMiner MCP list_modules result",
-  "description": "Result of list_modules: one page of the dump's modules, the PE modules by address and then the native libraries that are not PE files, by address.",
+  "description": "Result of list_modules: one page of the dump's PE modules, by address.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -831,72 +831,6 @@
         ]
       }
     },
-    "nativeLibraries": {
-      "description": "The native libraries on this page that are not PE files: Linux's ELF files and macOS's Mach-O images. They follow the PE modules, so the page counts both; image and extract_modules do not read them.",
-      "type": "array",
-      "items": {
-        "description": "A native library loaded in the dumped process that is not a PE file: an ELF file or a Mach-O image.",
-        "type": "object",
-        "properties": {
-          "name": {
-            "description": "File name, such as libcoreclr.so.",
-            "type": "string"
-          },
-          "path": {
-            "description": "Path recorded in the dump, or null when it records none.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "imageBase": {
-            "description": "Address the library is loaded at, in hexadecimal.",
-            "type": "string"
-          },
-          "sizeBytes": {
-            "description": "Size of its image in memory, in bytes; for a Mach-O image, that of its __TEXT segment.",
-            "type": "integer"
-          },
-          "format": {
-            "description": "Its file format.",
-            "oneOf": [
-              {
-                "const": "elf",
-                "description": "An ELF file, as on Linux."
-              },
-              {
-                "const": "mach-o",
-                "description": "A Mach-O image, as on macOS."
-              }
-            ],
-            "x-dumpminer-open": true
-          },
-          "buildId": {
-            "description": "The ELF file's GNU build ID or the Mach-O image's UUID, in lowercase hexadecimal: it names the exact build, as debuggers and symbol servers look files up by it. Null when the dump lacks it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "version": {
-            "description": "The file version the library stamps into itself as @(#)Version, as .NET's own native files do, such as 11.0.26.53018: read from the dump or, for .NET's own files when the dump lacks the page that holds it, from the file at Path on this machine when it is the same build. Null for a library that records none, as most do, and when neither holds it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "name",
-          "path",
-          "imageBase",
-          "sizeBytes",
-          "format",
-          "buildId",
-          "version"
-        ]
-      }
-    },
     "redactions": {
       "description": "What was left out of this result to protect personal data.",
       "type": "object",
@@ -963,7 +897,6 @@
     "modules",
     "modulesWithoutImage",
     "images",
-    "nativeLibraries",
     "redactions",
     "next"
   ]

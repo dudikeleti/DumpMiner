@@ -63,14 +63,11 @@ internal sealed class AppendOnlyCollectionRule : IRule
 
         if (growing.Count == 0)
         {
-            string TooSmall(Func<long, string> size) => string.Create(
-                CultureInfo.InvariantCulture,
-                $"{Count(appendOnly.Count)} {(appendOnly.Count == 1 ? "collection" : "collections")} never had an item removed, but none keeps {size(threshold)} alive, alone or with the other collections that hold its items ({SignificantBytesReason(heap.LiveBytes, size: size)}).");
-            return appendOnly.Count == 0
-                ? new RuledOut(nothingRemoved.Count == 0
+            return new RuledOut(appendOnly.Count == 0
+                ? nothingRemoved.Count == 0
                     ? string.Create(CultureInfo.InvariantCulture, $"Every collection with {HeapGraph.MinContainerItems} or more items has a modification counter different from its item count.")
-                    : string.Create(CultureInfo.InvariantCulture, $"The only {(nothingRemoved.Count == 1 ? "collection" : $"{Count(nothingRemoved.Count)} collections")} that never had an item removed {(nothingRemoved.Count == 1 ? "is a map" : "are maps")} of Entity Framework Core's change tracker, which DM0108 checks through the context."))
-                : new RuledOut(TooSmall(Bytes)) { ExactReason = TooSmall(ExactBytes) };
+                    : string.Create(CultureInfo.InvariantCulture, $"The only {(nothingRemoved.Count == 1 ? "collection" : $"{Count(nothingRemoved.Count)} collections")} that never had an item removed {(nothingRemoved.Count == 1 ? "is a map" : "are maps")} of Entity Framework Core's change tracker, which DM0108 checks through the context.")
+                : string.Create(CultureInfo.InvariantCulture, $"{Count(appendOnly.Count)} {(appendOnly.Count == 1 ? "collection" : "collections")} never had an item removed, but none keeps {Bytes(threshold)} alive, alone or with the other collections that hold its items ({SignificantBytesReason(heap.LiveBytes)})."));
         }
 
         // A collection that a larger finding names as holding the same items is not reported again.
@@ -197,16 +194,8 @@ internal sealed class AppendOnlyCollectionRule : IRule
         string bytesId = context.AddEvidence(coHolders switch
         {
             [] => retained,
-            [var only] => retained with
-            {
-                Title = $"At least {Bytes(growth.Bytes)} kept alive by {holder.Name} and {only.Holder.Name} together",
-                ExactTitle = $"At least {ExactBytes(growth.Bytes)} kept alive by {holder.Name} and {only.Holder.Name} together",
-            },
-            [var first, ..] => retained with
-            {
-                Title = string.Create(CultureInfo.InvariantCulture, $"At least {Bytes(growth.Bytes)} kept alive by {holder.Name}, {first.Holder.Name} and {Count(coHolders.Count - 1)} more collections together"),
-                ExactTitle = string.Create(CultureInfo.InvariantCulture, $"At least {ExactBytes(growth.Bytes)} kept alive by {holder.Name}, {first.Holder.Name} and {Count(coHolders.Count - 1)} more collections together"),
-            },
+            [var only] => retained with { Title = $"At least {Bytes(growth.Bytes)} kept alive by {holder.Name} and {only.Holder.Name} together" },
+            [var first, ..] => retained with { Title = string.Create(CultureInfo.InvariantCulture, $"At least {Bytes(growth.Bytes)} kept alive by {holder.Name}, {first.Holder.Name} and {Count(coHolders.Count - 1)} more collections together") },
         });
 
         List<MessageArgument> arguments =

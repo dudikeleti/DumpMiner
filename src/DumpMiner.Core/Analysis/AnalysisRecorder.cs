@@ -93,7 +93,7 @@ public sealed class AnalysisRecorder
         }
 
         _firstVerdictMs ??= Elapsed();
-        return new StageCompleted(rule.Cost, VerdictBuilder.Build(_findings, _runs, _dump, _options.StatedTimeLimit ?? _options.TimeLimit));
+        return new StageCompleted(rule.Cost, VerdictBuilder.Build(_findings, _runs, _dump, _options.TimeLimit));
     }
 
     /// <summary>The report, once every rule has an outcome.</summary>
@@ -112,7 +112,7 @@ public sealed class AnalysisRecorder
             Tool = ToolInfo.Current,
             Dump = _dump,
             Status = !_hasRuntime ? AnalysisStatus.Failed : partial ? AnalysisStatus.Partial : AnalysisStatus.Complete,
-            Verdict = _hasRuntime ? VerdictBuilder.Build(_findings, _runs, _dump, _options.StatedTimeLimit ?? _options.TimeLimit) : VerdictBuilder.NotAnalyzed(_dump),
+            Verdict = _hasRuntime ? VerdictBuilder.Build(_findings, _runs, _dump, _options.TimeLimit) : VerdictBuilder.NotAnalyzed(_dump),
             Findings = _hasRuntime ? _findings : [],
             Links = _hasRuntime ? _links : [],
             Evidence = _hasRuntime ? _evidence : Empty,
@@ -174,7 +174,7 @@ public sealed class AnalysisRecorder
     internal static RuleCompleted WithoutFindings(RuleDescriptor rule, RuleOutcome outcome, string message, OutcomeReason? reason = null) =>
         new(Entry(rule, outcome, message, reason), [], Empty);
 
-    internal static RuleRun Entry(RuleDescriptor rule, RuleOutcome outcome, string? message, OutcomeReason? reason = null, string? exactMessage = null) => new()
+    internal static RuleRun Entry(RuleDescriptor rule, RuleOutcome outcome, string? message, OutcomeReason? reason = null) => new()
     {
         RuleId = rule.Id,
         Title = rule.Title,
@@ -183,7 +183,6 @@ public sealed class AnalysisRecorder
         HelpUri = rule.HelpUri,
         Outcome = outcome,
         Message = message,
-        ExactMessage = exactMessage == message ? null : exactMessage,
         ReasonCode = reason,
         FindingIds = [],
         EvidenceIds = [],

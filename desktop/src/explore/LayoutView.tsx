@@ -49,13 +49,7 @@ export function LayoutView({ report, at }: { report: Report; at?: number | undef
     const total = layoutEnd(layout) + layout.pointerSize;
     return (
         <section aria-labelledby="layout" className="layout">
-            <h3 id="layout">{count(report.target?.size ?? total)} bytes, from the header slot</h3>
-            {!expert && (
-                <p className="layout-intro">
-                    How the object lies in memory, byte by byte: what the runtime keeps with it, and where each of its parts is. Details gives the same values
-                    in words and is the place to start; this view shows how .NET stores an object.
-                </p>
-            )}
+            <h3 id="layout">Memory layout</h3>
             <p className="layout-intro">
                 <Intro report={report} />
             </p>
@@ -76,9 +70,10 @@ export function LayoutView({ report, at }: { report: Report; at?: number | undef
 /** What the object is made of, in a few sentences. */
 function Intro({ report }: { report: Report }) {
     const { layout, target } = report;
+    const size = target?.size ?? 0;
     const bits = layout.pointerSize * 8;
     const padding = layout.parts.filter((p) => p.kind === 'padding').reduce((sum, p) => sum + p.size, 0);
-    const lead = `On ${String(bits)}-bit, they start with the header, ${plural(layout.pointerSize, 'byte')} in front of the object’s address: a reference to the object points at its method table pointer, not at its first byte`;
+    const lead = `${count(size)} bytes on ${String(bits)}-bit. They start with the header, ${plural(layout.pointerSize, 'byte')} in front of the object’s address: a reference to the object points at its method table pointer, not at its first byte`;
     const unused =
         padding > 0 ? ` ${padding === 1 ? 'One byte is' : `${count(padding)} of the bytes are`} padding: nothing uses ${padding === 1 ? 'it' : 'them'}.` : '';
     if (layout.boxed && target !== null) {
@@ -169,7 +164,7 @@ function pointedWords(report: Report, part: LayoutPart, at: number): ReactNode {
         case 'padding':
             return 'padding';
         default:
-            return `its ${partTitle(report, part, false).toLowerCase()}`;
+            return `its ${partTitle(report, part).toLowerCase()}`;
     }
 }
 
@@ -351,13 +346,13 @@ function PartName({
         <span
             role="option"
             aria-selected={selected}
-            aria-label={`${partTitle(report, part, expert)}: ${rangeText(part, expert)}, ${plural(part.size, 'byte')}`}
+            aria-label={`${partTitle(report, part)}: ${rangeText(part, expert)}, ${plural(part.size, 'byte')}`}
             tabIndex={selected ? 0 : -1}
             data-part={index}
             className={`layout-name fill-${fillOf(part, report)}${selected ? ' chosen' : ''}`}
             onClick={() => onChoose(index)}
         >
-            {partTitle(report, part, expert)}
+            {partTitle(report, part)}
         </span>
     );
 }
@@ -391,8 +386,8 @@ function RowNote({ report, row }: { report: Report; row: LayoutRow }) {
     );
 }
 
-/** A part's name, as the map and the description name it: in the expert view, a field by its name as metadata stores it. */
-function partTitle(report: Report, part: LayoutPart, expert: boolean): string {
+/** A part's name, as the map and the description name it. */
+function partTitle(report: Report, part: LayoutPart): string {
     switch (part.kind) {
         case 'header-padding':
             return 'Unused half of the header slot';
@@ -402,7 +397,7 @@ function partTitle(report: Report, part: LayoutPart, expert: boolean): string {
             return 'Method table pointer';
         case 'field':
         case 'unlisted-struct':
-            return (expert ? fieldOf(report, part)?.storedName : null) ?? part.field ?? 'Field';
+            return part.field ?? 'Field';
         case 'padding':
             return 'Padding';
         case 'array-length':
@@ -441,13 +436,10 @@ function PartDetail({ report, part }: { report: Report; part: LayoutPart }) {
     const expert = useExpert();
     const bytes = partBytes(report.layout, part);
     const address = addressAt(report, part.offset);
-    const field = part.kind === 'field' || part.kind === 'unlisted-struct';
-    const title = partTitle(report, part, expert);
     return (
         <section className="layout-detail" aria-labelledby="layout-part">
             <h4 id="layout-part">
-                <span className={field ? 'mono' : undefined}>{title}</span>
-                {field && part.field !== null && title !== part.field && <span className="small mute"> (shown as {part.field})</span>}
+                <span className={part.kind === 'field' || part.kind === 'unlisted-struct' ? 'mono' : undefined}>{partTitle(report, part)}</span>
             </h4>
             <p className="small mute">
                 {rangeText(part, expert)} from the object’s address, {plural(part.size, 'byte')}
@@ -458,17 +450,7 @@ function PartDetail({ report, part }: { report: Report; part: LayoutPart }) {
                 )}
                 {bytes !== null && bytes.length <= 16 && (
                     <>
-                        :{' '}
-                        <span className="mono">
-                            {[bytes.slice(0, 8), bytes.slice(8)]
-                                .filter((group) => group.length > 0)
-                                .map((group, g) => (
-                                    <span key={g} className="nowrap">
-                                        {g > 0 && ' '}
-                                        {group.join(' ')}
-                                    </span>
-                                ))}
-                        </span>
+                        : <span className="mono">{bytes.join(' ')}</span>
                     </>
                 )}
             </p>
@@ -582,8 +564,7 @@ function FieldMeaning({ report, part }: { report: Report; part: LayoutPart }) {
     return (
         <>
             <p>
-                {/* A reference names the type of its object after its address: the declared type only when it is another. */}
-                {field.type !== null && !(reference && field.address !== null && field.objectType === field.type) && (
+                {field.type !== null && (
                     <>
                         <span className="mono">
                             <TypeName type={field.type} />
@@ -649,8 +630,8 @@ function HeaderWordBits({ report, bytes }: { report: Report; bytes: readonly str
         <>
             <p className="layout-binary mono" aria-hidden="true">
                 {runs.map((run, i) => (
-                    <span key={run.high} className={`layout-run${i % 2 === 1 ? ' alt' : ''}`}>
-                        <BinaryDigits run={run} />
+                    <span key={run.high} className={`layout-run${run.value !== 0 ? ' set' : ''}${i % 2 === 1 ? ' alt' : ''}`}>
+                        {binary(run)}
                     </span>
                 ))}
             </p>

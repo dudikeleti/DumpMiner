@@ -56,31 +56,6 @@ public sealed class ModulesCommandTests : IDisposable
 
         Assert.Equal(CliApp.Success, exitCode);
         Assert.Contains("DumpMiner.Corpus.dll", output, StringComparison.Ordinal);
-        if (OperatingSystem.IsLinux())
-        {
-            Assert.Contains("native libraries, ELF files, not PE modules: --extract and --image do not read them.", output, StringComparison.Ordinal);
-            Assert.Matches(@"0x[0-9a-f]+ +[0-9,]+  [0-9.]+ +[0-9a-f]{40}  /\S+/libcoreclr\.so\n", output.ReplaceLineEndings("\n"));
-            Assert.Contains("ld-linux", output, StringComparison.Ordinal);
-        }
-        else if (OperatingSystem.IsWindows())
-        {
-            Assert.DoesNotContain("native libraries", output, StringComparison.Ordinal);
-        }
-    }
-
-    [Fact]
-    public void Names_choose_native_libraries_too()
-    {
-        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux dumps have native libraries apart from the PE modules.");
-        var (exitCode, json, _) = Run("modules", CorpusDump(), "--name", "coreclr", "--json", "--offline", "--symbol-cache", Path.Combine(_directory, "cache"));
-
-        Assert.Equal(CliApp.Success, exitCode);
-        ModuleReport report = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ModuleReport)!;
-        Assert.Empty(report.Modules);
-        NativeLibrary runtime = Assert.Single(report.NativeLibraries);
-        Assert.Equal("libcoreclr.so", runtime.Name);
-        Assert.Equal(NativeLibraryFormat.Elf, runtime.Format);
-        Assert.Equal(report.Dump.Runtimes[0].FileVersion, runtime.Version);
     }
 
     private static string CorpusDump()
