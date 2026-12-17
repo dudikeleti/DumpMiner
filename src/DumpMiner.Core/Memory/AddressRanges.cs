@@ -7,6 +7,9 @@ namespace DumpMiner.Memory;
 internal readonly record struct AddressRange(ulong Start, ulong End)
 {
     public ulong Length => End > Start ? End - Start : 0;
+
+    /// <summary>Whether <paramref name="address"/> is in the range.</summary>
+    public bool Contains(ulong address) => address >= Start && address < End;
 }
 
 /// <summary>A set of addresses kept as sorted, disjoint, non-adjacent ranges.</summary>

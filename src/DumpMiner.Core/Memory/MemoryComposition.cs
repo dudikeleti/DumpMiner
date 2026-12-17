@@ -460,29 +460,7 @@ public static class MemoryComposition
         private IEnumerable<AddressRange> MachOImageRanges() =>
             [.. _machOImages.SelectMany(static i => i.Segments), .. _sharedCache is { } cache ? [cache] : Array.Empty<AddressRange>()];
 
-        private MapRegion? RegionAt(ulong address)
-        {
-            IReadOnlyList<MapRegion> regions = _map!.Regions;
-            int low = 0, high = regions.Count - 1;
-            while (low <= high)
-            {
-                int middle = low + ((high - low) / 2);
-                if (address < regions[middle].Range.Start)
-                {
-                    high = middle - 1;
-                }
-                else if (address >= regions[middle].Range.End)
-                {
-                    low = middle + 1;
-                }
-                else
-                {
-                    return regions[middle].Committed ? regions[middle] : null;
-                }
-            }
-
-            return null;
-        }
+        private MapRegion? RegionAt(ulong address) => _map!.RegionAt(address);
 
         private IEnumerable<MapRegion> Committed(RegionBacking? backing) =>
             _map?.Source is null or MemoryMapKind.MinidumpSavedMemory ? [] : _map.Regions.Where(r => r.Committed && (backing is null || r.Backing == backing));
