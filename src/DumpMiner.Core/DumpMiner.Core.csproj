@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="ICSharpCode.Decompiler" />
     <PackageReference Include="Iced" />
+    <PackageReference Include="Microsoft.ILVerification" />
     <PackageReference Include="Microsoft.Diagnostics.Runtime" />
   </ItemGroup>
 

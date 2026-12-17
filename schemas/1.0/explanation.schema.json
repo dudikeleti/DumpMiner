@@ -2584,6 +2584,201 @@
                   "duringGarbageCollection",
                   "abortMessage"
                 ]
+              },
+              {
+                "description": "What a check of a method's IL found, as dumpminer method checks it: the IL the runtime compiles the method from, whose it is, and its problems the runtime meets.",
+                "properties": {
+                  "kind": {
+                    "const": "il-check"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "method": {
+                    "description": "The method.",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "description": "Namespace.Type.Method, the same name frames use.",
+                        "type": "string"
+                      },
+                      "signature": {
+                        "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "module": {
+                        "description": "File name of the module that defines the method; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "metadataToken": {
+                        "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "methodDesc": {
+                        "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "signature",
+                      "module",
+                      "metadataToken",
+                      "methodDesc"
+                    ]
+                  },
+                  "origin": {
+                    "description": "Whose IL the runtime compiles the method from; null when the dump does not tell, and the IL checked is the module's.",
+                    "oneOf": [
+                      {
+                        "const": "module",
+                        "description": "The module's own IL, at the method's RVA."
+                      },
+                      {
+                        "const": "profiler",
+                        "description": "A body a profiler gave the method with ICorProfilerInfo::SetILFunctionBody before it was compiled."
+                      },
+                      {
+                        "const": "rejit",
+                        "description": "A body a profiler gave a new version of the method with ReJIT, after it had been compiled."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "rejitId": {
+                    "description": "The ReJIT version the IL belongs to; null when it is not a ReJIT version's.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "problems": {
+                    "description": "The problems the runtime meets: all but those of IL that is only unverifiable.",
+                    "type": "array",
+                    "items": {
+                      "description": "One problem in a method's IL.",
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "description": "The offset of the instruction or clause it is at; null when it is about the whole body, such as its header.",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "effect": {
+                          "description": "What the runtime does with it.",
+                          "oneOf": [
+                            {
+                              "const": "rejected",
+                              "description": "The runtime refuses to compile the method, so every call to it throws: InvalidProgramException for broken code or exception clauses, BadImageFormatException for a broken body or local signature."
+                            },
+                            {
+                              "const": "unresolved",
+                              "description": "A token names nothing the loaded modules define, so compiling the method throws TypeLoadException, MissingMethodException, MissingFieldException or, for an assembly not found, FileNotFoundException."
+                            },
+                            {
+                              "const": "throws",
+                              "description": "The method compiles, but the instruction throws when it runs, such as MethodAccessException for a call to a method the method may not call."
+                            },
+                            {
+                              "const": "type-unsafe",
+                              "description": "The JIT compiler accepts it, but a value of the wrong type reaches the instruction, so the method reads or writes memory as a type it is not: it can return garbage, crash, or corrupt the heap. The JIT compiler rejects a few such mismatches, such as a struct where a number is expected."
+                            },
+                            {
+                              "const": "unverifiable",
+                              "description": "Not provably type-safe, but legal and run as written, as compilers emit for unsafe code, pointers and Unsafe, and as runtime libraries do."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        },
+                        "code": {
+                          "description": "What is wrong, by name: one of ILVerify's errors, such as StackUnderflow or StackUnexpected; for a token ILVerify cannot resolve, the kind of its failure, such as MissingMethod or ClassLoadGeneral; or one of DumpMiner's own checks of what ILVerify does not check: BodyHeader, LocalSignature, TokenTable, TokenRange, EHClauseKind, EHClauseCatchType, EHClauseEmpty, EHClauseBoundary, EHClauseOverlap, EHClauseNesting, EHClauseOrder and EHClauseFilterEnd.",
+                          "type": "string"
+                        },
+                        "message": {
+                          "description": "What is wrong, in a sentence.",
+                          "type": "string"
+                        },
+                        "found": {
+                          "description": "The type found on the evaluation stack, as ILVerify names it; null when the problem is not about one.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "expected": {
+                          "description": "The type the instruction needs there, as ILVerify names it; null when the problem is not about one.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "token": {
+                          "description": "The metadata token the problem is about (0x0Axxxxxx); null when it is about none.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "exception": {
+                          "description": "The exception the runtime throws for it, such as System.InvalidProgramException when the JIT compiler rejects the method; null when the runtime throws none, as for IL that only runs wrong or is only unverifiable.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "offset",
+                        "effect",
+                        "code",
+                        "message",
+                        "found",
+                        "expected",
+                        "token",
+                        "exception"
+                      ]
+                    }
+                  },
+                  "unverifiable": {
+                    "description": "How many places of the IL are only unverifiable, as compilers emit for unsafe code; they are not listed.",
+                    "type": "integer"
+                  },
+                  "limits": {
+                    "description": "What the check could not cover; null when it covered the whole method.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "method",
+                  "origin",
+                  "rejitId",
+                  "problems",
+                  "unverifiable",
+                  "limits"
+                ]
               }
             ]
           }

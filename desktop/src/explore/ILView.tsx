@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { ExceptionClause, ILInstruction, MethodReport } from '../host/protocol';
+import type { ExceptionClause, ILInstruction, ILProblem, MethodReport } from '../host/protocol';
 import { Breakable } from '../report/Breakable';
 import { count, plural, type Names } from '../report/format';
 import { useNames } from '../report/names';
 import { clauseFields, headerFields, headerFlags, ilBlocks, ilLabel, ilLines, inClause, SHOWN, sourceOf, storedHex, type ILLine } from './il';
+import { EFFECT, ILCheckSection, meets } from './ILCheckView';
 import { PlaceLink } from './links';
 import { tokenPlace } from './places';
 import { LocalsSignature, spaced } from './TokenView';
@@ -25,15 +26,32 @@ const CLAUSE: Record<ExceptionClause['kind'], string> = {
     fault: 'fault',
 };
 
+/** Whose IL the runtime compiles, in a sentence, and what the IL is. */
+function originText(il: MethodIL, moduleIL: boolean): string {
+    switch (il.origin) {
+        case 'profiler':
+            return 'A profiler gave the method this IL while the program ran, in place of the IL its module defines: the runtime compiles this IL.';
+        case 'rejit':
+            return moduleIL
+                ? `A profiler had the runtime compile the method again from this IL (ReJIT version ${String(il.rejitId)}), in place of the IL its module defines.`
+                : `A profiler had the runtime compile the method again (ReJIT version ${String(il.rejitId)}), from the IL its module defines.`;
+        default:
+            return 'IL is what the C# compiler made of the method; .NET compiles it to native code as the program runs.';
+    }
+}
+
 /**
  * A method's IL: its exception handlers, local variables and instructions, the protected blocks drawn in the listing as
- * IL assembly writes them. In Expert view, the method body's header and exception clauses as the module stores them,
- * and each instruction's bytes and its operand's token. `mark` is the clause the user marked, here or from the native code's handlers.
+ * IL assembly writes them, and the check of the IL as the runtime makes it, its problems marked in the listing. When a
+ * profiler gave the method its IL, the IL its module defines can be shown instead. In Expert view, the method body's
+ * header and exception clauses as the module stores them, and each instruction's bytes and its operand's token. `mark`
+ * is the clause the user marked, here or from the native code's handlers.
  */
 export function IL({ report, here, mark, onMark }: { report: MethodReport; here: number | null; mark: ILMark | null; onMark: (mark: ILMark) => void }) {
     const expert = useExpert();
     const names = useNames();
     const [all, setAll] = useState(false);
+    const [moduleShown, setModuleShown] = useState(false);
     const listing = useRef<HTMLTableElement>(null);
     useEffect(() => {
         if (mark !== null) {
@@ -41,25 +59,48 @@ export function IL({ report, here, mark, onMark }: { report: MethodReport; here:
         }
     }, [mark]);
 
-    const il = report.il;
-    if (il === null) {
+    const runtimeIL = report.il;
+    if (runtimeIL === null) {
         return <p className="mute">{report.ilNote ?? 'The dump does not hold the method’s IL.'}</p>;
+    }
+
+    const moduleIL = moduleShown ? report.moduleIL : null;
+    const il = moduleIL ?? runtimeIL;
+    // The frame and the marked clause are offsets of the IL the runtime compiles.
+    const frame = moduleIL === null ? here : null;
+    const marking = moduleIL === null ? mark : null;
+
+    const problems = new Map<number, ILProblem>();
+    for (const problem of moduleIL === null ? meets(report.ilCheck?.problems ?? []) : []) {
+        if (problem.offset !== null && !problems.has(problem.offset)) {
+            problems.set(problem.offset, problem);
+        }
     }
 
     const module = report.method?.module ?? '';
     // A clause marked past the instructions shown shows them all, so that the listing reaches it.
-    const beyond = mark !== null && il.instructions.findIndex((i) => i.offset >= mark.at) >= SHOWN;
+    const beyond = marking !== null && il.instructions.findIndex((i) => i.offset >= marking.at) >= SHOWN;
     const shown = all || beyond ? il.instructions.length : Math.min(SHOWN, il.instructions.length);
     const lines = ilLines(il.instructions, ilBlocks(il.exceptionClauses), shown);
-    const marked = mark === null ? undefined : il.exceptionClauses[mark.clause];
+    const marked = marking === null ? undefined : il.exceptionClauses[marking.clause];
     return (
         <>
             <p>
-                IL is what the C# compiler made of the method; .NET compiles it to native code as the program runs. {plural(il.sizeBytes, 'byte')} of IL, read
-                from {sourceOf(il.source)}. At most {plural(il.maxStack, 'value')} on the evaluation stack;
+                {moduleIL !== null ? 'The IL the method’s module defines, which the runtime does not compile.' : originText(il, report.moduleIL !== null)}{' '}
+                {plural(il.sizeBytes, 'byte')} of IL, read from {sourceOf(il.source)}. At most {plural(il.maxStack, 'value')} on the evaluation stack;
                 {il.initLocals ? ' local variables start at zero.' : ' local variables are not cleared first.'}
             </p>
+            {il.originNote !== null && <p className="small mute">{il.originNote}</p>}
+            {il.metadataNote !== null && <p className="small mute">{il.metadataNote}</p>}
             {report.ilNote !== null && <p className="small mute">{report.ilNote}</p>}
+            {report.moduleIL !== null && (
+                <Button className="react-aria-Button link" onPress={() => setModuleShown(!moduleShown)}>
+                    {moduleShown ? 'Show the IL the runtime compiles' : 'Show the IL the module defines'}
+                </Button>
+            )}
+            {moduleIL === null && (
+                <ILCheckSection problems={report.ilCheck?.problems ?? null} limits={report.ilCheck?.limits ?? null} note={report.ilCheckNote} module={module} />
+            )}
             {expert && <BodyHeader il={il} module={module} />}
             <h4>Exception handlers</h4>
             {il.exceptionClauses.length === 0 ? (
@@ -72,10 +113,10 @@ export function IL({ report, here, mark, onMark }: { report: MethodReport; here:
                     </p>
                     <ol className="clauses">
                         {il.exceptionClauses.map((clause, i) => (
-                            <Clause key={i} clause={clause} index={i} il={il} marked={mark?.clause === i} onMark={onMark} />
+                            <Clause key={i} clause={clause} index={i} il={il} marked={marking?.clause === i} onMark={onMark} />
                         ))}
                     </ol>
-                    {here !== null && locksAt(il, here, names) !== null && <p className="small">{locksAt(il, here, names)}</p>}
+                    {frame !== null && locksAt(il, frame, names) !== null && <p className="small">{locksAt(il, frame, names)}</p>}
                     {expert && <StoredClauses il={il} module={module} />}
                 </>
             )}
@@ -117,10 +158,13 @@ export function IL({ report, here, mark, onMark }: { report: MethodReport; here:
                             <ILRow
                                 key={line.kind === 'instruction' ? line.instruction.offset : `${line.kind}-${String(i)}`}
                                 line={line}
-                                here={line.kind === 'instruction' && line.instruction.offset === here}
+                                here={line.kind === 'instruction' && line.instruction.offset === frame}
+                                problem={line.kind === 'instruction' ? problems.get(line.instruction.offset) : undefined}
                                 marked={
                                     marked !== undefined &&
-                                    (line.kind === 'instruction' ? inClause(marked, line.instruction.offset) : line.block.clauses.includes(mark?.clause ?? -1))
+                                    (line.kind === 'instruction'
+                                        ? inClause(marked, line.instruction.offset)
+                                        : line.block.clauses.includes(marking?.clause ?? -1))
                                 }
                                 module={module}
                                 expert={expert}
@@ -368,7 +412,21 @@ export function ilOperandClass(instruction: ILInstruction): string | null {
 /** The indentation of a line of the listing: a level for each block it is in, each with its guide. */
 const depthStyle = (depth: number): CSSProperties => ({ '--depth': depth }) as CSSProperties;
 
-function ILRow({ line, here, marked, module, expert }: { line: ILLine; here: boolean; marked: boolean; module: string; expert: boolean }) {
+function ILRow({
+    line,
+    here,
+    problem,
+    marked,
+    module,
+    expert,
+}: {
+    line: ILLine;
+    here: boolean;
+    problem: ILProblem | undefined;
+    marked: boolean;
+    module: string;
+    expert: boolean;
+}) {
     const classes = [...(here ? ['here'] : []), ...(marked ? ['marked'] : []), ...(line.kind === 'instruction' ? [] : ['il-block'])].join(' ');
     if (line.kind !== 'instruction') {
         return (
@@ -391,6 +449,11 @@ function ILRow({ line, here, marked, module, expert }: { line: ILLine; here: boo
             <th scope="row" className="mono">
                 <span className="code-punct">{ilLabel(instruction.offset)}</span>
                 {here && <span className="tag">The frame</span>}
+                {problem !== undefined && (
+                    <span className="tag" title={problem.message}>
+                        {EFFECT[problem.effect].label}
+                    </span>
+                )}
             </th>
             {expert && <td className="mono small code-punct">{spaced(instruction.bytes)}</td>}
             <td className="mono">

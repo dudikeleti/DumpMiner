@@ -532,7 +532,7 @@
       ],
       "properties": {
         "source": {
-          "description": "Where the IL was read: the dump, or, when the dump lacks that memory, the same build of the module found elsewhere. IL the program replaced while it ran, such as by a profiler, is only in the dump.",
+          "description": "Where the IL was read: the dump, or, when the dump lacks that memory, the same build of the module found elsewhere. IL a profiler gave the method is only in the dump.",
           "oneOf": [
             {
               "const": "dump",
@@ -552,6 +552,69 @@
             }
           ],
           "x-dumpminer-open": true
+        },
+        "origin": {
+          "description": "Whose IL this is: the module's own, or a body a profiler gave the method while the program ran; null, with OriginNote saying why, when the dump does not tell, and the IL is the module's.",
+          "oneOf": [
+            {
+              "const": "module",
+              "description": "The module's own IL, at the method's RVA."
+            },
+            {
+              "const": "profiler",
+              "description": "A body a profiler gave the method with ICorProfilerInfo::SetILFunctionBody before it was compiled."
+            },
+            {
+              "const": "rejit",
+              "description": "A body a profiler gave a new version of the method with ReJIT, after it had been compiled."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "originNote": {
+          "description": "Why Origin is null; null when it is not.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rejitId": {
+          "description": "The ReJIT version the IL belongs to, when Origin is Rejit; null otherwise.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "metadataChange": {
+          "description": "Whether the module's metadata changed while the program ran, as profilers do to add the references and strings their IL uses, and whether the names here come from the changed metadata; null when the dump does not tell.",
+          "oneOf": [
+            {
+              "const": "unchanged",
+              "description": "The runtime still uses the metadata of the module's file."
+            },
+            {
+              "const": "read",
+              "description": "The metadata changed and was read from the dump, so tokens added at run time have names."
+            },
+            {
+              "const": "unread",
+              "description": "The metadata changed but could not be read from the dump, so names come from the module's file and tokens added at run time stay tokens."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "metadataNote": {
+          "description": "Why the names come from the module's own metadata although the runtime's copy may differ: why that copy could not be read, or why whether it changed is not known; null otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "address": {
           "description": "Where the IL code starts in the process, after its header.",
@@ -821,6 +884,11 @@
       },
       "required": [
         "source",
+        "origin",
+        "originNote",
+        "rejitId",
+        "metadataChange",
+        "metadataNote",
         "address",
         "sizeBytes",
         "maxStack",
@@ -836,6 +904,306 @@
     },
     "ilNote": {
       "description": "Why IL is null; null when it is not.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "moduleIL": {
+      "description": "The IL the method's module defines, when the runtime compiles the method from other IL a profiler gave it, so the two can be compared; null when IL is the module's, or the module's could not be read.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "source": {
+          "description": "Where the IL was read: the dump, or, when the dump lacks that memory, the same build of the module found elsewhere. IL a profiler gave the method is only in the dump.",
+          "oneOf": [
+            {
+              "const": "dump",
+              "description": "Rebuilt from the dump's memory."
+            },
+            {
+              "const": "local-file",
+              "description": "The file on this machine at the path recorded in the dump, with the same build."
+            },
+            {
+              "const": "symbol-cache",
+              "description": "The symbol cache, with the same build."
+            },
+            {
+              "const": "symbol-server",
+              "description": "Downloaded from a symbol server, with the same build."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "origin": {
+          "description": "Whose IL this is: the module's own, or a body a profiler gave the method while the program ran; null, with OriginNote saying why, when the dump does not tell, and the IL is the module's.",
+          "oneOf": [
+            {
+              "const": "module",
+              "description": "The module's own IL, at the method's RVA."
+            },
+            {
+              "const": "profiler",
+              "description": "A body a profiler gave the method with ICorProfilerInfo::SetILFunctionBody before it was compiled."
+            },
+            {
+              "const": "rejit",
+              "description": "A body a profiler gave a new version of the method with ReJIT, after it had been compiled."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "originNote": {
+          "description": "Why Origin is null; null when it is not.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rejitId": {
+          "description": "The ReJIT version the IL belongs to, when Origin is Rejit; null otherwise.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "metadataChange": {
+          "description": "Whether the module's metadata changed while the program ran, as profilers do to add the references and strings their IL uses, and whether the names here come from the changed metadata; null when the dump does not tell.",
+          "oneOf": [
+            {
+              "const": "unchanged",
+              "description": "The runtime still uses the metadata of the module's file."
+            },
+            {
+              "const": "read",
+              "description": "The metadata changed and was read from the dump, so tokens added at run time have names."
+            },
+            {
+              "const": "unread",
+              "description": "The metadata changed but could not be read from the dump, so names come from the module's file and tokens added at run time stay tokens."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "metadataNote": {
+          "description": "Why the names come from the module's own metadata although the runtime's copy may differ: why that copy could not be read, or why whether it changed is not known; null otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "address": {
+          "description": "Where the IL code starts in the process, after its header.",
+          "type": "string"
+        },
+        "sizeBytes": {
+          "description": "The size of the IL code in bytes.",
+          "type": "integer"
+        },
+        "maxStack": {
+          "description": "The most values the method keeps on the evaluation stack.",
+          "type": "integer"
+        },
+        "initLocals": {
+          "description": "Whether the method's local variables start zeroed (localsinit).",
+          "type": "boolean"
+        },
+        "localSignature": {
+          "description": "The metadata token of the signature of the local variables (0x11xxxxxx); null when the method has none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "localSignatureBytes": {
+          "description": "The bytes of the signature of the local variables as the metadata stores them, in hexadecimal; null when the method has none or the metadata could not be read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "header": {
+          "description": "The method body's header as the module stores it: tiny or fat, and its bytes.",
+          "$ref": "#/properties/il/properties/header"
+        },
+        "metadataSource": {
+          "description": "Where the names in operands, clauses and locals came from; null when the module's metadata could not be read, and they are tokens.",
+          "oneOf": [
+            {
+              "const": "dump",
+              "description": "Rebuilt from the dump's memory."
+            },
+            {
+              "const": "local-file",
+              "description": "The file on this machine at the path recorded in the dump, with the same build."
+            },
+            {
+              "const": "symbol-cache",
+              "description": "The symbol cache, with the same build."
+            },
+            {
+              "const": "symbol-server",
+              "description": "Downloaded from a symbol server, with the same build."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "instructions": {
+          "description": "The instructions, in order.",
+          "$ref": "#/properties/il/properties/instructions"
+        },
+        "exceptionClauses": {
+          "description": "The exception handling clauses, innermost first, as the method lists them.",
+          "$ref": "#/properties/il/properties/exceptionClauses"
+        },
+        "locals": {
+          "description": "The local variables, by index; empty when the method has none or their signature could not be read.",
+          "$ref": "#/properties/il/properties/locals"
+        }
+      },
+      "required": [
+        "source",
+        "origin",
+        "originNote",
+        "rejitId",
+        "metadataChange",
+        "metadataNote",
+        "address",
+        "sizeBytes",
+        "maxStack",
+        "initLocals",
+        "localSignature",
+        "localSignatureBytes",
+        "header",
+        "metadataSource",
+        "instructions",
+        "exceptionClauses",
+        "locals"
+      ]
+    },
+    "ilCheck": {
+      "description": "What a check of IL found, as the runtime would meet it; null, with ILCheckNote saying why, when it was not checked.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "problems": {
+          "description": "The problems found, by offset, those of the whole body first; empty when none were.",
+          "type": "array",
+          "items": {
+            "description": "One problem in a method's IL.",
+            "type": "object",
+            "properties": {
+              "offset": {
+                "description": "The offset of the instruction or clause it is at; null when it is about the whole body, such as its header.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "effect": {
+                "description": "What the runtime does with it.",
+                "oneOf": [
+                  {
+                    "const": "rejected",
+                    "description": "The runtime refuses to compile the method, so every call to it throws: InvalidProgramException for broken code or exception clauses, BadImageFormatException for a broken body or local signature."
+                  },
+                  {
+                    "const": "unresolved",
+                    "description": "A token names nothing the loaded modules define, so compiling the method throws TypeLoadException, MissingMethodException, MissingFieldException or, for an assembly not found, FileNotFoundException."
+                  },
+                  {
+                    "const": "throws",
+                    "description": "The method compiles, but the instruction throws when it runs, such as MethodAccessException for a call to a method the method may not call."
+                  },
+                  {
+                    "const": "type-unsafe",
+                    "description": "The JIT compiler accepts it, but a value of the wrong type reaches the instruction, so the method reads or writes memory as a type it is not: it can return garbage, crash, or corrupt the heap. The JIT compiler rejects a few such mismatches, such as a struct where a number is expected."
+                  },
+                  {
+                    "const": "unverifiable",
+                    "description": "Not provably type-safe, but legal and run as written, as compilers emit for unsafe code, pointers and Unsafe, and as runtime libraries do."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "code": {
+                "description": "What is wrong, by name: one of ILVerify's errors, such as StackUnderflow or StackUnexpected; for a token ILVerify cannot resolve, the kind of its failure, such as MissingMethod or ClassLoadGeneral; or one of DumpMiner's own checks of what ILVerify does not check: BodyHeader, LocalSignature, TokenTable, TokenRange, EHClauseKind, EHClauseCatchType, EHClauseEmpty, EHClauseBoundary, EHClauseOverlap, EHClauseNesting, EHClauseOrder and EHClauseFilterEnd.",
+                "type": "string"
+              },
+              "message": {
+                "description": "What is wrong, in a sentence.",
+                "type": "string"
+              },
+              "found": {
+                "description": "The type found on the evaluation stack, as ILVerify names it; null when the problem is not about one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "expected": {
+                "description": "The type the instruction needs there, as ILVerify names it; null when the problem is not about one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "token": {
+                "description": "The metadata token the problem is about (0x0Axxxxxx); null when it is about none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "exception": {
+                "description": "The exception the runtime throws for it, such as System.InvalidProgramException when the JIT compiler rejects the method; null when the runtime throws none, as for IL that only runs wrong or is only unverifiable.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "offset",
+              "effect",
+              "code",
+              "message",
+              "found",
+              "expected",
+              "token",
+              "exception"
+            ]
+          }
+        },
+        "limits": {
+          "description": "What the check could not cover, such as the types of an assembly that was not found, tokens a profiler added that could not be read, or the code after a problem ILVerify stops at; null when it covered the whole method.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "problems",
+        "limits"
+      ]
+    },
+    "ilCheckNote": {
+      "description": "Why ILCheck is null; null when it is not.",
       "type": [
         "string",
         "null"
@@ -1377,6 +1745,9 @@
     "codeNote",
     "il",
     "ilNote",
+    "moduleIL",
+    "ilCheck",
+    "ilCheckNote",
     "ilToNative",
     "ilToNativeNote",
     "disassembly",

@@ -22,6 +22,7 @@ namespace DumpMiner.Analysis;
 [JsonDerivedType(typeof(ActivityEvidence), "activity")]
 [JsonDerivedType(typeof(AsyncCallsEvidence), "async-calls")]
 [JsonDerivedType(typeof(FatalErrorEvidence), "fatal-error")]
+[JsonDerivedType(typeof(ILCheckEvidence), "il-check")]
 public abstract record Evidence
 {
     /// <summary>One line that describes the evidence, such as "2 threads blocked in Monitor.Enter".</summary>
@@ -528,6 +529,31 @@ public sealed record FatalErrorEvidence : Evidence
     /// untrusted. At most 4096 characters; null when the library records none, as musl does not.
     /// </summary>
     public string? AbortMessage { get; init; }
+}
+
+/// <summary>
+/// What a check of a method's IL found, as <c>dumpminer method</c> checks it: the IL the runtime compiles the method
+/// from, whose it is, and its problems the runtime meets.
+/// </summary>
+public sealed record ILCheckEvidence : Evidence
+{
+    /// <summary>The method.</summary>
+    public required MethodRef Method { get; init; }
+
+    /// <summary>Whose IL the runtime compiles the method from; null when the dump does not tell, and the IL checked is the module's.</summary>
+    public required MethodILOrigin? Origin { get; init; }
+
+    /// <summary>The ReJIT version the IL belongs to; null when it is not a ReJIT version's.</summary>
+    public required int? RejitId { get; init; }
+
+    /// <summary>The problems the runtime meets: all but those of IL that is only unverifiable.</summary>
+    public required IReadOnlyList<ILProblem> Problems { get; init; }
+
+    /// <summary>How many places of the IL are only unverifiable, as compilers emit for unsafe code; they are not listed.</summary>
+    public required int Unverifiable { get; init; }
+
+    /// <summary>What the check could not cover; null when it covered the whole method.</summary>
+    public required string? Limits { get; init; }
 }
 
 /// <summary>

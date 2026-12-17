@@ -9,6 +9,7 @@ import { methodWords } from '../explore/async-words';
 import { ilLabel } from '../explore/il';
 import { stepGloss } from '../explore/chains';
 import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
+import { ILCheckNotes, ILProblems } from '../explore/ILCheckView';
 import { codePlace, threadsListPlace, typeCodePlace } from '../explore/places';
 import { useAnswer, useExplorer } from '../explore/context';
 import { ask } from '../explore/explore-session';
@@ -516,6 +517,20 @@ export function lockSos(locks: readonly { readonly lockObject: { readonly addres
     return locks.length > direct.length ? ['syncblk', ...direct] : direct;
 }
 
+/** Whose IL a method runs, in words. */
+function ilOrigin(origin: 'module' | 'profiler' | 'rejit' | null, rejitId: number | null): string {
+    switch (origin) {
+        case 'profiler':
+            return 'A profiler gave it, in place of the IL its module defines';
+        case 'rejit':
+            return `A version a profiler had the runtime compile again (ReJIT version ${String(rejitId)})`;
+        case 'module':
+            return 'The IL its module defines';
+        default:
+            return 'The IL its module defines; whether a profiler replaced it is not known';
+    }
+}
+
 export function EvidenceBody({ evidence }: { evidence: Evidence }) {
     const expert = useExpert();
     const names = useNames();
@@ -780,6 +795,29 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                 </dl>
             );
         }
+        case 'il-check':
+            return (
+                <>
+                    <dl className="facts">
+                        <dt>Method</dt>
+                        <dd>
+                            <MethodLink method={evidence.method} />
+                        </dd>
+                        <dt>Its IL</dt>
+                        <dd>{ilOrigin(evidence.origin, evidence.rejitId)}</dd>
+                    </dl>
+                    {evidence.problems.length === 0 ? (
+                        <p>The runtime meets no problem in it.</p>
+                    ) : (
+                        <ILProblems problems={evidence.problems} module={evidence.method.module} label="The problems of the IL" />
+                    )}
+                    <ILCheckNotes unverifiable={evidence.unverifiable} limits={evidence.limits} />
+                    {/* SOS's dumpil finds a body a profiler gave; for a ReJIT version it prints the module's IL. */}
+                    {expert && evidence.origin === 'profiler' && evidence.method.methodDesc !== null && (
+                        <Sos commands={[`dumpil ${evidence.method.methodDesc}`]} />
+                    )}
+                </>
+            );
         case 'activity':
             return (
                 <dl className="facts">
