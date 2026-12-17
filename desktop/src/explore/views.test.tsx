@@ -1923,7 +1923,9 @@ describe('ModulesView', () => {
         setExpert(true);
         const shown = text(<ModulesView module={null} />);
         expect(shown).toContain("SizeImageBaseRuntime's sizeLayoutModule addressAssembly address");
-        expect(shown).toContain('Shop.dll/app/Shop.dllAbout its fileIts typesSave its file.NET assembly0x500000x7f3aff7840000x4d350Flat0x7f3a8059be300x55d0c1e981c0');
+        expect(shown).toContain(
+            'Shop.dll/app/Shop.dllAbout its fileIts typesSave its file.NET assembly0x500000x7f3aff7840000x4d350Flat0x7f3a8059be300x55d0c1e981c0',
+        );
         expect(shown).toContain('0x11556000x7f3a802600000x1155600Mapped0x7f3a802440000x55d0c1ec3540');
         expect(shown).toContain(
             "Size is what the loader's list in the dump gives for the image at the row's ImageBase; for a module not in that list, it is the runtime's. lm can list a file at another base, with another size, where the file is mapped too;",
