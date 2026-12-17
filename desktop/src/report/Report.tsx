@@ -5,7 +5,7 @@ import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/prot
 import { useCheckIds, useExpert } from '../app/expert';
 import { byLeadOrder, confidenceWords, findingLabel, findingTone, helpOf, kindLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
-import { EvidenceDrawer, evidenceTitle, hasBody, YourCode, YourLine, type OpenEvidence } from './Evidence';
+import { BrokenIL, EvidenceDrawer, evidenceTitle, hasBody, YourCode, YourLine, type OpenEvidence } from './Evidence';
 import { useNames } from './names';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help, plainHelp } from './Help';
@@ -435,6 +435,7 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                                     </>
                                 )}
                             </p>
+                            {!isLead && <BrokenIL report={report} finding={finding} />}
                             {/* What one dump can't show; the verdict already says it for its lead. */}
                             {finding.doubt != null && !report.verdict.text.includes(finding.doubt) && <p className="small mute">{finding.doubt}</p>}
                             {help?.whatToDo != null && (

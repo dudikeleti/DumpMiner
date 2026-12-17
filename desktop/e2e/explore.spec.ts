@@ -20,7 +20,7 @@ import {
 } from './explorer';
 import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
 import { methodTitle } from '../src/explore/threads';
-import type { AnalysisReport, ObjectReport, ReproduceReport } from '../src/host/protocol';
+import type { AnalysisReport, ModuleReport, ObjectReport, ReproduceReport } from '../src/host/protocol';
 import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
 interface CliReferenceField {
@@ -1207,6 +1207,45 @@ test.describe('the explorer', () => {
         } finally {
             await rm(folder, { recursive: true, force: true });
         }
+    });
+
+    test('deadlock.net11.0: tells what the file of a module says about itself, as the command-line tool reads it', async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const report = await cliJson<ModuleReport>('modules', dump, '--image', '--name', 'DumpMiner.Corpus.dll');
+        const image = report.images[0];
+        const pdb = image?.debug.find((d) => d.pdb !== null)?.pdb;
+        expect(image?.assembly?.name).toBe('DumpMiner.Corpus');
+        expect(pdb).toBeDefined();
+
+        await analyze(page, dump);
+        await page.getByRole('tab', { name: 'Modules' }).click();
+        const panel = await answered(page, 'Modules', 'modules');
+        const row = panel.locator('table.modules > tbody > tr').filter({ has: page.locator('th > span.mono', { hasText: /^DumpMiner\.Corpus\.dll$/ }) });
+        await expect(row).toHaveCount(1);
+        const about = row.getByRole('button', { name: 'About its file' });
+        await about.click();
+        await expect(about).toHaveAttribute('aria-expanded', 'true');
+        const file = panel.locator(`#${(await about.getAttribute('aria-controls')) ?? ''}`);
+        await expect(file).toContainText(`.NET assembly DumpMiner.Corpus, version ${image?.assembly?.version ?? ''}`);
+        await expect(file).toContainText(`Built from commit ${image?.assembly?.sourceRevision ?? ''}`);
+        await expect(file).toContainText(`which a symbol server finds by the ID ${pdb?.signature ?? ''} and age ${String(pdb?.age)}`);
+        await expect(file).toContainText(image?.source === 'dump' ? "Read from the file's copy in the dump." : 'which has the same build');
+        await expectReadsWell(page, 'a module file in the Plain view');
+
+        const expertView = page.getByRole('button', { name: 'Expert view' });
+        await expertView.click();
+        await expect(file.getByRole('heading', { name: 'PE headers' })).toBeVisible();
+        await expect(file.locator('table.image-sections > tbody > tr')).toHaveCount(image?.headers?.sections.length ?? 0);
+        await expect(file.locator('table.image-debug > tbody > tr')).toHaveCount(image?.debug.length ?? 0);
+        await expect(file).toContainText(image?.headers?.machineValue ?? '');
+        await expectReadsWell(page, 'a module file in the Expert view');
+        await expectReadsWellInChosenThemes(page, 'a module file in the Expert view');
+        await expertView.click();
+
+        await about.click();
+        await expect(about).toHaveAttribute('aria-expanded', 'false');
+        await expect(file).toHaveCount(0);
+        await expectKeyboardReachesEverything(page);
     });
 
     test('deadlock.net11.0: saves the file of one module by itself, which is the file the command-line tool writes', async ({ page }) => {

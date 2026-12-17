@@ -66,4 +66,63 @@
     <Reference Include="WindowsBase" />
   </ItemGroup>
 
+  <!--
+    The profiler-rewritten-il scenarios load a CLR profiler written in C (Profiler/profiler.c). Each .NET build that hosts
+    scenarios compiles it with the operating system's C compiler: cc on Linux and macOS, and on Windows Visual Studio's,
+    which vswhere finds. A build without a compiler leaves it out and does not host those scenarios, except in CI, where
+    it fails.
+  -->
+  <PropertyGroup>
+    <CorpusProfilerFile Condition="$([MSBuild]::IsOSPlatform('Windows'))">dumpminer-corpus-profiler.dll</CorpusProfilerFile>
+    <CorpusProfilerFile Condition="$([MSBuild]::IsOSPlatform('OSX'))">libdumpminer-corpus-profiler.dylib</CorpusProfilerFile>
+    <CorpusProfilerFile Condition="'$(CorpusProfilerFile)' == ''">libdumpminer-corpus-profiler.so</CorpusProfilerFile>
+    <CorpusProfilerRequired Condition="'$(CorpusProfilerRequired)' == '' and '$(CI)' == 'true'">true</CorpusProfilerRequired>
+    <CorpusProfilerSource>$(MSBuildProjectDirectory)/Profiler/profiler.c</CorpusProfilerSource>
+  </PropertyGroup>
+
+  <Target Name="FindCorpusProfilerCompiler" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp' and '$(TargetPlatformIdentifier)' == ''">
+    <PropertyGroup>
+      <CorpusProfilerDirectory>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)profiler/</CorpusProfilerDirectory>
+      <_CorpusProfilerArchitecture>amd64</_CorpusProfilerArchitecture>
+      <_CorpusProfilerArchitecture Condition="'$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">arm64</_CorpusProfilerArchitecture>
+      <_CorpusProfilerVsComponent>Microsoft.VisualStudio.Component.VC.Tools.x86.x64</_CorpusProfilerVsComponent>
+      <_CorpusProfilerVsComponent Condition="'$(_CorpusProfilerArchitecture)' == 'arm64'">Microsoft.VisualStudio.Component.VC.Tools.ARM64</_CorpusProfilerVsComponent>
+      <_CorpusProfilerVsWhere>$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe</_CorpusProfilerVsWhere>
+    </PropertyGroup>
+
+    <Exec Condition="!$([MSBuild]::IsOSPlatform('Windows'))" Command="command -v cc" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_CorpusProfilerCompiler" />
+    </Exec>
+    <Exec Condition="$([MSBuild]::IsOSPlatform('Windows')) and Exists('$(_CorpusProfilerVsWhere)')"
+          Command="&quot;$(_CorpusProfilerVsWhere)&quot; -latest -products * -requires $(_CorpusProfilerVsComponent) -property installationPath"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_CorpusProfilerVisualStudio" />
+    </Exec>
+    <PropertyGroup>
+      <_CorpusProfilerCompiler Condition="'$(_CorpusProfilerVisualStudio)' != ''">$(_CorpusProfilerVisualStudio)\Common7\Tools\VsDevCmd.bat</_CorpusProfilerCompiler>
+    </PropertyGroup>
+
+    <Error Condition="'$(_CorpusProfilerCompiler)' == '' and '$(CorpusProfilerRequired)' == 'true'"
+           Text="No C compiler to build the corpus profiler with: install cc on Linux or macOS, or Visual Studio's C++ tools on Windows." />
+    <Message Condition="'$(_CorpusProfilerCompiler)' == ''" Importance="high"
+             Text="No C compiler: the corpus profiler is not built, and the $(TargetFramework) build does not host the profiler-rewritten-il scenarios." />
+  </Target>
+
+  <Target Name="CompileCorpusProfiler" DependsOnTargets="FindCorpusProfilerCompiler" BeforeTargets="CopyFilesToOutputDirectory"
+          Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp' and '$(TargetPlatformIdentifier)' == ''"
+          Inputs="$(CorpusProfilerSource);$(MSBuildProjectFullPath)" Outputs="$(CorpusProfilerDirectory)$(CorpusProfilerFile)">
+    <MakeDir Condition="'$(_CorpusProfilerCompiler)' != ''" Directories="$(CorpusProfilerDirectory)" />
+    <Exec Condition="'$(_CorpusProfilerCompiler)' != '' and !$([MSBuild]::IsOSPlatform('Windows'))"
+          Command="cc -shared -fPIC -O2 -std=c11 -Wall -Wextra -Werror -o &quot;$(CorpusProfilerDirectory)$(CorpusProfilerFile)&quot; &quot;$(CorpusProfilerSource)&quot;" />
+    <Exec Condition="'$(_CorpusProfilerCompiler)' != '' and $([MSBuild]::IsOSPlatform('Windows'))"
+          Command="call &quot;$(_CorpusProfilerCompiler)&quot; -arch=$(_CorpusProfilerArchitecture) -host_arch=$(_CorpusProfilerArchitecture) -no_logo &amp;&amp; cl /nologo /LD /O2 /std:c11 /W4 /WX /D_CRT_SECURE_NO_WARNINGS /Fo&quot;$(CorpusProfilerDirectory)profiler.obj&quot; /Fe&quot;$(CorpusProfilerDirectory)$(CorpusProfilerFile)&quot; &quot;$(CorpusProfilerSource)&quot;" />
+  </Target>
+
+  <Target Name="CopyCorpusProfiler" AfterTargets="CopyFilesToOutputDirectory" Condition="Exists('$(CorpusProfilerDirectory)$(CorpusProfilerFile)')">
+    <Copy SourceFiles="$(CorpusProfilerDirectory)$(CorpusProfilerFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <FileWrites Include="$(OutDir)$(CorpusProfilerFile)" />
+    </ItemGroup>
+  </Target>
+
 </Project>

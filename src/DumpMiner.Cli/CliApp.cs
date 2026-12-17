@@ -189,11 +189,16 @@ internal sealed partial class CliApp
 
         var extractOption = new Option<DirectoryInfo?>("--extract") { Description = "Write the modules as files into this new or empty folder." };
         var nameOption = new Option<string[]>("--name") { Description = "Only modules whose file name contains this text; repeat the option for several." };
+        var imageOption = new Option<bool>("--image")
+        {
+            Description = "Also read what each module's file says about itself: PE headers, CLI and ReadyToRun headers, assembly attributes, PDB, signature, imports, exports and version resource.",
+        };
         var modules = new Command("modules", "List the PE modules in a dump, and write them back as files with --extract.")
         {
             dumpArgument,
             extractOption,
             nameOption,
+            imageOption,
             dacOption,
             noVerifyOption,
             symbolServerOption,
@@ -206,6 +211,7 @@ internal sealed partial class CliApp
             OpenOptions(parse),
             parse.GetValue(extractOption),
             parse.GetValue(nameOption) ?? [],
+            parse.GetValue(imageOption),
             parse.GetValue(jsonOption)));
 
         var rulesJsonOption = new Option<bool>("--json") { Description = "Write the rules as JSON." };
@@ -426,7 +432,7 @@ internal sealed partial class CliApp
         }
     }
 
-    private int Modules(FileInfo dump, DumpOpenOptions options, DirectoryInfo? extractTo, string[] names, bool json)
+    private int Modules(FileInfo dump, DumpOpenOptions options, DirectoryInfo? extractTo, string[] names, bool image, bool json)
     {
         if (CheckInputs(dump, options, json) is { } failed)
         {
@@ -469,7 +475,20 @@ internal sealed partial class CliApp
                 }
             }
 
-            ModuleReport report = extractor.Report(selected, extractions);
+            List<ModuleImageInfo> images = [];
+            if (image)
+            {
+                try
+                {
+                    images.AddRange(extractor.ReadImages(selected, _cancellationToken));
+                }
+                catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+                {
+                    return Fail(ErrorCode.Cancelled, $"Cancelled after {images.Count} of {selected.Count} modules were read.", null, json, Incomplete);
+                }
+            }
+
+            ModuleReport report = extractor.Report(selected, extractions, images);
             if (json)
             {
                 _output.WriteLine(JsonSerializer.Serialize(report, Json.ModuleReport));
@@ -766,6 +785,108 @@ internal sealed partial class CliApp
             };
             _output.WriteLine(string.Create(c, $"Extracted {extraction.Module.Name}: {outcome}"));
         }
+
+        foreach (ModuleImageInfo image in report.Images)
+        {
+            WriteText(image, report.Modules.FirstOrDefault(m => m.ImageBase == image.ImageBase)?.Name ?? image.ImageBase);
+        }
+    }
+
+    private void WriteText(ModuleImageInfo image, string name)
+    {
+        var c = CultureInfo.InvariantCulture;
+        _output.WriteLine();
+        _output.WriteLine(string.Create(c, $"Image of {name} at {image.ImageBase}, read from {(image.SourcePath is { } path ? path : "the dump")}"));
+        if (image.Headers is { } h)
+        {
+            string machine = h.MachineTargetOS is { } os ? $"{h.Machine} with ReadyToRun code for {os} (machine {h.MachineValue})" : h.Machine;
+            Line("Headers", $"{h.Format}, {machine}, subsystem {h.Subsystem}, time stamp {h.TimeStamp}, linker {h.LinkerVersion}, ImageBase {h.HeaderImageBase}, SizeOfImage {h.SizeOfImage:N0}, entry point {h.EntryPoint}");
+            Line("Characteristics", string.Join(", ", h.Characteristics));
+            Line("DLL characteristics", h.DllCharacteristics.Count == 0 ? "none" : string.Join(", ", h.DllCharacteristics));
+            Line("Sections", string.Join(", ", h.Sections.Select(s => $"{s.Name} {s.VirtualAddress} {s.VirtualSize:N0}")));
+        }
+
+        if (image.Clr is { } clr)
+        {
+            Line("CLI header", $"{clr.HeaderVersion}, {string.Join(", ", clr.Flags)}{(clr.MetadataVersion is { } v ? $", metadata {v}" : "")}{(clr.StrongNameSignatureSize > 0 ? $", strong name signature {clr.StrongNameSignatureSize:N0} bytes" : "")}{(clr.NGenImage ? ", NGen image" : "")}");
+        }
+
+        if (image.ReadyToRun is { } r2r)
+        {
+            string composite = r2r.OwnerComposite is { } owner ? $", code in the composite image {owner}"
+                : r2r.ComponentAssemblies is { } count ? $", composite image of {count} assemblies"
+                : "";
+            Line("ReadyToRun", $"{r2r.MajorVersion}.{r2r.MinorVersion}{(r2r.Flags.Count > 0 ? $", {string.Join(", ", r2r.Flags)}" : "")}{composite}{(r2r.Compiler is { } compiler ? $", compiled by {compiler}" : "")}");
+        }
+
+        if (image.Assembly is { } a)
+        {
+            Line("Assembly", $"{a.Name}, Version={a.Version}, Culture={a.Culture ?? "neutral"}, PublicKeyToken={a.PublicKeyToken ?? "null"}");
+            Line("File version", a.FileVersion);
+            Line("Informational version", a.InformationalVersion);
+            Line("Repository", a.RepositoryUrl);
+            Line("Target framework", a.TargetFramework);
+            Line("Configuration", a.Configuration);
+        }
+
+        foreach (DebugDirectoryItem item in image.Debug)
+        {
+            string detail = item switch
+            {
+                { Pdb: { } pdb } => $": {pdb.Path}, {pdb.Signature}, age {pdb.Age}{(pdb.Portable ? ", portable" : "")}",
+                { ChecksumAlgorithm: { } algorithm } => $": {algorithm} {item.Checksum}",
+                { ExDllCharacteristics: { } flags } => $": {string.Join(", ", flags)}",
+                { PerfMapFile: { } perfMap } => $": {perfMap}",
+                _ => "",
+            };
+            Line("Debug", $"{item.Type}, version 0x{item.MajorVersion:x}.0x{item.MinorVersion:x}, {item.DataSize:N0} bytes{detail}");
+        }
+
+        if (image.Signature is { } signature)
+        {
+            Line("Signature", signature.Held
+                ? $"certificate table of {signature.TableSize:N0} bytes, {signature.CertificateType}; not checked"
+                : $"the header points to a certificate table of {signature.TableSize:N0} bytes, which the source does not hold");
+        }
+
+        if (image.Imports is { } imports)
+        {
+            Line("Imports", $"{Functions(imports.Functions)} from {string.Join(", ", imports.Modules.Select(m => $"{m.Name} ({m.Functions:N0})"))}");
+        }
+
+        if (image.Exports is { } exports)
+        {
+            Line("Exports", $"{Functions(exports.Functions)}, {exports.Names:N0} by name{(exports.Name is { } dll ? $", as {dll}" : "")}");
+        }
+
+        if (image.Version is { } version)
+        {
+            Line("Version resource", $"file {version.FileVersion}, product {version.ProductVersion}{(version.FileFlags.Count > 0 ? $", {string.Join(", ", version.FileFlags)}" : "")}");
+            foreach (VersionString text in version.Strings)
+            {
+                Line($"  {text.Key}", text.Value);
+            }
+        }
+
+        if (image.Missing.Count > 0)
+        {
+            Line("Not in the source", string.Join(", ", image.Missing.Select(AnalysisJsonContext.Wire)));
+        }
+
+        foreach (string note in image.Notes)
+        {
+            Line("Note", note);
+        }
+
+        void Line(string label, string? value)
+        {
+            if (value is not null)
+            {
+                _output.WriteLine(string.Create(c, $"  {label + ":",-24}{value}"));
+            }
+        }
+
+        string Functions(int count) => string.Create(c, $"{count:N0} function{(count == 1 ? "" : "s")}");
     }
 
     private void WriteText(DumpSummary summary)

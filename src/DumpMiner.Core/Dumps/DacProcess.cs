@@ -34,6 +34,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private static readonly Guid IXCLRDataProcess = new("5c552ab6-fc09-4cb3-8e36-22fa03c798b7");
     private static readonly Guid ISOSDacInterface = new("436f00f2-b42a-4b9f-870c-e73db66ae930");
     private static readonly Guid ISOSDacInterface5 = new("127d6abe-6c86-4e48-8e7b-220781c58101");
+    private static readonly Guid ISOSDacInterface7 = new("c1020dde-fe98-4536-a53b-f35a74c327eb");
     private static readonly Guid ISOSDacInterface13 = new("3176a8ed-597b-4f54-a71f-83695c6a8c5e");
     private static readonly Guid ISOSDacInterface15 = new("7ed81261-52a9-4a23-a358-c3313dea30a8");
 
@@ -74,6 +75,10 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int GetCodeHeapList = 68;
     private const int TraverseLoaderHeapOfKind = 3;
     private const int GetTieredVersions = 3;
+    private const int GetReJITInformation = 4;
+    private const int GetProfilerModifiedILInformation = 5;
+    private const int GetMethodsWithProfilerModifiedIL = 6;
+    private const int MaxRejitMethods = 1 << 16;
 
     // CLRDATA_SIMPFRAME_UNRECOGNIZED | MANAGED_METHOD | RUNTIME_MANAGED_CODE | RUNTIME_UNMANAGED_CODE.
     private const uint AllFrames = 0xF;
@@ -545,7 +550,8 @@ internal sealed unsafe class DacProcess : IDisposable
 
     /// <summary>
     /// The method descriptor of the method definition <paramref name="token"/> of the module at <paramref name="module"/>,
-    /// from the module's map of its definitions, when it is a method of <paramref name="methodTable"/>; 0 otherwise: when
+    /// from the module's map of its definitions, when it is a method of <paramref name="methodTable"/>, or of any type
+    /// when that is 0; 0 otherwise: when
     /// the map holds none, as for a method the runtime has not loaded, when the dump lacks it, or when it is the method
     /// of the generic definition rather than of an instantiation.
     /// </summary>
@@ -564,7 +570,7 @@ internal sealed unsafe class DacProcess : IDisposable
                 MethodDescData data;
                 return methodDesc != 0
                     && ((delegate* unmanaged<nint, ulong, ulong, MethodDescData*, uint, nint, uint*, int>)(*(nint**)sos)[GetMethodDescData])(sos, methodDesc, 0, &data, 0, 0, null) == S_OK
-                    && data.MethodTable == methodTable
+                    && (methodTable == 0 || data.MethodTable == methodTable)
                     ? methodDesc
                     : 0;
             }
@@ -722,6 +728,129 @@ internal sealed unsafe class DacProcess : IDisposable
                 ReleaseInstance(sos5);
             }
         }
+    }
+
+    /// <summary>
+    /// The IL the runtime compiles the method whose descriptor is <paramref name="methodDesc"/> from, when it is not the
+    /// IL of the method's module: a body a profiler gave it with <c>ICorProfilerInfo::SetILFunctionBody</c>, or the IL of
+    /// a version a profiler asked for with ReJIT. <see cref="DacRuntimeIL.HeaderAddress"/> is 0 when a ReJIT version
+    /// has no IL of its own, so it runs the module's. Null when the method runs its module's IL, and also, with
+    /// <paramref name="failure"/> saying why, when the library could not say.
+    /// </summary>
+    public DacRuntimeIL? RuntimeIL(ulong methodDesc, out string? failure)
+    {
+        failure = null;
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface7) is not (not 0 and var sos7))
+            {
+                failure = "the runtime's data access library does not report IL a profiler gave a method";
+                return null;
+            }
+
+            try
+            {
+                nint* methods = *(nint**)sos7;
+                ProfilerILData data;
+                if (((delegate* unmanaged<nint, ulong, ProfilerILData*, int>)methods[GetProfilerModifiedILInformation])(sos7, methodDesc, &data) is var hr and not S_OK)
+                {
+                    failure = $"the runtime's data access library could not read whether a profiler changed the method's IL (0x{hr:x8})";
+                    return null;
+                }
+
+                // The library reports a ReJIT version by its id alone, then overwrites the kind when the module also keeps a
+                // body set with SetILFunctionBody, which is the IL of the method's first version. The active version is
+                // the ReJIT one, so its IL wins.
+                if (data.RejitId != 0)
+                {
+                    ReJitData rejit;
+                    if (((delegate* unmanaged<nint, ulong, int, ReJitData*, int>)methods[GetReJITInformation])(sos7, methodDesc, (int)data.RejitId, &rejit) == S_OK
+                        && (rejit.IL != 0 || data.Type == ProfilerILReJit))
+                    {
+                        return new DacRuntimeIL(DacILOrigin.ReJit, rejit.IL, (int)data.RejitId);
+                    }
+                }
+
+                return data.Type switch
+                {
+                    ProfilerILModified when data.IL != 0 => new DacRuntimeIL(DacILOrigin.Profiler, data.IL, null),
+                    ProfilerILReJit => new DacRuntimeIL(DacILOrigin.ReJit, 0, (int)data.RejitId),
+                    _ => null,
+                };
+            }
+            finally
+            {
+                ReleaseInstance(sos7);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The method descriptors of the methods of the module at <paramref name="module"/> that run a version a profiler
+    /// asked for with ReJIT; null, with <paramref name="failure"/> saying why, when the library could not say. A body a
+    /// profiler gave with <c>SetILFunctionBody</c> alone is not among them: the library lists ReJIT versions only.
+    /// </summary>
+    public IReadOnlyList<ulong>? RejitMethods(ulong module, out string? failure)
+    {
+        failure = null;
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface7) is not (not 0 and var sos7))
+            {
+                failure = "the runtime's data access library does not list the methods ReJIT changed";
+                return null;
+            }
+
+            try
+            {
+                // The library fills the buffer and stops, so a full buffer is asked again with a larger one.
+                for (int size = 256; ; size *= 16)
+                {
+                    ulong[] methods = new ulong[size];
+                    int count = 0;
+                    fixed (ulong* buffer = methods)
+                    {
+                        if (((delegate* unmanaged<nint, ulong, ulong*, int, int*, int>)(*(nint**)sos7)[GetMethodsWithProfilerModifiedIL])(sos7, module, buffer, size, &count) is var hr and not S_OK)
+                        {
+                            failure = $"the runtime's data access library could not list the methods ReJIT changed (0x{hr:x8})";
+                            return null;
+                        }
+                    }
+
+                    if (count < size || size >= MaxRejitMethods)
+                    {
+                        return methods.AsSpan(0, Math.Clamp(count, 0, size)).ToArray();
+                    }
+                }
+            }
+            finally
+            {
+                ReleaseInstance(sos7);
+            }
+        }
+    }
+
+    // DacpProfilerILData::ModificationType.
+    private const int ProfilerILModified = 1;
+    private const int ProfilerILReJit = 2;
+
+    // DacpProfilerILData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProfilerILData
+    {
+        public int Type;
+        public ulong IL;
+        public uint RejitId;
+    }
+
+    // DacpReJitData2.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ReJitData
+    {
+        public uint RejitId;
+        public int Flags;
+        public ulong IL;
+        public ulong ILCodeVersionNode;
     }
 
     // TraverseLoaderHeap's callback takes no state: the blocks of the heap being walked, on the thread that walks it.
@@ -1712,6 +1841,22 @@ internal sealed record DacSlot(uint? Slot, ulong Entry, ulong MethodDesc, DacJit
 /// <param name="Size">Its size in bytes; null when the dump lacks its header.</param>
 /// <param name="Tier">The tier it was compiled at.</param>
 internal sealed record DacCodeVersion(ulong Start, uint? Size, DacCodeTier Tier);
+
+/// <summary>IL the runtime compiles a method from that its module does not define.</summary>
+/// <param name="Origin">Who gave the runtime the IL.</param>
+/// <param name="HeaderAddress">Where the method body starts, its header first; 0 when the runtime has not received it yet.</param>
+/// <param name="RejitId">The ReJIT version's id; null for a body set with SetILFunctionBody.</param>
+internal sealed record DacRuntimeIL(DacILOrigin Origin, ulong HeaderAddress, int? RejitId);
+
+/// <summary>Who gave the runtime a method's IL.</summary>
+internal enum DacILOrigin
+{
+    /// <summary>A profiler, with <c>ICorProfilerInfo::SetILFunctionBody</c>.</summary>
+    Profiler,
+
+    /// <summary>A profiler, as the IL of a ReJIT version.</summary>
+    ReJit,
+}
 
 /// <summary>An exception handling clause of native code (<c>DACEHInfo</c>), with offsets from the start of the code.</summary>
 /// <param name="Kind">What the handler is.</param>

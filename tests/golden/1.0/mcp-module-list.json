@@ -29,6 +29,7 @@
   "modulesWithoutImage": [
     "libssl.so.3"
   ],
+  "images": [],
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,

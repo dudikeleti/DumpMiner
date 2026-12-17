@@ -21,7 +21,7 @@ public static class MarkdownHeapVerificationWriter
         writer.WriteLine($"# Heap check of {Escape(Path.GetFileName(report.Dump.Path))}");
         writer.WriteLine();
         writer.WriteLine($"- Dump: {Escape(report.Dump.Path)} ({report.Dump.OS}, {report.Dump.Architecture})");
-        writer.WriteLine($"- Status: {Words(report.Status)}{(report.ReasonCode is { } reason ? $", {Words(reason)}" : string.Empty)}");
+        writer.WriteLine($"- Status: {Words(report.Status)}{(report.ReasonCode is { } reason ? $", {Reason(report, reason)}" : string.Empty)}");
         if (report.Corruptions is not { } corruptions)
         {
             return;
@@ -52,4 +52,11 @@ public static class MarkdownHeapVerificationWriter
             writer.WriteLine($"| {c.Address} | {Escape(c.Type ?? "not known")} | {Words(c.Kind)} | {offset} | {c.Value ?? "not read"} | {indexes} | {(c.Generation is { } part ? Words(part) : "not known")} | {c.Segment ?? "none"} |");
         }
     }
+
+    // A dump written during a garbage collection holds the whole heap, but a walk of it can miss objects, so it is not
+    // checked: "heap not in dump" would send the reader to capture a bigger dump, which cannot help.
+    private static string Reason(HeapVerificationReport report, OutcomeReason reason) =>
+        reason == OutcomeReason.HeapNotInDump && HeapState.Of(report.Dump) is { Coverage: 1, Walkable: false } heap
+            ? $"not checked because {heap.Explain(reason)}"
+            : Words(reason);
 }

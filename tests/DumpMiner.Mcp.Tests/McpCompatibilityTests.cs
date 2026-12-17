@@ -684,6 +684,7 @@ public sealed class McpCompatibilityTests
                             Symbol = null,
                             SymbolOffset = null,
                             SymbolIsExact = null,
+                            SymbolFrom = null,
                             FoundBy = null,
                             UnwindNote = null,
                         }),
@@ -709,6 +710,7 @@ public sealed class McpCompatibilityTests
                             Symbol = null,
                             SymbolOffset = null,
                             SymbolIsExact = null,
+                            SymbolFrom = null,
                             FoundBy = NativeFrameSource.RuntimeFrame,
                             UnwindNote = null,
                         }),
@@ -763,6 +765,11 @@ public sealed class McpCompatibilityTests
                     IL = new MethodIL
                     {
                         Source = ModuleFileSource.Dump,
+                        Origin = MethodILOrigin.Profiler,
+                        OriginNote = null,
+                        RejitId = null,
+                        MetadataChange = MetadataChange.Read,
+                        MetadataNote = null,
                         Address = "0x7f3a9c0d2250",
                         SizeBytes = 21,
                         MaxStack = 2,
@@ -782,6 +789,10 @@ public sealed class McpCompatibilityTests
                         Locals = [new LocalVariable(0, "class Shop.CacheEntry", Pinned: false, ByRef: false, "1208")],
                     },
                     ILNote = null,
+                    ModuleIL = null,
+                    ModuleILNote = "Ask with list module-il for the IL the method's module defines.",
+                    ILCheck = new ILCheck { Problems = [], Limits = null },
+                    ILCheckNote = null,
                     ILToNative =
                     [
                         new ILToNative(null, ILToNativeKind.Prolog, "0x7f3a80586820", "0x7f3a80586830"),
