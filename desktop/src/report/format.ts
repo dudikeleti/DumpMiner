@@ -103,12 +103,28 @@ const isProse = (name: string): boolean => /\s/.test(name.replace(/, /g, ','));
 function csharpType(name: string): string {
     const [, bare = name, suffix = ''] = /^(.*?)((?:\[,*\]|\*|&)*)$/.exec(name) ?? [];
     const own = nameParts(bare).at(-1) ?? bare;
-    return (KEYWORDS[bare] ?? nameParts(own, '+').map(withArguments).join('.')) + suffix;
+    return (
+        (KEYWORDS[bare] ??
+            nameParts(own, '+')
+                .map((part) => withArguments(part))
+                .join('.')) + suffix
+    );
 }
 
-// A type's or method's own name with its generic arguments as C# writes them. A name the compiler made, such as
-// <PrivateImplementationDetails>, opens with its bracket and has none.
-function withArguments(name: string): string {
+// A type's name as the runtime stores it, without namespaces: System.Delegate+Wrapper[] is Delegate+Wrapper[].
+function storedType(name: string): string {
+    const [, bare = name, suffix = ''] = /^(.*?)((?:\[,*\]|\*|&)*)$/.exec(name) ?? [];
+    const own = nameParts(bare).at(-1) ?? bare;
+    return (
+        nameParts(own, '+')
+            .map((part) => withArguments(part, storedType))
+            .join('+') + suffix
+    );
+}
+
+// A type's or method's own name with its generic arguments as C# writes them, or as `type` writes them. A name the
+// compiler made, such as <PrivateImplementationDetails>, opens with its bracket and has none.
+function withArguments(name: string, type: (argument: string) => string = csharpType): string {
     if (!name.endsWith('>')) {
         return name;
     }
@@ -117,7 +133,7 @@ function withArguments(name: string): string {
     for (let i = name.length - 1; i > 0; i--) {
         depth += name[i] === '>' ? 1 : name[i] === '<' ? -1 : 0;
         if (depth === 0) {
-            const args = nameParts(name.slice(i + 1, -1), ',').map((arg) => csharpType(arg.trim()));
+            const args = nameParts(name.slice(i + 1, -1), ',').map((arg) => type(arg.trim()));
             return `${name.slice(0, i)}<${args.join(', ')}>`;
         }
     }
@@ -133,6 +149,21 @@ export const csharpName = (type: string): string => (isProse(type) ? type : csha
 
 /** A method's or a field's name after its type's name as C# writes it: `QuoteClient.GetQuote`. Other text stays as it is. */
 export function csharpMember(name: string): string {
+    return shortMember(name, csharpType);
+}
+
+/**
+ * A type's name as the runtime stores it, the way SOS prints it, without namespaces: `Delegate+Wrapper[]`, `Byte[]`,
+ * `EventHandler<Decimal>`. Other text stays as it is.
+ */
+export const storedShortName = (type: string): string => (isProse(type) ? type : storedType(type));
+
+/** A method's or a field's name after its type's name as the runtime stores it, without namespaces. */
+export function storedShortMember(name: string): string {
+    return shortMember(name, storedType);
+}
+
+function shortMember(name: string, type: (type: string) => string): string {
     const parts = nameParts(name);
     let member = parts.pop() ?? '';
     // A constructor's name, .ctor, starts with a dot of its own.
@@ -141,7 +172,7 @@ export function csharpMember(name: string): string {
         member = `.${member}`;
     }
 
-    return isProse(name) || parts.length === 0 ? name : `${csharpType(parts.join('.'))}.${withArguments(member)}`;
+    return isProse(name) || parts.length === 0 ? name : `${type(parts.join('.'))}.${withArguments(member, type)}`;
 }
 
 /** How a view writes the names of types and of their methods and fields. */

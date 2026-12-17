@@ -337,7 +337,13 @@ function FieldRow({ field, part = false, tokenFrom = null }: { field: ObjectFiel
                 <>
                     <td className="mono small">{field.typeMethodTable ?? ''}</td>
                     <td className="mono small">
-                        {tokenFrom !== null && field.token !== null && <span className="mute">{tokenFrom}!</span>}
+                        {/* The module breaks at its dots and before the token, so that it does not widen the column. */}
+                        {tokenFrom !== null && field.token !== null && (
+                            <span className="mute">
+                                <Breakable text={`${tokenFrom}!`} />
+                                <wbr />
+                            </span>
+                        )}
                         {field.token ?? ''}
                     </td>
                 </>

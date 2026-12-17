@@ -77,6 +77,8 @@ function Types() {
     const query = ask.types(top, nameContains, counted, byMethodTable);
     const current = useAnswer(session, query);
     const answer = useLastDone(current);
+    // A dump without the managed heap, as a minidump, has no list to count or find types in, so it offers no choices for one.
+    const unread = answer.status === 'done' && answer.result.status === 'failed' && answer.result.reasonCode === 'heap-not-in-dump';
     return (
         <section aria-labelledby="types">
             <HeapNav current="types" />
@@ -87,13 +89,17 @@ function Types() {
                 Pick a type to list its objects. Each object counts its own size only, so the type with the most bytes is not always the cause: its objects may
                 be the buffers of smaller objects that something keeps alive. To see what keeps an object alive, open it and press Find what keeps it alive.
             </p>
-            <HeapFilterFields filter={counted} onChange={setCounted} noun="objects" />
-            <p className="small mute">{LIVENESS_WORDS[counted.liveness]}</p>
-            <SearchField className="filter" value={filter} onChange={setFilter}>
-                <Label>Find types by name</Label>
-                <Input />
-            </SearchField>
-            {expert && (
+            {!unread && (
+                <>
+                    <HeapFilterFields filter={counted} onChange={setCounted} noun="objects" />
+                    <p className="small mute">{LIVENESS_WORDS[counted.liveness]}</p>
+                    <SearchField className="filter" value={filter} onChange={setFilter}>
+                        <Label>Find types by name</Label>
+                        <Input />
+                    </SearchField>
+                </>
+            )}
+            {expert && !unread && (
                 <CheckboxField className="check" isSelected={split} onChange={setSplit}>
                     <CheckboxButton>
                         <span className="mark" aria-hidden="true" />
