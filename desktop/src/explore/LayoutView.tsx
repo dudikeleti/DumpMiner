@@ -1,0 +1,657 @@
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useExpert } from '../app/expert';
+import type { LayoutPart, ObjectField, ObjectLayout, ObjectReport } from '../host/protocol';
+import { count, plural } from '../report/format';
+import { TypeName } from '../report/names';
+import { MethodTableLink, ThreadLink } from './links';
+import { Value } from './ObjectView';
+import {
+    binary,
+    elementSize,
+    headerBits,
+    layoutEnd,
+    layoutRows,
+    littleEndian,
+    offsetText,
+    partBytes,
+    shownBytes,
+    type HeaderBits,
+    type HeaderBitKey,
+    type LayoutRow,
+} from './layout';
+
+/** The most bytes the map draws; the engine sends no more. */
+const MAX_BYTES = 512;
+
+type Report = ObjectReport & { readonly layout: ObjectLayout };
+
+/** What fills a part's bytes: the runtime's own, a value, a reference, or nothing (padding). */
+type Fill = 'runtime' | 'value' | 'reference' | 'padding';
+
+/**
+ * How the object lies in memory, byte by byte, from its header word in front of it: a map of its bytes, each part named
+ * beside them, and what the part chosen holds, the header word bit by bit.
+ */
+export function LayoutView({ report }: { report: Report }) {
+    const { layout } = report;
+    const expert = useExpert();
+    const shown = shownBytes(layout, MAX_BYTES);
+    const rows = layoutRows(layout, shown);
+    const [chosen, setChosen] = useState(() =>
+        Math.max(
+            0,
+            layout.parts.findIndex((p) => p.kind === 'header-word'),
+        ),
+    );
+    const part = layout.parts[chosen];
+    const total = layoutEnd(layout) + layout.pointerSize;
+    return (
+        <section aria-labelledby="layout" className="layout">
+            <h3 id="layout">Memory layout</h3>
+            <p className="layout-intro">
+                <Intro report={report} />
+            </p>
+            <Legend layout={layout} report={report} />
+            <ByteMap report={report} rows={rows} chosen={chosen} onChoose={setChosen} hex={expert} />
+            {shown < total && (
+                <p className="small mute">
+                    The map shows the first {count(shown)} of its {count(total)} bytes.
+                </p>
+            )}
+            {layout.bytes === null && <p className="small mute">The dump lacks these bytes, so the map shows where each part is, not what it holds.</p>}
+            {part !== undefined && <PartDetail report={report} part={part} />}
+        </section>
+    );
+}
+
+/** What the object is made of, in a few sentences. */
+function Intro({ report }: { report: Report }) {
+    const { layout, target } = report;
+    const size = target?.size ?? 0;
+    const bits = layout.pointerSize * 8;
+    const padding = layout.parts.filter((p) => p.kind === 'padding').reduce((sum, p) => sum + p.size, 0);
+    const lead = `${count(size)} bytes on ${String(bits)}-bit. They start with the header, ${plural(layout.pointerSize, 'byte')} in front of the object’s address: a reference to the object points at its method table pointer, not at its first byte`;
+    const unused =
+        padding > 0 ? ` ${padding === 1 ? 'One byte is' : `${count(padding)} of the bytes are`} padding: nothing uses ${padding === 1 ? 'it' : 'them'}.` : '';
+    if (layout.boxed && target !== null) {
+        return (
+            <>
+                {lead}. It is a boxed <TypeName type={target.type} />: a copy of a struct on the heap, behind a header and a method table pointer. Where a
+                struct is stored in a field or an array, it is only its fields.{unused}
+            </>
+        );
+    }
+
+    if (report.elements !== null) {
+        return (
+            <>
+                {lead}. An array keeps its length, then its elements one after another.{unused}
+            </>
+        );
+    }
+
+    if (report.text !== null) {
+        return <>{lead}. A string keeps its length, then its characters in UTF-16 and a null character.</>;
+    }
+
+    return (
+        <>
+            {lead}. The runtime’s own bytes come first, then the fields, in the order the runtime chose.{unused}
+        </>
+    );
+}
+
+const FILL_WORDS: Readonly<Record<Fill, string>> = {
+    runtime: 'The runtime’s own bytes',
+    value: 'Values',
+    reference: 'References',
+    padding: 'Padding',
+};
+
+/** The fills the map uses, named, and the line under a struct's fields where the object holds one. */
+function Legend({ layout, report }: { layout: ObjectLayout; report: Report }) {
+    const used = new Set(layout.parts.map((p) => fillOf(p, report)));
+    return (
+        <ul className="layout-legend" aria-label="Colors of the map">
+            {(['runtime', 'value', 'reference', 'padding'] as const)
+                .filter((fill) => used.has(fill))
+                .map((fill) => (
+                    <li key={fill}>
+                        <span className={`layout-swatch fill-${fill}`} aria-hidden="true" />
+                        {FILL_WORDS[fill]}
+                    </li>
+                ))}
+            {layout.parts.some(inStruct) && (
+                <li>
+                    <span className="layout-swatch in-struct" aria-hidden="true" />
+                    Underlined: the fields of a struct the object holds, stored in the object itself
+                </li>
+            )}
+        </ul>
+    );
+}
+
+/** Whether a part is a field of a struct held inline, named after the field that holds it: Where.X. */
+const inStruct = (part: LayoutPart): boolean => part.kind === 'field' && part.field?.includes('.') === true;
+
+/** The field a part is, from the object's fields. */
+const fieldOf = (report: Report, part: LayoutPart): ObjectField | null => report.fields?.find((f) => f.name === part.field && f.offset === part.offset) ?? null;
+
+/** What fills a part. */
+function fillOf(part: LayoutPart, report: Report): Fill {
+    switch (part.kind) {
+        case 'padding':
+            return 'padding';
+        case 'field':
+            return fieldOf(report, part)?.kind === 'reference' ? 'reference' : 'value';
+        case 'unlisted-struct':
+        case 'characters':
+            return 'value';
+        case 'elements':
+            return report.elements?.items[0]?.kind === 'reference' ? 'reference' : 'value';
+        default:
+            return 'runtime';
+    }
+}
+
+/**
+ * The bytes, a pointer's bytes to a row, with the offset of each row and the parts that start in it. The parts are one
+ * list to the keyboard: the arrows move between them, and the part reached is the one described below the map. A byte
+ * pressed with the mouse chooses its part.
+ */
+function ByteMap({
+    report,
+    rows,
+    chosen,
+    onChoose,
+    hex,
+}: {
+    report: Report;
+    rows: readonly LayoutRow[];
+    chosen: number;
+    onChoose: (part: number) => void;
+    hex: boolean;
+}) {
+    const { layout } = report;
+    const list = useRef<HTMLDivElement>(null);
+    const startRow = new Map<number, number>();
+    for (const [index, part] of layout.parts.entries()) {
+        const row = rows.findIndex((r) => r.cells.some((c) => c.offset === part.offset));
+        startRow.set(index, row === -1 ? rows.length : row);
+    }
+
+    const move = (event: KeyboardEvent) => {
+        const last = layout.parts.length - 1;
+        const next =
+            event.key === 'ArrowDown' || event.key === 'ArrowRight'
+                ? Math.min(last, chosen + 1)
+                : event.key === 'ArrowUp' || event.key === 'ArrowLeft'
+                  ? Math.max(0, chosen - 1)
+                  : event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                      ? last
+                      : null;
+        if (next === null) {
+            return;
+        }
+
+        event.preventDefault();
+        onChoose(next);
+        list.current?.querySelector<HTMLElement>(`[data-part="${String(next)}"]`)?.focus();
+    };
+
+    const partsIn = (row: number) => layout.parts.flatMap((part, index) => (startRow.get(index) === row ? [{ part, index }] : []));
+    const beyond = partsIn(rows.length);
+    return (
+        <div className="layout-map" role="listbox" aria-label="Parts of the object, in address order" aria-orientation="vertical" ref={list} onKeyDown={move}>
+            {rows.map((row, r) => (
+                <div className="layout-row" role="presentation" key={row.offset}>
+                    <span className="layout-offset mono" aria-hidden="true">
+                        {offsetText(row.offset, hex)}
+                    </span>
+                    <span className="layout-bytes mono" aria-hidden="true">
+                        {row.cells.map((cell) => {
+                            const part = layout.parts[cell.part];
+                            const fill = part === undefined ? 'padding' : fillOf(part, report);
+                            return (
+                                <span
+                                    key={cell.offset}
+                                    className={[
+                                        'layout-byte',
+                                        `fill-${fill}`,
+                                        cell.starts ? 'starts' : '',
+                                        part !== undefined && inStruct(part) ? 'in-struct' : '',
+                                        cell.part === chosen ? 'chosen' : '',
+                                    ]
+                                        .filter((c) => c !== '')
+                                        .join(' ')}
+                                    onClick={() => onChoose(cell.part)}
+                                >
+                                    {cell.byte ?? '··'}
+                                </span>
+                            );
+                        })}
+                    </span>
+                    <span className="layout-names">
+                        {partsIn(r).map(({ part, index }) => (
+                            <PartName key={index} report={report} part={part} index={index} chosen={chosen} onChoose={onChoose} />
+                        ))}
+                        <RowNote report={report} row={row} />
+                    </span>
+                </div>
+            ))}
+            {beyond.length > 0 && (
+                <div className="layout-row" role="presentation">
+                    <span className="layout-offset mono" aria-hidden="true">
+                        …
+                    </span>
+                    <span className="layout-names">
+                        {beyond.map(({ part, index }) => (
+                            <PartName key={index} report={report} part={part} index={index} chosen={chosen} onChoose={onChoose} />
+                        ))}
+                    </span>
+                </div>
+            )}
+        </div>
+    );
+}
+
+/** A part's name beside its first bytes: an option of the list, chosen when the keyboard or the mouse reaches it. */
+function PartName({
+    report,
+    part,
+    index,
+    chosen,
+    onChoose,
+}: {
+    report: Report;
+    part: LayoutPart;
+    index: number;
+    chosen: number;
+    onChoose: (part: number) => void;
+}) {
+    const expert = useExpert();
+    const selected = index === chosen;
+    return (
+        <span
+            role="option"
+            aria-selected={selected}
+            aria-label={`${partTitle(report, part)}: ${rangeText(part, expert)}, ${plural(part.size, 'byte')}`}
+            tabIndex={selected ? 0 : -1}
+            data-part={index}
+            className={`layout-name fill-${fillOf(part, report)}${selected ? ' chosen' : ''}`}
+            onClick={() => onChoose(index)}
+        >
+            {partTitle(report, part)}
+        </span>
+    );
+}
+
+/** Beside a row of elements or characters, which ones its bytes hold. */
+function RowNote({ report, row }: { report: Report; row: LayoutRow }) {
+    const elements = row.cells.filter((c) => c.element !== null && c.starts).map((c) => c.element ?? 0);
+    if (elements.length > 0) {
+        const first = elements[0] ?? 0;
+        const last = elements[elements.length - 1] ?? first;
+        return (
+            <span className="layout-note mute" aria-hidden="true">
+                {first === last ? `[${String(first)}]` : `[${String(first)}]–[${String(last)}]`}
+            </span>
+        );
+    }
+
+    const characters = report.layout.parts.find((p) => p.kind === 'characters');
+    if (characters === undefined || report.text?.value == null) {
+        return null;
+    }
+
+    const indexes = row.cells.filter(
+        (c) => c.offset >= characters.offset && c.offset < characters.offset + characters.size && (c.offset - characters.offset) % 2 === 0,
+    );
+    const text = indexes.map((c) => report.text?.value?.[(c.offset - characters.offset) / 2] ?? '').join('');
+    return text === '' ? null : (
+        <span className="layout-note mono mute" aria-hidden="true">
+            {JSON.stringify(text)}
+        </span>
+    );
+}
+
+/** A part's name, as the map and the description name it. */
+function partTitle(report: Report, part: LayoutPart): string {
+    switch (part.kind) {
+        case 'header-padding':
+            return 'Unused half of the header slot';
+        case 'header-word':
+            return 'Header word';
+        case 'method-table':
+            return 'Method table pointer';
+        case 'field':
+        case 'unlisted-struct':
+            return part.field ?? 'Field';
+        case 'padding':
+            return 'Padding';
+        case 'array-length':
+            return 'Length';
+        case 'array-bounds':
+            return 'Dimensions';
+        case 'elements':
+            return part.count === 1 ? 'Element' : `Elements (${count(part.count ?? 0)})`;
+        case 'string-length':
+            return 'Length';
+        case 'characters':
+            return `Characters (${count(part.count ?? 0)})`;
+        case 'terminator':
+            return 'Null character';
+        default:
+            return 'Bytes';
+    }
+}
+
+/** Where a part is: from its first byte to its last, from the object's address. */
+const rangeText = (part: LayoutPart, hex: boolean): string =>
+    part.size === 1 ? `byte ${offsetText(part.offset, hex)}` : `bytes ${offsetText(part.offset, hex)} to ${offsetText(part.offset + part.size - 1, hex)}`;
+
+/** The address of a byte of the object. */
+function addressAt(report: Report, offset: number): string | null {
+    if (report.target === null) {
+        return null;
+    }
+
+    const value = BigInt(report.target.address) + BigInt(offset);
+    return `0x${value.toString(16)}`;
+}
+
+/** What the part chosen holds, in words, with its bytes; the header word bit by bit. */
+function PartDetail({ report, part }: { report: Report; part: LayoutPart }) {
+    const expert = useExpert();
+    const bytes = partBytes(report.layout, part);
+    const address = addressAt(report, part.offset);
+    return (
+        <section className="layout-detail" aria-labelledby="layout-part">
+            <h4 id="layout-part">
+                <span className={part.kind === 'field' || part.kind === 'unlisted-struct' ? 'mono' : undefined}>{partTitle(report, part)}</span>
+            </h4>
+            <p className="small mute">
+                {rangeText(part, expert)} from the object’s address, {plural(part.size, 'byte')}
+                {expert && address !== null && (
+                    <>
+                        , at <span className="mono">{address}</span>
+                    </>
+                )}
+                {bytes !== null && bytes.length <= 16 && (
+                    <>
+                        : <span className="mono">{bytes.join(' ')}</span>
+                    </>
+                )}
+            </p>
+            <Meaning report={report} part={part} bytes={bytes} />
+            {part.kind === 'header-word' && bytes !== null && <HeaderWordBits report={report} bytes={bytes} />}
+        </section>
+    );
+}
+
+/** What a part's bytes mean. */
+function Meaning({ report, part, bytes }: { report: Report; part: LayoutPart; bytes: readonly string[] | null }) {
+    const { layout } = report;
+    const number = bytes === null ? null : littleEndian(bytes);
+    switch (part.kind) {
+        case 'header-padding':
+            return <p>Unused. On 64-bit the header word sits in a slot the size of a pointer, and takes only the 4 bytes nearest the object.</p>;
+        case 'header-word':
+            return (
+                <p>
+                    The runtime keeps the object’s lock, its hash code and a few flags in these 4 bytes, in front of the object. A reference to the object
+                    points past them, at the method table pointer.
+                    {number !== null && <> Read lowest byte first, they are {hex32(number)}:</>}
+                </p>
+            );
+        case 'method-table':
+            return (
+                <p>
+                    The object’s address points here. These bytes hold the address of its type’s method table, the runtime’s description of its type, which
+                    every object starts with
+                    {report.methodTable !== null && (
+                        <>
+                            : <MethodTableLink methodTable={report.methodTable} />
+                        </>
+                    )}
+                    .
+                </p>
+            );
+        case 'field':
+            return <FieldMeaning report={report} part={part} />;
+        case 'unlisted-struct':
+            return (
+                <p>
+                    A struct whose fields are not listed, so its size is not known: these are its bytes up to the next field. The Details view says why its
+                    fields are not listed.
+                </p>
+            );
+        case 'padding':
+            return <p>{paddingWords(report, part)}</p>;
+        case 'array-length':
+            return <p>{number === null ? 'The number of elements.' : `The number of elements: ${count(Number(number))}.`}</p>;
+        case 'array-bounds':
+            return <p>{boundsWords(part, bytes)}</p>;
+        case 'elements':
+            return (
+                <p>
+                    {plural(part.count ?? 0, 'element')} of {plural(elementSize(part), 'byte')}, one after another: element <i>i</i> starts at{' '}
+                    {offsetText(part.offset, false)} + {String(elementSize(part))} × <i>i</i>.{' '}
+                    {fillOf(part, report) === 'reference'
+                        ? 'Each holds the address of an object stored elsewhere on the heap.'
+                        : 'Each holds its value in the array itself.'}{' '}
+                    The Details view lists them.
+                </p>
+            );
+        case 'string-length':
+            return <p>{number === null ? 'The number of characters.' : `The number of characters: ${count(Number(number))}.`}</p>;
+        case 'characters':
+            return <p>The characters in UTF-16, 2 bytes each, lowest byte first.</p>;
+        case 'terminator':
+            return <p>A null character after the characters, which the runtime keeps so that native code can read the string where it is.</p>;
+        default:
+            return layout.bytes === null ? null : <p>Bytes this version of DumpMiner does not name.</p>;
+    }
+}
+
+/** What padding is for: inside an object, keeping the next field aligned; at its end, filling the object to its size. */
+function paddingWords(report: Report, part: LayoutPart): string {
+    const { layout } = report;
+    const end = layoutEnd(layout);
+    const ptr = layout.pointerSize;
+    if (report.elements !== null && part.offset === ptr + 4) {
+        return `Unused: on ${String(ptr * 8)}-bit the length, 4 bytes, sits in a slot of ${String(ptr)}.`;
+    }
+
+    if (part.offset + part.size === end && report.fields !== null) {
+        return `No field uses these bytes. The runtime gives an object a size that is a multiple of ${String(ptr)} bytes, and at least ${String(3 * ptr)}.`;
+    }
+
+    return 'No field uses these bytes. The runtime puts each field at an offset its size divides, a long at a multiple of 8, so a gap is left after a smaller field.';
+}
+
+/** A multidimensional array's lengths and lower bounds. */
+function boundsWords(part: LayoutPart, bytes: readonly string[] | null): string {
+    const rank = part.count ?? 0;
+    if (bytes?.length !== rank * 8) {
+        return `The length and the lower bound of each of its ${String(rank)} dimensions.`;
+    }
+
+    const ints = Array.from({ length: rank * 2 }, (_, i) => String(Number(littleEndian(bytes.slice(i * 4, i * 4 + 4)))));
+    return `The length of each of its ${String(rank)} dimensions, ${ints.slice(0, rank).join(' × ')}, then the lower bound of each, ${ints.slice(rank).join(', ')}.`;
+}
+
+/** A field: its type and value, and whether it holds its value or an object's address, or is part of a struct held inline. */
+function FieldMeaning({ report, part }: { report: Report; part: LayoutPart }) {
+    const field = fieldOf(report, part);
+    if (field === null) {
+        return null;
+    }
+
+    const holder = report.structs?.findLast((s) => field.name.startsWith(`${s.name}.`)) ?? null;
+    const reference = field.kind === 'reference';
+    return (
+        <>
+            <p>
+                {field.type !== null && (
+                    <>
+                        <span className="mono">
+                            <TypeName type={field.type} />
+                        </span>
+                        :{' '}
+                    </>
+                )}
+                <Value item={field} quote />
+            </p>
+            <p>
+                {reference
+                    ? field.address === null
+                        ? `A reference that is null: ${String(part.size)} zero bytes, the address of no object.`
+                        : `A reference: these ${String(part.size)} bytes are the address of an object stored elsewhere on the heap, whatever that object’s size.`
+                    : 'A value, stored in the object itself.'}
+                {holder !== null && (
+                    <>
+                        {' '}
+                        It is a field of the struct <span className="mono">
+                            {holder.type === null ? holder.name : <TypeName type={holder.type} />}
+                        </span> that <span className="mono">{holder.name}</span> holds: a struct’s fields are stored inside the object that holds it, not in an
+                        object of their own.
+                    </>
+                )}
+            </p>
+        </>
+    );
+}
+
+const hex32 = (value: bigint): string => `0x${value.toString(16).padStart(8, '0')}`;
+
+/** What each run of the header word's bits is called, plainly and as syncblk.h names it. */
+const BIT_WORDS: Readonly<Record<HeaderBitKey, readonly [plain: string, runtime: string]>> = {
+    unused: ['Unused', ''],
+    'finalizer-run': ['Finalizer suppressed', 'BIT_SBLK_FINALIZER_RUN'],
+    'gc-reserve': ['Reserved for the garbage collector', 'BIT_SBLK_GC_RESERVE'],
+    'spin-lock': ['Spin lock, taken while the runtime changes the word', 'BIT_SBLK_SPIN_LOCK'],
+    'hash-or-index': ['Holds a hash code or a sync block index', 'BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX'],
+    'is-hash-code': ['It is a hash code', 'BIT_SBLK_IS_HASHCODE'],
+    'hash-code': ['Hash code', 'MASK_HASHCODE'],
+    'sync-block-index': ['Sync block index', 'MASK_SYNCBLOCKINDEX'],
+    'app-domain': ['App domain index', 'SBLK_MASK_APPDOMAININDEX'],
+    'former-app-domain': ['Unused since .NET Core 3.0, which dropped the app domain index they held', 'SBLK_MASK_APPDOMAININDEX'],
+    recursion: ['Lock recursion', 'SBLK_MASK_LOCK_RECLEVEL'],
+    'thread-id': ['Lock owner’s managed thread ID', 'SBLK_MASK_LOCK_THREADID'],
+};
+
+/** The name syncblk.h gives a run of bits; none for the unused bits under the flags. */
+const runtimeName = (run: HeaderBits): string => (run.key === 'unused' && run.high === 31 ? 'BIT_SBLK_UNUSED' : BIT_WORDS[run.key][1]);
+
+const LAYOUT_WORDS: Readonly<Record<ObjectLayout['headerWord'], string>> = {
+    wide: '.NET 7 and later',
+    narrow: '.NET Core up to 6',
+    'narrow-with-app-domain': '.NET Framework',
+};
+
+/** The header word bit by bit, highest bit first, each run of bits named with what it holds. */
+function HeaderWordBits({ report, bytes }: { report: Report; bytes: readonly string[] }) {
+    const expert = useExpert();
+    const word = Number(littleEndian(bytes));
+    const runs = headerBits(word, report.layout.headerWord);
+    return (
+        <>
+            <p className="layout-binary mono" aria-hidden="true">
+                {runs.map((run, i) => (
+                    <span key={run.high} className={`layout-run${run.value !== 0 ? ' set' : ''}${i % 2 === 1 ? ' alt' : ''}`}>
+                        {binary(run)}
+                    </span>
+                ))}
+            </p>
+            <div className="table-wrap" role="region" aria-label="Bits of the header word" tabIndex={0}>
+                <table className="changes explore-table layout-bits">
+                    <caption className="small mute">Bits from the highest, as {LAYOUT_WORDS[report.layout.headerWord]} lays them out</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Bits</th>
+                            <th scope="col">Value</th>
+                            <th scope="col">Holds</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {runs.map((run) => (
+                            <tr key={run.high} className={run.value !== 0 ? 'set' : undefined}>
+                                <th scope="row" className="mono num">
+                                    {run.high === run.low ? String(run.high) : `${String(run.high)}–${String(run.low)}`}
+                                </th>
+                                <td className="mono">
+                                    <BinaryDigits run={run} />
+                                </td>
+                                <td>
+                                    {BIT_WORDS[run.key][0]}
+                                    {expert && runtimeName(run) !== '' && <span className="small mute mono"> {runtimeName(run)}</span>}
+                                    <BitValue report={report} run={run} />
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </>
+    );
+}
+
+/** A run's bits, highest first, in fours from the lowest as binary is read, each 1 marked. A line breaks between fours only. */
+function BinaryDigits({ run }: { run: HeaderBits }) {
+    const digits = binary(run);
+    const groups: string[] = [];
+    for (let end = digits.length; end > 0; end -= 4) {
+        groups.unshift(digits.slice(Math.max(0, end - 4), end));
+    }
+
+    return (
+        <span className="layout-cells" role="img" aria-label={`binary ${digits}`}>
+            {groups.map((group, g) => (
+                <span key={g} className="group">
+                    {group.split('').map((bit, i) => (
+                        <span key={i} className={bit === '1' ? 'bit one' : 'bit'}>
+                            {bit}
+                        </span>
+                    ))}
+                </span>
+            ))}
+        </span>
+    );
+}
+
+/** What a run's number says, where it says more than its bits. */
+function BitValue({ report, run }: { report: Report; run: HeaderBits }): ReactNode {
+    const monitor = report.header?.monitor ?? null;
+    switch (run.key) {
+        case 'finalizer-run':
+            return run.value === 1 ? ': GC.SuppressFinalize was called, so the finalizer will not run.' : ': no.';
+        case 'hash-or-index':
+        case 'is-hash-code':
+            return run.value === 1 ? ': yes.' : ': no.';
+        case 'hash-code':
+            return `: ${String(run.value)}, as RuntimeHelpers.GetHashCode returns it.`;
+        case 'sync-block-index':
+            return run.value === 0 ? ': 0.' : `: ${String(run.value)}. The object’s lock, hash code or interop data are in that sync block.`;
+        case 'recursion':
+            return run.value === 0 ? ': 0.' : `: ${String(run.value)}, so the thread entered it ${String(run.value + 1)} times.`;
+        case 'thread-id':
+            return run.value === 0 ? (
+                ': 0, no thread holds the lock.'
+            ) : monitor?.owner?.managedThreadId === run.value ? (
+                <>
+                    : thread <ThreadLink id={run.value} />, which holds the lock.
+                </>
+            ) : (
+                `: ${String(run.value)}, a thread the dump does not have.`
+            );
+        case 'app-domain':
+            return `: ${String(run.value)}.`;
+        case 'former-app-domain':
+            return run.value === 0 ? null : `: ${String(run.value)}.`;
+        default:
+            return null;
+    }
+}

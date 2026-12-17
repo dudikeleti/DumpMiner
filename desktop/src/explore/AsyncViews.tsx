@@ -27,8 +27,8 @@ import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { Segmented } from './graphs/ViewSwitch';
 import { Pager } from './HeapParts';
-import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
-import { codePlace, runtimeTypePlace, threadsListPlace, type ThreadsList } from './places';
+import { MethodTableLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
+import { codePlace, threadsListPlace, type ThreadsList } from './places';
 
 type Callback = NonNullable<QueuedWorkItem['callback']>;
 type ObjectRef = NonNullable<QueuedWorkItem['target']>;
@@ -921,9 +921,7 @@ function ExpertChains({ chains }: { chains: readonly AsyncChain[] }) {
                                 <ObjectLink address={frame.address} />
                             </th>
                             <td>
-                                <PlaceLink to={runtimeTypePlace(frame.methodTable)} mono>
-                                    {frame.methodTable}
-                                </PlaceLink>
+                                <MethodTableLink methodTable={frame.methodTable} />
                             </td>
                             <td className="num mono">{frame.state ?? ''}</td>
                             <td>
@@ -950,7 +948,8 @@ function ExpertChains({ chains }: { chains: readonly AsyncChain[] }) {
                             <td>
                                 {frame.awaiter !== null && (
                                     <span className="mono small">
-                                        {frame.awaiter.field} {frame.awaiter.address} {frame.awaiter.methodTable} <Breakable text={frame.awaiter.type} />
+                                        {frame.awaiter.field} {frame.awaiter.address} <MethodTableLink methodTable={frame.awaiter.methodTable} />{' '}
+                                        <Breakable text={frame.awaiter.type} />
                                     </span>
                                 )}
                                 {frame.awaits !== null && (

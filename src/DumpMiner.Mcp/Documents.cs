@@ -1249,6 +1249,12 @@ public sealed record ObjectView
     /// <summary>The text of a string; null for any other object.</summary>
     public required StringText? Text { get; init; }
 
+    /// <summary>
+    /// Where each part of the object lies in memory, from the header slot in front of it, as <c>dumpminer object --json</c>
+    /// gives it; its bytes withheld unless the server includes object contents. Null when the object was not read.
+    /// </summary>
+    public required ObjectLayout? Layout { get; init; }
+
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
 
