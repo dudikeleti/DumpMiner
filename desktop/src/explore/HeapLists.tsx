@@ -299,7 +299,9 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                 <div className="table-wrap">
                     <table className="changes explore-table finalizer-objects">
                         <caption className="small mute">
-                            {report.ready === 0 ? 'Every object registered for finalization' : 'Ready ones first, in the order the finalizer thread takes them'}
+                            {report.ready === 0
+                                ? 'Every object registered for finalization'
+                                : 'Ready ones first, in the order the queue stores them, as finalizequeue lists them. The finalizer thread takes the last one first, and those with a critical finalizer (CriticalFinalizerObject) after all others.'}
                         </caption>
                         <thead>
                             <tr>

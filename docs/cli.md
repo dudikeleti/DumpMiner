@@ -726,7 +726,9 @@ are registered for finalization and not queued, because they are in use or no
 collection of their generation found them yet. An object whose finalizer
 `GC.SuppressFinalize` turned off stays registered. The types come with both
 counts, most objects first, then one page of the objects, the queued ones first
-in the order the finalizer thread takes them. Many queued objects mean the
+in the order the runtime's queue stores them, as SOS `finalizequeue` lists them:
+the finalizer thread takes the last one first, and those with a critical
+finalizer (`CriticalFinalizerObject`) after all others. Many queued objects mean the
 finalizer thread falls behind or is blocked: `threads` shows what it is doing,
 and rules DM0005 (a blocked finalizer thread) and DM0103 (a finalizer backlog)
 report it.

@@ -50,8 +50,9 @@ public sealed record FinalizerQueueReport
     public required IReadOnlyList<FinalizableType> Types { get; init; }
 
     /// <summary>
-    /// The objects that pass the filters: the queued ones first, in the order the finalizer thread takes them, then the
-    /// registered ones; null when the queues were not read.
+    /// The objects that pass the filters: the queued ones first, in the order the runtime's queue stores them, as SOS
+    /// finalizequeue lists them (the finalizer thread takes the last one first, and those with a critical finalizer after
+    /// all others), then the registered ones; null when the queues were not read.
     /// </summary>
     public required FinalizableObjectList? Objects { get; init; }
 

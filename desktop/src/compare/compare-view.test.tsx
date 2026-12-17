@@ -173,15 +173,22 @@ describe('the growth charts', () => {
         }
     });
 
-    it('give exact bytes in the expert view, as dumpheap -stat prints them', () => {
+    it('give exact bytes in the expert view, as dumpheap -stat prints them, each number with its unit', () => {
         setExpert(true);
         try {
             const text = wordsOf(renderToStaticMarkup(<DiffResult report={report()} />));
-            expect(text).toContain('A shop-1.dmp : 3,428,342 live in 6,565 objects.');
-            expect(text).toContain('System.Byte[] Growing 3,165,018 3,015 6,309,018 6,015 9,453,018 9,015 +6,288,000 +6,000 objects');
+            expect(text).toContain('A shop-1.dmp : 3,428,342 bytes live in 6,565 objects.');
+            expect(text).toContain(
+                'System.Byte[] Growing 3,165,018 bytes 3,015 objects 6,309,018 bytes 6,015 objects 9,453,018 bytes 9,015 objects +6,288,000 bytes +6,000 objects',
+            );
         } finally {
             setExpert(false);
         }
+
+        // The plain view rounds the bytes, and still says which number counts objects.
+        expect(wordsOf(renderToStaticMarkup(<DiffResult report={report()} />))).toContain(
+            'byte[] Growing 3.0 MiB 3,015 objects 6.0 MiB 6,015 objects 9.0 MiB 9,015 objects +6.0 MiB +6,000 objects',
+        );
     });
 
     it('are only tables outside the views of a dump', () => {
@@ -216,5 +223,14 @@ describe('the growth charts', () => {
         expect(markup).toContain('own scale: 281.3 KiB at the top</text>');
         expect(sizes).toContain("A type's bytes are its objects' own size");
         expect(counts).not.toContain("A type's bytes are its objects' own size");
+        // The expert view gives the bytes exactly, as the tables do; the plot's own labels stay short.
+        setExpert(true);
+        try {
+            const exact = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' });
+            expect(wordsOf(exact)).toContain('A 3,165,018 · B 6,309,018 · C 9,453,018 bytes +6,288,000 bytes , +6,000 objects');
+            expect(exact).toContain('own scale: 281.3 KiB at the top</text>');
+        } finally {
+            setExpert(false);
+        }
     });
 });

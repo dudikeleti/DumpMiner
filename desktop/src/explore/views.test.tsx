@@ -714,7 +714,7 @@ describe('HeapView', () => {
         expect(shown).not.toContain('Method table');
     });
 
-    it('offers no SOS command where the dump does not hold the heap, as dumpheap prints nothing there', async () => {
+    it('offers no SOS command and no filter where the dump does not hold the heap, as dumpheap prints nothing there', async () => {
         setExpert(true);
         const notRead = { ...goldenTypes, status: 'failed', reasonCode: 'heap-not-in-dump' };
         const { text } = await explorer([ask.types(100, '')], { ...GOLDEN, types: notRead });
@@ -722,6 +722,10 @@ describe('HeapView', () => {
         expect(shown).toContain('Not read: the dump does not hold the whole managed heap.');
         expect(shown).not.toContain('The same in SOS');
         expect(shown).not.toContain('thread-static fields');
+        // Choices for a list that cannot exist would do nothing.
+        expect(shown).not.toContain('Which objects to count');
+        expect(shown).not.toContain('Find types by name');
+        expect(shown).not.toContain('One row per method table');
     });
 
     it('lists the dead objects of one method table, and the command that lists them in SOS', async () => {
@@ -752,6 +756,8 @@ describe('HeapView', () => {
         const expert = textOf(render(<HeapView place={{ kind: 'strings', skip: 0 }} />));
         expect(expert).toContain('“Pending”64023,04023,0040f3e1c2a9b8d7c6e5f4a3b2c1d0e9f8a');
         expect(expert).toContain('dumpheap -strings -live');
+        // The summary gives exact bytes too, as the table below it and SOS do.
+        expect(expert).toMatch(/2,790 strings, [\d,]+ bytes, hold 1,893 distinct values\. Copies beyond the first of each value take [\d,]+ bytes\./);
     });
 
     it('lists the sync block table with each monitor’s holder, and in Expert view its raw fields', async () => {
@@ -1006,9 +1012,10 @@ describe('HeapView', () => {
         setExpert(true);
         const expertMarkup = render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />);
         expect(expertMarkup).not.toContain('class="small clip role"');
-        // A box keeps its name to two lines, so it names the type as C# does, in full in its tooltip, rather than cut to a namespace.
+        // A box keeps its name to two lines, so it names the type without namespaces, as the runtime stores it in the expert
+        // view, in full in its tooltip, rather than cut to a namespace.
         expect(expertMarkup).toMatch(
-            /<span class="node-title two-lines"><span title="System\.EventHandler&lt;System\.Decimal&gt;">.*?EventHandler&lt;.*?decimal&gt;/,
+            /<span class="node-title two-lines"><span title="System\.EventHandler&lt;System\.Decimal&gt;">.*?EventHandler&lt;.*?Decimal&gt;/,
         );
         expect(expertMarkup).toMatch(
             /<span class="node-title mono two-lines"><span title="Shop\.Pricing\.PriceFeed\.PriceChanged">.*?PriceFeed\..*?PriceChanged/,
@@ -2099,10 +2106,13 @@ describe('CodeView', () => {
         expect(shown).toContain(method.method?.signature);
         expect(shown).toContain('Compiledby the JIT, while the process ran');
         expect(shown).toContain(
-            'The framein the call to Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code for IL_0016. The stack records 0x7f49ac0c4562: not where the thread is, but where it goes on once the call returns.',
+            'The framein the call to Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code. The stack records 0x7f49ac0c4562: not where the thread is, but where it goes on once the call returns.',
         );
         expect(shown).toContain('Made by ICSharpCode.Decompiler 11.3.0.10298');
         expect(shown).toContain('public static');
+        // The IL offset the native code's map gives for the call, when it is not the call's own, is for the expert.
+        setExpert(true);
+        expect(text(<CodeView target={frame} />)).toContain('at 0x7f49ac0c455c in the native code for IL_0016. The stack records');
     });
 
     it('gives ip2md the call a frame waits in, whose source line is the one the stack names, not the return address after it', async () => {

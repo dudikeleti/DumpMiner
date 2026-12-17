@@ -22,7 +22,7 @@ import {
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { GrowthCharts, MeasureSwitch, type Measure } from '../explore/graphs/GrowthCharts';
 import { ViewSwitch } from '../explore/graphs/ViewSwitch';
-import { useSize } from '../explore/HeapParts';
+import { useBytes } from '../explore/HeapParts';
 import { stepGloss } from '../explore/chains';
 import { PlaceLink } from '../explore/links';
 import { typePlace } from '../explore/places';
@@ -434,7 +434,7 @@ function Verdict({ kind, text }: { kind: string; text: string }) {
 }
 
 function DumpLine({ dump, index }: { dump: DiffDump; index: number }) {
-    const size = useSize();
+    const size = useBytes();
     return (
         <li>
             <b>{letter(index)}</b>{' '}
@@ -659,7 +659,8 @@ function ChangeTable({
     rows: Change[];
     name: (props: { row: Change }) => ReactNode;
 }) {
-    const size = useSize();
+    // Each number carries its unit, so that neither the eye nor a screen reader has to work out which is bytes.
+    const size = useBytes();
     return (
         <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
             <table className="changes">
@@ -691,7 +692,7 @@ function ChangeTable({
                                         <>
                                             {size(value)}
                                             <br />
-                                            <span className="small mute">{count(row.counts[j] ?? 0)}</span>
+                                            <span className="small mute">{plural(row.counts[j] ?? 0, 'object')}</span>
                                         </>
                                     )}
                                 </td>

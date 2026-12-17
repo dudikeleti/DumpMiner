@@ -616,8 +616,8 @@ public sealed record FinalizerQueueView
     public required IReadOnlyList<FinalizableType>? Types { get; init; }
 
     /// <summary>
-    /// The objects on this page, those queued first, in the order the finalizer thread takes them; null when types were
-    /// asked for.
+    /// The objects on this page, those queued first, in the order the runtime's queue stores them (the finalizer thread
+    /// takes the last one first, and those with a critical finalizer after all others); null when types were asked for.
     /// </summary>
     public required IReadOnlyList<FinalizableObject>? Objects { get; init; }
 
