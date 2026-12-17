@@ -63,7 +63,7 @@ const ORDER_SAID: Record<ListOrder, string> = {
     recorded: 'DumpMiner lists them oldest first, by the time each dump records.',
     'file times':
         'These dumps do not record when they were written, so DumpMiner lists them oldest first by when their files were written: A is the first. Copying a file changes its time, so if these files are copies, check the order; Earlier and Later move a dump.',
-    names: 'These dumps do not record when they were written, so DumpMiner lists them in the order of their names, numbers counted as numbers (2 before 10): A is the first. Check that this is the order they were taken; Earlier and Later move a dump.',
+    names: 'These dumps do not record when they were written, and their file times cannot tell them apart, so DumpMiner lists them in the order of their names, numbers counted as numbers (2 before 10): A is the first. A name does not say when a dump was taken, so say the order before comparing: move a dump with Earlier or Later, or keep this order.',
     yours: 'These dumps do not record when they were written, so they are in the order you put them, oldest first: A is the first dump taken. Earlier and Later move a dump.',
 };
 
@@ -258,6 +258,13 @@ export function CompareView({ session }: { session: CompareSession }) {
                     </Form>
                 )}
                 {state.addError !== null && <Failure title={`${fileName(state.addError.path)} was not added`} failure={state.addError} />}
+                {session.orderToSay && (
+                    <div className="setup-actions">
+                        <Button className="react-aria-Button quiet" isDisabled={!idle} onPress={() => session.keepOrder()}>
+                            They were taken in this order
+                        </Button>
+                    </div>
+                )}
                 <div className="memory-status">
                     <Button isDisabled={!session.canCompare} onPress={() => void session.compare()}>
                         Compare {state.dumps.length >= 2 ? plural(state.dumps.length, 'dump') : 'dumps'}
