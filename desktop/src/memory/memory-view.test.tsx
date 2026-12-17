@@ -62,9 +62,33 @@ describe('Composition', () => {
         try {
             const text = textOf(renderToStaticMarkup(<Composition report={memory()} />));
             expect(text).toContain("Read from the dump's elf-core: committed 389,849,088\u00a0bytes, private 327,614,464, reserved –, resident –.");
-            expect(text).toContain('native-unclaimed273,027,072––270,348,2880');
-            expect(text).toContain('└ managed-images');
+            expect(text).toContain('Native memory nothing else accounts for native-unclaimed273,027,072––270,348,2880');
+            expect(text).toContain('└.NET assemblies managed-images');
             expect(text).toContain('maddress -summaryeeheap -gc');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it('in the expert view, names each category as the plain view does, with its ID, and says what each column holds', () => {
+        setExpert(true);
+        try {
+            const markup = renderToStaticMarkup(<Composition report={memory()} />);
+            // Each name is a button that shows its explanation under its row; none is open at first.
+            const buttons = [
+                ...markup.matchAll(/<button[^>]*aria-expanded="false"[^>]*>([^<]+)<\/button> <span class="mono mute nowrap">([a-z0-9-]+)<\/span>/g),
+            ];
+            expect(buttons.map(([, label, id]) => `${id ?? ''}: ${label ?? ''}`)).toContain('native-unclaimed: Native memory nothing else accounts for');
+            expect(buttons).toHaveLength(memory().categories.reduce((sum, c) => sum + 1 + c.children.length, 0));
+            expect(markup).not.toContain('category-help');
+            const text = textOf(markup);
+            expect(text).toContain(
+                "Each byte counts once, in the first category that claims it, in this order: the GC's memory, the runtime's heaps, thread stacks, images, mapped files; native memory nothing else accounts for is what is left.",
+            );
+            expect(text).toContain('Count: the threads of the stacks, the modules of the images.');
+            expect(text).toContain('Free: of the bytes of the managed heap and its parts, the free space between objects, as gcheapstat prints it.');
+            expect(text).toContain('Written: of the native memory nothing else accounts for, the bytes in pages that hold data.');
+            expect(text).toContain('Missing: of the same, the bytes in pages the dump lacks, which may or may not hold data.');
         } finally {
             setExpert(false);
         }

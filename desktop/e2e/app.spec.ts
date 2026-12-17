@@ -1238,6 +1238,36 @@ test.describe('on the corpus', () => {
         await expect(page.getByRole('region', { name: 'Verdict' })).toBeVisible();
         await page.getByRole('tab', { name: 'Memory' }).click();
         await expect(page.getByRole('tabpanel', { name: 'Memory' }).getByRole('status')).toHaveText('Measured.');
+
+        // In the expert view, each category of the table as the report stores it explains itself under its row: what it
+        // counts, how it was measured, and where SOS and the other views show it.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        const stored = page.getByRole('region', { name: 'The categories as the report stores them' });
+        const native = stored.getByRole('button', { name: 'Native memory nothing else accounts for', exact: true });
+        await expect(native).toHaveAttribute('aria-expanded', 'false');
+        await native.click();
+        await expect(native).toHaveAttribute('aria-expanded', 'true');
+        await expect(stored.locator(`#${(await native.getAttribute('aria-controls')) ?? ''}`)).toContainText(
+            'What is left of the committed memory once every category above took its part.',
+        );
+        const heap = stored.getByRole('button', { name: '.NET objects (the managed heap)', exact: true });
+        await heap.click();
+        await expect(stored).toContainText("eeheap -gc's GC Committed Heap Size is the object heaps");
+        await expectReadsWell(page, 'memory, expert, two categories explained');
+        for (const theme of ['darkroom', 'petrol']) {
+            await page.evaluate((chosen) => {
+                localStorage.setItem('dumpminer.theme', chosen);
+                dispatchEvent(new StorageEvent('storage', { key: 'dumpminer.theme' }));
+            }, theme);
+            await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+            await expectReadsWell(page, `memory, expert, two categories explained, ${theme}`, ['dark']);
+        }
+
+        await native.click();
+        await expect(native).toHaveAttribute('aria-expanded', 'false');
+        await expect(stored).not.toContainText('What is left of the committed memory');
+        await stored.getByRole('link', { name: 'The objects on the heap, by type' }).click();
+        await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toHaveText('Objects on the heap, by type');
     });
 
     test('event-subscriber-growth.net11.0: comparing dumps of one process shows what grew, as the command-line tool does', async ({ page }) => {
