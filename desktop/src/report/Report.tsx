@@ -1,15 +1,15 @@
-import { useState, type KeyboardEvent } from 'react';
+import { Fragment, useState, type KeyboardEvent } from 'react';
 import { Button } from 'react-aria-components';
 import { AskButton, EXPLAIN_FINDING, EXPLAIN_VERDICT } from '../ask/AskButton';
 import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/protocol';
 import { useCheckIds, useExpert } from '../app/expert';
-import { byLeadOrder, confidenceWords, findingLabel, findingTone, helpOf, kindLabel, sentenceSaysKind } from '../app/labels';
+import { REPORT_WORDS, byLeadOrder, confidenceWords, findingLabel, findingTone, helpOf, kindLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
-import { EvidenceDrawer, evidenceTitle, hasBody, YourCode, YourLine, type OpenEvidence } from './Evidence';
+import { BrokenIL, EvidenceDrawer, evidenceTitle, hasBody, YourCode, YourLine, type OpenEvidence } from './Evidence';
 import { useNames } from './names';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help, plainHelp } from './Help';
-import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
+import { bytes, count, duration, exactBytes, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText, VERDICT_ADVISES } from './reasons';
 import { Breakable, NameBreaks } from './Breakable';
@@ -94,6 +94,21 @@ export function Report({
                     </ul>
                 </section>
             )}
+            <ReportWords
+                words={[
+                    // A verdict whose sentence says its kind shows the word only when the sentence starts with it, as one with no lead does.
+                    ...(sentenceSaysKind(report.verdict.kind)
+                        ? report.verdict.text.startsWith(`${kindLabel(report.verdict.kind)}.`)
+                            ? [kindLabel(report.verdict.kind)]
+                            : []
+                        : [verdictKind(report, options)]),
+                    ...stations.flatMap(({ finding, via }) => [
+                        findingLabel(finding, finding.id === lead?.id, via !== null),
+                        `${finding.confidence} confidence`,
+                    ]),
+                    ...separate.flatMap((finding) => [findingLabel(finding, false), `${finding.confidence} confidence`]),
+                ]}
+            />
             {(report.verdict.kind === 'no-findings' || report.verdict.kind === 'inconclusive') && <ExploreLeads />}
             {report.verdict.kind !== 'not-analyzed' && (
                 <div className="cols">
@@ -104,6 +119,28 @@ export function Report({
             {report.verdict.kind !== 'not-analyzed' && <HandOn report={report} />}
             <EvidenceDrawer report={report} open={open} onClose={() => setOpen(null)} />
         </>
+    );
+}
+
+/** The key to the words the verdict and the findings' labels show, each once, in the order the page first shows them. */
+function ReportWords({ words }: { words: readonly string[] }) {
+    const shown = [...new Set(words)].filter((word) => REPORT_WORDS[word] !== undefined);
+    if (shown.length === 0) {
+        return null;
+    }
+
+    return (
+        <details className="others check-words">
+            <summary>What the verdict&apos;s words mean</summary>
+            <dl className="facts small">
+                {shown.map((word) => (
+                    <Fragment key={word}>
+                        <dt>{word}</dt>
+                        <dd>{REPORT_WORDS[word]}</dd>
+                    </Fragment>
+                ))}
+            </dl>
+        </details>
     );
 }
 
@@ -252,14 +289,41 @@ function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Find
  * dots, never inside a word.
  */
 export function Message({ report, finding, onOpen }: { report: AnalysisReport; finding: Finding; onOpen: Open }) {
+    const expert = useExpert();
     return messageSegments(finding).map((segment, i) => {
         const evidenceId = segment.argument?.evidenceId;
+        const text = expert ? exactSize(report, evidenceId, segment.text) : segment.text;
         return evidenceId == null || !opens(report, evidenceId) ? (
-            <NameBreaks key={i} text={segment.text} />
+            <NameBreaks key={i} text={text} />
         ) : (
-            <Claim key={i} text={segment.text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />
+            <Claim key={i} text={text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />
         );
     });
+}
+
+/**
+ * A finding's sentence as the view shows it: in the expert view with each size it cites to the byte, as Message shows
+ * it, so that the same finding reads the same wherever the view repeats it.
+ */
+export const findingText = (report: AnalysisReport | null, finding: Finding, expert: boolean): string =>
+    expert && report !== null
+        ? messageSegments(finding)
+              .map((segment) => exactSize(report, segment.argument?.evidenceId, segment.text))
+              .join('')
+        : finding.message.text;
+
+/** A check's own sentence, a ruled-out reason or a note, as the view shows it: in the expert view with each size to the byte. */
+export const runText = (run: RuleRun, expert: boolean): string | null => (expert ? (run.exactMessage ?? run.message) : run.message);
+
+/**
+ * A size the sentence gives rounded, exact for the expert view, as SOS prints sizes: when the evidence it cites counts
+ * bytes, and the sentence's text is that count rounded. Any other text stays as the report wrote it.
+ */
+function exactSize(report: AnalysisReport, evidenceId: string | null | undefined, text: string): string {
+    const evidence = evidenceId == null ? undefined : report.evidence[evidenceId];
+    return evidence?.kind === 'counter' && evidence.unit === 'bytes' && text.replace(/\s/g, ' ') === bytes(evidence.value).replace(/\s/g, ' ')
+        ? exactBytes(evidence.value)
+        : text;
 }
 
 /** Whether a claim's evidence has more to show than the claim: a count that the sentence already states has not. */
@@ -422,6 +486,7 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                                     </>
                                 )}
                             </p>
+                            {!isLead && <BrokenIL report={report} finding={finding} />}
                             {/* What one dump can't show; the verdict already says it for its lead. */}
                             {finding.doubt != null && !report.verdict.text.includes(finding.doubt) && <p className="small mute">{finding.doubt}</p>}
                             {help?.whatToDo != null && (
@@ -439,7 +504,7 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                             )}
                             {first !== undefined && evidence !== undefined && (
                                 <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: first, findingId: finding.id })}>
-                                    Show the evidence: <Breakable text={evidenceTitle(evidence, names)} />
+                                    Show the evidence: <Breakable text={evidenceTitle(evidence, names, expert)} />
                                 </Button>
                             )}{' '}
                             <AskButton place={{ kind: 'finding', value: finding.id }} question={EXPLAIN_FINDING}>
@@ -473,6 +538,7 @@ function Stored({ report, finding }: { report: AnalysisReport; finding: Finding 
 /** Checks that could not decide, by reason, and problems a finding did not check: none of these is ruled out. */
 function Undecided({ report }: { report: AnalysisReport }) {
     const checkIds = useCheckIds();
+    const expert = useExpert();
     const open = report.rules.filter((r) => UNDECIDED.includes(r.outcome));
     const notChecked = report.findings.flatMap((finding) => finding.notChecked.map((n) => ({ finding, n })));
     if (open.length === 0 && notChecked.length === 0) {
@@ -507,7 +573,7 @@ function Undecided({ report }: { report: AnalysisReport }) {
             ))}
             {notChecked.map(({ finding, n }) => (
                 <p key={`${finding.id}-${n.problem}`} className="small">
-                    The check that found “{finding.message.text}” did not check for <b>{n.problem}</b>: {reasonText(n.reasonCode)}.
+                    The check that found “{findingText(report, finding, expert)}” did not check for <b>{n.problem}</b>: {reasonText(n.reasonCode)}.
                 </p>
             ))}
         </section>
@@ -521,6 +587,7 @@ function RuleGloss({ rule }: { rule: RuleCatalog['rules'][number] | undefined })
 
 function RuledOut({ report, catalog }: { report: AnalysisReport; catalog: RuleCatalog }) {
     const checkIds = useCheckIds();
+    const expert = useExpert();
     const [all, setAll] = useState(false);
     const out = report.rules.filter((r) => r.outcome === 'ruled-out');
     if (out.length === 0) {
@@ -539,7 +606,7 @@ function RuledOut({ report, catalog }: { report: AnalysisReport; catalog: RuleCa
                         <b>{run.title}</b>
                         {checkIds && <span className="small mute mono"> {run.ruleId}</span>}
                         <RuleGloss rule={catalog.rules.find((r) => r.id === run.ruleId)} />
-                        {run.message !== null && <p className="small mute">{run.message}</p>}
+                        {run.message !== null && <p className="small mute">{runText(run, expert)}</p>}
                     </li>
                 ))}
             </ul>

@@ -3,14 +3,17 @@ import { Breakable, NameBreaks } from './Breakable';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding, StackFrame } from '../host/protocol';
 import { useExpert } from '../app/expert';
-import { bytes, count, csharpNames, duration, fullNames, hresult, isUserFrame, plural, rootKind, rootName, type Names } from './format';
+import { bytes, count, csharpNames, duration, exactBytes, fullNames, hresult, isUserFrame, plural, rootKind, rootName, type Names } from './format';
 import { MemberName, TypeName, useNames } from './names';
 import { methodWords } from '../explore/async-words';
+import { ilLabel } from '../explore/il';
 import { stepGloss } from '../explore/chains';
 import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
+import { ILCheckNotes, ILProblems } from '../explore/ILCheckView';
 import { codePlace, threadsListPlace, typeCodePlace } from '../explore/places';
 import { useAnswer, useExplorer } from '../explore/context';
 import { ask } from '../explore/explore-session';
+import { symbolFromWords } from '../explore/native-names';
 import { CountedObjects, counterSos, leadOf } from './counted';
 
 export type Evidence = AnalysisReport['evidence'][string];
@@ -40,7 +43,7 @@ function MethodName({ name }: { name: string }) {
  * The title of a piece of evidence in the user's terms. A group of threads is named by the program's own method that
  * the threads are in, rather than by the runtime method at the top of their stack.
  */
-export function evidenceTitle(evidence: Evidence, names: Names = csharpNames): string {
+export function evidenceTitle(evidence: Evidence, names: Names = csharpNames, expert = false): string {
     if (evidence.kind === 'thread-group') {
         const user = evidence.frames.find(isUserFrame);
         if (user !== undefined) {
@@ -48,7 +51,8 @@ export function evidenceTitle(evidence: Evidence, names: Names = csharpNames): s
         }
     }
 
-    return evidence.title;
+    // The expert view gives sizes to the byte, as SOS prints them, wherever it shows the title.
+    return expert && evidence.kind === 'counter' ? (evidence.exactTitle ?? evidence.title) : evidence.title;
 }
 
 /**
@@ -221,6 +225,48 @@ export function codeNames(finding: Finding): CodeName[] {
     );
 }
 
+/** The method descriptor of the method named `name` whose IL a check of the finding read; null when none did. */
+function checkedMethodDesc(report: AnalysisReport, finding: Finding, name: string): string | null {
+    for (const id of finding.evidenceIds) {
+        const evidence = report.evidence[id];
+        if (evidence?.kind === 'il-check' && evidence.method.name === name) {
+            return evidence.method.methodDesc;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * The methods whose IL a check of the finding found broken where the runtime meets it, each a way to its IL: a finding
+ * that causes another names them here, as the verdict names only the lead's code.
+ */
+export function BrokenIL({ report, finding }: { report: AnalysisReport; finding: Finding }) {
+    const checked = finding.evidenceIds.flatMap((id) => {
+        const evidence = report.evidence[id];
+        return evidence?.kind === 'il-check' && evidence.method.methodDesc !== null && evidence.problems.some((p) => p.effect !== 'unverifiable')
+            ? [{ evidence, methodDesc: evidence.method.methodDesc }]
+            : [];
+    });
+    if (checked.length === 0) {
+        return null;
+    }
+
+    return (
+        <p className="small your-line">
+            {checked.map(({ evidence, methodDesc }, i) => (
+                <span key={`${evidence.method.name} ${String(i)}`}>
+                    {i === 0 ? '' : ' · '}
+                    <PlaceLink to={codePlace(methodDesc)}>
+                        Read the IL {evidence.origin === 'profiler' || evidence.origin === 'rejit' ? 'a profiler gave' : 'of'}{' '}
+                        <MemberName name={evidence.method.name} />
+                    </PlaceLink>
+                </span>
+            ))}
+        </p>
+    );
+}
+
 /** The delegate on a path whose next step is its target, as an event's handler is: its method is the subscriber's code. */
 export function pathDelegate(path: Of<'object-path'>): string | undefined {
     const at = path.steps.findIndex((step) => step.field === '_target');
@@ -266,7 +312,8 @@ export function YourCode({ report, finding }: { report: AnalysisReport; finding:
     const explorer = useExplorer();
     const answer = useAnswer(delegate === undefined ? null : (explorer?.session ?? null), ask.object(delegate ?? '0x0'));
     const handler = answer.status === 'done' ? answer.result.delegate?.invocations.items[0]?.method : undefined;
-    const names = codeNames(finding);
+    // A method whose IL a check read opens at its code, not at its type's.
+    const names = codeNames(finding).map((code) => (code.kind === 'method' ? { ...code, methodDesc: checkedMethodDesc(report, finding, code.name) } : code));
     if (handler != null && isProgramName(handler.name)) {
         names.push({ kind: 'handler', name: handler.name, methodDesc: handler.methodDesc });
     }
@@ -294,6 +341,7 @@ export function EvidenceDrawer({ report, open, onClose }: { report: AnalysisRepo
     const evidence = open === null ? undefined : report.evidence[open.evidenceId];
     const finding = open?.findingId == null ? undefined : report.findings.find((f) => f.id === open.findingId);
     const names = useNames();
+    const expert = useExpert();
     return (
         <ModalOverlay
             className="drawer-overlay"
@@ -312,8 +360,8 @@ export function EvidenceDrawer({ report, open, onClose }: { report: AnalysisRepo
                             <div className="drawer-head">
                                 <div>
                                     {finding !== undefined && <p className="small mute">{ruleTitle(report, finding)}</p>}
-                                    <Heading slot="title" aria-label={evidenceTitle(evidence, names)}>
-                                        <NameBreaks text={evidenceTitle(evidence, names)} />
+                                    <Heading slot="title" aria-label={evidenceTitle(evidence, names, expert)}>
+                                        <NameBreaks text={evidenceTitle(evidence, names, expert)} />
                                     </Heading>
                                 </div>
                                 <Button slot="close" className="react-aria-Button quiet">
@@ -338,6 +386,7 @@ const ruleTitle = (report: AnalysisReport, finding: Finding): string => report.r
  */
 export function RestOfFinding({ report, finding, current }: { report: AnalysisReport; finding: Finding; current: string }) {
     const names = useNames();
+    const expert = useExpert();
     const others = finding.evidenceIds.flatMap((id) => {
         const evidence = id === current ? undefined : report.evidence[id];
         return evidence === undefined ? [] : [{ id, evidence }];
@@ -350,13 +399,15 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
         <section aria-labelledby="rest-of-finding" className="rest-of-finding">
             <h3 id="rest-of-finding">The rest of this finding's evidence</h3>
             {others.some(({ evidence }) => isLine(evidence)) && (
-                <ul>{others.map(({ id, evidence }) => evidence.kind === 'counter' && isLine(evidence) && <li key={id}>{counterFact(evidence)}</li>)}</ul>
+                <ul>
+                    {others.map(({ id, evidence }) => evidence.kind === 'counter' && isLine(evidence) && <li key={id}>{counterFact(evidence, expert)}</li>)}
+                </ul>
             )}
             {others.map(
                 ({ id, evidence }) =>
                     !isLine(evidence) && (
                         <details key={id} className="more-evidence">
-                            <summary>{evidenceTitle(evidence, names)}</summary>
+                            <summary>{evidenceTitle(evidence, names, expert)}</summary>
                             <EvidenceBody evidence={evidence} />
                         </details>
                     ),
@@ -377,11 +428,12 @@ export const hasBody = (evidence: Evidence): boolean =>
 
 /**
  * Whether a counter's title states its value: the value as a whole, not as part of another number, so that "the last
- * 200 changes" does not state a value of 2.
+ * 200 changes" does not state a value of 2. The engine joins a number and its unit with a plain space, the app with a
+ * no-break space, so any space matches any other. The expert view's title gives sizes to the byte, and so does its value.
  */
-export function statesValue(evidence: Of<'counter'>): boolean {
-    const value = counterValue(evidence);
-    const { title } = evidence;
+export function statesValue(evidence: Of<'counter'>, expert = false): boolean {
+    const value = valueText(evidence, expert).replace(/\s/gu, ' ');
+    const title = evidenceTitle(evidence, csharpNames, expert).replace(/\s/gu, ' ');
     // A digit, or a separator between digits, joins the text next to the value into a longer number.
     const digit = (at: number) => /\d/u.test(title[at] ?? '');
     const joins = (at: number, step: number) => digit(at) || (/[.,]/u.test(title[at] ?? '') && digit(at + step)) || title[at] === '%';
@@ -395,9 +447,14 @@ export function statesValue(evidence: Of<'counter'>): boolean {
 }
 
 /** A counter as one line: its title, which states the value, or else the title and the value. */
-function counterFact(evidence: Of<'counter'>): string {
-    return statesValue(evidence) ? `${evidence.title}.` : `${evidence.title}: ${counterValue(evidence)}.`;
+function counterFact(evidence: Of<'counter'>, expert: boolean): string {
+    const title = evidenceTitle(evidence, csharpNames, expert);
+    return statesValue(evidence, expert) ? `${title}.` : `${title}: ${valueText(evidence, expert)}.`;
 }
+
+/** A counter's value as the view gives it: a size to the byte in the expert view, as SOS prints sizes. */
+const valueText = (evidence: Of<'counter'>, expert: boolean): string =>
+    expert && evidence.unit === 'bytes' ? exactBytes(evidence.value) : counterValue(evidence);
 
 // The OS thread ID is what a debugger names a thread by; the managed ID is what the program's logs do.
 const thread = (t: ThreadRef, expert: boolean): string =>
@@ -514,6 +571,20 @@ export function lockSos(locks: readonly { readonly lockObject: { readonly addres
     return locks.length > direct.length ? ['syncblk', ...direct] : direct;
 }
 
+/** Whose IL a method runs, in words. */
+function ilOrigin(origin: 'module' | 'profiler' | 'rejit' | null, rejitId: number | null): string {
+    switch (origin) {
+        case 'profiler':
+            return 'A profiler gave it, in place of the IL its module defines';
+        case 'rejit':
+            return `A version a profiler had the runtime compile again (ReJIT version ${String(rejitId)})`;
+        case 'module':
+            return 'The IL its module defines';
+        default:
+            return 'The IL its module defines; whether a profiler replaced it is not known';
+    }
+}
+
 export function EvidenceBody({ evidence }: { evidence: Evidence }) {
     const expert = useExpert();
     const names = useNames();
@@ -551,6 +622,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             Thrown on thread <ThreadName of={evidence.thread} expert={expert} />.
                         </p>
                     )}
+                    {evidence.caughtBy != null && <Caught by={evidence.caughtBy} />}
                     <ExceptionChain exception={evidence.exception} />
                     {expert && (
                         <Sos commands={[`pe ${evidence.exception.address}`]} {...(hasFrames(evidence.exception) ? { note: EXCEPTION_FRAME_ADDRESSES } : {})} />
@@ -603,7 +675,8 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
             const sos = counterSos(evidence);
             return (
                 <>
-                    {!statesValue(evidence) && <p className="figure">{counterValue(evidence)}</p>}
+                    {/* The value, unless the title the view shows states it: to the byte in the expert view, as SOS prints sizes. */}
+                    {!statesValue(evidence, expert) && <p className="figure">{valueText(evidence, expert)}</p>}
                     <CountedObjects counter={evidence} />
                     {lead !== undefined && (
                         <p>
@@ -643,7 +716,8 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             {evidence.generations.map((g) => (
                                 <tr key={g.generation}>
                                     <th scope="row">{g.generation}</th>
-                                    <td>{bytes(g.sizeBytes)}</td>
+                                    {/* Exact in the expert view, as eeheap -gc prints them. */}
+                                    <td>{expert ? exactBytes(g.sizeBytes) : bytes(g.sizeBytes)}</td>
                                 </tr>
                             ))}
                         </tbody>
@@ -651,35 +725,59 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     {expert && <Sos commands={['eeheap -gc']} />}
                 </>
             );
-        case 'crash':
+        case 'crash': {
+            // The title names the signal or the exception code, the address the instruction accessed and the thread. The
+            // runtime turns a fault in .NET code into an exception, and ends the process for an unhandled one with SIGABRT,
+            // so a process that a fault signal ended threw no .NET exception for it.
+            const fault = evidence.signal !== null && FAULT_SIGNALS.has(evidence.signal) && evidence.unhandled === null;
+            const thrown = !fault;
             return (
                 <>
-                    <p>
-                        {evidence.signal !== null ? `Signal ${String(evidence.signal)}` : `Exception code ${evidence.exceptionCode ?? 'not recorded'}`} on OS
-                        thread 0x
-                        {evidence.osThreadId.toString(16)}.
-                    </p>
-                    <p>
-                        {evidence.unhandled === true
-                            ? 'The runtime marked the exception unhandled: it ended the process.'
-                            : evidence.unhandled === false
-                              ? 'The runtime did not mark it unhandled.'
-                              : 'This runtime does not record whether it was unhandled.'}
-                    </p>
+                    {(evidence.unhandled !== null || evidence.signal !== null) && (
+                        <p>
+                            {evidence.unhandled === true
+                                ? 'The runtime marked the exception unhandled: it ended the process.'
+                                : evidence.unhandled === false
+                                  ? 'The runtime did not mark it unhandled.'
+                                  : fault
+                                    ? 'No .NET exception was thrown for it: the signal ended the process.'
+                                    : 'The signal ended the process.'}
+                        </p>
+                    )}
                     {expert && (
                         <>
-                            {/* dotnet-dump's setthread takes the OS thread ID in decimal only. */}
-                            <Sos commands={[`setthread -t ${String(evidence.osThreadId)}`, 'clrstack -f', 'pe -nested']} />
+                            {/* dotnet-dump's setthread takes the OS thread ID in decimal only; pe prints nothing where no .NET exception was thrown. */}
+                            <Sos commands={[`setthread -t ${String(evidence.osThreadId)}`, 'clrstack -f', ...(thrown ? ['pe -nested'] : [])]} />
+                            {!thrown && (
+                                <p className="small mute">No SOS command shows the signal: the stack above shows the native frames from where it was raised.</p>
+                            )}
                             <p className="small mute">In WinDbg, select the thread with ~~[0x{evidence.osThreadId.toString(16)}]s.</p>
                         </>
                     )}
                 </>
             );
-        case 'fatal-error':
+        }
+        case 'fatal-error': {
+            // A report of an earlier version has none of these.
+            const fault = evidence.faultLocation ?? null;
+            const abortMessage = evidence.abortMessage ?? null;
             return (
                 <dl className="facts">
                     <dt>What ended the process</dt>
                     <dd>{fatalError(evidence.error)}</dd>
+                    {fault !== null && (
+                        <>
+                            <dt>Where it faulted</dt>
+                            <dd>
+                                <span className="mono">{nativeLocation(fault)}</span>
+                                {fault.inRuntime && ", in the .NET runtime's own code"}
+                                {expert && (fault.symbolFrom ?? null) !== null && (
+                                    <span className="small mute">, {symbolFromWords(fault.symbolFrom ?? '')}</span>
+                                )}
+                                {expert && nativeLocation(fault) !== fault.address && <span className="small mute"> at {fault.address}</span>}
+                            </dd>
+                        </>
+                    )}
                     <dt>Thread</dt>
                     <dd>
                         {evidence.thread !== null ? (
@@ -735,7 +833,48 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             </dd>
                         </>
                     )}
+                    {evidence.duringGarbageCollection === true && (
+                        <>
+                            <dt>Garbage collection</dt>
+                            <dd>In progress when the dump was written</dd>
+                        </>
+                    )}
+                    {abortMessage !== null && (
+                        <>
+                            <dt>C library message</dt>
+                            <dd>
+                                <Breakable text={abortMessage} />
+                            </dd>
+                        </>
+                    )}
                 </dl>
+            );
+        }
+        case 'il-check':
+            return (
+                <>
+                    <dl className="facts">
+                        <dt>Method</dt>
+                        <dd>
+                            <MethodLink method={evidence.method} />
+                        </dd>
+                        <dt>Its IL</dt>
+                        <dd>{ilOrigin(evidence.origin, evidence.rejitId)}</dd>
+                    </dl>
+                    {evidence.problems.length === 0 ? (
+                        <p>The runtime meets no problem in it.</p>
+                    ) : (
+                        <ILProblems problems={evidence.problems} module={evidence.method.module} label="The problems of the IL" />
+                    )}
+                    <ILCheckNotes unverifiable={evidence.unverifiable} limits={evidence.limits} />
+                    {/* SOS's dumpil finds a body a profiler gave; for a ReJIT version it prints the module's IL, and dumpmd the version's IL address. */}
+                    {expert && evidence.origin === 'profiler' && evidence.method.methodDesc !== null && (
+                        <Sos commands={[`dumpil ${evidence.method.methodDesc}`]} />
+                    )}
+                    {expert && evidence.origin === 'rejit' && evidence.method.methodDesc !== null && (
+                        <Sos commands={[`dumpmd ${evidence.method.methodDesc}`]} />
+                    )}
+                </>
             );
         case 'activity':
             return (
@@ -768,11 +907,20 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
 
 type Awaited = Of<'async-calls'>['calls'][number]['awaits'];
 
+/** SIGILL, SIGBUS, SIGFPE and SIGSEGV: the signals a faulting instruction raises. */
+const FAULT_SIGNALS: ReadonlySet<number> = new Set([4, 7, 8, 11]);
+
 const FATAL_ERROR: Record<string, string> = {
     'stack-overflow': 'A stack overflow',
     'fail-fast': 'A call to Environment.FailFast',
     'native-crash': 'A crash in native code',
 };
+
+/** An instruction in native code as a native debugger names it: module!function+0x1c, module+0x4a706d, or its address. */
+const nativeLocation = (location: NonNullable<Of<'fatal-error'>['faultLocation']>): string =>
+    location.module === null || location.offset === null
+        ? (location.module ?? location.address)
+        : `${location.module}${location.function === null ? '' : `!${location.function}`}+0x${location.offset.toString(16)}`;
 
 /** What ended the process, in words; an error a later version names is said to be unknown here. */
 const fatalError = (error: string): string => FATAL_ERROR[error] ?? 'A fatal error this version of DumpMiner does not name';
@@ -968,6 +1116,45 @@ function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
 }
 
 type ExceptionInfo = Of<'exception'>['exception'];
+
+/**
+ * The catch clause that caught an exception, which proves it caught: the exception came out of a call inside the
+ * clause's try block, and the thread runs the clause's handler, at the source line it runs. The expert view adds the
+ * clause's IL ranges and the offsets in them.
+ */
+export function Caught({ by }: { by: NonNullable<Of<'exception'>['caughtBy']> }) {
+    const expert = useExpert();
+    return (
+        <div className="box caught">
+            <h3>Where it was caught</h3>
+            <p>
+                By the <code>catch</code> for <TypeName type={by.catchType} /> in <MethodName name={by.method} />: the exception came out of a call inside its{' '}
+                <code>try</code> block, and the thread runs the <code>catch</code> block,{' '}
+                {by.source === null ? (
+                    <>with no source line: {noLine({ module: null, sourceNote: by.sourceNote })}.</>
+                ) : (
+                    <>
+                        at line {String(by.source.line)} of{' '}
+                        <span className="mono">
+                            <Breakable text={sourceFile(by.source.file, expert)} />
+                        </span>
+                        .
+                    </>
+                )}
+            </p>
+            {expert && (
+                <p className="small mute">
+                    The exception passed through <span className="mono">{ilLabel(by.passedAt)}</span>, in the try block from{' '}
+                    <span className="mono">{ilLabel(by.tryOffset)}</span> up to <span className="mono">{ilLabel(by.tryOffset + by.tryLength)}</span>; the thread
+                    runs <span className="mono">{ilLabel(by.runsAt)}</span>, in the handler from <span className="mono">{ilLabel(by.handlerOffset)}</span> up to{' '}
+                    <span className="mono">{ilLabel(by.handlerOffset + by.handlerLength)}</span>. Both offsets are where the method&apos;s IL-to-native map
+                    starts a statement, so the call the exception came out of, and the instruction the thread runs, can come a few bytes after them.
+                </p>
+            )}
+            {expert && <Sos commands={[`dumpil ${by.methodDesc}`, `ehinfo ${by.methodDesc}`]} where="for the method that caught it" />}
+        </div>
+    );
+}
 
 const hasFrames = (exception: ExceptionInfo['innerException']): boolean =>
     exception !== null && (exception.frames.length > 0 || hasFrames(exception.innerException));

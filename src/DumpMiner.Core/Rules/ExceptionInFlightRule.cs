@@ -64,8 +64,7 @@ internal sealed class ExceptionInFlightRule : IRule
             }
 
             string? thrower = RuleSupport.ThrowingFrame(exception.Exception)?.Name;
-            string? catcher = CatchingMethod(context, thread, exception) is { } method ? ClrMapping.MethodName(method) : null;
-            var key = (exception.Exception.Type, thrower, catcher, thrower is null ? thread.Address : 0);
+            var key = (exception.Exception.Type, thrower, exception.CaughtBy?.Method, thrower is null ? thread.Address : 0);
             if (!throwing.TryGetValue(key, out var threads))
             {
                 throwing.Add(key, threads = []);
@@ -100,7 +99,7 @@ internal sealed class ExceptionInFlightRule : IRule
                     new MessageArgument { Text = RuleSupport.Id(thread), EvidenceId = stackId ?? exceptionId },
                     new MessageArgument { Text = detail.Type, EvidenceId = exceptionId },
                     new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
-                    new MessageArgument { Text = caughtIn.Id, EvidenceId = stackId ?? exceptionId },
+                    new MessageArgument { Text = caughtIn.Id, EvidenceId = exceptionId },
                 ],
                 subjects: thrower is null
                     ? [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), caughtIn]
@@ -124,70 +123,6 @@ internal sealed class ExceptionInFlightRule : IRule
                 : [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), thrower],
             evidenceIds: stackId is null ? [exceptionId] : [exceptionId, stackId],
             doubt: "One dump cannot show whether the exception was about to be caught.");
-    }
-
-    /// <summary>
-    /// The method whose catch block the thread runs for the exception it throws, which the dump then shows caught: a
-    /// frame of a method the exception passed through stands in the handler of a catch clause for the exception's type
-    /// or a base type of it. Null when the exception is marked unhandled, when no frame stands in such a handler, and
-    /// when the frames' IL offsets or the methods' clauses cannot be read, as for code whose IL-to-native map the dump
-    /// lacks.
-    /// </summary>
-    private static ClrMethod? CatchingMethod(RuleContext context, ClrThread thread, ExceptionEvidence evidence)
-    {
-        if (context.Session is not { } session
-            || context.Dispatched?.GetValueOrDefault(thread.Address) is { Unhandled: true }
-            || thread.CurrentException is not { Type: { } type } exception
-            || Hex.Address(exception.Address) != evidence.Exception.Address)
-        {
-            return null;
-        }
-
-        // Where the exception passed through each method, by the IL offset of its stack trace's frame: a return
-        // address, so the call that threw or that the exception passed through is the instruction before it.
-        Dictionary<ulong, int?> passedThrough = [];
-        foreach (ClrStackFrame traced in exception.StackTrace)
-        {
-            if (traced.Method is { MethodDesc: not 0 } through && !passedThrough.ContainsKey(through.MethodDesc))
-            {
-                passedThrough.Add(through.MethodDesc, traced.InstructionPointer == 0 ? null : StackReport.IlOffset(through, traced.InstructionPointer - 1, session.Dac).Offset);
-            }
-        }
-
-        HashSet<string> catches = [];
-        for (ClrType? at = type; at is not null; at = at.BaseType)
-        {
-            if (at.Name is { } name)
-            {
-                catches.Add(name);
-            }
-        }
-
-        bool innermost = true;
-        foreach (ClrStackFrame frame in thread.EnumerateStackTrace())
-        {
-            ulong ip = innermost ? frame.InstructionPointer : frame.InstructionPointer - 1;
-            innermost = false;
-            if (frame is not { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method }
-                || !passedThrough.TryGetValue(method.MethodDesc, out int? thrownAt) || thrownAt is not { } through
-                || StackReport.IlOffset(method, ip, session.Dac).Offset is not { } offset
-                || MethodBodyReader.Read(session, method).IL is not { } il)
-            {
-                continue;
-            }
-
-            // The exception passed through the clause's try block and the frame runs its handler: an exception thrown
-            // inside that handler, which no clause has caught yet, passed through the handler, not the try block.
-            if (il.ExceptionClauses.Any(c => c.Kind == ExceptionClauseKind.Catch
-                && through >= c.TryOffset && through < c.TryOffset + c.TryLength
-                && offset >= c.HandlerOffset && offset < c.HandlerOffset + c.HandlerLength
-                && c.CatchType is { } caught && catches.Contains(caught[(caught.StartsWith('[') ? caught.IndexOf(']', StringComparison.Ordinal) + 1 : 0)..])))
-            {
-                return method;
-            }
-        }
-
-        return null;
     }
 
     /// <summary>
@@ -231,7 +166,7 @@ internal sealed class ExceptionInFlightRule : IRule
                 FindingRole.Info,
                 Severity.Info,
                 Confidence.High,
-                arguments: [.. arguments, new MessageArgument { Text = caughtIn.Id, EvidenceId = stackIds.FirstOrDefault() ?? threadsId }],
+                arguments: [.. arguments, new MessageArgument { Text = caughtIn.Id, EvidenceId = exceptionIds[0] }],
                 subjects: [.. subjects, caughtIn],
                 evidenceIds: [threadsId, .. exceptionIds, .. stackIds],
                 messageFormat: SeveralCaught);

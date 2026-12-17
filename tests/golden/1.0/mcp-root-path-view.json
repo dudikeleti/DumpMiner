@@ -88,7 +88,8 @@
               "type": "Shop.CacheEntry"
             },
             "interior": false,
-            "pinned": false
+            "pinned": false,
+            "interiorAddress": null
           },
           "rootsNote": null,
           "length": 1

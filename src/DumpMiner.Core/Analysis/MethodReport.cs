@@ -66,6 +66,21 @@ public sealed record MethodReport
     public required string? ILNote { get; init; }
 
     /// <summary>
+    /// The IL the method's module defines, when the runtime compiles the method from other IL a profiler gave it, so the
+    /// two can be compared; null when <see cref="IL"/> is the module's, or the module's could not be read.
+    /// </summary>
+    public required MethodIL? ModuleIL { get; init; }
+
+    /// <summary>
+    /// What a check of <see cref="IL"/> found, as the runtime would meet it; null, with <see cref="ILCheckNote"/> saying
+    /// why, when it was not checked.
+    /// </summary>
+    public required ILCheck? ILCheck { get; init; }
+
+    /// <summary>Why <see cref="ILCheck"/> is null; null when it is not.</summary>
+    public required string? ILCheckNote { get; init; }
+
+    /// <summary>
     /// Which native code each IL offset became, in the order the runtime lists it, from the runtime's debug information.
     /// Empty when <see cref="Code"/> is, and, with <see cref="ILToNativeNote"/> saying why, when the runtime kept no map
     /// of that code.
@@ -141,6 +156,9 @@ public sealed record MethodReport
                 CodeNote = null,
                 IL = null,
                 ILNote = null,
+                ModuleIL = null,
+                ILCheck = null,
+                ILCheckNote = null,
                 ILToNative = [],
                 ILToNativeNote = null,
                 Disassembly = null,
@@ -157,7 +175,23 @@ public sealed record MethodReport
         (ClrMethod method, MethodFoundBy foundBy) = runtime.GetMethodByHandle(address) is { } byHandle ? (byHandle, MethodFoundBy.MethodDesc)
             : ClrCode.MethodAt(runtime, address) is { } byCode ? (byCode, MethodFoundBy.InstructionPointer)
             : throw UnknownMethodException.At(session, address);
-        (MethodIL? il, string? ilNote) = MethodBodyReader.Read(session, method);
+        (MethodIL? il, string? ilNote, byte[]? body) = MethodBodyReader.ReadWithBody(session, method);
+        MethodIL? moduleIL = null;
+        if (il?.Origin is MethodILOrigin.Profiler or MethodILOrigin.Rejit)
+        {
+            (MethodIL? own, string? ownNote, _) = MethodBodyReader.ReadModule(session, method);
+            if (own is null)
+            {
+                // The IL of a ReJIT version a profiler gave none of its own is the module's, read the same way: this IL is the profiler's.
+                string why = $"The IL the module defines is not shown beside it: {MethodBodyReader.Sentence(ownNote ?? "it could not be read.")}";
+                il = il with { OriginNote = il.Origin == MethodILOrigin.Rejit ? $"A profiler gave this ReJIT version its IL. {why}" : why };
+            }
+            else if (own.Address != il.Address)
+            {
+                moduleIL = own;
+            }
+        }
+        (ILCheck? check, string? checkNote) = ILVerification.Check(session, method, il, body);
         HotColdRegions regions = method.HotColdInfo;
         (ulong Start, ulong Size)[] code = [
             .. regions.HotSize > 0 ? [(regions.HotStart, (ulong)regions.HotSize)] : Array.Empty<(ulong, ulong)>(),
@@ -192,6 +226,9 @@ public sealed record MethodReport
             CodeNote = CodeNoteFor(method, code, foundBy == MethodFoundBy.InstructionPointer ? address : null),
             IL = il,
             ILNote = ilNote,
+            ModuleIL = moduleIL,
+            ILCheck = check,
+            ILCheckNote = checkNote,
             ILToNative = [.. map.Select(static e => new ILToNative(
                 e.ILOffset >= 0 ? e.ILOffset : null,
                 e.ILOffset switch
@@ -362,14 +399,42 @@ public enum CodeRegionKind
     Cold,
 }
 
-/// <summary>A method's IL, as its module defines it.</summary>
+/// <summary>A method's IL: the IL the runtime compiles for it, which is its module's unless a profiler replaced it.</summary>
 public sealed record MethodIL
 {
     /// <summary>
     /// Where the IL was read: the dump, or, when the dump lacks that memory, the same build of the module found
-    /// elsewhere. IL the program replaced while it ran, such as by a profiler, is only in the dump.
+    /// elsewhere. IL a profiler gave the method is only in the dump.
     /// </summary>
     public required ModuleFileSource Source { get; init; }
+
+    /// <summary>
+    /// Whose IL this is: the module's own, or a body a profiler gave the method while the program ran; null, with
+    /// <see cref="OriginNote"/> saying why, when the dump does not tell, and the IL is the module's.
+    /// </summary>
+    public required MethodILOrigin? Origin { get; init; }
+
+    /// <summary>
+    /// What <see cref="Origin"/> leaves open: why it is null; that the IL of a module emitted while the program ran is
+    /// kept where a profiler's body would be; that a ReJIT version compiles the module's IL, as the profiler gave it none
+    /// of its own; or why the IL the module defines is not given beside a profiler's. Null when nothing is open.
+    /// </summary>
+    public required string? OriginNote { get; init; }
+
+    /// <summary>The ReJIT version the IL belongs to, when <see cref="Origin"/> is <see cref="MethodILOrigin.Rejit"/>; null otherwise.</summary>
+    public required int? RejitId { get; init; }
+
+    /// <summary>
+    /// Whether the module's metadata changed while the program ran, as profilers do to add the references and strings
+    /// their IL uses, and whether the names here come from the changed metadata; null when the dump does not tell.
+    /// </summary>
+    public required MetadataChange? MetadataChange { get; init; }
+
+    /// <summary>
+    /// Why the names come from the module's own metadata although the runtime's copy may differ: why that copy could not
+    /// be read, or why whether it changed is not known; null otherwise.
+    /// </summary>
+    public required string? MetadataNote { get; init; }
 
     /// <summary>Where the IL code starts in the process, after its header.</summary>
     public required string Address { get; init; }
@@ -406,6 +471,43 @@ public sealed record MethodIL
 
     /// <summary>The local variables, by index; empty when the method has none or their signature could not be read.</summary>
     public required IReadOnlyList<LocalVariable> Locals { get; init; }
+}
+
+/// <summary>Whose IL a method runs.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<MethodILOrigin>))]
+public enum MethodILOrigin
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The module's own IL, at the method's RVA.</summary>
+    Module,
+
+    /// <summary>A body a profiler gave the method with <c>ICorProfilerInfo::SetILFunctionBody</c> before it was compiled.</summary>
+    Profiler,
+
+    /// <summary>A body a profiler gave a new version of the method with ReJIT, after it had been compiled.</summary>
+    Rejit,
+}
+
+/// <summary>Whether a module's metadata changed while the program ran.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<MetadataChange>))]
+public enum MetadataChange
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The runtime still uses the metadata of the module's file.</summary>
+    Unchanged,
+
+    /// <summary>The metadata changed and was read from the dump, so tokens added at run time have names.</summary>
+    Read,
+
+    /// <summary>
+    /// The metadata changed but could not be read from the dump, so names come from the module's file and tokens
+    /// added at run time stay tokens.
+    /// </summary>
+    Unread,
 }
 
 /// <summary>One IL instruction.</summary>

@@ -258,7 +258,7 @@ public sealed class EngineServer : IDisposable
                     await _rpc.WriteResultAsync(id, await AnalyzeAsync(id, JsonRpc.ReadParams(parameters, EngineJsonContext.Default.AnalyzeRequest), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.AnalysisReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Modules:
-                    await _rpc.WriteResultAsync(id, ListModules(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ModulesRequest)), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, ListModules(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ModulesRequest), cancellationToken), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Extract:
                     await _rpc.WriteResultAsync(id, ExtractModules(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ExtractRequest), cancellationToken), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
@@ -1020,6 +1020,7 @@ public sealed class EngineServer : IDisposable
             RuleIds = request.Rules is { } rules ? rules.Select(r => r.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal) : null,
             MaxCost = request.MaxCost,
             TimeLimit = request.TimeLimitSeconds is { } limit ? TimeSpan.FromSeconds(limit) : null,
+            StatedTimeLimit = request.StatedTimeLimitSeconds is { } stated && stated > 0 && stated <= AnalysisOptions.MaxTimeLimit.TotalSeconds ? TimeSpan.FromSeconds(stated) : null,
         };
 
         IEnumerable<AnalysisUpdate> updates;
@@ -1081,10 +1082,28 @@ public sealed class EngineServer : IDisposable
         return report ?? throw new InvalidOperationException("The analysis ended without a report.");
     }
 
-    private ModuleReport ListModules(ModulesRequest request)
+    private ModuleReport ListModules(ModulesRequest request, CancellationToken cancellationToken)
     {
         var extractor = new ModuleExtractor(SessionOrFail());
-        return extractor.Report(extractor.Select(request.Names), []);
+        IReadOnlyList<DumpModule> selected = Select(extractor, request.Names, request.ImageBases);
+        return extractor.Report(selected, [], request.Image ? [.. extractor.ReadImages(selected, cancellationToken)] : []);
+    }
+
+    /// <summary>The modules chosen by name or by address; both together are refused.</summary>
+    private static IReadOnlyList<DumpModule> Select(ModuleExtractor extractor, IReadOnlyList<string> names, IReadOnlyList<string> imageBases)
+    {
+        if (imageBases.Count == 0)
+        {
+            return extractor.Select(names);
+        }
+
+        if (names.Count > 0)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, "Give names or imageBases, not both."));
+        }
+
+        return extractor.SelectAt(imageBases, out string? unknown)
+            ?? throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, $"No module is loaded at {unknown}.", "Give each module's imageBase as the module report lists it."));
     }
 
     private ModuleReport ExtractModules(ExtractRequest request, CancellationToken cancellationToken)
@@ -1101,20 +1120,7 @@ public sealed class EngineServer : IDisposable
         }
 
         var extractor = new ModuleExtractor(session);
-        IReadOnlyList<DumpModule> selected;
-        if (request.ImageBases.Count == 0)
-        {
-            selected = extractor.Select(request.Names);
-        }
-        else if (request.Names.Count > 0)
-        {
-            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, "Give names or imageBases, not both."));
-        }
-        else
-        {
-            selected = extractor.SelectAt(request.ImageBases, out string? unknown)
-                ?? throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, $"No module is loaded at {unknown}.", "Give each module's imageBase as the module report lists it."));
-        }
+        IReadOnlyList<DumpModule> selected = Select(extractor, request.Names, request.ImageBases);
 
         try
         {

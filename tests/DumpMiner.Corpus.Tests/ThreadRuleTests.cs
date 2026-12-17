@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 using AnalysisSubject = DumpMiner.Analysis.Subject;
@@ -253,6 +254,21 @@ public sealed class ThreadRuleTests
                 Assert.Equal(facts["caller"]!.GetValue<string>(), fatal.Caller?.Name);
                 Assert.Equal(facts["nativeMethod"]!.GetValue<string>(), fatal.NativeMethod?.Name);
                 Assert.Contains(AnalysisSubject.Method(facts["caller"]!.GetValue<string>()), finding.Subjects);
+                if (linux)
+                {
+                    // The kernel's signal information names the address memset wrote, and the signal frame where it faulted.
+                    CrashEvidence signal = Assert.Single(cited.OfType<CrashEvidence>());
+                    Assert.Equal((1, facts["faultAddress"]!.GetValue<string>()), (signal.SignalCode, signal.FaultAddress));
+                    Assert.NotNull(fatal.FaultLocation);
+                    NativeCodeLocation fault = fatal.FaultLocation;
+                    Assert.Equal((facts["faultModule"]!.GetValue<string>(), false), (fault.Module, fault.InRuntime));
+                    Assert.Null(fatal.DuringGarbageCollection);
+                    Assert.Equal("Thread {0} ended the process with {1}, in {2}, which {3} called through {4}.", finding.Message.Template);
+                    Assert.Equal(
+                        $"Thread {thread} ended the process with signal 11 (SIGSEGV, an access to memory it may not touch), accessing address 0x0, a null pointer, in native code at {fault}, which {facts["caller"]!.GetValue<string>()} called through {facts["nativeMethod"]!.GetValue<string>()}.",
+                        finding.Message.Text);
+                }
+
                 break;
         }
 
@@ -314,6 +330,36 @@ public sealed class ThreadRuleTests
         }
     }
 
+    // glibc records a message only when it aborts for a reason of its own, such as a double free it finds; no scenario
+    // makes it abort, and Environment.FailFast's abort leaves none, so every dump must show none, which also shows that
+    // the variable is found where the C library keeps it.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_C_library_records_no_abort_message_where_it_did_not_abort(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "linux")
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        ModuleInfo? libc = session.Target.EnumerateModules().FirstOrDefault(m => Path.GetFileName(m.FileName) == "libc.so.6");
+        if (libc is null)
+        {
+            // Another C library, such as musl, which records no message.
+            return;
+        }
+
+        NativeModule? module = session.NativeModules.Find(libc.ImageBase);
+        Assert.NotNull(module);
+        ulong? variable = ExportTable.FindElfObject(module, "__abort_msg");
+        Assert.NotNull(variable);
+        Assert.InRange(variable.Value, module.Base, module.End - 8);
+        Assert.Null(ExportTable.FindElfObject(module, "memset"));
+        Assert.Null(new CrashSite(session, HeapState.Of(session.Summary)).AbortMessage());
+    }
+
     // A Windows minidump's exception record can be written at the first chance to handle the exception, so a native crash
     // it names is reported as what the dump was written for, never as the end of the process. Linux cores record a
     // signal instead, so the record is given to the state here, on the thread that crashed.
@@ -339,9 +385,9 @@ public sealed class ThreadRuleTests
         RuleResult result = rule.Evaluate(new RuleContext(state, rule.Descriptor), TestContext.Current.CancellationToken);
 
         Finding finding = Assert.Single(Assert.IsType<Detected>(result.Value).Findings);
-        Assert.Equal("The dump was written for {1} on thread {0}, in native code that {2} called through {3}.", finding.Message.Template);
+        Assert.Equal("The dump was written for {1} on thread {0}, in {2}, which {3} called through {4}.", finding.Message.Template);
         Assert.Equal(
-            $"The dump was written for exception 0xc0000005 (an access violation) on thread {threadId}, in native code that {corpusCase.Facts["caller"]!.GetValue<string>()} called through {corpusCase.Facts["nativeMethod"]!.GetValue<string>()}.",
+            $"The dump was written for exception 0xc0000005 (an access violation) on thread {threadId}, in native code, which {corpusCase.Facts["caller"]!.GetValue<string>()} called through {corpusCase.Facts["nativeMethod"]!.GetValue<string>()}.",
             finding.Message.Text);
         Assert.Equal(Confidence.Medium, finding.Confidence);
         Assert.Equal("A tool can write a dump when an exception is raised, before native code that handles it runs, so the process may have gone on.", finding.Doubt);

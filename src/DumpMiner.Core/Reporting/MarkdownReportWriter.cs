@@ -112,6 +112,12 @@ public static class MarkdownReportWriter
                     writer.WriteLine($"Thrown on thread {Thread(thread)}.");
                 }
 
+                if (exception.CaughtBy is { } caught)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine(string.Create(Invariant, $"Caught by `catch ({Escape(caught.CatchType)})` in {Escape(caught.Method)}: the exception passed through IL_{caught.PassedAt:x4}, inside the try block from IL_{caught.TryOffset:x4} up to IL_{caught.TryOffset + caught.TryLength:x4}, and the thread runs IL_{caught.RunsAt:x4}, inside the handler from IL_{caught.HandlerOffset:x4} up to IL_{caught.HandlerOffset + caught.HandlerLength:x4}{(caught.Source is { } source ? $", {Escape(source.File)}:{source.Line}" : "")}."));
+                }
+
                 for (ExceptionDetail? detail = exception.Exception; detail is not null; detail = detail.InnerException)
                 {
                     string header = string.Create(Invariant, $"{detail.Type}: {detail.Message ?? "(no message)"} (HRESULT 0x{detail.HResult:x8})");
@@ -193,6 +199,23 @@ public static class MarkdownReportWriter
                 if (fatal.Message is { } message)
                 {
                     WriteCode([$"Message: {message}"], writer);
+                }
+
+                if (fatal.FaultLocation is { } fault)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine($"Faulted at: {Escape(fault.ToString())}{(fault.ToString() == fault.Address ? string.Empty : $" ({fault.Address})")}{(fault.InRuntime ? ", in the .NET runtime's own code" : string.Empty)}.");
+                }
+
+                if (fatal.DuringGarbageCollection == true)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine("A garbage collection was in progress when the dump was written.");
+                }
+
+                if (fatal.AbortMessage is { } abort)
+                {
+                    WriteCode([$"C library message: {abort}"], writer);
                 }
 
                 break;

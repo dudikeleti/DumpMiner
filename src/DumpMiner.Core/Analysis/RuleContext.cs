@@ -89,6 +89,12 @@ public sealed class RuleContext
     internal HeapGraph Heap => _state.Heap;
 
     /// <summary>
+    /// Whether a rule of a lower cost may still use <see cref="Heap"/>: the analysis runs rules of cost
+    /// <see cref="RuleCost.Heap"/>, which build it anyway, and the dump holds the heap's objects.
+    /// </summary>
+    internal bool MayMarkHeap => _state.MaxCost >= RuleCost.Heap && HeapState.Shortfall(HeapAccess.Objects) is null;
+
+    /// <summary>
     /// The heap's objects of the kinds rules look up by instance, reachable or not, found on first use in one pass over the
     /// heap and shared by all rules. Only rules of cost <see cref="RuleCost.Heap"/> should use it.
     /// </summary>

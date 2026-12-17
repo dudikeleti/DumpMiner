@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Reflection;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 using ClrGeneration = Microsoft.Diagnostics.Runtime.Generation;
@@ -20,6 +21,8 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
 
     private readonly IDataReader _memory = heap.Runtime.DataTarget.DataReader;
     private readonly Dictionary<ClrType, EnumValues?> _enums = [];
+    private readonly Dictionary<ClrType, bool> _definitions = [];
+    private readonly Dictionary<ClrType, long> _extents = [];
 
     /// <summary>
     /// The object that starts at <paramref name="address"/>, its type and its segment; null when none does, as for an
@@ -94,7 +97,9 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     public List<ObjectField> Fields(ClrType type, ulong address, bool interior, List<int>? sizes = null, List<InlineStruct>? structs = null)
     {
         List<ObjectField> fields = [];
-        AddFields(fields, sizes, structs, type, address, interior, start: address, prefix: string.Empty, depth: 0);
+        // An object's fields end where the object does; a struct's end is not known here.
+        ulong limit = !interior && heap.GetObject(address) is { Size: > 0 and var size } ? address + size - (ulong)_memory.PointerSize : ulong.MaxValue;
+        AddFields(fields, sizes, structs, type, address, interior, start: address, limit, prefix: string.Empty, depth: 0);
         return fields;
     }
 
@@ -146,7 +151,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             items.Add(Element(kind, elementType, index, address, checkTarget: elementType is null));
         }
 
-        return new ArrayElements(elementType?.Name, length, page.Skip, page.Truncated, items);
+        return new ArrayElements(elementType?.Name, length, page.Skip, page.Truncated, items) { ElementMethodTable = MethodTableOf(elementType) };
     }
 
     /// <summary>
@@ -185,7 +190,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 StructNote.NoFields => [],
                 _ => null,
             };
-            return new ArrayElement { Index = index, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null, Fields = fields, StructNote = note };
+            return new ArrayElement { Index = index, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = address == 0 ? null : Hex.Address(address), ObjectType = null, Fields = fields, StructNote = note };
         }
 
         (string? value, string? member) = address == 0 ? (null, null) : Value(kind, elementType, address);
@@ -195,9 +200,12 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     // declaredBy: for the fields of a struct held inline, the type that declares the field holding the struct, when the
     // object has another field of its name.
     // storedPrefix: prefix with the names of the struct fields as their metadata stores them.
-    private void AddFields(List<ObjectField> fields, List<int>? sizes, List<InlineStruct>? structs, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth, string? declaredBy = null, string? storedPrefix = null)
+    // limit: the address the type's fields end by, ulong.MaxValue when that is not known.
+    private void AddFields(List<ObjectField> fields, List<int>? sizes, List<InlineStruct>? structs, ClrType type, ulong address, bool interior, ulong start, ulong limit, string prefix, int depth, string? declaredBy = null, string? storedPrefix = null)
     {
         storedPrefix ??= prefix;
+        // Unless the type lays its fields out explicitly, they lie one after another: a field ends by the next one's start.
+        ulong[] starts = (type.TypeAttributes & TypeAttributes.ExplicitLayout) != 0 ? [] : [.. type.Fields.Select(f => f.GetAddress(address, interior)).Order()];
         // A field can hide a base type's field of the same name; then both say which type declares them, and so do the
         // fields of a struct either holds. A struct has no base type, so only an object's own fields can.
         HashSet<string>? hidden = interior ? null : HiddenNames(type);
@@ -227,19 +235,25 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             {
                 // A struct is listed as its fields; one nested too deep, of a type the dump does not describe, or without
                 // fields appears whole, with why.
-                StructNote? note = fieldType is null ? StructNote.TypeNotDescribed
-                    : fieldType.Fields.Length == 0 ? FieldlessNote(fieldType)
+                // ClrMD's type for the field describes it only when it is not a generic definition laid out otherwise and its
+                // fields fit the bytes the field has: the type it gives can be another instantiation than the field's.
+                ulong room = RoomOf(at, starts, limit);
+                bool described = fieldType is not null && !IsOtherLayout(fieldType) && (room == ulong.MaxValue || Extent(fieldType) <= (long)(room - at));
+                StructNote? note = !described ? StructNote.TypeNotDescribed
+                    : fieldType!.Fields.Length == 0 ? FieldlessNote(fieldType)
                     : depth >= MaxStructDepth ? StructNote.TooDeep
                     : null;
                 if (note is null)
                 {
                     ClrType? declared = IsGeneric(field.ContainingType) || IsGeneric(fieldType) ? null : fieldType;
                     structs?.Add(new InlineStruct { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.Name, TypeMethodTable = MethodTableOf(declared), TypeModule = ClrMapping.FileName(fieldType!.Module?.Name), Offset = offset, Token = token, Address = Hex.Address(at) });
-                    AddFields(fields, sizes, structs, fieldType!, at, interior: true, start, name + ".", depth + 1, declaringType, storedName + ".");
+                    AddFields(fields, sizes, structs, fieldType!, at, interior: true, start, room, name + ".", depth + 1, declaringType, storedName + ".");
                 }
                 else
                 {
-                    fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = fieldType?.Name, TypeMethodTable = MethodTableOf(fieldType), Offset = offset, Token = token, Kind = ObjectValueKind.Struct, StructNote = note, Value = null, EnumMember = null, Address = null, ObjectType = null });
+                    // A type that does not describe the field is not given.
+                    ClrType? declared = described ? fieldType : null;
+                    fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.Name, TypeMethodTable = MethodTableOf(declared), Offset = offset, Token = token, Kind = ObjectValueKind.Struct, StructNote = note, Value = null, EnumMember = null, Address = null, ObjectType = null });
                     sizes?.Add(note == StructNote.NoFields ? EmptyStruct : 0);
                 }
             }
@@ -251,6 +265,80 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             }
         }
     }
+
+    /// <summary>Where the field at <paramref name="at"/> ends by: the next field's start, or the limit after the last one.</summary>
+    private static ulong RoomOf(ulong at, ulong[] starts, ulong limit)
+    {
+        foreach (ulong next in starts)
+        {
+            if (next > at)
+            {
+                return Math.Min(next, limit);
+            }
+        }
+
+        return limit;
+    }
+
+    /// <summary>
+    /// How many bytes a struct's fields span, from its first byte to the end of its last field, as its type lays them
+    /// out. A struct it holds of a generic definition laid out otherwise counts one byte: that layout is not the field's.
+    /// </summary>
+    private long Extent(ClrType type)
+    {
+        if (_extents.TryGetValue(type, out long extent))
+        {
+            return extent;
+        }
+
+        // A type that holds itself, which only a wrong type can, ends where its fields start.
+        _extents[type] = 0;
+        foreach (ClrInstanceField field in type.Fields)
+        {
+            long size = IsReference(field.ElementType) ? _memory.PointerSize
+                : field.ElementType == ClrElementType.Struct && field.Type is { IsEnum: false } inner ? (IsOtherLayout(inner) ? 1 : Extent(inner))
+                : SizeOf(ValueKind(field.ElementType, field.Type));
+            extent = Math.Max(extent, field.Offset + size);
+        }
+
+        _extents[type] = extent;
+        return extent;
+    }
+
+    /// <summary>
+    /// Whether ClrMD gives a struct field its type's generic definition, the method table the module maps the type's
+    /// token to, laid out otherwise than the field's instantiation. It gives the definition when the runtime records only
+    /// that for the field, as for a <c>Nullable&lt;NumberStyles&gt;</c> field of a closure or the <c>Vector64&lt;byte&gt;</c>
+    /// halves of a <c>Vector128&lt;byte&gt;</c>. The definition lays a field of a type parameter out as a reference, so
+    /// one with such a field, or with a struct laid out otherwise, does not give the instantiation's offsets and sizes;
+    /// one whose fields all have types of their own, as <c>Vector64&lt;T&gt;</c>'s one <c>ulong</c>, gives every
+    /// instantiation's.
+    /// </summary>
+    internal bool IsOtherLayout(ClrType type)
+    {
+        if (_definitions.TryGetValue(type, out bool other))
+        {
+            return other;
+        }
+
+        // A type that holds itself, which only a wrong type can, is laid out otherwise.
+        _definitions[type] = true;
+        other = type is { MethodTable: not 0, Module: { } module }
+            && type.EnumerateGenericParameters().Any()
+            && module.EnumerateTypeDefToMethodTableMap().FirstOrDefault(p => p.Token == type.MetadataToken).MethodTable == type.MethodTable
+            && type.Fields.Any(DependsOnTypeArguments);
+        _definitions[type] = other;
+        return other;
+    }
+
+    /// <summary>
+    /// Whether a generic definition's field lies otherwise in some instantiation: a type parameter, which ClrMD gives as a
+    /// class without a method table, or a struct laid out otherwise. A reference, a primitive or a pointer has one size.
+    /// </summary>
+    private bool DependsOnTypeArguments(ClrInstanceField field) =>
+        IsReference(field.ElementType) ? field.ElementType == ClrElementType.Class && field.Type is not { MethodTable: not 0 }
+        : field.ElementType == ClrElementType.Struct ? field.Type is not { MethodTable: not 0 } inner || (!inner.IsEnum && IsOtherLayout(inner))
+        : field.ElementType is ClrElementType.Var or ClrElementType.MVar;
 
     /// <summary>
     /// Why a struct type that lists no fields shows none: it has none, or, without a method table, the runtime never

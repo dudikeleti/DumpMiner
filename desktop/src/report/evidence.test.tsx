@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AnalysisReport } from '../host/protocol';
+import type { AnalysisReport, Finding } from '../host/protocol';
 import golden from '../../../tests/golden/1.0/analysis-report.json';
 import { setExpert } from '../app/expert';
-import { EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
+import { BrokenIL, EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
 import { textOf } from '../testing/text';
 
 type Evidence = AnalysisReport['evidence'][string];
@@ -61,6 +61,54 @@ describe('EvidenceBody', () => {
         expect(text).toContain('Thread 5 waits for it.');
         expect(text).toContain('Lock on Account 0x7f2000, held by no live thread');
         expect(text).toContain('No thread waits for it.');
+    });
+});
+
+describe('a caught exception', () => {
+    afterEach(() => setExpert(false));
+    const exception = evidence('E6') as Extract<Evidence, { kind: 'exception' }>;
+    const caught = {
+        ...exception,
+        caughtBy: {
+            method: 'Shop.Ledger.TryTransfer',
+            methodDesc: '0x7f5a0c3b1f28',
+            catchType: 'System.InvalidOperationException',
+            passedAt: 0x0,
+            tryOffset: 0x0,
+            tryLength: 0x9,
+            handlerOffset: 0x9,
+            handlerLength: 0x15,
+            runsAt: 0x10,
+            source: { file: '/src/Shop/Ledger.cs', line: 57, column: 13 },
+            sourceNote: null,
+        },
+    } satisfies Evidence;
+
+    it('says where it was caught: the catch, the method, and the line of the catch block the thread runs, with no IL in the plain view', () => {
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={caught} />));
+        expect(text).toContain(
+            'Where it was caughtBy the catch for InvalidOperationException in Ledger.TryTransfer: the exception came out of a call inside its try block, and the thread runs the catch block, at line 57 of Ledger.cs.',
+        );
+        expect(text).not.toContain('IL_');
+        expect(text).not.toContain('dumpil');
+    });
+
+    it('gives the clause as the IL stores it in the expert view, and says why a line is not known', () => {
+        setExpert(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={caught} />));
+        expect(text).toContain('/src/Shop/Ledger.cs');
+        expect(text).toContain(
+            'The exception passed through IL_0000, in the try block from IL_0000 up to IL_0009; the thread runs IL_0010, in the handler from IL_0009 up to IL_001e. ' +
+                "Both offsets are where the method's IL-to-native map starts a statement, so the call the exception came out of, and the instruction the thread runs, can come a few bytes after them.",
+        );
+        expect(text).toContain('for the method that caught it:dumpil 0x7f5a0c3b1f28ehinfo 0x7f5a0c3b1f28');
+        setExpert(false);
+        const unknown = { ...caught, caughtBy: { ...caught.caughtBy, source: null, sourceNote: 'pdb-not-found' as const } };
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={unknown} />))).toContain('runs the catch block, with no source line: the PDB of its module');
+    });
+
+    it('says nothing of a catch when the dump does not show the exception caught', () => {
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={exception} />))).not.toContain('caught');
     });
 });
 
@@ -137,6 +185,9 @@ describe('a fatal error', () => {
         message: null,
         nativeMethod: null,
         caller: null,
+        faultLocation: null,
+        duringGarbageCollection: null,
+        abortMessage: null,
         ...fields,
     });
 
@@ -178,6 +229,51 @@ describe('a fatal error', () => {
         expect(native).toContain('Called native codePixels.ClearThroughPixels.Memset');
     });
 
+    it('names where native code faulted, a garbage collection in progress and the C library message', () => {
+        const runtime = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={fatal({
+                        error: 'native-crash',
+                        faultLocation: {
+                            address: '0x7f22160a706d',
+                            module: 'libcoreclr.so',
+                            function: null,
+                            offset: 0x4a706d,
+                            inRuntime: true,
+                            symbolFrom: null,
+                        },
+                        duringGarbageCollection: true,
+                    })}
+                />,
+            ),
+        );
+        expect(runtime).toContain("Where it faultedlibcoreclr.so+0x4a706d, in the .NET runtime's own code");
+        expect(runtime).toContain('Garbage collectionIn progress when the dump was written');
+        const library = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={fatal({
+                        error: 'native-crash',
+                        faultLocation: {
+                            address: '0x7fe505ffc19d',
+                            module: 'libcrash.so',
+                            function: 'write_record',
+                            offset: 4,
+                            inRuntime: false,
+                            symbolFrom: 'debug-file',
+                        },
+                        abortMessage: 'free(): double free detected in tcache 2',
+                    })}
+                />,
+            ),
+        );
+        expect(library).toContain('Where it faultedlibcrash.so!write_record+0x4');
+        expect(library).not.toContain("runtime's own code");
+        expect(library).not.toContain('Garbage collection');
+        expect(library).toContain('C library messagefree(): double free detected in tcache 2');
+    });
+
     it('says when a later version names an error this one does not know', () => {
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'out-of-stack-space' as 'stack-overflow' })} />))).toContain(
             'A fatal error this version of DumpMiner does not name',
@@ -190,10 +286,12 @@ describe('a counter', () => {
 
     it('shows its value only when its title does not say it, and never its machine name', () => {
         expect(hasBody(counter)).toBe(true);
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toBe('64.0 MiB');
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toBe('64.0\u00a0MiB');
+        // As the engine writes it, with a plain space before the unit.
         const said = { ...counter, title: '64.0 MiB in Shop.Cache' };
         expect(hasBody(said)).toBe(false);
         expect(renderToStaticMarkup(<EvidenceBody evidence={said} />)).toBe('');
+        expect(hasBody({ ...counter, title: '64.0\u00a0MiB in Shop.Cache' })).toBe(false);
     });
 
     it('takes its value as said only as a whole number of the title, not as part of another', () => {
@@ -298,13 +396,27 @@ describe('a crash', () => {
     afterEach(() => setExpert(false));
     const crash = { kind: 'crash', title: 'SIGSEGV on thread 0xa4b', osThreadId: 0xa4b, signal: 11, exceptionCode: null, unhandled: null } as Evidence;
 
+    it('leaves the signal, the address and the thread to its title, and says what ended the process', () => {
+        const fault = { ...crash, signalCode: 1, faultAddress: '0xc', faultAccess: null, instructionAddress: null } as Evidence;
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fault} />));
+        expect(text).toBe('No .NET exception was thrown for it: the signal ended the process.');
+        const abort = { ...crash, signal: 6 } as Evidence;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={abort} />))).toBe('The signal ended the process.');
+        const write = { ...crash, signal: null, exceptionCode: '0xc0000005', faultAddress: '0x10', faultAccess: 'write' } as Evidence;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={write} />))).toBe('');
+    });
+
     it('gives the commands that show the crashing thread, with the OS thread ID in decimal as setthread takes it', () => {
         setExpert(true);
         const markup = renderToStaticMarkup(<EvidenceBody evidence={crash} />);
         expect(markup).toContain('<code>setthread -t 2635</code>');
         expect(markup).toContain('<code>clrstack -f</code>');
-        expect(markup).toContain('<code>pe -nested</code>');
         expect(textOf(markup)).toContain('~~[0xa4b]s');
+        // A fault signal that ended the process threw no .NET exception, so pe has none to print.
+        expect(markup).not.toContain('<code>pe -nested</code>');
+        expect(textOf(markup)).toContain('No SOS command shows the signal');
+        const abort = renderToStaticMarkup(<EvidenceBody evidence={{ ...crash, signal: 6 } as Evidence} />);
+        expect(abort).toContain('<code>pe -nested</code>');
     });
 });
 
@@ -331,7 +443,7 @@ describe("the rest of a finding's evidence", () => {
 
     it('says what the rule counted as a line, with its value where the title lacks it', () => {
         const text = textOf(renderToStaticMarkup(<RestOfFinding report={report} finding={finding('F2')} current="E3" />));
-        expect(text).toContain('64 MB in Shop.Cache: 64.0 MiB.');
+        expect(text).toContain('64 MB in Shop.Cache: 64.0\u00a0MiB.');
         expect(text).not.toContain('retained-bytes');
     });
 });
@@ -346,3 +458,108 @@ describe('lockSos', () => {
         expect(lockSos([])).toEqual([]);
     });
 });
+
+describe('a check of IL', () => {
+    afterEach(() => setExpert(false));
+    const check = (fields: Partial<Extract<Evidence, { kind: 'il-check' }>>): Evidence => ({
+        kind: 'il-check',
+        title: 'The IL of ILProbe.Target.StackUnderflow: 1 problem the runtime meets',
+        method: {
+            name: 'ILProbe.Target.StackUnderflow',
+            signature: 'ILProbe.Target.StackUnderflow(Int32)',
+            module: 'ILProbe.dll',
+            metadataToken: '0x06000005',
+            methodDesc: '0x7f3f1119f038',
+        },
+        origin: 'profiler',
+        rejitId: null,
+        problems: [
+            {
+                offset: 1,
+                effect: 'rejected',
+                code: 'StackUnderflow',
+                message: 'The instruction takes more values than the evaluation stack holds.',
+                found: null,
+                expected: null,
+                token: null,
+                exception: 'System.InvalidProgramException',
+            },
+        ],
+        unverifiable: 0,
+        limits: null,
+        ...fields,
+    });
+
+    it('says whose IL the method runs and what the runtime does with each problem, where it is', () => {
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={check({})} />));
+        expect(text).toContain('Its ILA profiler gave it, in place of the IL its module defines');
+        expect(text).toContain(
+            'IL_0001Refuses to compile the method: InvalidProgramExceptionThe instruction takes more values than the evaluation stack holds.',
+        );
+        expect(text).not.toContain('dumpil');
+    });
+
+    it('names a ReJIT version, IL that only a verifier objects to, and what was not checked', () => {
+        const text = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={check({ origin: 'rejit', rejitId: 2, problems: [], unverifiable: 3, limits: 'tokens a profiler added could not be read.' })}
+                />,
+            ),
+        );
+        expect(text).toContain('A version a profiler had the runtime compile again (ReJIT version 2)');
+        expect(text).toContain('The runtime meets no problem in it.');
+        expect(text).toContain('3 places are only unverifiable');
+        expect(text).toContain('Not checked: tokens a profiler added could not be read.');
+    });
+
+    it('gives the types on the stack, the code and SOS for a body a profiler gave in the expert view', () => {
+        setExpert(true);
+        const unsafe = check({
+            problems: [
+                {
+                    offset: 1,
+                    effect: 'type-unsafe',
+                    code: 'StackUnexpected',
+                    message: "The instruction needs ref 'string' on the stack but finds Int32.",
+                    found: 'Int32',
+                    expected: "ref 'string'",
+                    token: '0x0a000007',
+                    exception: null,
+                },
+            ],
+        });
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={unsafe} />));
+        expect(text).toContain(
+            "IL_0001Runs it as written, using a value as a type it is notThe instruction needs ref 'string' on the stack but finds Int32.StackUnexpectedInt32ref 'string'0x0a000007",
+        );
+        expect(text).toContain('dumpil 0x7f3f1119f038');
+    });
+
+    it('offers dumpmd, whose IL address names the body, for a ReJIT version in the expert view', () => {
+        setExpert(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={check({ origin: 'rejit', rejitId: 3 })} />));
+        expect(text).toContain('dumpmd 0x7f3f1119f038');
+        expect(text).not.toContain('dumpil');
+    });
+
+    it('leads from a finding that causes another to the IL it found broken, and not to IL only a verifier objects to', () => {
+        const report = {
+            evidence: { E1: check({}), E2: check({ method: { ...methodOf(check({})), name: 'ILProbe.Target.Unsafe' }, problems: [], unverifiable: 2 }) },
+        } as unknown as AnalysisReport;
+        const finding = { evidenceIds: ['E1', 'E2'] } as unknown as Finding;
+        const text = textOf(renderToStaticMarkup(<BrokenIL report={report} finding={finding} />));
+        expect(text).toContain('Read the IL a profiler gave');
+        expect(text).toContain('StackUnderflow');
+        expect(text).not.toContain('Unsafe');
+        expect(renderToStaticMarkup(<BrokenIL report={report} finding={{ evidenceIds: ['E2'] } as unknown as Finding} />)).toBe('');
+    });
+});
+
+function methodOf(evidence: Evidence) {
+    if (evidence.kind !== 'il-check') {
+        throw new Error('not an IL check');
+    }
+
+    return evidence.method;
+}

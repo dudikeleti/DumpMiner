@@ -1,8 +1,9 @@
 # Investigations by a language model
 
 > **Experimental.** Investigations, and Ask AI in the desktop app, which runs
-> the same loop, are a preview. The measured model diagnoses a problem that no
-> rule looks for in about one dump in three; see [Measured results](#measured-results).
+> the same loop, are a preview. On their own, the measured models diagnose a
+> problem that no rule looks for in one dump in five to three in five; see
+> [Measured results](#measured-results).
 > The rules' verdict never depends on the model.
 
 `dumpminer investigate` lets a language model investigate a dump the way an
@@ -379,7 +380,16 @@ GitHub's runners through Ollama (`qwen3.5:9b` by default), in three conditions:
 every rule with 8 calls, rules held out with 8 calls, and rules held out with
 the opening calls alone. It runs weekly and on demand, splits the cases across
 jobs, and writes the scores to the run's summary and the reports and
-investigations to its artifacts.
+investigations to its artifacts. Run by hand, it can measure a model of the
+OpenAI API instead (`provider: openai`, `model:` its model ID), with the
+repository secret `OPENAI_API_KEY`; the run's notices then also give the tokens
+each condition used, from which its cost follows, and it is billed to the key's
+account. `parallel` lowers how many jobs ask the API at once, for a key with low
+rate limits. `conditions` and `cases` keep a paid run small: `cases: comparison`
+investigates only the cases of
+[`corpus/comparison-cases.txt`](../corpus/comparison-cases.txt), one or two of
+each kind of problem, the controls and a trap for each kind, on which models are
+compared.
 
 The measure has limits. The corpus is synthetic, from one OS and runtime, and
 each case is about one problem. Domain names, such as a `Ledger.Transfer` on
@@ -388,23 +398,38 @@ written to show one problem gives them more plainly.
 
 ### Measured results
 
-The scheduled run of 2026-12-13 (`Investigation accuracy`, commit `f247924`,
-`qwen3.5:9b` on the CPUs of GitHub's runners, Linux corpus with .NET 11: 25
-problem cases and 17 control and trap cases). Each share is followed by its
-count and its 95% interval.
+On 2026-12-17 each model investigated the same 37 dumps of the Linux corpus
+with .NET 11, listed in `corpus/comparison-cases.txt` and chosen before any
+result: 25 with a known problem, 10 built to be mistaken for one and 2 with
+none. The rules of each dump's problem were held out and no rule's result was
+shown, so each model investigated on its own, with up to 8 calls
+(`Investigation accuracy` workflow, `cases: comparison`, `conditions:
+held-out`). `qwen3.5:9b` ran through Ollama on the CPUs of GitHub's runners; the
+others through the OpenAI API with their default settings. Each share is
+followed by its count and its 95% interval.
 
-| Condition | `diagnosed` | `topThree` | `wrongDiagnosis` | `overclaim` |
+| Model | `diagnosed` | `topThree` | `wrongDiagnosis` | `overclaim` |
 |---|---|---|---|---|
-| Every rule, 8 calls | 96% (24/25; 80-99%) | 100% (25/25; 87-100%) | 0% (0/25; 0-13%) | 12% (2/17; 3-34%) |
-| Rules held out, 8 calls | 32% (8/25; 17-52%) | 36% (9/25; 20-55%) | 24% (6/25; 12-43%) | 35% (6/17; 17-59%) |
-| Rules held out, opening calls only | 16% (4/25; 6-35%) | 32% (8/25; 17-52%) | 8% (2/25; 2-25%) | 18% (3/17; 6-41%) |
+| `gpt-6.2-sol` | 60% (15/25; 41-77%) | 84% (21/25; 65-94%) | 0% (0/25; 0-13%) | 17% (2/12; 5-45%) |
+| `gpt-6-luna` | 56% (14/25; 37-73%) | 80% (20/25; 61-91%) | 0% (0/25; 0-13%) | 0% (0/12; 0-24%) |
+| `gpt-6.1-terra` | 48% (12/25; 30-66%) | 76% (19/25; 57-88%) | 0% (0/25; 0-13%) | 0% (0/12; 0-24%) |
+| `qwen3.5:9b` | 28% (7/25; 14-48%) | 48% (12/25; 30-66%) | 24% (6/25; 12-43%) | 17% (2/12; 5-45%) |
+| `gpt-5.4-nano` | 20% (5/25; 9-39%) | 40% (10/25; 23-59%) | 12% (3/25; 4-30%) | 25% (3/12; 9-53%) |
 
-With every rule the model mostly repeats the rules' verdict, which is already
-right on the corpus. Held out is the measure of the model's own investigation,
-as for a problem that no rule covers: it finds the problem in about one case in
-three and blames a problem on about one control or trap in three. That is why
-investigations and Ask AI are marked experimental. No larger model has been
-measured yet.
+The intervals of the three strongest models overlap: on 25 dumps their order
+may not hold on others. With the rules' results shown (`all-rules`),
+`qwen3.5:9b` found the problem in 24 of 25 dumps (96%; 80-99%) and blamed none
+on the 12 others: it mostly repeats the rules' verdict, which is already right
+on the corpus, so the hosted models were measured held out only.
+
+Held out is the measure of a model's own investigation, as for a problem that
+no rule covers. The three larger hosted models find the problem in about one
+dump in two, name it among their first three in about four of five, and named
+no wrong problem. The two small models find it in one dump in four or five,
+and `qwen3.5:9b` named a wrong problem in 6 of 25. That is why investigations
+and Ask AI are marked experimental. Ask AI's note on how often it is right
+shows the numbers of the model chosen in the settings, and compares every
+measured model.
 
 ## In .NET
 

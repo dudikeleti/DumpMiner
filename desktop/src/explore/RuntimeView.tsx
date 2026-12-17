@@ -6,10 +6,10 @@ import { Answered } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
 import { useSize } from './HeapParts';
-import { ObjectLink, PlaceLink } from './links';
+import { MethodTableLink, ObjectLink, PlaceLink } from './links';
 import { structWords } from './ObjectView';
 import { codePlace, runtimeTypePlace, threadPlace, typePlace } from './places';
-import { Breakable } from '../report/Breakable';
+import { Breakable, Words } from '../report/Breakable';
 
 type RuntimeType = NonNullable<RuntimeReport['type']>;
 type Domain = NonNullable<RuntimeReport['domains']>[number];
@@ -131,6 +131,7 @@ function DomainPart({ domain }: { domain: Domain }) {
 
 function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
     const size = useSize();
+    const expert = useExpert();
     if (heaps.length === 0) {
         return <p className="small mute">No heap.</p>;
     }
@@ -144,8 +145,17 @@ function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
                     <tr>
                         <th scope="col">Kind</th>
                         <th scope="col">Heaps</th>
-                        <th scope="col">Size</th>
-                        <th scope="col">In the dump</th>
+                        {/* SOS's eeheap -loader calls what the dump holds the heaps' Size, so the span they reserve is named apart. */}
+                        <th scope="col">Reserved</th>
+                        <th scope="col">
+                            In the dump
+                            {expert && (
+                                <span className="small mute">
+                                    {' '}
+                                    (<span className="nowrap">eeheap -loader&apos;s</span> Size)
+                                </span>
+                            )}
+                        </th>
                     </tr>
                 </thead>
                 <tbody>
@@ -153,7 +163,9 @@ function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
                         const ofKind = heaps.filter((h) => h.kind === kind);
                         return (
                             <tr key={kind}>
-                                <th scope="row">{HEAP_KINDS[kind]}</th>
+                                <th scope="row">
+                                    <Words text={HEAP_KINDS[kind]} />
+                                </th>
                                 <td>{count(ofKind.length)}</td>
                                 <td className="nowrap">{size(sum(ofKind, (h) => h.size))}</td>
                                 <td className="nowrap">{size(sum(ofKind, (h) => h.inDumpBytes))}</td>
@@ -206,8 +218,10 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
     const expert = useExpert();
     return (
         <>
+            {/* Expert reaches this view from a method table's address, as dumpmt: the heading names what it opened. */}
             <h2 id="runtime-type" tabIndex={-1}>
-                What the runtime keeps of <span className="mono">{type.name}</span>
+                {expert ? 'Method table of ' : 'What the runtime keeps of '}
+                <span className="mono">{type.name}</span>
             </h2>
             <p className="small">
                 The runtime describes each type it loaded in a method table: its size, its methods&apos; slots, the interfaces it implements and where its
@@ -245,7 +259,12 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
                             <PlaceLink to={runtimeTypePlace(type.parent.methodTable)} mono>
                                 {type.parent.name}
                             </PlaceLink>
-                            {expert && <span className="small mute mono"> · parent method table {type.parent.methodTable}</span>}
+                            {expert && (
+                                <span className="small mute">
+                                    {' · parent method table '}
+                                    <MethodTableLink methodTable={type.parent.methodTable} />
+                                </span>
+                            )}
                         </>
                     )}
                 </dd>

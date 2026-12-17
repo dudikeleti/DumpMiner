@@ -8,6 +8,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
@@ -58,6 +59,7 @@ public static class MemoryComposition
         var stopwatch = Stopwatch.StartNew();
         var composer = new Composer(map, target, runtime, HeapState.Of(summary), cancellationToken);
         (IReadOnlyList<MemoryCategoryNode> categories, IReadOnlyList<NativeBlock>? unclaimed, long walkMs) = composer.Compose(options.MeasureFreeSpace);
+        MemoryTotals totals = composer.Totals;
         var report = new MemoryReport
         {
             SchemaVersion = MemoryReport.CurrentSchemaVersion,
@@ -67,9 +69,10 @@ public static class MemoryComposition
             ReasonCode = composer.Reason,
             Note = composer.Note,
             Source = composer.Source,
-            Totals = composer.Totals,
+            Totals = totals,
             ProcessCounters = map?.Counters,
             Categories = categories,
+            NativeShare = unclaimed is not null && totals.PrivateBytes is { } privateBytes ? NativeMemoryRule.ShareOf(unclaimed, privateBytes, composer.Source) : null,
             Timing = new MemoryTiming { TotalMs = stopwatch.ElapsedMilliseconds, HeapWalkMs = walkMs },
         };
         return (report, unclaimed);
@@ -457,29 +460,7 @@ public static class MemoryComposition
         private IEnumerable<AddressRange> MachOImageRanges() =>
             [.. _machOImages.SelectMany(static i => i.Segments), .. _sharedCache is { } cache ? [cache] : Array.Empty<AddressRange>()];
 
-        private MapRegion? RegionAt(ulong address)
-        {
-            IReadOnlyList<MapRegion> regions = _map!.Regions;
-            int low = 0, high = regions.Count - 1;
-            while (low <= high)
-            {
-                int middle = low + ((high - low) / 2);
-                if (address < regions[middle].Range.Start)
-                {
-                    high = middle - 1;
-                }
-                else if (address >= regions[middle].Range.End)
-                {
-                    low = middle + 1;
-                }
-                else
-                {
-                    return regions[middle].Committed ? regions[middle] : null;
-                }
-            }
-
-            return null;
-        }
+        private MapRegion? RegionAt(ulong address) => _map!.RegionAt(address);
 
         private IEnumerable<MapRegion> Committed(RegionBacking? backing) =>
             _map?.Source is null or MemoryMapKind.MinidumpSavedMemory ? [] : _map.Regions.Where(r => r.Committed && (backing is null || r.Backing == backing));

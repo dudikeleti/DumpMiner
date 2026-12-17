@@ -94,6 +94,7 @@
       "name": "retained-bytes",
       "value": 67108864,
       "unit": "bytes",
+      "exactTitle": null,
       "objects": null
     },
     "E5": {
@@ -150,7 +151,8 @@
           "frameCountIsLowerBound": false,
           "innerException": null
         }
-      }
+      },
+      "caughtBy": null
     },
     "E7": {
       "kind": "activity",

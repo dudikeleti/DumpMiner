@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
+using DumpMiner.Rules;
+using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
 namespace DumpMiner.Tests.Corpus;
@@ -109,6 +111,7 @@ public sealed class MemoryCompositionTests
         Assert.NotNull(report.Note);
         Assert.Null(report.Totals.CommittedBytes);
         Assert.Null(Category(report, MemoryCategory.NativeUnclaimed).Bytes);
+        Assert.Null(report.NativeShare);
 
         // The GC's own records still give the generations.
         Assert.NotNull(Category(report, MemoryCategory.Gen0).Bytes);
@@ -129,6 +132,20 @@ public sealed class MemoryCompositionTests
         bool labelled = corpusCase.Expected.Any(static f => f.Problem == "native-memory");
         Assert.Equal(labelled ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome);
         Assert.Equal(labelled ? 1 : 0, report.Findings.Count);
+
+        // The memory report gives the finding's share, which differs from native memory's share of the committed memory.
+        NativeShare share = Measure(corpusCase.DumpPath, corpusCase.OpenOptions).Report.NativeShare!;
+        CounterEvidence[] counters = [.. report.Evidence.Values.OfType<CounterEvidence>()];
+        if (labelled)
+        {
+            Assert.Equal(share.NativeBytes, (ulong)Assert.Single(counters, static c => c.Name == "unclaimed-native-bytes").Value);
+            Assert.Equal(share.Percent, Assert.Single(counters, static c => c.Name == "share-of-private-memory").Value, 0);
+            Assert.Contains(string.Create(CultureInfo.InvariantCulture, $", {share.Percent}% of the process's private memory, "), report.Findings[0].Message.Text, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains(string.Create(CultureInfo.InvariantCulture, $", {share.Percent}% of the "), run.Message, StringComparison.Ordinal);
+        }
     }
 
     [Theory]
@@ -155,6 +172,48 @@ public sealed class MemoryCompositionTests
         {
             Assert.Equal((ulong)bufferBytes, unclaimed.Overlap(new(buffer, buffer + (ulong)bufferBytes), ref cursor));
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Leaked_native_buffers_are_allocations_nothing_points_into(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario == "native-memory-leak", "Only native-memory-leak leaks native memory.");
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "macOS's malloc leaves no header that tells its allocations apart.");
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        IReadOnlyList<NativeBlock> blocks = MemoryComposition.Measure(session.Summary, session.MemoryMap, session.Target, runtime, new MemoryOptions(), TestContext.Current.CancellationToken).Unclaimed!;
+        var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken);
+        NativeAllocationScan scan = NativeMemoryRule.Allocations(runtime, session.MemoryMap!, blocks, o => heap.IsLive(o.Address), TestContext.Current.CancellationToken)!;
+
+        // glibc maps each buffer by itself behind a 16-byte header; a Windows heap reserves each by itself behind a
+        // 64-byte one. Either way each is an allocation of its own, all of one size.
+        (NativeAllocationKind kind, ulong header) = OperatingSystem.IsWindows() ? (NativeAllocationKind.HeapBlock, 0x40UL) : (NativeAllocationKind.MallocMapped, 16UL);
+        long bufferBytes = corpusCase.Facts["bufferBytes"]!.GetValue<long>();
+        HashSet<ulong> buffers = [.. corpusCase.Facts["leakedBuffers"]!.AsArray().Select(b => ulong.Parse(b!.GetValue<string>().AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture) - header)];
+        NativeAllocation[] leaked = [.. scan.Allocations.Where(a => buffers.Contains(a.Range.Start))];
+        Assert.Equal(buffers.Order(), leaked.Select(static a => a.Range.Start));
+        Assert.All(leaked, a => Assert.Equal(kind, a.Kind));
+        Assert.InRange(Assert.Single(leaked.Select(static a => a.Range.Length).Distinct()), (ulong)bufferBytes + header, (ulong)bufferBytes + header + 4096);
+        Assert.True(scan.Complete);
+
+        // Every allocation called lost is a leaked buffer. A word elsewhere can still point into a buffer, as three words
+        // of one value in another native block do on Linux: a scan cannot tell such a word from a pointer, so some
+        // buffers can stay unnamed (up to 2 of 64 in the runs measured, on Linux and Windows).
+        ulong[] lost = [.. scan.Allocations.Where((a, i) => a.HandedOut && scan.References[i].Words == 0).Select(static a => a.Range.Start)];
+        Assert.Subset(buffers, lost.ToHashSet());
+        Assert.InRange(lost.Length, buffers.Count * 3 / 4, buffers.Count);
+
+        // The scenario keeps no live object that points into a buffer; the addresses it boxed to format are garbage.
+        Assert.All(scan.Allocations.Index().Where(a => buffers.Contains(a.Item.Range.Start)), a => Assert.Empty(scan.References[a.Index].Holders));
+
+        Finding finding = Assert.Single(AnalysisRunner.CreateDefault().Analyze(
+            corpusCase.DumpPath,
+            new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0200" } },
+            TestContext.Current.CancellationToken).Findings);
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"{lost.Length} allocations of "), finding.Message.Text, StringComparison.Ordinal);
     }
 
     [Theory]

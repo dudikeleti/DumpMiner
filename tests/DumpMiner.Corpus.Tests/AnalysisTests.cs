@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
+using DumpMiner.Rules;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -37,11 +38,15 @@ public sealed partial class AnalysisTests
             $"{r.RuleId}: {r.Outcome} {r.Message}"));
         Assert.NotNull(report.Timing.FirstVerdictMs);
 
-        // A message names only what its subjects name: the AI layer hides a name the dump writes as a sentence through
-        // the subjects, wherever a message quotes it.
+        // A message names only what its subjects name, and the native function where a crash faulted: the AI layer hides
+        // a name the dump writes as a sentence through the subjects and that function, wherever a message quotes it.
         foreach (Finding finding in report.Findings)
         {
-            string[] names = [.. finding.Subjects.Where(s => s.Kind is SubjectKind.Type or SubjectKind.Method or SubjectKind.Field or SubjectKind.Module).Select(s => s.Id)];
+            string[] names =
+            [
+                .. finding.Subjects.Where(s => s.Kind is SubjectKind.Type or SubjectKind.Method or SubjectKind.Field or SubjectKind.Module).Select(s => s.Id),
+                .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<FatalErrorEvidence>().Select(e => e.FaultLocation?.Function).OfType<string>(),
+            ];
             foreach (Match name in finding.Message.Arguments.SelectMany(a => DottedName().Matches(a.Text)))
             {
                 Assert.True(
@@ -56,6 +61,18 @@ public sealed partial class AnalysisTests
             ulong[] addresses = [.. counter.Objects!.Select(static o => Convert.ToUInt64(o.Address, 16))];
             Assert.Equal(Math.Min(CounterEvidence.MaxObjects, counter.Value), addresses.Length);
             Assert.Equal(addresses.Order().Distinct(), addresses);
+        }
+
+        // A sentence or a title that also states its sizes to the byte says the same with each size rounded as the
+        // report rounds sizes, so the expert view never reads differently from the plain one but in the sizes.
+        IEnumerable<(string? Rounded, string? Exact)> twins =
+        [
+            .. report.Rules.Select(static r => (r.Message, r.ExactMessage)),
+            .. report.Evidence.Values.OfType<CounterEvidence>().Select(static c => ((string?)c.Title, c.ExactTitle)),
+        ];
+        foreach ((string? rounded, string? exact) in twins.Where(static t => t.Exact is not null))
+        {
+            Assert.Equal(rounded, ExactSize().Replace(exact!, static m => HeapFindings.Bytes(long.Parse(m.Groups[1].Value, NumberStyles.AllowThousands, CultureInfo.InvariantCulture))));
         }
 
         string json = JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport);
@@ -98,6 +115,18 @@ public sealed partial class AnalysisTests
             Assert.Contains(Subject.Thread(retrier["managedThreadId"]!.GetValue<int>()), caught.Subjects);
             Assert.Contains(Subject.Method(retrier["catchingMethod"]!.GetValue<string>()), caught.Subjects);
             Assert.StartsWith($"Thread {retrier["managedThreadId"]!.GetValue<int>()} was running the catch block in {retrier["catchingMethod"]!.GetValue<string>()} that caught ", caught.Message.Text, StringComparison.Ordinal);
+
+            // The method that caught it opens the exception's evidence, which shows the catch: the clause, where the
+            // exception passed through its try block, and the line of its handler that the thread runs.
+            string exceptionId = Assert.Single(caught.EvidenceIds, id => report.Evidence[id] is ExceptionEvidence);
+            Assert.Equal(exceptionId, caught.Message.Arguments[3].EvidenceId);
+            CaughtBy by = Assert.IsType<CaughtBy>(((ExceptionEvidence)report.Evidence[exceptionId]).CaughtBy);
+            Assert.Equal((retrier["catchingMethod"]!.GetValue<string>(), corpusCase.Facts["exceptionType"]!.GetValue<string>()), (by.Method, by.CatchType));
+            Assert.Matches("^0x[0-9a-f]+$", by.MethodDesc);
+            Assert.InRange(by.PassedAt, by.TryOffset, by.TryOffset + by.TryLength - 1);
+            Assert.InRange(by.RunsAt, by.HandlerOffset, by.HandlerOffset + by.HandlerLength - 1);
+            Assert.NotNull(by.Source);
+            Assert.Equal("retry.Wait();", File.ReadLines(RepositoryFiles.SourceOf(by.Source.File)).ElementAt(by.Source.Line - 1).Trim());
         }
 
         if (corpusCase.Scenario != "unhandled-exception")
@@ -240,6 +269,9 @@ public sealed partial class AnalysisTests
             File.Delete(damaged);
         }
     }
+
+    [GeneratedRegex(@"(?<![\d,.])(\d{1,3}(?:,\d{3})*) bytes")]
+    private static partial Regex ExactSize();
 
     [GeneratedRegex(@"[A-Za-z_][\w`]*(?:[.+][\w`<>\[\],]+)+")]
     private static partial Regex DottedName();

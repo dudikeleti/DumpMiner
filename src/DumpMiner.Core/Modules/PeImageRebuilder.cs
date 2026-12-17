@@ -53,13 +53,13 @@ internal sealed record RebuiltImage(byte[] File, ImageLayout Layout, int PagesTo
 internal static class PeImageRebuilder
 {
     private const int PageSize = 0x1000;
-    private const int MaxImageSize = 1 << 30;
+    internal const int MaxImageSize = 1 << 30;
     private const int MaxHeaderOffset = PageSize - 0x200;
     private const ushort DosSignature = 0x5A4D; // "MZ"
     private const uint PESignature = 0x00004550; // "PE\0\0"
-    private const uint MetadataSignature = 0x424A5342; // "BSJB"
-    private const uint ReadyToRunSignature = 0x00525452; // "RTR"
-    private const uint ReadyToRunComponentFlag = 0x20;
+    internal const uint MetadataSignature = 0x424A5342; // "BSJB"
+    internal const uint ReadyToRunSignature = 0x00525452; // "RTR"
+    internal const uint ReadyToRunComponentFlag = 0x20;
 
     /// <summary>The layout of a module's image as the runtime records it; null when it does not.</summary>
     public static ImageLayout? LayoutOf(ModuleLayout layout) =>
@@ -74,21 +74,9 @@ internal static class PeImageRebuilder
     /// <exception cref="InvalidDataException">The headers are missing or are not a PE file's.</exception>
     public static RebuiltImage Rebuild(ReadMemory read, ulong imageBase, ImageLayout? layout = null)
     {
-        byte[] firstPage = new byte[PageSize];
-        if (ReadZeroFilled(read, imageBase, firstPage).PagesMissing > 0)
-        {
-            throw new InvalidDataException("The page with the PE headers is not in the dump.");
-        }
-
-        if (BinaryPrimitives.ReadUInt16LittleEndian(firstPage) != DosSignature)
-        {
-            throw new InvalidDataException("There is no MZ signature at the image base.");
-        }
-
-        PEHeaders headers = ParseHeaders(read, imageBase, firstPage);
-        PEHeader pe = headers.PEHeader ?? throw new InvalidDataException("The image has no optional header.");
-        ValidateLayout(headers);
-        ImageLayout used = layout ?? DetectLayout(read, imageBase, headers);
+        byte[] firstPage = FirstPage(read, imageBase);
+        (PEHeaders headers, ImageLayout used) = ReadHeaders(read, imageBase, firstPage, layout);
+        PEHeader pe = headers.PEHeader!;
 
         long fileSize = Math.Max(pe.SizeOfHeaders, headers.SectionHeaders.Select(s => (long)s.PointerToRawData + s.SizeOfRawData).DefaultIfEmpty(0).Max());
         if (fileSize > MaxImageSize)
@@ -137,6 +125,37 @@ internal static class PeImageRebuilder
         }
 
         return new RebuiltImage(file, used, pagesTotal, pagesMissing, headers.CoffHeader.TimeDateStamp, pe.SizeOfImage, SignatureOmitted: signedSize > fileSize, HasNativeCode(read, imageBase, used, headers, firstPage));
+    }
+
+    /// <summary>The headers of the PE image at <paramref name="imageBase"/> and its layout, as <see cref="Rebuild"/> reads them.</summary>
+    /// <param name="read">Reads process memory.</param>
+    /// <param name="imageBase">Address of the image's DOS header.</param>
+    /// <param name="layout">The layout when the runtime knows it; otherwise it is detected.</param>
+    /// <exception cref="InvalidDataException">The headers are missing or are not a PE file's.</exception>
+    public static (PEHeaders Headers, ImageLayout Layout) ReadHeaders(ReadMemory read, ulong imageBase, ImageLayout? layout = null) =>
+        ReadHeaders(read, imageBase, FirstPage(read, imageBase), layout);
+
+    private static (PEHeaders Headers, ImageLayout Layout) ReadHeaders(ReadMemory read, ulong imageBase, byte[] firstPage, ImageLayout? layout)
+    {
+        PEHeaders headers = ParseHeaders(read, imageBase, firstPage);
+        _ = headers.PEHeader ?? throw new InvalidDataException("The image has no optional header.");
+        ValidateLayout(headers);
+        return (headers, layout ?? DetectLayout(read, imageBase, headers));
+    }
+
+    /// <summary>The page with the image's DOS and PE headers.</summary>
+    /// <exception cref="InvalidDataException">The dump lacks it, or it has no MZ signature.</exception>
+    private static byte[] FirstPage(ReadMemory read, ulong imageBase)
+    {
+        byte[] firstPage = new byte[PageSize];
+        if (ReadZeroFilled(read, imageBase, firstPage).PagesMissing > 0)
+        {
+            throw new InvalidDataException("The page with the PE headers is not in the dump.");
+        }
+
+        return BinaryPrimitives.ReadUInt16LittleEndian(firstPage) == DosSignature
+            ? firstPage
+            : throw new InvalidDataException("There is no MZ signature at the image base.");
     }
 
     /// <summary>
@@ -422,7 +441,8 @@ internal static class PeImageRebuilder
         }
     }
 
-    private static int RvaToFileOffset(PEHeaders headers, int rva)
+    /// <summary>The file offset of <paramref name="rva"/>, in a section's raw data; -1 when no section holds it on disk.</summary>
+    internal static int RvaToFileOffset(PEHeaders headers, int rva)
     {
         foreach (SectionHeader section in headers.SectionHeaders)
         {

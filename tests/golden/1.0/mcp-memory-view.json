@@ -219,6 +219,11 @@
       "children": []
     }
   ],
+  "nativeShare": {
+    "nativeBytes": 52428800,
+    "privateBytes": 411041792,
+    "percent": 12
+  },
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,

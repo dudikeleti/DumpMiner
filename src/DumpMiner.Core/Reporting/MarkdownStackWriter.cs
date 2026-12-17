@@ -253,7 +253,9 @@ public static class MarkdownStackWriter
     // "libc.so.6+0x1a1e9c, where the thread was interrupted".
     private static string NativeName(ThreadFrame frame)
     {
-        string nearest = frame.SymbolIsExact is false ? " (nearest exported name)" : string.Empty;
+        string nearest = frame.SymbolIsExact is false
+            ? frame.SymbolFrom == NativeSymbolSource.Pdb ? " (nearest name in its PDB)" : " (nearest exported name)"
+            : string.Empty;
         string interrupted = frame.FoundBy is NativeFrameSource.InterruptedContext ? ", where the thread was interrupted" : string.Empty;
         return $"{Escape(frame.Name)}{nearest}{interrupted}";
     }

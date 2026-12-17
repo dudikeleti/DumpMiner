@@ -54,7 +54,12 @@ instead; whether they hold data is unknown, so when `missingBytes` is above zero
 
 [DM0200](rules/DM0200.md) reports `native-unclaimed` when it is large: a native
 memory leak, or a native cache, shows up there while the managed heap stays
-small.
+small. `nativeShare` gives the share of the process's private memory that the
+rule measures, and its finding quotes: `nativeBytes` is `bytes` on Windows and
+`writtenBytes` on Linux and macOS, and `privateBytes` is `totals.privateBytes`,
+less on Linux and macOS the pages of `native-unclaimed` that hold no data or
+that the dump lacks. It is not the share `native-unclaimed` takes of the
+committed total; `nativeShare` is null when the report is partial.
 
 ## Where the map of memory comes from
 
@@ -151,6 +156,7 @@ one is from the corpus's `native-memory-leak` dump on Linux.
     { "category": "stacks", "bytes": 50475008, "count": 7, "freeBytes": null, "writtenBytes": null, "missingBytes": null, "children": [] },
     "..."
   ],
+  "nativeShare": { "nativeBytes": 270319616, "privateBytes": 324845568, "percent": 83 },
   "timing": { "totalMs": 104, "heapWalkMs": 10 }
 }
 ```

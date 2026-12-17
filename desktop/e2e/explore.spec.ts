@@ -20,7 +20,7 @@ import {
 } from './explorer';
 import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
 import { methodTitle } from '../src/explore/threads';
-import type { AnalysisReport, ReproduceReport } from '../src/host/protocol';
+import type { AnalysisReport, ModuleReport, ObjectReport, ReproduceReport } from '../src/host/protocol';
 import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
 interface CliReferenceField {
@@ -93,6 +93,7 @@ interface CliMethod {
     } | null;
     disassembly: { instructions: { target: { method: { name: string; signature: string } | null } | null }[] } | null;
     ilToNative: { kind: string }[];
+    code: { kind: string; start: string }[];
     codeHeader: { gcInfo: string } | null;
     codeVersions: { holdsAddress: boolean }[] | null;
     nativeExceptionClauses: unknown[] | null;
@@ -400,6 +401,18 @@ test.describe('the explorer', () => {
         const panel = await answered(page, 'Code', 'code');
         await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
         await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+        // Where the frame is, in words: the call it waits in; its IL offset and native addresses are for the expert view.
+        const facts = panel.locator('dl.facts').first();
+        await expect(facts.locator('dt', { hasText: 'The frame' }).locator('+ dd')).toHaveText('in the call to Monitor.Enter.');
+        await expect(facts).not.toContainText(/IL_[0-9a-f]{4}|0x[0-9a-f]{6,}/);
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await expect(facts.locator('dt', { hasText: 'The frame' }).locator('+ dd')).toContainText(
+            /^in the call to System\.Threading\.Monitor\.Enter at IL_[0-9a-f]{4} in the IL, at 0x[0-9a-f]+ in the native code/,
+        );
+        await expect(facts.locator('dt', { hasText: 'Native code' }).locator('+ dd')).toContainText(
+            `at ${method.code.find((c) => c.kind === 'hot')?.start ?? ''}`,
+        );
+        await page.getByRole('button', { name: 'Expert view' }).click();
 
         // The C# comes first; without it, the IL, and the C# tab says why the decompiler could not make it.
         await answered(page, 'Code', 'code');
@@ -641,6 +654,94 @@ test.describe('the explorer', () => {
         } finally {
             await rm(folder, { recursive: true, force: true });
         }
+    });
+
+    test("deadlock.net11.0: a lock's object in memory, byte by byte from its header word, is what the command-line tool reads, and the keyboard walks its parts", async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const locks = await cliJson<CliLocks>('locks', dump);
+        const lock = locks.locks.items[0]?.lockObject.address ?? '';
+        const [cli] = await Promise.all([cliJson<ObjectReport>('object', dump, lock), analyze(page, dump)]);
+        const layout = cli.layout;
+        expect(layout?.parts.map((p) => p.kind).slice(0, 3)).toEqual(['header-padding', 'header-word', 'method-table']);
+        expect(cli.header?.content).toBe('sync-block');
+
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(lock);
+        await page.getByRole('menuitem', { name: `Open the object at ${lock}` }).click();
+        const heap = await answered(page, 'Heap', 'object');
+        // The object opens on its details, as before: the memory layout is there for whoever asks for it.
+        await expect(heap.getByRole('radio', { name: 'Details', exact: true })).toBeChecked();
+        await expect(heap.locator('section.layout')).toHaveCount(0);
+        await choose(heap, 'Memory layout');
+        const view = heap.locator('section.layout');
+        await expect(view.getByRole('heading', { name: `${String(cli.target?.size ?? '')} bytes, from the header slot`, level: 3 })).toBeVisible();
+        await expect(view).toContainText('How the object lies in memory, byte by byte');
+
+        // Every byte from the header slot, 8 bytes in front of the object, as the command-line tool read them, and each part named.
+        expect((await view.locator('.layout-byte').allTextContents()).join('')).toBe(layout?.bytes);
+        const parts = view.getByRole('listbox', { name: 'Parts of the object, in address order' }).getByRole('option');
+        await expect(parts).toHaveCount(layout?.parts.length ?? 0);
+        await expect(parts.first()).toHaveAccessibleName('Unused half of the header slot: bytes −8 to −5, 4 bytes');
+        await expect(parts.nth(3)).toHaveAccessibleName(`${layout?.parts[3]?.field ?? ''}: bytes +8 to +15, 8 bytes`);
+
+        // The header word is described first, bit by bit: this lock went to a sync block.
+        const detail = view.locator('section.layout-detail');
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText('Header word');
+        await expect(detail).toContainText(`Read lowest byte first, they are ${cli.header?.value ?? ''}:`);
+        const bits = detail.getByRole('table');
+        await expect(bits.getByRole('row', { name: /^27 / })).toContainText('Holds a hash code or a sync block index: yes.');
+        await expect(bits.getByRole('row', { name: /^25–0 / })).toContainText(`Sync block index: ${String(cli.header?.syncBlockIndex ?? '')}.`);
+
+        // The arrows walk the parts in address order; the part reached is the one described.
+        const chosen = parts.and(page.locator('[aria-selected="true"]'));
+        await chosen.focus();
+        await page.keyboard.press('ArrowDown');
+        await expect(chosen).toHaveAccessibleName('Method table pointer: bytes +0 to +7, 8 bytes');
+        await expect(chosen).toBeFocused();
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText('Method table pointer');
+        await expect(detail.getByRole('link', { name: /^Method table / })).toBeVisible();
+        await page.keyboard.press('End');
+        const last = layout?.parts.at(-1);
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText(last?.field ?? '');
+        await expect(detail).toContainText('It is a field of the struct');
+        await page.keyboard.press('Home');
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText('Unused half of the header slot');
+        // A byte pressed chooses its part.
+        await view
+            .locator('.layout-byte')
+            .nth(8 + 8)
+            .click();
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText(layout?.parts[3]?.field ?? '');
+        await expect(detail).toContainText('A reference: these 8 bytes are the address of an object stored elsewhere on the heap');
+        await expectReadsWell(page, "an object's memory layout");
+        await expectReadsWellInChosenThemes(page, "an object's memory layout");
+        await expectKeyboardReachesEverything(page);
+
+        // The expert view writes offsets as SOS does, and the address of each part.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await parts.nth(1).click();
+        await expect(detail).toContainText(`bytes −0x4 to −0x1 from the object’s address, 4 bytes, at 0x${(BigInt(lock) - 4n).toString(16)}:`);
+        await expect(bits).toContainText('BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX');
+        await expectReadsWell(page, "an object's memory layout in the expert view", ['light']);
+        await page.getByRole('button', { name: 'Expert view' }).click();
+
+        // An address inside the object, as a ref to its first field holds, opens the layout with that byte marked and its part described.
+        const inside = `0x${(BigInt(lock) + 8n).toString(16)}`;
+        const field = layout?.parts[3]?.field ?? '';
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(inside);
+        await page.getByRole('menuitem', { name: new RegExp(`^${inside}: .* into `) }).click();
+        await expect(heap.getByRole('radio', { name: 'Memory layout', exact: true })).toBeChecked();
+        await expect(view.locator('.layout-pointed')).toContainText(
+            `A reference points inside this object: +8 from its address, at ${inside}, in its field ${field}.`,
+        );
+        await expect(view.locator('.layout-byte.pointed')).toHaveCount(1);
+        await expect(view.locator('.layout-byte').nth(8 + 8)).toHaveClass(/\bpointed\b/);
+        await expect(chosen).toHaveAccessibleName(`${field}: bytes +8 to +15, 8 bytes`);
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText(field);
+        await expectReadsWell(page, "an object's memory layout at the byte a reference points to", ['light']);
     });
 
     test("deadlock.net11.0: an object's raw bytes, as bytes and as named pointers, are the bytes the command-line tool reads and saves", async ({ page }) => {
@@ -1108,6 +1209,45 @@ test.describe('the explorer', () => {
         }
     });
 
+    test('deadlock.net11.0: tells what the file of a module says about itself, as the command-line tool reads it', async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const report = await cliJson<ModuleReport>('modules', dump, '--image', '--name', 'DumpMiner.Corpus.dll');
+        const image = report.images[0];
+        const pdb = image?.debug.find((d) => d.pdb !== null)?.pdb;
+        expect(image?.assembly?.name).toBe('DumpMiner.Corpus');
+        expect(pdb).toBeDefined();
+
+        await analyze(page, dump);
+        await page.getByRole('tab', { name: 'Modules' }).click();
+        const panel = await answered(page, 'Modules', 'modules');
+        const row = panel.locator('table.modules > tbody > tr').filter({ has: page.locator('th > span.mono', { hasText: /^DumpMiner\.Corpus\.dll$/ }) });
+        await expect(row).toHaveCount(1);
+        const about = row.getByRole('button', { name: 'About its file' });
+        await about.click();
+        await expect(about).toHaveAttribute('aria-expanded', 'true');
+        const file = panel.locator(`#${(await about.getAttribute('aria-controls')) ?? ''}`);
+        await expect(file).toContainText(`.NET assembly DumpMiner.Corpus, version ${image?.assembly?.version ?? ''}`);
+        await expect(file).toContainText(`Built from commit ${image?.assembly?.sourceRevision ?? ''}`);
+        await expect(file).toContainText(`which a symbol server finds by the ID ${pdb?.signature ?? ''} and age ${String(pdb?.age)}`);
+        await expect(file).toContainText(image?.source === 'dump' ? "Read from the file's copy in the dump." : 'which has the same build');
+        await expectReadsWell(page, 'a module file in the Plain view');
+
+        const expertView = page.getByRole('button', { name: 'Expert view' });
+        await expertView.click();
+        await expect(file.getByRole('heading', { name: 'PE headers' })).toBeVisible();
+        await expect(file.locator('table.image-sections > tbody > tr')).toHaveCount(image?.headers?.sections.length ?? 0);
+        await expect(file.locator('table.image-debug > tbody > tr')).toHaveCount(image?.debug.length ?? 0);
+        await expect(file).toContainText(image?.headers?.machineValue ?? '');
+        await expectReadsWell(page, 'a module file in the Expert view');
+        await expectReadsWellInChosenThemes(page, 'a module file in the Expert view');
+        await expertView.click();
+
+        await about.click();
+        await expect(about).toHaveAttribute('aria-expanded', 'false');
+        await expect(file).toHaveCount(0);
+        await expectKeyboardReachesEverything(page);
+    });
+
     test('deadlock.net11.0: saves the file of one module by itself, which is the file the command-line tool writes', async ({ page }) => {
         const dump = corpusDump('deadlock.net11.0');
         const folder = await tempFolder();
@@ -1216,7 +1356,14 @@ test.describe('the explorer', () => {
         await expect(rows).toHaveCount(cli.frames.length);
         for (const [i, frame] of cli.frames.entries()) {
             await expect(rows.nth(i).locator('div').first()).toContainText(`Frame ${String(frame.index)} ${csharpMember(frame.method.name)}`);
+            // Where the frame is in its IL, and its code's tier, are for the expert view.
+            await expect(rows.nth(i)).not.toContainText(/IL_[0-9a-f]{4}|tier/);
         }
+
+        // What the rerun set to zero is said once, as the tool says it.
+        await expect(rerun.locator('.reproduction > ul > li')).toHaveText(cli.notes);
+        await expect(rerun.getByText('set to zero')).toHaveCount(cli.notes.filter((note) => note.includes('set to zero')).length);
+        expect(cli.notes.filter((note) => note.includes('set to zero')).length).toBeLessThanOrEqual(1);
 
         await expect(rerun).toContainText(sandboxWords(cli));
         await expectAccessible(page);
@@ -1256,12 +1403,15 @@ test.describe('the explorer', () => {
             stack.frames.items.map((f) => (f.kind === 'managed' ? methodTitle(f.name, f.method?.signature ?? null, false) : f.name)),
         );
         for (const [i, frame] of stack.frames.items.entries()) {
-            // Outside the expert view a source line says where without the IL offset.
+            // Outside the expert view a frame says its source line and the call it is in, never its IL offset.
+            const callee = stack.frames.items[i - 1];
             if (frame.source !== null) {
                 await expect(frames.nth(i)).toContainText(`At line ${String(frame.source.line)} of `);
-            } else if (frame.ilOffset !== null) {
-                await expect(frames.nth(i)).toContainText(`In the code for IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
+            } else if (frame.kind === 'managed' && callee?.kind === 'managed') {
+                await expect(frames.nth(i)).toContainText(`its call to ${csharpMember(callee.name)}`);
             }
+
+            await expect(frames.nth(i)).not.toContainText(/IL_[0-9a-f]{4}/);
         }
 
         // Each frame's arguments and locals, with the tool's values where it stands.

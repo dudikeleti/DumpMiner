@@ -212,7 +212,49 @@ export function checkLabel(
 /** How a check's outcome looks: a check that found only facts worth knowing in its own tone, not a problem's. */
 export const checkTone = (outcome: RuleRun['outcome'], findings: readonly Finding[]): string => (onlyFacts(outcome, findings) ? 'fact' : outcome);
 
-/** The texts a finding's card shows about its check: a fact worth knowing gets the rule's texts about facts, where it has them, not those about the problem it looks for. */
+/** What each word the Checks list shows for a check says, for the key beside the list. */
+export const CHECK_WORDS: Readonly<Record<string, string>> = {
+    Found: 'The check found its problem and is sure of it.',
+    'Found, not proven': 'The check found signs of its problem, but they do not prove it.',
+    Fact: 'The check found something worth knowing, which is not a problem by itself.',
+    'Ruled out': 'The check looked, and its problem is not present.',
+    'Does not apply': 'Its problem cannot occur in this process, for example because a feature it needs is not in use.',
+    'Could not decide': 'The check found nothing, but the dump lacks data it reads, or it does not read this .NET runtime, so its problem may be present.',
+    Failed: 'The check hit an error, ran out of memory or lost the process that ran it, so its problem may be present.',
+    Skipped: 'The check was not run: its cost is above the limit set, or no .NET runtime could be opened.',
+    Stopped: 'The analysis was stopped before the check finished.',
+    'Cut off': 'The analysis ran past its time limit before the check finished.',
+    'Engine stopped': 'The process that ran the checks ended before this check finished.',
+    Running: 'The check is running now.',
+    Waiting: 'The check has not started yet.',
+    'Not run': 'The analysis ended before the check ran.',
+};
+
+/**
+ * What the words of the verdict and of the findings' labels mean, as a key: the verdict's kind, what each finding is to
+ * the report, and how sure its check is.
+ */
+export const REPORT_WORDS: Readonly<Record<string, string>> = {
+    Diagnosed: 'A check proved what caused the trouble: its finding is a root cause, and the check is sure of it.',
+    'Diagnosed, partly checked':
+        'A check proved what caused the trouble, but some checks could not decide or were left out, so their problems may be present too.',
+    Inconclusive: 'No check proved what caused the trouble. The verdict names the finding to look at first, or says which checks could not decide.',
+    'Root cause': 'Where the trouble starts, and its check is sure of it.',
+    'Likely cause, not proven': 'Where the trouble likely starts, though its check could not prove it.',
+    'Result, proven': 'Something the check is sure causes trouble, but another finding leads to it, so it is not where the trouble starts.',
+    'Likely result, not proven': 'Something that likely causes trouble, but another finding leads to it, and its check could not prove it.',
+    'Best lead, not proven': 'The finding to look at first, though no check proved it caused the trouble.',
+    'How it spreads': 'How the trouble passes on from where it starts to what you see.',
+    'What you see': 'The trouble as the process shows it, such as threads that wait or memory that grows.',
+    'Makes it worse': 'Makes a failure worse or more likely, but does not cause it.',
+    'Separate problem': 'A problem of its own, apart from the trouble the verdict is about.',
+    'Fact worth knowing': 'Not a problem by itself, but worth knowing to judge the rest.',
+    'high confidence': 'The dump proves it, as threads that wait for each other’s locks prove a deadlock.',
+    'medium confidence': 'Strong signs, but at least one other explanation is not ruled out.',
+    'low confidence': 'Signs that match the problem, which another reason can also give.',
+};
+
+/** The texts a finding's card shows about its check:a fact worth knowing gets the rule's texts about facts, where it has them, not those about the problem it looks for. */
 export function helpOf(
     rule: RuleCatalog['rules'][number],
     finding: Finding,
@@ -224,20 +266,26 @@ export function helpOf(
  * The sentences a check shows under its title: the sentence of each finding it reports, and, when it only cites what
  * another check already reports, its own note. The page shows no finding ids, so the note names each cited finding by
  * the title of the check that reports it (an id inside a dotted name is a name), and the cited finding's sentence is
- * not repeated.
+ * not repeated. `text` and `message` give the finding sentences and the note in the form the view shows.
  */
-export function checkSentences(run: RuleRun, findings: readonly Finding[], titleOf: (ruleId: string) => string | undefined): string[] {
+export function checkSentences(
+    run: RuleRun,
+    findings: readonly Finding[],
+    titleOf: (ruleId: string) => string | undefined,
+    text: (finding: Finding) => string = (f) => f.message.text,
+    message: string | null = run.message,
+): string[] {
     const cited = findings.filter((f) => f.ruleId !== run.ruleId);
-    if (cited.length === 0 || !run.message) {
-        return findings.map((f) => f.message.text);
+    if (cited.length === 0 || !message) {
+        return findings.map(text);
     }
 
     const titles = new Map(cited.map((f) => [f.id, titleOf(f.ruleId)]));
-    const note = run.message.replace(/(?<![\w.])F\d+(?![\w.])/g, (id) => {
+    const note = message.replace(/(?<![\w.])F\d+(?![\w.])/g, (id) => {
         const title = titles.get(id);
         return title === undefined ? id : `the check “${title}”`;
     });
-    return [...findings.filter((f) => f.ruleId === run.ruleId).map((f) => f.message.text), note];
+    return [...findings.filter((f) => f.ruleId === run.ruleId).map(text), note];
 }
 
 export const outcomeLabel = (outcome: RuleRun['outcome']): string => OUTCOME[outcome] ?? outcome;

@@ -39,7 +39,7 @@ import type { TimerReport } from '../generated/timer-report';
 import type { AsyncReport } from '../generated/async-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '20';
+export const PROTOCOL_VERSION = '21';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -81,9 +81,13 @@ export type ExceptionClause = NonNullable<MethodReport['il']>['exceptionClauses'
 export type MethodBodyHeader = NonNullable<MethodReport['il']>['header'];
 export type LocalVariable = NonNullable<MethodReport['il']>['locals'][number];
 export type NativeExceptionClause = NonNullable<MethodReport['nativeExceptionClauses']>[number];
+export type ILCheck = NonNullable<MethodReport['ilCheck']>;
+export type ILProblem = ILCheck['problems'][number];
 export type ILToNative = MethodReport['ilToNative'][number];
 export type NativeInstruction = NonNullable<MethodReport['disassembly']>['instructions'][number];
 export type ObjectHeader = NonNullable<ObjectReport['header']>;
+export type ObjectLayout = NonNullable<ObjectReport['layout']>;
+export type LayoutPart = ObjectLayout['parts'][number];
 export type HeapException = NonNullable<ExceptionListReport['exceptions']>['items'][number];
 export type GCHandle = NonNullable<HandleReport['handles']>['items'][number];
 export type Finalizable = NonNullable<FinalizerQueueReport['objects']>['items'][number];
@@ -128,6 +132,17 @@ export interface HostInfo {
 export interface OpenResult {
     handle: string;
     info: DumpInfo;
+    /** Why `diff` would leave the dump out of a comparison, known as it opens; null when it would compare it. */
+    notCompared: CompareShortfall | null;
+}
+
+/** Why `diff` leaves a dump out, as its census says it before the heap is walked. */
+export interface CompareShortfall {
+    reason: NonNullable<DiffReport['dumps'][number]['reasonCode']>;
+    /** A clause that fits after "because". */
+    because: string;
+    /** How to get a dump that can be compared, as a sentence; null when another dump would not help. */
+    remedy: string | null;
 }
 
 /** Parameters of `analyze`. */
@@ -164,6 +179,10 @@ export interface ModulesParams {
     handle: string;
     /** Parts of file names to list; all modules when left out. */
     names?: string[];
+    /** The modules loaded at these addresses, each module's `imageBase`; not with `names`. */
+    imageBases?: string[];
+    /** Whether to read what each listed module's file says about itself into the report's `images`. */
+    image?: boolean;
 }
 
 /** Parameters of the engine's `types` method on an open dump. */
