@@ -138,6 +138,69 @@ public sealed class NativeAllocationsTests
         NativeAllocationScan scan = NativeAllocations.Scan(
             allocations,
             AddressRanges.From([new(Base, Base + (ulong)memory.Length)]),
+            gcMemory: AddressRanges.From([]),
+            Reader(Base, memory),
+            threads: [],
+            heap: null,
+            holds: null,
+            maxBytes: ulong.MaxValue,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal([0, 1], scan.References.Select(static r => r.Words));
+    }
+
+    [Fact]
+    public void Only_a_word_that_points_to_its_start_keeps_an_allocation()
+    {
+        // Three allocations of 16 KiB behind glibc's 16-byte header. The program got the address past the header; an
+        // aligned allocation hands out one up to a page further. A value deeper in, as a hash code that looks like an
+        // address, cannot free the allocation.
+        const ulong Base = 0x10_0000;
+        var memory = new byte[0x10000];
+        NativeAllocation[] allocations =
+        [
+            new(new(Base + 0x1000, Base + 0x5000), NativeAllocationKind.MallocMapped),
+            new(new(Base + 0x5000, Base + 0x9000), NativeAllocationKind.MallocMapped),
+            new(new(Base + 0x9000, Base + 0xD000), NativeAllocationKind.MallocMapped),
+        ];
+        Word(memory, 0xE000, Base + 0x1010);
+        Word(memory, 0xE008, Base + 0x5010 + NativeAllocations.MaxStartOffset);
+        Word(memory, 0xE010, Base + 0x9011 + NativeAllocations.MaxStartOffset);
+        Word(memory, 0xE018, Base + 0xC2A3);
+
+        NativeAllocationScan scan = NativeAllocations.Scan(
+            allocations,
+            AddressRanges.From([new(Base, Base + (ulong)memory.Length)]),
+            gcMemory: AddressRanges.From([]),
+            Reader(Base, memory),
+            threads: [],
+            heap: null,
+            holds: null,
+            maxBytes: ulong.MaxValue,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal([1, 1, 0], scan.References.Select(static r => r.Words));
+    }
+
+    [Fact]
+    public void Bytes_the_GC_left_behind_its_objects_do_not_keep_an_allocation()
+    {
+        // Two allocations, each pointed to once: the first from the GC's memory, as the bytes of a dead object a
+        // compacting GC left past the objects it kept, the second from native memory.
+        const ulong Base = 0x10_0000;
+        var memory = new byte[0x8000];
+        NativeAllocation[] allocations =
+        [
+            new(new(Base + 0x1000, Base + 0x2000), NativeAllocationKind.MallocMapped),
+            new(new(Base + 0x3000, Base + 0x4000), NativeAllocationKind.MallocMapped),
+        ];
+        Word(memory, 0x6010, Base + 0x1010);
+        Word(memory, 0x5010, Base + 0x3010);
+
+        NativeAllocationScan scan = NativeAllocations.Scan(
+            allocations,
+            AddressRanges.From([new(Base, Base + (ulong)memory.Length)]),
+            gcMemory: AddressRanges.From([new(Base + 0x6000, Base + 0x8000)]),
             Reader(Base, memory),
             threads: [],
             heap: null,
@@ -172,6 +235,7 @@ public sealed class NativeAllocationsTests
         NativeAllocationScan scan = NativeAllocations.Scan(
             allocations,
             AddressRanges.From([new(Base, Base + (ulong)memory.Length)]),
+            gcMemory: AddressRanges.From([]),
             Reader(Base, memory),
             threads,
             heap: null,
@@ -197,6 +261,7 @@ public sealed class NativeAllocationsTests
         NativeAllocationScan scan = NativeAllocations.Scan(
             allocations,
             AddressRanges.From([new(Base, Base + 0x2000), new(Base + 0x4000, Base + 0x6000)]),
+            gcMemory: AddressRanges.From([]),
             Reader(Base, memory),
             threads: [],
             heap: null,
