@@ -708,9 +708,12 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
     }
 
     // The runtime gives no module for a method it cannot describe, which is why ClrMD cannot read it, as for one that never
-    // ran; the module's map of its definitions then says whether the token names the slot's method there.
+    // ran; the module's map of its definitions then says whether the token names the slot's method there. A value type's
+    // virtual slot holds the unboxing stub of its method, which the map does not give, under the method's own name.
     private static bool OfModule(DumpSession session, ClrType type, DacSlot slot, uint token) =>
-        slot.Module == type.Module.Address || (slot.Module == 0 && session.Dac?.MappedMethodDesc(type.Module.Address, token) == slot.MethodDesc);
+        slot.Module == type.Module.Address
+        || (slot.Module == 0 && session.Dac is { } dac && dac.MappedMethodDesc(type.Module.Address, token) is not 0 and var mapped
+            && (mapped == slot.MethodDesc || (type.IsValueType && slot.Name is not null && dac.MethodName(mapped) == slot.Name)));
 
     private static MethodRef UnreadMethod(ClrType type, string name, string? signature, uint token, ulong methodDesc) => new()
     {
