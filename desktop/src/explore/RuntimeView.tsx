@@ -9,7 +9,7 @@ import { useSize } from './HeapParts';
 import { MethodTableLink, ObjectLink, PlaceLink } from './links';
 import { structWords } from './ObjectView';
 import { codePlace, runtimeTypePlace, threadPlace, typePlace } from './places';
-import { Breakable } from '../report/Breakable';
+import { Breakable, Words } from '../report/Breakable';
 
 type RuntimeType = NonNullable<RuntimeReport['type']>;
 type Domain = NonNullable<RuntimeReport['domains']>[number];
@@ -163,7 +163,9 @@ function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
                         const ofKind = heaps.filter((h) => h.kind === kind);
                         return (
                             <tr key={kind}>
-                                <th scope="row">{HEAP_KINDS[kind]}</th>
+                                <th scope="row">
+                                    <Words text={HEAP_KINDS[kind]} />
+                                </th>
                                 <td>{count(ofKind.length)}</td>
                                 <td className="nowrap">{size(sum(ofKind, (h) => h.size))}</td>
                                 <td className="nowrap">{size(sum(ofKind, (h) => h.inDumpBytes))}</td>
