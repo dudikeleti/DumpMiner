@@ -655,13 +655,15 @@ describe('HeapView', () => {
         const { render } = await explorer([ask.types(100, '')]);
         const markup = render(<HeapView place={{ kind: 'types' }} />);
         expect(textOf(markup)).toContain(
-            'The heap holds 126.5 KiB in 888 live objects of 282 types: the objects the program can still reach, without dead ones and free space.',
+            'The heap holds 126.5\u00a0KiB in 888 live objects of 282 types: the objects the program can still reach, without dead ones and free space.',
         );
         expect(textOf(markup)).toContain('The 3 with the most bytes, of 282.');
-        expect(markup).toContain('<span class="go mono" data-rac="" tabindex="0" data-react-aria-pressable="true" role="link">System.<wbr/>String</span>');
+        expect(markup).toContain(
+            '<span class="go mono" data-rac="" tabindex="0" data-react-aria-pressable="true" role="link">System.<wbr aria-hidden="true"/>String</span>',
+        );
         // The numbers first, as SOS lists them, so that a long name in a narrow window hides none of them.
         expect(textOf(markup)).toContain('ObjectsOwn sizeType');
-        expect(textOf(markup)).toContain('24051.0 KiBSystem.String');
+        expect(textOf(markup)).toContain('24051.0\u00a0KiBSystem.String');
         expect(textOf(markup)).toContain('Show 100 types');
     });
 
@@ -742,15 +744,15 @@ describe('HeapView', () => {
         const { text } = await explorer([ask.objects('Shop.CacheEntry', 0, filterOf(place), place.methodTable)], { ...GOLDEN, objects });
         const shown = text(<HeapView place={place} />);
         expect(shown).toContain('Of method table 0x7f3a3a206e18 only');
-        expect(shown).toContain('96 dead objects, 4.5 KiB in all');
+        expect(shown).toContain('96 dead objects, 4.5\u00a0KiB in all');
         expect(shown).toContain('dumpheap -mt 0x7f3a3a206e18 -dead');
     });
 
     it('lists the duplicate strings, the most bytes in extra copies first, each with a copy to open', async () => {
         const { render, text } = await explorer([ask.strings('live', 0)]);
         const plain = text(<HeapView place={{ kind: 'strings', skip: 0 }} />);
-        expect(plain).toContain('2,790 strings, 184.0 KiB, hold 1,893 distinct values. Copies beyond the first of each value take 39.7 KiB.');
-        expect(plain).toContain('“Pending”64022.5 KiB22.5 KiB0x7f3a2c020a18');
+        expect(plain).toContain('2,790 strings, 184.0\u00a0KiB, hold 1,893 distinct values. Copies beyond the first of each value take 39.7\u00a0KiB.');
+        expect(plain).toContain('“Pending”64022.5\u00a0KiB22.5\u00a0KiB0x7f3a2c020a18');
         expect(plain).toContain('Values 1 to 2 of 205.');
         expect(plain).not.toContain('dumpheap');
         setExpert(true);
@@ -758,7 +760,7 @@ describe('HeapView', () => {
         expect(expert).toContain('“Pending”64023,04023,0040f3e1c2a9b8d7c6e5f4a3b2c1d0e9f8a');
         expect(expert).toContain('dumpheap -strings -live');
         // The summary gives exact bytes too, as the table below it and SOS do.
-        expect(expert).toMatch(/2,790 strings, [\d,]+ bytes, hold 1,893 distinct values\. Copies beyond the first of each value take [\d,]+ bytes\./);
+        expect(expert).toMatch(/2,790 strings, [\d,]+\u00a0bytes, hold 1,893 distinct values\. Copies beyond the first of each value take [\d,]+\u00a0bytes\./);
     });
 
     it('lists the sync block table with each monitor’s holder, and in Expert view its raw fields', async () => {
@@ -809,6 +811,8 @@ describe('HeapView', () => {
         const expert = textOf(render(<HeapView place={{ kind: 'out-of-memory' }} />));
         expect(expert).toContain("Didn't have enough memory to commitnonenot recorded");
         expect(expert).toContain('analyzeoom');
+        // Which of the values SOS prints, so that the others are not looked for in its output.
+        expect(expert).toContain("but not the bytes asked for or the collection's number");
 
         const [record] = goldenOutOfMemory.records;
         const recorded = await explorer([ask.outOfMemory()], {
@@ -823,7 +827,7 @@ describe('HeapView', () => {
         });
         const both = textOf(recorded.render(<HeapView place={{ kind: 'out-of-memory' }} />));
         expect(both).toContain('016,777,240small object heap');
-        expect(both).toContain("SOH Didn't have enough memory to commit beginning of the segment 65,536 bytes12 MB");
+        expect(both).toContain("SOH Didn't have enough memory to commit beginning of the segment 65,536\u00a0bytes12 MB");
         expect(both).toContain('1not recordednot recorded');
 
         const none = await explorer([ask.outOfMemory()], { ...GOLDEN, outOfMemory: { ...goldenOutOfMemory, records: [] } });
@@ -840,8 +844,8 @@ describe('HeapView', () => {
     it("lists a type's objects a page at a time", async () => {
         const { render } = await explorer([ask.objects('Shop.CacheEntry', 0)]);
         const markup = render(<HeapView place={{ kind: 'objects', type: 'Shop.CacheEntry', skip: 0 }} />);
-        expect(textOf(markup)).toContain('96 live objects, 4.5 KiB in all, each counted by its own size.');
-        expect(textOf(markup)).toContain('0x7f3a1c02d6e848 bytesgeneration 2');
+        expect(textOf(markup)).toContain('96 live objects, 4.5\u00a0KiB in all, each counted by its own size.');
+        expect(textOf(markup)).toContain('0x7f3a1c02d6e848\u00a0bytesgeneration 2');
         expect(textOf(markup)).toContain('Objects 1 to 3 of 96');
     });
 
@@ -895,12 +899,13 @@ describe('HeapView', () => {
     });
 
     it('sets struct elements in one table, a column for each field, and in the expert view lists each struct as it is stored', async () => {
+        // A struct element's address is where it is held in the array, as dumparray prints it.
         const element = (index: number, address: string) => ({
             index,
             kind: 'struct',
             value: null,
             enumMember: null,
-            address: null,
+            address: `0x7fa0d60200${(0x90 + index * 8).toString(16)}`,
             objectType: null,
             fields: [
                 {
@@ -971,7 +976,7 @@ describe('HeapView', () => {
             ...goldenObject,
             target: { address: '0x7fa0d6020080', type: `${elementType}[]`, size: 1024, generation: 'large' },
             fields: null,
-            elements: { length: items.length, elementType, truncated: false, items },
+            elements: { total: items.length, skip: 0, elementType, elementMethodTable: '0x7fa0d7bbbef0', truncated: false, items },
         });
         const place = { kind: 'object', address: '0x7fa0d6020080', elementOffset: 0 } as const;
         const wrappers = await explorer([ask.object('0x7fa0d6020080')], {
@@ -984,7 +989,15 @@ describe('HeapView', () => {
         expect(plain.match(/<table/g)).toHaveLength(1);
         setExpert(true);
         const expert = wrappers.text(<HeapView place={place} />);
-        expect(expert).toContain('0a struct, its fields followFieldOffsetDeclared typeMTTokenValueValue0x0generic reference0x040000010x7fa0d5c0c0c8');
+        expect(expert).toContain(
+            '0a struct, its fields follow at 0x7fa0d6020090FieldOffsetDeclared typeMTTokenValueValue0x0generic reference0x040000010x7fa0d5c0c0c8',
+        );
+        expect(expert).toContain('1a struct, its fields follow at 0x7fa0d6020098Field');
+        // The element method table once, and the dumpvc of an element, which takes it with the element's address.
+        expect(expert).toContain('Its element method table, as dumparray prints it: 0x7fa0d7bbbef0.');
+        expect(expert).toContain('dumpvc 0x7fa0d7bbbef0 0x7fa0d6020090dumpvc reads any other element the same way, with the address beside it.');
+        expect(textOf(plain)).not.toContain('0x7fa0d6020090');
+        expect(textOf(plain)).not.toContain('element method table');
         setExpert(false);
 
         const decimals = await explorer([ask.object('0x7fa0d6020080')], {
@@ -1117,14 +1130,14 @@ describe('HeapView', () => {
     });
 
     it("names the type's module and the way to its C#, which thread holds its lock, and in the expert view its method table and offsets", async () => {
-        const { text } = await explorer([ask.object('0x7f3a29c0b088')]);
+        const { render, text } = await explorer([ask.object('0x7f3a29c0b088')]);
         const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 } as const;
         const shown = text(<HeapView place={place} />);
         expect(shown).toContain('Shop.Pricing.PriceWidget · Read its C# · What the runtime keeps of itModuleShop.Pricing.dll');
         expect(shown).toContain('Lock and hash codeThread 7 holds its lock, taken on this object itself by a lock statement or Monitor.Enter.');
         expect(shown).not.toContain('Method table');
         expect(shown).not.toContain('0x7f3a29c0b0e0');
-        expect(shown).toContain('Size40 bytes: this object alone');
+        expect(shown).toContain('Size40\u00a0bytes: this object alone');
         expect(shown).not.toContain('dumpvc');
         setExpert(true);
         const expert = text(<HeapView place={place} />);
@@ -1135,13 +1148,18 @@ describe('HeapView', () => {
         expect(expert).toContain('syncblk 3');
         expect(expert).toContain('_buffer0x8');
         // The field that holds a struct: its method table, token and address, as dumpvc takes them; the struct's own
-        // fields have tokens of the module that defines it.
+        // fields have tokens of the module that defines it, named once under the table and on each token's tooltip.
         expect(expert).toContain(
-            'LastPrice0x10System.Decimal0x7f3a2c4b3d200x040000320 at 0x7f3a29c0b098LastPrice._flags0x10System.Int32System.Private.CoreLib.dll!0x04000a1c0LastPrice._hi320x14System.UInt32System.Private.CoreLib.dll!0x04000a1d0LastPrice._lo640x18System.UInt64System.Private.CoreLib.dll!0x04000a1e0',
+            'LastPrice0x10System.Decimal0x7f3a2c4b3d200x040000320 at 0x7f3a29c0b098LastPrice._flags0x10System.Int320x04000a1c0LastPrice._hi320x14System.UInt320x04000a1d0LastPrice._lo640x18System.UInt640x04000a1e0',
         );
+        expect(expert).toContain('The fields of System.Decimal have tokens of System.Private.CoreLib.dll, which declares it.');
+        expect(render(<HeapView place={place} />)).toContain('<td class="mono small" title="A token of System.Private.CoreLib.dll">0x04000a1c</td>');
+        setExpert(false);
+        expect(text(<HeapView place={place} />)).not.toContain('have tokens of');
+        setExpert(true);
         expect(expert).toContain('dumpvc 0x7f3a2c4b3d20 0x7f3a29c0b098');
         // Its size exact, as dumpobj prints it.
-        expect(expert).toContain('Size40 bytes (0x28): this object alone');
+        expect(expert).toContain('Size40\u00a0bytes (0x28): this object alone');
     });
 
     it('waits to be asked before it measures what an object keeps alive, then names the object that holds it', async () => {
@@ -1151,7 +1169,7 @@ describe('HeapView', () => {
         const { text, session } = await explorer([ask.object('0x7f3a29c0b088'), ask.object('0x7f3a29c0b088', 0, undefined, true)]);
         expect(session.measuredRetained).toBe(true);
         const shown = text(<HeapView place={place} />);
-        expect(shown).toContain('If nothing referenced it, the garbage collector would free 1.1 KiB in 2 objects');
+        expect(shown).toContain('If nothing referenced it, the garbage collector would free 1.1\u00a0KiB in 2 objects');
         expect(shown).toContain('passes through the PriceBoard at 0x7f3a29c0a010: freeing that object frees this one too.');
     });
 
@@ -1179,7 +1197,7 @@ describe('HeapView', () => {
         expect(shown).toContain('no: two objects');
         expect(shown).toContain('Same in both: LastPrice._flags');
         expect(shown).toContain('A reference field differs when the two refer to two objects');
-        expect(shown).toContain('Own size40 bytes40 bytes');
+        expect(shown).toContain('Own size40\u00a0bytes40\u00a0bytes');
     });
 
     it('names the fields as metadata stores them and gives exact sizes in the expert view of two objects compared', async () => {
@@ -1197,7 +1215,7 @@ describe('HeapView', () => {
         expect(text(<HeapView place={place} />)).toContain('Same in both: LastPrice._flags');
         setExpert(true);
         const expert = text(<HeapView place={place} />);
-        expect(expert).toContain('Own size40 bytes (0x28)40 bytes (0x28)');
+        expect(expert).toContain('Own size40\u00a0bytes (0x28)40\u00a0bytes (0x28)');
         expect(expert).toContain('Same in both: <LastPrice>k__BackingField._flags, <LastPrice>k__BackingField._hi32');
         expect(expert).toContain('_buffer0x');
     });
@@ -1529,7 +1547,7 @@ describe('HeapView', () => {
         const { text } = await explorer([ask.finalizer(0), ask.handles(0), ask.segments()]);
         const queue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
         expect(queue).toMatch(/(Nothing waits for the finalizer thread|wait for the finalizer thread)/);
-        expect(queue).toContain('NativeBuffer10,0000234.4 KiB');
+        expect(queue).toContain('NativeBuffer10,0000234.4\u00a0KiB');
         // The order in words; the SOS command and the runtime's type that say the same are for the expert.
         expect(queue).toContain('Ready ones first, as the queue stores them: the finalizer thread takes the last ready one first.');
         expect(queue).not.toContain('finalizequeue');
@@ -1561,13 +1579,13 @@ describe('HeapView', () => {
         const { render } = await explorer([ask['read-memory'](place.address, MEMORY_RANGE, place.unit)]);
         const plain = render(<HeapView place={place} />);
         expect(textOf(plain)).toContain('Memory at 0x7ffd5e3a1f80');
-        expect(textOf(plain)).toContain('On the stack of thread 1 (OS thread 0x5c1), among its frames. The dump holds 24 bytes of these 32 bytes.');
+        expect(textOf(plain)).toContain('On the stack of thread 1 (OS thread 0x5c1), among its frames. The dump holds 24\u00a0bytes of these 32\u00a0bytes.');
         expect(plain).toMatch(/role="link"[^>]*>On the stack of thread 1/);
         // The bytes themselves too: a page named after them shows them.
         expect(plain).toContain('<table');
         expect(textOf(plain)).not.toContain('Previous 256 bytes');
         // A range with bytes the dump lacks is saved only with zeros asked for in their place.
-        expect(textOf(plain)).toContain('Write zeros for the 8 bytes the dump does not hold');
+        expect(textOf(plain)).toContain('Write zeros for the 8\u00a0bytes the dump does not hold');
 
         setExpert(true);
         const expert = render(<HeapView place={place} />);
@@ -1578,9 +1596,9 @@ describe('HeapView', () => {
             '0x7ffd5e3a1f8000007f49ac7f7960method descriptor of DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(Account, Account, Barrier)',
         );
         expect(shown).toContain('0x7ffd5e3a1f8800007f3a2c4e1000System.Byte[]');
-        expect(expert).toMatch(/role="link"[^>]*>System.<wbr\/>Byte\[\]</);
+        expect(expert).toMatch(/role="link"[^>]*>System.<wbr aria-hidden="true"\/>Byte\[\]</);
         expect(shown).toContain('0x7ffd5e3a1f98????????????????');
-        expect(shown).toContain('Not in the dump0x7ffd5e3a1f98, 8 bytes: The dump holds no bytes here and describes no memory of the process here');
+        expect(shown).toContain('Not in the dump0x7ffd5e3a1f98, 8\u00a0bytes: The dump holds no bytes here and describes no memory of the process here');
         expect(shown).toContain('Pointers, each with what it points to (dps)');
         expect(shown).toContain('The same in dotnet-dump analyze:dp -c 4 0x7ffd5e3a1f80');
         expect(shown).toContain('Previous 256 bytesNext 256 bytes');
@@ -1622,7 +1640,7 @@ describe('HeapView', () => {
         const mark = { object: '0x7ffd5e3a1f8a', start: '0x7ffd5e3a1f82', length: 16 };
         const marked = render(<HeapView place={{ kind: 'memory', address: '0x7ffd5e3a1f80', unit: 'bytes', mark }} />);
         expect(textOf(marked)).toContain(
-            'The object at 0x7ffd5e3a1f8a is the 16 bytes from its header word at 0x7ffd5e3a1f82 to 0x7ffd5e3a1f91, marked below.',
+            'The object at 0x7ffd5e3a1f8a is the 16\u00a0bytes from its header word at 0x7ffd5e3a1f82 to 0x7ffd5e3a1f91, marked below.',
         );
         expect(marked).toContain('4d 5a <mark class="object-bytes">90 00</mark>');
         expect(marked).toContain('<mark class="object-bytes">41 ??</mark>');
@@ -1644,9 +1662,9 @@ describe('HeapView', () => {
         const { render } = await explorer([ask.whatif(cuts)]);
         const text = textOf(render(<HeapView place={{ kind: 'whatif', cuts }} />));
         expect(text).toContain('owner:092af16a80b750c4 · 1 reference');
-        expect(text).toContain('9.7 MiB in 18,003 objects would be freed: the live heap would go from 9.8 MiB to 73.5 KiB.');
+        expect(text).toContain('9.7\u00a0MiB in 18,003 objects would be freed: the live heap would go from 9.8\u00a0MiB to 73.5\u00a0KiB.');
         expect(text).toContain('What would be freed');
-        expect(text).toContain('TypeObjectsSizebyte[]9,0009.0 MiB');
+        expect(text).toContain('TypeObjectsSizebyte[]9,0009.0\u00a0MiB');
         setExpert(true);
         expect(textOf(render(<HeapView place={{ kind: 'whatif', cuts }} />))).toContain('TypeObjectsSizeSystem.Byte[]9,0009,432,000');
     });
@@ -1720,7 +1738,7 @@ describe('Reproduction', () => {
         expect(shown).toContain('At IL_0023. Code compiled once, without tiering, optimized.');
         expect(shown).toContain('Code compiled once, without tiering, optimized.');
         expect(sandboxWords(report)).toBe(
-            'Sandbox: Linux namespaces, with no capabilities; no network, no reading your files, writing only in an empty temporary folder, deleted after, no other processes, the real clock; each rerun up to 20 seconds and 2.0 GiB of heap. The reruns ran on .NET 11.0.0; the process ran on .NET 11.0.0.',
+            'Sandbox: Linux namespaces, with no capabilities; no network, no reading your files, writing only in an empty temporary folder, deleted after, no other processes, the real clock; each rerun up to 20 seconds and 2.0\u00a0GiB of heap. The reruns ran on .NET 11.0.0; the process ran on .NET 11.0.0.',
         );
         expect(programWords(report)).toBe('The program’s assemblies, loaded from: Shop from /app/Shop.dll.');
     });
@@ -2097,7 +2115,9 @@ describe('CodeView', () => {
         const target = 'Shop.Pricing.dll!Shop.Pricing.PriceWidget';
         const { render } = await explorer([ask.decompile(target)]);
         const markup = render(<CodeView target={target} />);
-        expect(markup).toContain('<h3 class="mono code-title">Shop.Pricing.PriceWidget</h3><p class="small mute">In Shop.Pricing.dll</p>');
+        expect(markup).toContain(
+            '<h3 class="mono code-title">Shop.<wbr aria-hidden="true"/>Pricing.<wbr aria-hidden="true"/>PriceWidget</h3><p class="small mute">In Shop.Pricing.dll</p>',
+        );
         expect(textOf(markup)).toContain('Made by ICSharpCode.Decompiler');
         expect(describePlace(codePlace(target))).toBe('the code of PriceWidget');
     });
@@ -2421,7 +2441,7 @@ describe('CodeView', () => {
         expect(markup).toMatch(/<th scope="col">Offset<\/th><th scope="col">Bytes<\/th><th scope="col">Instruction<\/th><th scope="col">Token<\/th>/);
         expect(shown).toContain('IL_0019The frame28 1d 02 00 0acall void [System.Threading]System.Threading.Monitor::Enter(object, bool&)0x0a00021d');
         expect(markup).toMatch(
-            /Monitor::<wbr\/>Exit\(<wbr\/>object\)<\/span><\/span><\/td><td class="mono small"><span class="go mono"[^>]*role="link">0x0a00021e</,
+            /Monitor::<wbr aria-hidden="true"\/>Exit\(<wbr aria-hidden="true"\/>object\)<\/span><\/span><\/td><td class="mono small"><span class="go mono"[^>]*role="link">0x0a00021e</,
         );
     });
 
@@ -2831,18 +2851,19 @@ describe('RuntimeView', () => {
         const shown = text(<Domains />);
         expect(shown).toContain('Application domain 1 (clrhost): 16 modules');
         expect(shown).toContain(
-            'Low-frequency heap: data the runtime reads rarely once a type is loaded, such as EEClasses and field descriptors2128.0 KiB12.0 KiB',
+            'Low-frequency heap: data the runtime reads rarely once a type is loaded, such as EEClasses and field descriptors2128.0\u00a0KiB12.0\u00a0KiB',
         );
-        expect(shown).toContain('All of them3132.0 KiB16.0 KiB');
-        expect(shown).toContain("The JIT compiler's codeKindHeapsSizeIn the dumpCode heap: the JIT compiler's code1256.0 KiB96.0 KiB");
+        expect(shown).toContain('All of them3132.0\u00a0KiB16.0\u00a0KiB');
+        expect(shown).toContain("The JIT compiler's codeKindHeapsReservedIn the dumpCode heap: the JIT compiler's code1256.0\u00a0KiB96.0\u00a0KiB");
 
         // Folded in the plain view, which is for anyone; open in the expert view.
         const { render } = await explorer([ask.runtime()], { ...GOLDEN, runtime: report });
         expect(render(<Domains />)).toContain('<details><summary>Show the domains and their loader heaps</summary>');
         setExpert(true);
         expect(render(<Domains />)).not.toContain('<details><summary>Show the domains');
-        // Exact, as eeheap -loader prints them.
+        // Exact, as eeheap -loader prints them, which calls what the dump holds their Size.
         expect(text(<Domains />)).toContain('All of them3135,16816,384');
+        expect(text(<Domains />)).toContain("KindHeapsReservedIn the dump (eeheap -loader's Size)");
     });
 
     it('offers to compare an object with the objects opened, those of its type first, and with the other objects of its type', async () => {

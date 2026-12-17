@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { useExpert } from '../app/expert';
 import { Button } from 'react-aria-components';
 import type { MemoryCategory, MemoryReport, Owner, RetainedReport } from '../host/protocol';
-import { bytes, count, plural, rootKind, rootName, share, type Names } from '../report/format';
+import { bytes, count, NBSP, plural, rootKind, rootName, share, type Names } from '../report/format';
 import { MemberName, TypeName, useNames } from '../report/names';
 import { useBytes } from '../explore/HeapParts';
 import { categoryLabel } from './categories';
@@ -97,6 +97,18 @@ function Failure({ title, failure }: { title: string; failure: MemoryFailure }) 
     );
 }
 
+/**
+ * A category that could not be measured whole, by its name, or when some of its parts were measured, as the managed heap's
+ * generations on a minidump, by what of it was not: the list above has just named those parts as measured.
+ */
+function unmeasuredLabel(category: MemoryCategory): string {
+    if (!category.children.some((part) => part.bytes !== null)) {
+        return categoryLabel(category.category);
+    }
+
+    return category.category === 'managed-heap' ? 'The objects of the managed heap' : `${categoryLabel(category.category)}, beyond the parts above`;
+}
+
 /** The process's memory by category, largest first, each with what it is made of. */
 export function Composition({ report }: { report: MemoryReport }) {
     const expert = useExpert();
@@ -158,7 +170,7 @@ export function Composition({ report }: { report: MemoryReport }) {
                     />
                 ))}
             </ul>
-            {unmeasured.length > 0 && <p className="small mute">Not measured: {unmeasured.map((c) => categoryLabel(c.category)).join('; ')}.</p>}
+            {unmeasured.length > 0 && <p className="small mute">Not measured: {unmeasured.map(unmeasuredLabel).join('; ')}.</p>}
             {expert && <StoredComposition report={report} />}
         </section>
     );
@@ -178,10 +190,10 @@ function StoredComposition({ report }: { report: MemoryReport }) {
         <div className="stored-composition">
             <h3 className="small">As the report stores it</h3>
             <p className="small">
-                Read from the dump&apos;s <span className="mono">{report.source}</span>: committed {exact(totals.committedBytes)} bytes, private{' '}
+                Read from the dump&apos;s <span className="mono">{report.source}</span>: committed {exact(totals.committedBytes)}&nbsp;bytes, private{' '}
                 {exact(totals.privateBytes)}, reserved {exact(totals.reservedBytes)}, resident {exact(totals.residentBytes)}.
                 {processCounters !== null &&
-                    ` The process's own counters: private ${exact(processCounters.privateBytes)} bytes, working set ${exact(processCounters.workingSetBytes)}, virtual ${exact(processCounters.virtualBytes)}.`}{' '}
+                    ` The process's own counters: private ${exact(processCounters.privateBytes)}${NBSP}bytes, working set ${exact(processCounters.workingSetBytes)}, virtual ${exact(processCounters.virtualBytes)}.`}{' '}
                 A dash is a number the report does not have.
             </p>
             <div className="table-wrap" role="region" aria-label="The categories as the report stores them" tabIndex={0}>
@@ -327,6 +339,7 @@ function countOf(category: string, value: number): string {
  * sizes of one heap must not have to guess which is right.
  */
 function Sizes({ live, composition }: { live: number; composition: MemoryReport | null }) {
+    const bytes = useBytes();
     const gc = composition?.categories.find((c) => c.category === 'managed-heap')?.bytes ?? null;
     return (
         <p className="small mute">
@@ -346,6 +359,8 @@ const rootWords = (root: Owner['root'], names: Names): string => {
 /** What keeps the managed heap's objects alive: the owners that retain the most, each under the owner that holds it. */
 export function Owners({ report, composition = null }: { report: RetainedReport; composition?: MemoryReport | null }) {
     const expert = useExpert();
+    // Exact in the expert view, as SOS prints sizes.
+    const bytes = useBytes();
     const names = useNames();
     const { heap, owners } = report;
     const top = owners?.items.find((owner) => owner.parent === null);
@@ -418,6 +433,7 @@ export function Owners({ report, composition = null }: { report: RetainedReport;
 
 function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
     const expert = useExpert();
+    const bytes = useBytes();
     const bySignature = new Map(items.map((owner) => [owner.signature, owner]));
     // Only owners in the list count: one whose holder was left out starts again from its root.
     const depth = (owner: Owner): number => {
