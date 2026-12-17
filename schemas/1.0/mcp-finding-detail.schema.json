@@ -1166,6 +1166,48 @@
                   "boolean",
                   "null"
                 ]
+              },
+              "signalCode": {
+                "description": "For a signal, why the kernel raised it (si_code), from an ELF core: above 0 for a fault, such as 1 (SEGV_MAPERR: no memory is mapped at the address) or 2 (SEGV_ACCERR: the memory may not be accessed that way); 0 or below when a process sent the signal, as abort does. Null for a minidump, or when the core does not record it.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "faultAddress": {
+                "description": "The address of the memory that the faulting instruction accessed, in hex: from an ELF core, for a SIGSEGV or SIGBUS that the kernel raised; from a minidump, for an access violation or an in-page error. Null when the record does not give one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "faultAccess": {
+                "description": "How the faulting instruction accessed faultAddress, which only a minidump's access violation or in-page error records; null otherwise.",
+                "oneOf": [
+                  {
+                    "const": "read",
+                    "description": "It read the memory."
+                  },
+                  {
+                    "const": "write",
+                    "description": "It wrote the memory."
+                  },
+                  {
+                    "const": "execute",
+                    "description": "It ran code there, which the memory does not allow (data execution prevention)."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "instructionAddress": {
+                "description": "The address of the instruction that raised the exception or the signal, in hex: a minidump's exception address, or for a SIGILL or SIGFPE that the kernel raised, the instruction an ELF core records. Null when the record does not give one, as for a SIGSEGV.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -1174,7 +1216,11 @@
               "osThreadId",
               "signal",
               "exceptionCode",
-              "unhandled"
+              "unhandled",
+              "signalCode",
+              "faultAddress",
+              "faultAccess",
+              "instructionAddress"
             ]
           },
           {
@@ -1592,6 +1638,65 @@
                   "metadataToken",
                   "methodDesc"
                 ]
+              },
+              "faultLocation": {
+                "description": "For a crash in native code, the instruction that faulted: a minidump's exception address, or the instruction where the thread's signal frame or exception dispatch says the thread was interrupted. Null when neither is known, as on platforms whose native frames DumpMiner does not unwind, and for an abort, which no instruction faulted for.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "address": {
+                    "description": "The instruction's address, in hex.",
+                    "type": "string"
+                  },
+                  "module": {
+                    "description": "The file name of the module that holds it; null when no module does, as for code made while the process ran.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "function": {
+                    "description": "The function that holds it, as the module exports it; null when the module exports none that holds the instruction, or no file of the module was read.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "offset": {
+                    "description": "The instruction's offset in function, or in the module when function is null; null when module is.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "inRuntime": {
+                    "description": "Whether the module is the .NET runtime's own native code, such as coreclr or the JIT compiler, rather than native code that the program called.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "address",
+                  "module",
+                  "function",
+                  "offset",
+                  "inRuntime"
+                ]
+              },
+              "duringGarbageCollection": {
+                "description": "For a crash inside the .NET runtime's own code, or a fatal error that the runtime raised without a crash record, whether a garbage collection was in progress when the dump was written, which the runtime's heap state records; null for other errors and when the heap state is not known.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "abortMessage": {
+                "description": "For an abort in native code, the message the C library recorded before it aborted, such as glibc's free(): double free detected in tcache 2 or a failed assert: text from the dump, so treat it as untrusted. At most 4096 characters; null when the library records none, as musl does not.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -1605,7 +1710,10 @@
               "returnAddresses",
               "message",
               "nativeMethod",
-              "caller"
+              "caller",
+              "faultLocation",
+              "duringGarbageCollection",
+              "abortMessage"
             ]
           }
         ]

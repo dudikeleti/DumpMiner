@@ -75,10 +75,14 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
         _ => throw new ArgumentOutOfRangeException(nameof(shortfall), shortfall, null),
     };
 
-    /// <summary>How to get a dump that can decide, as a sentence; null when capturing again would not help.</summary>
-    internal string? Remedy(OutcomeReason shortfall) => shortfall switch
+    /// <summary>
+    /// How to get a dump that can decide, as a sentence; null when capturing again would not help. A dump written during
+    /// a garbage collection is worth capturing again only when <paramref name="crashed"/> is false: a crash cannot be
+    /// dumped again, and a crash during a collection is itself the finding.
+    /// </summary>
+    internal string? Remedy(OutcomeReason shortfall, bool crashed = false) => shortfall switch
     {
-        OutcomeReason.HeapNotInDump when Coverage == 1 => "To check them, capture the dump again.",
+        OutcomeReason.HeapNotInDump when Coverage == 1 => crashed ? null : "To check them, capture the dump again.",
         OutcomeReason.HeapNotInDump or OutcomeReason.MemoryNotInDump or OutcomeReason.MemoryMapNotInDump => $"To check them, {FullDumpInstruction}.",
         OutcomeReason.ImageNotFound =>
             "To check them, analyse the dump where the program's files of the same build are, or capture a full dump, which holds the modules.",

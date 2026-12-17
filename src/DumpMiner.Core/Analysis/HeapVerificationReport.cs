@@ -32,8 +32,9 @@ public sealed record HeapVerificationReport
     public required AnalysisStatus Status { get; init; }
 
     /// <summary>
-    /// Why the heap was not checked: <c>no-runtime</c>, or <c>heap-not-in-dump</c> when the dump lacks the objects;
-    /// null when it was.
+    /// Why the heap was not checked: <c>no-runtime</c>, or <c>heap-not-in-dump</c> when the dump lacks the objects or
+    /// was written during a garbage collection, when a walk of the heap can miss objects (the runtime's
+    /// <c>managedHeapCoverage</c> and <c>managedHeapWalkable</c> tell the two apart); null when it was.
     /// </summary>
     public required OutcomeReason? ReasonCode { get; init; }
 

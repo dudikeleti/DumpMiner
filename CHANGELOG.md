@@ -36,6 +36,16 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     finalization queue backlog (DM0103), fragmented large object heap (DM0104),
     timer leak (DM0105), HttpClient created per use (DM0106).
   - The process's memory: native memory outside the runtime (DM0200).
+  - Crashes: fatal error (DM0013), a stack overflow, a call to
+    `Environment.FailFast` or a crash in native code. A native crash names the
+    address the faulting instruction accessed and why it could not (from a
+    Linux core's signal information or a minidump's access violation record),
+    and the module and exported function where it faulted, read where the
+    thread's signal frame or exception dispatch says it was interrupted; it
+    says when a crash in the runtime's own code happened during a garbage
+    collection, which most often means a damaged managed heap, and quotes the
+    message glibc recorded when it aborted, such as for a double free.
+    `SIGBUS` counts as a crash.
 - The analysis report: a verdict, findings with their severity, confidence and
   links to the evidence (threads, stacks, objects, GC roots), and the outcome of
   every rule, with the problems ruled out and the checks that could not decide.

@@ -130,6 +130,30 @@ public sealed class VerdictBuilderTests
             verdict.Text);
     }
 
+    [Fact]
+    public void A_dump_written_during_a_garbage_collection_is_worth_capturing_again()
+    {
+        var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump)], Opened(1, false));
+
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 1 of 2 checks could not decide, so its problem may be present, because the dump was written during a "
+            + "garbage collection, so a heap walk can miss objects. Ruled out 1 of 2 checks. To check them, capture the dump again.",
+            verdict.Text);
+    }
+
+    [Fact]
+    public void A_crash_during_a_garbage_collection_is_not_sent_to_be_captured_again()
+    {
+        Finding crash = Finding("F1", FindingRole.Cause, Confidence.High, Severity.Critical) with { RuleId = "DM0013", Problem = "fatal-error" };
+
+        var verdict = VerdictBuilder.Build([crash], [Run(RuleOutcome.Found), Run(RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump)], Opened(1, false));
+
+        Assert.Equal(
+            "Sentence F1. 1 of 2 checks could not decide, so its problem may be present, because the dump was written during a garbage collection, so a heap "
+            + "walk can miss objects.",
+            verdict.Text);
+    }
+
     [Theory]
     [InlineData(RuleOutcome.NotApplicable, null)]
     [InlineData(RuleOutcome.Skipped, OutcomeReason.CostLimit)]

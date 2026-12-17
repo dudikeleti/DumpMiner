@@ -145,11 +145,12 @@ public sealed class GroundingContextTests
     {
         string[] reviewed =
         [
-            "address", "architecture", "awaits", "call", "caller", "calls", "count", "confidence", "doubt", "dump", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
-            "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
-            "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "line", "links", "lockObject", "locks",
-            "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "method", "name", "nativeMethod", "notChecked", "operationName", "os", "osThreadId",
-            "outcome", "owner", "parentSpanId", "problem", "reasonCode", "recursion", "recursionSource", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
+            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "call", "caller", "calls", "count", "confidence", "doubt", "dump",
+            "duringGarbageCollection", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "faultAccess", "faultAddress", "faultLocation",
+            "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "function", "generation",
+            "generations", "hResult", "heapCount", "id", "inRuntime", "innerException", "instructionAddress", "isServerGC", "kind", "line", "links", "lockObject", "locks",
+            "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "method", "module", "name", "nativeMethod", "notChecked", "offset", "operationName", "os", "osThreadId",
+            "outcome", "owner", "parentSpanId", "problem", "reasonCode", "recursion", "recursionSource", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "signalCode", "sizeBytes",
             "spanId", "startTime", "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
             "unit", "value", "verdict", "version", "waiters", "waitsAt",
         ];
@@ -165,8 +166,11 @@ public sealed class GroundingContextTests
                     Recursion = ["Shop.Menu.Trail"],
                     RecursionSource = RecursionSource.ReturnAddresses,
                     ReturnAddresses = 10_701,
+                    FaultLocation = new NativeCodeLocation { Address = "0x7f22160a706d", Module = "libshop.so", Function = "shop_fill", Offset = 0x1c, InRuntime = false },
+                    DuringGarbageCollection = false,
+                    AbortMessage = "free(): double free detected in tcache 2",
                 },
-                ["E10"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005" },
+                ["E10"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005", SignalCode = 1, FaultAddress = "0xc" },
             },
             Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10"] }],
         };
@@ -177,7 +181,9 @@ public sealed class GroundingContextTests
 
         foreach (bool include in (bool[])[false, true])
         {
-            Collect(JsonNode.Parse(GroundingContext.Build(report, All with { IncludeExceptionMessages = include }).Json), sent);
+            string json = GroundingContext.Build(report, All with { IncludeExceptionMessages = include }).Json;
+            Assert.Equal(include, json.Contains("double free detected", StringComparison.Ordinal));
+            Collect(JsonNode.Parse(json), sent);
         }
 
         Assert.Equal(reviewed.Order(StringComparer.Ordinal), sent);

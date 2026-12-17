@@ -59,7 +59,7 @@ internal sealed class AnalysisState : IDisposable
         _locks = new(() => new LockTable(runtime, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
-        _fatalErrors = new(() => Analysis.FatalErrors.Find(Crash, Stacks, ExceptionOf, cancellationToken), LazyThreadSafetyMode.None);
+        _fatalErrors = new(() => Analysis.FatalErrors.Find(Crash, Stacks, ExceptionOf, cancellationToken, new CrashSite(Session, HeapState)), LazyThreadSafetyMode.None);
         _heap = new(() => shared?.Heap(cancellationToken) ?? new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _instances = new(() => new HeapInstances(runtime.Heap, cancellationToken), LazyThreadSafetyMode.None);
         _dominators = new(() => shared?.Dominators(cancellationToken) ?? HeapDominators.Compute(_heap.Value, cancellationToken), LazyThreadSafetyMode.None);

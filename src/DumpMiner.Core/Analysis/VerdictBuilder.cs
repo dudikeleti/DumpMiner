@@ -78,7 +78,9 @@ internal static class VerdictBuilder
     /// <summary>The verdict on <paramref name="dump"/>, whose first runtime that opened the rules analysed.</summary>
     public static Verdict Build(IReadOnlyList<Finding> findings, IReadOnlyList<RuleRun> runs, DumpSummary dump)
     {
-        Undecided? undecided = Undecided.Of(runs, HeapState.Of(dump));
+        // A dump of a process that the runtime ended for a fatal error cannot be captured again.
+        bool crashed = findings.Any(static f => f.Problem == "fatal-error");
+        Undecided? undecided = Undecided.Of(runs, HeapState.Of(dump), crashed);
         string scope = Scope(dump);
         if (findings.Count == 0)
         {
@@ -189,7 +191,7 @@ internal static class VerdictBuilder
     {
         private const int NamedFailures = 3;
 
-        public static Undecided? Of(IReadOnlyList<RuleRun> runs, HeapState heap)
+        public static Undecided? Of(IReadOnlyList<RuleRun> runs, HeapState heap, bool processCrashed)
         {
             List<string> clauses = [];
             List<string> remedies = [];
@@ -203,7 +205,7 @@ internal static class VerdictBuilder
                     .Select(static r => r.ReasonCode ?? throw new UnreachableException("The runner gives every inconclusive rule a reason."))
                     .Distinct()];
                 clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} checks could not decide, so {(inconclusive == 1 ? "its problem" : "their problems")} may be present, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
-                remedies.AddRange(shortfalls.Select(heap.Remedy).OfType<string>().Distinct());
+                remedies.AddRange(shortfalls.Select(s => heap.Remedy(s, processCrashed)).OfType<string>().Distinct());
             }
 
             // A check that does not read the runtime never looked, so its problem is not ruled out; another dump cannot help.

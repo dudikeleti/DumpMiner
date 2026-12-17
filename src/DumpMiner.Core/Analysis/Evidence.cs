@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json.Serialization;
 using DumpMiner.Serialization;
 
@@ -329,6 +330,82 @@ public sealed record CrashEvidence : Evidence
     /// an exception.
     /// </summary>
     public bool? Unhandled { get; init; }
+
+    /// <summary>
+    /// For a signal, why the kernel raised it (si_code), from an ELF core: above 0 for a fault, such as 1
+    /// (<c>SEGV_MAPERR</c>: no memory is mapped at the address) or 2 (<c>SEGV_ACCERR</c>: the memory may not be accessed
+    /// that way); 0 or below when a process sent the signal, as <c>abort</c> does. Null for a minidump, or when the core
+    /// does not record it.
+    /// </summary>
+    public int? SignalCode { get; init; }
+
+    /// <summary>
+    /// The address of the memory that the faulting instruction accessed, in hex: from an ELF core, for a
+    /// <c>SIGSEGV</c> or <c>SIGBUS</c> that the kernel raised; from a minidump, for an access violation or an in-page
+    /// error. Null when the record does not give one.
+    /// </summary>
+    public string? FaultAddress { get; init; }
+
+    /// <summary>How the faulting instruction accessed <c>faultAddress</c>, which only a minidump's access violation or in-page error records; null otherwise.</summary>
+    public FaultAccess? FaultAccess { get; init; }
+
+    /// <summary>
+    /// The address of the instruction that raised the exception or the signal, in hex: a minidump's exception address,
+    /// or for a <c>SIGILL</c> or <c>SIGFPE</c> that the kernel raised, the instruction an ELF core records. Null when the
+    /// record does not give one, as for a <c>SIGSEGV</c>.
+    /// </summary>
+    public string? InstructionAddress { get; init; }
+}
+
+/// <summary>How a faulting instruction accessed memory, as a Windows access violation records it. New values may be added.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<FaultAccess>))]
+public enum FaultAccess
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>It read the memory.</summary>
+    Read,
+
+    /// <summary>It wrote the memory.</summary>
+    Write,
+
+    /// <summary>It ran code there, which the memory does not allow (data execution prevention).</summary>
+    Execute,
+}
+
+/// <summary>An instruction in native code, named as a native debugger names it.</summary>
+public sealed record NativeCodeLocation
+{
+    /// <summary>The instruction's address, in hex.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>The file name of the module that holds it; null when no module does, as for code made while the process ran.</summary>
+    public string? Module { get; init; }
+
+    /// <summary>
+    /// The function that holds it, as the module exports it; null when the module exports none that holds the
+    /// instruction, or no file of the module was read.
+    /// </summary>
+    public string? Function { get; init; }
+
+    /// <summary>The instruction's offset in <c>function</c>, or in the module when <c>function</c> is null; null when <c>module</c> is.</summary>
+    public long? Offset { get; init; }
+
+    /// <summary>
+    /// Whether the module is the .NET runtime's own native code, such as coreclr or the JIT compiler, rather than native
+    /// code that the program called.
+    /// </summary>
+    public required bool InRuntime { get; init; }
+
+    /// <summary>The location as a debugger shows it: <c>module!function+0x1c</c>, <c>module+0x1a1efa</c> or, outside every module, the address.</summary>
+    public override string ToString() => (Module, Function, Offset) switch
+    {
+        (null, _, _) => Address,
+        ({ } module, null, { } offset) => string.Create(CultureInfo.InvariantCulture, $"{module}+0x{offset:x}"),
+        ({ } module, { } function, { } offset) => string.Create(CultureInfo.InvariantCulture, $"{module}!{function}+0x{offset:x}"),
+        ({ } module, _, null) => module,
+    };
 }
 
 /// <summary>
@@ -382,6 +459,28 @@ public sealed record FatalErrorEvidence : Evidence
     /// innermost managed frame, outside <c>Environment.FailFast</c>; null when the stack shows none.
     /// </summary>
     public MethodRef? Caller { get; init; }
+
+    /// <summary>
+    /// For a crash in native code, the instruction that faulted: a minidump's exception address, or the instruction
+    /// where the thread's signal frame or exception dispatch says the thread was interrupted. Null when neither is
+    /// known, as on platforms whose native frames DumpMiner does not unwind, and for an abort, which no instruction
+    /// faulted for.
+    /// </summary>
+    public NativeCodeLocation? FaultLocation { get; init; }
+
+    /// <summary>
+    /// For a crash inside the .NET runtime's own code, or a fatal error that the runtime raised without a crash record,
+    /// whether a garbage collection was in progress when the dump was written, which the runtime's heap state records;
+    /// null for other errors and when the heap state is not known.
+    /// </summary>
+    public bool? DuringGarbageCollection { get; init; }
+
+    /// <summary>
+    /// For an abort in native code, the message the C library recorded before it aborted, such as glibc's
+    /// <c>free(): double free detected in tcache 2</c> or a failed <c>assert</c>: text from the dump, so treat it as
+    /// untrusted. At most 4096 characters; null when the library records none, as musl does not.
+    /// </summary>
+    public string? AbortMessage { get; init; }
 }
 
 /// <summary>

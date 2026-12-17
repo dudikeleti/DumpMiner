@@ -84,6 +84,33 @@ public sealed class MarkdownReportWriterTests
     }
 
     [Fact]
+    public void A_native_crash_shows_where_it_faulted_and_the_C_library_s_message()
+    {
+        AnalysisReport sample = SampleReport.WithFailFast();
+        var fatal = (FatalErrorEvidence)sample.Evidence["E9"];
+        AnalysisReport report = sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
+            {
+                ["E9"] = fatal with
+                {
+                    Error = FatalErrorKind.NativeCrash,
+                    Message = null,
+                    FaultLocation = new NativeCodeLocation { Address = "0x7f22160a706d", Module = "libcoreclr.so", Offset = 0x4a706d, InRuntime = true },
+                    DuringGarbageCollection = true,
+                    AbortMessage = "free(): double free detected in tcache 2",
+                },
+            },
+        };
+
+        string markdown = Write(report);
+
+        Assert.Contains("Faulted at: libcoreclr.so+0x4a706d (0x7f22160a706d), in the .NET runtime's own code.", markdown, StringComparison.Ordinal);
+        Assert.Contains("A garbage collection was in progress when the dump was written.", markdown, StringComparison.Ordinal);
+        Assert.Contains("```text\nC library message: free(): double free detected in tcache 2\n```", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_activity_shows_what_is_not_known()
     {
         AnalysisReport sample = SampleReport.Create();
