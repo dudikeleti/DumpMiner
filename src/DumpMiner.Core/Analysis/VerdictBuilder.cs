@@ -86,16 +86,7 @@ internal static class VerdictBuilder
         if (findings.Count == 0)
         {
             string tally = Tally(runs);
-            // When the dump itself keeps most checks from deciding, "no known problem was found" would read as a clean
-            // bill of health from checks that never looked.
-            string lead = undecided?.DumpCannotAnswer switch
-            {
-                null => string.Empty,
-                Answerable.None => "This dump cannot answer the checks: ",
-                Answerable.Few => "This dump cannot answer most checks: ",
-                _ => "No known problem was found, but ",
-            };
-            return undecided is { Clause: var clause, Remedy: var remedy }
+            return undecided is { Clause: var clause, Remedy: var remedy, Lead: var lead }
                 ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. {lead}{clause}. {tally}{remedy}{scope}", FindingIds = [] }
                 : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the checks look for were checked, so this does not show that the process is healthy.{scope}", FindingIds = [] };
         }
@@ -197,15 +188,7 @@ internal static class VerdictBuilder
         _ => "No check proved it to be the cause.",
     };
 
-    /// <summary>How many checks a dump lets decide: those that could not decide for what the dump lacks are counted.</summary>
-    private enum Answerable
-    {
-        Most,
-        Few,
-        None,
-    }
-
-    private readonly record struct Undecided(string Clause, string Remedy, Answerable DumpCannotAnswer)
+    private readonly record struct Undecided(string Clause, string Remedy, string Lead)
     {
         private const int NamedFailures = 3;
 
@@ -279,16 +262,32 @@ internal static class VerdictBuilder
                 clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{cancelled} of {runs.Count} checks did not finish, because the analysis was cancelled"));
             }
 
-            Answerable answerable = inconclusive == runs.Count ? Answerable.None : inconclusive * 2 > runs.Count ? Answerable.Few : Answerable.Most;
-            return clauses.Count == 0 ? null : new(string.Join(", and ", clauses), string.Concat(remedies.Select(r => $" {r}")), answerable);
+            return clauses.Count == 0 ? null : new(string.Join(", and ", clauses), string.Concat(remedies.Select(r => $" {r}")), LeadOf(runs, inconclusive, timedOut));
         }
 
-        // A time limit as the user chose it: in whole hours, whole minutes or seconds.
-        private static string Duration(TimeSpan limit) => limit switch
+        // When most checks did not decide, "no known problem was found" would read as a clean bill of health from checks
+        // that never looked, so the verdict leads with why: what the dump lacks, the time limit, or only that they did not.
+        private static string LeadOf(IReadOnlyList<RuleRun> runs, int dumpCannotAnswer, int timedOut)
         {
-            { Ticks: var ticks } when ticks % TimeSpan.TicksPerHour == 0 => Count((long)limit.TotalHours, "hour"),
-            { Ticks: var ticks } when ticks % TimeSpan.TicksPerMinute == 0 => Count((long)limit.TotalMinutes, "minute"),
-            _ => Count((long)Math.Ceiling(limit.TotalSeconds), "second"),
+            int undecided = runs.Count(static r => r.Outcome is RuleOutcome.Inconclusive or RuleOutcome.Failed or RuleOutcome.Cancelled);
+            return runs.Count switch
+            {
+                var n when dumpCannotAnswer == n => "This dump cannot answer the checks: ",
+                var n when dumpCannotAnswer * 2 > n => "This dump cannot answer most checks: ",
+                var n when timedOut == n => "The time limit stopped every check: ",
+                var n when timedOut * 2 > n => "The time limit stopped most checks: ",
+                var n when undecided == n => "No check could decide: ",
+                var n when undecided * 2 > n => "Most checks could not decide: ",
+                _ => "No known problem was found, but ",
+            };
+        }
+
+        // A time limit as the user chose it, to the second: in whole hours, whole minutes or seconds.
+        private static string Duration(TimeSpan limit) => Math.Max(1, (long)Math.Round(limit.TotalSeconds, MidpointRounding.AwayFromZero)) switch
+        {
+            var seconds when seconds % 3600 == 0 => Count(seconds / 3600, "hour"),
+            var seconds when seconds % 60 == 0 => Count(seconds / 60, "minute"),
+            var seconds => Count(seconds, "second"),
         };
 
         private static string Count(long n, string unit) => string.Create(CultureInfo.InvariantCulture, $"{n:N0} {unit}{(n == 1 ? "" : "s")}");

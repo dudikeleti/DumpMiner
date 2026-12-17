@@ -87,6 +87,7 @@ CaughtBy.catchType                       dump-name        # the type the catch c
 CaughtBy.handlerLength                   dump-name        # read from the method's IL
 CaughtBy.handlerOffset                   dump-name        # read from the method's IL
 CaughtBy.method                          dump-name
+CaughtBy.methodDesc                      dump-name
 CaughtBy.passedAt                        dump-name        # the IL offset of the exception's stack trace frame
 CaughtBy.runsAt                          dump-name        # the IL offset of the thread's frame
 CaughtBy.sourceNote                      generated

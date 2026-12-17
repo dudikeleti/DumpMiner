@@ -43,7 +43,7 @@ public sealed class VerdictBuilderTests
 
         Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 3 of 4 checks failed (DM0002, DM0003 and DM0004). Ruled out 1 of 4 checks.",
+            "Inconclusive. Most checks could not decide: 3 of 4 checks failed (DM0002, DM0003 and DM0004). Ruled out 1 of 4 checks.",
             verdict.Text);
     }
 
@@ -52,7 +52,7 @@ public sealed class VerdictBuilderTests
     {
         var verdict = VerdictBuilder.Build([], [.. Enumerable.Range(1, 5).Select(i => Run(RuleOutcome.Failed, id: $"DM000{i}"))], OneRuntime);
 
-        Assert.StartsWith("Inconclusive. No known problem was found, but 5 of 5 checks failed (DM0001, DM0002, DM0003 and 2 others).", verdict.Text, StringComparison.Ordinal);
+        Assert.StartsWith("Inconclusive. No check could decide: 5 of 5 checks failed (DM0001, DM0002, DM0003 and 2 others).", verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public sealed class VerdictBuilderTests
             OneRuntime);
 
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 2 of 3 checks did not finish, because the analysis engine stopped, usually because the runtime's DAC "
+            "Inconclusive. No check could decide: 2 of 3 checks did not finish, because the analysis engine stopped, usually because the runtime's DAC "
             + "crashed on a damaged dump, and 1 of 3 checks failed (DM0005). Ruled out 0 of 3 checks. "
             + "Leaving out the check that stopped the engine (Async hang) can check the others.",
             verdict.Text);
@@ -105,11 +105,41 @@ public sealed class VerdictBuilderTests
     [InlineData(2 * 60 * 60, "2 hours")]
     [InlineData(1, "1 second")]
     [InlineData(90, "90 seconds")]
-    public void A_verdict_names_the_time_limit_the_checks_ran_past(int seconds, string limit)
+    [InlineData(30 * 60 - 0.03, "30 minutes")]
+    [InlineData(0.2, "1 second")]
+    public void A_verdict_names_the_time_limit_the_checks_ran_past(double seconds, string limit)
     {
         var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Cancelled, OutcomeReason.TimeLimit)], OneRuntime, TimeSpan.FromSeconds(seconds));
 
         Assert.Contains($"because the analysis ran past its time limit of {limit}.", verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_time_limit_that_stopped_most_checks_is_said_first_instead_of_that_no_problem_was_found()
+    {
+        var most = VerdictBuilder.Build(
+            [],
+            [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Cancelled, OutcomeReason.TimeLimit), Run(RuleOutcome.Cancelled, OutcomeReason.TimeLimit)],
+            OneRuntime,
+            TimeSpan.FromMinutes(30));
+        var every = VerdictBuilder.Build([], [Run(RuleOutcome.Cancelled, OutcomeReason.TimeLimit), Run(RuleOutcome.Cancelled, OutcomeReason.TimeLimit)], OneRuntime);
+
+        Assert.Equal(
+            "Inconclusive. The time limit stopped most checks: 2 of 3 checks did not finish, because the analysis ran past its time limit of 30 minutes. "
+            + "Ruled out 1 of 3 checks. A longer time limit can check them.",
+            most.Text);
+        Assert.StartsWith("Inconclusive. The time limit stopped every check: 2 of 2 checks did not finish", every.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Most_checks_not_deciding_for_different_reasons_is_said_first()
+    {
+        var verdict = VerdictBuilder.Build(
+            [],
+            [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Cancelled, OutcomeReason.TimeLimit), Run(RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump)],
+            OneRuntime);
+
+        Assert.StartsWith("Inconclusive. Most checks could not decide: 1 of 3 checks could not decide", verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -135,7 +165,7 @@ public sealed class VerdictBuilderTests
 
         Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 2 of 3 checks could not be done, because they do not read this .NET runtime's data. Ruled out 1 of 3 checks.",
+            "Inconclusive. Most checks could not decide: 2 of 3 checks could not be done, because they do not read this .NET runtime's data. Ruled out 1 of 3 checks.",
             verdict.Text);
     }
 

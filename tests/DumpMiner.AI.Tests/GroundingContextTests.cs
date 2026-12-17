@@ -127,6 +127,7 @@ public sealed class GroundingContextTests
     private static readonly CaughtBy Caught = new()
     {
         Method = "Shop.Ledger.TryTransfer",
+        MethodDesc = "0x7f5a0c3b1f28",
         CatchType = "System.InvalidOperationException",
         PassedAt = 0x12,
         TryOffset = 0x10,

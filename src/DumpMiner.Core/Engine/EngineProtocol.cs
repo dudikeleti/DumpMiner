@@ -347,6 +347,12 @@ public sealed record AnalyzeRequest
     /// <see cref="EngineAnalysis"/>).
     /// </summary>
     public double? TimeLimitSeconds { get; init; }
+
+    /// <summary>
+    /// The time limit as the caller set it, in seconds, which the verdict names when checks ran past it; absent names
+    /// <see cref="TimeLimitSeconds"/>, which can be the part of it left when the analysis started.
+    /// </summary>
+    public double? StatedTimeLimitSeconds { get; init; }
 }
 
 /// <summary>Parameters of <see cref="EngineProtocol.Modules"/>.</summary>

@@ -1020,6 +1020,7 @@ public sealed class EngineServer : IDisposable
             RuleIds = request.Rules is { } rules ? rules.Select(r => r.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal) : null,
             MaxCost = request.MaxCost,
             TimeLimit = request.TimeLimitSeconds is { } limit ? TimeSpan.FromSeconds(limit) : null,
+            StatedTimeLimit = request.StatedTimeLimitSeconds is { } stated && stated > 0 && stated <= AnalysisOptions.MaxTimeLimit.TotalSeconds ? TimeSpan.FromSeconds(stated) : null,
         };
 
         IEnumerable<AnalysisUpdate> updates;

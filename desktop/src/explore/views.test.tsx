@@ -1639,14 +1639,18 @@ describe('HeapView', () => {
     });
 
     it('lists the finalizer queue, the handles and the segments', async () => {
-        const { text } = await explorer([ask.finalizer(0), ask.handles(0), ask.segments()]);
+        const { text, render } = await explorer([ask.finalizer(0), ask.handles(0), ask.segments()]);
         const queue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
         expect(queue).toMatch(/(Nothing waits for the finalizer thread|wait for the finalizer thread)/);
         expect(queue).toContain('NativeBuffer10,0000234.4\u00a0KiB');
         // The order in words; the SOS command and the runtime's type that say the same are for the expert. On the first of
         // several pages, "the last ready one" says which object it is.
+        // The table's name is its caption, so the caption stays short, and the order the thread takes them in follows the table.
+        expect(render(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).toMatch(
+            /<caption[^>]*>Ready ones first, in the order the runtime stores them<\/caption>/,
+        );
         expect(queue).toContain(
-            'Ready ones first, in the order the runtime stores them. The finalizer thread works backwards from the last ready one, object 10,001 of this list, and leaves objects with a critical finalizer, such as SafeHandles, for last.',
+            'The finalizer thread works backwards from the last ready one, object 10,001 of this list, and leaves objects with a critical finalizer, such as SafeHandles, for last.',
         );
         expect(queue).not.toContain('finalizequeue');
         expect(queue).not.toContain('CriticalFinalizerObject');
@@ -1671,8 +1675,9 @@ describe('HeapView', () => {
         // Exact, as finalizequeue prints them.
         const expertQueue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
         expect(expertQueue).toContain('Shop.NativeBuffer10,0000240,000');
+        expect(expertQueue).toContain('Ready ones first, as the queue stores them and finalizequeue lists them');
         expect(expertQueue).toContain(
-            'Ready ones first, as the queue stores them and finalizequeue lists them. The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others.',
+            'The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others.',
         );
         setExpert(false);
         expect(text(<HeapView place={{ kind: 'segments' }} />)).toMatch(/The (server|workstation) garbage collector, with \d+ heaps?/);
