@@ -204,9 +204,10 @@ public sealed record LockState
             };
         }
 
-        if (runtime.DataTarget.DataReader.Read(address - sizeof(uint), out uint header) && ObjectHeaders.Decode(header).Content == HeaderContent.ThinLock)
+        ThinLockLayout layout = ObjectHeaders.ThinLockLayoutOf(runtime.ClrInfo);
+        if (runtime.DataTarget.DataReader.Read(address - sizeof(uint), out uint header) && ObjectHeaders.Decode(header, layout).Content == HeaderContent.ThinLock)
         {
-            (int threadId, int acquisitions) = ObjectHeaders.ThinLockOf(header);
+            (int threadId, int acquisitions) = ObjectHeaders.ThinLockOf(header, layout);
             ClrThread? owner = runtime.Threads.FirstOrDefault(t => t.IsAlive && t.ManagedThreadId == threadId);
             return new LockState
             {

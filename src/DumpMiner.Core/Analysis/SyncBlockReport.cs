@@ -315,7 +315,7 @@ public sealed class SyncBlockTable
             ThreadingLockState? state = ThreadingLockState.Read(runtime.Heap, entry.LockObject);
             (held, recursion, waiting, thread) = (state is { Held: true }, state?.Recursion ?? 0, state?.Waiters, state?.Owner(runtime));
         }
-        else if (entry.ThinLock is { } thin && ObjectHeaders.ThinLockOf(thin) is { ThreadId: > 0 } owner)
+        else if (entry.ThinLock is { } thin && ObjectHeaders.ThinLockOf(thin, ObjectHeaders.ThinLockLayoutOf(runtime.ClrInfo)) is { ThreadId: > 0 } owner)
         {
             (held, recursion) = (true, owner.Acquisitions);
             thread = runtime.Threads.FirstOrDefault(t => t.IsAlive && t.ManagedThreadId == owner.ThreadId);
