@@ -2103,7 +2103,7 @@
                     ]
                   },
                   "faultAccess": {
-                    "description": "How the faulting instruction accessed faultAddress, which only a minidump's access violation or in-page error records; null otherwise.",
+                    "description": "How the faulting instruction accessed faultAddress: a Windows access violation or in-page error records it, and so does the page fault error code that a Linux signal frame saves; null otherwise.",
                     "oneOf": [
                       {
                         "const": "read",
@@ -2129,6 +2129,23 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "recordedIn": {
+                    "description": "Where the record of a crash in native code was read: the dump file's own crash record, or the record the operating system saved on the thread's stack when it dispatched the exception or the signal, which a dump without a crash record, as the .NET runtime writes on Windows, still holds. Null for the record of any other crash, and in reports of earlier versions.",
+                    "oneOf": [
+                      {
+                        "const": "dump-file",
+                        "description": "The dump file's crash record: a minidump's exception stream, or an ELF core's signal notes."
+                      },
+                      {
+                        "const": "thread-stack",
+                        "description": "The exception record or signal information the operating system saved on the thread's stack when it interrupted it."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
                   }
                 },
                 "required": [
@@ -2141,7 +2158,8 @@
                   "signalCode",
                   "faultAddress",
                   "faultAccess",
-                  "instructionAddress"
+                  "instructionAddress",
+                  "recordedIn"
                 ]
               },
               {
@@ -2638,6 +2656,1017 @@
                       "null"
                     ]
                   },
+                  "fault": {
+                    "description": "For a crash in native code, what the registers saved for the fault show of it: the instruction, the memory it accessed, what the address is and why the access failed. Null for other errors, and in reports of earlier versions.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "registersFrom": {
+                        "description": "Where the faulting code's registers were read: the exception record and the CONTEXT that Windows saved on the thread's stack when it dispatched the exception, the Linux signal frame, or the thread context that a minidump's exception record points to. Null when none was found.",
+                        "oneOf": [
+                          {
+                            "const": "exception-dispatch",
+                            "description": "Windows' exception dispatch on the thread's stack: the CONTEXT and the EXCEPTION_RECORD that KiUserExceptionDispatcher passes on."
+                          },
+                          {
+                            "const": "signal-frame",
+                            "description": "The Linux signal frame on the stack the signal handler ran on: the kernel's ucontext and the signal's siginfo_t."
+                          },
+                          {
+                            "const": "crash-record",
+                            "description": "The thread context that the minidump's exception record points to, as a debugger, procdump or Windows Error Reporting writes it."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "x-dumpminer-open": true
+                      },
+                      "contextAddress": {
+                        "description": "The address on the thread's stack of the saved registers, the CONTEXT or the ucontext, in hex; null when they were not read from the stack.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "instruction": {
+                        "description": "The instruction that faulted, decoded; null when its code could not be read, or it is not an instruction.",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "address": {
+                            "description": "The instruction's address, in hex.",
+                            "type": "string"
+                          },
+                          "bytes": {
+                            "description": "The instruction's bytes, in hex.",
+                            "type": "string"
+                          },
+                          "text": {
+                            "description": "The instruction as WinDbg and SOS write it, such as mov qword ptr [rcx+0x18], rax.",
+                            "type": "string"
+                          },
+                          "codeFrom": {
+                            "description": "Where its bytes were read: from the dump, or from the same build of the module's file.",
+                            "oneOf": [
+                              {
+                                "const": "dump",
+                                "description": "The dump's memory."
+                              },
+                              {
+                                "const": "file",
+                                "description": "The same build of the module's file, on this machine, in the symbol cache or from a symbol server."
+                              }
+                            ],
+                            "x-dumpminer-open": true
+                          }
+                        },
+                        "required": [
+                          "address",
+                          "bytes",
+                          "text",
+                          "codeFrom"
+                        ]
+                      },
+                      "operands": {
+                        "description": "The memory the instruction accesses, each operand with its address computed from the saved registers; empty when it accesses none or was not decoded.",
+                        "type": "array",
+                        "items": {
+                          "description": "A memory operand of an instruction that faulted.",
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "description": "The operand as the instruction writes it, such as qword ptr [rcx+0x18].",
+                              "type": "string"
+                            },
+                            "address": {
+                              "description": "The address it accesses, in hex, computed from the saved registers; null when a register it needs is not known, such as the base of fs or gs.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "size": {
+                              "description": "How many bytes it accesses at a time; 0 when the instruction does not say.",
+                              "type": "integer"
+                            },
+                            "access": {
+                              "description": "Whether the instruction reads it, writes it, or both; null when it only computes the address.",
+                              "oneOf": [
+                                {
+                                  "const": "read",
+                                  "description": "It reads the memory."
+                                },
+                                {
+                                  "const": "write",
+                                  "description": "It writes the memory."
+                                },
+                                {
+                                  "const": "read-write",
+                                  "description": "It reads and writes the memory."
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "x-dumpminer-open": true
+                            },
+                            "registers": {
+                              "description": "The registers that make the address, with their values.",
+                              "type": "array",
+                              "items": {
+                                "description": "A register and its value.",
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "description": "The register, as a debugger names it: rcx.",
+                                    "type": "string"
+                                  },
+                                  "value": {
+                                    "description": "Its value, in hex.",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "value"
+                                ]
+                              }
+                            },
+                            "faulted": {
+                              "description": "Whether the fault was for this operand: the address the fault record gives lies in it, or no other operand can have faulted.",
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "text",
+                            "address",
+                            "size",
+                            "access",
+                            "registers",
+                            "faulted"
+                          ]
+                        }
+                      },
+                      "address": {
+                        "description": "The address the code could not access, and what it is; null when neither the crash record nor the decoded instruction gives it.",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "address": {
+                            "description": "The address, in hex.",
+                            "type": "string"
+                          },
+                          "kind": {
+                            "description": "What kind of address it is.",
+                            "oneOf": [
+                              {
+                                "const": "near-null",
+                                "description": "In the first 64 KiB, where no memory is ever mapped: a null pointer, or a field or element read through one."
+                              },
+                              {
+                                "const": "non-canonical",
+                                "description": "Not a canonical x64 address: its upper 17 bits differ, so no process can use it; a pointer that holds garbage."
+                              },
+                              {
+                                "const": "not-mapped",
+                                "description": "No memory is mapped there: freed, or never allocated."
+                              },
+                              {
+                                "const": "reserved",
+                                "description": "Reserved but not committed: the address space is set aside, but no memory backs it."
+                              },
+                              {
+                                "const": "stack-guard",
+                                "description": "A guard page, or the memory just past a thread's stack: the stack ran out."
+                              },
+                              {
+                                "const": "read-only",
+                                "description": "Memory the code may not access this way: it wrote memory that may only be read, such as code or constant data."
+                              },
+                              {
+                                "const": "not-executable",
+                                "description": "Memory the code may not run: it jumped to data."
+                              },
+                              {
+                                "const": "no-access",
+                                "description": "Memory that may not be accessed at all."
+                              },
+                              {
+                                "const": "mapped",
+                                "description": "Memory the dump shows mapped, without what forbids the access."
+                              },
+                              {
+                                "const": "not-known",
+                                "description": "Nothing the dump records says what the address is."
+                              }
+                            ],
+                            "x-dumpminer-open": true
+                          },
+                          "from": {
+                            "description": "Where the address comes from: the fault record, or the decoded instruction when the record gives none.",
+                            "oneOf": [
+                              {
+                                "const": "record",
+                                "description": "The exception record or the signal's information."
+                              },
+                              {
+                                "const": "instruction",
+                                "description": "The faulting instruction's memory operand, computed from the saved registers."
+                              }
+                            ],
+                            "x-dumpminer-open": true
+                          },
+                          "meanings": {
+                            "description": "What the address is in the dump, the most specific first, as whatis lists it; empty when nothing of the dump is there.",
+                            "type": "array",
+                            "items": {
+                              "description": "One thing a value is in the dump. Only the properties of its kind are set.",
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "description": "What it is.",
+                                  "oneOf": [
+                                    {
+                                      "const": "object-start",
+                                      "description": "The start of an object on the GC heap."
+                                    },
+                                    {
+                                      "const": "inside-object",
+                                      "description": "A place inside an object: past its start, or in the header word in front of it, which the object's size counts, at a negative offset."
+                                    },
+                                    {
+                                      "const": "free",
+                                      "description": "Free space of the GC heap."
+                                    },
+                                    {
+                                      "const": "heap-segment",
+                                      "description": "A segment of the GC heap, outside every object."
+                                    },
+                                    {
+                                      "const": "method-table",
+                                      "description": "A type's method table."
+                                    },
+                                    {
+                                      "const": "method-desc",
+                                      "description": "A method's descriptor."
+                                    },
+                                    {
+                                      "const": "native-code",
+                                      "description": "A method's native code, or a stub the runtime keeps for the method, such as its precode."
+                                    },
+                                    {
+                                      "const": "module-image",
+                                      "description": "The image of a loaded module."
+                                    },
+                                    {
+                                      "const": "runtime-module",
+                                      "description": "The runtime's record of a module."
+                                    },
+                                    {
+                                      "const": "domain",
+                                      "description": "The runtime's record of an application domain."
+                                    },
+                                    {
+                                      "const": "thread",
+                                      "description": "The runtime's record of a thread."
+                                    },
+                                    {
+                                      "const": "stack",
+                                      "description": "A thread's stack."
+                                    },
+                                    {
+                                      "const": "handle",
+                                      "description": "A GC handle."
+                                    },
+                                    {
+                                      "const": "loader-heap",
+                                      "description": "A loader heap of the runtime."
+                                    },
+                                    {
+                                      "const": "metadata-token",
+                                      "description": "A metadata token, in a module whose metadata defines it."
+                                    }
+                                  ],
+                                  "x-dumpminer-open": true
+                                },
+                                "description": {
+                                  "description": "A sentence that says what it is.",
+                                  "type": "string"
+                                },
+                                "objectAddress": {
+                                  "description": "The object: the object itself, the one the value is inside, or the one a GC handle holds.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "type": {
+                                  "description": "The type's full name: of the object, of the method table, or of the type a token names or a field is in.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "methodTable": {
+                                  "description": "The method table: of the object, the method table itself, or of the type a token names when it is loaded.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "method": {
+                                  "description": "The method: of the method descriptor, of the native code, or the one a token names when its type is loaded.",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "name": {
+                                      "description": "Namespace.Type.Method, the same name frames use.",
+                                      "type": "string"
+                                    },
+                                    "signature": {
+                                      "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "module": {
+                                      "description": "File name of the module that defines the method; null when it is not known.",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "metadataToken": {
+                                      "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "methodDesc": {
+                                      "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "signature",
+                                    "module",
+                                    "metadataToken",
+                                    "methodDesc"
+                                  ]
+                                },
+                                "module": {
+                                  "description": "The file name of the module: of the image, of the type or method, or the one whose metadata has the token.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "start": {
+                                  "description": "The start of what holds the value: its native code, module image, stack, loader heap, segment or free space.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "offset": {
+                                  "description": "How many bytes the value is past Start, or past the start of the object it is inside; negative in the header word in front of an object.",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "field": {
+                                  "description": "The field: of the object at the offset, or the one a token names.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "index": {
+                                  "description": "The element of the array at the offset.",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "thread": {
+                                  "description": "The managed thread ID of the thread whose record or stack it is.",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "osThreadId": {
+                                  "description": "The operating system's ID of that thread.",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "handle": {
+                                  "description": "The kind of the GC handle.",
+                                  "oneOf": [
+                                    {
+                                      "const": "strong",
+                                      "description": "Keeps its object alive (GCHandleType.Normal)."
+                                    },
+                                    {
+                                      "const": "pinned",
+                                      "description": "Keeps its object alive and stops the garbage collector from moving it (GCHandleType.Pinned)."
+                                    },
+                                    {
+                                      "const": "async-pinned",
+                                      "description": "A pinned handle the runtime keeps for an overlapped I/O operation until the operation completes."
+                                    },
+                                    {
+                                      "const": "weak-short",
+                                      "description": "Does not keep its object alive, and lets go of it before its finalizer runs (GCHandleType.Weak)."
+                                    },
+                                    {
+                                      "const": "weak-long",
+                                      "description": "Does not keep its object alive, and follows it through its finalizer (GCHandleType.WeakTrackResurrection)."
+                                    },
+                                    {
+                                      "const": "dependent",
+                                      "description": "Keeps its dependent object alive for as long as its object is alive (DependentHandle, ConditionalWeakTable)."
+                                    },
+                                    {
+                                      "const": "ref-counted",
+                                      "description": "Strong while its reference count is above 0, weak otherwise; used for COM interop."
+                                    },
+                                    {
+                                      "const": "sized-ref",
+                                      "description": "A strong handle that also measures the size of the objects it keeps alive (.NET Framework)."
+                                    },
+                                    {
+                                      "const": "weak-win-rt",
+                                      "description": "A weak handle to a Windows Runtime object."
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "x-dumpminer-open": true
+                                },
+                                "loaderHeap": {
+                                  "description": "The kind of the loader heap.",
+                                  "oneOf": [
+                                    {
+                                      "const": "low-frequency",
+                                      "description": "Data the runtime reads rarely once a type is loaded, such as EEClasses and field descriptors."
+                                    },
+                                    {
+                                      "const": "high-frequency",
+                                      "description": "Data the runtime reads often, such as method tables and their slots."
+                                    },
+                                    {
+                                      "const": "stub",
+                                      "description": "Stubs the runtime generates."
+                                    },
+                                    {
+                                      "const": "executable",
+                                      "description": "Executable stubs, such as those of delegates."
+                                    },
+                                    {
+                                      "const": "fixup-precode",
+                                      "description": "Precode stubs a method's calls go through until it is compiled."
+                                    },
+                                    {
+                                      "const": "stub-precode",
+                                      "description": "Stub precodes, which call a method through its descriptor."
+                                    },
+                                    {
+                                      "const": "indirection-cell",
+                                      "description": "Indirection cells of interface calls (virtual stub dispatch)."
+                                    },
+                                    {
+                                      "const": "lookup",
+                                      "description": "Lookup stubs of interface calls at their first call (virtual stub dispatch)."
+                                    },
+                                    {
+                                      "const": "resolve",
+                                      "description": "Resolve stubs of interface calls made with more than one type (virtual stub dispatch)."
+                                    },
+                                    {
+                                      "const": "dispatch",
+                                      "description": "Dispatch stubs of interface calls made with one type (virtual stub dispatch)."
+                                    },
+                                    {
+                                      "const": "cache-entry",
+                                      "description": "The cache of resolved interface calls (virtual stub dispatch)."
+                                    },
+                                    {
+                                      "const": "vtable",
+                                      "description": "Virtual stub dispatch's stubs of virtual calls."
+                                    },
+                                    {
+                                      "const": "code",
+                                      "description": "The JIT compiler's code."
+                                    },
+                                    {
+                                      "const": "dynamic-code",
+                                      "description": "The JIT compiler's code of dynamic methods."
+                                    },
+                                    {
+                                      "const": "thunk",
+                                      "description": "Thunks of a module."
+                                    },
+                                    {
+                                      "const": "other",
+                                      "description": "A heap the library names no kind for, or of a kind this version does not tell apart."
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "x-dumpminer-open": true
+                                },
+                                "token": {
+                                  "description": "The metadata token.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "member": {
+                                  "description": "What the token names: the table it is of.",
+                                  "oneOf": [
+                                    {
+                                      "const": "type",
+                                      "description": "A type definition (0x02…)."
+                                    },
+                                    {
+                                      "const": "field",
+                                      "description": "A field definition (0x04…)."
+                                    },
+                                    {
+                                      "const": "method",
+                                      "description": "A method definition (0x06…)."
+                                    },
+                                    {
+                                      "const": "type-reference",
+                                      "description": "A reference to a type of another assembly or module (0x01…)."
+                                    },
+                                    {
+                                      "const": "type-specification",
+                                      "description": "A type made of others, such as a generic instantiation or an array (0x1b…)."
+                                    },
+                                    {
+                                      "const": "member-reference",
+                                      "description": "A reference to a method or field of another type, assembly or instantiation (0x0a…)."
+                                    },
+                                    {
+                                      "const": "method-specification",
+                                      "description": "An instantiation of a generic method (0x2b…)."
+                                    },
+                                    {
+                                      "const": "standalone-signature",
+                                      "description": "A signature of local variables or of a call site (0x11…)."
+                                    },
+                                    {
+                                      "const": "user-string",
+                                      "description": "A string literal, as ldstr loads it (0x70…)."
+                                    },
+                                    {
+                                      "const": "parameter",
+                                      "description": "A method's parameter or return value (0x08…)."
+                                    },
+                                    {
+                                      "const": "property",
+                                      "description": "A property (0x17…)."
+                                    },
+                                    {
+                                      "const": "event",
+                                      "description": "An event (0x14…)."
+                                    },
+                                    {
+                                      "const": "module-reference",
+                                      "description": "A reference to another module, as P/Invoke names a native library (0x1a…)."
+                                    },
+                                    {
+                                      "const": "assembly-reference",
+                                      "description": "A reference to another assembly (0x23…)."
+                                    },
+                                    {
+                                      "const": "exported-type",
+                                      "description": "A type the assembly exports from another file or forwards to another assembly (0x27…)."
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "x-dumpminer-open": true
+                                },
+                                "name": {
+                                  "description": "The full name of what the token names: Namespace.Type, or Namespace.Type.Member; for a signature, a type specification or a method instantiation, as IL assembly writes it; for an assembly reference, the assembly's full name; for a string literal, the token.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "signature": {
+                                  "description": "The signature as IL assembly writes it: of a method, field, member reference, method instantiation or property; the type of a type specification, parameter or event's handlers; the local variables (.locals (…)) or the call site a standalone signature declares.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "blob": {
+                                  "description": "The signature's bytes as the metadata stores them, in hexadecimal.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "locals": {
+                                  "description": "The local variables a standalone signature declares, each with its part of the signature's bytes.",
+                                  "type": [
+                                    "array",
+                                    "null"
+                                  ],
+                                  "items": {
+                                    "description": "A local variable of a method.",
+                                    "type": "object",
+                                    "properties": {
+                                      "index": {
+                                        "description": "Its index, as ldloc takes it.",
+                                        "type": "integer"
+                                      },
+                                      "type": {
+                                        "description": "Its type, as IL assembly writes it; the signature's bytes in hexadecimal when it could not be read.",
+                                        "type": "string"
+                                      },
+                                      "pinned": {
+                                        "description": "Whether it pins what it references.",
+                                        "type": "boolean"
+                                      },
+                                      "byRef": {
+                                        "description": "Whether it is a managed reference (ref).",
+                                        "type": "boolean"
+                                      },
+                                      "bytes": {
+                                        "description": "Its part of the local variables' signature, in hexadecimal, as the metadata stores it.",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "index",
+                                      "type",
+                                      "pinned",
+                                      "byRef",
+                                      "bytes"
+                                    ]
+                                  }
+                                },
+                                "text": {
+                                  "description": "The text of a string literal (0x70…), its first 10,000 characters.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "links": {
+                                  "description": "What else of the metadata the token leads to, each a value whatis takes: the definition a reference names in the module that defines it, the assemblies that forward it there, the type a member is declared in, a property's accessors. Set for metadata tokens only.",
+                                  "type": [
+                                    "array",
+                                    "null"
+                                  ],
+                                  "items": {
+                                    "description": "Something a metadata token leads to.",
+                                    "type": "object",
+                                    "properties": {
+                                      "role": {
+                                        "description": "How the token leads to it.",
+                                        "oneOf": [
+                                          {
+                                            "const": "definition",
+                                            "description": "The definition a reference, an instantiation or a forwarded type names, in the module that defines it."
+                                          },
+                                          {
+                                            "const": "forwarded-by",
+                                            "description": "A forwarder on the way to the definition: an assembly's exported type that sends the type to another assembly."
+                                          },
+                                          {
+                                            "const": "scope",
+                                            "description": "Where a reference points in its own module: the assembly or module reference a type reference names, the type reference a nested one is inside, the type or module a member reference belongs to, a generic type instantiated."
+                                          },
+                                          {
+                                            "const": "declaring-type",
+                                            "description": "The type a member, a nested type, a property or an event is declared in."
+                                          },
+                                          {
+                                            "const": "method",
+                                            "description": "The method a parameter belongs to, or the generic method an instantiation instantiates."
+                                          },
+                                          {
+                                            "const": "type",
+                                            "description": "The type of an event's handlers."
+                                          },
+                                          {
+                                            "const": "getter",
+                                            "description": "A property's get accessor."
+                                          },
+                                          {
+                                            "const": "setter",
+                                            "description": "A property's set accessor."
+                                          },
+                                          {
+                                            "const": "adder",
+                                            "description": "An event's add accessor."
+                                          },
+                                          {
+                                            "const": "remover",
+                                            "description": "An event's remove accessor."
+                                          },
+                                          {
+                                            "const": "raiser",
+                                            "description": "An event's raise method."
+                                          }
+                                        ],
+                                        "x-dumpminer-open": true
+                                      },
+                                      "value": {
+                                        "description": "It, as whatis takes it: a module's file name, ! and a token.",
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "description": "Its name: a type's or member's full name, IL assembly's text, or an assembly's name.",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "role",
+                                      "value",
+                                      "name"
+                                    ]
+                                  }
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "description",
+                                "objectAddress",
+                                "type",
+                                "methodTable",
+                                "method",
+                                "module",
+                                "start",
+                                "offset",
+                                "field",
+                                "index",
+                                "thread",
+                                "osThreadId",
+                                "handle",
+                                "loaderHeap",
+                                "token",
+                                "member",
+                                "name",
+                                "signature",
+                                "blob",
+                                "locals",
+                                "text",
+                                "links"
+                              ]
+                            }
+                          },
+                          "protection": {
+                            "description": "What the dump's memory map says the committed memory there allows, as debuggers write it: r, w and x, with - for what it does not, such as r-x; null when no committed memory is there or the dump does not record it.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "address",
+                          "kind",
+                          "from",
+                          "meanings",
+                          "protection"
+                        ]
+                      },
+                      "registers": {
+                        "description": "The integer registers of the faulting code, in the order a debugger lists them, with what each value points to; empty when they were not read.",
+                        "type": "array",
+                        "items": {
+                          "description": "A register of the faulting code.",
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "description": "The register, as a debugger names it: rax, rip.",
+                              "type": "string"
+                            },
+                            "value": {
+                              "description": "Its value, in hex.",
+                              "type": "string"
+                            },
+                            "pointsTo": {
+                              "description": "What the value points to, as whatis would first say it, or the native function it is in; null when it points to nothing the dump shows.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value",
+                            "pointsTo"
+                          ]
+                        }
+                      },
+                      "pointerOrigin": {
+                        "description": "The managed argument or local variable whose value the faulting operand's pointer is: the innermost one, of a pointer type, that holds the same value where its frame stands. It shows the pointer came from managed code, such as an argument a P/Invoke was given. Null when no such variable holds it, or the frames' variables were not read.",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "register": {
+                            "description": "The register of the operand that held the pointer.",
+                            "type": "string"
+                          },
+                          "value": {
+                            "description": "The pointer, in hex.",
+                            "type": "string"
+                          },
+                          "frame": {
+                            "description": "The frame's position in the thread's stack, as dumpminer stack numbers it.",
+                            "type": "integer"
+                          },
+                          "method": {
+                            "description": "The frame's method.",
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "description": "Namespace.Type.Method, the same name frames use.",
+                                "type": "string"
+                              },
+                              "signature": {
+                                "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "module": {
+                                "description": "File name of the module that defines the method; null when it is not known.",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "metadataToken": {
+                                "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "methodDesc": {
+                                "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "signature",
+                              "module",
+                              "metadataToken",
+                              "methodDesc"
+                            ]
+                          },
+                          "isArgument": {
+                            "description": "Whether the variable is an argument; otherwise a local variable.",
+                            "type": "boolean"
+                          },
+                          "name": {
+                            "description": "Its name, or for a local the PDB does not name, null; index then says which.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "index": {
+                            "description": "Its position among the method's arguments or locals.",
+                            "type": "integer"
+                          },
+                          "type": {
+                            "description": "Its declared type, as the runtime names types.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "register",
+                          "value",
+                          "frame",
+                          "method",
+                          "isArgument",
+                          "name",
+                          "index",
+                          "type"
+                        ]
+                      },
+                      "call": {
+                        "description": "For a fault where the thread ran code at an address that holds none, the call that went there: the instruction before the return address on top of the stack, when it is a call. Null otherwise, and when the return address does not follow a call.",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "address": {
+                            "description": "The call instruction's address, in hex.",
+                            "type": "string"
+                          },
+                          "location": {
+                            "description": "Where it is, as a debugger names it: module!function+0x1c, or the address.",
+                            "type": "string"
+                          },
+                          "text": {
+                            "description": "The call as WinDbg writes it, such as call qword ptr [rbx+0x8].",
+                            "type": "string"
+                          },
+                          "slot": {
+                            "description": "For a call through memory, the address of the slot it read the target from, in hex: the slot was read from the dump and holds the address the thread ran at. Null for a call through a register or to a fixed address, and when the slot cannot be computed or does not hold that address.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "registers": {
+                            "description": "For a call through memory, the registers that make the slot's address, with their values; empty otherwise.",
+                            "type": "array",
+                            "items": {
+                              "description": "A register and its value.",
+                              "$ref": "#/properties/report/properties/evidence/additionalProperties/anyOf/9/properties/fault/properties/operands/items/properties/registers/items"
+                            }
+                          }
+                        },
+                        "required": [
+                          "address",
+                          "location",
+                          "text",
+                          "slot",
+                          "registers"
+                        ]
+                      },
+                      "guardCheckedTarget": {
+                        "description": "For a fault in Windows Control Flow Guard's check of an indirect call, the address the call was to go to, in hex, at which the guard's bitmap shows no code; null otherwise.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "explanation": {
+                        "description": "What happened and why, in plain sentences, in order: what the instruction did, why the address could not be accessed, and where the address came from where the dump shows it.",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "limits": {
+                        "description": "What could not be read or decoded, each with why; empty when nothing was left out.",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "registersFrom",
+                      "contextAddress",
+                      "instruction",
+                      "operands",
+                      "address",
+                      "registers",
+                      "pointerOrigin",
+                      "call",
+                      "guardCheckedTarget",
+                      "explanation",
+                      "limits"
+                    ]
+                  },
                   "abortMessage": {
                     "description": "For an abort in native code, the message the C library recorded before it aborted, such as glibc's free(): double free detected in tcache 2 or a failed assert: text from the dump, so treat it as untrusted. At most 4096 characters; null when the library records none, as musl does not.",
                     "type": [
@@ -2660,6 +3689,7 @@
                   "caller",
                   "faultLocation",
                   "duringGarbageCollection",
+                  "fault",
                   "abortMessage"
                 ]
               },

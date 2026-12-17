@@ -229,6 +229,15 @@ public static class MarkdownReportWriter
                     WriteCode([$"C library message: {abort}"], writer);
                 }
 
+                if (fatal.Fault is { } faultDetail)
+                {
+                    WriteFault(faultDetail, writer);
+                }
+
+                break;
+            case CrashEvidence { RecordedIn: CrashRecordSource.ThreadStack }:
+                writer.WriteLine();
+                writer.WriteLine("The dump file holds no crash record: this one was read from the thread's stack, where the operating system saved it when it dispatched the fault.");
                 break;
             case GcStateEvidence gc:
                 writer.WriteLine();
@@ -267,6 +276,53 @@ public static class MarkdownReportWriter
         }
 
         WriteCode(lines, writer);
+    }
+
+    // Why the instruction faulted, then the instruction and the registers as a debugger shows them.
+    private static void WriteFault(NativeFault fault, TextWriter writer)
+    {
+        foreach (string sentence in fault.Explanation)
+        {
+            writer.WriteLine();
+            writer.WriteLine(Escape(sentence));
+        }
+
+        List<string> lines = [];
+        if (fault.Instruction is { } instruction)
+        {
+            lines.Add($"{instruction.Address} {instruction.Bytes} {instruction.Text}");
+        }
+
+        if (fault.Registers.Count > 0)
+        {
+            // Three to a line, padded as WinDbg pads them.
+            string[] registers = [.. fault.Registers.Select(r => $"{r.Name,3}={ulong.Parse(r.Value.AsSpan(2), NumberStyles.HexNumber, Invariant):x16}")];
+            lines.AddRange(registers.Chunk(3).Select(row => string.Join(' ', row)));
+        }
+
+        if (lines.Count > 0)
+        {
+            WriteCode(lines, writer);
+        }
+
+        string? from = (fault.RegistersFrom, fault.ContextAddress) switch
+        {
+            (SavedContextSource.ExceptionDispatch, { } at) => $"the exception dispatch saved on the thread's stack at {at}",
+            (SavedContextSource.SignalFrame, { } at) => $"the signal frame saved on the thread's stack at {at}",
+            (SavedContextSource.CrashRecord, _) => "the thread context of the dump's exception record",
+            _ => null,
+        };
+        if (from is not null)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"Registers read from {from}.");
+        }
+
+        foreach (string limit in fault.Limits)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"Not shown: {Escape(limit)}");
+        }
     }
 
     private static void WriteCode(IReadOnlyList<string> lines, TextWriter writer)

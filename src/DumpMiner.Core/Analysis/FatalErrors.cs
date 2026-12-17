@@ -49,13 +49,19 @@ public enum RecursionSource
 /// <param name="Kind">What ended the process.</param>
 /// <param name="OSThreadId">The OS ID of the thread.</param>
 /// <param name="Activity">The managed thread and its innermost frames; null for a thread that runs no managed code.</param>
-/// <param name="Crash">What the dump's crash record says of the thread; null when the record does not name it.</param>
+/// <param name="Crash">
+/// What the crash record says of the thread: the dump's, when it names the thread, or else the one the operating system
+/// saved on the thread's stack; null when neither was found.
+/// </param>
 /// <param name="Exception">The runtime's own exception for the error, which the thread holds; null when it holds none.</param>
 /// <param name="Evidence">What the dump shows of the error.</param>
 internal sealed record FatalError(FatalErrorKind Kind, uint OSThreadId, ThreadActivity? Activity, CrashEvidence? Crash, ExceptionEvidence? Exception, FatalErrorEvidence Evidence)
 {
     /// <summary>Whether the dump's crash record names the thread.</summary>
-    public bool Recorded => Crash is not null;
+    public bool Recorded => Crash is { RecordedIn: CrashRecordSource.DumpFile };
+
+    /// <summary>The record <see cref="Crash"/> was made from.</summary>
+    public CrashRecord? Record { get; init; }
 
     /// <summary>What ended the process, as a sentence says it after "with": "a stack overflow".</summary>
     public string What => Kind switch
@@ -223,7 +229,10 @@ internal static class FatalErrors
         string? message = kind == FatalErrorKind.FailFast && activity is not null
             ? FailFastMessage(activity.Thread) ?? exception?.Exception.Message
             : null;
-        NativeCodeLocation? fault = kind == FatalErrorKind.NativeCrash ? site?.FaultLocation(crash, osThreadId, cancellationToken) : null;
+        CrashSiteFault? siteFault = kind == FatalErrorKind.NativeCrash ? site?.Fault(crash, osThreadId, cancellationToken) : null;
+        NativeCodeLocation? fault = siteFault?.Location;
+        CrashRecord? record = Merge(crash, siteFault?.Saved?.Record);
+        NativeFault? detail = siteFault is null ? null : site?.Explain(record, siteFault.Saved, fault, activity?.Thread, cancellationToken);
         // glibc records why it aborted, as for a double free or a failed assertion; another abort leaves no message.
         string? abortMessage = kind == FatalErrorKind.NativeCrash && crash is { Kind: CrashRecordKind.Signal, Code: SigAbrt } ? site?.AbortMessage() : null;
         string where = activity is null
@@ -251,9 +260,26 @@ internal static class FatalErrors
             // Without a crash record, the runtime itself raised the error, as when it finds its own data damaged.
             DuringGarbageCollection = fault is { InRuntime: true } || kind == FatalErrorKind.NativeCrash && crash is null ? site?.DuringGarbageCollection : null,
             AbortMessage = abortMessage,
+            Fault = detail,
         };
-        return new FatalError(kind, osThreadId, activity, crash is null ? null : CrashEvidenceOf(crash), exception, evidence);
+        CrashEvidence? recorded = record is null ? null : CrashEvidenceOf(record, detail) with
+        {
+            RecordedIn = crash is null ? CrashRecordSource.ThreadStack : CrashRecordSource.DumpFile,
+        };
+        return new FatalError(kind, osThreadId, activity, recorded, exception, evidence) { Record = record };
     }
+
+    /// <summary>
+    /// The record of the fault: the dump's, with how the memory was accessed when only the record saved on the thread's
+    /// stack says it, as a Linux signal frame's page fault error code does; else the saved one, when it is of a crash.
+    /// </summary>
+    private static CrashRecord? Merge(CrashRecord? dump, CrashRecord? saved) => (dump, saved) switch
+    {
+        (null, { } stack) => IsCrash(stack) ? stack : null,
+        ({ Access: null } file, { Kind: CrashRecordKind.Signal, Access: { } access } stack) when file.Kind == stack.Kind && file.Code == stack.Code && file.FaultAddress == stack.FaultAddress && file.FaultAddress is not null
+            => file with { Access = access },
+        _ => dump,
+    };
 
     /// <summary>
     /// The managed method that called <c>Environment.FailFast</c>, or the native code that crashed: the innermost managed
@@ -323,9 +349,9 @@ internal static class FatalErrors
         return (Methods(names.Skip(start).Take(length)), run + length);
     }
 
-    private static CrashEvidence CrashEvidenceOf(CrashRecord crash) => new()
+    private static CrashEvidence CrashEvidenceOf(CrashRecord crash, NativeFault? detail) => new()
     {
-        Title = $"{CrashText.DescribeFault(crash)} on {CrashText.OSThread(crash.OSThreadId)}",
+        Title = $"{CrashText.DescribeFault(crash, detail)} on {CrashText.OSThread(crash.OSThreadId)}",
         OSThreadId = crash.OSThreadId,
         Signal = crash.Kind == CrashRecordKind.Signal ? (int)crash.Code : null,
         ExceptionCode = crash.Kind == CrashRecordKind.Exception ? CrashText.ExceptionCode(crash.Code) : null,

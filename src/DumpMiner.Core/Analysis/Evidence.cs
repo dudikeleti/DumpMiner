@@ -431,7 +431,10 @@ public sealed record CrashEvidence : Evidence
     /// </summary>
     public string? FaultAddress { get; init; }
 
-    /// <summary>How the faulting instruction accessed <c>faultAddress</c>, which only a minidump's access violation or in-page error records; null otherwise.</summary>
+    /// <summary>
+    /// How the faulting instruction accessed <c>faultAddress</c>: a Windows access violation or in-page error records it,
+    /// and so does the page fault error code that a Linux signal frame saves; null otherwise.
+    /// </summary>
     public FaultAccess? FaultAccess { get; init; }
 
     /// <summary>
@@ -440,6 +443,28 @@ public sealed record CrashEvidence : Evidence
     /// record does not give one, as for a <c>SIGSEGV</c>.
     /// </summary>
     public string? InstructionAddress { get; init; }
+
+    /// <summary>
+    /// Where the record of a crash in native code was read: the dump file's own crash record, or the record the
+    /// operating system saved on the thread's stack when it dispatched the exception or the signal, which a dump without
+    /// a crash record, as the .NET runtime writes on Windows, still holds. Null for the record of any other crash, and
+    /// in reports of earlier versions.
+    /// </summary>
+    public CrashRecordSource? RecordedIn { get; init; }
+}
+
+/// <summary>Where a crash record was read. New values may be added.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<CrashRecordSource>))]
+public enum CrashRecordSource
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The dump file's crash record: a minidump's exception stream, or an ELF core's signal notes.</summary>
+    DumpFile,
+
+    /// <summary>The exception record or signal information the operating system saved on the thread's stack when it interrupted it.</summary>
+    ThreadStack,
 }
 
 /// <summary>How a faulting instruction accessed memory, as a Windows access violation records it. New values may be added.</summary>
@@ -562,6 +587,12 @@ public sealed record FatalErrorEvidence : Evidence
     /// null for other errors and when the heap state is not known.
     /// </summary>
     public bool? DuringGarbageCollection { get; init; }
+
+    /// <summary>
+    /// For a crash in native code, what the registers saved for the fault show of it: the instruction, the memory it
+    /// accessed, what the address is and why the access failed. Null for other errors, and in reports of earlier versions.
+    /// </summary>
+    public NativeFault? Fault { get; init; }
 
     /// <summary>
     /// For an abort in native code, the message the C library recorded before it aborted, such as glibc's

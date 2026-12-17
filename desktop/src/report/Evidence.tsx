@@ -15,6 +15,7 @@ import { useAnswer, useExplorer } from '../explore/context';
 import { ask } from '../explore/explore-session';
 import { symbolFromWords } from '../explore/native-names';
 import { CountedObjects, counterSos, leadOf } from './counted';
+import { NativeFaultFacts } from './NativeFault';
 
 export type Evidence = AnalysisReport['evidence'][string];
 type Of<K extends Evidence['kind']> = Extract<Evidence, { kind: K }>;
@@ -738,6 +739,12 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
             const thrown = !fault;
             return (
                 <>
+                    {evidence.recordedIn === 'thread-stack' && (
+                        <p>
+                            The dump file holds no crash record: this one was read from the thread’s stack, where the operating system saved it when it
+                            dispatched the fault.
+                        </p>
+                    )}
                     {(evidence.unhandled !== null || evidence.signal !== null) && (
                         <p>
                             {evidence.unhandled === true
@@ -852,6 +859,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             </dd>
                         </>
                     )}
+                    {evidence.fault !== null && <NativeFaultFacts fault={evidence.fault} expert={expert} />}
                 </dl>
             );
         }

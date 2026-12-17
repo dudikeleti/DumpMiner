@@ -158,6 +158,7 @@ CrashEvidence.faultAccess                generated
 CrashEvidence.faultAddress               dump-name
 CrashEvidence.instructionAddress         dump-name
 CrashEvidence.osThreadId                 dump-name
+CrashEvidence.recordedIn                 generated
 CrashEvidence.signal                     dump-name
 CrashEvidence.signalCode                 dump-name
 CrashEvidence.unhandled                  generated
@@ -287,6 +288,33 @@ FatalErrorEvidence.osThreadId            dump-name
 FatalErrorEvidence.recursion             dump-name
 FatalErrorEvidence.recursionSource       generated
 FatalErrorEvidence.returnAddresses       generated
+FaultAddress.address                     dump-name
+FaultAddress.from                        generated
+FaultAddress.kind                        generated
+FaultAddress.protection                  dump-name        # r, w and x as the dump's memory map records them
+FaultCall.address                        dump-name
+FaultCall.location                       dump-name        # module!function+0x10: a module's file name, never its path
+FaultCall.slot                           dump-name
+FaultCall.text                           dump-name        # the call instruction, disassembled from the dump's code
+FaultInstruction.address                 dump-name
+FaultInstruction.bytes                   dump-name        # machine code bytes, never data
+FaultInstruction.codeFrom                generated
+FaultInstruction.text                    dump-name        # the instruction, disassembled from the dump's code
+FaultOperand.access                      generated
+FaultOperand.address                     dump-name
+FaultOperand.faulted                     generated
+FaultOperand.size                        generated
+FaultOperand.text                        dump-name        # a memory operand of the disassembled instruction
+FaultPointerOrigin.frame                 generated
+FaultPointerOrigin.index                 dump-name
+FaultPointerOrigin.isArgument            generated
+FaultPointerOrigin.name                  dump-name        # a parameter or local name from the module's metadata or PDB
+FaultPointerOrigin.register              generated
+FaultPointerOrigin.type                  dump-name
+FaultPointerOrigin.value                 dump-name        # a pointer-sized register value, never memory contents
+FaultRegister.name                       generated
+FaultRegister.pointsTo                   generated-text
+FaultRegister.value                      dump-name        # a general-purpose register of the faulting code, never memory contents
 FieldComparison.declaringType            dump-name
 FieldComparison.equal                    generated
 FieldComparison.name                     dump-name
@@ -662,6 +690,11 @@ NativeExceptionClause.ilClause           generated
 NativeExceptionClause.kind               generated
 NativeExceptionClause.tryEnd             dump-name
 NativeExceptionClause.tryStart           dump-name
+NativeFault.contextAddress               dump-name
+NativeFault.explanation                  generated-text
+NativeFault.guardCheckedTarget           dump-name
+NativeFault.limits                       generated-text
+NativeFault.registersFrom                generated
 NativeInstruction.address                dump-name
 NativeInstruction.bytes                  dump-name
 NativeInstruction.text                   dump-name        # the instruction as decoded from the code bytes, with the addresses and constants the code holds
@@ -839,6 +872,8 @@ ReferrerView.status                      generated
 ReferrerView.total                       generated
 ReferrerView.type                        dump-name        # the type the caller asked for, as byType names it
 ReferrerView.unscannedThreadStacks       generated
+RegisterValue.name                       generated
+RegisterValue.value                      dump-name        # a pointer-sized register value, never memory contents
 ReproducedArgument.available             generated
 ReproducedArgument.candidates            generated
 ReproducedArgument.guessed               dump-name        # the address of an object of the dump

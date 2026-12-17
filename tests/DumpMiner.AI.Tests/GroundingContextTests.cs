@@ -183,12 +183,12 @@ public sealed class GroundingContextTests
         string[] reviewed =
         [
             "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "call", "caller", "calls", "catchType", "caughtBy", "code",
-            "confidence", "count", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
-            "faultAccess", "faultAddress", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound",
-            "frames", "from", "function", "generation", "generations", "hResult", "heapCount", "id", "inRuntime", "innerException", "instructionAddress",
-            "isServerGC", "kind", "limits", "line", "links", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "message", "messageWithheld",
+            "confidence", "count", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "explanation",
+            "fault", "faultAccess", "faultAddress", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound",
+            "frames", "from", "function", "generation", "generations", "guardCheckedTarget", "hResult", "heapCount", "id", "inRuntime", "innerException", "instruction", "instructionAddress",
+            "isArgument", "isServerGC", "kind", "limits", "line", "links", "location", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "message", "messageWithheld",
             "method", "module", "name", "nativeMethod", "notChecked", "offset", "operationName", "origin", "os", "osThreadId", "outcome", "owner",
-            "parentSpanId", "problem", "problems", "reasonCode", "recursion", "recursionSource", "relation", "returnAddresses", "role", "root", "ruleId",
+            "parentSpanId", "pointerOrigin", "problem", "problems", "protection", "reasonCode", "recordedIn", "recursion", "recursionSource", "relation", "register", "registers", "returnAddresses", "role", "root", "ruleId",
             "rules", "runtimes", "severity", "signal", "signalCode", "sizeBytes",
             "spanId", "startTime", "status", "steps", "subjects", "symbolFrom", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
             "unit", "unverifiable", "value", "verdict", "version", "waiters", "waitsAt",
@@ -209,8 +209,22 @@ public sealed class GroundingContextTests
                     FaultLocation = new NativeCodeLocation { Address = "0x7f22160a706d", Module = "libshop.so", Function = "shop_fill", Offset = 0x1c, InRuntime = false },
                     DuringGarbageCollection = false,
                     AbortMessage = "free(): double free detected in tcache 2",
+                    Fault = new NativeFault
+                    {
+                        RegistersFrom = SavedContextSource.SignalFrame,
+                        ContextAddress = "0x7f67877c5300",
+                        Instruction = new FaultInstruction { Address = "0x7f22160a706d", Bytes = "c5fc1101", Text = "vmovups ymmword ptr [rcx], ymm0", CodeFrom = CodeSource.Dump },
+                        Operands = [new FaultOperand { Text = "ymmword ptr [rcx]", Address = "0xc", Size = 32, Access = OperandAccess.Write, Registers = [new RegisterValue("rcx", "0xc")], Faulted = true }],
+                        Address = new FaultAddress { Address = "0xc", Kind = FaultAddressKind.NearNull, From = FaultAddressSource.Record, Meanings = [], Protection = null },
+                        Registers = [new FaultRegister { Name = "rcx", Value = "0xc", PointsTo = null }],
+                        PointerOrigin = new FaultPointerOrigin { Register = "rcx", Value = "0xc", Frame = 9, Method = new MethodRef { Name = "Shop.Pixels.Clear" }, IsArgument = true, Name = "buffer", Index = 0, Type = "System.IntPtr" },
+                        Call = new FaultCall { Address = "0x7f2216000180", Location = "libshop.so!invoke+0x10", Text = "call qword ptr [rax+8]", Slot = "0x7ffdf474e608", Registers = [new RegisterValue("rax", "0x7ffdf474e600")] },
+                        GuardCheckedTarget = null,
+                        Explanation = ["Address 0xc lies in the first 64 KiB, where no memory is ever mapped."],
+                        Limits = ["The managed frames' arguments and locals could not be read."],
+                    },
                 },
-                ["E10"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005", SignalCode = 1, FaultAddress = "0xc" },
+                ["E10"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005", SignalCode = 1, FaultAddress = "0xc", RecordedIn = CrashRecordSource.ThreadStack },
                 ["E11"] = new ILCheckEvidence
                 {
                     Title = "The IL of Shop.Menu.Trail: 1 problem the runtime meets",
