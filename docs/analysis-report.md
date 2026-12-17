@@ -375,6 +375,12 @@ installed version. In .NET, `PublishedSchema` opens them.
 - `largeObjectHeap` of an out-of-memory record is null when the runtime did not
   record the heap, which it records only with a failure to get memory (`failure`
   other than `none`); it used to be `false` then.
+- An object's fields give `storedName`, the name metadata stores when it
+  differs (such as `<Balance>k__BackingField`), and `typeMethodTable`, the
+  method table of the field's declared type. A module gives `runtime`, what the
+  runtime keeps of it as SOS `clrmodules -v` prints it. A GC handle gives
+  `targetSize`, the size of its object. A type of the runtime view gives
+  `attributeFlags`, its metadata's type attributes.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2
