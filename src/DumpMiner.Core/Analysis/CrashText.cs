@@ -19,7 +19,7 @@ internal static class CrashText
 
     /// <summary>
     /// <see cref="Describe"/> with the memory the faulting instruction accessed, where the record gives it: "signal 11
-    /// (SIGSEGV, an access to memory it may not touch), accessing address 0xc, near 0, as through a null pointer"; or,
+    /// (SIGSEGV, an access to memory it may not touch), accessing address 0xc, near 0, as through a null pointer" (at 0, "a null pointer"); or,
     /// for a signal other than SIGABRT that a process sent, such as with kill, that no fault raised it.
     /// </summary>
     public static string DescribeFault(CrashRecord crash)
@@ -45,6 +45,7 @@ internal static class CrashText
         string why = (address, crash.Kind, crash.Code, crash.SignalCode) switch
         {
             // No memory is ever mapped in the first 64 KiB, on Linux by default and on Windows at all.
+            (0, _, _, _) => ", a null pointer",
             ( < NullPage, _, _, _) => ", near 0, as through a null pointer",
             (_, CrashRecordKind.Signal, 11, 1) => ", where no memory is mapped",
             (_, CrashRecordKind.Signal, 11, 2) => ", which it may not access that way",

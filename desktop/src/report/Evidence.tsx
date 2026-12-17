@@ -13,6 +13,7 @@ import { ILCheckNotes, ILProblems } from '../explore/ILCheckView';
 import { codePlace, threadsListPlace, typeCodePlace } from '../explore/places';
 import { useAnswer, useExplorer } from '../explore/context';
 import { ask } from '../explore/explore-session';
+import { symbolFromWords } from '../explore/native-names';
 import { CountedObjects, counterSos, leadOf } from './counted';
 
 export type Evidence = AnalysisReport['evidence'][string];
@@ -729,36 +730,38 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     {expert && <Sos commands={['eeheap -gc']} />}
                 </>
             );
-        case 'crash':
+        case 'crash': {
+            // The title names the signal or the exception code, the address the instruction accessed and the thread. The
+            // runtime turns a fault in .NET code into an exception, and ends the process for an unhandled one with SIGABRT,
+            // so a process that a fault signal ended threw no .NET exception for it.
+            const fault = evidence.signal !== null && FAULT_SIGNALS.has(evidence.signal) && evidence.unhandled === null;
+            const thrown = !fault;
             return (
                 <>
-                    <p>
-                        {evidence.signal !== null ? `Signal ${String(evidence.signal)}` : `Exception code ${evidence.exceptionCode ?? 'not recorded'}`} on OS
-                        thread 0x
-                        {evidence.osThreadId.toString(16)}.
-                    </p>
-                    {(evidence.faultAddress ?? null) !== null && (
+                    {(evidence.unhandled !== null || evidence.signal !== null) && (
                         <p>
-                            The faulting instruction {FAULT_ACCESS[evidence.faultAccess ?? ''] ?? 'accessed'} address{' '}
-                            <span className="mono">{evidence.faultAddress}</span>.
+                            {evidence.unhandled === true
+                                ? 'The runtime marked the exception unhandled: it ended the process.'
+                                : evidence.unhandled === false
+                                  ? 'The runtime did not mark it unhandled.'
+                                  : fault
+                                    ? 'No .NET exception was thrown for it: the signal ended the process.'
+                                    : 'The signal ended the process.'}
                         </p>
                     )}
-                    <p>
-                        {evidence.unhandled === true
-                            ? 'The runtime marked the exception unhandled: it ended the process.'
-                            : evidence.unhandled === false
-                              ? 'The runtime did not mark it unhandled.'
-                              : 'This runtime does not record whether it was unhandled.'}
-                    </p>
                     {expert && (
                         <>
-                            {/* dotnet-dump's setthread takes the OS thread ID in decimal only. */}
-                            <Sos commands={[`setthread -t ${String(evidence.osThreadId)}`, 'clrstack -f', 'pe -nested']} />
+                            {/* dotnet-dump's setthread takes the OS thread ID in decimal only; pe prints nothing where no .NET exception was thrown. */}
+                            <Sos commands={[`setthread -t ${String(evidence.osThreadId)}`, 'clrstack -f', ...(thrown ? ['pe -nested'] : [])]} />
+                            {!thrown && (
+                                <p className="small mute">No SOS command shows the signal: the stack above shows the native frames from where it was raised.</p>
+                            )}
                             <p className="small mute">In WinDbg, select the thread with ~~[0x{evidence.osThreadId.toString(16)}]s.</p>
                         </>
                     )}
                 </>
             );
+        }
         case 'fatal-error': {
             // A report of an earlier version has none of these.
             const fault = evidence.faultLocation ?? null;
@@ -767,6 +770,19 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                 <dl className="facts">
                     <dt>What ended the process</dt>
                     <dd>{fatalError(evidence.error)}</dd>
+                    {fault !== null && (
+                        <>
+                            <dt>Where it faulted</dt>
+                            <dd>
+                                <span className="mono">{nativeLocation(fault)}</span>
+                                {fault.inRuntime && ", in the .NET runtime's own code"}
+                                {expert && (fault.symbolFrom ?? null) !== null && (
+                                    <span className="small mute">, {symbolFromWords(fault.symbolFrom ?? '')}</span>
+                                )}
+                                {expert && nativeLocation(fault) !== fault.address && <span className="small mute"> at {fault.address}</span>}
+                            </dd>
+                        </>
+                    )}
                     <dt>Thread</dt>
                     <dd>
                         {evidence.thread !== null ? (
@@ -819,16 +835,6 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             <dt>Message</dt>
                             <dd>
                                 <Breakable text={evidence.message} />
-                            </dd>
-                        </>
-                    )}
-                    {fault !== null && (
-                        <>
-                            <dt>Where it faulted</dt>
-                            <dd>
-                                <span className="mono">{nativeLocation(fault)}</span>
-                                {fault.inRuntime && ", in the .NET runtime's own code"}
-                                {expert && nativeLocation(fault) !== fault.address && <span className="small mute"> at {fault.address}</span>}
                             </dd>
                         </>
                     )}
@@ -906,11 +912,8 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
 
 type Awaited = Of<'async-calls'>['calls'][number]['awaits'];
 
-const FAULT_ACCESS: Record<string, string> = {
-    read: 'read',
-    write: 'wrote to',
-    execute: 'ran code at',
-};
+/** SIGILL, SIGBUS, SIGFPE and SIGSEGV: the signals a faulting instruction raises. */
+const FAULT_SIGNALS: ReadonlySet<number> = new Set([4, 7, 8, 11]);
 
 const FATAL_ERROR: Record<string, string> = {
     'stack-overflow': 'A stack overflow',

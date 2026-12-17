@@ -32,7 +32,7 @@ export function ExploreLeads() {
                     <PlaceLink to={{ tab: 'memory' }}>Where the memory goes</PlaceLink>, and what keeps the most alive.
                 </li>
                 <li>
-                    <PlaceLink to={tabStart('modules')}>The loaded modules</PlaceLink>: .NET assemblies, and native DLLs on Windows.
+                    <PlaceLink to={tabStart('modules')}>The loaded modules</PlaceLink>: .NET assemblies and native libraries.
                 </li>
                 <li>
                     <PlaceLink to={{ tab: 'compare' }}>What grows over time</PlaceLink>, which one dump cannot show: compare this dump with later dumps of the

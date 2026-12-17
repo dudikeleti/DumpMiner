@@ -393,10 +393,11 @@ public static class MemoryComposition
             HashSet<string> managedFiles = _runtime is null ? [] : [.. _runtime.EnumerateModules().Select(static m => m.Name).OfType<string>()];
 
             // Off Windows, ClrMD lists every mapped file that is not ELF as a PE module, so only the files of native
-            // modules and of the runtime's assemblies are images; other mapped files are data.
+            // modules and of the runtime's assemblies are images; other mapped files are data. The native modules are the
+            // ones the Modules tab lists, the dynamic loader that ClrMD leaves out included.
             HashSet<string> moduleFiles =
             [
-                .. _target.EnumerateModules().Where(static m => m.Kind is ModuleKind.Elf or ModuleKind.MachO).Select(static m => m.FileName).Where(static f => !string.IsNullOrEmpty(f)),
+                .. DumpModules.All(_target, _map).Where(static m => m.Kind is ModuleKind.Elf or ModuleKind.MachO).Select(static m => m.FileName).Where(static f => !string.IsNullOrEmpty(f)),
                 .. managedFiles,
             ];
             var managed = new List<AddressRange>();
