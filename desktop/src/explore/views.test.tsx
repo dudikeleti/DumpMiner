@@ -65,6 +65,7 @@ import {
     describePlace,
     filterOf,
     heapListPlace,
+    insidePlace,
     memoryPlace,
     metadataPlace,
     moduleOf,
@@ -234,6 +235,28 @@ describe('ThreadsView', () => {
         expect(markup).toContain('<span tabindex="-1" class="here">5</span>');
         // The other threads of a group go to their own stacks.
         expect(render(<ThreadsView thread={null} />)).toMatch(/Threads <span>(<a|<span)[^>]*role="link"[^>]*>4</);
+    });
+
+    it('links a reference into an object to the byte it points to, in the memory layout', async () => {
+        const items = goldenStack.frames.items.map((f, i) =>
+            i === 2
+                ? {
+                      ...f,
+                      roots: [
+                          ...f.roots,
+                          { ...f.roots[0], slot: '0x7f3a24ffdc08', interior: true, interiorAddress: '0x7f3a29c0b0a0' },
+                          { ...f.roots[0], slot: '0x7f3a24ffdc10', interior: true, interiorAddress: '0x7f3a29c0b090' },
+                      ],
+                  }
+                : f,
+        );
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 }, frames: { ...goldenStack.frames, items } } as StackReport;
+        const { render } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const markup = render(<ThreadsView thread={5} />);
+        expect(textOf(markup)).toContain('Keeps alive Account 0x7f3a29c0b088, pointing inside it, as a ref or a span does (to bytes +8 and +24 of it)');
+        expect(markup.match(/role="link"><span>\+(8|24)<\/span>/g)).toHaveLength(2);
+        setExpert(true);
+        expect(textOf(render(<ThreadsView thread={5} />))).toContain('(to bytes +0x8 and +0x18 of it)');
     });
 
     it("shows each frame's arguments and locals with their values where it stands, open under the user's code", async () => {
@@ -445,8 +468,9 @@ describe('ThreadsView', () => {
             target: { address: '0x7f3a29c0b088', type: 'Shop.Banking.Account' },
             interior: false,
             pinned: false,
+            interiorAddress: null,
         };
-        const twice = [root, { ...root, slot: '0x7f3a24ffdc08', register: 'rbp-0x28', interior: true }];
+        const twice = [root, { ...root, slot: '0x7f3a24ffdc08', register: 'rbp-0x28', interior: true, interiorAddress: '0x7f3a29c0b0a0' }];
         expect(heldWords(twice, true)).toBe('in rbp-0x30 (0x7f3a24ffdc00) and rbp-0x28 (0x7f3a24ffdc08), pointing inside it, as a ref or a span does');
         expect(heldWords([{ ...root, register: null }], true)).toBe('in slot 0x7f3a24ffdc00');
         expect(heldWords(twice, false)).toBe('pointing inside it, as a ref or a span does');
@@ -1037,6 +1061,29 @@ describe('HeapView', () => {
         expect(expert).toContain('bytes −0x4 to −0x1 from the object’s address, 4 bytes, at 0x7f3a29c0b084: 03 00 00 08');
         expect(expert).toContain('Holds a hash code or a sync block index BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX: yes.');
         expect(expert).toContain('Sync block index MASK_SYNCBLOCKINDEX: 3.');
+    });
+
+    it('marks the byte a reference into the object points to, and describes its part first', async () => {
+        const { render } = await explorer([ask.object('0x7f3a29c0b088')]);
+        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, layout: true } as const;
+        expect(render(<HeapView place={place} />)).not.toContain('pointed');
+        const markup = render(<HeapView place={{ ...place, at: 24 }} />);
+        const text = textOf(markup);
+        expect(text).toContain(
+            'A reference points inside this object: +24 from its address, at 0x7f3a29c0b0a0, in its field LastPrice._lo64. A ref local or return, an in, out or ref argument, or a Span<T> holds an address like this, an interior pointer',
+        );
+        expect(text).toContain('Outlined: the byte the reference points to');
+        expect(markup.match(/class="layout-byte[^"]* pointed"/g)).toHaveLength(1);
+        expect(markup).toMatch(
+            /aria-selected="true"[^>]*aria-label="LastPrice\._lo64: bytes \+24 to \+31, 8 bytes"|aria-label="LastPrice\._lo64: bytes \+24 to \+31, 8 bytes"[^>]*aria-selected="true"/,
+        );
+        // Into the header word, and past the object's bytes.
+        expect(textOf(render(<HeapView place={{ ...place, at: -3 }} />))).toContain(
+            'inside this object: −3 from its address, at 0x7f3a29c0b085, in its header word.',
+        );
+        const past = textOf(render(<HeapView place={{ ...place, at: 4096 }} />));
+        expect(past).toContain('A reference points +4096 from this object’s address, at 0x7f3a29c0c088, past its last part. A ref local');
+        expect(past).not.toContain('Outlined');
     });
 
     it('says what the graph does not show before the roots are searched', async () => {
@@ -2026,6 +2073,7 @@ describe('the palette', () => {
         whatIsItems(
             report([
                 { kind: 'inside-object', objectAddress: '0x7f00' },
+                { kind: 'inside-object', objectAddress: '0x7f00', offset: 20 },
                 { kind: 'method-table', methodTable: '0x7f10' },
                 { kind: 'metadata-token', member: 'type', module: 'Shop.dll', token: '0x02000004' },
                 { kind: 'metadata-token', member: 'field', module: 'Shop.dll', token: '0x04000001', type: 'Shop.Cache' },
@@ -2038,6 +2086,7 @@ describe('the palette', () => {
         ).forEach((item) => item.run());
         expect(go.mock.calls.map(([place]) => place)).toEqual([
             objectPlace('0x7f00'),
+            insidePlace('0x7f00', 20),
             runtimeTypePlace('0x7f10'),
             metadataPlace('Shop.dll!0x02000004'),
             tokenPlace('Shop.dll!0x04000001'),

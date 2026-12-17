@@ -883,6 +883,7 @@ SourceLocation.column                    dump-name        # read from the module
 SourceLocation.file                      path             # the path the compiler recorded in the PDB
 SourceLocation.line                      dump-name        # read from the module's PDB
 StackRoot.interior                       dump-name
+StackRoot.interiorAddress                dump-name
 StackRoot.pinned                         dump-name
 StackRoot.register                       dump-name
 StackRoot.slot                           dump-name

@@ -104,7 +104,7 @@ public sealed class MarkdownStackWriterTests
     {
         StackReport report = Golden();
         ThreadFrame frame = report.Frames!.Items[2];
-        StackRoot[] roots = [.. frame.Roots!, new StackRoot("0x7f3a24ffdc08", null, null, Interior: true, Pinned: true)];
+        StackRoot[] roots = [.. frame.Roots!, new StackRoot("0x7f3a24ffdc08", null, null, Interior: true, Pinned: true, InteriorAddress: null)];
 
         string markdown = Write(report with { Frames = report.Frames with { Items = [frame with { Roots = roots }] } }).ReplaceLineEndings("\n");
 
