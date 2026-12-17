@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport, StackRootSlot } from '../host/protocol';
-import { Frames, PathSignature, Sos } from '../report/Evidence';
+import { Frames, GcRootSos, PathSignature, Sos } from '../report/Evidence';
 import { bytes, count, hresult, plural, rootKind, rootName } from '../report/format';
 import { TypeName, useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
@@ -762,7 +762,9 @@ function RootPaths({ address, all, onAll }: { address: string; all: boolean; onA
                             Show all {count(report.roots.total)} roots
                         </Button>
                     )}
-                    {expert && <Sos commands={[`gcroot ${address}`]} />}
+                    {expert && (
+                        <GcRootSos address={address} root={report.roots?.items.map((path) => path.root).find((root) => root.kind === 'thread-static')} />
+                    )}
                 </>
             )}
         </Answered>

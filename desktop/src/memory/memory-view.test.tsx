@@ -203,6 +203,7 @@ describe('Owners', () => {
             const text = textOf(renderToStaticMarkup(<Owners report={retained()} />));
             expect(text).toContain('092af16a80b750c4 · its own objects: 80 bytes');
             expect(text).toContain('dumpheap -stat -liveSOS has no view of what each owner keeps alive.');
+            expect(text).toContain('do not follow thread-static fields: an object that only a thread-static field keeps alive is live here and dead to SOS');
         } finally {
             setExpert(false);
         }
