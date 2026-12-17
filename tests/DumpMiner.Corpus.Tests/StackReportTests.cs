@@ -360,8 +360,7 @@ public sealed class StackReportTests
         Assert.All(own, frame =>
         {
             SourceLocation source = Assert.IsType<SourceLocation>(frame.Source);
-            // A continuous integration build is deterministic: its PDBs name the sources from "/_/", the repository root.
-            string file = source.File.StartsWith("/_/", StringComparison.Ordinal) ? RepositoryFiles.PathOf(source.File[3..]) : source.File;
+            string file = RepositoryFiles.SourceOf(source.File);
             Assert.True(File.Exists(file), $"{frame.Name} names {source.File}, which does not exist.");
             Assert.InRange(source.Line, 1, File.ReadLines(file).Count());
             Assert.True(source.Column >= 1);

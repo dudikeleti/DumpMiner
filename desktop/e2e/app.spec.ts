@@ -6,6 +6,8 @@ import type { AddressInfo } from 'node:net';
 import { basename, join } from 'node:path';
 import { crashAfterRule, hangTimeLimitSeconds, hostArgs } from '../playwright.config';
 import { LONGEST_TIME_LIMIT_SECONDS } from '../src/app/analysis-options';
+import type { AnalysisReport } from '../src/host/protocol';
+import { causalChain } from '../src/report/chain';
 import { expectExplorer, expectGraphTextFits, exploreWithCli } from './explorer';
 import {
     analysisEnded,
@@ -33,7 +35,7 @@ interface CliReport {
     status: string;
     verdict: { kind: string; text: string };
     rules: { ruleId: string; outcome: string; reasonCode?: string | null; message: string | null; findingIds: string[] }[];
-    findings: { id: string; ruleId: string; message: { text: string }; doubt?: string | null }[];
+    findings: { id: string; ruleId: string; role: string; message: { text: string }; doubt?: string | null }[];
     links: { from: string; to: string; relation: string }[];
 }
 
@@ -206,14 +208,21 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     const summary = (await page.locator('.summary').textContent()) ?? '';
     expect(summary.startsWith(expected.dump.entryAssembly === null ? '' : `app ${expected.dump.entryAssembly} · `)).toBe(true);
     expect(summary.includes(' written ') || summary.startsWith('written ')).toBe(expected.dump.capturedAt !== null);
-    // Every built-in rule has a documentation page, so each finding in the chain says what to do, the first one openly.
+    // Every built-in rule has a documentation page, so each finding in the chain says what to do, the first one openly
+    // unless it is a fact worth knowing, which is no problem to act on.
     const stations = page.locator('.chain > .station');
     await expect(stations.locator('details.what-to-do')).toHaveCount(await stations.count());
-    await expect(stations.locator('details.what-to-do[open]')).toHaveCount(Math.min(1, await stations.count()));
+    const first = causalChain(expected as unknown as AnalysisReport).stations[0]?.finding;
+    await expect(stations.locator('details.what-to-do[open]')).toHaveCount(first === undefined || first.role === 'info' ? 0 : 1);
     await expect(page.locator('.checks li')).toHaveCount(expected.rules.length);
     const items = await page.locator('.checks li').all();
     const shown = await Promise.all(items.map(async (item) => `${(await item.getAttribute('data-rule')) ?? ''} ${(await item.getAttribute('class')) ?? ''}`));
-    expect(shown.sort()).toEqual(expected.rules.map((rule) => `${rule.ruleId} ${rule.outcome}`).sort());
+    // A check that found only facts worth knowing shows them as a fact, not as a problem found.
+    const state = (rule: CliReport['rules'][number]) => {
+        const found = expected.findings.filter((f) => rule.findingIds.includes(f.id));
+        return rule.outcome === 'found' && found.length > 0 && found.every((f) => f.role === 'info') ? 'fact' : rule.outcome;
+    };
+    expect(shown.sort()).toEqual(expected.rules.map((rule) => `${rule.ruleId} ${state(rule)}`).sort());
 }
 
 /**

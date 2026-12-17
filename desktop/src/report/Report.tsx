@@ -12,7 +12,7 @@ import { Help, plainHelp } from './Help';
 import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText, VERDICT_ADVISES } from './reasons';
-import { Breakable } from './Breakable';
+import { Breakable, NameBreaks } from './Breakable';
 import { AnalyseAgain, LeftOut } from './AnalyseAgain';
 import { DEFAULT_OPTIONS, type AnalysisOptions } from '../app/analysis-options';
 import { copyText, shellArgument } from './clipboard';
@@ -216,8 +216,14 @@ function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Find
         const [head, rest] = firstSentence(text);
         return (
             <>
-                <p className="sentence">{head}</p>
-                {rest !== '' && <p className="detail">{rest}</p>}
+                <p className="sentence">
+                    <NameBreaks text={head} />
+                </p>
+                {rest !== '' && (
+                    <p className="detail">
+                        <NameBreaks text={rest} />
+                    </p>
+                )}
             </>
         );
     }
@@ -228,21 +234,28 @@ function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Find
     return (
         <>
             <p className="sentence">
-                {text.slice(0, at)}
+                <NameBreaks text={text.slice(0, at)} />
                 <Message report={report} finding={lead} onOpen={onOpen} />
-                {end}
+                <NameBreaks text={end} />
             </p>
-            {rest !== '' && <p className="detail">{rest}</p>}
+            {rest !== '' && (
+                <p className="detail">
+                    <NameBreaks text={rest} />
+                </p>
+            )}
         </>
     );
 }
 
-/** A finding's sentence, in which each argument that cites evidence with more to show opens it. */
+/**
+ * A finding's sentence, in which each argument that cites evidence with more to show opens it. Its names break at their
+ * dots, never inside a word.
+ */
 export function Message({ report, finding, onOpen }: { report: AnalysisReport; finding: Finding; onOpen: Open }) {
     return messageSegments(finding).map((segment, i) => {
         const evidenceId = segment.argument?.evidenceId;
         return evidenceId == null || !opens(report, evidenceId) ? (
-            segment.text
+            <NameBreaks key={i} text={segment.text} />
         ) : (
             <Claim key={i} text={segment.text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />
         );
@@ -267,8 +280,9 @@ function Claim({ text, onPress }: { text: string; onPress: () => void }) {
         }
     };
     return (
-        <span className="claim" role="button" tabIndex={0} onClick={onPress} onKeyDown={onKeyDown}>
-            {text}
+        // The name is the claim's own words: the break points inside its names must not read as spaces.
+        <span className="claim" role="button" aria-label={text} tabIndex={0} onClick={onPress} onKeyDown={onKeyDown}>
+            <NameBreaks text={text} />
         </span>
     );
 }
