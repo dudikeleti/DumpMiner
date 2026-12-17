@@ -99,6 +99,7 @@ public sealed class ILVerificationTests
         Assert.Equal("Failed to load type 'N.Missing' from assembly 'System.Private.CoreLib'.", problem.Message);
         Assert.Equal([(SubjectKind.Type, "N.Missing"), (SubjectKind.Module, "System.Private.CoreLib")], ILVerification.QuotedNames(problem));
         Assert.True(ILVerification.Stops(result, il));
+        Assert.Equal("a type it could not load", ILVerification.StopWords(result));
     }
 
     [Fact]
@@ -110,6 +111,8 @@ public sealed class ILVerificationTests
         Assert.False(ILVerification.Stops(At(VerifierError.Unverifiable, 0), il));
         Assert.True(ILVerification.Stops(At(VerifierError.Unverifiable, 1), il));
         Assert.True(ILVerification.Stops(At(VerifierError.StackUnderflow, 0), il));
+        Assert.Equal("calli, which it does not check", ILVerification.StopWords(At(VerifierError.Unverifiable, 1)));
+        Assert.Equal("an instruction that takes more values than the stack holds", ILVerification.StopWords(At(VerifierError.StackUnderflow, 0)));
 
         // ILVerify sets a result's code itself only.
         static VerificationResult At(VerifierError code, int offset)

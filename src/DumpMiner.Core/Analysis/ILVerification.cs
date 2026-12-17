@@ -115,9 +115,8 @@ internal static class ILVerification
             List<ILProblem> problems = [];
             if (results.FirstOrDefault(r => Stops(r, il)) is { } stop)
             {
-                int? at = Argument<int>(stop, "Offset");
-                string code = stop.ExceptionID?.ToString() ?? (stop.Code == VerifierError.None ? "an error it could not report" : stop.Code.ToString());
-                limits.Add($"ILVerify stopped at {code}{(at is { } offset ? $" at {ILDecoder.Label(offset)}" : string.Empty)}, so it did not check the code it had not reached");
+                string at = Argument<int>(stop, "Offset") is { } offset ? $" at {ILDecoder.Label(offset)}" : string.Empty;
+                limits.Add($"ILVerify stopped at {StopWords(stop)}{at}, so it did not check the code it had not reached");
             }
 
             foreach (VerificationResult result in results)
@@ -329,6 +328,30 @@ internal static class ILVerification
             or VerifierError.MethodEnd or VerifierError.EHClauseOutOfRange => true,
         VerifierError.Unverifiable => il.Instructions.Any(i => i.Offset == offset && i.OpCode == "calli"),
         _ => false,
+    };
+
+    // The problem ILVerify stopped at, in words.
+    internal static string StopWords(VerificationResult stop) => stop.ExceptionID switch
+    {
+        >= ExceptionStringID.ClassLoadGeneral and <= ExceptionStringID.ClassLoadInlineArrayExplicitSize => "a type it could not load",
+        ExceptionStringID.MissingMethod => "a method it could not find",
+        ExceptionStringID.MissingField => "a field it could not find",
+        { } other => $"an error of the type system ({other})",
+        null => stop.Code switch
+        {
+            VerifierError.StackUnderflow => "an instruction that takes more values than the stack holds",
+            VerifierError.StackOverflow => "a stack deeper than the body's maxstack",
+            VerifierError.PathStackDepth or VerifierError.PathStackUnexpected => "paths whose stacks differ",
+            VerifierError.ExpectedTypeToken or VerifierError.ExpectedMethodToken or VerifierError.ExpectedFieldToken => "a token of a table the instruction cannot use",
+            VerifierError.UnrecognizedArgumentNumber => "an argument the method does not have",
+            VerifierError.UnrecognizedLocalNumber => "a local variable the method does not have",
+            VerifierError.CodeSizeZero => "a body with no code",
+            VerifierError.MethodEnd => "an instruction the end of the code cuts off",
+            VerifierError.EHClauseOutOfRange => "an exception clause past the end of the code",
+            VerifierError.Unverifiable => "calli, which it does not check",
+            VerifierError.None => "an error it could not report",
+            var code => code.ToString(),
+        },
     };
 
     /// <summary>

@@ -212,7 +212,7 @@ public sealed class GroundingContextTests
                     RejitId = 2,
                     Problems = [new ILProblem(7, ILProblemEffect.TypeUnsafe, "StackUnexpected", "The instruction needs ref 'string' on the stack but finds Int32.", "Int32", "ref 'string'", null, null)],
                     Unverifiable = 1,
-                    Limits = "ILVerify stopped at StackOverflow at IL_0009, so it did not check the code it had not reached.",
+                    Limits = "ILVerify stopped at a stack deeper than the body's maxstack at IL_0009, so it did not check the code it had not reached.",
                 },
             },
             Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10", "E11"] }],
