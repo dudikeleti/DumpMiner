@@ -486,6 +486,10 @@
         "null"
       ],
       "properties": {
+        "address": {
+          "description": "Where the object's bytes start: the pointer-sized slot in front of it that holds the header word, the upper half of the slot on 64-bit. The object's size counts the slot.",
+          "type": "string"
+        },
         "value": {
           "description": "The 32-bit header word as 0x and 8 hexadecimal digits.",
           "type": "string"
@@ -590,6 +594,7 @@
         }
       },
       "required": [
+        "address",
         "value",
         "content",
         "hashCode",

@@ -381,6 +381,10 @@ installed version. In .NET, `PublishedSchema` opens them.
   runtime keeps of it as SOS `clrmodules -v` prints it. A GC handle gives
   `targetSize`, the size of its object. A type of the runtime view gives
   `attributeFlags`, its metadata's type attributes.
+- An object's `header` gives `address`, where the object's bytes start: the
+  pointer-sized slot in front of it that holds the header word. A `whatis` or
+  memory meaning of the kind `inside-object` has a negative `offset` in that
+  slot.
 - Schemas are published in `schemas/1.0/`.
 
 ### 0.2

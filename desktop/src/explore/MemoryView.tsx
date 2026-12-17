@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Button, CheckboxButton, CheckboxField, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { MemoryReadReport, MemoryUnit } from '../host/protocol';
@@ -9,7 +9,7 @@ import { ask } from './explore-session';
 import { Crumbs } from './HeapParts';
 import { PlaceLink } from './links';
 import { meaningPlace } from './palette';
-import { memoryPlace } from './places';
+import { type MemoryMark, memoryPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 
 /** The bytes the view reads at a time, and how far the previous and next buttons move. */
@@ -37,15 +37,16 @@ export function addressAt(address: string, delta: number): string | null {
 
 /**
  * A range of the process's memory: what is at its first address and its values as a debugger prints them, each pointer
- * with what it points to; the expert view adds other units, the ranges before and after, the gaps and the SOS command.
+ * with what it points to, and an object's bytes marked when the view was opened from the object; the expert view adds
+ * other units, the ranges before and after, the gaps and the SOS command.
  */
-export function MemoryView({ address, unit }: { address: string; unit: MemoryUnit }) {
+export function MemoryView({ address, unit, mark }: { address: string; unit: MemoryUnit; mark?: MemoryMark | undefined }) {
     const explorer = useExplorer();
     const session = explorer?.session ?? null;
     const expert = useExpert();
     const query = ask['read-memory'](address, MEMORY_RANGE, unit);
     const answer = useAnswer(session, query);
-    const move = (to: string) => explorer?.replace(memoryPlace(to, unit));
+    const move = (to: string) => explorer?.replace(memoryPlace(to, unit, mark));
     const previous = BigInt(address) === 0n ? null : (addressAt(address, -MEMORY_RANGE) ?? '0x0');
     const next = addressAt(address, MEMORY_RANGE);
     return (
@@ -55,7 +56,7 @@ export function MemoryView({ address, unit }: { address: string; unit: MemoryUni
                 Memory at <span className="mono">{address}</span>
             </h2>
             {expert && explorer !== null && (
-                <RadioGroup className="places" value={unit} onChange={(chosen) => explorer.replace(memoryPlace(address, chosen as MemoryUnit))}>
+                <RadioGroup className="places" value={unit} onChange={(chosen) => explorer.replace(memoryPlace(address, chosen as MemoryUnit, mark))}>
                     <Label>Show the bytes as</Label>
                     {UNITS.map(([key, name]) => (
                         <RadioField key={key} value={key} className="place">
@@ -82,7 +83,8 @@ export function MemoryView({ address, unit }: { address: string; unit: MemoryUni
                     <>
                         <Incomplete status={report.status} reasonCode={report.reasonCode} />
                         <WhatItIs report={report} all={expert} />
-                        <Grid report={report} />
+                        {mark !== undefined && <MarkNote mark={mark} report={report} />}
+                        <Grid report={report} mark={mark} />
                         {expert && <Gaps report={report} />}
                         {expert && report.notes.length > 0 && (
                             <ul className="plain small mute">
@@ -147,8 +149,52 @@ function Meaning({ meaning }: { meaning: MemoryReadReport['meanings'][number] })
     return place === null ? meaning.description : <PlaceLink to={place}>{meaning.description}</PlaceLink>;
 }
 
+/** Where the marked object's bytes are, from its header word on, and whether the range holds any of them. */
+function MarkNote({ mark, report }: { mark: MemoryMark; report: MemoryReadReport }) {
+    const start = BigInt(mark.start);
+    const last = `0x${(start + BigInt(mark.length) - 1n).toString(16)}`;
+    const first = BigInt(report.address);
+    const shown = start < first + BigInt(report.length) && start + BigInt(mark.length) > first;
+    return (
+        <p>
+            The object at <span className="mono">{mark.object}</span> is the {bytes(mark.length)} from its header word at{' '}
+            <span className="mono">{mark.start}</span> to <span className="mono">{last}</span>
+            {shown ? ', marked below.' : ', none of them in this range.'}
+        </p>
+    );
+}
+
+/** The values of a row, with those that hold any of the marked bytes inside a mark. */
+function Values({ row, unitSize, mark, missing }: { row: MemoryReadReport['rows'][number]; unitSize: number; mark: MemoryMark | undefined; missing: string }) {
+    const values = row.values.map((v) => v ?? missing);
+    if (mark === undefined) {
+        return values.join(' ');
+    }
+
+    const start = BigInt(mark.start);
+    const end = start + BigInt(mark.length);
+    const first = BigInt(row.address);
+    const runs: { marked: boolean; text: string }[] = [];
+    values.forEach((value, i) => {
+        const at = first + BigInt(i * unitSize);
+        const marked = at < end && at + BigInt(unitSize) > start;
+        const run = runs.at(-1);
+        if (run?.marked === marked) {
+            run.text += ` ${value}`;
+        } else {
+            runs.push({ marked, text: value });
+        }
+    });
+    return runs.map((run, i) => (
+        <Fragment key={i}>
+            {i > 0 && ' '}
+            {run.marked ? <mark className="object-bytes">{run.text}</mark> : run.text}
+        </Fragment>
+    ));
+}
+
 /** The values as rows, each row's bytes as ASCII, or for pointers, what each points to. */
-function Grid({ report }: { report: MemoryReadReport }) {
+function Grid({ report, mark }: { report: MemoryReadReport; mark: MemoryMark | undefined }) {
     const pointers = report.unit === 'pointers';
     const symbols = new Map((report.symbols ?? []).map((symbol) => [symbol.value, symbol]));
     const missing = '??'.repeat(report.unitSize);
@@ -172,7 +218,9 @@ function Grid({ report }: { report: MemoryReadReport }) {
                                 <th scope="row" className="mono">
                                     {row.address}
                                 </th>
-                                <td className="mono values">{row.values.map((v) => v ?? missing).join(' ')}</td>
+                                <td className="mono values">
+                                    <Values row={row} unitSize={report.unitSize} mark={mark} missing={missing} />
+                                </td>
                                 {pointers ? (
                                     <td>
                                         {symbol === undefined ? null : place === null ? (
