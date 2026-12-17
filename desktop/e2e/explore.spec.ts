@@ -1432,6 +1432,23 @@ test.describe('the explorer', () => {
             await expect(page.locator(`[id="${active ?? ''}"]`)).toContainText(`${lock}: An object of the type `, { timeout: 100 });
         }).toPass();
         await expectAccessible(page);
+
+        // Text that then matches nothing leaves no item in focus: the field names no item that has gone. The menu sets
+        // the item in focus half a second after the user types forward, so the check waits that long.
+        await palette.fill('zzqx');
+        await expect(page.getByText('Nothing here matches.')).toBeVisible();
+        await page.waitForTimeout(700);
+        const none = await palette.getAttribute('aria-activedescendant');
+        if (none !== null) {
+            await expect(page.locator(`[id="${none}"]`)).toHaveCount(1);
+        }
+        await expectAccessible(page);
+        await palette.fill(lock);
+        await expect(page.getByRole('menuitem').first()).toContainText(`${lock}: An object of the type `);
+        await expect(async () => {
+            const active = await palette.getAttribute('aria-activedescendant');
+            await expect(page.locator(`[id="${active ?? ''}"]`)).toContainText(`${lock}: An object of the type `, { timeout: 100 });
+        }).toPass();
         await page.keyboard.press('Enter');
         await expect(selectedTab(page)).toHaveText('Heap');
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText(lock);
