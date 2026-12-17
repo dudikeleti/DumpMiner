@@ -1542,7 +1542,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string address = AddressOf(arguments.Address);
         int maxItems = arguments.MaxItems;
         bool native = arguments.List == MethodList.Native;
-        string query = $"get_method\n{arguments.Handle}\n{address}\n{(native ? "native" : "il")}";
+        bool moduleList = arguments.List == MethodList.ModuleIL;
+        string query = $"get_method\n{arguments.Handle}\n{address}\n{arguments.List}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new MethodRequest { Address = address };
         MethodReport report = await _dumps.UseAnyAsync(
@@ -1554,8 +1555,26 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string? ilNote = report.IL is null ? report.ILNote : "Ask with list il for the IL.";
         MethodDisassembly? disassembly = null;
         string? disassemblyNote = report.Disassembly is null ? report.DisassemblyNote : "Ask with list native for the native instructions.";
+        MethodIL? moduleIL = null;
+        string? moduleILNote = report.ModuleIL is null ? null : "Ask with list module-il for the IL the method's module defines.";
         Page? position = null;
-        if (!native && report.IL is { } fullIL)
+        if (moduleList)
+        {
+            if (report.ModuleIL is { } fullModuleIL)
+            {
+                ILInstruction[] page = [.. fullModuleIL.Instructions.Skip(offset).Take(maxItems)];
+                position = Paging.PageOf(fullModuleIL.Instructions.Count, offset, page.Length, query);
+                moduleIL = fullModuleIL with { Instructions = redactor.Instructions(page) };
+                moduleILNote = null;
+            }
+            else
+            {
+                moduleILNote = report.IL is { Origin: MethodILOrigin.Profiler or MethodILOrigin.Rejit, OriginNote: { } why } ? why
+                    : report.IL is null ? report.ILNote
+                    : "The runtime compiles the method from the IL its module defines, which list il returns.";
+            }
+        }
+        else if (!native && report.IL is { } fullIL)
         {
             ILInstruction[] page = [.. fullIL.Instructions.Skip(offset).Take(maxItems)];
             position = Paging.PageOf(fullIL.Instructions.Count, offset, page.Length, query);
@@ -1585,6 +1604,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             IL = il,
             ILNote = ilNote,
+            ModuleIL = moduleIL,
+            ModuleILNote = moduleILNote,
+            ILCheck = report.ILCheck,
+            ILCheckNote = report.ILCheckNote,
             ILToNative = report.ILToNative,
             ILToNativeNote = report.ILToNativeNote,
             Disassembly = disassembly,
@@ -1598,6 +1621,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Redactions = redactor.Redactions,
             Next = position?.NextCursor is not { } cursor ? []
                 : native ? [Next("get_method", arguments.Handle, "More native instructions follow.", ("address", address), ("list", "native"), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
+                : moduleList ? [Next("get_method", arguments.Handle, "More IL instructions of the module follow.", ("address", address), ("list", "module-il"), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                 : [Next("get_method", arguments.Handle, "More IL instructions follow.", ("address", address), ("cursor", cursor), ("maxItems", arguments.MaxItems))],
         };
         return Success(document, McpJsonContext.Default.MethodView, redactor);

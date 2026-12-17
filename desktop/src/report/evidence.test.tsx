@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AnalysisReport } from '../host/protocol';
+import type { AnalysisReport, Finding } from '../host/protocol';
 import golden from '../../../tests/golden/1.0/analysis-report.json';
 import { setExpert } from '../app/expert';
-import { EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
+import { BrokenIL, EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
 import { textOf } from '../testing/text';
 
 type Evidence = AnalysisReport['evidence'][string];
@@ -434,3 +434,108 @@ describe('lockSos', () => {
         expect(lockSos([])).toEqual([]);
     });
 });
+
+describe('a check of IL', () => {
+    afterEach(() => setExpert(false));
+    const check = (fields: Partial<Extract<Evidence, { kind: 'il-check' }>>): Evidence => ({
+        kind: 'il-check',
+        title: 'The IL of ILProbe.Target.StackUnderflow: 1 problem the runtime meets',
+        method: {
+            name: 'ILProbe.Target.StackUnderflow',
+            signature: 'ILProbe.Target.StackUnderflow(Int32)',
+            module: 'ILProbe.dll',
+            metadataToken: '0x06000005',
+            methodDesc: '0x7f3f1119f038',
+        },
+        origin: 'profiler',
+        rejitId: null,
+        problems: [
+            {
+                offset: 1,
+                effect: 'rejected',
+                code: 'StackUnderflow',
+                message: 'The instruction takes more values than the evaluation stack holds.',
+                found: null,
+                expected: null,
+                token: null,
+                exception: 'System.InvalidProgramException',
+            },
+        ],
+        unverifiable: 0,
+        limits: null,
+        ...fields,
+    });
+
+    it('says whose IL the method runs and what the runtime does with each problem, where it is', () => {
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={check({})} />));
+        expect(text).toContain('Its ILA profiler gave it, in place of the IL its module defines');
+        expect(text).toContain(
+            'IL_0001Refuses to compile the method: InvalidProgramExceptionThe instruction takes more values than the evaluation stack holds.',
+        );
+        expect(text).not.toContain('dumpil');
+    });
+
+    it('names a ReJIT version, IL that only a verifier objects to, and what was not checked', () => {
+        const text = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={check({ origin: 'rejit', rejitId: 2, problems: [], unverifiable: 3, limits: 'tokens a profiler added could not be read.' })}
+                />,
+            ),
+        );
+        expect(text).toContain('A version a profiler had the runtime compile again (ReJIT version 2)');
+        expect(text).toContain('The runtime meets no problem in it.');
+        expect(text).toContain('3 places are only unverifiable');
+        expect(text).toContain('Not checked: tokens a profiler added could not be read.');
+    });
+
+    it('gives the types on the stack, the code and SOS for a body a profiler gave in the expert view', () => {
+        setExpert(true);
+        const unsafe = check({
+            problems: [
+                {
+                    offset: 1,
+                    effect: 'type-unsafe',
+                    code: 'StackUnexpected',
+                    message: "The instruction needs ref 'string' on the stack but finds Int32.",
+                    found: 'Int32',
+                    expected: "ref 'string'",
+                    token: '0x0a000007',
+                    exception: null,
+                },
+            ],
+        });
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={unsafe} />));
+        expect(text).toContain(
+            "IL_0001Runs it as written, using a value as a type it is notThe instruction needs ref 'string' on the stack but finds Int32.StackUnexpectedInt32ref 'string'0x0a000007",
+        );
+        expect(text).toContain('dumpil 0x7f3f1119f038');
+    });
+
+    it('offers dumpmd, whose IL address names the body, for a ReJIT version in the expert view', () => {
+        setExpert(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={check({ origin: 'rejit', rejitId: 3 })} />));
+        expect(text).toContain('dumpmd 0x7f3f1119f038');
+        expect(text).not.toContain('dumpil');
+    });
+
+    it('leads from a finding that causes another to the IL it found broken, and not to IL only a verifier objects to', () => {
+        const report = {
+            evidence: { E1: check({}), E2: check({ method: { ...methodOf(check({})), name: 'ILProbe.Target.Unsafe' }, problems: [], unverifiable: 2 }) },
+        } as unknown as AnalysisReport;
+        const finding = { evidenceIds: ['E1', 'E2'] } as unknown as Finding;
+        const text = textOf(renderToStaticMarkup(<BrokenIL report={report} finding={finding} />));
+        expect(text).toContain('Read the IL a profiler gave');
+        expect(text).toContain('StackUnderflow');
+        expect(text).not.toContain('Unsafe');
+        expect(renderToStaticMarkup(<BrokenIL report={report} finding={{ evidenceIds: ['E2'] } as unknown as Finding} />)).toBe('');
+    });
+});
+
+function methodOf(evidence: Evidence) {
+    if (evidence.kind !== 'il-check') {
+        throw new Error('not an IL check');
+    }
+
+    return evidence.method;
+}

@@ -98,6 +98,19 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   holds, as on a Windows heap dump, of which the runtime reports nothing, and
   `roots` no longer says an object such a frame may hold can be freed. GC
   information missing from a heap dump is read from the module's file.
+- `method` shows the IL the runtime compiles: a body a CLR profiler gave the
+  method with `SetILFunctionBody`, or a ReJIT version, is read from the dump and
+  marked as such, beside the IL the module defines; on .NET 11 and later the
+  references and strings a profiler added are named from the runtime's metadata
+  in the dump. It checks that IL as the runtime would (body header, local
+  signature, tokens, exception clauses, and the evaluation stack and its types
+  with ILVerify) and says what the runtime does with each problem: rejects the
+  method, cannot resolve a token, throws, or runs IL that is not type-safe.
+  Rule DM0014 (invalid IL) ties an `InvalidProgramException`,
+  `BadImageFormatException`, `TypeLoadException` or `MissingMethodException` to
+  the method and the problem in its IL, reports threads that run type-unsafe IL
+  a profiler wrote and the exceptions it throws, and finds broken IL a profiler
+  gave a method before anything calls it.
 - Memory: `memory` shows where the process's memory goes, each byte counted
   once; `retained` shows what keeps the heap alive, by root and by owner;
   `whatif` shows what removing some references would free; `diff` compares

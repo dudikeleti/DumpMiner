@@ -2560,12 +2560,88 @@ describe('CodeView', () => {
         );
     });
 
+    it('says when a profiler gave the method its IL, marks what the runtime meets in it, and offers the IL the module defines', async () => {
+        const rewritten = structuredClone(goldenMethod) as MethodReport;
+        if (rewritten.il === null) {
+            throw new Error('The golden method has IL.');
+        }
+
+        rewritten.moduleIL = { ...structuredClone(rewritten.il), origin: 'module' };
+        rewritten.il = { ...rewritten.il, origin: 'profiler' };
+        rewritten.ilCheck = {
+            problems: [
+                {
+                    offset: 0x19,
+                    effect: 'rejected',
+                    code: 'StackUnderflow',
+                    message: 'The instruction takes more values than the evaluation stack holds.',
+                    found: null,
+                    expected: null,
+                    token: null,
+                    exception: 'System.InvalidProgramException',
+                },
+                {
+                    offset: null,
+                    effect: 'unverifiable',
+                    code: 'InitLocals',
+                    message: 'Locals start at zero.',
+                    found: null,
+                    expected: null,
+                    token: null,
+                    exception: null,
+                },
+            ],
+            limits: null,
+        };
+        const { session, text } = await explorer([ask.method(frame)], { ...GOLDEN, method: rewritten });
+        session.kept.set('code.show', 'il');
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain(
+            'A profiler gave the method this IL while the program ran, in place of the IL its module defines: the runtime compiles this IL. 97 bytes',
+        );
+        expect(shown).toContain('Show the IL the module defines');
+        expect(shown).toContain('The runtime meets 1 problem:');
+        expect(shown).toContain(
+            'IL_0019Refuses to compile the method: InvalidProgramExceptionThe instruction takes more values than the evaluation stack holds.',
+        );
+        expect(shown).toContain('1 place is only unverifiable');
+        expect(shown).toContain('IL_0019The frameRejectedcall void');
+
+        // The golden method runs its module's IL, which the check finds nothing wrong with.
+        const { session: plain, text: plainText } = await explorer([ask.method(frame)]);
+        plain.kept.set('code.show', 'il');
+        const unchanged = plainText(<CodeView target={frame} />);
+        expect(unchanged).toContain('The runtime meets no problem in it.');
+        expect(unchanged).not.toContain('Show the IL the module defines');
+    });
+
     it('opens a method on its IL when there is no C# to read, until the user picks a tab', async () => {
         const failed = { ...structuredClone(goldenDecompile), status: 'failed', reasonCode: 'image-not-found', code: null, notes: ['No file.'] };
         const { session, text } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')], { ...GOLDEN, decompile: failed });
         expect(text(<CodeView target={frame} />)).toContain('IL is what the C# compiler made of the method');
         session.kept.set('code.show', 'csharp');
         expect(text(<CodeView target={frame} />)).toContain('No C# on this machine.');
+    });
+
+    it('opens a method a profiler gave IL of its own on that IL, says its C# is not what runs, and links the method its frame calls', async () => {
+        const rewritten = structuredClone(goldenMethod) as MethodReport;
+        if (rewritten.il === null) {
+            throw new Error('The golden method has IL.');
+        }
+
+        rewritten.moduleIL = { ...structuredClone(rewritten.il), origin: 'module' };
+        rewritten.il = { ...rewritten.il, origin: 'rejit', rejitId: 3 };
+        const { render, text } = await explorer([ask.method(frame)], { ...GOLDEN, method: rewritten });
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain('A profiler gave this method IL of its own while the program ran. The C# is the method as it was built');
+        expect(shown).toContain('A profiler had the runtime compile the method again from this IL (ReJIT version 3)');
+        expect(render(<CodeView target={frame} />)).toMatch(/in the call to <span class="go mono"[^>]*role="link">/);
+
+        // A ReJIT version the profiler gave no IL of its own compiles the module's, which its C# shows.
+        const own = structuredClone(goldenMethod) as MethodReport;
+        own.il = own.il === null ? null : { ...own.il, origin: 'rejit', rejitId: 2, originNote: 'The profiler gave ReJIT version 2 no IL of its own.' };
+        const { text: ownText } = await explorer([ask.method(frame)], { ...GOLDEN, method: own });
+        expect(ownText(<CodeView target={frame} />)).not.toContain('A profiler gave this method IL of its own');
     });
 
     it('marks the native code by the IL it was made for, and names what each call reaches', async () => {

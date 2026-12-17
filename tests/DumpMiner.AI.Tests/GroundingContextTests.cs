@@ -181,15 +181,16 @@ public sealed class GroundingContextTests
     {
         string[] reviewed =
         [
-            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "call", "caller", "calls", "catchType", "caughtBy", "confidence",
-            "count", "doubt", "dump", "duringGarbageCollection", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "faultAccess", "faultAddress",
-            "faultLocation", "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "function",
-            "generation", "generations", "hResult", "heapCount", "id", "inRuntime", "innerException", "instructionAddress", "isServerGC", "kind", "line",
-            "links", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "method", "module", "name", "nativeMethod",
-            "notChecked", "offset", "operationName", "os", "osThreadId", "outcome", "owner", "parentSpanId", "problem", "reasonCode", "recursion",
-            "recursionSource", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "signalCode", "sizeBytes",
+            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "call", "caller", "calls", "catchType", "caughtBy", "code",
+            "confidence", "count", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
+            "faultAccess", "faultAddress", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound",
+            "frames", "from", "function", "generation", "generations", "hResult", "heapCount", "id", "inRuntime", "innerException", "instructionAddress",
+            "isServerGC", "kind", "limits", "line", "links", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "message", "messageWithheld",
+            "method", "module", "name", "nativeMethod", "notChecked", "offset", "operationName", "origin", "os", "osThreadId", "outcome", "owner",
+            "parentSpanId", "problem", "problems", "reasonCode", "recursion", "recursionSource", "relation", "returnAddresses", "role", "root", "ruleId",
+            "rules", "runtimes", "severity", "signal", "signalCode", "sizeBytes",
             "spanId", "startTime", "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
-            "unit", "value", "verdict", "version", "waiters", "waitsAt",
+            "unit", "unverifiable", "value", "verdict", "version", "waiters", "waitsAt",
         ];
         AnalysisReport sample = SampleReport.WithFailFast();
         var fatal = (FatalErrorEvidence)sample.Evidence["E9"];
@@ -209,8 +210,18 @@ public sealed class GroundingContextTests
                     AbortMessage = "free(): double free detected in tcache 2",
                 },
                 ["E10"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005", SignalCode = 1, FaultAddress = "0xc" },
+                ["E11"] = new ILCheckEvidence
+                {
+                    Title = "The IL of Shop.Menu.Trail: 1 problem the runtime meets",
+                    Method = new MethodRef { Name = "Shop.Menu.Trail", Signature = "Shop.Menu.Trail(Int32)" },
+                    Origin = MethodILOrigin.Rejit,
+                    RejitId = 2,
+                    Problems = [new ILProblem(7, ILProblemEffect.TypeUnsafe, "StackUnexpected", "The instruction needs ref 'string' on the stack but finds Int32.", "Int32", "ref 'string'", null, null)],
+                    Unverifiable = 1,
+                    Limits = "ILVerify stopped at a stack deeper than the body's maxstack at IL_0009, so it did not check the code it had not reached.",
+                },
             },
-            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10"] }],
+            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10", "E11"] }],
         };
         Assert.Equal(
             typeof(Evidence).GetCustomAttributes<JsonDerivedTypeAttribute>().Select(a => a.DerivedType).OrderBy(t => t.Name),

@@ -1564,8 +1564,22 @@ its data access library, for 64-bit processes of .NET 5 or later; for other
 dumps `codeHeaderNote`, `codeVersionsNote` and `nativeExceptionClausesNote` say
 why they are null.
 
-The IL is read from the dump, at the address the runtime holds for it, so IL a
-profiler replaced while the process ran is what is shown. When the dump lacks
+The IL is the IL the runtime compiles the method from. A CLR profiler can give a
+method a new body with `ICorProfilerInfo::SetILFunctionBody`, or ask for a new
+version with ReJIT; the runtime's data access library says where that IL is, and
+it is read from the dump. `il.origin` says whose IL it is (`module`, `profiler`
+or `rejit`, with `il.rejitId`), and `moduleIL` holds the IL the module defines
+for comparison. A ReJIT version without IL of its own runs the module's IL,
+and `il.originNote` says so; when `moduleIL` is null beside a profiler's body,
+as when neither the dump nor a file of the same build holds it, `il.originNote`
+says why. Where the library cannot be used, as for the .NET Framework,
+`il.origin` is null and `il.originNote` says why. A profiler also adds the
+references and strings its IL uses to the module's metadata while the process
+runs; on .NET 11 and later that metadata is rebuilt from the runtime's own copy
+in the dump, so the tokens a profiler added are named (`il.metadataChange`
+`read`); when that copy cannot be read, `il.metadataChange` is `unread`, and
+before .NET 11, which does not describe it, null; `il.metadataNote` says why.
+When the dump lacks
 it, as a Windows heap dump lacks module images, the same build of the module is
 used: the file on this machine, the symbol cache, or a symbol server for files of
 the runtime (see [Dump access](dump-access.md)); `il.source` says which. When
@@ -1575,6 +1589,32 @@ it from the module's image. The names come from the module's metadata, read the
 same way; without it, tokens stand for them and `il.metadataSource` is null. A
 method with no IL, such as an abstract method or one the runtime implements, has
 `il` null and an `ilNote` that says why. A string literal is cut after 1,000 characters.
+
+`ilCheck` checks the IL as the runtime would, for broken IL such as a profiler
+can write: the body's header and the local variables' signature, as the
+runtime reads them before it compiles the method; every token against the end
+of its table; how the exception clauses lie and nest (ECMA-335 I.12.4.2.7 and
+II.19); and, with ILVerify, the evaluation stack and the types on it at every
+instruction and what every token names, against the assemblies the process
+loaded. Each problem in `ilCheck.problems` has its IL offset, ILVerify's or
+DumpMiner's code for it, a message, the types found and expected where they
+apply, the token, and its `effect`: what the runtime does with it and, in
+`exception`, what it throws:
+
+| `effect` | What the runtime does |
+|---|---|
+| `rejected` | The JIT compiler, or the runtime before it, refuses the method: `InvalidProgramException`, or `BadImageFormatException` for a bad header, local signature or token |
+| `unresolved` | A token names something the loaded modules do not define: `TypeLoadException`, `MissingMethodException` or `MissingFieldException` when the method is compiled |
+| `throws` | The method compiles, and the instruction throws when it runs, such as `MethodAccessException` |
+| `type-unsafe` | The JIT compiler trusts the types on the stack and compiles the IL as written: the code then uses a value as a type it is not |
+| `unverifiable` | Legal IL that only a verifier objects to, as compilers emit for unsafe code, pointers and `Unsafe`; it runs as written |
+
+`ilCheck.limits` says what was not checked, such as tokens a profiler added
+that could not be read, assemblies the process did not load, or the code after
+a problem ILVerify stops at, such as a stack underflow; `ilCheckNote`
+says why there is no check. In Markdown, the IL check is a table of the
+problems that are not `unverifiable`, with a count of those that are, and the
+IL the module defines follows when it differs.
 
 The native code is read the same way; `disassembly.source` says where. Code for
 other processors, such as Arm64, is not decoded yet: `disassembly` is null and

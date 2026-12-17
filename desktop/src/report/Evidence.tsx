@@ -9,6 +9,7 @@ import { methodWords } from '../explore/async-words';
 import { ilLabel } from '../explore/il';
 import { stepGloss } from '../explore/chains';
 import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
+import { ILCheckNotes, ILProblems } from '../explore/ILCheckView';
 import { codePlace, threadsListPlace, typeCodePlace } from '../explore/places';
 import { useAnswer, useExplorer } from '../explore/context';
 import { ask } from '../explore/explore-session';
@@ -222,6 +223,48 @@ export function codeNames(finding: Finding): CodeName[] {
     );
 }
 
+/** The method descriptor of the method named `name` whose IL a check of the finding read; null when none did. */
+function checkedMethodDesc(report: AnalysisReport, finding: Finding, name: string): string | null {
+    for (const id of finding.evidenceIds) {
+        const evidence = report.evidence[id];
+        if (evidence?.kind === 'il-check' && evidence.method.name === name) {
+            return evidence.method.methodDesc;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * The methods whose IL a check of the finding found broken where the runtime meets it, each a way to its IL: a finding
+ * that causes another names them here, as the verdict names only the lead's code.
+ */
+export function BrokenIL({ report, finding }: { report: AnalysisReport; finding: Finding }) {
+    const checked = finding.evidenceIds.flatMap((id) => {
+        const evidence = report.evidence[id];
+        return evidence?.kind === 'il-check' && evidence.method.methodDesc !== null && evidence.problems.some((p) => p.effect !== 'unverifiable')
+            ? [{ evidence, methodDesc: evidence.method.methodDesc }]
+            : [];
+    });
+    if (checked.length === 0) {
+        return null;
+    }
+
+    return (
+        <p className="small your-line">
+            {checked.map(({ evidence, methodDesc }, i) => (
+                <span key={`${evidence.method.name} ${String(i)}`}>
+                    {i === 0 ? '' : ' · '}
+                    <PlaceLink to={codePlace(methodDesc)}>
+                        Read the IL {evidence.origin === 'profiler' || evidence.origin === 'rejit' ? 'a profiler gave' : 'of'}{' '}
+                        <MemberName name={evidence.method.name} />
+                    </PlaceLink>
+                </span>
+            ))}
+        </p>
+    );
+}
+
 /** The delegate on a path whose next step is its target, as an event's handler is: its method is the subscriber's code. */
 export function pathDelegate(path: Of<'object-path'>): string | undefined {
     const at = path.steps.findIndex((step) => step.field === '_target');
@@ -267,7 +310,8 @@ export function YourCode({ report, finding }: { report: AnalysisReport; finding:
     const explorer = useExplorer();
     const answer = useAnswer(delegate === undefined ? null : (explorer?.session ?? null), ask.object(delegate ?? '0x0'));
     const handler = answer.status === 'done' ? answer.result.delegate?.invocations.items[0]?.method : undefined;
-    const names = codeNames(finding);
+    // A method whose IL a check read opens at its code, not at its type's.
+    const names = codeNames(finding).map((code) => (code.kind === 'method' ? { ...code, methodDesc: checkedMethodDesc(report, finding, code.name) } : code));
     if (handler != null && isProgramName(handler.name)) {
         names.push({ kind: 'handler', name: handler.name, methodDesc: handler.methodDesc });
     }
@@ -514,6 +558,20 @@ export function GcRootSos({ address, roots }: { address: string; roots: readonly
 export function lockSos(locks: readonly { readonly lockObject: { readonly address: string; readonly type: string } }[]): string[] {
     const direct = locks.filter((lock) => lock.lockObject.type === 'System.Threading.Lock').map((lock) => `dumpobj ${lock.lockObject.address}`);
     return locks.length > direct.length ? ['syncblk', ...direct] : direct;
+}
+
+/** Whose IL a method runs, in words. */
+function ilOrigin(origin: 'module' | 'profiler' | 'rejit' | null, rejitId: number | null): string {
+    switch (origin) {
+        case 'profiler':
+            return 'A profiler gave it, in place of the IL its module defines';
+        case 'rejit':
+            return `A version a profiler had the runtime compile again (ReJIT version ${String(rejitId)})`;
+        case 'module':
+            return 'The IL its module defines';
+        default:
+            return 'The IL its module defines; whether a profiler replaced it is not known';
+    }
 }
 
 export function EvidenceBody({ evidence }: { evidence: Evidence }) {
@@ -780,6 +838,32 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                 </dl>
             );
         }
+        case 'il-check':
+            return (
+                <>
+                    <dl className="facts">
+                        <dt>Method</dt>
+                        <dd>
+                            <MethodLink method={evidence.method} />
+                        </dd>
+                        <dt>Its IL</dt>
+                        <dd>{ilOrigin(evidence.origin, evidence.rejitId)}</dd>
+                    </dl>
+                    {evidence.problems.length === 0 ? (
+                        <p>The runtime meets no problem in it.</p>
+                    ) : (
+                        <ILProblems problems={evidence.problems} module={evidence.method.module} label="The problems of the IL" />
+                    )}
+                    <ILCheckNotes unverifiable={evidence.unverifiable} limits={evidence.limits} />
+                    {/* SOS's dumpil finds a body a profiler gave; for a ReJIT version it prints the module's IL, and dumpmd the version's IL address. */}
+                    {expert && evidence.origin === 'profiler' && evidence.method.methodDesc !== null && (
+                        <Sos commands={[`dumpil ${evidence.method.methodDesc}`]} />
+                    )}
+                    {expert && evidence.origin === 'rejit' && evidence.method.methodDesc !== null && (
+                        <Sos commands={[`dumpmd ${evidence.method.methodDesc}`]} />
+                    )}
+                </>
+            );
         case 'activity':
             return (
                 <dl className="facts">

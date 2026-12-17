@@ -89,9 +89,12 @@ contains:
   thread, signal and exception code), fatal errors (what ended the process,
   the methods of a stack overflow's recursion and whether they were read from
   return addresses on the stack, and the method that called
-  `Environment.FailFast` or native code, by name) and activities (the trace and
-  span IDs, operation name and start time of the work a thread was doing). A
-  stack keeps its 12 innermost frames.
+  `Environment.FailFast` or native code, by name), activities (the trace and
+  span IDs, operation name and start time of the work a thread was doing) and
+  checks of a method's IL (the method by name, whose IL it runs, each problem's
+  offset, effect, code, message and exception, how many places are only
+  unverifiable, and what the check did not cover). A stack keeps its 12
+  innermost frames.
 
 It never contains the dump, any memory that the report does not already
 describe, or the paths of the dump, its modules and the DAC. Unless you ask for
