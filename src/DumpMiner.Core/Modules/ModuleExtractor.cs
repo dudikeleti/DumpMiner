@@ -164,10 +164,81 @@ public sealed class ModuleExtractor
     /// <exception cref="UnauthorizedAccessException"><paramref name="parent"/> cannot be written to.</exception>
     public static string CreateFolder(string parent, string dumpPath) => OutputFolder.Create(parent, dumpPath, "modules");
 
-    /// <summary>The report of <paramref name="modules"/> and what was extracted of them.</summary>
-    public ModuleReport Report(IReadOnlyList<DumpModule> modules, IReadOnlyList<ModuleExtraction> extractions) =>
+    /// <summary>The report of <paramref name="modules"/>, what was extracted of them and what their files say about themselves.</summary>
+    public ModuleReport Report(IReadOnlyList<DumpModule> modules, IReadOnlyList<ModuleExtraction> extractions, IReadOnlyList<ModuleImageInfo>? images = null) =>
         // Lookups for missing pages add symbol notes after the dump was opened.
-        ModuleReport.Create(_session.Summary with { SymbolNotes = _session.SymbolNotes }, modules, ModulesWithoutImage, extractions);
+        ModuleReport.Create(_session.Summary with { SymbolNotes = _session.SymbolNotes }, modules, ModulesWithoutImage, extractions, images ?? []);
+
+    /// <summary>
+    /// Reads what each of <paramref name="modules"/>' files says about itself, one at a time as the caller reads the
+    /// results.
+    /// </summary>
+    public IEnumerable<ModuleImageInfo> ReadImages(IEnumerable<DumpModule> modules, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(modules);
+        foreach (DumpModule module in modules)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return ReadImage(module);
+        }
+    }
+
+    /// <summary>
+    /// Reads what <paramref name="module"/>'s file says about itself from the dump, or, when the dump lacks a part of
+    /// it, from a file of the same build, looked for as <see cref="Extract(DumpModule, string)"/> does.
+    /// </summary>
+    /// <param name="module">One of <see cref="Modules"/>.</param>
+    /// <exception cref="ArgumentException"><paramref name="module"/> is not a module of this dump.</exception>
+    public ModuleImageInfo ReadImage(DumpModule module)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        if (!_candidates.TryGetValue(module.ImageBase, out Candidate? candidate) || candidate.Module != module)
+        {
+            throw new ArgumentException("The module is not one of this dump's modules.", nameof(module));
+        }
+
+        ModuleImageInfo image = ModuleImageReader.FromMemory(_session.Target.DataReader.Read, candidate.ImageBase, candidate.Layout, [], out var build);
+        if (image.Missing.Count == 0)
+        {
+            return image;
+        }
+
+        var notes = new List<string> { $"The dump lacks {InWords([.. image.Missing.Select(PartName)])}." };
+        (int timeStamp, int imageSize) = build ?? (candidate.TimeStamp, candidate.ImageSize);
+        if (timeStamp == 0 || imageSize == 0)
+        {
+            notes.Add("The dump does not record the module's build, so no file of the same build could be looked for.");
+        }
+        else if (FindSameBuild(module, timeStamp, imageSize, notes) is { } file)
+        {
+            try
+            {
+                return ModuleImageReader.FromFile(file.Path, file.Source, module.ImageBase, [.. notes, $"Read from {file.Path}, which has the same build."]);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                notes.Add($"{file.Path} has the same build but could not be read: {ex.Message}");
+            }
+        }
+
+        return image with { Notes = [.. notes, .. image.Notes] };
+    }
+
+    /// <summary>Words of a list: "a", "a and b", "a, b and c".</summary>
+    private static string InWords(string[] items) => items.Length < 2 ? string.Concat(items) : $"{string.Join(", ", items[..^1])} and {items[^1]}";
+
+    private static string PartName(ImagePart part) => part switch
+    {
+        ImagePart.Headers => "the PE headers",
+        ImagePart.CliHeader => "the CLI header",
+        ImagePart.Metadata => "the metadata",
+        ImagePart.ReadyToRunHeader => "the ReadyToRun header or a section it points to",
+        ImagePart.DebugDirectory => "the debug directory",
+        ImagePart.Imports => "the import table",
+        ImagePart.Exports => "the export table",
+        ImagePart.VersionResource => "the version resource",
+        _ => part.ToString(),
+    };
 
     /// <summary>
     /// Writes each of <paramref name="modules"/> into <paramref name="directory"/>, one at a time as the caller reads

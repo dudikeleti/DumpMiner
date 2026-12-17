@@ -390,7 +390,7 @@ public sealed class PeImageRebuilderTests
     }
 
     /// <summary>Process memory made of 4 KB pages; a read stops at the first missing page.</summary>
-    private sealed class FakeMemory
+    internal sealed class FakeMemory
     {
         private const int PageSize = 0x1000;
         private readonly Dictionary<ulong, byte[]> _pages = [];

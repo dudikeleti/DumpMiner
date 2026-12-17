@@ -340,6 +340,13 @@ internal sealed class GroundingContext : IGrounding
                 node["messageWithheld"] = true;
             }
 
+            if (evidence.AbortMessage is not null && !includeExceptionMessages)
+            {
+                WithheldMessages++;
+                node.Remove("abortMessage");
+                node["abortMessageWithheld"] = true;
+            }
+
             return node;
         }
 

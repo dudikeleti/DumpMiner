@@ -179,6 +179,10 @@ export interface ModulesParams {
     handle: string;
     /** Parts of file names to list; all modules when left out. */
     names?: string[];
+    /** The modules loaded at these addresses, each module's `imageBase`; not with `names`. */
+    imageBases?: string[];
+    /** Whether to read what each listed module's file says about itself into the report's `images`. */
+    image?: boolean;
 }
 
 /** Parameters of the engine's `types` method on an open dump. */

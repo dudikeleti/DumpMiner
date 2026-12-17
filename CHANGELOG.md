@@ -16,6 +16,16 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
 
 ### Added
 
+- `modules --image`, the MCP tool `list_modules` with `image`, and **About its
+  file** in the desktop app's Modules view read what each module's file says
+  about itself: PE headers (machine, time stamp, ASLR, DEP and Control Flow
+  Guard), CLI and ReadyToRun headers, assembly identity and attributes (file and
+  informational version, commit, repository, target framework), the debug
+  directory (PDB path, ID and age, deterministic build, embedded PDB), whether
+  the header points to an Authenticode signature, imports, exports and the
+  version resource. Parts the dump lacks are read from a file of the same
+  build, and the report says which file. The Plain view tells it in sentences;
+  the Expert view lists every field as the file stores it.
 - The expert view and the JSON of `object` show each field as `dumpobj` does:
   the name as metadata stores it (`<Name>k__BackingField`), the declared type
   of a reference, the declared type's method table and the field's token; GC
@@ -49,6 +59,16 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     finalization queue backlog (DM0103), fragmented large object heap (DM0104),
     timer leak (DM0105), HttpClient created per use (DM0106).
   - The process's memory: native memory outside the runtime (DM0200).
+  - Crashes: fatal error (DM0013), a stack overflow, a call to
+    `Environment.FailFast` or a crash in native code. A native crash names the
+    address the faulting instruction accessed and why it could not (from a
+    Linux core's signal information or a minidump's access violation record),
+    and the module and exported function where it faulted, read where the
+    thread's signal frame or exception dispatch says it was interrupted; it
+    says when a crash in the runtime's own code happened during a garbage
+    collection, which most often means a damaged managed heap, and quotes the
+    message glibc recorded when it aborted, such as for a double free.
+    `SIGBUS` counts as a crash.
 - The analysis report: a verdict, findings with their severity, confidence and
   links to the evidence (threads, stacks, objects, GC roots), and the outcome of
   every rule, with the problems ruled out and the checks that could not decide.

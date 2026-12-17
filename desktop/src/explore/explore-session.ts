@@ -43,6 +43,7 @@ export type Query =
     | { readonly method: 'locks' }
     | { readonly method: 'stack'; readonly thread: number; readonly top: number }
     | { readonly method: 'modules' }
+    | { readonly method: 'module-image'; readonly imageBase: string }
     | {
           readonly method: 'types';
           readonly top: number;
@@ -87,6 +88,7 @@ interface Results {
     locks: LockReport;
     stack: StackReport;
     modules: ModuleReport;
+    'module-image': ModuleReport;
     types: TypeReport;
     objects: ObjectListReport;
     object: ObjectReport;
@@ -146,6 +148,8 @@ export const ask = {
     locks: (): QueryOf<'locks'> => ({ method: 'locks' }),
     stack: (thread: number, top = STACK_PREVIEW): QueryOf<'stack'> => ({ method: 'stack', thread, top }),
     modules: (): QueryOf<'modules'> => ({ method: 'modules' }),
+    /** What the file of the module loaded at `imageBase` says about itself: the report lists that module and its image. */
+    'module-image': (imageBase: string): QueryOf<'module-image'> => ({ method: 'module-image', imageBase }),
     types: (top: number, nameContains: string, filter: HeapFilter = LIVE, byMethodTable = false): QueryOf<'types'> => ({
         method: 'types',
         top,
@@ -374,6 +378,8 @@ export class ExploreSession {
                 return this.#client.stack({ handle, thread: query.thread, top: query.top }, signal);
             case 'modules':
                 return this.#client.modules({ handle }, signal);
+            case 'module-image':
+                return this.#client.modules({ handle, imageBases: [query.imageBase], image: true }, signal);
             case 'types':
                 return this.#client.types(
                     {

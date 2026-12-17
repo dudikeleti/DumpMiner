@@ -50,6 +50,9 @@ internal static class DumpFormat
     /// <summary>NT_FILE: the mapped files.</summary>
     public const uint NoteFile = 0x4649_4C45;
 
+    /// <summary>NT_SIGINFO: the siginfo_t of the signal that ended the process.</summary>
+    public const uint NoteSignalInfo = 0x5349_4749;
+
     /// <summary>NT_AUXV: the auxiliary vector the kernel passed the process, pairs of 64-bit type and value.</summary>
     public const uint NoteAuxiliaryVector = 6;
 

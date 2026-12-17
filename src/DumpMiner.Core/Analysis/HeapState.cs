@@ -77,11 +77,13 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
 
     /// <summary>
     /// How to get a dump that can decide, as a sentence that starts with <paramref name="lead"/>, such as "To compare it";
-    /// null when capturing again would not help.
+    /// null when capturing again would not help. A dump written during a garbage collection is worth capturing again only
+    /// when <paramref name="crashed"/> is false: a crash cannot be dumped again, and a crash during a collection is itself
+    /// the finding.
     /// </summary>
-    internal string? Remedy(OutcomeReason shortfall, string lead) => shortfall switch
+    internal string? Remedy(OutcomeReason shortfall, string lead, bool crashed = false) => shortfall switch
     {
-        OutcomeReason.HeapNotInDump when Coverage == 1 => $"{lead}, capture the dump again.",
+        OutcomeReason.HeapNotInDump when Coverage == 1 => crashed ? null : $"{lead}, capture the dump again.",
         OutcomeReason.HeapNotInDump or OutcomeReason.MemoryNotInDump or OutcomeReason.MemoryMapNotInDump => $"{lead}, {FullDumpInstruction}.",
         OutcomeReason.ImageNotFound =>
             $"{lead}, analyse the dump where the program's files of the same build are, or capture a full dump, which holds the modules.",

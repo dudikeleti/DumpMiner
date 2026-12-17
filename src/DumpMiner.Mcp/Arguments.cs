@@ -75,6 +75,9 @@ internal sealed record ListModulesArguments
     [Description("Only modules whose file name contains this text, ignoring case.")]
     public string? NameContains { get; init; }
 
+    [Description("Also read what each module's PE file says about itself: headers, CLI and ReadyToRun headers, assembly attributes, PDB, signature, imports, exports, version resource.")]
+    public bool Image { get; init; }
+
     [Range(1, Limits.MaxItems)]
     [Description("Most modules to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;

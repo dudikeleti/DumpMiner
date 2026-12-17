@@ -181,6 +181,9 @@ describe('a fatal error', () => {
         message: null,
         nativeMethod: null,
         caller: null,
+        faultLocation: null,
+        duringGarbageCollection: null,
+        abortMessage: null,
         ...fields,
     });
 
@@ -222,6 +225,37 @@ describe('a fatal error', () => {
         expect(native).toContain('Called native codePixels.ClearThroughPixels.Memset');
     });
 
+    it('names where native code faulted, a garbage collection in progress and the C library message', () => {
+        const runtime = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={fatal({
+                        error: 'native-crash',
+                        faultLocation: { address: '0x7f22160a706d', module: 'libcoreclr.so', function: null, offset: 0x4a706d, inRuntime: true },
+                        duringGarbageCollection: true,
+                    })}
+                />,
+            ),
+        );
+        expect(runtime).toContain("Where it faultedlibcoreclr.so+0x4a706d, in the .NET runtime's own code");
+        expect(runtime).toContain('Garbage collectionIn progress when the dump was written');
+        const library = textOf(
+            renderToStaticMarkup(
+                <EvidenceBody
+                    evidence={fatal({
+                        error: 'native-crash',
+                        faultLocation: { address: '0x7fe505ffc19d', module: 'libcrash.so', function: 'write_record', offset: 4, inRuntime: false },
+                        abortMessage: 'free(): double free detected in tcache 2',
+                    })}
+                />,
+            ),
+        );
+        expect(library).toContain('Where it faultedlibcrash.so!write_record+0x4');
+        expect(library).not.toContain("runtime's own code");
+        expect(library).not.toContain('Garbage collection');
+        expect(library).toContain('C library messagefree(): double free detected in tcache 2');
+    });
+
     it('says when a later version names an error this one does not know', () => {
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'out-of-stack-space' as 'stack-overflow' })} />))).toContain(
             'A fatal error this version of DumpMiner does not name',
@@ -235,9 +269,11 @@ describe('a counter', () => {
     it('shows its value only when its title does not say it, and never its machine name', () => {
         expect(hasBody(counter)).toBe(true);
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toBe('64.0\u00a0MiB');
-        const said = { ...counter, title: '64.0\u00a0MiB in Shop.Cache' };
+        // As the engine writes it, with a plain space before the unit.
+        const said = { ...counter, title: '64.0 MiB in Shop.Cache' };
         expect(hasBody(said)).toBe(false);
         expect(renderToStaticMarkup(<EvidenceBody evidence={said} />)).toBe('');
+        expect(hasBody({ ...counter, title: '64.0\u00a0MiB in Shop.Cache' })).toBe(false);
     });
 
     it('takes its value as said only as a whole number of the title, not as part of another', () => {
@@ -341,6 +377,14 @@ describe('a counter of objects', () => {
 describe('a crash', () => {
     afterEach(() => setExpert(false));
     const crash = { kind: 'crash', title: 'SIGSEGV on thread 0xa4b', osThreadId: 0xa4b, signal: 11, exceptionCode: null, unhandled: null } as Evidence;
+
+    it('names the address a faulting instruction accessed, and how when the record says', () => {
+        const fault = { ...crash, signalCode: 1, faultAddress: '0xc', faultAccess: null, instructionAddress: null } as Evidence;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={fault} />))).toContain('The faulting instruction accessed address 0xc.');
+        const write = { ...crash, signal: null, exceptionCode: '0xc0000005', faultAddress: '0x10', faultAccess: 'write' } as Evidence;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={write} />))).toContain('The faulting instruction wrote to address 0x10.');
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={crash} />))).not.toContain('faulting instruction');
+    });
 
     it('gives the commands that show the crashing thread, with the OS thread ID in decimal as setthread takes it', () => {
         setExpert(true);
