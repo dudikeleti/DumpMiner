@@ -113,7 +113,8 @@ public sealed class ModuleExtractionTests : IDisposable
             }
 
             ModuleImageInfo file = ModuleImageReader.FromFile(path, ModuleFileSource.LocalFile, module.ImageBase, []);
-            Assert.True(Comparable(file, image) == Comparable(image, image), $"{where}\nThe file:\n{Comparable(file, image)}\nThe dump:\n{Comparable(image, image)}");
+            bool converted = file.Headers!.Format != image.Headers!.Format;
+            Assert.True(Comparable(file, converted) == Comparable(image, converted), $"{where}\nThe file:\n{Comparable(file, converted)}\nThe dump:\n{Comparable(image, converted)}");
         }
 
         TestContext.Current.SendDiagnosticMessage($"{id}: {string.Join("; ", sources)}");
@@ -121,15 +122,14 @@ public sealed class ModuleExtractionTests : IDisposable
         // What only the dump can differ in: where it came from, the header's ImageBase, which Windows rewrites when it
         // relocates an image, the headers of a 32-bit IL-only assembly that 64-bit .NET Framework converts, and the
         // certificate table, which a loaded image never holds.
-        static string Comparable(ModuleImageInfo image, ModuleImageInfo fromDump)
+        static string Comparable(ModuleImageInfo image, bool converted)
         {
-            bool converted = image.Headers!.Format != fromDump.Headers!.Format;
             ModuleImageInfo comparable = image with
             {
                 Source = ModuleFileSource.Dump,
                 SourcePath = null,
                 Notes = [],
-                Headers = converted ? null : image.Headers with { HeaderImageBase = "" },
+                Headers = converted ? null : image.Headers! with { HeaderImageBase = "" },
                 Signature = image.Signature is { } signature ? new ImageSignature(signature.TableSize, Held: false) : null,
             };
             return JsonSerializer.Serialize(comparable, AnalysisJsonContext.Default.ModuleImageInfo);
