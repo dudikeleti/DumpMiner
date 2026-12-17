@@ -27,10 +27,11 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   build, and the report says which file. The Plain view tells it in sentences;
   the Expert view lists every field as the file stores it.
 - AI help's note on how often it is right names the model it measured, the
-  day, and three lines: with the checks' results, on its own, and false alarms.
-  "Compare the measured models" opens a table of every measured model on the
-  same 37 corpus dumps, strongest first, each score with its 95% range:
-  `qwen3.5:9b` on Ollama and four models of the OpenAI API.
+  day, and three lines: with the checks' results; on its own, with how often it
+  named a wrong problem; and false alarms. "Compare the measured models" opens a
+  table of every measured model on the same 37 corpus dumps, strongest first,
+  each score with its 95% range: `qwen3.5:9b` on Ollama and four models of the
+  OpenAI API. On a narrow window each model's scores go under its name.
 - The expert view and the JSON of `object` show each field as `dumpobj` does:
   the name as metadata stores it (`<Name>k__BackingField`), the declared type
   of a reference, the declared type's method table and the field's token; GC
