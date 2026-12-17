@@ -24,7 +24,7 @@ import { ViewSwitch } from '../explore/graphs/ViewSwitch';
 import { stepGloss } from '../explore/chains';
 import { PlaceLink } from '../explore/links';
 import { typePlace } from '../explore/places';
-import { Sos } from '../report/Evidence';
+import { Sos, THREAD_STATIC_LIVE } from '../report/Evidence';
 import { ownerChains } from './owner-chains';
 
 /** The file name of a path from any operating system. */
@@ -376,6 +376,7 @@ export function DiffResult({ report }: { report: DiffReport }) {
             {expert && (
                 <Sos
                     where="on each dump, to compare by hand"
+                    note={THREAD_STATIC_LIVE}
                     commands={[
                         'dumpheap -stat -live',
                         ...types.items

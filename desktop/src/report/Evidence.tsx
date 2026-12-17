@@ -402,6 +402,37 @@ export function Sos({ commands, where, note }: { commands: readonly string[]; wh
 }
 
 /**
+ * What SOS's -live and -dead miss: they do not follow thread-static fields, so an object that only a thread-static field
+ * keeps alive is live in DumpMiner and dead to SOS.
+ */
+export const THREAD_STATIC_LIVE =
+    "SOS's -live and -dead do not follow thread-static fields: an object that only a thread-static field keeps alive is live here and dead to SOS, so SOS can count fewer live objects and more dead ones.";
+
+/**
+ * The SOS commands that show the root of an object a thread-static field keeps alive. gcroot does not follow
+ * thread-static fields and finds no root for it, so the note says so, and dumpclass on the declaring type's method
+ * table, which name2ee prints, lists the field's value on each thread. Null for any other root.
+ */
+export function threadStaticSos(root: { readonly kind: string; readonly name: string | null } | undefined): { commands: string[]; note: string } | null {
+    if (root?.kind !== 'thread-static' || root.name === null) {
+        return null;
+    }
+
+    // name2ee finds a type by its definition's name, which a generic instantiation's name is not.
+    const type = /[<`]/.test(root.name) ? null : declaringType(root.name);
+    const gcroot = `SOS's gcroot does not follow thread-static fields, so it finds no root for this object, which ${root.name} keeps alive.`;
+    return type === null
+        ? { commands: [], note: `${gcroot} dumpclass on the method table of the type that declares it lists that field's value on each thread.` }
+        : { commands: [`name2ee *!${type}`], note: `${gcroot} dumpclass with the method table that name2ee prints lists that field's value on each thread.` };
+}
+
+/** SOS's gcroot for an object, with what it misses of the object's root. */
+export function GcRootSos({ address, root }: { address: string; root: { readonly kind: string; readonly name: string | null } | undefined }) {
+    const missed = threadStaticSos(root);
+    return <Sos commands={[`gcroot ${address}`, ...(missed?.commands ?? [])]} {...(missed === null ? {} : { note: missed.note })} />;
+}
+
+/**
  * The SOS commands that say who holds each lock. A lock statement's object keeps its owner in its sync block, which
  * syncblk lists with the owner's OS thread, also on .NET 11, where a System.Threading.Lock is behind it; dumpobj shows no
  * owner there. A System.Threading.Lock used directly has no sync block: its own fields hold the owner.
@@ -488,7 +519,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     {expert && (
                         <>
                             <PathSignature signature={evidence.signature} />
-                            {evidence.steps.at(-1) !== undefined && <Sos commands={[`gcroot ${evidence.steps.at(-1)?.address ?? ''}`]} />}
+                            {evidence.steps.at(-1) !== undefined && <GcRootSos address={evidence.steps.at(-1)?.address ?? ''} root={evidence.root} />}
                         </>
                     )}
                 </>
