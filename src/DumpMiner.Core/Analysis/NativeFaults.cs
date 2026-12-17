@@ -151,8 +151,7 @@ internal static class NativeFaults
         FaultPointerOrigin? origin = thread is not null && pointers.Count > 0 ? Origin(session, thread, pointers, limits, cancellationToken) : null;
         if (origin is not null)
         {
-            string variable = origin.IsArgument ? $"argument {origin.Name ?? $"#{origin.Index}"}" : origin.Name is { } named ? $"local variable {named}" : string.Create(CultureInfo.InvariantCulture, $"local variable #{origin.Index}");
-            explanation.Add($"{origin.Register} holds {origin.Value}, the value that {variable} of {origin.Method.Name} (frame {origin.Frame}) holds: most likely managed code passed this pointer to the native code.");
+            explanation.Add($"{origin.Register} holds {origin.Value}, the value that {VariableText(origin.Name, origin.Index, origin.IsArgument)} of {origin.Method.Name} (frame {origin.Frame}) holds: most likely managed code passed this pointer to the native code.");
         }
 
         return new NativeFault
@@ -691,6 +690,11 @@ internal static class NativeFaults
             return null;
         }
 
+        // The managed frame nearest the fault is the one that most likely passed the pointer: its pointer variables
+        // that optimized code no longer keeps may have held it.
+        int managedFrames = 0;
+        ThreadFrame? nearest = null;
+        List<string> notKept = [];
         foreach (ThreadFrame frame in stack.Frames?.Items ?? [])
         {
             if (frame.Method is not { } method)
@@ -698,9 +702,29 @@ internal static class NativeFaults
                 continue;
             }
 
+            if (frame.Kind == FrameKind.Managed)
+            {
+                managedFrames++;
+                nearest ??= frame;
+            }
             foreach ((FrameVariable variable, bool isArgument) in (frame.Arguments ?? []).Select(v => (v, true)).Concat((frame.Locals ?? []).Select(v => (v, false))))
             {
-                if (!variable.Available || !IsPointer(variable.Type) || variable.Value is not { } text || !text.StartsWith("0x", StringComparison.Ordinal)
+                if (!IsPointer(variable.Type))
+                {
+                    continue;
+                }
+
+                if (!variable.Available)
+                {
+                    if (frame == nearest)
+                    {
+                        notKept.Add(VariableText(variable.Name, variable.Index, isArgument));
+                    }
+
+                    continue;
+                }
+
+                if (variable.Value is not { } text || !text.StartsWith("0x", StringComparison.Ordinal)
                     || !ulong.TryParse(text.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong value))
                 {
                     continue;
@@ -726,8 +750,33 @@ internal static class NativeFaults
             }
         }
 
+        string values = string.Join(" or ", pointers.Select(p => Hex.Address(p.Value)).Distinct());
+        string read = managedFrames == 1 ? "the managed frame" : string.Create(CultureInfo.InvariantCulture, $"the {managedFrames} managed frames");
+        string notFound = $"No pointer argument or local in {read} holds {values} where its value was read, so where the pointer came from is not known.";
+        limits.Add(nearest is { Arguments: null }
+            ? $"{notFound} The arguments and locals of {nearest.Method!.Name} (frame {nearest.Index}), the managed code nearest the fault, were not read: {NotReadReason(nearest.VariablesNote, stack.VariablesNote)}"
+            : notKept.Count > 0
+            ? $"{notFound} {nearest!.Method!.Name} (frame {nearest.Index}), the managed code nearest the fault, no longer keeps {Joined(notKept)}: optimized code keeps a variable only while it still needs it, so the pointer may have come from there."
+            : $"{notFound} Native code may have computed it or read it from memory, or managed code passed a constant or a value of another type.");
         return null;
     }
+
+    // "argument pixels", "local variable buffer" or "local variable #2".
+    private static string VariableText(string? name, int index, bool isArgument) =>
+        (isArgument ? "argument " : "local variable ") + (name ?? string.Create(CultureInfo.InvariantCulture, $"#{index}"));
+
+    // Why a frame's variables were not read, as the stack report says it.
+    private static string NotReadReason(FrameVariablesNote? note, string? stackNote) => note switch
+    {
+        FrameVariablesNote.NotWalked => "the runtime's data access library walked no frame at its stack pointer and instruction.",
+        FrameVariablesNote.SignatureNotRead => "the runtime's data access library could not read the method's signature from its module's metadata.",
+        FrameVariablesNote.VariablesNotRead => "the runtime's data access library failed to read one of them from the dump.",
+        _ => stackNote ?? "the stack report gives no reason.",
+    };
+
+    // "a", "a and b", "a, b and c".
+    private static string Joined(List<string> items) =>
+        items.Count == 1 ? items[0] : $"{string.Join(", ", items[..^1])} and {items[^1]}";
 
     // A type whose value is an address: a native integer, a pointer or a function pointer.
     private static bool IsPointer(string? type) =>

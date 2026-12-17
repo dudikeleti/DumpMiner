@@ -315,15 +315,26 @@ public sealed class ThreadRuleTests
         FaultAddress address = Assert.IsType<FaultAddress>(fault.Address);
         Assert.Equal((facts["faultAddress"]!.GetValue<string>(), FaultAddressKind.NearNull, FaultAddressSource.Record), (address.Address, address.Kind, address.From));
         Assert.Equal(17, fault.Registers.Count);
-
-        // The argument that holds the null pointer: the caller's, or that of the method that marshals it to memset.
-        FaultPointerOrigin origin = Assert.IsType<FaultPointerOrigin>(fault.PointerOrigin);
-        Assert.Equal(("0x0", true), (origin.Value, origin.IsArgument));
-        Assert.Contains(origin.Method.Name, (string[])[facts["caller"]!.GetValue<string>(), facts["nativeMethod"]!.GetValue<string>()]);
-        Assert.Equal(faulted.Registers.Select(r => r.Name), [origin.Register]);
         Assert.Null(fault.Call);
-        Assert.Empty(fault.Limits);
         Assert.Contains("Address 0x0 is a null pointer", string.Join(" ", fault.Explanation), StringComparison.Ordinal);
+
+        // The argument that holds the null pointer: the caller's, or that of the method that marshals it to memset. On
+        // Windows .NET 10 the runtime's data access library fails to read the caller's variables, and the fault says so.
+        string caller = facts["caller"]!.GetValue<string>();
+        if (fault.PointerOrigin is not { } origin)
+        {
+            Assert.False(linux);
+            string limit = Assert.Single(fault.Limits);
+            Assert.StartsWith("No pointer argument or local in the ", limit, StringComparison.Ordinal);
+            Assert.Contains($" holds 0x0 where its value was read, so where the pointer came from is not known. The arguments and locals of {caller} (frame ", limit, StringComparison.Ordinal);
+            Assert.Contains("), the managed code nearest the fault, were not read: the runtime's data access library ", limit, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Equal(("0x0", true), (origin.Value, origin.IsArgument));
+        Assert.Contains(origin.Method.Name, (string[])[caller, facts["nativeMethod"]!.GetValue<string>()]);
+        Assert.Equal(faulted.Registers.Select(r => r.Name), [origin.Register]);
+        Assert.Empty(fault.Limits);
     }
 
     // Only Linux dumps carry a crash record, so the path that Windows and macOS rely on is run on every OS.

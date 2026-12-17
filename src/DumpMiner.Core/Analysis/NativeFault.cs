@@ -38,7 +38,8 @@ public sealed record NativeFault
     /// <summary>
     /// The managed argument or local variable whose value the faulting operand's pointer is: the innermost one, of a
     /// pointer type, that holds the same value where its frame stands. It shows the pointer came from managed code, such
-    /// as an argument a P/Invoke was given. Null when no such variable holds it, or the frames' variables were not read.
+    /// as an argument a P/Invoke was given. Null when no such variable holds it, or the frames' variables were not read:
+    /// <c>limits</c> then says why.
     /// </summary>
     public required FaultPointerOrigin? PointerOrigin { get; init; }
 
