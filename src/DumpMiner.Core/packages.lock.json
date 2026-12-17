@@ -25,6 +25,12 @@
           "Microsoft.Security.AntiSSRF": "1.0.0"
         }
       },
+      "Microsoft.ILVerification": {
+        "type": "Direct",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "hGBL1Tf2pPdlCdlrPm6H8N6WZOow/MIZc3Jx7RmMrgtYMvsFabDT32fn7qOxjw5FFvcwTXe+huVph+bRH5+E5A=="
+      },
       "Azure.Core": {
         "type": "Transitive",
         "resolved": "1.53.0",
