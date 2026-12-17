@@ -230,6 +230,7 @@ pre.text {
 }
 
 .code-title {
+    /* A signature breaks at its dots and commas (Breakable); inside a word only when one piece is wider than the window. */
     overflow-wrap: anywhere;
     font-size: var(--fs-3);
 }
@@ -564,4 +565,238 @@ table.memory-grid td.values {
 table.memory-grid mark.object-bytes {
     color: inherit;
     background: var(--code-here);
+}
+
+/* An object's memory layout: its bytes, a pointer's to a row, each part named beside its first bytes. */
+.layout-intro {
+    max-inline-size: 72ch;
+}
+
+.layout-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    list-style: none;
+    font-size: 0.875rem;
+}
+
+.layout-legend li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.layout-swatch {
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+    border: 1px solid var(--edge);
+    border-radius: 2px;
+}
+
+.fill-runtime {
+    background: var(--layout-runtime);
+}
+
+.fill-value {
+    background: var(--layout-value);
+}
+
+.fill-reference {
+    background: var(--claim-wash);
+}
+
+/* Bytes no field uses: the page, striped. */
+.fill-padding {
+    background: repeating-linear-gradient(135deg, var(--surface-page) 0 4px, var(--rule) 4px 5px);
+}
+
+.layout-map {
+    display: grid;
+    gap: 3px;
+    margin-block: 0.5rem 1rem;
+}
+
+.layout-row {
+    display: grid;
+    grid-template-columns: 4.5rem max-content minmax(0, 1fr);
+    align-items: center;
+    column-gap: 0.75rem;
+}
+
+.layout-offset {
+    color: var(--text-quiet);
+    font-size: 0.8125rem;
+    text-align: end;
+}
+
+.layout-bytes {
+    display: flex;
+    gap: 2px;
+}
+
+.layout-byte {
+    inline-size: 1.85rem;
+    padding-block: 0.2rem;
+    font-size: 0.8125rem;
+    line-height: 1.2;
+    text-align: center;
+    color: var(--text);
+    cursor: pointer;
+}
+
+/*
+ * Lines drawn inside a byte, each from its own class: an edge before the first byte of a part or element, a line under a
+ * struct held inline, and a bar over the bytes of the part chosen, which keeps its fill so that it still says what the
+ * part holds. A line not drawn is one of no size.
+ */
+.layout-byte {
+    --line-start: 0 0 0 0 var(--edge);
+    --line-struct: 0 0 0 0 var(--edge);
+    --line-chosen: 0 0 0 0 var(--edge);
+
+    box-shadow:
+        inset var(--line-start),
+        inset var(--line-struct),
+        inset var(--line-chosen);
+}
+
+.layout-byte.starts {
+    --line-start: 2px 0 0 0 var(--edge);
+}
+
+/* A struct held inline: a line under its bytes. */
+.layout-byte.in-struct {
+    --line-struct: 0 -2px 0 0 var(--text-quiet);
+}
+
+.layout-swatch.in-struct {
+    box-shadow: inset 0 -2px 0 0 var(--text-quiet);
+}
+
+/* The bytes of the part chosen. */
+.layout-byte.chosen {
+    --line-chosen: 0 3px 0 0 var(--focus-ring);
+
+    font-weight: var(--weight-strong);
+}
+
+/* The bit table as wide as what it holds: a run's bits stay on one line, its meaning beside them. */
+table.changes.layout-bits {
+    inline-size: auto;
+}
+
+.layout-names {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.4rem;
+    min-inline-size: 0;
+}
+
+.layout-name {
+    padding: 0.05rem 0.5rem;
+    border: 1px solid var(--edge);
+    border-radius: 999px;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.layout-name.chosen {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+    font-weight: var(--weight-medium);
+}
+
+.layout-name:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+}
+
+.layout-note {
+    font-size: 0.8125rem;
+}
+
+/* On a narrow window the names go under the bytes. */
+@media (max-width: 40rem) {
+    .layout-row {
+        grid-template-columns: 3rem max-content;
+        row-gap: 0.2rem;
+    }
+
+    .layout-names {
+        grid-column: 2;
+    }
+
+    .layout-names:empty {
+        display: none;
+    }
+
+    .layout-byte {
+        inline-size: 1.6rem;
+    }
+}
+
+.layout-detail {
+    margin-block-start: 0.5rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--surface-raised);
+}
+
+.layout-detail h4 {
+    margin-block: 0 0.25rem;
+}
+
+/* The header word's 32 bits, highest first, each run of bits apart from the next. */
+.layout-binary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.6rem;
+    font-size: 1rem;
+    letter-spacing: 0.06em;
+}
+
+.layout-run.alt {
+    color: var(--text-quiet);
+}
+
+.layout-run.set {
+    font-weight: var(--weight-medium);
+    color: var(--text);
+    text-decoration: underline 2px var(--focus-ring);
+    text-underline-offset: 4px;
+}
+
+.layout-cells {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.45em;
+}
+
+/* A run's bits on one line where the window has room for them; its meaning wraps beside them. */
+@media (min-width: 40rem) {
+    .layout-cells {
+        flex-wrap: nowrap;
+    }
+}
+
+.layout-cells .group {
+    display: inline-flex;
+    white-space: nowrap;
+}
+
+.layout-cells .bit {
+    min-inline-size: 1.1em;
+    text-align: center;
+}
+
+.layout-cells .bit.one {
+    background: var(--layout-value);
+    border-radius: 2px;
+    box-shadow: inset 0 0 0 1px var(--edge);
+    font-weight: var(--weight-strong);
 }

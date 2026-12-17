@@ -732,7 +732,7 @@ test('a folder named as a dump says it is a folder and offers the dumps in it, a
     await expect(page.getByRole('alert')).toHaveText(`This is a folder, not a dump: ${folder} Name a dump file in it.`);
     const offered = page.getByRole('list', { name: 'The dump in this folder:' });
     await expect(offered.getByRole('listitem')).toHaveCount(1);
-    await expect(offered.getByRole('listitem')).toContainText(/^app\.dmp 8\.0 KiB · written /);
+    await expect(offered.getByRole('listitem')).toContainText(/^app\.dmp 8\.0\u00a0KiB · written /);
     await expect(path).toHaveValue(folder);
     await expectAccessible(page);
 
@@ -1073,6 +1073,12 @@ test.describe('on the corpus', () => {
         try {
             await analyze(page, dump);
             await expect(page.getByRole('button', { name: 'Explain this verdict' })).toHaveCount(0);
+            // Ask AI needs AI help: its button says that AI help is off, and its panel says how to turn it on.
+            await page.getByRole('button', { name: 'Ask AI (off)', exact: true }).click();
+            const off = page.getByRole('complementary', { name: 'Ask AI' });
+            await expect(off.locator('strong')).toHaveText('AI help is off.');
+            await expect(off).toContainText('Turn it on and choose a model first.');
+            await off.getByRole('button', { name: 'Close' }).click();
 
             await page.getByRole('button', { name: 'AI help: off' }).click();
             const settings = page.getByRole('dialog', { name: 'AI help' });
@@ -1091,6 +1097,7 @@ test.describe('on the corpus', () => {
             await expectAccessible(page);
             await settings.getByRole('button', { name: 'Done' }).click();
             await expect(page.getByRole('button', { name: 'AI help: on' })).toBeFocused();
+            await expect(page.getByRole('button', { name: 'Ask AI', exact: true })).toBeVisible();
 
             // A model on this machine is asked at once: nothing leaves the machine.
             await page.getByRole('button', { name: 'Explain this verdict' }).click();
@@ -1231,6 +1238,36 @@ test.describe('on the corpus', () => {
         await expect(page.getByRole('region', { name: 'Verdict' })).toBeVisible();
         await page.getByRole('tab', { name: 'Memory' }).click();
         await expect(page.getByRole('tabpanel', { name: 'Memory' }).getByRole('status')).toHaveText('Measured.');
+
+        // In the expert view, each category of the table as the report stores it explains itself under its row: what it
+        // counts, how it was measured, and where SOS and the other views show it.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        const stored = page.getByRole('region', { name: 'The categories as the report stores them' });
+        const native = stored.getByRole('button', { name: 'Native memory nothing else accounts for', exact: true });
+        await expect(native).toHaveAttribute('aria-expanded', 'false');
+        await native.click();
+        await expect(native).toHaveAttribute('aria-expanded', 'true');
+        await expect(stored.locator(`#${(await native.getAttribute('aria-controls')) ?? ''}`)).toContainText(
+            'What is left of the committed memory once every category above took its part.',
+        );
+        const heap = stored.getByRole('button', { name: '.NET objects (the managed heap)', exact: true });
+        await heap.click();
+        await expect(stored).toContainText("eeheap -gc's GC Committed Heap Size is the object heaps");
+        await expectReadsWell(page, 'memory, expert, two categories explained');
+        for (const theme of ['darkroom', 'petrol']) {
+            await page.evaluate((chosen) => {
+                localStorage.setItem('dumpminer.theme', chosen);
+                dispatchEvent(new StorageEvent('storage', { key: 'dumpminer.theme' }));
+            }, theme);
+            await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+            await expectReadsWell(page, `memory, expert, two categories explained, ${theme}`, ['dark']);
+        }
+
+        await native.click();
+        await expect(native).toHaveAttribute('aria-expanded', 'false');
+        await expect(stored).not.toContainText('What is left of the committed memory');
+        await stored.getByRole('link', { name: 'The objects on the heap, by type' }).click();
+        await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toHaveText('Objects on the heap, by type');
     });
 
     test('event-subscriber-growth.net11.0: comparing dumps of one process shows what grew, as the command-line tool does', async ({ page }) => {
@@ -1492,7 +1529,7 @@ test.describe('on the corpus', () => {
             await expect(running.locator('.out')).toHaveText('Running');
             const title = (await running.locator('span').nth(1).textContent()) ?? '';
             await expect(page.locator('p.elapsed')).toHaveText(
-                new RegExp(`^Running for \\d+ s\\. Now: ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, for [2-9] s\\.$`),
+                new RegExp(`^Running for \\d+\u00a0s\\. Now: ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, for [2-9]\u00a0s\\.$`),
             );
             await analysisEnded(page);
             await expect(page.locator('p.elapsed')).toHaveCount(0);

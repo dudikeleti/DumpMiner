@@ -817,6 +817,35 @@ ul.parts ul.parts {
     margin: 0.5rem 0;
 }
 
+/*
+ * The expert view's table of categories scrolls sideways when it is wider than its column. A category's explanation,
+ * in a row under it across every column, stays in view at the start of the table, as wide as what shows of it.
+ */
+.stored-composition .table-wrap {
+    container-type: inline-size;
+}
+
+/* A part's mark stays beside its name when the name wraps. */
+.category-cell {
+    display: flex;
+    gap: 0.4em;
+    align-items: flex-start;
+}
+
+.category-help {
+    position: sticky;
+    inset-inline-start: 0;
+    max-inline-size: min(48rem, calc(100cqi - 1.2rem));
+}
+
+.category-help p {
+    margin: 0.25rem 0;
+}
+
+.column-legend li + li {
+    margin-block-start: 0.25rem;
+}
+
 /* Compare: the dumps in order, and what changed between them. */
 .dump-list {
     margin: 0.75rem 0;

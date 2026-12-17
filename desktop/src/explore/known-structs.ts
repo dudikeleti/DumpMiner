@@ -47,7 +47,12 @@ function holdersOf(field: ObjectField, structs: Holders): InlineStruct[] {
 
 /** The module whose metadata holds a field's token: that of the struct it is in, or null for a field of the object itself. */
 export function tokenModule(field: ObjectField, structs: Holders): string | null {
-    return holdersOf(field, structs).at(-1)?.typeModule ?? null;
+    return tokenHolder(field, structs)?.typeModule ?? null;
+}
+
+/** The struct whose type declares a field, the innermost one it is in; null for a field of the object itself. */
+export function tokenHolder(field: ObjectField, structs: Holders): InlineStruct | null {
+    return holdersOf(field, structs).at(-1) ?? null;
 }
 
 type Part = readonly [name: string, types: readonly string[]];

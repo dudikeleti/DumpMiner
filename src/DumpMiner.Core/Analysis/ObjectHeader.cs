@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json.Serialization;
+using DumpMiner.Dumps;
 using DumpMiner.Serialization;
 using Microsoft.Diagnostics.Runtime;
 
@@ -84,17 +85,27 @@ public enum HeaderContent
 /// </param>
 public sealed record ObjectMonitor(int? OwnerThreadId, ThreadRef? Owner, int Acquisitions, string? Lock);
 
+/// <summary>Where a header word's thin lock keeps the owner's managed thread ID and the recursion level.</summary>
+internal enum ThinLockLayout
+{
+    /// <summary>.NET 7 and later: the thread ID in bits 0-15, the recursion level in bits 16-21.</summary>
+    Wide,
+
+    /// <summary>.NET Framework and .NET Core up to 6: the thread ID in bits 0-9, the recursion level in bits 10-15.</summary>
+    Narrow,
+}
+
 /// <summary>Reads and decodes object headers.</summary>
 internal static class ObjectHeaders
 {
-    // The layout the runtime's syncblk.h defines, the same in .NET 10 and 11 (and the cDAC's SyncBlock* globals of 11).
+    // The layout the runtime's syncblk.h defines (and the cDAC's SyncBlock* globals of .NET 11). Only the thin lock's part
+    // changed: .NET 7 widened the thread ID from bits 0-9 to bits 0-15 and moved the recursion level from bits 10-15 to
+    // bits 16-21. .NET Framework and .NET Core up to 6 keep the narrow layout.
     private const uint FinalizerRun = 0x40000000;
     private const uint IsHashOrSyncBlockIndex = 0x08000000;
     private const uint IsHashCode = 0x04000000;
     private const uint IndexMask = 0x03FFFFFF;
-    private const uint ThreadIdMask = 0x0000FFFF;
-    private const uint RecursionMask = 0x003F0000;
-    private const int RecursionShift = 16;
+    private const int FirstWideThinLockMajorVersion = 7;
 
     /// <summary>The header of <paramref name="obj"/>; null when the dump lacks the memory in front of it.</summary>
     public static ObjectHeader? Read(ClrRuntime runtime, ClrObject obj)
@@ -105,12 +116,13 @@ internal static class ObjectHeaders
             return null;
         }
 
-        (HeaderContent content, uint payload) = Decode(value);
+        ThinLockLayout layout = ThinLockLayoutOf(runtime.ClrInfo);
+        (HeaderContent content, uint payload) = Decode(value, layout);
         uint? syncBlockHash = null;
         ObjectMonitor? monitor = content switch
         {
-            HeaderContent.ThinLock => ThinLock(runtime, value),
-            HeaderContent.SyncBlock => SyncBlockMonitor(runtime, obj, payload, out syncBlockHash),
+            HeaderContent.ThinLock => ThinLock(runtime, value, layout),
+            HeaderContent.SyncBlock => SyncBlockMonitor(runtime, obj, payload, layout, out syncBlockHash),
             _ => null,
         };
 
@@ -133,18 +145,46 @@ internal static class ObjectHeaders
     }
 
     /// <summary>What a header word holds, and the hash code or sync block index when it holds one.</summary>
-    internal static (HeaderContent Content, uint Payload) Decode(uint value) =>
+    internal static (HeaderContent Content, uint Payload) Decode(uint value, ThinLockLayout layout) =>
         (value & IsHashOrSyncBlockIndex) != 0
             ? ((value & IsHashCode) != 0 ? HeaderContent.HashCode : HeaderContent.SyncBlock, value & IndexMask)
-            : (value & ThreadIdMask) != 0 ? (HeaderContent.ThinLock, 0u) : (HeaderContent.Empty, 0u);
+            : (value & ThreadIdMask(layout)) != 0 ? (HeaderContent.ThinLock, 0u) : (HeaderContent.Empty, 0u);
 
     /// <summary>The owner and acquisitions of a monitor held in the thin-lock layout: a managed thread ID and the extra acquisitions.</summary>
-    internal static (int ThreadId, int Acquisitions) ThinLockOf(uint value) =>
-        ((int)(value & ThreadIdMask), (int)((value & RecursionMask) >> RecursionShift) + 1);
-
-    private static ObjectMonitor ThinLock(ClrRuntime runtime, uint value)
+    internal static (int ThreadId, int Acquisitions) ThinLockOf(uint value, ThinLockLayout layout)
     {
-        (int threadId, int acquisitions) = ThinLockOf(value);
+        int shift = layout == ThinLockLayout.Wide ? 16 : 10;
+        return ((int)(value & ThreadIdMask(layout)), (int)((value >> shift) & 0x3F) + 1);
+    }
+
+    /// <summary>The thin-lock layout of the runtime <paramref name="clr"/> describes.</summary>
+    internal static ThinLockLayout ThinLockLayoutOf(ClrInfo clr) =>
+        ThinLockLayoutOf(clr.Flavor == ClrFlavor.Desktop, DumpSession.ProductVersion(clr.ModuleInfo.FileName), clr.Version);
+
+    /// <summary>
+    /// The thin-lock layout of a runtime, by its product version (known for a runtime loaded from a shared framework
+    /// folder) or else its file version, which ClrMD reads as 0.0 on Linux and macOS: .NET Core 1 to 3.1 have file
+    /// versions 4.x, .NET 5 and later the product's major version. A runtime of unknown version is taken to be .NET 7 or
+    /// later.
+    /// </summary>
+    internal static ThinLockLayout ThinLockLayoutOf(bool framework, string? productVersion, Version? fileVersion)
+    {
+        if (framework)
+        {
+            return ThinLockLayout.Narrow;
+        }
+
+        int major = Version.TryParse(productVersion?.Split('-', 2)[0], out Version? product) ? product.Major
+            : fileVersion is { Major: > 0 } file ? file.Major
+            : FirstWideThinLockMajorVersion;
+        return major >= FirstWideThinLockMajorVersion ? ThinLockLayout.Wide : ThinLockLayout.Narrow;
+    }
+
+    private static uint ThreadIdMask(ThinLockLayout layout) => layout == ThinLockLayout.Wide ? 0x0000FFFFu : 0x000003FFu;
+
+    private static ObjectMonitor ThinLock(ClrRuntime runtime, uint value, ThinLockLayout layout)
+    {
+        (int threadId, int acquisitions) = ThinLockOf(value, layout);
         return new ObjectMonitor(threadId, ThreadOf(runtime, threadId), acquisitions, null);
     }
 
@@ -152,7 +192,7 @@ internal static class ObjectHeaders
     /// The monitor the sync block at <paramref name="index"/> holds, read through the runtime's data descriptor from .NET
     /// 11 and through ClrMD before; <paramref name="hashCode"/> receives the hash code it holds, when the dump says.
     /// </summary>
-    private static ObjectMonitor? SyncBlockMonitor(ClrRuntime runtime, ClrObject obj, uint index, out uint? hashCode)
+    private static ObjectMonitor? SyncBlockMonitor(ClrRuntime runtime, ClrObject obj, uint index, ThinLockLayout layout, out uint? hashCode)
     {
         if (SyncTable.TryReadEntry(runtime, index) is { } entry && entry.Object == obj.Address)
         {
@@ -162,7 +202,7 @@ internal static class ObjectHeaders
                 return LockMonitor(runtime, entry.LockObject);
             }
 
-            return entry.ThinLock is { } thin && (thin & ThreadIdMask) != 0 ? ThinLock(runtime, thin) : null;
+            return entry.ThinLock is { } thin && (thin & ThreadIdMask(layout)) != 0 ? ThinLock(runtime, thin, layout) : null;
         }
 
         hashCode = null;

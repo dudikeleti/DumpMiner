@@ -21,8 +21,11 @@ export type HeapPlace =
           /** Only the objects of this part of the heap. */
           readonly generation?: Generation;
       }
-    /** `graph` true draws the object's references as a graph rather than listing its fields. */
-    | { readonly kind: 'object'; readonly address: string; readonly elementOffset: number; readonly graph?: true }
+    /**
+     * `graph` true draws the object's references as a graph rather than listing its fields; `layout` true draws its bytes
+     * as they lie in memory.
+     */
+    | { readonly kind: 'object'; readonly address: string; readonly elementOffset: number; readonly graph?: true; readonly layout?: true }
     | { readonly kind: 'whatif'; readonly cuts: readonly string[] }
     | { readonly kind: 'compare'; readonly left: string; readonly right: string; readonly elementOffset: number }
     | { readonly kind: 'exceptions'; readonly skip: number }

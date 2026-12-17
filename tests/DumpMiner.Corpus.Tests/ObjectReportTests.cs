@@ -24,7 +24,8 @@ public sealed class ObjectReportTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrHeap heap = session.Runtime!.Heap;
         int pointerSize = session.Runtime.DataTarget.DataReader.PointerSize;
-        foreach (ClrObject obj in Sample(heap))
+        ClrObject[] objects = Objects(heap);
+        foreach (ClrObject obj in Sample(objects))
         {
             // All the elements of an array of references, to compare them with ClrMD's; the first 100 of another.
             int maxElements = obj.Type!.ComponentType is { IsObjectReference: true } ? 0 : ObjectOptions.DefaultMaxElements;
@@ -44,6 +45,7 @@ public sealed class ObjectReportTests
             Assert.Equal((header & 0x40000000) != 0, report.Header.FinalizerSuppressed);
             Assert.Equal(obj.Type.IsException, report.Exception is not null);
             Assert.Null(report.Retained);
+            AssertLayout(session.Runtime.DataTarget.DataReader, obj, report);
 
             // Each field is where ClrMD reads it, with its token; the fields of a struct held inline follow its start.
             foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields)
@@ -74,7 +76,9 @@ public sealed class ObjectReportTests
             foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is not { IsEnum: true }))
             {
                 string name = HeapGraph.FieldName(field.Name);
-                StructNote? expected = field.Type is null or { MethodTable: 0 } ? StructNote.TypeNotDescribed : field.Type.Fields.Length == 0 ? StructNote.NoFields : null;
+                StructNote? expected = field.Type is null or { MethodTable: 0 } || IsGenericDefinition(field.Type) ? StructNote.TypeNotDescribed
+                    : field.Type.Fields.Length == 0 ? StructNote.NoFields
+                    : null;
                 ObjectField[] whole = [.. report.Fields!.Where(f => f.Name == name && (f.DeclaringType ?? field.ContainingType?.Name) == field.ContainingType?.Name)];
                 Assert.Equal(expected, whole is [{ } one] ? one.StructNote : null);
             }
@@ -131,6 +135,86 @@ public sealed class ObjectReportTests
             _ = JsonSerializer.Serialize(report, AnalysisJsonContext.Default.ObjectReport);
             Assert.Throws<UnknownObjectException>(() => ObjectReport.Read(session, obj.Address + (ulong)pointerSize, new ObjectOptions(), TestContext.Current.CancellationToken));
         }
+
+        // Every type's fields lie within its objects, not only the sampled ones'. A struct field ClrMD types as its generic
+        // definition is listed whole: the definition lays its type parameters out as references, not as the field's
+        // instantiation lays them out.
+        var reader = new ObjectReader(heap, TestContext.Current.CancellationToken);
+        HashSet<ulong> seen = [];
+        foreach (ClrObject obj in objects)
+        {
+            if (obj.Type is not { IsArray: false, IsString: false } type || !seen.Add(type.MethodTable))
+            {
+                continue;
+            }
+
+            List<int> sizes = [];
+            List<ObjectField> fields = reader.Fields(type, obj.Address, interior: false, sizes);
+            AssertCovers(ObjectLayouts.Read(session.Runtime, obj, type, fields, sizes), obj, pointerSize);
+            foreach (ClrInstanceField field in type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is { IsEnum: false } fieldType && IsGenericDefinition(fieldType)))
+            {
+                string name = HeapGraph.FieldName(field.Name);
+                Assert.Contains(fields, f => f.Name == name && f.StructNote == StructNote.TypeNotDescribed && f.Type is null);
+                Assert.DoesNotContain(fields, f => f.Name.StartsWith(name + ".", StringComparison.Ordinal));
+            }
+        }
+    }
+
+    // ClrMD's type is the generic definition: the method table the module maps the type's token to, of a type with type parameters.
+    private static bool IsGenericDefinition(ClrType type) =>
+        type.Module is { } module
+        && type.EnumerateGenericParameters().Any()
+        && module.EnumerateTypeDefToMethodTableMap().Any(p => p.Token == type.MetadataToken && p.MethodTable == type.MethodTable);
+
+    /// <summary>
+    /// The layout covers the object's bytes from its header slot to its end, part after part, with the bytes the dump
+    /// holds there, each field at its offset, and an array's elements and a string's characters where they are.
+    /// </summary>
+    private static void AssertLayout(IDataReader memory, ClrObject obj, ObjectReport report)
+    {
+        ObjectLayout layout = report.Layout!;
+        int pointerSize = memory.PointerSize;
+        Assert.Equal(pointerSize, layout.PointerSize);
+        Assert.Equal(obj.Type!.IsValueType, layout.Boxed);
+        AssertCovers(layout, obj, pointerSize);
+        byte[] bytes = new byte[Math.Min((long)obj.Size, ObjectLayout.MaxBytes)];
+        Assert.Equal(bytes.Length, memory.Read(obj.Address - (ulong)pointerSize, bytes));
+        Assert.Equal(Convert.ToHexStringLower(bytes), layout.Bytes);
+
+        LayoutPart[] fields = [.. layout.Parts.Where(p => p.Kind is LayoutPartKind.Field or LayoutPartKind.UnlistedStruct)];
+        Assert.All(fields, part => Assert.Contains(report.Fields!, f => f.Name == part.Field && f.Offset == part.Offset));
+        Assert.InRange(fields.Length, 0, report.Fields?.Count ?? 0);
+        if (report.Elements is { Total: > 0 } elements && ObjectReader.FirstElement(obj, obj.Type, elements.Total) is var first and not 0)
+        {
+            LayoutPart part = Assert.Single(layout.Parts, p => p.Kind == LayoutPartKind.Elements);
+            Assert.Equal(((long)(first - obj.Address), (long)obj.Type.ComponentSize * elements.Total, (long?)elements.Total), (part.Offset, part.Size, part.Count));
+        }
+
+        if (report.Text is { Length: > 0 } text)
+        {
+            LayoutPart part = Assert.Single(layout.Parts, p => p.Kind == LayoutPartKind.Characters);
+            Assert.Equal((pointerSize + 4L, 2L * text.Length, (long?)text.Length), (part.Offset, part.Size, part.Count));
+        }
+    }
+
+    /// <summary>
+    /// The parts run from the header slot to the object's end, one after another, without a gap: only fields an explicit
+    /// layout puts at the same bytes overlap.
+    /// </summary>
+    private static void AssertCovers(ObjectLayout layout, ClrObject obj, int pointerSize)
+    {
+        Assert.Equal(
+            pointerSize == 8 ? [LayoutPartKind.HeaderPadding, LayoutPartKind.HeaderWord, LayoutPartKind.MethodTable] : [LayoutPartKind.HeaderWord, LayoutPartKind.MethodTable],
+            layout.Parts.Take(pointerSize == 8 ? 3 : 2).Select(p => p.Kind));
+        long end = -pointerSize;
+        foreach (LayoutPart part in layout.Parts)
+        {
+            Assert.True(part.Offset == end || (part.Offset < end && part.Kind == LayoutPartKind.Field), $"{obj.Type?.Name}: {part} after {end}");
+            Assert.True(part.Size > 0, $"{obj.Type?.Name}: {part} is empty");
+            end = Math.Max(end, part.Offset + part.Size);
+        }
+
+        Assert.True((long)obj.Size - pointerSize == end, $"{obj.Type?.Name} at 0x{obj.Address:x}, of {obj.Size} bytes: its parts end {end} bytes from its address.");
     }
 
     [Fact]
@@ -282,9 +366,12 @@ public sealed class ObjectReportTests
         JsonSerializer.Serialize(report with { Dump = report.Dump with { Runtimes = [] } }, AnalysisJsonContext.Default.ObjectReport);
 
     // About Samples objects spread over the heap, in heap order.
-    private static ClrObject[] Sample(ClrHeap heap)
+    private static ClrObject[] Sample(ClrHeap heap) => Sample(Objects(heap));
+
+    private static ClrObject[] Objects(ClrHeap heap) => [.. heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree)];
+
+    private static ClrObject[] Sample(ClrObject[] objects)
     {
-        ClrObject[] objects = [.. heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree)];
         int step = Math.Max(1, objects.Length / Samples);
         return [.. objects.Where((_, i) => i % step == 0)];
     }
