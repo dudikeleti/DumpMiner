@@ -43,7 +43,7 @@ function MethodName({ name }: { name: string }) {
  * The title of a piece of evidence in the user's terms. A group of threads is named by the program's own method that
  * the threads are in, rather than by the runtime method at the top of their stack.
  */
-export function evidenceTitle(evidence: Evidence, names: Names = csharpNames): string {
+export function evidenceTitle(evidence: Evidence, names: Names = csharpNames, expert = false): string {
     if (evidence.kind === 'thread-group') {
         const user = evidence.frames.find(isUserFrame);
         if (user !== undefined) {
@@ -51,7 +51,8 @@ export function evidenceTitle(evidence: Evidence, names: Names = csharpNames): s
         }
     }
 
-    return evidence.title;
+    // The expert view gives sizes to the byte, as SOS prints them, wherever it shows the title.
+    return expert && evidence.kind === 'counter' ? (evidence.exactTitle ?? evidence.title) : evidence.title;
 }
 
 /**
@@ -340,6 +341,7 @@ export function EvidenceDrawer({ report, open, onClose }: { report: AnalysisRepo
     const evidence = open === null ? undefined : report.evidence[open.evidenceId];
     const finding = open?.findingId == null ? undefined : report.findings.find((f) => f.id === open.findingId);
     const names = useNames();
+    const expert = useExpert();
     return (
         <ModalOverlay
             className="drawer-overlay"
@@ -358,8 +360,8 @@ export function EvidenceDrawer({ report, open, onClose }: { report: AnalysisRepo
                             <div className="drawer-head">
                                 <div>
                                     {finding !== undefined && <p className="small mute">{ruleTitle(report, finding)}</p>}
-                                    <Heading slot="title" aria-label={evidenceTitle(evidence, names)}>
-                                        <NameBreaks text={evidenceTitle(evidence, names)} />
+                                    <Heading slot="title" aria-label={evidenceTitle(evidence, names, expert)}>
+                                        <NameBreaks text={evidenceTitle(evidence, names, expert)} />
                                     </Heading>
                                 </div>
                                 <Button slot="close" className="react-aria-Button quiet">
@@ -384,6 +386,7 @@ const ruleTitle = (report: AnalysisReport, finding: Finding): string => report.r
  */
 export function RestOfFinding({ report, finding, current }: { report: AnalysisReport; finding: Finding; current: string }) {
     const names = useNames();
+    const expert = useExpert();
     const others = finding.evidenceIds.flatMap((id) => {
         const evidence = id === current ? undefined : report.evidence[id];
         return evidence === undefined ? [] : [{ id, evidence }];
@@ -396,13 +399,15 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
         <section aria-labelledby="rest-of-finding" className="rest-of-finding">
             <h3 id="rest-of-finding">The rest of this finding's evidence</h3>
             {others.some(({ evidence }) => isLine(evidence)) && (
-                <ul>{others.map(({ id, evidence }) => evidence.kind === 'counter' && isLine(evidence) && <li key={id}>{counterFact(evidence)}</li>)}</ul>
+                <ul>
+                    {others.map(({ id, evidence }) => evidence.kind === 'counter' && isLine(evidence) && <li key={id}>{counterFact(evidence, expert)}</li>)}
+                </ul>
             )}
             {others.map(
                 ({ id, evidence }) =>
                     !isLine(evidence) && (
                         <details key={id} className="more-evidence">
-                            <summary>{evidenceTitle(evidence, names)}</summary>
+                            <summary>{evidenceTitle(evidence, names, expert)}</summary>
                             <EvidenceBody evidence={evidence} />
                         </details>
                     ),
@@ -424,11 +429,11 @@ export const hasBody = (evidence: Evidence): boolean =>
 /**
  * Whether a counter's title states its value: the value as a whole, not as part of another number, so that "the last
  * 200 changes" does not state a value of 2. The engine joins a number and its unit with a plain space, the app with a
- * no-break space, so any space matches any other.
+ * no-break space, so any space matches any other. The expert view's title gives sizes to the byte, and so does its value.
  */
-export function statesValue(evidence: Of<'counter'>): boolean {
-    const value = counterValue(evidence).replace(/\s/gu, ' ');
-    const title = evidence.title.replace(/\s/gu, ' ');
+export function statesValue(evidence: Of<'counter'>, expert = false): boolean {
+    const value = valueText(evidence, expert).replace(/\s/gu, ' ');
+    const title = evidenceTitle(evidence, csharpNames, expert).replace(/\s/gu, ' ');
     // A digit, or a separator between digits, joins the text next to the value into a longer number.
     const digit = (at: number) => /\d/u.test(title[at] ?? '');
     const joins = (at: number, step: number) => digit(at) || (/[.,]/u.test(title[at] ?? '') && digit(at + step)) || title[at] === '%';
@@ -442,9 +447,14 @@ export function statesValue(evidence: Of<'counter'>): boolean {
 }
 
 /** A counter as one line: its title, which states the value, or else the title and the value. */
-function counterFact(evidence: Of<'counter'>): string {
-    return statesValue(evidence) ? `${evidence.title}.` : `${evidence.title}: ${counterValue(evidence)}.`;
+function counterFact(evidence: Of<'counter'>, expert: boolean): string {
+    const title = evidenceTitle(evidence, csharpNames, expert);
+    return statesValue(evidence, expert) ? `${title}.` : `${title}: ${valueText(evidence, expert)}.`;
 }
+
+/** A counter's value as the view gives it: a size to the byte in the expert view, as SOS prints sizes. */
+const valueText = (evidence: Of<'counter'>, expert: boolean): string =>
+    expert && evidence.unit === 'bytes' ? exactBytes(evidence.value) : counterValue(evidence);
 
 // The OS thread ID is what a debugger names a thread by; the managed ID is what the program's logs do.
 const thread = (t: ThreadRef, expert: boolean): string =>
@@ -665,12 +675,8 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
             const sos = counterSos(evidence);
             return (
                 <>
-                    {/* A size the title states rounded is given exact in the expert view, as SOS prints sizes. */}
-                    {expert && evidence.unit === 'bytes' ? (
-                        <p className="figure">{exactBytes(evidence.value)}</p>
-                    ) : (
-                        !statesValue(evidence) && <p className="figure">{counterValue(evidence)}</p>
-                    )}
+                    {/* The value, unless the title the view shows states it: to the byte in the expert view, as SOS prints sizes. */}
+                    {!statesValue(evidence, expert) && <p className="figure">{valueText(evidence, expert)}</p>}
                     <CountedObjects counter={evidence} />
                     {lead !== undefined && (
                         <p>

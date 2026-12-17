@@ -203,6 +203,7 @@ internal sealed class TimerLeakRule : IRule
         string bytesId = context.AddEvidence(new CounterEvidence
         {
             Title = $"{Bytes(bytes)} kept alive by those objects and what only they reference",
+            ExactTitle = $"{ExactBytes(bytes)} kept alive by those objects and what only they reference",
             Name = "bytes-kept-alive-by-timers",
             Value = bytes,
             Unit = CounterUnit.Bytes,

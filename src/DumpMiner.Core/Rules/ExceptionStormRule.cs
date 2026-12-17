@@ -127,6 +127,7 @@ internal sealed class ExceptionStormRule : IRule
         string allocatedId = context.AddEvidence(new CounterEvidence
         {
             Title = $"{Bytes(allocated)} in generation 0: what the process allocated since the last garbage collection",
+            ExactTitle = $"{ExactBytes(allocated)} in generation 0: what the process allocated since the last garbage collection",
             Name = "allocated-since-collection",
             Value = allocated,
             Unit = CounterUnit.Bytes,
@@ -206,15 +207,18 @@ internal sealed class ExceptionStormRule : IRule
 
     private static RuledOut RuleOut(List<KeyValuePair<Site, List<ClrException>>> largest, int older, long allocated)
     {
-        string since = $"The process allocated {Bytes(allocated)} since the last garbage collection"
+        string Since(Func<long, string> size) => $"The process allocated {size(allocated)} since the last garbage collection"
             + (older == 0 ? "." : $", and the {Count(older)} unreachable {(older == 1 ? "exception" : "exceptions")} of older generations {(older == 1 ? "was" : "were")} thrown before it.");
         if (largest is not [var most, ..])
         {
-            return new RuledOut($"No exception that was thrown and dropped since the last garbage collection is on the heap. {since}");
+            const string None = "No exception that was thrown and dropped since the last garbage collection is on the heap.";
+            return new RuledOut($"{None} {Since(Bytes)}") { ExactReason = $"{None} {Since(ExactBytes)}" };
         }
 
-        return new RuledOut($"{Largest(most.Value.Count, most.Key.Type, most.Key.Method)} {since}")
+        string largestText = Largest(most.Value.Count, most.Key.Type, most.Key.Method);
+        return new RuledOut($"{largestText} {Since(Bytes)}")
         {
+            ExactReason = $"{largestText} {Since(ExactBytes)}",
             Subjects = [Subject.Type(most.Key.Type), Subject.Method(most.Key.Method)],
         };
     }

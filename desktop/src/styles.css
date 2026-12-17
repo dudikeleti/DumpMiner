@@ -825,6 +825,34 @@ ul.parts ul.parts {
     container-type: inline-size;
 }
 
+/*
+ * A category's name opens its explanation as the list above opens a part: a twisty that turns when it is open, in the
+ * table's own ink, not a link's, which would promise to go somewhere.
+ */
+.react-aria-Button.link.toggle {
+    color: inherit;
+    text-decoration: none;
+}
+
+.react-aria-Button.link.toggle[data-hovered] {
+    text-decoration: underline;
+}
+
+.react-aria-Button.toggle .twisty {
+    display: inline-block;
+    color: var(--text-quiet);
+}
+
+.react-aria-Button.toggle[aria-expanded='true'] .twisty {
+    transform: rotate(90deg);
+}
+
+/* A part is a row of its category's; it is not a heading, so its name and ID weigh what its parent's do. */
+table.explore-table.stored-categories tr.part > th {
+    padding-block-start: 0.35rem;
+    font-weight: var(--weight-text);
+}
+
 /* A part's mark stays beside its name when the name wraps. */
 .category-cell {
     display: flex;

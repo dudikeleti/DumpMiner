@@ -174,7 +174,7 @@ public sealed class AnalysisRecorder
     internal static RuleCompleted WithoutFindings(RuleDescriptor rule, RuleOutcome outcome, string message, OutcomeReason? reason = null) =>
         new(Entry(rule, outcome, message, reason), [], Empty);
 
-    internal static RuleRun Entry(RuleDescriptor rule, RuleOutcome outcome, string? message, OutcomeReason? reason = null) => new()
+    internal static RuleRun Entry(RuleDescriptor rule, RuleOutcome outcome, string? message, OutcomeReason? reason = null, string? exactMessage = null) => new()
     {
         RuleId = rule.Id,
         Title = rule.Title,
@@ -183,6 +183,7 @@ public sealed class AnalysisRecorder
         HelpUri = rule.HelpUri,
         Outcome = outcome,
         Message = message,
+        ExactMessage = exactMessage == message ? null : exactMessage,
         ReasonCode = reason,
         FindingIds = [],
         EvidenceIds = [],

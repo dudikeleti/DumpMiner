@@ -238,12 +238,18 @@ public sealed class AnalysisRunner
 
             (run, links) = result.Value switch
             {
-                Detected detected => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Found, detected.Note) with { FindingIds = [.. detected.Findings.Select(f => f.Id), .. detected.ReportedBy] }, detected.Links),
+                Detected detected => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Found, detected.Note, exactMessage: detected.ExactNote) with { FindingIds = [.. detected.Findings.Select(f => f.Id), .. detected.ReportedBy] }, detected.Links),
                 RuledOut ruledOut when state.HeapState.Shortfall(descriptor.HeapAccess) is { } code =>
-                    (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, $"{ruledOut.Reason} This does not rule the problem out, because {state.HeapState.Explain(code)}.", code) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
-                RuledOut ruledOut => (AnalysisRecorder.Entry(descriptor, RuleOutcome.RuledOut, ruledOut.Reason) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
+                    (AnalysisRecorder.Entry(
+                        descriptor,
+                        RuleOutcome.Inconclusive,
+                        $"{ruledOut.Reason} This does not rule the problem out, because {state.HeapState.Explain(code)}.",
+                        code,
+                        ruledOut.ExactReason is { } exact ? $"{exact} This does not rule the problem out, because {state.HeapState.Explain(code)}." : null) with
+                    { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
+                RuledOut ruledOut => (AnalysisRecorder.Entry(descriptor, RuleOutcome.RuledOut, ruledOut.Reason, exactMessage: ruledOut.ExactReason) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
                 NotApplicable notApplicable => (AnalysisRecorder.Entry(descriptor, RuleOutcome.NotApplicable, notApplicable.Reason), []),
-                Inconclusive inconclusive => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, inconclusive.Reason, inconclusive.Code), []),
+                Inconclusive inconclusive => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, inconclusive.Reason, inconclusive.Code, inconclusive.ExactReason), []),
                 _ => throw new UnreachableException("The validator rejects any other result."),
             };
 

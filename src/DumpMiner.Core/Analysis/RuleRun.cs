@@ -35,6 +35,12 @@ public sealed record RuleRun
     public string? Message { get; init; }
 
     /// <summary>
+    /// <see cref="Message"/> with each size it states to the byte, as SOS prints sizes, for a viewer that shows sizes so;
+    /// null when it states no size.
+    /// </summary>
+    public string? ExactMessage { get; init; }
+
+    /// <summary>
     /// Why the rule was skipped, could not decide, or was stopped, for programs. Null for a rule that found, ruled out
     /// or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit, an
     /// engine crash, or running out of memory. A cancellation the caller asked for has none.

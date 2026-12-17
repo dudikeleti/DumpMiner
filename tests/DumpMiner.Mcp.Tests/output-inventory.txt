@@ -149,6 +149,7 @@ CompletionPortView.maxFree               dump-name
 CompletionPortView.maxLimit              dump-name
 CompletionPortView.minLimit              dump-name
 CompletionPortView.total                 dump-name
+CounterEvidence.exactTitle               generated-text
 CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
 CounterEvidence.value                    generated
@@ -899,6 +900,7 @@ RuleInfo.whatToDo                        generated-text
 RuleInfo.whenItCanBeWrong                generated-text
 RuleRun.cost                             generated
 RuleRun.evidenceIds                      generated
+RuleRun.exactMessage                     generated-text
 RuleRun.findingIds                       generated
 RuleRun.helpUri                          generated
 RuleRun.message                          generated-text   # a failed rule's exception message is withheld like dump-text
