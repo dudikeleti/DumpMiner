@@ -75,6 +75,9 @@ AsyncStateCount.count                    generated
 AsyncStateCount.state                    dump-name
 AttributeUse.arguments                   dump-name        # C# of the arguments; string arguments are withheld like dump-contents
 AttributeUse.type                        dump-name
+AwaitPoint.ilOffset                      dump-name        # the IL offset in MoveNext where it stores that state
+AwaitPoint.sourceNote                    generated
+AwaitPoint.state                         dump-name        # the state machine's <>1__state
 CallTarget.address                       dump-name
 CallTarget.cell                          dump-name
 CallTarget.helper                        dump-name        # the runtime's name of a JIT helper
@@ -755,6 +758,9 @@ RootPathView.schemaVersion               generated
 RootPathView.status                      generated
 RootPathView.unscannedThreadStacks       generated
 RuleCatalog.schemaVersion                generated
+RuleFactHelp.description                generated-text
+RuleFactHelp.whatToDo                   generated-text
+RuleFactHelp.whenItCanBeWrong           generated-text
 RuleInfo.cost                            generated
 RuleInfo.description                     generated-text
 RuleInfo.heapAccess                      generated

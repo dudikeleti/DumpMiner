@@ -144,11 +144,11 @@ public static class MarkdownReportWriter
                 break;
             case AsyncCallsEvidence calls:
                 writer.WriteLine();
-                writer.WriteLine("| Call | Awaits |");
-                writer.WriteLine("|---|---|");
+                writer.WriteLine("| Call | Awaits | Waits at |");
+                writer.WriteLine("|---|---|---|");
                 foreach (AsyncCall call in calls.Calls)
                 {
-                    writer.WriteLine($"| {Escape(call.Call.Type)} at {call.Call.Address} | {Escape(call.Awaits.Type)} at {call.Awaits.Address} |");
+                    writer.WriteLine($"| {Escape(call.Call.Type)} at {call.Call.Address} | {Escape(call.Awaits.Type)} at {call.Awaits.Address} | {WaitsAt(call.WaitsAt)} |");
                 }
 
                 if (calls.Count > calls.Calls.Count)
@@ -289,6 +289,18 @@ public static class MarkdownReportWriter
             writer.WriteLine($"| [{run.RuleId}]({run.HelpUri}) {Escape(run.Title)} | {run.Problem} | {Words(run.Outcome)} | {detail} |");
         }
     }
+
+    // "await 1, Shop/Checkout.cs:41", or what is known of it.
+    private static string WaitsAt(AwaitPoint? at) => at switch
+    {
+        null => "not known",
+        { Source: { } source } => string.Create(Invariant, $"await {at.State}, {Escape(source.File)}:{source.Line}"),
+        { IlOffset: null } => string.Create(Invariant, $"await {at.State}, IL offset not known"),
+        { SourceNote: SourceNote.NoPdb } => string.Create(Invariant, $"await {at.State}, IL_{at.IlOffset:x4}, no PDB"),
+        { SourceNote: SourceNote.PdbNotFound } => string.Create(Invariant, $"await {at.State}, IL_{at.IlOffset:x4}, PDB not found"),
+        { SourceNote: SourceNote.WindowsPdb } => string.Create(Invariant, $"await {at.State}, IL_{at.IlOffset:x4}, Windows PDB, not read"),
+        _ => string.Create(Invariant, $"await {at.State}, IL_{at.IlOffset:x4}, no source line"),
+    };
 
     internal static string Thread(ThreadRef thread) => string.Create(Invariant, $"{thread.ManagedThreadId} (OS 0x{thread.OSThreadId:x})");
 }

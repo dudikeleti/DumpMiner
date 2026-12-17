@@ -133,6 +133,46 @@ public sealed class AsyncHangRuleTests
         string machine = $"+<{method[(method.LastIndexOf('.') + 1)..]}>d__";
         Assert.All(evidence.Calls, c => Assert.Contains(machine, c.Call.Type, StringComparison.Ordinal));
         Assert.All(evidence.Calls, static c => Assert.Matches(@"^System\.Threading\.(Tasks\.Task(<.+>)?|SemaphoreSlim\+TaskNode)$", c.Awaits.Type));
+
+        // Each call waits at an await of the method, on a line of the source that awaits.
+        Assert.All(evidence.Calls, static c =>
+        {
+            AwaitPoint at = Assert.IsType<AwaitPoint>(c.WaitsAt);
+            Assert.True(at.State >= 0);
+            Assert.NotNull(at.IlOffset);
+            Assert.Null(at.SourceNote);
+            Assert.Contains("await ", SourceLine(Assert.IsType<SourceLocation>(at.Source)), StringComparison.Ordinal);
+        });
+    }
+
+    // The line of a source file of the corpus, read from where the PDB says it was built, which is this checkout.
+    private static string SourceLine(SourceLocation source) => File.ReadLines(source.File).ElementAt(source.Line - 1);
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_call_that_waits_at_a_later_await_names_that_await_and_not_the_first(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.IsNetFramework || corpusCase.Facts["laterAwaitIn"]?.GetValue<string>() is not { } method)
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using var sources = new SourceLines(session);
+        var awaits = new AwaitPoints(session, sources);
+        string machine = $"{method[..method.LastIndexOf('.')]}+<{method[(method.LastIndexOf('.') + 1)..]}>d__";
+        AwaitPoint[] points =
+        [
+            .. session.Runtime!.Heap.EnumerateObjects()
+                .Where(o => o.Type?.Name?.Contains(machine, StringComparison.Ordinal) == true)
+                .Select(awaits.Of)
+                .OfType<AwaitPoint>()
+                .Where(static p => p.State > 0),
+        ];
+
+        Assert.NotEmpty(points);
+        Assert.All(points, p => Assert.Contains(corpusCase.Facts["laterAwait"]!.GetValue<string>(), SourceLine(Assert.IsType<SourceLocation>(p.Source)), StringComparison.Ordinal));
     }
 
     // Calls that all await one completion source that only a static field holds: code that reads the field can still

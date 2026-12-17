@@ -1,4 +1,4 @@
-import type { AnalysisReport, Finding, RuleRun, Verdict } from '../host/protocol';
+import type { AnalysisReport, Finding, RuleCatalog, RuleRun, Verdict } from '../host/protocol';
 
 // Words the page shows for the report's codes. Codes a later version adds fall back to the code itself.
 
@@ -71,7 +71,7 @@ const FULL_DUMP_DECIDES = new Set(['memory-not-in-dump', 'memory-map-not-in-dump
 
 /**
  * The status line of a finished analysis. It never says "Done" of a report that is not whole: it says how the analysis
- * ended (the engine stopped, the time limit, the user), then the verdict, then how many checks did not run or could not
+ * ended (the engine stopped, the time limit, the user), then the verdict, then how many checks did not finish or could not
  * decide, so that it never reads as more than the verdict says. `leftOut` names the checks this analysis was asked to
  * leave out.
  */
@@ -80,8 +80,8 @@ export function reportStatus(report: AnalysisReport, leftOut: readonly string[] 
         return 'Could not analyse this dump.';
     }
 
-    const total = report.rules.length + leftOut.length;
-    const of = (n: number) => `${String(n)} of ${String(total)} checks`;
+    // Counted as the verdict counts them: of the checks this analysis ran, which leaves out those it was asked to leave out.
+    const of = (n: number) => `${String(n)} of ${String(report.rules.length)} checks`;
     const words = verdictStatus(report.verdict, report.findings);
     const left =
         leftOut.length === 0
@@ -94,7 +94,7 @@ export function reportStatus(report: AnalysisReport, leftOut: readonly string[] 
         const notRun = report.rules.filter((r) => r.outcome === 'cancelled' || (r.outcome === 'failed' && r.reasonCode !== null)).length;
         // The checks that did not run are why nothing may have been found, so it is said of the checks that did.
         const found = report.findings.length === 0 ? 'no known problem found so far' : lower(words);
-        return `${CUT_WORDS[cut]}: ${found}, ${of(notRun)} did not run.${left}`;
+        return `${CUT_WORDS[cut]}: ${found}, ${of(notRun)} did not finish.${left}`;
     }
 
     const failed = report.rules.filter((r) => r.outcome === 'failed').length;
@@ -170,14 +170,18 @@ export function byLeadOrder(a: Finding, b: Finding): number {
     );
 }
 
-/**
- * A check's outcome; a check that found only what it is not sure of says that it is not proven, unless another check is
- * sure of the same thing: a finding among `proof` of the same role about the same subjects, such as the unhandled
- * exception that an exception in flight is.
- */
 // A check the time limit or the engine's end cut off is not one the user stopped.
 const CUT_OFF: Readonly<Record<string, string>> = { 'time-limit': 'Cut off', 'engine-crashed': 'Engine stopped' };
 
+/** Whether a check found only facts worth knowing, which are no problem and must not read as one. */
+const onlyFacts = (outcome: RuleRun['outcome'], findings: readonly Finding[]): boolean =>
+    outcome === 'found' && findings.length > 0 && findings.every((f) => f.role === 'info');
+
+/**
+ * A check's outcome; a check that found only facts worth knowing says Fact, and one that found only problems it is not
+ * sure of says that it is not proven, unless another check is sure of the same thing: a finding among `proof` of the same
+ * role about the same subjects, such as the unhandled exception that an exception in flight is.
+ */
 export function checkLabel(
     outcome: RuleRun['outcome'],
     findings: readonly Finding[],
@@ -196,8 +200,26 @@ export function checkLabel(
     const proven = (finding: Finding) =>
         finding.confidence === 'high' ||
         (proof.length > 0 && finding.subjects.length > 0 && proof.some((p) => p.confidence === 'high' && p.role === finding.role && key(p) === key(finding)));
-    return outcome === 'found' && findings.length > 0 && !findings.some(proven) ? 'Found, not proven' : outcomeLabel(outcome);
+    if (onlyFacts(outcome, findings)) {
+        return 'Fact';
+    }
+
+    // A fact the check is sure of proves none of its problems.
+    const problems = findings.filter((f) => f.role !== 'info');
+    return outcome === 'found' && problems.length > 0 && !problems.some(proven) ? 'Found, not proven' : outcomeLabel(outcome);
 }
+
+/** How a check's outcome looks: a check that found only facts worth knowing in its own tone, not a problem's. */
+export const checkTone = (outcome: RuleRun['outcome'], findings: readonly Finding[]): string => (onlyFacts(outcome, findings) ? 'fact' : outcome);
+
+/** The texts a finding's card shows about its check: a fact worth knowing gets the rule's texts about facts, where it has them, not those about the problem it looks for. */
+export function helpOf(
+    rule: RuleCatalog['rules'][number],
+    finding: Finding,
+): Pick<RuleCatalog['rules'][number], 'description' | 'whatToDo' | 'whenItCanBeWrong'> {
+    return finding.role === 'info' && rule.fact !== null ? rule.fact : rule;
+}
+
 /**
  * The sentences a check shows under its title: the sentence of each finding it reports, and, when it only cites what
  * another check already reports, its own note. The page shows no finding ids, so the note names each cited finding by

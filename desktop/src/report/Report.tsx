@@ -3,7 +3,7 @@ import { Button } from 'react-aria-components';
 import { AskButton, EXPLAIN_FINDING, EXPLAIN_VERDICT } from '../ask/AskButton';
 import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/protocol';
 import { useCheckIds, useExpert } from '../app/expert';
-import { byLeadOrder, confidenceWords, findingLabel, findingTone, kindLabel, sentenceSaysKind } from '../app/labels';
+import { byLeadOrder, confidenceWords, findingLabel, findingTone, helpOf, kindLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, hasBody, YourCode, YourLine, type OpenEvidence } from './Evidence';
 import { useNames } from './names';
@@ -384,7 +384,8 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                     const first = finding.evidenceIds.find((id) => opens(report, id)) ?? finding.evidenceIds.find((id) => id in report.evidence);
                     const evidence = first === undefined ? undefined : report.evidence[first];
                     const rule = catalog.rules.find((r) => r.id === finding.ruleId);
-                    const gloss = rule === undefined ? null : ruleGloss(rule.description);
+                    const help = rule === undefined ? undefined : helpOf(rule, finding);
+                    const gloss = help === undefined ? null : ruleGloss(help.description);
                     return (
                         <li key={finding.id} className={`station ${findingTone(finding, isLead)}`}>
                             {via !== null && <p className="small mute via">{via === 'causes' ? 'which causes' : 'which contributes to'}</p>}
@@ -409,17 +410,17 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                             </p>
                             {/* What one dump can't show; the verdict already says it for its lead. */}
                             {finding.doubt != null && !report.verdict.text.includes(finding.doubt) && <p className="small mute">{finding.doubt}</p>}
-                            {rule?.whatToDo != null && (
-                                // The first station's advice is the one to act on; the others' stay folded.
-                                <details className="help what-to-do" open={station === 0}>
+                            {help?.whatToDo != null && (
+                                // The first station's advice is the one to act on, unless it is about a fact worth knowing; the others' stay folded.
+                                <details className="help what-to-do" open={station === 0 && finding.role !== 'info'}>
                                     <summary>What to do</summary>
-                                    <Help markdown={checkIds ? rule.whatToDo : plainHelp(rule.whatToDo, titleOf)} />
+                                    <Help markdown={checkIds ? help.whatToDo : plainHelp(help.whatToDo, titleOf)} />
                                 </details>
                             )}
-                            {rule?.whenItCanBeWrong != null && (
+                            {help?.whenItCanBeWrong != null && (
                                 <details className="help">
                                     <summary>When this can be wrong</summary>
-                                    <Help markdown={checkIds ? rule.whenItCanBeWrong : plainHelp(rule.whenItCanBeWrong, titleOf)} />
+                                    <Help markdown={checkIds ? help.whenItCanBeWrong : plainHelp(help.whenItCanBeWrong, titleOf)} />
                                 </details>
                             )}
                             {first !== undefined && evidence !== undefined && (

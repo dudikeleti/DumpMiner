@@ -791,12 +791,15 @@ function ChainGroups({ chains }: { chains: readonly AsyncChain[] }) {
                 }
 
                 const roots = same.flatMap((c) => awaitTree(c.frames));
+                // How deep the chain goes, not how many calls it holds: twenty calls that await one task are two links.
+                const links = Math.max(0, ...first.frames.map((f) => f.depth)) + 1;
                 return (
                     <li key={signature} className="async-chain" data-chains={same.map((c) => c.number).join(' ')}>
                         <p>
                             <b>{same.length === 1 ? 'A chain of awaits' : `${String(same.length)} chains alike`}</b>{' '}
                             <span className="small mute">
-                                ({plural(first.frameCount, 'link')}
+                                ({first.frames.length < first.frameCount ? 'at least ' : ''}
+                                {plural(links, 'link')}
                                 {same.length === 1 ? '' : ' each'})
                             </span>
                         </p>
@@ -806,7 +809,7 @@ function ChainGroups({ chains }: { chains: readonly AsyncChain[] }) {
                             awaits={first.frames.some((f) => f.kind === 'state-machine' || f.kind === 'runtime-async')}
                         />
                         {first.frames.length < first.frameCount && (
-                            <p className="small mute">and {plural(first.frameCount - first.frames.length, 'more link')}.</p>
+                            <p className="small mute">and {plural(first.frameCount - first.frames.length, 'more entry', 'more entries')} not listed.</p>
                         )}
                         <p className="small mute">{same.length === 1 ? rootWords(first) : rootedWords(same)}</p>
                     </li>

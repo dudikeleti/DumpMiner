@@ -16,6 +16,10 @@ type WhatIfOwner = NonNullable<WhatIfReport['owners']>['items'][number];
 /** How many of the owners left the view lists before the user asks for the rest. */
 const OWNERS_SHOWN = 10;
 
+/** Where the page offers cuts, for a cut that matched nothing: the engine's hint names the command line and MCP. */
+export const CUT_HINT =
+    'Take a cut from an object: under “What would a fix free?”, each chain that keeps it alive offers the cuts that match it. A field cut names a field that holds a reference.';
+
 /** Checks a cut the user typed; null when it is one the engine takes. */
 export function cutProblem(cut: string, cuts: readonly string[]): string | null {
     const text = cut.trim();
@@ -71,7 +75,12 @@ export function WhatIfView({ cuts }: { cuts: readonly string[] }) {
             )}
             <AddCut cuts={cuts} />
             {cuts.length > 0 && (
-                <Answered answer={answer} query={query} doing="Measuring the heap without these references: this walks the heap twice">
+                <Answered
+                    answer={answer}
+                    query={query}
+                    doing="Measuring the heap without these references: this walks the heap twice"
+                    hints={{ 'invalid-arguments': CUT_HINT }}
+                >
                     {(report) => <Freed report={report} cuts={cuts} />}
                 </Answered>
             )}
@@ -81,6 +90,7 @@ export function WhatIfView({ cuts }: { cuts: readonly string[] }) {
 
 function AddCut({ cuts }: { cuts: readonly string[] }) {
     const explorer = useExplorer();
+    const expert = useExpert();
     const [cut, setCut] = useState('');
     return (
         <Form
@@ -97,7 +107,9 @@ function AddCut({ cuts }: { cuts: readonly string[] }) {
                 <Label>Add a cut</Label>
                 <Text slot="description" className="small mute">
                     root: and a static field, thread-static field or GC handle, as Shop.Cache.Entries; field: and a type's field, as Shop.Tile._image, for that
-                    field of every object of the type; owner: and an owner's signature, from the owners below.
+                    field of every object of the type
+                    {/* Only Expert view shows an owner's signature, under what would still keep the most alive once a cut is measured. */}
+                    {expert ? "; owner: and an owner's signature, as what would still keep the most alive shows it after a measure." : '.'}
                 </Text>
                 <div className="row">
                     <Input />

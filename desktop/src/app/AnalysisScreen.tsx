@@ -30,7 +30,7 @@ import type { AnalysisSession, AnalysisState } from './analysis-session';
 import { setExpert, useCheckIds, useExpert } from './expert';
 import { showSettings } from './SettingsDialog';
 import { Palette, type PaletteItem } from './Palette';
-import { checkLabel, checkSentences, fileName, kindLabel, reportStatus, sentenceSaysKind, verdictStatus } from './labels';
+import { checkLabel, checkSentences, checkTone, fileName, kindLabel, reportStatus, sentenceSaysKind, verdictStatus } from './labels';
 import type { AnalysisOptions } from './analysis-options';
 import { elapsed, plural } from '../report/format';
 
@@ -566,7 +566,7 @@ export function Checks({ state, catalog }: { state: AnalysisState; catalog: Rule
                         return (
                             <li
                                 key={rule.id}
-                                className={run !== undefined ? run.outcome : rule.id === running?.id ? 'pending running' : 'pending'}
+                                className={run !== undefined ? checkTone(run.outcome, findings) : rule.id === running?.id ? 'pending running' : 'pending'}
                                 data-rule={rule.id}
                             >
                                 <span className="out">

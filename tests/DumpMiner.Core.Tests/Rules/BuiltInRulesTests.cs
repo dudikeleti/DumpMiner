@@ -34,6 +34,25 @@ public sealed partial class BuiltInRulesTests
     }
 
     [Fact]
+    public void A_rule_whose_facts_differ_from_its_problems_says_what_each_fact_is_what_to_do_and_when_it_can_be_wrong()
+    {
+        var catalog = RuleCatalog.Create(AnalysisRunner.CreateDefault().Rules);
+
+        Assert.All(catalog.Rules.Where(r => r.Fact is not null), rule =>
+        {
+            AssertPromisedMarkdown(rule.Id, RuleDocumentation.Fact, rule.Fact!.Description);
+            AssertPromisedMarkdown(rule.Id, RuleDocumentation.WhatToDoAboutFact, rule.Fact.WhatToDo);
+            AssertPromisedMarkdown(rule.Id, RuleDocumentation.WhenFactCanBeWrong, rule.Fact.WhenItCanBeWrong);
+        });
+
+        // A caught exception is no problem: its texts must not advise on one in flight.
+        RuleFactHelp caught = Assert.Single(catalog.Rules, r => r.Id == "DM0001").Fact!;
+        Assert.StartsWith("Threads that were running a catch block that caught the exception they had thrown.", caught.Description, StringComparison.Ordinal);
+        Assert.DoesNotContain("NullReferenceException", caught.WhatToDo, StringComparison.Ordinal);
+        Assert.Null(Assert.Single(catalog.Rules, r => r.Id == "DM0003").Fact);
+    }
+
+    [Fact]
     public void The_rule_catalog_gives_each_rules_heap_access()
     {
         var catalog = RuleCatalog.Create(AnalysisRunner.CreateDefault().Rules);

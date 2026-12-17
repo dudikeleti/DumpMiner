@@ -94,7 +94,7 @@ import { frameVariablesNoteWords, unnamedArgumentWords, unnamedWords, whereItLiv
 import { lockCommands, ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
 import { programWords, sandboxWords } from './reproduce-words';
-import { cutProblem } from './WhatIfView';
+import { CUT_HINT, cutProblem } from './WhatIfView';
 import { callBefore, CodeView, csharpPieces, cutPieces, ilCallIn, linesSpan, mappingAt, methodSos, pointAt, withParts } from './CodeView';
 import { clauseFields, headerFields, ilBlocks, ilLabel, ilLines, storedHex } from './il';
 import { ilOperandClass } from './ILView';
@@ -793,7 +793,9 @@ describe('HeapView', () => {
         const servers = await explorer([ask.outOfMemory()], { ...GOLDEN, outOfMemory: { ...goldenOutOfMemory, heaps: 8 } });
         expect(servers.text(<HeapView place={{ kind: 'out-of-memory' }} />)).toContain('An allocation failed for lack of memory, on 1 of the 8 GC heaps.');
         // The runtime leaves the heap unrecorded without a failure to get memory: the size tells, and the page says so.
-        expect(plain).toContain('016,777,240large object heap, by its sizethe garbage collector could not commit more memory7');
+        expect(plain).toContain('016,777,240large object heap, by its sizethe garbage collector could not commit more memory');
+        // Which garbage collection it was is a debugger's measure.
+        expect(plain).not.toContain('During collection');
         expect(plain).toContain('By its size, an allocation of 85,000 bytes or more is for the large object heap');
         expect(plain).not.toContain('small object heap');
         setExpert(true);
@@ -1630,6 +1632,26 @@ describe('HeapView', () => {
         expect(whatIf).not.toHaveBeenCalled();
     });
 
+    it('says in Plain view where to take a cut from, never an owner signature it does not show nor the command line', async () => {
+        const failure = new HostError('whatif', -32000, 'No reference in the dump matches root:Shop.Nothing.', {
+            code: 'invalid-arguments',
+            message: 'No reference in the dump matches root:Shop.Nothing.',
+            hint: 'Take root names, fields and owner signatures from a retained report of this dump (dumpminer retained, or get_retained over MCP).',
+        });
+        const cuts = ['root:Shop.Nothing'];
+        const { text } = await explorer([ask.whatif(cuts)], { whatIf: () => Promise.reject(failure) });
+        const plain = text(<HeapView place={{ kind: 'whatif', cuts }} />);
+        expect(plain).toContain('No reference in the dump matches root:Shop.Nothing.');
+        expect(plain).toContain(CUT_HINT);
+        expect(plain).not.toContain('dumpminer retained');
+        expect(plain).not.toContain('owner:');
+        expect(plain).not.toContain('owners below');
+        setExpert(true);
+        expect(text(<HeapView place={{ kind: 'whatif', cuts }} />)).toContain(
+            "owner: and an owner's signature, as what would still keep the most alive shows it",
+        );
+    });
+
     it('says why an address names no object, without an offer to try again', async () => {
         const failure = new HostError('object', -32000, 'No object of the managed heap starts at 0x10.', {
             code: 'unknown-object',
@@ -2179,6 +2201,11 @@ describe('CodeView', () => {
         expect(text(<YourCode report={report} finding={timer} />)).toBe('Where in your code: a lambda in Watch.Start.');
         // Memory that no .NET code accounts for names no code.
         expect(text(<YourCode report={report} finding={{ ...leak, evidenceIds: [], subjects: [] }} />)).toBe('');
+        // A hung async method, with the await its calls wait at.
+        const hung = { ...leak, evidenceIds: ['E8'], subjects: [{ kind: 'method', id: 'Shop.Checkout.PayAsync' }] } as Finding;
+        expect(text(<YourCode report={goldenAnalysis as unknown as AnalysisReport} finding={hung} />)).toBe(
+            'Where in your code: Checkout.PayAsync, waiting at the await on line 41 of Checkout.cs.',
+        );
         expect(declaringType('Shop.Cache<System.String>.Get')).toBe('Shop.Cache<System.String>');
         expect(declaringType('Shop.Watch+<>c__DisplayClass2_0.<Start>b__1')).toBe('Shop.Watch');
     });

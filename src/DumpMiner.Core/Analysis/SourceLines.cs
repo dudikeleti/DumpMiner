@@ -22,16 +22,19 @@ internal sealed class SourceLines(DumpSession session) : IDisposable
     private readonly Dictionary<ulong, ModulePdb> _modules = [];
 
     /// <summary>Where the IL instruction at <paramref name="ilOffset"/> of <paramref name="method"/> comes from, or why that is not known.</summary>
-    public (SourceLocation? Location, SourceNote? Note) Find(ClrMethod method, int ilOffset)
+    public (SourceLocation? Location, SourceNote? Note) Find(ClrMethod method, int ilOffset) => Find(method.Type.Module, method.MetadataToken, ilOffset);
+
+    /// <summary>Where the IL instruction at <paramref name="ilOffset"/> of the method <paramref name="methodToken"/> of <paramref name="module"/> comes from, or why that is not known.</summary>
+    public (SourceLocation? Location, SourceNote? Note) Find(ClrModule module, int methodToken, int ilOffset)
     {
-        ModulePdb pdb = PdbOf(method.Type.Module);
+        ModulePdb pdb = PdbOf(module);
         if (pdb.Reader is not { } reader)
         {
             return (null, pdb.Note);
         }
 
-        int row = method.MetadataToken & 0x00FFFFFF;
-        if (method.MetadataToken >> 24 != 0x06 || row == 0 || row > reader.MethodDebugInformation.Count)
+        int row = methodToken & 0x00FFFFFF;
+        if (methodToken >> 24 != 0x06 || row == 0 || row > reader.MethodDebugInformation.Count)
         {
             return (null, SourceNote.NoSequencePoint);
         }
@@ -60,7 +63,7 @@ internal sealed class SourceLines(DumpSession session) : IDisposable
     /// The names the PDB gives the local variable slots of <paramref name="method"/> where the IL instruction at
     /// <paramref name="ilOffset"/> runs: in the innermost scope that holds the instruction. When the offset is not known, a
     /// slot is named only when every scope gives it the same name. A slot the compiler made for itself, which the PDB
-    /// names not or hides from debuggers, has no name. Null when the module's PDB is not read, and <see cref="Find"/>'s
+    /// names not or hides from debuggers, has no name. Null when the module's PDB is not read, and <see cref="Find(ClrMethod, int)"/>'s
     /// note says why.
     /// </summary>
     public IReadOnlyDictionary<int, string>? LocalNames(ClrMethod method, int? ilOffset)
