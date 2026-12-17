@@ -39,11 +39,14 @@ public static class MarkdownOutOfMemoryWriter
         {
             writer.WriteLine(string.Create(Invariant, $"## Heap {record.Heap}"));
             writer.WriteLine();
-            writer.WriteLine(string.Create(Invariant, $"- Allocation that failed: {record.AllocationBytes:N0} bytes, on the {(record.LargeObjectHeap ? "large" : "small")} object heap, during garbage collection {record.GCIndex:N0}"));
+            string size = record.Reason == OomReason.Budget
+                ? "size not recorded (the runtime records an internal budget instead)"
+                : string.Create(Invariant, $"{record.AllocationBytes:N0} bytes");
+            writer.WriteLine(string.Create(Invariant, $"- Allocation that failed: {size}, {Heap(record)}, during garbage collection {record.GCIndex:N0}"));
             writer.WriteLine($"- Reason ({Words(record.Reason)}): {ReasonText(record.Reason)}");
             if (record.Failure != OomFailure.None)
             {
-                writer.WriteLine(string.Create(Invariant, $"- Details ({Words(record.Failure)}): {(record.LargeObjectHeap ? "LOH" : "SOH")} {FailureText(record.Failure)} {record.FailureBytes:N0} bytes"));
+                writer.WriteLine(string.Create(Invariant, $"- Details ({Words(record.Failure)}): {(record.LargeObjectHeap == true ? "LOH" : "SOH")} {FailureText(record.Failure)} {record.FailureBytes:N0} bytes"));
             }
 
             if (record.AvailableCommitMegabytes != 0)
@@ -54,6 +57,16 @@ public static class MarkdownOutOfMemoryWriter
             writer.WriteLine();
         }
     }
+
+    /// <summary>The heap the allocation was for, as the runtime recorded it, or as its size tells when it did not.</summary>
+    private static string Heap(OutOfMemoryRecord record) => record.LargeObjectHeap switch
+    {
+        true => "on the large object heap",
+        false => "on the small object heap",
+        null when record.Reason != OomReason.Budget && record.AllocationBytes >= OutOfMemoryRecord.LargeObjectHeapThreshold =>
+            "on a heap the runtime did not record (by its size, the large object heap, unless the array was pinned or GCLOHThreshold raised that size)",
+        null => "on a heap the runtime did not record",
+    };
 
     /// <summary>SOS's text for <paramref name="reason"/>.</summary>
     internal static string ReasonText(OomReason reason) => reason switch
