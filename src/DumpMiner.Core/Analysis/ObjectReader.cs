@@ -20,6 +20,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
 
     private readonly IDataReader _memory = heap.Runtime.DataTarget.DataReader;
     private readonly Dictionary<ClrType, EnumValues?> _enums = [];
+    private readonly Dictionary<ClrType, bool> _definitions = [];
 
     /// <summary>
     /// The object that starts at <paramref name="address"/>, its type and its segment; null when none does, as for an
@@ -227,7 +228,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             {
                 // A struct is listed as its fields; one nested too deep, of a type the dump does not describe, or without
                 // fields appears whole, with why.
-                StructNote? note = fieldType is null ? StructNote.TypeNotDescribed
+                StructNote? note = fieldType is null || IsGenericDefinition(fieldType) ? StructNote.TypeNotDescribed
                     : fieldType.Fields.Length == 0 ? FieldlessNote(fieldType)
                     : depth >= MaxStructDepth ? StructNote.TooDeep
                     : null;
@@ -239,7 +240,9 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 }
                 else
                 {
-                    fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = fieldType?.Name, TypeMethodTable = MethodTableOf(fieldType), Offset = offset, Token = token, Kind = ObjectValueKind.Struct, StructNote = note, Value = null, EnumMember = null, Address = null, ObjectType = null });
+                    // A generic definition is not the field's type: it is not given.
+                    ClrType? declared = fieldType is not null && IsGenericDefinition(fieldType) ? null : fieldType;
+                    fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.Name, TypeMethodTable = MethodTableOf(declared), Offset = offset, Token = token, Kind = ObjectValueKind.Struct, StructNote = note, Value = null, EnumMember = null, Address = null, ObjectType = null });
                     sizes?.Add(note == StructNote.NoFields ? EmptyStruct : 0);
                 }
             }
@@ -250,6 +253,25 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 sizes?.Add(SizeOf(ValueKind(field.ElementType, fieldType)));
             }
         }
+    }
+
+    /// <summary>
+    /// Whether ClrMD gives a struct field its type's generic definition, the method table the module maps the type's
+    /// token to, rather than the field's instantiation. It does when the runtime records only the definition for the
+    /// field, as for a <c>Nullable&lt;NumberStyles&gt;</c> field of a closure: the definition lays its type parameters
+    /// out as references, so its fields' offsets and sizes are not the instantiation's.
+    /// </summary>
+    internal bool IsGenericDefinition(ClrType type)
+    {
+        if (!_definitions.TryGetValue(type, out bool definition))
+        {
+            definition = type is { MethodTable: not 0, Module: { } module }
+                && type.EnumerateGenericParameters().Any()
+                && module.EnumerateTypeDefToMethodTableMap().FirstOrDefault(p => p.Token == type.MetadataToken).MethodTable == type.MethodTable;
+            _definitions.Add(type, definition);
+        }
+
+        return definition;
     }
 
     /// <summary>
