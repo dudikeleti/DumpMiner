@@ -1073,6 +1073,12 @@ test.describe('on the corpus', () => {
         try {
             await analyze(page, dump);
             await expect(page.getByRole('button', { name: 'Explain this verdict' })).toHaveCount(0);
+            // Ask AI needs AI help: its button says that AI help is off, and its panel says how to turn it on.
+            await page.getByRole('button', { name: 'Ask AI (off)', exact: true }).click();
+            const off = page.getByRole('complementary', { name: 'Ask AI' });
+            await expect(off.locator('strong')).toHaveText('AI help is off.');
+            await expect(off).toContainText('Turn it on and choose a model first.');
+            await off.getByRole('button', { name: 'Close' }).click();
 
             await page.getByRole('button', { name: 'AI help: off' }).click();
             const settings = page.getByRole('dialog', { name: 'AI help' });
@@ -1091,6 +1097,7 @@ test.describe('on the corpus', () => {
             await expectAccessible(page);
             await settings.getByRole('button', { name: 'Done' }).click();
             await expect(page.getByRole('button', { name: 'AI help: on' })).toBeFocused();
+            await expect(page.getByRole('button', { name: 'Ask AI', exact: true })).toBeVisible();
 
             // A model on this machine is asked at once: nothing leaves the machine.
             await page.getByRole('button', { name: 'Explain this verdict' }).click();
