@@ -145,8 +145,8 @@ public sealed class AsyncHangRuleTests
         });
     }
 
-    // The line of a source file of the corpus, read from where the PDB says it was built, which is this checkout.
-    private static string SourceLine(SourceLocation source) => File.ReadLines(source.File).ElementAt(source.Line - 1);
+    // The line of a source file of the corpus, read from this checkout, which built it.
+    private static string SourceLine(SourceLocation source) => File.ReadLines(RepositoryFiles.SourceOf(source.File)).ElementAt(source.Line - 1);
 
     [Theory]
     [MemberData(nameof(Cases))]

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Breakable } from './Breakable';
+import { Breakable, NameBreaks } from './Breakable';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding, StackFrame } from '../host/protocol';
 import { useExpert } from '../app/expert';
@@ -312,7 +312,9 @@ export function EvidenceDrawer({ report, open, onClose }: { report: AnalysisRepo
                             <div className="drawer-head">
                                 <div>
                                     {finding !== undefined && <p className="small mute">{ruleTitle(report, finding)}</p>}
-                                    <Heading slot="title">{evidenceTitle(evidence, names)}</Heading>
+                                    <Heading slot="title" aria-label={evidenceTitle(evidence, names)}>
+                                        <NameBreaks text={evidenceTitle(evidence, names)} />
+                                    </Heading>
                                 </div>
                                 <Button slot="close" className="react-aria-Button quiet">
                                     Close

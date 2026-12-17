@@ -6,7 +6,7 @@ import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/prot
 import { isFullPath } from '../host/paths';
 import { inTauri } from '../host/tauri-transport';
 import { bytes, count, plural, rootKind, rootName, when } from '../report/format';
-import { Breakable } from '../report/Breakable';
+import { NameBreaks } from '../report/Breakable';
 import { MemberName, TypeName } from '../report/names';
 import {
     MAX_DUMPS,
@@ -430,17 +430,6 @@ function Verdict({ kind, text }: { kind: string; text: string }) {
                 </>
             )}
         </p>
-    );
-}
-
-/**
- * A sentence whose .NET names break at their dots rather than inside a word, as names do elsewhere; its other words,
- * numbers such as 12,000 among them, keep the breaks of text.
- */
-export function NameBreaks({ text }: { text: string }) {
-    return text.split(/( +)/).map((word, i) =>
-        // The words never move, so their position is their identity.
-        /[\w>\]]\.[A-Za-z_]/u.test(word) ? <Breakable key={i} text={word} /> : word,
     );
 }
 

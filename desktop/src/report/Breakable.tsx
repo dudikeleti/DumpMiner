@@ -60,3 +60,14 @@ function whole(piece: string) {
           )
         : piece;
 }
+
+/**
+ * A sentence whose .NET names break at their dots rather than inside a word, as names do elsewhere; its other words,
+ * numbers such as 12,000 among them, keep the breaks of text.
+ */
+export function NameBreaks({ text }: { text: string }) {
+    return text.split(/( +)/).map((word, i) =>
+        // The words never move, so their position is their identity.
+        /[\w>\]]\.[A-Za-z_]/u.test(word) ? <Breakable key={i} text={word} /> : word,
+    );
+}
