@@ -95,7 +95,8 @@
       "value": 67108864,
       "unit": "bytes",
       "exactTitle": null,
-      "objects": null
+      "objects": null,
+      "allocations": null
     },
     "E5": {
       "kind": "gc-state",

@@ -299,6 +299,31 @@ public sealed record CounterEvidence : Evidence
 
     /// <summary>The most objects a counter lists.</summary>
     public const int MaxObjects = 20;
+
+    /// <summary>
+    /// The allocations of native memory the counter counts, the first 20 by address; null when it counts no
+    /// allocations.
+    /// </summary>
+    public IReadOnlyList<NativeAllocationRef>? Allocations { get; init; }
+
+    /// <summary>The most allocations a counter lists.</summary>
+    public const int MaxAllocations = 20;
+}
+
+/// <summary>An allocation of native memory, as the allocator that made it laid it out.</summary>
+public sealed record NativeAllocationRef
+{
+    /// <summary>Where the allocation starts, with the allocator's header for it, such as glibc's chunk header.</summary>
+    public required string Start { get; init; }
+
+    /// <summary>
+    /// The address the allocator handed out to the program, past its header: what the program got from <c>malloc</c> or
+    /// <c>HeapAlloc</c> and frees it with. The same as <see cref="Start"/> for address space with no header.
+    /// </summary>
+    public required string Address { get; init; }
+
+    /// <summary>The bytes the allocation spans from <see cref="Start"/>, as the allocator mapped or committed them.</summary>
+    public required long SizeBytes { get; init; }
 }
 
 /// <summary>Units of a counter.</summary>

@@ -638,6 +638,9 @@ ModuleMetadata.imageBase                 dump-name
 ModuleMetadata.mvid                      dump-name
 ModuleMetadata.name                      dump-name
 ModuleMetadata.version                   dump-name
+NativeAllocationRef.address              dump-name
+NativeAllocationRef.sizeBytes            dump-name
+NativeAllocationRef.start                dump-name
 NativeCodeHeader.gcInfo                  dump-name
 NativeCodeHeader.madeBy                  generated
 NativeCodeHeader.sizeBytes               dump-name

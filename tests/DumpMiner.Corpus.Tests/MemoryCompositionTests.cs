@@ -209,11 +209,20 @@ public sealed class MemoryCompositionTests
         // The scenario keeps no live object that points into a buffer; the addresses it boxed to format are garbage.
         Assert.All(scan.Allocations.Index().Where(a => buffers.Contains(a.Item.Range.Start)), a => Assert.Empty(scan.References[a.Index].Holders));
 
-        Finding finding = Assert.Single(AnalysisRunner.CreateDefault().Analyze(
+        AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(
             corpusCase.DumpPath,
             new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0200" } },
-            TestContext.Current.CancellationToken).Findings);
+            TestContext.Current.CancellationToken);
+        Finding finding = Assert.Single(report.Findings);
         Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"{lost.Length} allocations of "), finding.Message.Text, StringComparison.Ordinal);
+
+        // The evidence lists the first of them by address, each at the address the program got, past the header.
+        CounterEvidence unreferenced = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>(), static c => c.Name == "unreferenced-native-bytes");
+        IReadOnlyList<NativeAllocationRef> listed = Assert.IsAssignableFrom<IReadOnlyList<NativeAllocationRef>>(unreferenced.Allocations);
+        Assert.Equal(
+            lost.Order().Take(CounterEvidence.MaxAllocations).Select(start => (Hex.Address(start), Hex.Address(start + header), (long)leaked[0].Range.Length)),
+            listed.Select(static a => (a.Start, a.Address, a.SizeBytes)));
+        Assert.Subset(corpusCase.Facts["leakedBuffers"]!.AsArray().Select(static b => b!.GetValue<string>()).ToHashSet(), listed.Select(static a => a.Address).ToHashSet());
     }
 
     [Theory]

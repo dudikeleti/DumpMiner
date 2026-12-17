@@ -147,6 +147,17 @@ public static class MarkdownReportWriter
                     }
                 }
 
+                if (counter.Allocations is { Count: > 0 } allocations)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine(allocations.Count < CounterEvidence.MaxAllocations ? "Each allocation:" : string.Create(Invariant, $"The first {allocations.Count} allocations by address:"));
+                    writer.WriteLine();
+                    foreach (NativeAllocationRef allocation in allocations)
+                    {
+                        writer.WriteLine(string.Create(Invariant, $"- {allocation.Address}, {allocation.SizeBytes:#,0} bytes from {allocation.Start}"));
+                    }
+                }
+
                 break;
             case AsyncCallsEvidence calls:
                 writer.WriteLine();

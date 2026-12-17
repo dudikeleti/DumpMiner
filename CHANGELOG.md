@@ -73,7 +73,9 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     them share, names the allocations nothing points to the start of, from a
     scan of all the memory the dump holds and every thread's registers, as a
     leak checker does, and names the types of the managed objects that hold
-    pointers to them.
+    pointers to them. The evidence lists the first 20 of those allocations by
+    address, each with its header's address and its size, to open in the
+    memory view or read with `db`.
   - Crashes: fatal error (DM0013), a stack overflow, a call to
     `Environment.FailFast` or a crash in native code. A native crash names the
     address the faulting instruction accessed and why it could not (from a

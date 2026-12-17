@@ -191,8 +191,9 @@ internal sealed class NativeMemoryRule : IRule
         if (context.MemoryMap is { } map && Allocations(context.Runtime, map, blocks, holds, cancellationToken) is { } scan)
         {
             ulong floor = native * MinShareOfNative / 100;
-            foreach ((ulong size, int count) in SizeGroups(scan.Allocations, floor))
+            foreach ((ulong size, IReadOnlyList<NativeAllocation> group) in SizeGroups(scan.Allocations, floor))
             {
+                int count = group.Count;
                 evidenceIds.Add(context.AddEvidence(new CounterEvidence
                 {
                     Title = $"{count} allocations of {Bytes((long)size)} each hold {Bytes((long)(size * (ulong)count))} of it",
@@ -200,10 +201,12 @@ internal sealed class NativeMemoryRule : IRule
                     Name = "native-allocations-of-one-size",
                     Value = count,
                     Unit = CounterUnit.Count,
+                    Allocations = Refs(group),
                 }));
             }
 
-            (ulong lostBytes, int lostCount, string lostText, string? lostExactText) = LostAllocations(scan);
+            (IReadOnlyList<NativeAllocation> lost, ulong lostBytes, string lostText, string? lostExactText) = LostAllocations(scan);
+            int lostCount = lost.Count;
             // Memory the scan did not reach can hold a pointer, so only a complete scan says that nothing does.
             if (scan.Complete && lostBytes > 0 && lostBytes >= floor)
             {
@@ -215,6 +218,7 @@ internal sealed class NativeMemoryRule : IRule
                     Name = "unreferenced-native-bytes",
                     Value = (long)lostBytes,
                     Unit = CounterUnit.Bytes,
+                    Allocations = Refs(lost),
                 });
                 evidenceIds.Add(lostId);
                 arguments.Add(new MessageArgument { Text = Bytes((long)lostBytes), ExactText = ExactBytes((long)lostBytes), EvidenceId = lostId });
@@ -287,20 +291,30 @@ internal sealed class NativeMemoryRule : IRule
         return NativeAllocations.Scan(allocations, map.Held, MemoryComposition.GcMemory(runtime), reader.Read, threads, runtime.Heap, holds, MaxScanBytes, cancellationToken);
     }
 
-    /// <summary>Sizes that two or more allocations share and that hold at least <paramref name="floor"/> bytes, the most bytes first.</summary>
-    internal static IEnumerable<(ulong Size, int Count)> SizeGroups(IReadOnlyList<NativeAllocation> allocations, ulong floor) => allocations
+    /// <summary>
+    /// Sizes that two or more allocations share and that hold at least <paramref name="floor"/> bytes, the most bytes
+    /// first, each with its allocations.
+    /// </summary>
+    internal static IEnumerable<(ulong Size, IReadOnlyList<NativeAllocation> Allocations)> SizeGroups(IReadOnlyList<NativeAllocation> allocations, ulong floor) => allocations
         .Where(static a => a.Kind != NativeAllocationKind.Block)
         .GroupBy(static a => a.Range.Length)
-        .Select(static g => (Size: g.Key, Count: g.Count()))
-        .Where(g => g.Count >= 2 && g.Size * (ulong)g.Count >= floor)
-        .OrderByDescending(static g => g.Size * (ulong)g.Count)
+        .Select(static g => (Size: g.Key, Allocations: (IReadOnlyList<NativeAllocation>)[.. g]))
+        .Where(g => g.Allocations.Count >= 2 && g.Size * (ulong)g.Allocations.Count >= floor)
+        .OrderByDescending(static g => g.Size * (ulong)g.Allocations.Count)
         .Take(3);
+
+    /// <summary>The allocations as a counter lists them: the first by address, each where it starts and where the program's memory does.</summary>
+    private static NativeAllocationRef[] Refs(IEnumerable<NativeAllocation> allocations) =>
+        [.. allocations
+            .OrderBy(static a => a.Range.Start)
+            .Take(CounterEvidence.MaxAllocations)
+            .Select(static a => new NativeAllocationRef { Start = Hex.Address(a.Range.Start), Address = Hex.Address(a.Range.Start + a.HeaderBytes), SizeBytes = (long)a.Range.Length })];
 
     /// <summary>
     /// The allocations nothing points to the start of, and how the finding names them, as "64 allocations of 4.0 MiB",
     /// and with the size to the byte (null when the name states no size).
     /// </summary>
-    internal static (ulong Bytes, int Count, string Text, string? ExactText) LostAllocations(NativeAllocationScan scan)
+    internal static (IReadOnlyList<NativeAllocation> Allocations, ulong Bytes, string Text, string? ExactText) LostAllocations(NativeAllocationScan scan)
     {
         // Only what an allocator handed out: a block that is not split holds allocations of its own, and other address
         // space can be the system's, which it reaches in ways the scan does not read.
@@ -310,7 +324,7 @@ internal sealed class NativeMemoryRule : IRule
         string Text(Func<long, string> size) => oneSize
             ? $"{lost.Count} allocation{(lost.Count == 1 ? string.Empty : "s")} of {size((long)lost[0].Range.Length)}"
             : $"{lost.Count} allocations";
-        return (bytes, lost.Count, Text(Bytes), oneSize ? Text(ExactBytes) : null);
+        return (lost, bytes, Text(Bytes), oneSize ? Text(ExactBytes) : null);
     }
 
     /// <summary>The types of the live objects that point into allocations holding at least <paramref name="floor"/> bytes, the most bytes first.</summary>
