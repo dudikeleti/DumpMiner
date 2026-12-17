@@ -178,6 +178,8 @@ public sealed class StackReportTests
                     Assert.True(root.Slot is not null || root.Register is not null, $"A root of frame {i} of thread {thread.ManagedThreadId} says neither where nor how it is held.");
                     if (root is not { Slot: { } slot, Target: { } target })
                     {
+                        // Only a slot's interior reference can be read back.
+                        Assert.Null(root.InteriorAddress);
                         continue;
                     }
 
@@ -192,6 +194,8 @@ public sealed class StackReportTests
 
                     ulong held = memory.ReadPointer(address);
                     ulong start = Address(target.Address);
+                    // An interior reference says the address it holds, inside its object, where the memory layout marks it.
+                    Assert.Equal(root.Interior ? Hex.Address(held) : null, root.InteriorAddress);
                     if (root.Interior)
                     {
                         Assert.InRange(held, start, start + dump.Heap.GetObject(start).Size - 1);

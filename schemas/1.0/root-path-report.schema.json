@@ -732,6 +732,13 @@
                         "pinned": {
                           "description": "Whether it pins the object, as fixed does.",
                           "type": "boolean"
+                        },
+                        "interiorAddress": {
+                          "description": "For an interior reference in a stack slot, the address it holds, inside ; null for a reference to an object's start, and for one in a register.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -739,7 +746,8 @@
                         "register",
                         "target",
                         "interior",
-                        "pinned"
+                        "pinned",
+                        "interiorAddress"
                       ]
                     },
                     "rootsNote": {

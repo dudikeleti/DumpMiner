@@ -84,8 +84,8 @@ public sealed class MarkdownRootPathWriterTests
             Thread = new ThreadRef { ManagedThreadId = 4, OSThreadId = 0x6d5 },
             StackSlots =
             [
-                Slot(4, "Shop.Ledger.Transfer(Shop.Account, Shop.Account)", new StackRoot("0x7f80", "rbp-0x30", new ObjectRef { Address = "0x40", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false), 1),
-                Slot(5, "Shop.Worker.Run()", new StackRoot(null, "rbx", new ObjectRef { Address = "0x50", Type = "Shop.Worker" }, Interior: false, Pinned: false), 2),
+                Slot(4, "Shop.Ledger.Transfer(Shop.Account, Shop.Account)", new StackRoot("0x7f80", "rbp-0x30", new ObjectRef { Address = "0x40", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false, InteriorAddress: null), 1),
+                Slot(5, "Shop.Worker.Run()", new StackRoot(null, "rbx", new ObjectRef { Address = "0x50", Type = "Shop.Worker" }, Interior: false, Pinned: false, InteriorAddress: null), 2),
             ],
             StackSlotsNote = null,
             UnreportedFrames = null,
@@ -118,7 +118,7 @@ public sealed class MarkdownRootPathWriterTests
         RootPath unreported = path with { UnreportedFrames = [3, 6] };
         RootPath held = unreported with
         {
-            StackSlots = [Slot(4, "Shop.Worker.Run()", new StackRoot(null, "rbx", new ObjectRef { Address = "0x40", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false), 1)],
+            StackSlots = [Slot(4, "Shop.Worker.Run()", new StackRoot(null, "rbx", new ObjectRef { Address = "0x40", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false, InteriorAddress: null), 1)],
         };
 
         string stale = Write(Report(Entry, live: true, new RootPaths(1, Skip: 0, Truncated: false, [path])));
