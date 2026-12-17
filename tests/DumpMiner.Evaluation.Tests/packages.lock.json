@@ -191,7 +191,8 @@
         "dependencies": {
           "ICSharpCode.Decompiler": "[11.3.0.10298, )",
           "Iced": "[1.22.0, )",
-          "Microsoft.Diagnostics.Runtime": "[4.2.751201, )"
+          "Microsoft.Diagnostics.Runtime": "[4.2.751201, )",
+          "Microsoft.ILVerification": "[11.0.1, )"
         }
       },
       "dumpminer.evaluation": {
@@ -228,6 +229,12 @@
           "Microsoft.Diagnostics.NETCore.Client": "0.2.661903",
           "Microsoft.Security.AntiSSRF": "1.0.0"
         }
+      },
+      "Microsoft.ILVerification": {
+        "type": "CentralTransitive",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "hGBL1Tf2pPdlCdlrPm6H8N6WZOow/MIZc3Jx7RmMrgtYMvsFabDT32fn7qOxjw5FFvcwTXe+huVph+bRH5+E5A=="
       }
     }
   }

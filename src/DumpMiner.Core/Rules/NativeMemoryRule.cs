@@ -82,6 +82,16 @@ internal sealed class NativeMemoryRule : IRule
         return (native, missing, Math.Max(native, reportedPrivate - Math.Min(reportedPrivate, unwritten + missing)), largest, largestBytes);
     }
 
+    /// <summary>The native memory nothing claims as a share of the private memory, as the finding gives it.</summary>
+    internal static NativeShare ShareOf(IReadOnlyList<NativeBlock> blocks, ulong reportedPrivate, MemoryMapKind source)
+    {
+        (ulong native, _, ulong privateBytes, _, _) = Measure(blocks, reportedPrivate, ChargedWhenCommitted(source));
+        return new() { NativeBytes = native, PrivateBytes = privateBytes, Percent = (int)Percent((long)native, (long)privateBytes) };
+    }
+
+    /// <summary>Whether the dump comes from a system that charges a page when it is committed: only Windows dumps list their regions so.</summary>
+    private static bool ChargedWhenCommitted(MemoryMapKind source) => source == MemoryMapKind.MinidumpMemoryInfo;
+
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
         if (context.MemoryShortfall() is { } shortfall)
@@ -90,15 +100,15 @@ internal sealed class NativeMemoryRule : IRule
         }
 
         (MemoryReport report, IReadOnlyList<NativeBlock>? blocks) = context.Memory;
-        if (blocks is null || report.Totals.PrivateBytes is not { } reportedPrivate)
+        if (blocks is null || report.Totals.PrivateBytes is not { } reportedPrivate || report.NativeShare is not { } nativeShare)
         {
             throw new UnreachableException("A memory report with no shortfall measures native memory and private memory.");
         }
 
-        bool chargedWhenCommitted = report.Source == MemoryMapKind.MinidumpMemoryInfo;
+        bool chargedWhenCommitted = ChargedWhenCommitted(report.Source);
         (ulong native, ulong missing, ulong privateBytes, AddressRange largest, ulong largestBytes) = Measure(blocks, reportedPrivate, chargedWhenCommitted);
         string measure = chargedWhenCommitted ? "committed" : "written";
-        string share = string.Create(CultureInfo.InvariantCulture, $"{Percent((long)native, (long)privateBytes)}%");
+        string share = string.Create(CultureInfo.InvariantCulture, $"{nativeShare.Percent}%");
         switch (Decide(native, missing, privateBytes))
         {
             case null:
@@ -126,7 +136,7 @@ internal sealed class NativeMemoryRule : IRule
         {
             Title = $"It is {share} of the {Bytes((long)privateBytes)} private memory",
             Name = "share-of-private-memory",
-            Value = Percent((long)native, (long)privateBytes),
+            Value = nativeShare.Percent,
             Unit = CounterUnit.Percent,
         });
         string managedId = context.AddEvidence(new CounterEvidence

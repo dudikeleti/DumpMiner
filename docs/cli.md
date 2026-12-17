@@ -215,7 +215,9 @@ it could be opened. See [Memory composition](memory.md).
 
 Lists the PE modules in the dump. `--extract <folder>` writes them as files into
 a new or empty folder, `--name <text>` keeps only modules whose file name
-contains the text (repeat it for several), and `--json` writes the result
+contains the text (repeat it for several), `--image` also reads what each
+module's file says about itself (PE and CLI headers, assembly attributes, PDB,
+signature, imports, exports and version resource), and `--json` writes the result
 ([`module-report.schema.json`](../schemas/1.0/module-report.schema.json)). It takes
 the same DAC and symbol options as `analyze`. The exit code is 1 when a runtime
 could not be opened or a module could not be extracted complete. See
@@ -390,7 +392,10 @@ its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
 - The objects a frame keeps alive are the references the runtime's garbage
   collector reports for it: each in a stack slot, with the register and offset
   the slot is addressed from (`rbp-0x90`), or in a register, and whether it points
-  inside the object or pins it. A catch or finally block runs as a separate frame
+  inside the object or pins it. A reference that points inside the object, as a
+  `ref` local, an `in`, `out` or `ref` argument or a `Span<T>` does, has the
+  address it holds, read from its slot, in `interiorAddress`; a register's is
+  not read, and is null. A catch or finally block runs as a separate frame
   and reports the locals of the method it belongs to, so its slots can lie in
   that method's frame further out. An argument can lie in the caller's frame,
   where the caller passed it or, on Windows x64, where the callee stores it. A ref
@@ -1273,7 +1278,7 @@ own libraries come from the runtime DumpMiner runs on; where its version is not
 the dump's, only the program's own frames of a rerun's exception are compared.
 What cannot be rebuilt as the dump holds it, such as operating system handles
 and addresses of the dumped process, is set to null or zero and listed in the
-report's notes. A rerun that depends on time, on other threads or on resources
+report's notes, the addresses in one note that names their types. A rerun that depends on time, on other threads or on resources
 of the dumped process, such as an `OutOfMemoryException`, may not throw again.
 
 | Option | Meaning |
@@ -1364,6 +1369,28 @@ The header is the 32-bit word the runtime keeps in front of the object, as
 | `syncBlockIndex` | The sync block's index, as SOS `syncblk` prints it. |
 | `finalizerSuppressed` | `GC.SuppressFinalize` was called on the object (and not undone by `GC.ReRegisterForFinalize`): its finalizer will not run. |
 | `monitor` | The thread that holds the object's monitor (`lock`, `Monitor.Enter`): its managed thread ID, the thread, how many times it entered without leaving (`acquisitions`, 1 for once), and on .NET 11 the `System.Threading.Lock` that implements a monitor that outgrew the header. Null when no thread holds it. |
+
+`layout` says where each part of the object lies in memory, from the header
+slot in front of it, as the memory layout of the desktop app draws it. Each of
+its `parts` has an `offset` from the object's address (negative for the
+header), a `size` in bytes and a `kind`: `header-padding` (on 64-bit, the 4
+bytes of the header slot that the header word leaves unused), `header-word`,
+`method-table`, `field` (named as in `fields`, so a struct held inline is each of
+its fields, `Balance._flags`), `unlisted-struct` (a struct whose fields are not
+listed, up to the next field), `padding` (bytes nothing uses), for an array
+`array-length`, `array-bounds` (a multidimensional array's lengths, then its
+lower bounds; `count` is its rank) and `elements` (`count` of them), and for a
+string `string-length`, `characters` (`count` of them, UTF-16) and `terminator`.
+`pointerSize` is 4 or 8, `boxed` says that the object is a boxed struct, and
+`headerWord` says where the runtime keeps a thin lock in the header word:
+`wide` for .NET 7 and later (the owner's managed thread ID in bits 0-15, the
+recursion level in bits 16-21), `narrow` for .NET Core up to 6 (bits 0-9 and
+10-15; .NET Core 1.0 to 2.2 also kept an app domain index in bits 16-26), and
+`narrow-with-app-domain` for .NET Framework. `bytes` are the object's bytes
+from the header slot, as hexadecimal, at most 512 of them; null when the dump
+lacks them. The corpus tests check on every dump that the parts cover each
+object's bytes once, in order, that the fields are where `fields` puts them,
+and that `bytes` are the bytes the dump holds there.
 
 With `--retained`, the report also says what the object keeps alive by itself:
 the bytes and the number of objects the garbage collector would free if nothing
@@ -1537,8 +1564,22 @@ its data access library, for 64-bit processes of .NET 5 or later; for other
 dumps `codeHeaderNote`, `codeVersionsNote` and `nativeExceptionClausesNote` say
 why they are null.
 
-The IL is read from the dump, at the address the runtime holds for it, so IL a
-profiler replaced while the process ran is what is shown. When the dump lacks
+The IL is the IL the runtime compiles the method from. A CLR profiler can give a
+method a new body with `ICorProfilerInfo::SetILFunctionBody`, or ask for a new
+version with ReJIT; the runtime's data access library says where that IL is, and
+it is read from the dump. `il.origin` says whose IL it is (`module`, `profiler`
+or `rejit`, with `il.rejitId`), and `moduleIL` holds the IL the module defines
+for comparison. A ReJIT version without IL of its own runs the module's IL,
+and `il.originNote` says so; when `moduleIL` is null beside a profiler's body,
+as when neither the dump nor a file of the same build holds it, `il.originNote`
+says why. Where the library cannot be used, as for the .NET Framework,
+`il.origin` is null and `il.originNote` says why. A profiler also adds the
+references and strings its IL uses to the module's metadata while the process
+runs; on .NET 11 and later that metadata is rebuilt from the runtime's own copy
+in the dump, so the tokens a profiler added are named (`il.metadataChange`
+`read`); when that copy cannot be read, `il.metadataChange` is `unread`, and
+before .NET 11, which does not describe it, null; `il.metadataNote` says why.
+When the dump lacks
 it, as a Windows heap dump lacks module images, the same build of the module is
 used: the file on this machine, the symbol cache, or a symbol server for files of
 the runtime (see [Dump access](dump-access.md)); `il.source` says which. When
@@ -1548,6 +1589,32 @@ it from the module's image. The names come from the module's metadata, read the
 same way; without it, tokens stand for them and `il.metadataSource` is null. A
 method with no IL, such as an abstract method or one the runtime implements, has
 `il` null and an `ilNote` that says why. A string literal is cut after 1,000 characters.
+
+`ilCheck` checks the IL as the runtime would, for broken IL such as a profiler
+can write: the body's header and the local variables' signature, as the
+runtime reads them before it compiles the method; every token against the end
+of its table; how the exception clauses lie and nest (ECMA-335 I.12.4.2.7 and
+II.19); and, with ILVerify, the evaluation stack and the types on it at every
+instruction and what every token names, against the assemblies the process
+loaded. Each problem in `ilCheck.problems` has its IL offset, ILVerify's or
+DumpMiner's code for it, a message, the types found and expected where they
+apply, the token, and its `effect`: what the runtime does with it and, in
+`exception`, what it throws:
+
+| `effect` | What the runtime does |
+|---|---|
+| `rejected` | The JIT compiler, or the runtime before it, refuses the method: `InvalidProgramException`, or `BadImageFormatException` for a bad header, local signature or token |
+| `unresolved` | A token names something the loaded modules do not define: `TypeLoadException`, `MissingMethodException` or `MissingFieldException` when the method is compiled |
+| `throws` | The method compiles, and the instruction throws when it runs, such as `MethodAccessException` |
+| `type-unsafe` | The JIT compiler trusts the types on the stack and compiles the IL as written: the code then uses a value as a type it is not |
+| `unverifiable` | Legal IL that only a verifier objects to, as compilers emit for unsafe code, pointers and `Unsafe`; it runs as written |
+
+`ilCheck.limits` says what was not checked, such as tokens a profiler added
+that could not be read, assemblies the process did not load, or the code after
+a problem ILVerify stops at, such as a stack underflow; `ilCheckNote`
+says why there is no check. In Markdown, the IL check is a table of the
+problems that are not `unverifiable`, with a count of those that are, and the
+IL the module defines follows when it differs.
 
 The native code is read the same way; `disassembly.source` says where. Code for
 other processors, such as Arm64, is not decoded yet: `disassembly` is null and
@@ -1703,7 +1770,8 @@ or register of the thread's frames that holds the object or an object that leads
 to it, as SOS's `gcroot` lists them, each of which `gcroot` counts as a root: the
 frame's index on the thread's [stack](#stack-dump---thread-id), its method with
 its signature, its stack pointer, the slot with the register and offset it is
-addressed from (`rbp-0x30`) or the register, the object it holds, and `length`,
+addressed from (`rbp-0x30`) or the register, the object it holds (and, for a
+reference that points inside it, the address in `interiorAddress`), and `length`,
 the objects on a shortest chain from that object to this one, both counted. The
 stack's own chain is the shortest of them. The slots are the references the
 runtime reports for the frames. The heap walk scans every word of a stack, so it

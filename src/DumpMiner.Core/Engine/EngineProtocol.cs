@@ -354,6 +354,15 @@ public sealed record ModulesRequest
 {
     /// <summary>Only modules whose file name contains one of these, ignoring case; empty for all.</summary>
     public IReadOnlyList<string> Names { get; init; } = [];
+
+    /// <summary>
+    /// Only the modules loaded at these addresses, as <see cref="ExtractRequest.ImageBases"/> gives them; empty to choose
+    /// by <see cref="Names"/>. Not given together with <see cref="Names"/>.
+    /// </summary>
+    public IReadOnlyList<string> ImageBases { get; init; } = [];
+
+    /// <summary>Whether to read what each listed module's file says about itself into <see cref="Modules.ModuleReport.Images"/>.</summary>
+    public bool Image { get; init; }
 }
 
 /// <summary>Parameters of <see cref="EngineProtocol.Extract"/>.</summary>

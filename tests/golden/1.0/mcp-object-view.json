@@ -91,11 +91,75 @@
   "page": null,
   "elements": null,
   "text": null,
+  "layout": {
+    "pointerSize": 8,
+    "boxed": false,
+    "headerWord": "wide",
+    "parts": [
+      {
+        "offset": -8,
+        "size": 4,
+        "kind": "header-padding",
+        "field": null,
+        "count": null
+      },
+      {
+        "offset": -4,
+        "size": 4,
+        "kind": "header-word",
+        "field": null,
+        "count": null
+      },
+      {
+        "offset": 0,
+        "size": 8,
+        "kind": "method-table",
+        "field": null,
+        "count": null
+      },
+      {
+        "offset": 8,
+        "size": 8,
+        "kind": "field",
+        "field": "Key",
+        "count": null
+      },
+      {
+        "offset": 16,
+        "size": 8,
+        "kind": "field",
+        "field": "_next",
+        "count": null
+      },
+      {
+        "offset": 24,
+        "size": 4,
+        "kind": "field",
+        "field": "_state",
+        "count": null
+      },
+      {
+        "offset": 28,
+        "size": 4,
+        "kind": "padding",
+        "field": null,
+        "count": null
+      },
+      {
+        "offset": 32,
+        "size": 8,
+        "kind": "field",
+        "field": "Created._dateData",
+        "count": null
+      }
+    ],
+    "bytes": null
+  },
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,
     "frames": 0,
-    "objectContents": 0
+    "objectContents": 1
   },
   "next": []
 }

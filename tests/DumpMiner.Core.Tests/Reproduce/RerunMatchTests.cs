@@ -18,6 +18,15 @@ public sealed class RerunMatchTests
     }
 
     [Fact]
+    public void Values_set_to_zero_because_they_held_addresses_are_said_once_with_every_type()
+    {
+        Assert.Equal(
+            "Values of types Byte*, IntPtr and UIntPtr are set to zero: they hold addresses in the dumped process, such as native handles and pointers, which mean nothing in the rerun's process. Code that uses one of them can fail in the rerun where the process did not.",
+            Reproduction.AddressesNote(["Byte*", "IntPtr", "UIntPtr"]));
+        Assert.StartsWith("Values of type IntPtr are set to zero: ", Reproduction.AddressesNote(["IntPtr"]), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Another_IL_offset_in_unoptimized_code_is_another_exception()
     {
         (RerunOutcome outcome, string? reason) = RerunMatch.Compare(State(unoptimized: true), 1, Threw(ilOffset: 30), includeFramework: true);

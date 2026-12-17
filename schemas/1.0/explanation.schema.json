@@ -1455,13 +1455,122 @@
                       "frameCountIsLowerBound",
                       "innerException"
                     ]
+                  },
+                  "caughtBy": {
+                    "description": "The catch clause whose handler the thread runs for the exception, which shows it caught; null when the dump does not show the thread in such a handler.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "method": {
+                        "description": "The method that holds the clause.",
+                        "type": "string"
+                      },
+                      "catchType": {
+                        "description": "The full name of the type the clause catches: the exception's type or a base type of it.",
+                        "type": "string"
+                      },
+                      "passedAt": {
+                        "description": "Where the exception passed through the method, inside the try block: the offset that the method's IL-to-native map gives the call it came out of. The map marks where each statement starts, so this can be an instruction before the call.",
+                        "type": "integer"
+                      },
+                      "tryOffset": {
+                        "description": "Where the try block starts.",
+                        "type": "integer"
+                      },
+                      "tryLength": {
+                        "description": "The try block's length in bytes.",
+                        "type": "integer"
+                      },
+                      "handlerOffset": {
+                        "description": "Where the handler starts.",
+                        "type": "integer"
+                      },
+                      "handlerLength": {
+                        "description": "The handler's length in bytes.",
+                        "type": "integer"
+                      },
+                      "runsAt": {
+                        "description": "The offset the thread runs, inside the handler.",
+                        "type": "integer"
+                      },
+                      "source": {
+                        "description": "The source line the thread runs, from the module's PDB; null when not known, and SourceNote says why.",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "file": {
+                            "description": "The source file's path, as the compiler recorded it in the PDB.",
+                            "type": "string"
+                          },
+                          "line": {
+                            "description": "The line, from 1.",
+                            "type": "integer"
+                          },
+                          "column": {
+                            "description": "The column, from 1.",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "file",
+                          "line",
+                          "column"
+                        ]
+                      },
+                      "sourceNote": {
+                        "description": "Why Source is not known.",
+                        "oneOf": [
+                          {
+                            "const": "no-pdb",
+                            "description": "The module records no PDB and embeds none, as a module built without debug information or emitted at run time."
+                          },
+                          {
+                            "const": "pdb-not-found",
+                            "description": "The module's PDB is neither where it was written, next to the module, in the symbol cache, nor on a symbol server asked; the dump's symbol notes say where to put it."
+                          },
+                          {
+                            "const": "windows-pdb",
+                            "description": "The module's PDB is a Windows PDB, which DumpMiner does not read; build with portable PDBs."
+                          },
+                          {
+                            "const": "no-sequence-point",
+                            "description": "The PDB has no source line for the instruction, as for code the compiler generated."
+                          },
+                          {
+                            "const": "no-il-offset",
+                            "description": "The frame's IL offset is not known."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "x-dumpminer-open": true
+                      }
+                    },
+                    "required": [
+                      "method",
+                      "catchType",
+                      "passedAt",
+                      "tryOffset",
+                      "tryLength",
+                      "handlerOffset",
+                      "handlerLength",
+                      "runsAt",
+                      "source",
+                      "sourceNote"
+                    ]
                   }
                 },
                 "required": [
                   "kind",
                   "title",
                   "thread",
-                  "exception"
+                  "exception",
+                  "caughtBy"
                 ]
               },
               {
@@ -1926,6 +2035,48 @@
                       "boolean",
                       "null"
                     ]
+                  },
+                  "signalCode": {
+                    "description": "For a signal, why the kernel raised it (si_code), from an ELF core: above 0 for a fault, such as 1 (SEGV_MAPERR: no memory is mapped at the address) or 2 (SEGV_ACCERR: the memory may not be accessed that way); 0 or below when a process sent the signal, as abort does. Null for a minidump, or when the core does not record it.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "faultAddress": {
+                    "description": "The address of the memory that the faulting instruction accessed, in hex: from an ELF core, for a SIGSEGV or SIGBUS that the kernel raised; from a minidump, for an access violation or an in-page error. Null when the record does not give one.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "faultAccess": {
+                    "description": "How the faulting instruction accessed faultAddress, which only a minidump's access violation or in-page error records; null otherwise.",
+                    "oneOf": [
+                      {
+                        "const": "read",
+                        "description": "It read the memory."
+                      },
+                      {
+                        "const": "write",
+                        "description": "It wrote the memory."
+                      },
+                      {
+                        "const": "execute",
+                        "description": "It ran code there, which the memory does not allow (data execution prevention)."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "instructionAddress": {
+                    "description": "The address of the instruction that raised the exception or the signal, in hex: a minidump's exception address, or for a SIGILL or SIGFPE that the kernel raised, the instruction an ELF core records. Null when the record does not give one, as for a SIGSEGV.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -1934,7 +2085,11 @@
                   "osThreadId",
                   "signal",
                   "exceptionCode",
-                  "unhandled"
+                  "unhandled",
+                  "signalCode",
+                  "faultAddress",
+                  "faultAccess",
+                  "instructionAddress"
                 ]
               },
               {
@@ -2352,6 +2507,65 @@
                       "metadataToken",
                       "methodDesc"
                     ]
+                  },
+                  "faultLocation": {
+                    "description": "For a crash in native code, the instruction that faulted: a minidump's exception address, or the instruction where the thread's signal frame or exception dispatch says the thread was interrupted. Null when neither is known, as on platforms whose native frames DumpMiner does not unwind, and for an abort, which no instruction faulted for.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "address": {
+                        "description": "The instruction's address, in hex.",
+                        "type": "string"
+                      },
+                      "module": {
+                        "description": "The file name of the module that holds it; null when no module does, as for code made while the process ran.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "function": {
+                        "description": "The function that holds it, as the module exports it; null when the module exports none that holds the instruction, or no file of the module was read.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "offset": {
+                        "description": "The instruction's offset in function, or in the module when function is null; null when module is.",
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "inRuntime": {
+                        "description": "Whether the module is the .NET runtime's own native code, such as coreclr or the JIT compiler, rather than native code that the program called.",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "address",
+                      "module",
+                      "function",
+                      "offset",
+                      "inRuntime"
+                    ]
+                  },
+                  "duringGarbageCollection": {
+                    "description": "For a crash inside the .NET runtime's own code, or a fatal error that the runtime raised without a crash record, whether a garbage collection was in progress when the dump was written, which the runtime's heap state records; null for other errors and when the heap state is not known.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "abortMessage": {
+                    "description": "For an abort in native code, the message the C library recorded before it aborted, such as glibc's free(): double free detected in tcache 2 or a failed assert: text from the dump, so treat it as untrusted. At most 4096 characters; null when the library records none, as musl does not.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -2365,7 +2579,205 @@
                   "returnAddresses",
                   "message",
                   "nativeMethod",
-                  "caller"
+                  "caller",
+                  "faultLocation",
+                  "duringGarbageCollection",
+                  "abortMessage"
+                ]
+              },
+              {
+                "description": "What a check of a method's IL found, as dumpminer method checks it: the IL the runtime compiles the method from, whose it is, and its problems the runtime meets.",
+                "properties": {
+                  "kind": {
+                    "const": "il-check"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "method": {
+                    "description": "The method.",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "description": "Namespace.Type.Method, the same name frames use.",
+                        "type": "string"
+                      },
+                      "signature": {
+                        "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "module": {
+                        "description": "File name of the module that defines the method; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "metadataToken": {
+                        "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "methodDesc": {
+                        "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "signature",
+                      "module",
+                      "metadataToken",
+                      "methodDesc"
+                    ]
+                  },
+                  "origin": {
+                    "description": "Whose IL the runtime compiles the method from; null when the dump does not tell, and the IL checked is the module's.",
+                    "oneOf": [
+                      {
+                        "const": "module",
+                        "description": "The module's own IL, at the method's RVA."
+                      },
+                      {
+                        "const": "profiler",
+                        "description": "A body a profiler gave the method with ICorProfilerInfo::SetILFunctionBody before it was compiled."
+                      },
+                      {
+                        "const": "rejit",
+                        "description": "A body a profiler gave a new version of the method with ReJIT, after it had been compiled."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "rejitId": {
+                    "description": "The ReJIT version the IL belongs to; null when it is not a ReJIT version's.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "problems": {
+                    "description": "The problems the runtime meets: all but those of IL that is only unverifiable.",
+                    "type": "array",
+                    "items": {
+                      "description": "One problem in a method's IL.",
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "description": "The offset of the instruction or clause it is at; null when it is about the whole body, such as its header.",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "effect": {
+                          "description": "What the runtime does with it.",
+                          "oneOf": [
+                            {
+                              "const": "rejected",
+                              "description": "The runtime refuses to compile the method, so every call to it throws: InvalidProgramException for broken code or exception clauses, BadImageFormatException for a broken body or local signature."
+                            },
+                            {
+                              "const": "unresolved",
+                              "description": "A token names nothing the loaded modules define, so compiling the method throws TypeLoadException, MissingMethodException, MissingFieldException or, for an assembly not found, FileNotFoundException."
+                            },
+                            {
+                              "const": "throws",
+                              "description": "The method compiles, but the instruction throws when it runs, such as MethodAccessException for a call to a method the method may not call."
+                            },
+                            {
+                              "const": "type-unsafe",
+                              "description": "The JIT compiler accepts it, but a value of the wrong type reaches the instruction, so the method reads or writes memory as a type it is not: it can return garbage, crash, or corrupt the heap. The JIT compiler rejects a few such mismatches, such as a struct where a number is expected."
+                            },
+                            {
+                              "const": "unverifiable",
+                              "description": "Not provably type-safe, but legal and run as written, as compilers emit for unsafe code, pointers and Unsafe, and as runtime libraries do."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        },
+                        "code": {
+                          "description": "What is wrong, by name: one of ILVerify's errors, such as StackUnderflow or StackUnexpected; for a token ILVerify cannot resolve, the kind of its failure, such as MissingMethod or ClassLoadGeneral; or one of DumpMiner's own checks of what ILVerify does not check: BodyHeader, LocalSignature, TokenTable, TokenRange, EHClauseKind, EHClauseCatchType, EHClauseEmpty, EHClauseBoundary, EHClauseOverlap, EHClauseNesting, EHClauseOrder and EHClauseFilterEnd.",
+                          "type": "string"
+                        },
+                        "message": {
+                          "description": "What is wrong, in a sentence.",
+                          "type": "string"
+                        },
+                        "found": {
+                          "description": "The type found on the evaluation stack, as ILVerify names it; null when the problem is not about one.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "expected": {
+                          "description": "The type the instruction needs there, as ILVerify names it; null when the problem is not about one.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "token": {
+                          "description": "The metadata token the problem is about (0x0Axxxxxx); null when it is about none.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "exception": {
+                          "description": "The exception the runtime throws for it, such as System.InvalidProgramException when the JIT compiler rejects the method; null when the runtime throws none, as for IL that only runs wrong or is only unverifiable.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "offset",
+                        "effect",
+                        "code",
+                        "message",
+                        "found",
+                        "expected",
+                        "token",
+                        "exception"
+                      ]
+                    }
+                  },
+                  "unverifiable": {
+                    "description": "How many places of the IL are only unverifiable, as compilers emit for unsafe code; they are not listed.",
+                    "type": "integer"
+                  },
+                  "limits": {
+                    "description": "What the check could not cover; null when it covered the whole method.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "method",
+                  "origin",
+                  "rejitId",
+                  "problems",
+                  "unverifiable",
+                  "limits"
                 ]
               }
             ]

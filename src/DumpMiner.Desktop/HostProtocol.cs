@@ -22,7 +22,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "20";
+    public const string Version = "21";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -217,6 +217,9 @@ public sealed record OpenResult
 
     /// <summary>The dump information of <c>dumpminer info --json</c>.</summary>
     public required DumpInfo Info { get; init; }
+
+    /// <summary>Why <see cref="HostProtocol.Diff"/> would leave the dump out of a comparison; null when it would compare it.</summary>
+    public required CompareShortfall? NotCompared { get; init; }
 }
 
 /// <summary>Parameters of a request on one open dump.</summary>

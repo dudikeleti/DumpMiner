@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import type { ObjectLayout } from '../host/protocol';
+import { binary, elementSize, headerBits, layoutEnd, layoutRows, littleEndian, offsetText, partBytes, shownBytes } from './layout';
+
+/** A one-field object on 64-bit as a .NET 11 dump holds it: header word 0x00020004, an int field 2, then padding. */
+const thinLocked: ObjectLayout = {
+    pointerSize: 8,
+    boxed: false,
+    headerWord: 'wide',
+    parts: [
+        { offset: -8, size: 4, kind: 'header-padding', field: null, count: null },
+        { offset: -4, size: 4, kind: 'header-word', field: null, count: null },
+        { offset: 0, size: 8, kind: 'method-table', field: null, count: null },
+        { offset: 8, size: 4, kind: 'field', field: 'Id', count: null },
+        { offset: 12, size: 4, kind: 'padding', field: null, count: null },
+    ],
+    bytes: '00000000040002006881fca81b7f00000200000000000000',
+};
+
+/** An int[3] {1, 22, 3}: its length, 4 unused bytes, then its elements; 36 bytes, which no padding rounds up. */
+const ints: ObjectLayout = {
+    pointerSize: 8,
+    boxed: false,
+    headerWord: 'wide',
+    parts: [
+        { offset: -8, size: 4, kind: 'header-padding', field: null, count: null },
+        { offset: -4, size: 4, kind: 'header-word', field: null, count: null },
+        { offset: 0, size: 8, kind: 'method-table', field: null, count: null },
+        { offset: 8, size: 4, kind: 'array-length', field: null, count: null },
+        { offset: 12, size: 4, kind: 'padding', field: null, count: null },
+        { offset: 16, size: 12, kind: 'elements', field: null, count: 3 },
+    ],
+    bytes: '0000000000000000a00afca81b7f00000300000000000000010000001600000003000000',
+};
+
+/** A layout's part by its index, which the test knows it has. */
+function partOf(layout: ObjectLayout, index: number) {
+    const part = layout.parts[index];
+    if (part === undefined) {
+        throw new Error(`no part ${String(index)}`);
+    }
+
+    return part;
+}
+
+describe("an object's bytes, as the memory layout draws them", () => {
+    it('ends where its last part ends, and draws from the header slot in front of the address', () => {
+        expect(layoutEnd(thinLocked)).toBe(16);
+        expect(shownBytes(thinLocked, 512)).toBe(24);
+        expect(layoutEnd(ints)).toBe(28);
+        expect(shownBytes(ints, 512)).toBe(36);
+        // The engine sends at most its limit of an object's bytes, and the map draws those it has.
+        expect(shownBytes({ ...ints, bytes: (ints.bytes ?? '').slice(0, 32) }, 512)).toBe(16);
+        // Without the dump's bytes the map still shows where each part is, up to its limit.
+        expect(shownBytes({ ...ints, bytes: null }, 512)).toBe(36);
+        expect(shownBytes({ ...ints, bytes: null }, 20)).toBe(20);
+    });
+
+    it("cuts the bytes into rows of a pointer's bytes, each byte with its part, its offset and the element it is in", () => {
+        const rows = layoutRows(ints, shownBytes(ints, 512));
+        expect(rows.map((r) => r.offset)).toEqual([-8, 0, 8, 16, 24]);
+        expect(rows[0]?.cells.map((c) => c.part)).toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
+        expect(rows[0]?.cells.filter((c) => c.starts).map((c) => c.offset)).toEqual([-8, -4]);
+        expect(rows[2]?.cells.map((c) => c.byte).join('')).toBe('0300000000000000');
+        const elements = rows.slice(3).flatMap((r) => r.cells);
+        expect(elements.map((c) => c.element)).toEqual([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2]);
+        expect(elements.filter((c) => c.starts).map((c) => c.offset)).toEqual([16, 20, 24]);
+        // The last row holds only the object's last 4 bytes.
+        expect(rows[4]?.cells).toHaveLength(4);
+        expect(layoutRows({ ...ints, bytes: null }, 36)[1]?.cells.every((c) => c.byte === null)).toBe(true);
+    });
+
+    it("reads a part's bytes, lowest address first, and their number in little-endian", () => {
+        const word = partOf(thinLocked, 1);
+        const bytes = partBytes(thinLocked, word);
+        expect(bytes).toEqual(['04', '00', '02', '00']);
+        expect(littleEndian(bytes ?? [])).toBe(0x00020004n);
+        expect(littleEndian(['ff', 'ff', 'ff', 'ff', 'ff', 'ff', 'ff', 'ff'])).toBe(0xffffffffffffffffn);
+        expect(partBytes({ ...thinLocked, bytes: null }, word)).toBeNull();
+        // A part past the bytes the map holds has none.
+        expect(partBytes({ ...ints, bytes: (ints.bytes ?? '').slice(0, 48) }, partOf(ints, 5))).toBeNull();
+        expect(elementSize(partOf(ints, 5))).toBe(4);
+    });
+
+    it('writes an offset signed, in decimal or as SOS prints offsets', () => {
+        expect(offsetText(-8, false)).toBe('\u22128');
+        expect(offsetText(-4, true)).toBe('\u22120x4');
+        expect(offsetText(0, false)).toBe('+0');
+        expect(offsetText(56, true)).toBe('+0x38');
+    });
+});
+
+describe("the header word's bits, as each runtime lays them out (syncblk.h)", () => {
+    const keys = (word: number, layout: ObjectLayout['headerWord']) =>
+        headerBits(word, layout).map((b) => `${String(b.high)}-${String(b.low)} ${b.key}=${String(b.value)}`);
+
+    it('reads a thin lock of .NET 7 and later: the thread ID in bits 0-15, the recursion in 16-21', () => {
+        expect(keys(0x00020004, 'wide')).toEqual([
+            '31-31 unused=0',
+            '30-30 finalizer-run=0',
+            '29-29 gc-reserve=0',
+            '28-28 spin-lock=0',
+            '27-27 hash-or-index=0',
+            '26-22 unused=0',
+            '21-16 recursion=2',
+            '15-0 thread-id=4',
+        ]);
+        expect(keys(0x0000ffff, 'wide').at(-1)).toBe('15-0 thread-id=65535');
+    });
+
+    it('reads a thin lock of .NET Core up to 6 and of .NET Framework: the thread ID in bits 0-9, the recursion in 10-15', () => {
+        // Thread 4 entered 3 times, as .NET 6 writes it: (2 << 10) | 4.
+        expect(keys(0x00000804, 'narrow').slice(-3)).toEqual(['26-16 former-app-domain=0', '15-10 recursion=2', '9-0 thread-id=4']);
+        expect(keys(0x00050804, 'narrow-with-app-domain').slice(-3)).toEqual(['26-16 app-domain=5', '15-10 recursion=2', '9-0 thread-id=4']);
+    });
+
+    it('reads a hash code or a sync block index, whatever the runtime, once bit 27 is set', () => {
+        // RuntimeHelpers.GetHashCode returned 58225482 for this object of the probe dump.
+        for (const layout of ['wide', 'narrow', 'narrow-with-app-domain'] as const) {
+            expect(keys(0x0f78734a, layout).slice(-3)).toEqual(['27-27 hash-or-index=1', '26-26 is-hash-code=1', '25-0 hash-code=58225482']);
+            expect(keys(0x08000001, layout).slice(-2)).toEqual(['26-26 is-hash-code=0', '25-0 sync-block-index=1']);
+        }
+    });
+
+    it('reads the flags above, and gives every bit to one run', () => {
+        expect(keys(0x40000000, 'wide').slice(0, 2)).toEqual(['31-31 unused=0', '30-30 finalizer-run=1']);
+        expect(keys(0x80000000, 'wide')[0]).toBe('31-31 unused=1');
+        for (const word of [0, 0x00020004, 0x0f78734a, 0x08000001, 0xffffffff]) {
+            for (const layout of ['wide', 'narrow', 'narrow-with-app-domain'] as const) {
+                const runs = headerBits(word, layout);
+                expect(runs.reduce((sum, run) => sum + run.high - run.low + 1, 0)).toBe(32);
+                expect(runs.map(binary).join('')).toBe((word >>> 0).toString(2).padStart(32, '0'));
+            }
+        }
+    });
+});

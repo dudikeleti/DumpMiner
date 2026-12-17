@@ -45,6 +45,28 @@ export function expectHost(): void {
 async function checkWithAxe(page: Page): Promise<void> {
     const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+    await expectWholeNames(page);
+}
+
+// A .NET name read in pieces, as Chrome names System.<wbr>String when the break point is in the accessibility tree.
+const NAME_IN_PIECES = /\b(?:System|Microsoft|DumpMiner)\.\s+[A-Z]/u;
+
+/**
+ * Checks that the names Chrome gives assistive technology keep .NET names whole. Playwright computes names on its own and
+ * does not read a line break into them, so this asks Chrome for its accessibility tree.
+ */
+async function expectWholeNames(page: Page): Promise<void> {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+        const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+        const names = nodes.map((node) => {
+            const name: unknown = node.name?.value;
+            return typeof name === 'string' ? name : '';
+        });
+        expect(names.filter((name) => NAME_IN_PIECES.test(name))).toEqual([]);
+    } finally {
+        await cdp.detach();
+    }
 }
 
 export async function expectAccessible(page: Page): Promise<void> {
@@ -103,8 +125,9 @@ export async function analysisEnded(page: Page): Promise<void> {
 export const WIDTHS = [1440, 720, 400];
 
 /**
- * Fails if the page, or an open dialog, is wider than the window and so scrolls sideways, or if a button, a tab or a
- * table cell splits a word over two lines, as a squeezed "Close" or "Version" would. A name that breaks at its dots is
+ * Fails if the page, or an open dialog, is wider than the window and so scrolls sideways, if a button, a tab or a
+ * table cell splits a word over two lines, as a squeezed "Close" or "Version" would, or if the verdict or a heading of the
+ * drawer ends a line inside a .NET name, as in "SendReceiptAsyn / c". A name that breaks at its dots is
  * several words here: Breakable puts each piece in a text node of its own.
  */
 export async function expectNoOverflow(page: Page, state: string): Promise<void> {
@@ -117,31 +140,37 @@ export async function expectNoOverflow(page: Page, state: string): Promise<void>
 
     const split = await page.evaluate(() => {
         const found: string[] = [];
-        for (const element of document.querySelectorAll('button, [role="tab"], th, td')) {
-            if (!(element instanceof HTMLElement) || element.getClientRects().length === 0) {
-                continue;
-            }
-
-            const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-            for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-                // Text the page doesn't show, such as a closed details' content, takes no width, and the browser lays it
-                // out in whatever width is left.
-                if (node.parentElement?.checkVisibility() === false) {
+        // In running text a word may break where text breaks, as after a hyphen, but a .NET name only at the break points
+        // that Breakable gives it, each piece in a text node of its own: a name still whole in one node broke inside a
+        // word, which is what a name wider than the line does without them.
+        const check = (selector: string, words: RegExp) => {
+            for (const element of document.querySelectorAll(selector)) {
+                if (!(element instanceof HTMLElement) || element.getClientRects().length === 0) {
                     continue;
                 }
 
-                for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
-                    const range = document.createRange();
-                    range.setStart(node, word.index);
-                    range.setEnd(node, word.index + word[0].length);
-                    const lines = new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top)));
-                    if (lines.size > 1) {
-                        found.push(`${element.tagName.toLowerCase()}: ${word[0]}`);
+                const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+                for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+                    // Text the page doesn't show, such as a closed details' content, takes no width, and the browser lays it
+                    // out in whatever width is left.
+                    if (node.parentElement?.checkVisibility() === false) {
+                        continue;
+                    }
+
+                    for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
+                        const range = document.createRange();
+                        range.setStart(node, word.index);
+                        range.setEnd(node, word.index + word[0].length);
+                        const lines = new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top)));
+                        if (lines.size > 1 && words.test(word[0])) {
+                            found.push(`${element.tagName.toLowerCase()}: ${word[0]}`);
+                        }
                     }
                 }
             }
-        }
-
+        };
+        check('button, [role="tab"], th, td', /./u);
+        check('.verdict .sentence, [role="dialog"] :is(h2, h3)', /[\w>\]]\.[A-Za-z_]/u);
         return found;
     });
     expect(split, `words split over lines: ${state}`).toEqual([]);

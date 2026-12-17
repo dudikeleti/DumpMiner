@@ -180,9 +180,11 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
     const expert = useExpert();
     const [chosen, setShow] = useKept<string | null>('code.show', null);
     const [mark, setMark] = useState<ILMark | null>(null);
-    // Until the user picks a tab, the method opens on its C#, or on its IL when there is no C# to read.
+    // Until the user picks a tab, the method opens on its C#, or on its IL when there is no C# to read or a profiler gave
+    // it IL of its own, which its C# does not show.
     const decompiled = useAnswer(useExplorer()?.session ?? null, ask.decompile(report.method?.methodDesc ?? address));
-    const show = chosen ?? (decompiled.status === 'done' && decompiled.result.code === null ? 'il' : 'csharp');
+    const profilerIL = profilerGave(report);
+    const show = chosen ?? (profilerIL || (decompiled.status === 'done' && decompiled.result.code === null) ? 'il' : 'csharp');
     const method = report.method;
     if (method === null) {
         return <Incomplete status={report.status === 'complete' ? 'failed' : report.status} reasonCode={report.reasonCode} />;
@@ -204,7 +206,9 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
-            <h3 className="mono code-title">{method.signature}</h3>
+            <h3 className="mono code-title">
+                <Breakable text={method.signature ?? ''} />
+            </h3>
             <dl className="facts">
                 <dt>Module</dt>
                 <dd className="mono">{method.module}</dd>
@@ -214,10 +218,22 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     <>
                         <dt>Native code</dt>
                         <dd>
-                            {plural(hot.sizeBytes, 'byte')} at <span className="mono">{hot.start}</span>
+                            {plural(hot.sizeBytes, 'byte')}
+                            {expert && (
+                                <>
+                                    {' '}
+                                    at <span className="mono">{hot.start}</span>
+                                </>
+                            )}
                             {cold !== undefined && (
                                 <>
-                                    , and {plural(cold.sizeBytes, 'byte')} of rarely run code at <span className="mono">{cold.start}</span>
+                                    , and {plural(cold.sizeBytes, 'byte')} of rarely run code
+                                    {expert && (
+                                        <>
+                                            {' '}
+                                            at <span className="mono">{cold.start}</span>
+                                        </>
+                                    )}
                                 </>
                             )}
                         </dd>
@@ -228,29 +244,47 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                         <dt>The frame</dt>
                         <dd>
                             {call === undefined ? (
-                                <>
-                                    at <span className="mono">{address}</span>
-                                    {at === undefined ? '' : `, ${mappingWords(at)}`}
-                                </>
+                                expert ? (
+                                    <>
+                                        at <span className="mono">{address}</span>
+                                        {at === undefined ? '' : `, ${mappingWords(at, true)}`}
+                                    </>
+                                ) : (
+                                    `${at === undefined ? 'in native code the dump maps to no line of the method' : mappingWords(at, false)}.`
+                                )
                             ) : (
                                 <>
-                                    in the call
+                                    in {callee === null && !expert ? 'a' : 'the'} call
                                     {callee !== null && (
                                         <>
                                             {' '}
                                             to{' '}
-                                            <span className="mono">
-                                                <MemberName name={callee} />
-                                            </span>
+                                            {call.target?.method != null ? (
+                                                <MethodLink method={call.target.method} />
+                                            ) : (
+                                                <span className="mono">
+                                                    <MemberName name={callee} />
+                                                </span>
+                                            )}
                                         </>
                                     )}
-                                    {ilCall !== undefined ? ` at ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}, at{' '}
-                                    <span className="mono nowrap">{call.address}</span> in the native code
-                                    {expert && ilCall !== undefined && at?.kind === 'il' && at.ilOffset !== ilCall.offset
-                                        ? ` for ${ilLabel(at.ilOffset ?? 0)}`
-                                        : ''}
-                                    . The stack records <span className="mono nowrap">{`${address}:`}</span> not where the thread is, but where it goes on once
-                                    the call returns.
+                                    {expert ? (
+                                        <>
+                                            {ilCall !== undefined
+                                                ? ` at ${ilLabel(ilCall.offset)} in the IL`
+                                                : at === undefined
+                                                  ? ''
+                                                  : `, ${mappingWords(at, true)}`}
+                                            , at <span className="mono nowrap">{call.address}</span> in the native code
+                                            {ilCall !== undefined && at?.kind === 'il' && at.ilOffset !== ilCall.offset
+                                                ? ` for ${ilLabel(at.ilOffset ?? 0)}`
+                                                : ''}
+                                            . The stack records <span className="mono nowrap">{`${address}:`}</span> not where the thread is, but where it goes
+                                            on once the call returns.
+                                        </>
+                                    ) : (
+                                        '.'
+                                    )}
                                 </>
                             )}
                         </dd>
@@ -266,6 +300,12 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                 )}
             </dl>
             {report.codeNote !== null && <p className="small banner">{report.codeNote}</p>}
+            {profilerIL && (
+                <p className="small banner">
+                    A profiler gave this method IL of its own while the program ran. The C# is the method as it was built, not what the runtime compiles: the IL
+                    tab shows that.
+                </p>
+            )}
             <Tabs selectedKey={show} onSelectionChange={(key) => setShow(String(key))} className="react-aria-Tabs code-tabs">
                 <TabList aria-label="The method's code" className="react-aria-TabList views">
                     <Tab id="csharp">C#</Tab>
@@ -286,7 +326,7 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                       noIL:
                                           report.ilToNative.length === 0
                                               ? 'the dump keeps no map from the method’s native code to its IL'
-                                              : `the frame is ${at === undefined ? 'outside the code the map covers' : mappingWords(at)}`,
+                                              : `the frame is ${at === undefined ? 'outside the code the map covers' : mappingWords(at, expert)}`,
                                   }
                                 : null
                         }
@@ -326,6 +366,11 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
  * code for the line after the call. A method with no native code has no EH or GC information and nothing to
  * disassemble, and u runs in WinDbg and cdb only.
  */
+/** Whether the runtime compiles IL a profiler gave the method, rather than the IL its module defines, which its C# shows. */
+export function profilerGave(report: MethodReport): boolean {
+    return report.il?.origin === 'profiler' || (report.il?.origin === 'rejit' && report.moduleIL !== null);
+}
+
 export function methodSos(
     methodDesc: string,
     instructionPointer: string | null,
@@ -347,16 +392,19 @@ export function methodSos(
     return notes.length === 0 ? { commands } : { commands, note: notes.join(' ') };
 }
 
-function mappingWords(mapping: ILToNative): string {
+/** Where in a method's code a frame is; outside the expert view, without IL offsets or the names of the code's parts. */
+function mappingWords(mapping: ILToNative, expert: boolean): string {
     switch (mapping.kind) {
         case 'il':
-            return `in the code for ${ilLabel(mapping.ilOffset ?? 0)}`;
+            return expert ? `in the code for ${ilLabel(mapping.ilOffset ?? 0)}` : 'at the place marked in its code below';
         case 'prolog':
-            return 'in the prolog, which sets up the frame';
+            return expert ? 'in the prolog, which sets up the frame' : 'at the method’s start, before its first line runs';
         case 'epilog':
-            return 'in an epilog, which tears the frame down';
+            return expert ? 'in an epilog, which tears the frame down' : 'at the method’s end, as it returns';
         default:
-            return 'in code made for no IL instruction, such as a call to a helper';
+            return expert
+                ? 'in code made for no IL instruction, such as a call to a helper'
+                : 'in code made for no line of the method, such as a call into the runtime';
     }
 }
 
@@ -930,7 +978,9 @@ function TypeCode({ type }: { type: string }) {
 
     return (
         <>
-            <h3 className="mono code-title">{name}</h3>
+            <h3 className="mono code-title">
+                <Breakable text={name} />
+            </h3>
             {bang > 0 && <p className="small mute">In {type.slice(0, bang)}</p>}
             <CSharp target={type} />
         </>
@@ -944,7 +994,9 @@ function TokenCode({ target, module, token }: { target: string; module: string; 
     const methodDesc = item?.method?.methodDesc ?? null;
     return (
         <>
-            <h3 className="mono code-title">{item?.name ?? token}</h3>
+            <h3 className="mono code-title">
+                <Breakable text={item?.name ?? token} />
+            </h3>
             <p className="small mute">
                 In {module}, by its metadata token <span className="mono">{token}</span>.
                 {methodDesc !== null ? (

@@ -72,7 +72,11 @@ public sealed class MethodReportTests
             MetadataReader metadata = pe.GetMetadataReader();
             int rva = metadata.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(method.MetadataToken & 0xFFFFFF)).RelativeVirtualAddress;
             MethodBodyBlock expected = pe.GetMethodBody(rva);
-            MethodIL il = Assert.IsType<MethodIL>(byHandle.IL, exactMatch: true);
+            // A method whose IL a profiler replaced reports the module's IL apart; a ReJIT version without IL of its own
+            // runs the module's.
+            MethodIL runs = Assert.IsType<MethodIL>(byHandle.IL, exactMatch: true);
+            MethodIL il = runs.Origin is MethodILOrigin.Profiler or MethodILOrigin.Rejit ? byHandle.ModuleIL ?? runs : runs;
+            Assert.Equal(runs.Origin is MethodILOrigin.Profiler or MethodILOrigin.Rejit && runs.Address != il.Address, byHandle.ModuleIL is not null);
             Assert.Null(byHandle.ILNote);
 
             compared++;
@@ -271,7 +275,8 @@ public sealed class MethodReportTests
                     continue;
                 }
 
-                (MethodIL? il, string? note) = MethodBodyReader.Read(session, method);
+                // The IL the module defines, also of a method a profiler gave other IL to run.
+                (MethodIL? il, string? note, _) = MethodBodyReader.ReadModule(session, method);
                 if (MethodBodyReader.WhyNoIL(definition) is { } why)
                 {
                     Assert.Null(il);

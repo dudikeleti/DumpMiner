@@ -7,7 +7,8 @@
   "status": "complete",
   "verdict": {
     "kind": "growth",
-    "text": "The static field Shop.Auditing.AuditTrail.Entries kept more and more objects alive over the 3 dumps compared: 6.5 MiB and 12,000 objects more. 2 types grew, 1 of them on its chain; the most, System.Byte[], by 6.0 MiB and 6,000 objects. The chain, each holding the next: System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E \u003E System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E\u002BEntry[] \u003E Shop.Auditing.AuditEntry."
+    "text": "The static field Shop.Auditing.AuditTrail.Entries kept more and more objects alive over the 3 dumps compared: 6.5 MiB and 12,000 objects more. 2 types grew, 1 of them on its chain; the most, System.Byte[], by 6.0 MiB and 6,000 objects. The chain, each holding the next: System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E \u003E System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E\u002BEntry[] \u003E Shop.Auditing.AuditEntry.",
+    "exactText": "The static field Shop.Auditing.AuditTrail.Entries kept more and more objects alive over the 3 dumps compared: 6,857,160 bytes and 12,000 objects more. 2 types grew, 1 of them on its chain; the most, System.Byte[], by 6,288,000 bytes and 6,000 objects. The chain, each holding the next: System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E \u003E System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E\u002BEntry[] \u003E Shop.Auditing.AuditEntry."
   },
   "sameProcess": true,
   "thresholds": {

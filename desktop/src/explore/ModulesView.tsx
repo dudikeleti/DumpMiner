@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
 import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { LoadedModule, ModuleReport } from '../host/protocol';
@@ -9,6 +9,7 @@ import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { PlaceLink } from './links';
 import { MetadataView } from './MetadataView';
+import { ModuleImageView } from './ModuleImageView';
 import { TokenView } from './TokenView';
 import { metadataPlace } from './places';
 import { Domains, RuntimeTypeView } from './RuntimeView';
@@ -133,6 +134,17 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
     const expert = useExpert();
     const [filter, setFilter] = useKept('modules.filter', '');
     const [chosen, setChosen] = useState<LoadedModule | null>(null);
+    // The modules whose file the user opened, by image base: each is read when it is first opened.
+    const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+    const toggle = (imageBase: string): void =>
+        setOpened((current) => {
+            const next = new Set(current);
+            if (!next.delete(imageBase)) {
+                next.add(imageBase);
+            }
+
+            return next;
+        });
     const saveHeading = useRef<HTMLHeadingElement>(null);
     const focused = useRef<HTMLTableRowElement>(null);
     useEffect(() => {
@@ -183,7 +195,7 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                 </p>
             )}
             {shown.length > 0 && (
-                <div className="table-wrap">
+                <div className="table-wrap modules-wrap">
                     <table className="changes explore-table modules">
                         <thead>
                             <tr>
@@ -208,45 +220,61 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                         </thead>
                         <tbody>
                             {shown.map((m) => (
-                                <tr
-                                    key={m.imageBase}
-                                    ref={m.name === focus ? focused : undefined}
-                                    tabIndex={m.name === focus ? -1 : undefined}
-                                    className={m.name === focus ? 'focused' : undefined}
-                                >
-                                    <th scope="row">
-                                        <span className="mono">
-                                            <Breakable text={m.name} />
-                                        </span>
-                                        <span className="small mute mono module-path">
-                                            <Breakable text={m.path ?? 'no path: loaded from bytes'} />
-                                        </span>
-                                        <span className="small module-actions">
-                                            {m.inRuntimeList && <PlaceLink to={metadataPlace(m.name)}>Its types</PlaceLink>}
-                                            <Button
-                                                className="react-aria-Button link"
-                                                onPress={() => {
-                                                    setChosen(m);
-                                                    // The save section is below the list: the next step is there.
-                                                    requestAnimationFrame(() => saveHeading.current?.focus());
-                                                }}
-                                            >
-                                                Save its file
-                                            </Button>
-                                        </span>
-                                    </th>
-                                    <td>
-                                        {kind(m)}
-                                        {expert && !m.inLoaderList && <span className="small mute"> · not in the loader's list</span>}
-                                    </td>
-                                    <td className={expert ? 'num mono small' : 'num'}>{expert ? hex(m.sizeBytes) : bytes(m.sizeBytes)}</td>
-                                    {expert && (
-                                        <>
-                                            <td className="mono small">{m.imageBase}</td>
-                                            <RuntimeCells runtime={m.runtime} />
-                                        </>
+                                <Fragment key={m.imageBase}>
+                                    <tr
+                                        ref={m.name === focus ? focused : undefined}
+                                        tabIndex={m.name === focus ? -1 : undefined}
+                                        className={m.name === focus ? 'focused' : undefined}
+                                    >
+                                        <th scope="row">
+                                            <span className="mono">
+                                                <Breakable text={m.name} />
+                                            </span>
+                                            <span className="small mute mono module-path">
+                                                <Breakable text={m.path ?? 'no path: loaded from bytes'} />
+                                            </span>
+                                            <span className="small module-actions">
+                                                <Button
+                                                    className="react-aria-Button link"
+                                                    aria-expanded={opened.has(m.imageBase)}
+                                                    {...(opened.has(m.imageBase) ? { 'aria-controls': imageRowId(m) } : {})}
+                                                    onPress={() => toggle(m.imageBase)}
+                                                >
+                                                    About its file
+                                                </Button>
+                                                {m.inRuntimeList && <PlaceLink to={metadataPlace(m.name)}>Its types</PlaceLink>}
+                                                <Button
+                                                    className="react-aria-Button link"
+                                                    onPress={() => {
+                                                        setChosen(m);
+                                                        // The save section is below the list: the next step is there.
+                                                        requestAnimationFrame(() => saveHeading.current?.focus());
+                                                    }}
+                                                >
+                                                    Save its file
+                                                </Button>
+                                            </span>
+                                        </th>
+                                        <td>
+                                            {kind(m)}
+                                            {expert && !m.inLoaderList && <span className="small mute"> · not in the loader's list</span>}
+                                        </td>
+                                        <td className={expert ? 'num mono small' : 'num'}>{expert ? hex(m.sizeBytes) : bytes(m.sizeBytes)}</td>
+                                        {expert && (
+                                            <>
+                                                <td className="mono small">{m.imageBase}</td>
+                                                <RuntimeCells runtime={m.runtime} />
+                                            </>
+                                        )}
+                                    </tr>
+                                    {opened.has(m.imageBase) && (
+                                        <tr id={imageRowId(m)} className="module-image-row">
+                                            <td colSpan={expert ? 8 : 3}>
+                                                <ModuleImageView module={m} />
+                                            </td>
+                                        </tr>
                                     )}
-                                </tr>
+                                </Fragment>
                             ))}
                         </tbody>
                     </table>
@@ -274,6 +302,9 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
         </>
     );
 }
+
+/** The id of the row that shows what a module's file says about itself. */
+const imageRowId = (module: LoadedModule): string => `module-image-${module.imageBase}`;
 
 /** What the runtime keeps of a module, as clrmodules -v prints it; blank cells for a module no runtime lists. */
 function RuntimeCells({ runtime }: { runtime: LoadedModule['runtime'] }) {
