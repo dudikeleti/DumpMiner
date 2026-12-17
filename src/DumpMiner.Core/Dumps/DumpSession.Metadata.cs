@@ -40,7 +40,9 @@ public sealed partial class DumpSession
 
             if (RuntimeMetadata.IsWritable(descriptor, ReadWithImages, module.Address) is not { } changed)
             {
-                return (null, null, "The dump does not say whether the runtime changed the module's metadata.");
+                return (null, null, descriptor.TryGetOffset("PEAssembly", "MDImportIsRW", out _)
+                    ? "The dump lacks the runtime's record of whether it changed the module's metadata."
+                    : "The runtime does not describe whether it changed a module's metadata: only .NET 11 and later do.");
             }
 
             if (!changed)
@@ -100,10 +102,18 @@ public sealed partial class DumpSession
             _descriptorFailure = _descriptor is not null ? null
                 : Runtime is null ? "No runtime was opened."
                 : !wide ? "Only the runtime's structures of a 64-bit process are read."
-                : "The dump lacks the runtime's description of its data structures, which .NET 10 and later publish.";
+                : MajorVersion(Runtime.ClrInfo) is { } major and < 11
+                    ? $"Only .NET 11 and later describe where the runtime keeps a module's changed metadata and the IL profilers give its methods, and the dump is of .NET {major}."
+                    : "The dump lacks the runtime's description of its data structures, which .NET 10 and later publish.";
         }
 
         failure = _descriptorFailure;
         return _descriptor;
     }
+
+    // ClrMD reads the file version of a Linux runtime as 0.0; the shared framework folder names the product version.
+    private static int? MajorVersion(ClrInfo clr) =>
+        Version.TryParse(ProductVersion(clr.ModuleInfo.FileName)?.Split('-', 2)[0], out Version? product) ? product.Major
+        : clr.Version is { Major: > 0 } file ? file.Major
+        : null;
 }

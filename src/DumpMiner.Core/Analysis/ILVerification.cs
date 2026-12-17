@@ -70,7 +70,10 @@ internal static class ILVerification
         problems.AddRange(ILStructure.Clauses(il));
         if (unreadTokens.Count > 0)
         {
-            limits.Add($"{Count(unreadTokens.Count, "token")} the module's file lacks ({string.Join(", ", unreadTokens.Take(5))}{(unreadTokens.Count > 5 ? ", ..." : string.Empty)}) were added while the program ran, and the dump's copy of the changed metadata could not be read, so what they name, and what follows from it, was not checked");
+            string tokens = string.Join(", ", unreadTokens.Take(5)) + (unreadTokens.Count > 5 ? ", ..." : string.Empty);
+            limits.Add(unreadTokens.Count == 1
+                ? $"Token {tokens} is past the end of its table in the module's file, as a reference a profiler adds while the program runs is, and the runtime's copy of the module's metadata was not read, so what it names, and what follows from it, was not checked"
+                : $"{Count(unreadTokens.Count, "token")} ({tokens}) are past the end of their tables in the module's file, as references a profiler adds while the program runs are, and the runtime's copy of the module's metadata was not read, so what they name, and what follows from them, was not checked");
         }
 
         if (problems.Any(static p => p.Code is "BodyHeader" or "LocalSignature"))

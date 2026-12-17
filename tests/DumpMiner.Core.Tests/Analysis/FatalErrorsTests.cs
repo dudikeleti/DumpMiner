@@ -135,6 +135,7 @@ public sealed class FatalErrorsTests
 
     [Theory]
     [InlineData(11u, 1, 0xcul, "signal 11 (SIGSEGV, an access to memory it may not touch), accessing address 0xc, near 0, as through a null pointer")]
+    [InlineData(11u, 1, 0x0ul, "signal 11 (SIGSEGV, an access to memory it may not touch), accessing address 0x0, a null pointer")]
     [InlineData(11u, 1, 0xdeadbee8ul, "signal 11 (SIGSEGV, an access to memory it may not touch), accessing address 0xdeadbee8, where no memory is mapped")]
     [InlineData(11u, 2, 0x7f0000001000ul, "signal 11 (SIGSEGV, an access to memory it may not touch), accessing address 0x7f0000001000, which it may not access that way")]
     [InlineData(7u, 1, 0x7f0000001001ul, "signal 7 (SIGBUS, an access to memory that cannot be used as asked), accessing address 0x7f0000001001, which is not aligned as the instruction needs")]

@@ -127,6 +127,7 @@ public sealed class GroundingContextTests
     private static readonly CaughtBy Caught = new()
     {
         Method = "Shop.Ledger.TryTransfer",
+        MethodDesc = "0x7f5a0c3b1f28",
         CatchType = "System.InvalidOperationException",
         PassedAt = 0x12,
         TryOffset = 0x10,
@@ -189,7 +190,7 @@ public sealed class GroundingContextTests
             "method", "module", "name", "nativeMethod", "notChecked", "offset", "operationName", "origin", "os", "osThreadId", "outcome", "owner",
             "parentSpanId", "problem", "problems", "reasonCode", "recursion", "recursionSource", "relation", "returnAddresses", "role", "root", "ruleId",
             "rules", "runtimes", "severity", "signal", "signalCode", "sizeBytes",
-            "spanId", "startTime", "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
+            "spanId", "startTime", "status", "steps", "subjects", "symbolFrom", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
             "unit", "unverifiable", "value", "verdict", "version", "waiters", "waitsAt",
         ];
         AnalysisReport sample = SampleReport.WithFailFast();

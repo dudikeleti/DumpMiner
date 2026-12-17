@@ -95,6 +95,14 @@ internal static class ModuleImageReader
             allNotes.Add("The header's ImageBase is the address the image is loaded at. Windows writes that address into the header of an image it relocates, so it may not be the address the file prefers.");
         }
 
+        // 64-bit .NET Framework loads a 32-bit IL-only assembly by rewriting its optional header to PE32+; the machine and
+        // the import tables stay 32-bit.
+        bool converted = pe.Magic == PEMagic.PE32Plus && headers.CoffHeader.Machine == Machine.I386;
+        if (converted && source == ModuleFileSource.Dump)
+        {
+            allNotes.Add("The headers are PE32+ for an I386 machine: 64-bit .NET Framework rewrote the PE32 headers of this IL-only assembly when it loaded it. The file on disk is PE32.");
+        }
+
         return new ModuleImageInfo
         {
             ImageBase = Hex.Address(imageBase),
@@ -116,7 +124,7 @@ internal static class ModuleImageReader
             Assembly = metadata?.Assembly,
             Debug = debug,
             Signature = pe.CertificateTableDirectory.Size > 0 ? ReadSignature(read, imageBase, used, pe.CertificateTableDirectory, headers) : null,
-            Imports = pe.ImportTableDirectory.Size > 0 ? view.Part(ImagePart.Imports, () => ReadImports(view, pe.ImportTableDirectory, pe.Magic == PEMagic.PE32Plus)) : null,
+            Imports = pe.ImportTableDirectory.Size > 0 ? view.Part(ImagePart.Imports, () => ReadImports(view, pe.ImportTableDirectory, pe.Magic == PEMagic.PE32Plus && !converted)) : null,
             Exports = exports,
             Version = pe.ResourceTableDirectory.Size > 0 ? view.Part(ImagePart.VersionResource, () => ReadVersion(view, pe.ResourceTableDirectory)) : null,
         };

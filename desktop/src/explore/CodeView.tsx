@@ -180,9 +180,11 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
     const expert = useExpert();
     const [chosen, setShow] = useKept<string | null>('code.show', null);
     const [mark, setMark] = useState<ILMark | null>(null);
-    // Until the user picks a tab, the method opens on its C#, or on its IL when there is no C# to read.
+    // Until the user picks a tab, the method opens on its C#, or on its IL when there is no C# to read or a profiler gave
+    // it IL of its own, which its C# does not show.
     const decompiled = useAnswer(useExplorer()?.session ?? null, ask.decompile(report.method?.methodDesc ?? address));
-    const show = chosen ?? (decompiled.status === 'done' && decompiled.result.code === null ? 'il' : 'csharp');
+    const profilerIL = profilerGave(report);
+    const show = chosen ?? (profilerIL || (decompiled.status === 'done' && decompiled.result.code === null) ? 'il' : 'csharp');
     const method = report.method;
     if (method === null) {
         return <Incomplete status={report.status === 'complete' ? 'failed' : report.status} reasonCode={report.reasonCode} />;
@@ -257,9 +259,13 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                         <>
                                             {' '}
                                             to{' '}
-                                            <span className="mono">
-                                                <MemberName name={callee} />
-                                            </span>
+                                            {call.target?.method != null ? (
+                                                <MethodLink method={call.target.method} />
+                                            ) : (
+                                                <span className="mono">
+                                                    <MemberName name={callee} />
+                                                </span>
+                                            )}
                                         </>
                                     )}
                                     {expert ? (
@@ -294,6 +300,12 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                 )}
             </dl>
             {report.codeNote !== null && <p className="small banner">{report.codeNote}</p>}
+            {profilerIL && (
+                <p className="small banner">
+                    A profiler gave this method IL of its own while the program ran. The C# is the method as it was built, not what the runtime compiles: the IL
+                    tab shows that.
+                </p>
+            )}
             <Tabs selectedKey={show} onSelectionChange={(key) => setShow(String(key))} className="react-aria-Tabs code-tabs">
                 <TabList aria-label="The method's code" className="react-aria-TabList views">
                     <Tab id="csharp">C#</Tab>
@@ -354,6 +366,11 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
  * code for the line after the call. A method with no native code has no EH or GC information and nothing to
  * disassemble, and u runs in WinDbg and cdb only.
  */
+/** Whether the runtime compiles IL a profiler gave the method, rather than the IL its module defines, which its C# shows. */
+export function profilerGave(report: MethodReport): boolean {
+    return report.il?.origin === 'profiler' || (report.il?.origin === 'rejit' && report.moduleIL !== null);
+}
+
 export function methodSos(
     methodDesc: string,
     instructionPointer: string | null,
