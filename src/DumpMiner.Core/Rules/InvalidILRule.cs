@@ -150,7 +150,7 @@ internal sealed class InvalidILRule : IRule
         }
 
         return new RuledOut(examined.Count == 0
-            ? "No thread holds, and the heap has no, exception the runtime throws when it cannot compile a method, no thread runs IL a profiler gave a method that is not type-safe, and no IL a profiler gave a method that the dump lists fails or is not type-safe."
+            ? "No thread holds an InvalidProgramException or another exception the runtime throws for IL it cannot compile, and none is on the heap. No thread runs IL that a profiler gave and that is not type-safe. Of the bodies a profiler gave methods that the dump lists, none fails or is not type-safe."
             : $"The check of the IL found no problem that explains {string.Join("; ", examined.Distinct(StringComparer.Ordinal).Take(3))}{(examined.Count > 3 ? "; ..." : string.Empty)}, and those methods run their module's IL, so code may have thrown them itself.");
     }
 

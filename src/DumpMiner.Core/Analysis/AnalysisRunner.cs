@@ -147,8 +147,8 @@ public sealed class AnalysisRunner
     {
         using var deadline = new AnalysisDeadline(options.TimeLimit, _time, cancellationToken);
         using AnalysisState? state = session.Runtime is not { } runtime ? null
-            : heap is null ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap, Session = session }
-            : new AnalysisState(session.Summary, runtime, heap, deadline.Token) { MemoryMap = session.MemoryMap, Session = session };
+            : heap is null ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap, Session = session, MaxCost = options.MaxCost }
+            : new AnalysisState(session.Summary, runtime, heap, deadline.Token) { MemoryMap = session.MemoryMap, Session = session, MaxCost = options.MaxCost };
         foreach (AnalysisUpdate update in Execute(session.Summary, state, options, _time.GetTimestamp(), openMs: 0, deadline))
         {
             yield return update;
@@ -203,7 +203,7 @@ public sealed class AnalysisRunner
         double openMs = Elapsed(started);
         yield return new DumpOpened(session.Summary);
 
-        using AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap, Session = session } : null;
+        using AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap, Session = session, MaxCost = options.MaxCost } : null;
         foreach (AnalysisUpdate update in Execute(session.Summary, state, options, started, openMs, deadline))
         {
             yield return update;
@@ -238,12 +238,18 @@ public sealed class AnalysisRunner
 
             (run, links) = result.Value switch
             {
-                Detected detected => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Found, detected.Note) with { FindingIds = [.. detected.Findings.Select(f => f.Id), .. detected.ReportedBy] }, detected.Links),
+                Detected detected => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Found, detected.Note, exactMessage: detected.ExactNote) with { FindingIds = [.. detected.Findings.Select(f => f.Id), .. detected.ReportedBy] }, detected.Links),
                 RuledOut ruledOut when state.HeapState.Shortfall(descriptor.HeapAccess) is { } code =>
-                    (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, $"{ruledOut.Reason} This does not rule the problem out, because {state.HeapState.Explain(code)}.", code) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
-                RuledOut ruledOut => (AnalysisRecorder.Entry(descriptor, RuleOutcome.RuledOut, ruledOut.Reason) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
+                    (AnalysisRecorder.Entry(
+                        descriptor,
+                        RuleOutcome.Inconclusive,
+                        $"{ruledOut.Reason} This does not rule the problem out, because {state.HeapState.Explain(code)}.",
+                        code,
+                        ruledOut.ExactReason is { } exact ? $"{exact} This does not rule the problem out, because {state.HeapState.Explain(code)}." : null) with
+                    { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
+                RuledOut ruledOut => (AnalysisRecorder.Entry(descriptor, RuleOutcome.RuledOut, ruledOut.Reason, exactMessage: ruledOut.ExactReason) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
                 NotApplicable notApplicable => (AnalysisRecorder.Entry(descriptor, RuleOutcome.NotApplicable, notApplicable.Reason), []),
-                Inconclusive inconclusive => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, inconclusive.Reason, inconclusive.Code), []),
+                Inconclusive inconclusive => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, inconclusive.Reason, inconclusive.Code, inconclusive.ExactReason), []),
                 _ => throw new UnreachableException("The validator rejects any other result."),
             };
 

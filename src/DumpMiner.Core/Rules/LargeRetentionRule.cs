@@ -84,6 +84,7 @@ internal sealed class LargeRetentionRule : IRule
         large.AddRange(threadStatics.Values.Where(r => r.Bytes >= threshold));
         List<Finding> findings = [];
         List<string> notes = [];
+        List<string> exactNotes = [];
         List<string> cited = [];
         foreach ((IReadOnlyList<int> nodes, HeapRoot root, long bytes) in large.OrderByDescending(static l => l.Bytes))
         {
@@ -93,6 +94,7 @@ internal sealed class LargeRetentionRule : IRule
             {
                 string through = holdingField == root.Name ? "" : $" through {holdingField}";
                 notes.Add(string.Create(CultureInfo.InvariantCulture, $"{root.Name} keeps {Bytes(bytes)} alive by itself{through}, which {findingId} already reports."));
+                exactNotes.Add(string.Create(CultureInfo.InvariantCulture, $"{root.Name} keeps {ExactBytes(bytes)} alive by itself{through}, which {findingId} already reports."));
                 if (!cited.Contains(findingId))
                 {
                     cited.Add(findingId);
@@ -104,9 +106,10 @@ internal sealed class LargeRetentionRule : IRule
             }
         }
 
+        string NoneLarge(Func<long, string> size) => $"No static field, thread-static field or GC handle keeps {size(threshold)} alive by itself ({SignificantBytesReason(heap.LiveBytes, size: size)}).";
         return findings.Count > 0 || cited.Count > 0
-            ? new Detected(findings) { ReportedBy = cited, Note = cited.Count > 0 ? string.Join(" ", notes) : null }
-            : new RuledOut($"No static field, thread-static field or GC handle keeps {Bytes(threshold)} alive by itself ({SignificantBytesReason(heap.LiveBytes)}).");
+            ? new Detected(findings) { ReportedBy = cited, Note = cited.Count > 0 ? string.Join(" ", notes) : null, ExactNote = cited.Count > 0 ? string.Join(" ", exactNotes) : null }
+            : new RuledOut(NoneLarge(Bytes)) { ExactReason = NoneLarge(ExactBytes) };
     }
 
     // Descends the dominator tree from the root's object, through the field that holds most of the root's memory, down
@@ -184,10 +187,11 @@ internal sealed class LargeRetentionRule : IRule
 
         string pathId = context.AddEvidence(heap.DescribePath(root, holder.Path, rootNodes.Count > 1 ? $"Where {root.Name} keeps its memory on the thread that holds the most" : $"Where {root.Name} keeps its memory"));
         CounterEvidence retained = RetainedBytes(bytes, root.Name, exact: true);
-        string bytesId = context.AddEvidence(retained with { Title = retained.Title + threads });
+        string bytesId = context.AddEvidence(retained with { Title = retained.Title + threads, ExactTitle = retained.ExactTitle + threads });
         string shareId = context.AddEvidence(new CounterEvidence
         {
             Title = $"{share} of the {Bytes(heap.LiveBytes)} live managed heap",
+            ExactTitle = $"{share} of the {ExactBytes(heap.LiveBytes)} live managed heap",
             Name = "share-of-live-heap",
             Value = Percent(bytes, heap.LiveBytes),
             Unit = CounterUnit.Percent,

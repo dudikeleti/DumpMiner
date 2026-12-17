@@ -54,9 +54,10 @@ internal sealed class LohFragmentationRule : IRule
 
         if (loh.FreeBytes * 100 <= loh.Bytes * MinFreePercent || loh.FreeBytes < SignificantBytes(loh.ManagedHeapBytes))
         {
-            return new RuledOut(string.Create(
+            string Reason(Func<long, string> size) => string.Create(
                 CultureInfo.InvariantCulture,
-                $"The large object heap has {Bytes(loh.FreeBytes)} free, {Percent(loh.FreeBytes, loh.Bytes)}% of its {Bytes(loh.Bytes)}; a finding needs more than {MinFreePercent}% and {SignificantBytesReason(loh.ManagedHeapBytes, "managed heap")}."));
+                $"The large object heap has {size(loh.FreeBytes)} free, {Percent(loh.FreeBytes, loh.Bytes)}% of its {size(loh.Bytes)}; a finding needs more than {MinFreePercent}% and {SignificantBytesReason(loh.ManagedHeapBytes, "managed heap", size)}.");
+            return new RuledOut(Reason(Bytes)) { ExactReason = Reason(ExactBytes) };
         }
 
         List<ExceptionEvidence> outOfMemory = [.. context.Runtime.Threads
@@ -69,6 +70,7 @@ internal sealed class LohFragmentationRule : IRule
         string freeId = context.AddEvidence(new CounterEvidence
         {
             Title = $"{Bytes(loh.FreeBytes)} of the {Bytes(loh.Bytes)} large object heap is free",
+            ExactTitle = $"{ExactBytes(loh.FreeBytes)} of the {ExactBytes(loh.Bytes)} large object heap is free",
             Name = "loh-free-bytes",
             Value = loh.FreeBytes,
             Unit = CounterUnit.Bytes,
@@ -83,6 +85,7 @@ internal sealed class LohFragmentationRule : IRule
         string heapShareId = context.AddEvidence(new CounterEvidence
         {
             Title = $"The free space is {Percent(loh.FreeBytes, loh.ManagedHeapBytes)}% of the {Bytes(loh.ManagedHeapBytes)} managed heap",
+            ExactTitle = $"The free space is {Percent(loh.FreeBytes, loh.ManagedHeapBytes)}% of the {ExactBytes(loh.ManagedHeapBytes)} managed heap",
             Name = "share-of-managed-heap",
             Value = Percent(loh.FreeBytes, loh.ManagedHeapBytes),
             Unit = CounterUnit.Percent,
@@ -97,6 +100,7 @@ internal sealed class LohFragmentationRule : IRule
         string largestId = context.AddEvidence(new CounterEvidence
         {
             Title = $"The largest free block is {Bytes(loh.LargestHoleBytes)}; a larger object cannot use any of them",
+            ExactTitle = $"The largest free block is {ExactBytes(loh.LargestHoleBytes)}; a larger object cannot use any of them",
             Name = "largest-loh-hole-bytes",
             Value = loh.LargestHoleBytes,
             Unit = CounterUnit.Bytes,

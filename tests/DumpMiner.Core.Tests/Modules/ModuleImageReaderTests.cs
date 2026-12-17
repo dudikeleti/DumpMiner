@@ -79,8 +79,11 @@ public sealed class ModuleImageReaderTests
         Assert.Equal(image.Imports.Modules.Sum(m => m.Functions), image.Imports.Functions);
         Assert.Contains("DYNAMIC_BASE", image.Headers!.DllCharacteristics);
         Assert.Contains("NX_COMPAT", image.Headers.DllCharacteristics);
+        // FileVersionInfo gives a process not manifested for Windows 10 the version of a system DLL as Windows 8's, 6.2;
+        // the file holds the version of the system, which .NET reports as it is.
         var expected = FileVersionInfo.GetVersionInfo(path);
-        Assert.Equal(new Version(expected.FileMajorPart, expected.FileMinorPart, expected.FileBuildPart, expected.FilePrivatePart).ToString(), image.Version!.FileVersion);
+        Version system = Environment.OSVersion.Version;
+        Assert.Equal(new Version(system.Major, system.Minor, expected.FileBuildPart, expected.FilePrivatePart).ToString(), image.Version!.FileVersion);
         Assert.Equal(expected.CompanyName, Text(image.Version, "CompanyName"));
         Assert.Contains(image.Debug, d => d.Pdb is { Portable: false } pdb && pdb.Path.EndsWith("kernel32.pdb", StringComparison.OrdinalIgnoreCase));
     }

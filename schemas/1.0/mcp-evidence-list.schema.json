@@ -275,6 +275,10 @@
                     "description": "The method that holds the clause.",
                     "type": "string"
                   },
+                  "methodDesc": {
+                    "description": "The runtime's descriptor of Method, in hex, which SOS's dumpil and ehinfo take.",
+                    "type": "string"
+                  },
                   "catchType": {
                     "description": "The full name of the type the clause catches: the exception's type or a base type of it.",
                     "type": "string"
@@ -300,7 +304,7 @@
                     "type": "integer"
                   },
                   "runsAt": {
-                    "description": "The offset the thread runs, inside the handler.",
+                    "description": "The offset the thread runs, inside the handler: like PassedAt, where the IL-to-native map starts the statement the thread runs, which can be an instruction before it.",
                     "type": "integer"
                   },
                   "source": {
@@ -361,6 +365,7 @@
                 },
                 "required": [
                   "method",
+                  "methodDesc",
                   "catchType",
                   "passedAt",
                   "tryOffset",
@@ -700,6 +705,13 @@
                 ],
                 "x-dumpminer-open": true
               },
+              "exactTitle": {
+                "description": "The title with each size it states to the byte, as SOS prints sizes, for a viewer that shows sizes so; null when the title states no size.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "objects": {
                 "description": "The objects the counter counts, the first 20 by address; null when it counts no objects or the rule keeps none.",
                 "type": [
@@ -732,6 +744,7 @@
               "name",
               "value",
               "unit",
+              "exactTitle",
               "objects"
             ]
           },
@@ -1335,11 +1348,36 @@
                     ]
                   },
                   "function": {
-                    "description": "The function that holds it, as the module exports it; null when the module exports none that holds the instruction, or no file of the module was read.",
+                    "description": "The function that holds it, from the module's symbol table, debug file, PDB or exports; null when none of them names a function that holds the instruction, or no file of the module was read.",
                     "type": [
                       "string",
                       "null"
                     ]
+                  },
+                  "symbolFrom": {
+                    "description": "Where function's name comes from, as a stack frame's symbolFrom says it; null when function is, and in reports of an earlier version.",
+                    "oneOf": [
+                      {
+                        "const": "exports",
+                        "description": "The functions the module exports for other modules to call, which it keeps in memory."
+                      },
+                      {
+                        "const": "symbol-table",
+                        "description": "The full symbol table of the module's own file, which names its functions that are not exported too."
+                      },
+                      {
+                        "const": "debug-file",
+                        "description": "The separate debug file of the module's build, which keeps the symbol table that was stripped from the module's file: found by its GNU build ID or the name the module's file records, on this machine or in the symbol cache."
+                      },
+                      {
+                        "const": "pdb",
+                        "description": "The module's PDB, the file of debug information that its build wrote for it: the functions its compiler described, with their sizes, or in a PDB stripped of them, as symbol servers publish most, its public symbols."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
                   },
                   "offset": {
                     "description": "The instruction's offset in function, or in the module when function is null; null when module is.",
@@ -1357,6 +1395,7 @@
                   "address",
                   "module",
                   "function",
+                  "symbolFrom",
                   "offset",
                   "inRuntime"
                 ]

@@ -275,7 +275,8 @@ public sealed class MethodReportTests
                     continue;
                 }
 
-                (MethodIL? il, string? note) = MethodBodyReader.Read(session, method);
+                // The IL the module defines, also of a method a profiler gave other IL to run.
+                (MethodIL? il, string? note, _) = MethodBodyReader.ReadModule(session, method);
                 if (MethodBodyReader.WhyNoIL(definition) is { } why)
                 {
                     Assert.Null(il);

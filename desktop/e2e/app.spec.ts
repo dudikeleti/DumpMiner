@@ -35,9 +35,16 @@ interface CliReport {
     dump: { entryAssembly: string | null; capturedAt: string | null };
     status: string;
     verdict: { kind: string; text: string };
-    rules: { ruleId: string; outcome: string; reasonCode?: string | null; message: string | null; findingIds: string[] }[];
-    findings: { id: string; ruleId: string; role: string; message: { text: string }; doubt?: string | null }[];
+    rules: { ruleId: string; outcome: string; reasonCode?: string | null; message: string | null; exactMessage?: string | null; findingIds: string[] }[];
+    findings: {
+        id: string;
+        ruleId: string;
+        role: string;
+        message: { text: string; arguments: { text: string; evidenceId: string | null }[] };
+        doubt?: string | null;
+    }[];
     links: { from: string; to: string; relation: string }[];
+    evidence: Record<string, { kind: string; title: string; unit?: string; value?: number; exactTitle?: string | null }>;
 }
 
 /** The command-line tool's report on the same dump, which the page must show. */
@@ -1147,6 +1154,11 @@ test.describe('on the corpus', () => {
         await expect(settings.getByRole('status')).toContainText('Model: qwen3.5:9b, the one DumpMiner uses unless you choose another.');
         await expect(settings).toContainText('Where the model runs');
         await expect(settings).toContainText('Experimental');
+        // How often the model was right: the model, the day, and one line for each measure.
+        await settings.getByRole('button', { name: /How often it is right/ }).click();
+        await expect(settings).toContainText(/How often qwen3\.5:9b was right on DumpMiner's own test dumps, measured on \d{1,2} \w+ \d{4}:/);
+        await expect(settings.locator('.measured li')).toHaveCount(3);
+        await expect(settings).toContainText('The verdict and the findings always come from the checks, never from the model.');
         await expect(page.getByRole('button', { name: 'AI help: not answering', includeHidden: true })).toBeAttached();
         await expectAccessible(page);
 
@@ -1212,6 +1224,39 @@ test.describe('on the corpus', () => {
         await expect(page.locator('.checks li[data-rule="DM0102"] .found-text')).toHaveText([
             (root?.message ?? '').replace(`which ${leak?.id} `, 'which the check “Event subscribers kept alive only by the event” '),
         ]);
+
+        // The expert view says each size of the finding to the byte, as SOS prints sizes, wherever the page repeats it.
+        const exactSentence = (leak?.message.arguments ?? []).reduce((text, argument) => {
+            const cited = argument.evidenceId === null ? undefined : expected.evidence[argument.evidenceId];
+            return cited?.kind === 'counter' && cited.unit === 'bytes'
+                ? text.replace(argument.text, `${(cited.value ?? 0).toLocaleString('en-US')}\u00a0bytes`)
+                : text;
+        }, leak?.message.text ?? '');
+        const kept = Object.values(expected.evidence).find((e) => e.kind === 'counter' && e.unit === 'bytes' && e.exactTitle != null);
+        expect(exactSentence).not.toBe(leak?.message.text);
+        expect(kept?.exactTitle).toMatch(/\d{1,3}(,\d{3})+ bytes/);
+        const expertView = page.getByRole('button', { name: 'Expert view' });
+        await expertView.click();
+        await expect(page.locator('p.sentence')).toContainText(exactSentence);
+        await expect(page.locator('.checks li[data-rule="DM0100"] .found-text')).toHaveText([exactSentence]);
+        expect(root?.exactMessage).toMatch(/\d{1,3}(,\d{3})+ bytes/);
+        await expect(page.locator('.checks li[data-rule="DM0102"] .found-text')).toHaveText([
+            (root?.exactMessage ?? '').replace(`which ${leak?.id} `, 'which the check “Event subscribers kept alive only by the event” '),
+        ]);
+        const reason = expected.rules.find((r) => r.outcome === 'ruled-out' && r.exactMessage != null);
+        const ruledOut = page.locator('section[aria-labelledby="ruled-out"]');
+        await ruledOut.getByRole('button', { name: /^Show \d+ more$/ }).click();
+        await expect(ruledOut).toContainText(reason?.exactMessage ?? 'a ruled-out reason that states a size');
+        await ruledOut.getByRole('button', { name: 'Show fewer' }).click();
+        await page
+            .getByRole('button', { name: /^Show the evidence/ })
+            .first()
+            .click();
+        const rest = page.getByRole('dialog').locator('.rest-of-finding');
+        await expect(rest).toContainText(`${kept?.exactTitle ?? ''}.`);
+        await expect(rest).not.toContainText('MiB');
+        await page.keyboard.press('Escape');
+        await expertView.click();
     });
 
     test('dictionary-cache.net11.0: the memory view shows where the memory goes and what keeps it, as the command-line tool does', async ({ page }) => {
@@ -1249,7 +1294,7 @@ test.describe('on the corpus', () => {
         await native.click();
         await expect(native).toHaveAttribute('aria-expanded', 'true');
         await expect(stored.locator(`#${(await native.getAttribute('aria-controls')) ?? ''}`)).toContainText(
-            'What is left of the committed memory once every category above took its part.',
+            "What is left of the committed memory once every other category, in the legend's order, took its part.",
         );
         const heap = stored.getByRole('button', { name: '.NET objects (the managed heap)', exact: true });
         await heap.click();

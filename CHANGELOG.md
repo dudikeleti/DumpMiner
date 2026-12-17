@@ -26,6 +26,12 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   version resource. Parts the dump lacks are read from a file of the same
   build, and the report says which file. The Plain view tells it in sentences;
   the Expert view lists every field as the file stores it.
+- AI help's note on how often it is right names the model it measured, the
+  day, and three lines: with the checks' results; on its own, with how often it
+  named a wrong problem; and false alarms. "Compare the measured models" opens a
+  table of every measured model on the same 37 corpus dumps, strongest first,
+  each score with its 95% range: `qwen3.5:9b` on Ollama and four models of the
+  OpenAI API. On a narrow window each model's scores go under its name.
 - The expert view and the JSON of `object` show each field as `dumpobj` does:
   the name as metadata stores it (`<Name>k__BackingField`), the declared type
   of a reference, the declared type's method table and the field's token; GC
@@ -37,7 +43,9 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
 - The JSON of `object` gives an array's element method table and where each
   struct element is held, as `dumparray` prints them, and the expert view offers
   `dumpvc` with them. The JSON of `diff` also gives its verdict with exact byte
-  counts (`exactText`), which the expert view shows.
+  counts (`exactText`), which the expert view shows. A rule's sentences and
+  the titles of its counters give their sizes to the byte too (`exactMessage`,
+  `exactTitle`), so the expert view states every size of the report in one form.
 - An object's memory layout: the JSON of `object` and MCP's `get_object` say
   where each part of the object lies, from the header word in front of it, with
   its bytes (withheld from MCP unless it includes object contents), and the
@@ -58,7 +66,13 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     collection that only grows (DM0101), memory held by one root (DM0102),
     finalization queue backlog (DM0103), fragmented large object heap (DM0104),
     timer leak (DM0105), HttpClient created per use (DM0106).
-  - The process's memory: native memory outside the runtime (DM0200).
+  - The process's memory: native memory outside the runtime (DM0200). Where
+    the dump tells the allocations apart (glibc's own mappings of large
+    `malloc` blocks, Windows allocation bases), it cites the sizes many of
+    them share, names the allocations nothing points into, from a scan of all
+    the memory the dump holds and every thread's registers, as a leak checker
+    does, and names the types of the managed objects that hold pointers to
+    them.
   - Crashes: fatal error (DM0013), a stack overflow, a call to
     `Environment.FailFast` or a crash in native code. A native crash names the
     address the faulting instruction accessed and why it could not (from a

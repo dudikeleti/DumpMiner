@@ -76,9 +76,10 @@ internal sealed class MemoryCacheWithoutLimitRule : IRule
         if (large.Count == 0)
         {
             string unread = unreadable == 0 ? "" : string.Create(CultureInfo.InvariantCulture, $", {Count(unreadable)} unreadable");
-            return new RuledOut(string.Create(
+            string Reason(Func<long, string> size) => string.Create(
                 CultureInfo.InvariantCulture,
-                $"No MemoryCache without a size limit keeps {Bytes(threshold)} alive ({SignificantBytesReason(heap.LiveBytes)}). Live caches: {Count(caches.Count - limited - unreadable)} without a size limit, {Count(limited)} with one{unread}."));
+                $"No MemoryCache without a size limit keeps {size(threshold)} alive ({SignificantBytesReason(heap.LiveBytes, size: size)}). Live caches: {Count(caches.Count - limited - unreadable)} without a size limit, {Count(limited)} with one{unread}.");
+            return new RuledOut(Reason(Bytes)) { ExactReason = Reason(ExactBytes) };
         }
 
         using var holders = new HeapHolders(heap, dominators, cancellationToken);

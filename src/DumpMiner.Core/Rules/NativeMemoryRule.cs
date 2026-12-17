@@ -5,7 +5,10 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using DumpMiner.Memory;
+using Microsoft.Diagnostics.Runtime;
+using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 using static DumpMiner.Rules.HeapFindings;
 
 namespace DumpMiner.Rules;
@@ -18,6 +21,16 @@ internal sealed class NativeMemoryRule : IRule
     // that is most of the private memory, so only the floor keeps it out; DM0200.md gives the measurements.
     internal const ulong MinBytes = 128 * 1024 * 1024;
     internal const int MinPercent = 25;
+
+    // The most of the process's memory read for pointers into native allocations: about a second per few GiB.
+    internal const ulong MaxScanBytes = 32UL << 30;
+
+    // What the finding says about the allocations needs this share of the native memory, so that it names what matters.
+    private const int MinShareOfNative = 10;
+
+    private static readonly CompositeFormat Lost = CompositeFormat.Parse("{0} of native memory, {1} of the process's private memory, belongs to no managed heap, runtime heap, thread stack, image or mapped file; the managed heap is {2}, and the largest block of the native memory is {3} at {4}. Nothing points into {5} of it, {6}: no word of the process's memory outside objects the GC can free, no live stack slot and no register, so the program kept no pointer to free it with.");
+    private static readonly CompositeFormat Held = CompositeFormat.Parse("{0} of native memory, {1} of the process's private memory, belongs to no managed heap, runtime heap, thread stack, image or mapped file; the managed heap is {2}, and the largest block of the native memory is {3} at {4}. Objects of type {5} hold pointers into {6} of it.");
+    private static readonly CompositeFormat LostAndHeld = CompositeFormat.Parse("{0} of native memory, {1} of the process's private memory, belongs to no managed heap, runtime heap, thread stack, image or mapped file; the managed heap is {2}, and the largest block of the native memory is {3} at {4}. Nothing points into {5} of it, {6}: no word of the process's memory outside objects the GC can free, no live stack slot and no register, so the program kept no pointer to free it with. Objects of type {7} hold pointers into {8} of it.");
 
     public RuleDescriptor Descriptor { get; } = new()
     {
@@ -40,6 +53,7 @@ internal sealed class NativeMemoryRule : IRule
             + "One dump cannot tell a leak from a large native cache, so compare it with a later dump. Severity is high "
             + "when it is at least half of the private memory.",
         MessageFormat = CompositeFormat.Parse("{0} of native memory, {1} of the process's private memory, belongs to no managed heap, runtime heap, thread stack, image or mapped file; the managed heap is {2}, and the largest block of the native memory is {3} at {4}."),
+        OtherMessageFormats = [Lost, Held, LostAndHeld],
     };
 
     /// <summary>Whether <paramref name="native"/> bytes of native memory in <paramref name="privateBytes"/> of private memory make a finding.</summary>
@@ -112,22 +126,24 @@ internal sealed class NativeMemoryRule : IRule
         switch (Decide(native, missing, privateBytes))
         {
             case null:
-                return new Inconclusive(OutcomeReason.MemoryNotInDump, string.Create(
+                string Lacks(Func<long, string> size) => string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Nothing else holds {Bytes((long)native)} of {measure} native memory, {share} of the {Bytes((long)privateBytes)} private memory, and the dump lacks {Bytes((long)missing)} more of it; if enough of those pages hold data, they make a finding."));
+                    $"Nothing else holds {size((long)native)} of {measure} native memory, {share} of the {size((long)privateBytes)} private memory, and the dump lacks {size((long)missing)} more of it; if enough of those pages hold data, they make a finding.");
+                return new Inconclusive(OutcomeReason.MemoryNotInDump, Lacks(Bytes)) { ExactReason = Lacks(ExactBytes) };
             case false:
-                string notCounted = missing > 0 ? $", not counting {Bytes((long)missing)} of it that the dump lacks" : "";
                 string evenIf = missing > 0 ? ", even if those pages hold data" : "";
-                return new RuledOut(string.Create(
+                string TooLittle(Func<long, string> size) => string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Nothing else holds {Bytes((long)native)} of {measure} native memory, {share} of the {Bytes((long)privateBytes)} private memory{notCounted}; a finding needs at least {Bytes((long)MinBytes)} and {MinPercent}% of it{evenIf}."));
+                    $"Nothing else holds {size((long)native)} of {measure} native memory, {share} of the {size((long)privateBytes)} private memory{(missing > 0 ? $", not counting {size((long)missing)} of it that the dump lacks" : "")}; a finding needs at least {size((long)MinBytes)} and {MinPercent}% of it{evenIf}.");
+                return new RuledOut(TooLittle(Bytes)) { ExactReason = TooLittle(ExactBytes) };
         }
 
-        string lacking = missing > 0 ? $"; the dump lacks {Bytes((long)missing)} more of it, which may hold data" : "";
+        string Lacking(Func<long, string> size) => missing > 0 ? $"; the dump lacks {size((long)missing)} more of it, which may hold data" : "";
         long managed = (long)(report.Categories.FirstOrDefault(static c => c.Category == MemoryCategory.ManagedHeap)?.Bytes ?? 0);
         string nativeId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"{Bytes((long)native)} of {measure} native memory belongs to no managed heap, runtime heap, thread stack, image or mapped file{lacking}",
+            Title = $"{Bytes((long)native)} of {measure} native memory belongs to no managed heap, runtime heap, thread stack, image or mapped file{Lacking(Bytes)}",
+            ExactTitle = $"{ExactBytes((long)native)} of {measure} native memory belongs to no managed heap, runtime heap, thread stack, image or mapped file{Lacking(ExactBytes)}",
             Name = "unclaimed-native-bytes",
             Value = (long)native,
             Unit = CounterUnit.Bytes,
@@ -135,6 +151,7 @@ internal sealed class NativeMemoryRule : IRule
         string shareId = context.AddEvidence(new CounterEvidence
         {
             Title = $"It is {share} of the {Bytes((long)privateBytes)} private memory",
+            ExactTitle = $"It is {share} of the {ExactBytes((long)privateBytes)} private memory",
             Name = "share-of-private-memory",
             Value = nativeShare.Percent,
             Unit = CounterUnit.Percent,
@@ -142,6 +159,7 @@ internal sealed class NativeMemoryRule : IRule
         string managedId = context.AddEvidence(new CounterEvidence
         {
             Title = $"The managed heap is {Bytes(managed)}",
+            ExactTitle = $"The managed heap is {ExactBytes(managed)}",
             Name = "managed-heap-bytes",
             Value = managed,
             Unit = CounterUnit.Bytes,
@@ -149,26 +167,157 @@ internal sealed class NativeMemoryRule : IRule
         string largestId = context.AddEvidence(new CounterEvidence
         {
             Title = $"The contiguous block with the most of it holds {Bytes((long)largestBytes)}, at {Hex.Address(largest.Start)}",
+            ExactTitle = $"The contiguous block with the most of it holds {ExactBytes((long)largestBytes)}, at {Hex.Address(largest.Start)}",
             Name = "largest-unclaimed-block-bytes",
             Value = (long)largestBytes,
             Unit = CounterUnit.Bytes,
         });
 
+        List<MessageArgument> arguments =
+        [
+            new MessageArgument { Text = Bytes((long)native), EvidenceId = nativeId },
+            new MessageArgument { Text = share, EvidenceId = shareId },
+            new MessageArgument { Text = Bytes(managed), EvidenceId = managedId },
+            new MessageArgument { Text = Bytes((long)largestBytes), EvidenceId = largestId },
+            new MessageArgument { Text = Hex.Address(largest.Start), EvidenceId = largestId },
+        ];
+        List<string> evidenceIds = [nativeId, shareId, managedId, largestId];
+        List<Subject> subjects = [];
+        CompositeFormat? format = null;
+        string doubt = "One dump cannot tell a leak from a native cache that works as intended: compare it with a dump taken later under the same load.";
+        // An unreachable object frees nothing it points to unless its type has a finalizer, which runs before the GC frees
+        // it; any other unreachable object is garbage, and its words count no more than free space does.
+        Func<ClrObject, bool>? holds = context.MayMarkHeap ? o => context.Heap.IsLive(o.Address) || o.Type?.IsFinalizable == true : null;
+        if (context.MemoryMap is { } map && Allocations(context.Runtime, map, blocks, holds, cancellationToken) is { } scan)
+        {
+            ulong floor = native * MinShareOfNative / 100;
+            foreach ((ulong size, int count) in SizeGroups(scan.Allocations, floor))
+            {
+                evidenceIds.Add(context.AddEvidence(new CounterEvidence
+                {
+                    Title = $"{count} allocations of {Bytes((long)size)} each hold {Bytes((long)(size * (ulong)count))} of it",
+                    Name = "native-allocations-of-one-size",
+                    Value = count,
+                    Unit = CounterUnit.Count,
+                }));
+            }
+
+            (ulong lostBytes, int lostCount, string lostText) = LostAllocations(scan);
+            // Memory the scan did not reach can hold a pointer, so only a complete scan says that nothing does.
+            if (scan.Complete && lostBytes > 0 && lostBytes >= floor)
+            {
+                string lostId = context.AddEvidence(new CounterEvidence
+                {
+                    Title = $"Nothing points into {lostCount} of its allocations, {Bytes((long)lostBytes)}: no word of the {Bytes((long)scan.ScannedBytes)} of memory the dump holds outside objects the GC can free, no live stack slot and no register",
+                    Name = "unreferenced-native-bytes",
+                    Value = (long)lostBytes,
+                    Unit = CounterUnit.Bytes,
+                });
+                evidenceIds.Add(lostId);
+                arguments.Add(new MessageArgument { Text = Bytes((long)lostBytes), EvidenceId = lostId });
+                arguments.Add(new MessageArgument { Text = lostText, EvidenceId = lostId });
+                format = Lost;
+                doubt = "Native code can keep a pointer in a form DumpMiner does not read, such as an offset or an encoded value, or in memory the dump lacks: compare with a dump taken later to see whether these allocations stay.";
+            }
+
+            List<(string Type, ulong Bytes, List<ClrObject> Objects)> holders = HolderTypes(scan, floor);
+            foreach ((string type, ulong bytes, List<ClrObject> objects) in holders)
+            {
+                string heldId = context.AddEvidence(new CounterEvidence
+                {
+                    Title = $"{objects.Count}{(objects.Count >= NativeAllocations.MaxHolders ? " or more" : string.Empty)} objects of type {type} hold pointers into {Bytes((long)bytes)} of it",
+                    Name = "native-memory-held-by-type",
+                    Value = objects.Count,
+                    Unit = CounterUnit.Count,
+                    Objects = [.. objects.OrderBy(static o => o.Address).Take(CounterEvidence.MaxObjects).Select(static o => new ObjectRef { Address = Hex.Address(o.Address), Type = o.Type?.Name ?? HeapGraph.UnknownType })],
+                });
+                evidenceIds.Add(heldId);
+                subjects.Add(Subject.Type(type));
+                if (subjects.Count == 1)
+                {
+                    arguments.Add(new MessageArgument { Text = type, EvidenceId = heldId });
+                    arguments.Add(new MessageArgument { Text = Bytes((long)bytes), EvidenceId = heldId });
+                    format = format is null ? Held : LostAndHeld;
+                }
+            }
+        }
+
         Finding finding = context.CreateFinding(
             FindingRole.Cause,
             SeverityOf((long)native, (long)privateBytes),
             Confidence.Medium,
-            arguments:
-            [
-                new MessageArgument { Text = Bytes((long)native), EvidenceId = nativeId },
-                new MessageArgument { Text = share, EvidenceId = shareId },
-                new MessageArgument { Text = Bytes(managed), EvidenceId = managedId },
-                new MessageArgument { Text = Bytes((long)largestBytes), EvidenceId = largestId },
-                new MessageArgument { Text = Hex.Address(largest.Start), EvidenceId = largestId },
-            ],
-            subjects: [],
-            evidenceIds: [nativeId, shareId, managedId, largestId],
-            doubt: "One dump cannot tell a leak from a native cache that works as intended: compare it with a dump taken later under the same load.");
+            arguments: arguments,
+            subjects: subjects,
+            evidenceIds: evidenceIds,
+            messageFormat: format,
+            doubt: doubt);
         return new Detected([finding]);
+    }
+
+    /// <summary>
+    /// The allocations of the native memory and what points into them, a word in a managed object counting only where
+    /// <paramref name="holds"/> says the object holds it; null when the dump cannot tell them apart.
+    /// </summary>
+    internal static NativeAllocationScan? Allocations(ClrRuntime runtime, DumpMemoryMap map, IReadOnlyList<NativeBlock> blocks, Func<ClrObject, bool>? holds, CancellationToken cancellationToken)
+    {
+        DataTarget target = runtime.DataTarget;
+        IDataReader reader = target.DataReader;
+        if (reader.PointerSize != 8)
+        {
+            return null;
+        }
+
+        bool glibc = target.EnumerateModules().Any(static m => Path.GetFileName(m.FileName) == "libc.so.6");
+        List<NativeAllocation> allocations = NativeAllocations.Split(blocks, map, reader.Read, glibc);
+        var threads = new List<(AddressRange, ulong, ulong[])>();
+        byte[] buffer = new byte[ThreadRegisters.ContextSize];
+        foreach (uint id in reader is IThreadReader threadReader ? threadReader.EnumerateOSThreadIds() : [])
+        {
+            if (ThreadRegisters.Read(reader, id, buffer) is var (stackPointer, registers))
+            {
+                threads.Add((map.RegionAt(stackPointer)?.Range ?? default, stackPointer, registers));
+            }
+        }
+
+        return NativeAllocations.Scan(allocations, map.Held, reader.Read, threads, runtime.Heap, holds, MaxScanBytes, cancellationToken);
+    }
+
+    /// <summary>Sizes that two or more allocations share and that hold at least <paramref name="floor"/> bytes, the most bytes first.</summary>
+    internal static IEnumerable<(ulong Size, int Count)> SizeGroups(IReadOnlyList<NativeAllocation> allocations, ulong floor) => allocations
+        .Where(static a => a.Kind != NativeAllocationKind.Block)
+        .GroupBy(static a => a.Range.Length)
+        .Select(static g => (Size: g.Key, Count: g.Count()))
+        .Where(g => g.Count >= 2 && g.Size * (ulong)g.Count >= floor)
+        .OrderByDescending(static g => g.Size * (ulong)g.Count)
+        .Take(3);
+
+    /// <summary>The allocations nothing points into, and how the finding names them, as "64 allocations of 4.0 MiB".</summary>
+    internal static (ulong Bytes, int Count, string Text) LostAllocations(NativeAllocationScan scan)
+    {
+        // Only what an allocator handed out: a block that is not split holds allocations of its own, and other address
+        // space can be the system's, which it reaches in ways the scan does not read.
+        List<NativeAllocation> lost = [.. scan.Allocations.Where((a, i) => a.HandedOut && scan.References[i].Words == 0)];
+        ulong bytes = lost.Aggregate(0UL, static (sum, a) => sum + a.Range.Length);
+        string text = lost.Select(static a => a.Range.Length).Distinct().Count() == 1
+            ? $"{lost.Count} allocation{(lost.Count == 1 ? string.Empty : "s")} of {Bytes((long)lost[0].Range.Length)}"
+            : $"{lost.Count} allocations";
+        return (bytes, lost.Count, text);
+    }
+
+    /// <summary>The types of the live objects that point into allocations holding at least <paramref name="floor"/> bytes, the most bytes first.</summary>
+    internal static List<(string Type, ulong Bytes, List<ClrObject> Objects)> HolderTypes(NativeAllocationScan scan, ulong floor)
+    {
+        var types = new Dictionary<string, (ulong Bytes, List<ClrObject> Objects)>(StringComparer.Ordinal);
+        for (int i = 0; i < scan.Allocations.Count; i++)
+        {
+            foreach (var group in scan.References[i].Holders.GroupBy(static o => o.Type?.Name ?? HeapGraph.UnknownType))
+            {
+                (ulong bytes, List<ClrObject> objects) = types.GetValueOrDefault(group.Key, (0, []));
+                objects.AddRange(group.Where(o => !objects.Contains(o)));
+                types[group.Key] = (bytes + scan.Allocations[i].Range.Length, objects);
+            }
+        }
+
+        return [.. types.Where(t => t.Value.Bytes >= floor).OrderByDescending(static t => t.Value.Bytes).Take(3).Select(static t => (t.Key, t.Value.Bytes, t.Value.Objects))];
     }
 }

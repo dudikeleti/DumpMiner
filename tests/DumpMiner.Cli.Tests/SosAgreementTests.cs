@@ -176,7 +176,9 @@ public sealed partial class SosAgreementTests
         int compared = 0;
         foreach (string block in ModuleBlock().Split(output).Where(b => b.Contains("IsPEImage:       True", StringComparison.Ordinal)))
         {
-            Dictionary<string, string> fields = ModuleField().Matches(block).ToDictionary(m => m.Groups["name"].Value, m => m.Groups["value"].Value.Trim());
+            // PdbInfo comes once for each CodeView entry of the debug directory, which may name more than one PDB.
+            ILookup<string, string> lines = ModuleField().Matches(block).ToLookup(m => m.Groups["name"].Value, m => m.Groups["value"].Value.Trim());
+            Dictionary<string, string> fields = lines.ToDictionary(l => l.Key, l => l.First());
             // A part the dump lacks, with no file of the same build on this machine, is said to be missing, not read.
             if (!images.TryGetValue(Parse(fields["Address"]), out ModuleImageInfo? image) || image.Missing.Count > 0)
             {
@@ -184,17 +186,18 @@ public sealed partial class SosAgreementTests
             }
 
             string where = $"{block.Split('\n')[0].Trim()} ({string.Join(" ", image.Notes)})";
-            if (fields["Version"] != "<none>")
+            if (fields.TryGetValue("Version", out string? version) && version != "<none>")
             {
-                Assert.True(fields["Version"] == image.Version?.FileVersion, $"{where}: modules -v prints version {fields["Version"]}, DumpMiner {image.Version?.FileVersion ?? "none"}.");
+                Assert.True(version == image.Version?.FileVersion, $"{where}: modules -v prints version {version}, DumpMiner {image.Version?.FileVersion ?? "none"}.");
                 compared++;
             }
 
-            if (fields["PdbInfo"] != "<none>")
+            // On Windows dumps modules -v prints no PdbInfo line for some modules; "<none>" says the same.
+            if (lines["PdbInfo"].Any(p => p != "<none>"))
             {
-                PdbReference pdb = image.Debug.First(d => d.Pdb is not null).Pdb!;
-                string expected = $"{pdb.Signature} {pdb.Age}{(pdb.Portable ? " (portable)" : "")} {pdb.Path}";
-                Assert.True(fields["PdbInfo"] == expected, $"{where}: modules -v prints PdbInfo {fields["PdbInfo"]}, DumpMiner {expected}.");
+                string printedPdbs = string.Join(" | ", lines["PdbInfo"]);
+                string expected = string.Join(" | ", image.Debug.Select(d => d.Pdb).OfType<PdbReference>().Select(pdb => $"{pdb.Signature} {pdb.Age}{(pdb.Portable ? " (portable)" : "")} {pdb.Path}"));
+                Assert.True(printedPdbs == expected, $"{where}: modules -v prints PdbInfo {printedPdbs}, DumpMiner {expected}.");
                 compared++;
             }
         }
