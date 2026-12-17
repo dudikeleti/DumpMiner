@@ -147,7 +147,15 @@ function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
                         <th scope="col">Heaps</th>
                         {/* SOS's eeheap -loader calls what the dump holds the heaps' Size, so the span they reserve is named apart. */}
                         <th scope="col">Reserved</th>
-                        <th scope="col">In the dump{expert && <span className="small mute"> (eeheap -loader&apos;s Size)</span>}</th>
+                        <th scope="col">
+                            In the dump
+                            {expert && (
+                                <span className="small mute">
+                                    {' '}
+                                    (<span className="nowrap">eeheap -loader&apos;s</span> Size)
+                                </span>
+                            )}
+                        </th>
                     </tr>
                 </thead>
                 <tbody>
