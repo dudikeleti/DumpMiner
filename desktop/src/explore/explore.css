@@ -809,6 +809,7 @@ table.changes.layout-bits {
 
 .layout-cells .group {
     display: inline-flex;
+    gap: 1px;
     white-space: nowrap;
 }
 
@@ -817,9 +818,18 @@ table.changes.layout-bits {
     text-align: center;
 }
 
+/* A set bit is ink with the page's color in it: no part's fill, so a 1 does not read as a value's byte. */
 .layout-cells .bit.one {
-    background: var(--layout-value);
+    color: var(--layout-bit-set-text);
+    background: var(--layout-bit-set);
     border-radius: 2px;
-    box-shadow: inset 0 0 0 1px var(--edge);
     font-weight: var(--weight-strong);
+}
+
+/* High contrast drops the fill, so a line boxes a set bit. */
+@media (forced-colors: active) {
+    .layout-cells .bit.one {
+        outline: 1px solid CanvasText;
+        outline-offset: -1px;
+    }
 }

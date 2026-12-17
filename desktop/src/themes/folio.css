@@ -124,6 +124,9 @@
     --viz-ramp-5: var(--tone-ramp);
     --layout-value: color-mix(in oklab, var(--tone-chart-3) 48%, var(--tone-page));
     --layout-runtime: color-mix(in oklab, var(--tone-edge) 52%, var(--tone-page));
+    /* A set bit of the header word: ink, which no part of the layout is filled with. */
+    --layout-bit-set: var(--tone-ink);
+    --layout-bit-set-text: var(--tone-page);
     --viz-ramp-edge: var(--tone-ramp);
     --viz-grid: var(--tone-rule);
     --viz-axis: var(--tone-quiet);
