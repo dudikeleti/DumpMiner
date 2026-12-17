@@ -63,12 +63,21 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     `Environment.FailFast` or a crash in native code. A native crash names the
     address the faulting instruction accessed and why it could not (from a
     Linux core's signal information or a minidump's access violation record),
-    and the module and exported function where it faulted, read where the
+    and the module and function where it faulted, read where the
     thread's signal frame or exception dispatch says it was interrupted; it
     says when a crash in the runtime's own code happened during a garbage
     collection, which most often means a damaged managed heap, and quotes the
     message glibc recorded when it aborted, such as for a double free.
     `SIGBUS` counts as a crash.
+- Native frames are named as native debuggers name them: by an ELF module's
+  full symbol table or its separate debug file (found by build ID, by
+  `.gnu_debuglink`, next to the module or in the symbol cache), by a Windows
+  module's PDB (its procedures, or its public symbols), else by the module's
+  exports; `symbolFrom` says which. For a .NET runtime's own ELF modules, the
+  parts of the debug file that name functions (about 2 MB of libcoreclr.so's
+  130 MB) are downloaded from the symbol servers unless `--offline`. C++ names
+  are decoded, as `WKS::gc_heap::mark_object_simple`. AI help hides a native
+  function name that reads as a sentence, as it hides other names from the dump.
 - The analysis report: a verdict, findings with their severity, confidence and
   links to the evidence (threads, stacks, objects, GC roots), and the outcome of
   every rule, with the problems ruled out and the checks that could not decide.

@@ -278,6 +278,7 @@ function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: Stac
                 </span>
             )}
             {expert && frame.foundBy !== null && <span className="small mute">, {foundByWords(frame.foundBy)}</span>}
+            {expert && frame.symbolFrom !== null && <span className="small mute">, {symbolFromWords(frame.symbolFrom)}</span>}
             {where !== '' && <div className="small">{where}</div>}
             {frame.unwindNote !== null && <div className="small">{unwindNoteWords(frame.unwindNote)}</div>}
             <FrameVariables frame={frame} open={user} />
@@ -363,7 +364,11 @@ type UnwindNote = NonNullable<StackFrame['unwindNote']>;
 export function nativeWords(frame: StackFrame): string {
     return [
         ', native code',
-        frame.symbolIsExact === false ? ', named by the nearest function its module exports before it' : '',
+        frame.symbolIsExact === false
+            ? frame.symbolFrom === 'pdb'
+                ? ', named by the nearest function its PDB names before it'
+                : ', named by the nearest function its module exports before it'
+            : '',
         frame.foundBy === 'interrupted-context' ? ', where the thread was interrupted, as by a signal or an exception' : '',
     ].join('');
 }
@@ -379,6 +384,20 @@ const FOUND_BY: Record<NativeFrameSource, string> = {
 /** How a native frame was found, for the expert view; a value from a newer engine gets a plain phrase. */
 export function foundByWords(source: string): string {
     return Object.hasOwn(FOUND_BY, source) ? FOUND_BY[source as NativeFrameSource] : 'found by native unwinding';
+}
+
+type NativeSymbolSource = NonNullable<StackFrame['symbolFrom']>;
+
+const SYMBOL_FROM: Record<NativeSymbolSource, string> = {
+    exports: 'named by the functions its module exports',
+    'symbol-table': 'named by its module’s symbol table',
+    'debug-file': 'named by its module’s debug file',
+    pdb: 'named by its module’s PDB',
+};
+
+/** Where a native frame's function name comes from, for the expert view; a value from a newer engine gets a plain phrase. */
+export function symbolFromWords(source: string): string {
+    return Object.hasOwn(SYMBOL_FROM, source) ? SYMBOL_FROM[source as NativeSymbolSource] : 'named by its module’s symbols';
 }
 
 const UNWIND_NOTES: Record<UnwindNote, string> = {

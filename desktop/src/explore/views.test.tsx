@@ -88,6 +88,7 @@ import {
     rootsNoteWords,
     sourceNotes,
     Stack,
+    symbolFromWords,
     unwindNoteWords,
     whereWords,
 } from './StackView';
@@ -412,6 +413,11 @@ describe('ThreadsView', () => {
         );
         expect(unwindNoteWords('from-a-newer-engine')).toBe('The native frames past this one are not shown: native unwinding could not go on.');
         expect(foundByWords('from-a-newer-engine')).toBe('found by native unwinding');
+        expect(nativeWords({ ...native, symbolIsExact: false, symbolFrom: 'pdb' })).toBe(
+            ', native code, named by the nearest function its PDB names before it',
+        );
+        expect(symbolFromWords('debug-file')).toBe('named by its module’s debug file');
+        expect(symbolFromWords('from-a-newer-engine')).toBe('named by its module’s symbols');
         expect(nativeFramesNoteWords('unsupported-platform')).toContain('DumpMiner unwinds native code on x64 Windows and Linux dumps only');
         expect(nativeFramesNoteWords('from-a-newer-engine')).toBe('Native frames are not shown.');
     });
