@@ -389,7 +389,9 @@ describe('ThreadsView', () => {
         const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
         const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
         const plain = text(<ThreadsView thread={5} />);
-        expect(plain).toContain('A native frame names its module and, where the module exports it, its function; names from debug symbols are not read.');
+        expect(plain).toContain(
+            'A native frame names its module and the function that holds it, from the module’s symbol table, debug file, PDB or exports; each frame says which in the Expert view.',
+        );
         expect(plain).not.toContain('libc.so.6!pthread_cond_wait+0x20d');
         setExpert(true);
         const expert = text(<ThreadsView thread={5} />);
@@ -649,7 +651,7 @@ describe('ThreadsView', () => {
         const { text } = await explorer([]);
         const shown = text(<Stack report={report} onAll={vi.fn()} />);
         expect(shown).toContain(
-            'OS thread 0x6d2. The runtime has no record of this thread, so it never ran .NET code and has no .NET stack: it is a thread of native code, such as one the runtime or a native library started. A native frame names its module and, where the module exports it, its function; names from debug symbols are not read.',
+            'OS thread 0x6d2. The runtime has no record of this thread, so it never ran .NET code and has no .NET stack: it is a thread of native code, such as one the runtime or a native library started. A native frame names its module and the function that holds it, from the module’s symbol table, debug file, PDB or exports; each frame says which in the Expert view.',
         );
         expect(shown).not.toContain('Each frame says where it is');
         expect(shown).toContain('libc.so.6!pthread_cond_wait+0x20d');
