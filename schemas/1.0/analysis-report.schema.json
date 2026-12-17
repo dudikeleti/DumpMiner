@@ -1403,6 +1403,36 @@
                     "type"
                   ]
                 }
+              },
+              "allocations": {
+                "description": "The allocations of native memory the counter counts, the first 20 by address; null when it counts no allocations.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "description": "An allocation of native memory, as the allocator that made it laid it out.",
+                  "type": "object",
+                  "properties": {
+                    "start": {
+                      "description": "Where the allocation starts, with the allocator's header for it, such as glibc's chunk header.",
+                      "type": "string"
+                    },
+                    "address": {
+                      "description": "The address the allocator handed out to the program, past its header: what the program got from malloc or HeapAlloc and frees it with. The same as Start for address space with no header.",
+                      "type": "string"
+                    },
+                    "sizeBytes": {
+                      "description": "The bytes the allocation spans from Start, as the allocator mapped or committed them.",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "start",
+                    "address",
+                    "sizeBytes"
+                  ]
+                }
               }
             },
             "required": [
@@ -1412,7 +1442,8 @@
               "value",
               "unit",
               "exactTitle",
-              "objects"
+              "objects",
+              "allocations"
             ]
           },
           {

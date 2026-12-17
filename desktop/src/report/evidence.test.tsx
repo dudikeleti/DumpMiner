@@ -362,6 +362,40 @@ describe('a counter of objects', () => {
         expect(memory).toContain('maddress runs in WinDbg and cdb, not in dotnet-dump.');
     });
 
+    it('lists the native allocations it counts, each opening the memory from its header, and reads the first with db and dq', () => {
+        const allocation = (start: number) => ({
+            start: `0x${start.toString(16)}`,
+            address: `0x${(start + 0x10).toString(16)}`,
+            sizeBytes: 4_198_400,
+        });
+        const lost = {
+            ...base,
+            title: 'Nothing points to the start of 64 of its allocations, 256.3 MiB',
+            name: 'unreferenced-native-bytes',
+            value: 268_697_600,
+            unit: 'bytes',
+            objects: null,
+            allocations: Array.from({ length: 20 }, (_, i) => allocation(0x7f3d00000000 + i * 0x401000)),
+        } as typeof base;
+        expect(hasBody(lost)).toBe(true);
+        const plain = textOf(renderToStaticMarkup(<EvidenceBody evidence={lost} />));
+        expect(plain).toContain(
+            "The first 20 by address, each at the address the program got from the allocator. Each opens the memory from the allocator's header in front of it.",
+        );
+        expect(plain).toContain('0x7f3d00000010 4.0\u00a0MiB');
+        setExpert(true);
+        const expert = textOf(renderToStaticMarkup(<EvidenceBody evidence={lost} />));
+        expect(expert).toContain('0x7f3d00000010 4,198,400\u00a0bytes, from 0x7f3d00000000');
+        expect(expert).toContain('db -c 64 0x7f3d00000010dq -c 2 0x7f3d00000000');
+        expect(expert).toContain('WinDbg and cdb take db <address> L40');
+        expect(expert).not.toContain('maddress');
+        // A counter of allocations counts them all, so it says how many it leaves out.
+        const sized = { ...lost, name: 'native-allocations-of-one-size', unit: 'count', value: 64 } as typeof base;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={sized} />))).toContain('The first 20 of the 64 by address');
+        const two = { ...sized, value: 2, allocations: lost.allocations?.slice(0, 2) ?? null } as typeof base;
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={two} />))).toContain('All 2, each at the address');
+    });
+
     it('leads exceptions to the exceptions on the heap, live or dropped as dumpexceptions takes them, and threads with one stack to the stacks', () => {
         setExpert(true);
         const read = (name: string) => textOf(renderToStaticMarkup(<EvidenceBody evidence={{ ...base, name, objects: null }} />));

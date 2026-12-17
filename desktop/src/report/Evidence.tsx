@@ -416,14 +416,19 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
 }
 
 /** A counter that is only its value, which the rest of a finding gives as one line. */
-const isLine = (evidence: Evidence): boolean => evidence.kind === 'counter' && (evidence.objects?.length ?? 0) === 0 && leadOf(evidence) === undefined;
+const isLine = (evidence: Evidence): boolean =>
+    evidence.kind === 'counter' && (evidence.objects?.length ?? 0) === 0 && (evidence.allocations?.length ?? 0) === 0 && leadOf(evidence) === undefined;
 
 /**
  * Whether a piece of evidence has more to show than its title: a counter whose title states its value has not, unless it
- * lists the objects it counts or the explorer lists them.
+ * lists the objects or allocations it counts or the explorer lists them.
  */
 export const hasBody = (evidence: Evidence): boolean =>
-    evidence.kind !== 'counter' || !statesValue(evidence) || (evidence.objects?.length ?? 0) > 0 || leadOf(evidence) !== undefined;
+    evidence.kind !== 'counter' ||
+    !statesValue(evidence) ||
+    (evidence.objects?.length ?? 0) > 0 ||
+    (evidence.allocations?.length ?? 0) > 0 ||
+    leadOf(evidence) !== undefined;
 
 /**
  * Whether a counter's title states its value: the value as a whole, not as part of another number, so that "the last
