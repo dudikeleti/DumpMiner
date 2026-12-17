@@ -166,7 +166,9 @@ internal sealed class UnhandledExceptionRule : IRule
     /// helper raises, such as the <c>OutOfMemoryException</c> of an allocation, is dispatched from the helper's frame
     /// instead, and on Linux and macOS the helper's frame is the innermost one. Before .NET 9, and on .NET Framework,
     /// the runtime dispatches every exception from a helper, so a <c>throw</c> leaves the frame of the throw helper
-    /// innermost. A thread running a catch block has the handler's frames above them.
+    /// innermost. What preparing a method fails with, such as the <c>InvalidProgramException</c> of IL the JIT rejects,
+    /// is raised from the prestub's frame, and the exception's trace starts at the method that frame prepares. A thread
+    /// running a catch block has the handler's frames above them.
     /// </summary>
     private static bool IsAtThrow(ThreadActivity activity)
     {
@@ -185,6 +187,8 @@ internal sealed class UnhandledExceptionRule : IRule
                         return dispatching || RaisedBy(frames.ElementAtOrDefault(i + 1), activity.Thread.CurrentException);
                     case { } name when name.StartsWith("HelperMethodFrame", StringComparison.Ordinal):
                         return RaisedBy(frames.ElementAtOrDefault(i + 1), activity.Thread.CurrentException);
+                    case "PrestubMethodFrame":
+                        return Prepared(frame, activity.Thread.CurrentException) && RaisedBy(frames.ElementAtOrDefault(i + 1), activity.Thread.CurrentException);
                 }
             }
             else if (frame.Method is { Type.Name: "System.Runtime.EH" } method && ClrMapping.IsCoreLibrary(method))
@@ -212,6 +216,12 @@ internal sealed class UnhandledExceptionRule : IRule
         exception is not null &&
         exception.EnumerateExceptionStackTrace().Any(f =>
             f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer == caller.StackPointer && f.Method?.MethodDesc == method.MethodDesc);
+
+    /// <summary>Whether the exception's trace starts at the method that the prestub's frame prepares.</summary>
+    private static bool Prepared(ClrStackFrame prestub, ClrException? exception) =>
+        prestub.Method is { } method &&
+        exception?.EnumerateExceptionStackTrace().FirstOrDefault() is { Method: { } first } &&
+        first.MethodDesc == method.MethodDesc;
 
     private static Finding Report(RuleContext context, ClrThread thread, ExceptionEvidence exception, Confidence confidence, string? crashId)
     {

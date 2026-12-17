@@ -92,6 +92,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `native-waits` | trap: three threads of `RelayServer.AcceptClients` block in `Socket.Accept` on a socket no client connects to; their innermost managed frames are the program's, and .NET does not mark the call as a wait, but they wait in the operating system | live |
 | `finalizer-touched-cache` | Linux only: the static list `ShipmentLog.Records` holds 120,000 shipment records, about 27 MB, that nothing ever trims, and the idle finalizer thread's stack holds the address of the list's array: a finalizer handed it to native code, which keeps it in the thread's native thread-local storage, at the top of its stack. The thread then waits in the runtime with no managed frame, so the garbage collector finds no references on its stack, and the word must not make the array look shared | live |
 | `delegate-kinds` | none (control case: any finding is a false positive); static fields of `RuleBook` hold one delegate of each kind, and the labels give the method each calls, whether it is static, and its target: an instance method of the generic class `PriceRule<String, Object>`; a multicast delegate that calls a lambda that captures nothing, an instance method and a static method; an instance method of another class; lambdas that capture a local variable, a field, and both; the extension method `Enumerable.Take` bound to the sequence it extends; an instance method and a virtual method with no object bound; two compiled expressions, methods emitted at run time, one of which ran once; and a delegate made for a function pointer | live |
+| `profiler-rewritten-il` | a CLR profiler gave methods of `InstrumentedMethods` new IL, with `SetILFunctionBody` when the module loaded and with ReJIT once the program ran them, and some bodies are broken: the JIT rejects seven with `InvalidProgramException` (stack underflow, maximum stack too small, stack not empty at `ret`, a `finally` that overlaps its `try` or ends past the code, a branch into an instruction, and, after ReJIT, `RejitBroken`), one with `BadImageFormatException` (a local signature token past its table), and the type loader two with `TypeLoadException` and `MissingMethodException` (references the profiler added to a type and a method that do not exist); `WrongArgType` passes an `int` as the `this` of `String.get_Length`, which the JIT accepts, and throws `NullReferenceException`; the `InstrumentedWaiter` thread waits inside `ParkedWrongArgType`, whose body makes the same mistake once the wait ends. The program keeps each exception in `CallLog.Failures`, and the module's own IL of every method is valid | live |
+| `profiler-rewritten-il-crash` | the profiler of `profiler-rewritten-il`; the JIT rejects the ReJIT body of `RejitBroken` with `InvalidProgramException` on the `InstrumentedWorker` thread, and nothing catches it | crash dump written by the runtime |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 | `large-cache` | on demand: a least-recently-used cache that never evicts, an index and a linked list over the same items, in a heap of 10 GB or more | live |
 
@@ -113,6 +115,14 @@ async, `efcore-import-in-progress` and `memory-cache-size-limit` are not memory
 growth or a leak, and `report-in-progress`, `regex-scan` and `native-waits` do
 not keep processors busy without end. A rule that fires on them is wrong, and
 the evaluation counts it as a false positive.
+
+The `profiler-rewritten-il` scenarios run with the corpus profiler, a CLR
+profiler written in C without the runtime's headers
+([`Profiler/profiler.c`](DumpMiner.Corpus/Profiler/profiler.c)), which the build
+compiles next to the generator; the labels give each method's token, the body the
+profiler set and where it put it, its ReJIT ID, what the call did, and each token
+the profiler added to the module's metadata. A build without a C compiler leaves
+the profiler out, and then no build hosts the two scenarios.
 
 The UI scenarios give each reason for which DM0006 reports a deadlock as not
 checked a dump of its own, except two that no process shows on demand: a
@@ -158,7 +168,10 @@ and never on .NET Framework or the Windows UI builds.
 ## Generating
 
 Requirements: the .NET SDK from [`global.json`](../global.json) and the .NET 10
-and ASP.NET Core 10 runtimes (the .NET 10 SDK has both).
+and ASP.NET Core 10 runtimes (the .NET 10 SDK has both), and, for the corpus
+profiler, a C compiler: `cc` on Linux and macOS, the C++ build tools of Visual
+Studio on Windows (found with `vswhere`). Without one the build skips the
+profiler with a message, except in CI (`CI=true`), where it fails.
 
 ```shell
 dotnet build corpus/DumpMiner.Corpus -c Release
@@ -167,8 +180,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 140 heap dumps, about 19.5 GB on Linux, a minidump for each of the
-128 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
+full run writes 144 heap dumps, about 19.9 GB on Linux, a minidump for each of the
+130 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
 apps), and 38 series dumps (19 for each .NET build), about 3.6 GB;
 `finalizer-touched-cache` calls the GNU C library, so a build that runs without it,
 on Windows or macOS, writes two heap dumps fewer. On Windows it also writes twelve
