@@ -1,5 +1,5 @@
 import type { AsyncChain, AsyncFrame, AsyncReport, QueuedTimer, ThreadPoolReport, TimerReport } from '../host/protocol';
-import { count, csharpMember, csharpName, plural } from '../report/format';
+import { count, csharpMember, csharpName, NBSP, plural } from '../report/format';
 
 type Callback = NonNullable<QueuedTimer['callback']>;
 type WorkItemKind = ThreadPoolReport['callbacks'][number]['kind'];
@@ -66,11 +66,11 @@ export function duration(ms: number): string {
     ];
     for (const [size, unit] of units) {
         if (ms >= size) {
-            return `${decimal.format(ms / size)} ${unit}`;
+            return `${decimal.format(ms / size)}${NBSP}${unit}`;
         }
     }
 
-    return `${count(ms)} ms`;
+    return `${count(ms)}${NBSP}ms`;
 }
 
 /** The thread pool in one sentence: how much work waits, how many workers are busy, and how far the pool can grow. */

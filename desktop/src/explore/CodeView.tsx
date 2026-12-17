@@ -204,7 +204,9 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
-            <h3 className="mono code-title">{method.signature}</h3>
+            <h3 className="mono code-title">
+                <Breakable text={method.signature ?? ''} />
+            </h3>
             <dl className="facts">
                 <dt>Module</dt>
                 <dd className="mono">{method.module}</dd>
@@ -930,7 +932,9 @@ function TypeCode({ type }: { type: string }) {
 
     return (
         <>
-            <h3 className="mono code-title">{name}</h3>
+            <h3 className="mono code-title">
+                <Breakable text={name} />
+            </h3>
             {bang > 0 && <p className="small mute">In {type.slice(0, bang)}</p>}
             <CSharp target={type} />
         </>
@@ -944,7 +948,9 @@ function TokenCode({ target, module, token }: { target: string; module: string; 
     const methodDesc = item?.method?.methodDesc ?? null;
     return (
         <>
-            <h3 className="mono code-title">{item?.name ?? token}</h3>
+            <h3 className="mono code-title">
+                <Breakable text={item?.name ?? token} />
+            </h3>
             <p className="small mute">
                 In {module}, by its metadata token <span className="mono">{token}</span>.
                 {methodDesc !== null ? (

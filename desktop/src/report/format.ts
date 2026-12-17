@@ -6,6 +6,9 @@ export const count = (value: number): string => integer.format(value);
 
 export const plural = (value: number, one: string, many = `${one}s`): string => `${count(value)} ${value === 1 ? one : many}`;
 
+// Joins a number and its unit, so that a line never ends with a number whose unit starts the next: 91.0 MiB, 45 s.
+export const NBSP = '\u00a0';
+
 export function bytes(value: number): string {
     const units = ['bytes', 'KiB', 'MiB', 'GiB', 'TiB'];
     let unit = 0;
@@ -15,8 +18,11 @@ export function bytes(value: number): string {
         unit++;
     }
 
-    return unit === 0 ? `${count(value)} bytes` : `${scaled.toFixed(1)} ${units[unit] ?? ''}`;
+    return unit === 0 ? exactBytes(value) : `${scaled.toFixed(1)}${NBSP}${units[unit] ?? ''}`;
 }
+
+/** Bytes to the byte, as SOS counts them: 9,368,570 bytes. */
+export const exactBytes = (value: number): string => `${count(value)}${NBSP}bytes`;
 
 /** A size or count in hexadecimal, as SOS prints sizes: 0x3d50. */
 export const hex = (value: number): string => `0x${value.toString(16)}`;
@@ -34,17 +40,19 @@ export function share(part: number, whole: number): string {
     return percent > 99 && percent < 100 ? `${percent.toFixed(1)}%` : `${String(Math.round(percent))}%`;
 }
 
-export const duration = (ms: number): string => (ms < 1000 ? `${String(Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
+export const duration = (ms: number): string => (ms < 1000 ? `${String(Math.round(ms))}${NBSP}ms` : `${(ms / 1000).toFixed(1)}${NBSP}s`);
 
 /** How long something has run, to the second: 45 s, 1 min 12 s, 2 h 5 min. */
 export function elapsed(ms: number): string {
     const seconds = Math.max(0, Math.floor(ms / 1000));
     if (seconds < 60) {
-        return `${String(seconds)} s`;
+        return `${String(seconds)}${NBSP}s`;
     }
 
     const minutes = Math.floor(seconds / 60);
-    return minutes < 60 ? `${String(minutes)} min ${String(seconds % 60)} s` : `${String(Math.floor(minutes / 60))} h ${String(minutes % 60)} min`;
+    return minutes < 60
+        ? `${String(minutes)}${NBSP}min ${String(seconds % 60)}${NBSP}s`
+        : `${String(Math.floor(minutes / 60))}${NBSP}h ${String(minutes % 60)}${NBSP}min`;
 }
 
 const moment = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
