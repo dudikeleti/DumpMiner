@@ -82,6 +82,15 @@ CallTarget.address                       dump-name
 CallTarget.cell                          dump-name
 CallTarget.helper                        dump-name        # the runtime's name of a JIT helper
 CallTarget.throughStub                   generated
+CaughtBy.catchType                       dump-name        # the type the catch clause names in the method's metadata
+CaughtBy.handlerLength                   dump-name        # read from the method's IL
+CaughtBy.handlerOffset                   dump-name        # read from the method's IL
+CaughtBy.method                          dump-name
+CaughtBy.passedAt                        dump-name        # the IL offset of the exception's stack trace frame
+CaughtBy.runsAt                          dump-name        # the IL offset of the thread's frame
+CaughtBy.sourceNote                      generated
+CaughtBy.tryLength                       dump-name        # read from the method's IL
+CaughtBy.tryOffset                       dump-name        # read from the method's IL
 CausalLink.from                          generated
 CausalLink.relation                      generated
 CausalLink.to                            generated

@@ -98,6 +98,17 @@ public sealed partial class AnalysisTests
             Assert.Contains(Subject.Thread(retrier["managedThreadId"]!.GetValue<int>()), caught.Subjects);
             Assert.Contains(Subject.Method(retrier["catchingMethod"]!.GetValue<string>()), caught.Subjects);
             Assert.StartsWith($"Thread {retrier["managedThreadId"]!.GetValue<int>()} was running the catch block in {retrier["catchingMethod"]!.GetValue<string>()} that caught ", caught.Message.Text, StringComparison.Ordinal);
+
+            // The method that caught it opens the exception's evidence, which shows the catch: the clause, where the
+            // exception passed through its try block, and the line of its handler that the thread runs.
+            string exceptionId = Assert.Single(caught.EvidenceIds, id => report.Evidence[id] is ExceptionEvidence);
+            Assert.Equal(exceptionId, caught.Message.Arguments[3].EvidenceId);
+            CaughtBy by = Assert.IsType<CaughtBy>(((ExceptionEvidence)report.Evidence[exceptionId]).CaughtBy);
+            Assert.Equal((retrier["catchingMethod"]!.GetValue<string>(), corpusCase.Facts["exceptionType"]!.GetValue<string>()), (by.Method, by.CatchType));
+            Assert.InRange(by.PassedAt, by.TryOffset, by.TryOffset + by.TryLength - 1);
+            Assert.InRange(by.RunsAt, by.HandlerOffset, by.HandlerOffset + by.HandlerLength - 1);
+            Assert.NotNull(by.Source);
+            Assert.Equal("retry.Wait();", File.ReadLines(RepositoryFiles.SourceOf(by.Source.File)).ElementAt(by.Source.Line - 1).Trim());
         }
 
         if (corpusCase.Scenario != "unhandled-exception")
