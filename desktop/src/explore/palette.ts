@@ -7,6 +7,7 @@ import {
     codePlace,
     comparePlace,
     heapListPlace,
+    insidePlace,
     isAddress,
     memoryPlace,
     metadataPlace,
@@ -224,8 +225,17 @@ type Meaning = WhatIsReport['meanings'][number];
 /** The view that shows what a value is, and the palette's group for it; null when no view shows it. */
 export function meaningPlace(meaning: Meaning): [string, Place | null] {
     switch (meaning.kind) {
-        case 'object-start':
         case 'inside-object':
+            // An address inside an object opens its memory layout at the byte it points to.
+            return [
+                'Object',
+                meaning.objectAddress === null
+                    ? null
+                    : meaning.offset === null
+                      ? objectPlace(meaning.objectAddress)
+                      : insidePlace(meaning.objectAddress, meaning.offset),
+            ];
+        case 'object-start':
         case 'handle':
             return ['Object', meaning.objectAddress === null ? null : objectPlace(meaning.objectAddress)];
         case 'method-table':

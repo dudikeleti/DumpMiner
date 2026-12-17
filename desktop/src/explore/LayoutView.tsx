@@ -13,6 +13,7 @@ import {
     layoutRows,
     littleEndian,
     offsetText,
+    partAt,
     partBytes,
     shownBytes,
     type HeaderBits,
@@ -32,17 +33,18 @@ type Fill = 'runtime' | 'value' | 'reference' | 'padding';
  * How the object lies in memory, byte by byte, from its header word in front of it: a map of its bytes, each part named
  * beside them, and what the part chosen holds, the header word bit by bit.
  */
-export function LayoutView({ report }: { report: Report }) {
+export function LayoutView({ report, at }: { report: Report; at?: number | undefined }) {
     const { layout } = report;
     const expert = useExpert();
     const shown = shownBytes(layout, MAX_BYTES);
     const rows = layoutRows(layout, shown);
-    const [chosen, setChosen] = useState(() =>
-        Math.max(
-            0,
-            layout.parts.findIndex((p) => p.kind === 'header-word'),
-        ),
-    );
+    // The part a reference into the object points to is described first; otherwise the header word.
+    const [chosen, setChosen] = useState(() => {
+        const pointed = at === undefined ? -1 : partAt(layout, at);
+        return Math.max(0, pointed >= 0 ? pointed : layout.parts.findIndex((p) => p.kind === 'header-word'));
+    });
+    // The map's first byte is the header slot's, a pointer in front of the object's address.
+    const mapped = at !== undefined && at + layout.pointerSize >= 0 && at + layout.pointerSize < shown;
     const part = layout.parts[chosen];
     const total = layoutEnd(layout) + layout.pointerSize;
     return (
@@ -51,8 +53,9 @@ export function LayoutView({ report }: { report: Report }) {
             <p className="layout-intro">
                 <Intro report={report} />
             </p>
-            <Legend layout={layout} report={report} />
-            <ByteMap report={report} rows={rows} chosen={chosen} onChoose={setChosen} hex={expert} />
+            {at !== undefined && <Pointed report={report} at={at} mapped={mapped} />}
+            <Legend layout={layout} report={report} pointed={mapped} />
+            <ByteMap report={report} rows={rows} chosen={chosen} onChoose={setChosen} hex={expert} at={at} />
             {shown < total && (
                 <p className="small mute">
                     The map shows the first {count(shown)} of its {count(total)} bytes.
@@ -108,8 +111,65 @@ const FILL_WORDS: Readonly<Record<Fill, string>> = {
     padding: 'Padding',
 };
 
-/** The fills the map uses, named, and the line under a struct's fields where the object holds one. */
-function Legend({ layout, report }: { layout: ObjectLayout; report: Report }) {
+/**
+ * Where a reference into the object points: the byte, the part it is in, and what such a reference is. A ref, an in, out
+ * or ref argument and a span hold an address inside an object, which the garbage collector reports as an interior
+ * pointer: it keeps the whole object alive, and moves the pointer with the object.
+ */
+function Pointed({ report, at, mapped }: { report: Report; at: number; mapped: boolean }) {
+    const expert = useExpert();
+    const part = report.layout.parts[partAt(report.layout, at)];
+    const address = addressAt(report, at);
+    const where = (
+        <>
+            {offsetText(at, expert)} from {part === undefined ? 'this object’s' : 'its'} address
+            {address !== null && (
+                <>
+                    , at <span className="mono">{address}</span>
+                </>
+            )}
+        </>
+    );
+    return (
+        <p className="layout-pointed">
+            {part === undefined ? (
+                <>A reference points {where}, past its last part.</>
+            ) : (
+                <>
+                    A reference points inside this object: {where}, in {pointedWords(report, part, at)}
+                    {!mapped && ', beyond the bytes the map shows'}.
+                </>
+            )}{' '}
+            A <span className="mono">ref</span> local or return, an <span className="mono">in</span>, <span className="mono">out</span> or{' '}
+            <span className="mono">ref</span> argument, or a <span className="mono">Span&lt;T&gt;</span> holds an address like this, an interior pointer: the
+            garbage collector keeps the whole object alive for it, and moves it with the object.
+        </p>
+    );
+}
+
+/** The part of the object a byte is in, as a sentence names it: its field, its element, its character. */
+function pointedWords(report: Report, part: LayoutPart, at: number): ReactNode {
+    switch (part.kind) {
+        case 'field':
+        case 'unlisted-struct':
+            return (
+                <>
+                    its field <span className="mono">{part.field ?? ''}</span>
+                </>
+            );
+        case 'elements':
+            return `its element [${String(Math.floor((at - part.offset) / elementSize(part)))}]`;
+        case 'characters':
+            return `its character [${String(Math.floor((at - part.offset) / 2))}]`;
+        case 'padding':
+            return 'padding';
+        default:
+            return `its ${partTitle(report, part).toLowerCase()}`;
+    }
+}
+
+/** The fills the map uses, named, the line under a struct's fields where the object holds one, and the byte a reference points to. */
+function Legend({ layout, report, pointed }: { layout: ObjectLayout; report: Report; pointed: boolean }) {
     const used = new Set(layout.parts.map((p) => fillOf(p, report)));
     return (
         <ul className="layout-legend" aria-label="Colors of the map">
@@ -125,6 +185,12 @@ function Legend({ layout, report }: { layout: ObjectLayout; report: Report }) {
                 <li>
                     <span className="layout-swatch in-struct" aria-hidden="true" />
                     Underlined: the fields of a struct the object holds, stored in the object itself
+                </li>
+            )}
+            {pointed && (
+                <li>
+                    <span className="layout-swatch pointed" aria-hidden="true" />
+                    Outlined: the byte the reference points to
                 </li>
             )}
         </ul>
@@ -165,12 +231,14 @@ function ByteMap({
     chosen,
     onChoose,
     hex,
+    at,
 }: {
     report: Report;
     rows: readonly LayoutRow[];
     chosen: number;
     onChoose: (part: number) => void;
     hex: boolean;
+    at: number | undefined;
 }) {
     const { layout } = report;
     const list = useRef<HTMLDivElement>(null);
@@ -223,6 +291,7 @@ function ByteMap({
                                         cell.starts ? 'starts' : '',
                                         part !== undefined && inStruct(part) ? 'in-struct' : '',
                                         cell.part === chosen ? 'chosen' : '',
+                                        cell.offset === at ? 'pointed' : '',
                                     ]
                                         .filter((c) => c !== '')
                                         .join(' ')}
