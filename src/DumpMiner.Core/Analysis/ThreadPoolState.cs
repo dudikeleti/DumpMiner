@@ -690,7 +690,7 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
             }
 
             declared ??= Declared(session, type);
-            if (slot.Token is { } token && slot.Module == type.Module.Address && declared.TryGetValue(token, out string? name) && named.Add(token))
+            if (slot.Token is { } token && declared.TryGetValue(token, out string? name) && OfModule(session, type, slot, token) && named.Add(token))
             {
                 yield return new TypeMethod(name, null, UnreadMethod(type, name, slot.Name, token, slot.MethodDesc), slot.Entry);
             }
@@ -706,6 +706,11 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
             }
         }
     }
+
+    // The runtime gives no module for a method it cannot describe, which is why ClrMD cannot read it, as for one that never
+    // ran; the module's map of its definitions then says whether the token names the slot's method there.
+    private static bool OfModule(DumpSession session, ClrType type, DacSlot slot, uint token) =>
+        slot.Module == type.Module.Address || (slot.Module == 0 && session.Dac?.MappedMethodDesc(type.Module.Address, token) == slot.MethodDesc);
 
     private static MethodRef UnreadMethod(ClrType type, string name, string? signature, uint token, ulong methodDesc) => new()
     {
