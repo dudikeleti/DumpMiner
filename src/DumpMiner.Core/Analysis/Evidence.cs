@@ -436,6 +436,12 @@ public sealed record AsyncCall
 
     /// <summary>The task the call awaits.</summary>
     public required ObjectRef Awaits { get; init; }
+
+    /// <summary>
+    /// The await the call waits at, with its source line; null when its state machine's state cannot be read, as for a
+    /// call that runtime async runs, which has no state machine.
+    /// </summary>
+    public required AwaitPoint? WaitsAt { get; init; }
 }
 
 /// <summary>A reference to a managed thread.</summary>

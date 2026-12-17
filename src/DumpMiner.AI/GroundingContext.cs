@@ -202,8 +202,27 @@ internal sealed class GroundingContext : IGrounding
         return new GroundingContext(root, items.ToFrozenDictionary(StringComparer.Ordinal), projection.WithheldMessages, projection.OmittedFrames, hidden);
     }
 
-    /// <summary>Hung calls with only their first few listed: the count says how many there are, and each call looks alike.</summary>
-    private static JsonObject FirstCalls(AsyncCallsEvidence calls) => Node<Evidence>(calls with { Calls = [.. calls.Calls.Take(CallsPerEvidence)] });
+    /// <summary>
+    /// Hung calls with only their first few listed: the count says how many there are, and each call looks alike. Where
+    /// a call waits is sent as its source file's name and line only: the PDB records the path of the machine that built
+    /// the program, and the await's state and IL offset tell a model nothing the line does not.
+    /// </summary>
+    private static JsonObject FirstCalls(AsyncCallsEvidence calls)
+    {
+        JsonObject node = Node<Evidence>(calls with { Calls = [.. calls.Calls.Take(CallsPerEvidence)] });
+        JsonArray sent = node["calls"]!.AsArray();
+        for (int i = 0; i < sent.Count; i++)
+        {
+            JsonObject call = sent[i]!.AsObject();
+            call.Remove("waitsAt");
+            if (calls.Calls[i].WaitsAt?.Source is { } source)
+            {
+                call["waitsAt"] = new JsonObject { ["file"] = Redaction.FileNameOf(source.File), ["line"] = source.Line };
+            }
+        }
+
+        return node;
+    }
 
     /// <summary>A lock's state belongs to the lock report; an analysis report's lock table holds none, so it is not sent.</summary>
     private static JsonObject WithoutLockState(JsonObject node)

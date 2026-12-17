@@ -1307,11 +1307,93 @@
                         "address",
                         "type"
                       ]
+                    },
+                    "waitsAt": {
+                      "description": "The await the call waits at, with its source line; null when its state machine's state cannot be read, as for a call that runtime async runs, which has no state machine.",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "state": {
+                          "description": "The state machine's <>1__state, the number the compiler gave the await.",
+                          "type": "integer"
+                        },
+                        "ilOffset": {
+                          "description": "The IL offset in the state machine's MoveNext where it stores that state before it waits; null when that IL cannot be read, as when the dump lacks the module's image and no file of the same build is found, or holds no such store, as a state machine the C# compiler did not write.",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "source": {
+                          "description": "The source line of the await, from the module's PDB; null when not known, and SourceNote says why.",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "file": {
+                              "description": "The source file's path, as the compiler recorded it in the PDB.",
+                              "type": "string"
+                            },
+                            "line": {
+                              "description": "The line, from 1.",
+                              "type": "integer"
+                            },
+                            "column": {
+                              "description": "The column, from 1.",
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "file",
+                            "line",
+                            "column"
+                          ]
+                        },
+                        "sourceNote": {
+                          "description": "Why Source is not known.",
+                          "oneOf": [
+                            {
+                              "const": "no-pdb",
+                              "description": "The module records no PDB and embeds none, as a module built without debug information or emitted at run time."
+                            },
+                            {
+                              "const": "pdb-not-found",
+                              "description": "The module's PDB is neither where it was written, next to the module, in the symbol cache, nor on a symbol server asked; the dump's symbol notes say where to put it."
+                            },
+                            {
+                              "const": "windows-pdb",
+                              "description": "The module's PDB is a Windows PDB, which DumpMiner does not read; build with portable PDBs."
+                            },
+                            {
+                              "const": "no-sequence-point",
+                              "description": "The PDB has no source line for the instruction, as for code the compiler generated."
+                            },
+                            {
+                              "const": "no-il-offset",
+                              "description": "The frame's IL offset is not known."
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "ilOffset",
+                        "source",
+                        "sourceNote"
+                      ]
                     }
                   },
                   "required": [
                     "call",
-                    "awaits"
+                    "awaits",
+                    "waitsAt"
                   ]
                 }
               }

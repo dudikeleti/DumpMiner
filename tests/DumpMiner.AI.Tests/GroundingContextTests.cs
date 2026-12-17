@@ -126,17 +126,32 @@ public sealed class GroundingContextTests
 
     // A new property in the report must not reach a model unnoticed: add it here only after deciding it may be sent.
     [Fact]
+    public void A_hung_call_is_sent_with_the_name_of_the_file_it_waits_in_and_the_line_never_with_the_path_the_PDB_records()
+    {
+        foreach (bool paths in (bool[])[false, true])
+        {
+            JsonNode evidence = JsonNode.Parse(GroundingContext.Build(SampleReport.Create(), All with { IncludePaths = paths }).Json)!["evidence"]!;
+            JsonArray calls = evidence["E8"]!["calls"]!.AsArray();
+
+            Assert.Equal("""{"file":"Checkout.cs","line":41}""", calls[0]!["waitsAt"]!.ToJsonString());
+            // A call whose await is not known says nothing about where it waits.
+            Assert.Null(calls[1]!["waitsAt"]);
+            Assert.DoesNotContain("/src/Shop", evidence.ToJsonString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void Only_reviewed_properties_are_sent()
     {
         string[] reviewed =
         [
             "address", "architecture", "awaits", "call", "caller", "calls", "count", "confidence", "doubt", "dump", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
-            "field", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
-            "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "links", "lockObject", "locks",
+            "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
+            "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "line", "links", "lockObject", "locks",
             "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "method", "name", "nativeMethod", "notChecked", "operationName", "os", "osThreadId",
             "outcome", "owner", "parentSpanId", "problem", "reasonCode", "recursion", "recursionSource", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
             "spanId", "startTime", "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
-            "unit", "value", "verdict", "version", "waiters",
+            "unit", "value", "verdict", "version", "waiters", "waitsAt",
         ];
         AnalysisReport sample = SampleReport.WithFailFast();
         var fatal = (FatalErrorEvidence)sample.Evidence["E9"];

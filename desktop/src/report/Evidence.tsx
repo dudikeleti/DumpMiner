@@ -151,6 +151,35 @@ export function YourLine({ evidence, lead = false }: { evidence: Of<'thread-grou
     );
 }
 
+type AwaitPoint = NonNullable<Of<'async-calls'>['calls'][number]['waitsAt']>;
+
+/**
+ * The awaits the listed calls of an async method wait at, by source line, most calls first; a call whose await has no
+ * line is counted under its line's absence, with why.
+ */
+export function awaitLines(evidence: Of<'async-calls'>): { source: AwaitPoint['source']; note: string; calls: number }[] {
+    const lines = new Map<string, { source: AwaitPoint['source']; note: string; calls: number }>();
+    for (const { waitsAt } of evidence.calls) {
+        if (waitsAt == null) {
+            continue;
+        }
+
+        const key = waitsAt.source === null ? `-${waitsAt.sourceNote ?? ''}` : `${waitsAt.source.file}:${String(waitsAt.source.line)}`;
+        const line = lines.get(key) ?? {
+            source: waitsAt.source,
+            note:
+                waitsAt.ilOffset === null
+                    ? 'the code of its state machine could not be read, or holds no store of the state it waits in'
+                    : noLine({ module: null, sourceNote: waitsAt.sourceNote }),
+            calls: 0,
+        };
+        line.calls++;
+        lines.set(key, line);
+    }
+
+    return [...lines.values()].sort((a, b) => b.calls - a.calls);
+}
+
 /** A method or field of the program a finding names, with the method a delegate on its path calls. */
 interface CodeName {
     readonly kind: 'method' | 'field' | 'handler';
@@ -206,6 +235,24 @@ function CodeNameLink({ code }: { code: CodeName }) {
     return code.kind === 'field' ? <>the field {name}</> : code.kind === 'handler' ? <>the handler {name} it calls</> : name;
 }
 
+/** The line of the await the calls wait at, or why it has none. */
+function AwaitLine({ line, lead = false }: { line: ReturnType<typeof awaitLines>[number]; lead?: boolean }) {
+    const expert = useExpert();
+    if (line.source === null) {
+        return lead ? <>, with no line for the await it waits at: {line.note}</> : <>no line: {line.note}</>;
+    }
+
+    const where = (
+        <>
+            line {String(line.source.line)} of{' '}
+            <span className="mono">
+                <Breakable text={sourceFile(line.source.file, expert)} />
+            </span>
+        </>
+    );
+    return lead ? <>, waiting at the await on {where}</> : where;
+}
+
 /**
  * Where in the program's code a finding that is not about threads is: the methods and fields it names, and the method
  * of a delegate on its path, read from the dump, as an event's handler; each opens its C#. Nothing when it names none,
@@ -213,6 +260,8 @@ function CodeNameLink({ code }: { code: CodeName }) {
  */
 export function YourCode({ report, finding }: { report: AnalysisReport; finding: Finding }) {
     const path = finding.evidenceIds.map((id) => report.evidence[id]).find((e) => e?.kind === 'object-path');
+    const hung = finding.evidenceIds.map((id) => report.evidence[id]).find((e) => e?.kind === 'async-calls');
+    const awaited = hung?.kind === 'async-calls' ? awaitLines(hung)[0] : undefined;
     const delegate = path?.kind === 'object-path' ? pathDelegate(path) : undefined;
     const explorer = useExplorer();
     const answer = useAnswer(delegate === undefined ? null : (explorer?.session ?? null), ask.object(delegate ?? '0x0'));
@@ -235,7 +284,7 @@ export function YourCode({ report, finding }: { report: AnalysisReport; finding:
                     <CodeNameLink code={code} />
                 </span>
             ))}
-            .
+            {awaited !== undefined && <AwaitLine line={awaited} lead />}.
         </p>
     );
 }
@@ -730,6 +779,55 @@ const fatalError = (error: string): string => FATAL_ERROR[error] ?? 'A fatal err
  * The calls of an async method that wait, each of which opens the object that holds it: its state machine, with the
  * locals it keeps and where it awaits. Calls that all await one task say so once.
  */
+/** Where in the source the listed calls wait: one await for all, or each await with how many calls wait at it. */
+function AwaitLines({ evidence }: { evidence: Of<'async-calls'> }) {
+    const lines = awaitLines(evidence);
+    const [first] = lines;
+    if (first === undefined) {
+        return null;
+    }
+
+    const one = evidence.calls.length === 1;
+    const unknown = evidence.calls.length - lines.reduce((sum, line) => sum + line.calls, 0);
+    if (lines.length === 1 && unknown === 0) {
+        return (
+            <p>
+                {first.source === null ? (
+                    <>
+                        {one ? 'The await it waits at has ' : 'The await they wait at has '}
+                        <AwaitLine line={first} />.
+                    </>
+                ) : (
+                    <>
+                        {one ? 'It waits at the await on ' : 'They all wait at the await on '}
+                        <AwaitLine line={first} />.
+                    </>
+                )}
+            </p>
+        );
+    }
+
+    return (
+        <p>
+            Where the calls wait:{' '}
+            {lines.map((line, i) => (
+                <span key={line.source === null ? line.note : `${line.source.file}:${String(line.source.line)}`}>
+                    {i === 0 ? '' : i === lines.length - 1 && unknown === 0 ? ' and ' : ', '}
+                    {plural(line.calls, 'call')} at {line.source === null ? 'an await with ' : 'the await on '}
+                    <AwaitLine line={line} />
+                </span>
+            ))}
+            {unknown > 0 && (
+                <>
+                    {lines.length > 0 ? ', and ' : ''}
+                    {plural(unknown, 'call')} at an await whose state could not be read
+                </>
+            )}
+            .
+        </p>
+    );
+}
+
 function AsyncCalls({ evidence }: { evidence: Of<'async-calls'> }) {
     const tasks = new Map<string, { task: Awaited; calls: string[] }>();
     for (const { call, awaits } of evidence.calls) {
@@ -763,6 +861,7 @@ function AsyncCalls({ evidence }: { evidence: Of<'async-calls'> }) {
                 )}{' '}
                 Each call opens its state machine: the locals it keeps and where it awaits.
             </p>
+            <AwaitLines evidence={evidence} />
             {only === undefined ? (
                 <div className="table-wrap">
                     <table className="explore-table">
