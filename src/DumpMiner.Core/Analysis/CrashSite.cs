@@ -62,7 +62,7 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
         if (crash?.InstructionAddress is { } instruction)
         {
             NativeModule? module = session.NativeModules.Find(instruction);
-            return module is null && IsManaged(instruction) ? null : Location(instruction, module, module?.Exports?.Find(instruction, module.Unwind));
+            return module is null && IsManaged(instruction) ? null : Location(instruction, module, module?.FindSymbol(instruction));
         }
 
         if (crash is { Kind: CrashRecordKind.Signal } && (crash.SignalCode <= 0 || crash.Code == SigAbrt))
@@ -150,15 +150,16 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
     private bool IsManaged(ulong address) =>
         session?.Runtime is { } runtime && !ClrCode.InPrecodeHeap(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null;
 
-    private static NativeCodeLocation Location(ulong address, NativeModule? module, ExportSymbol? symbol)
+    private static NativeCodeLocation Location(ulong address, NativeModule? module, NativeSymbol? symbol)
     {
         // A name that is only the nearest export before the instruction would point the reader at the wrong function.
-        ExportSymbol? exact = symbol is { Exact: true } ? symbol : null;
+        NativeSymbol? exact = symbol is { Exact: true } ? symbol : null;
         return new NativeCodeLocation
         {
             Address = Hex.Address(address),
             Module = module?.FileName,
             Function = exact?.Name,
+            SymbolFrom = exact?.From,
             Offset = module is null ? null : (long)(exact?.Offset ?? address - module.Base),
             InRuntime = module is not null && RuntimeModules.Contains(module.FileName),
         };

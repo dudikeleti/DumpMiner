@@ -17,6 +17,9 @@ internal abstract class LoadedImageFile : IDisposable
 
     private protected LoadedImageFile(SafeFileHandle file) => _file = file;
 
+    /// <summary>Gets the file's path.</summary>
+    public string Path { get; private set; } = string.Empty;
+
     /// <summary>Opens the PE or ELF file at <paramref name="path"/>; null when it is neither, or cannot be read.</summary>
     public static LoadedImageFile? Open(string path)
     {
@@ -40,8 +43,10 @@ internal abstract class LoadedImageFile : IDisposable
             if (image is null)
             {
                 file.Dispose();
+                return null;
             }
 
+            image.Path = path;
             return image;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException)

@@ -432,10 +432,13 @@ public sealed record NativeCodeLocation
     public string? Module { get; init; }
 
     /// <summary>
-    /// The function that holds it, as the module exports it; null when the module exports none that holds the
-    /// instruction, or no file of the module was read.
+    /// The function that holds it, from the module's symbol table, debug file, PDB or exports; null when none of them
+    /// names a function that holds the instruction, or no file of the module was read.
     /// </summary>
     public string? Function { get; init; }
+
+    /// <summary>Where <c>function</c>'s name comes from, as a stack frame's <c>symbolFrom</c> says it; null when <c>function</c> is, and in reports of an earlier version.</summary>
+    public NativeSymbolSource? SymbolFrom { get; init; }
 
     /// <summary>The instruction's offset in <c>function</c>, or in the module when <c>function</c> is null; null when <c>module</c> is.</summary>
     public long? Offset { get; init; }

@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Native;
+using DumpMiner.Tests.TestSupport;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Native;
@@ -62,7 +63,7 @@ public sealed class ElfUnwindTableTests
 
     private static UnwindStep Unwind(int offset, bool exact)
     {
-        var memory = new Memory(new Dictionary<ulong, byte[]> { [Base] = Image(), [StackPointer] = BitConverter.GetBytes(ReturnAddress) });
+        var memory = new RangeMemory(new Dictionary<ulong, byte[]> { [Base] = Image(), [StackPointer] = BitConverter.GetBytes(ReturnAddress) });
         ModuleInfo info = Assert.IsType<ModuleInfo>(ModuleInfo.TryCreate(memory, Base, "libfake.so", new DataTargetLimits()), exactMatch: false);
         using var modules = new NativeModuleSet([info], memory, _ => null);
         UnwindTable table = Assert.IsType<UnwindTable>(modules.Find(Base + (ulong)offset)!.Unwind, exactMatch: false);
@@ -114,59 +115,6 @@ public sealed class ElfUnwindTableTests
         BinaryPrimitives.WriteUInt64LittleEndian(entry[32..], size);
         BinaryPrimitives.WriteUInt64LittleEndian(entry[40..], size);
         BinaryPrimitives.WriteUInt64LittleEndian(entry[48..], 0x1000);
-    }
-
-    /// <summary>Memory that holds only the given ranges.</summary>
-    private sealed class Memory(Dictionary<ulong, byte[]> ranges) : IDataReader
-    {
-        public string DisplayName => "test";
-
-        public bool IsThreadSafe => true;
-
-        public OSPlatform TargetPlatform => OSPlatform.Linux;
-
-        public Architecture Architecture => Architecture.X64;
-
-        public int ProcessId => 1;
-
-        public int PointerSize => 8;
-
-        public IEnumerable<ModuleInfo> EnumerateModules() => [];
-
-        public bool GetThreadContext(uint threadID, uint contextFlags, Span<byte> context) => false;
-
-        public void FlushCachedData()
-        {
-        }
-
-        public int Read(ulong address, Span<byte> buffer)
-        {
-            foreach ((ulong start, byte[] bytes) in ranges)
-            {
-                if (address >= start && address < start + (ulong)bytes.Length)
-                {
-                    int count = (int)Math.Min((ulong)buffer.Length, start + (ulong)bytes.Length - address);
-                    bytes.AsSpan((int)(address - start), count).CopyTo(buffer);
-                    return count;
-                }
-            }
-
-            return 0;
-        }
-
-        public bool Read<T>(ulong address, out T value)
-            where T : unmanaged
-        {
-            value = default;
-            return Read(address, MemoryMarshal.AsBytes(MemoryMarshal.CreateSpan(ref value, 1))) == Unsafe.SizeOf<T>();
-        }
-
-        public T Read<T>(ulong address)
-            where T : unmanaged => Read(address, out T value) ? value : default;
-
-        public bool ReadPointer(ulong address, out ulong value) => Read(address, out value);
-
-        public ulong ReadPointer(ulong address) => Read<ulong>(address);
     }
 }
 

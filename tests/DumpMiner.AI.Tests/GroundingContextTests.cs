@@ -189,7 +189,7 @@ public sealed class GroundingContextTests
             "method", "module", "name", "nativeMethod", "notChecked", "offset", "operationName", "origin", "os", "osThreadId", "outcome", "owner",
             "parentSpanId", "problem", "problems", "reasonCode", "recursion", "recursionSource", "relation", "returnAddresses", "role", "root", "ruleId",
             "rules", "runtimes", "severity", "signal", "signalCode", "sizeBytes",
-            "spanId", "startTime", "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
+            "spanId", "startTime", "status", "steps", "subjects", "symbolFrom", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
             "unit", "unverifiable", "value", "verdict", "version", "waiters", "waitsAt",
         ];
         AnalysisReport sample = SampleReport.WithFailFast();
