@@ -349,11 +349,24 @@ HeapVerificationView.segments            generated
 HeapVerificationView.status              generated
 HeapVerificationView.syncBlockSource     generated
 HeapVerificationView.syncBlocks          generated
+ILCheck.limits                           generated-text   # what the check did not cover; names assemblies the process did not load
+ILCheckEvidence.limits                   generated-text
+ILCheckEvidence.origin                   generated
+ILCheckEvidence.rejitId                  dump-name
+ILCheckEvidence.unverifiable             generated
 ILInstruction.bytes                      dump-name        # opcode and operand bytes: a token, never a string's text
 ILInstruction.offset                     dump-name
 ILInstruction.opCode                     dump-name
 ILInstruction.operand                    dump-name        # the names a module's metadata gives; a string literal (ldstr) is withheld like dump-contents
 ILInstruction.token                      dump-name
+ILProblem.code                           generated        # ILVerify's or DumpMiner's code for the problem
+ILProblem.effect                         generated
+ILProblem.exception                      generated        # the exception type the runtime throws for the problem, chosen by DumpMiner
+ILProblem.expected                       dump-name        # a type name, or ILVerify's name of a kind of stack value
+ILProblem.found                          dump-name        # a type name, or ILVerify's name of a kind of stack value
+ILProblem.message                        generated-text   # DumpMiner's or ILVerify's sentence; names types and members, never a string literal
+ILProblem.offset                         dump-name
+ILProblem.token                          dump-name
 ILToNative.end                           dump-name
 ILToNative.ilOffset                      dump-name
 ILToNative.kind                          generated
@@ -509,7 +522,12 @@ MethodIL.initLocals                      dump-name
 MethodIL.localSignature                  dump-name
 MethodIL.localSignatureBytes             dump-name
 MethodIL.maxStack                        dump-name
+MethodIL.metadataChange                  generated
+MethodIL.metadataNote                    generated-text
 MethodIL.metadataSource                  generated
+MethodIL.origin                          generated
+MethodIL.originNote                      generated-text
+MethodIL.rejitId                         dump-name
 MethodIL.sizeBytes                       dump-name
 MethodIL.source                          generated
 MethodRef.metadataToken                  dump-name
@@ -525,8 +543,10 @@ MethodView.compilation                   generated
 MethodView.disassemblyNote               generated-text
 MethodView.foundBy                       generated
 MethodView.handle                        generated
+MethodView.ilCheckNote                   generated-text
 MethodView.ilNote                        generated-text
 MethodView.ilToNativeNote                generated-text
+MethodView.moduleILNote                  generated-text
 MethodView.nativeExceptionClausesNote    generated-text
 MethodView.reasonCode                    generated
 MethodView.schemaVersion                 generated
