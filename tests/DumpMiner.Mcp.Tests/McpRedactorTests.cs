@@ -42,6 +42,33 @@ public sealed class McpRedactorTests
         Assert.Equal("x\"O(I.dll", module.Name);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_objects_bytes_are_withheld_from_its_layout_unless_contents_are_included_and_its_parts_stay(bool includeObjectContents)
+    {
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false, includeObjectContents);
+        var layout = new ObjectLayout
+        {
+            PointerSize = 8,
+            Boxed = false,
+            HeaderWord = HeaderWordLayout.Wide,
+            Parts = [new LayoutPart(-8, 4, LayoutPartKind.HeaderPadding, null, null), new LayoutPart(-4, 4, LayoutPartKind.HeaderWord, null, null), new LayoutPart(0, 8, LayoutPartKind.MethodTable, null, null), new LayoutPart(8, 4, LayoutPartKind.StringLength, null, null), new LayoutPart(12, 4, LayoutPartKind.Characters, null, 2), new LayoutPart(16, 2, LayoutPartKind.Terminator, null, null)],
+            Bytes = "0000000000000000a071203a3a7f000002000000680069000000",
+        };
+
+        ObjectLayout? sent = redactor.Layout(layout);
+
+        Assert.Equal(includeObjectContents ? layout.Bytes : null, sent?.Bytes);
+        Assert.Equal(layout.Parts, sent?.Parts);
+        Assert.Equal(includeObjectContents ? 0 : 1, redactor.Redactions.ObjectContents);
+        // A layout without bytes, as of a dump that lacks them, has nothing to withhold.
+        ObjectLayout lacking = layout with { Bytes = null };
+        Assert.Same(lacking, redactor.Layout(lacking));
+        Assert.Null(redactor.Layout(null));
+        Assert.Equal(includeObjectContents ? 0 : 1, redactor.Redactions.ObjectContents);
+    }
+
     [Fact]
     public void Exception_messages_are_withheld_and_stacks_cut_and_both_counted()
     {
