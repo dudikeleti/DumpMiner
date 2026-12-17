@@ -46,9 +46,9 @@ describe('DiffResult', () => {
         const markup = renderToStaticMarkup(<DiffResult report={report()} />);
         const text = wordsOf(markup);
         expect(text).toContain(golden.verdict.text);
-        // Its first sentence is the headline.
+        // Its first sentence is the headline; a name in it breaks at its dots, a number such as 12,000 does not.
         expect(markup).toContain(
-            '<span class="lead">The static field Shop.Auditing.AuditTrail.Entries kept more and more objects alive over the 3 dumps compared: 6.5 MiB and 12,000 objects more.</span> 2 types grew',
+            '<span class="lead">The static field Shop.<wbr/>Auditing.<wbr/>AuditTrail.<wbr/>Entries kept more and more objects alive over the 3 dumps compared: 6.5 MiB and 12,000 objects more.</span> 2 types grew',
         );
         expect(text).toContain('A shop-1.dmp : 3.3 MiB live in 6,565 objects.');
         expect(text).toContain('C shop-3.dmp : 9.8 MiB live in 18,566 objects.');
@@ -168,6 +168,17 @@ describe('the growth charts', () => {
             expect(text).toContain(
                 'The same in SOS (dotnet-dump analyze, or WinDbg with !), on each dump, to compare by hand: dumpheap -stat -live dumpheap -stat -live -type System.Byte[] dumpheap -stat -live -type Shop.Auditing.AuditEntry',
             );
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it('give exact bytes in the expert view, as dumpheap -stat prints them', () => {
+        setExpert(true);
+        try {
+            const text = wordsOf(renderToStaticMarkup(<DiffResult report={report()} />));
+            expect(text).toContain('A shop-1.dmp : 3,428,342 live in 6,565 objects.');
+            expect(text).toContain('System.Byte[] Growing 3,165,018 3,015 6,309,018 6,015 9,453,018 9,015 +6,288,000 +6,000 objects');
         } finally {
             setExpert(false);
         }

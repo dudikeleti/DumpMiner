@@ -75,6 +75,7 @@ public sealed class MarkdownObjectWriterTests
     {
         var header = new ObjectHeader
         {
+            Address = "0x18",
             Value = "0x08000002",
             Content = HeaderContent.SyncBlock,
             HashCode = null,
@@ -192,6 +193,7 @@ public sealed class MarkdownObjectWriterTests
         Delegate = null,
         Retained = null,
         Fields = null,
+        Structs = null,
         Elements = null,
         Text = null,
     };

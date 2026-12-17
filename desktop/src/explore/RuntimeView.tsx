@@ -5,6 +5,7 @@ import { bytes, count, hex, plural } from '../report/format';
 import { Answered } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
+import { useSize } from './HeapParts';
 import { ObjectLink, PlaceLink } from './links';
 import { structWords } from './ObjectView';
 import { codePlace, runtimeTypePlace, threadPlace, typePlace } from './places';
@@ -129,6 +130,7 @@ function DomainPart({ domain }: { domain: Domain }) {
 }
 
 function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
+    const size = useSize();
     if (heaps.length === 0) {
         return <p className="small mute">No heap.</p>;
     }
@@ -153,8 +155,8 @@ function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
                             <tr key={kind}>
                                 <th scope="row">{HEAP_KINDS[kind]}</th>
                                 <td>{count(ofKind.length)}</td>
-                                <td className="nowrap">{bytes(sum(ofKind, (h) => h.size))}</td>
-                                <td className="nowrap">{bytes(sum(ofKind, (h) => h.inDumpBytes))}</td>
+                                <td className="nowrap">{size(sum(ofKind, (h) => h.size))}</td>
+                                <td className="nowrap">{size(sum(ofKind, (h) => h.inDumpBytes))}</td>
                             </tr>
                         );
                     })}
@@ -163,8 +165,8 @@ function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
                     <tr>
                         <th scope="row">All of them</th>
                         <td>{count(heaps.length)}</td>
-                        <td className="nowrap">{bytes(sum(heaps, (h) => h.size))}</td>
-                        <td className="nowrap">{bytes(sum(heaps, (h) => h.inDumpBytes))}</td>
+                        <td className="nowrap">{size(sum(heaps, (h) => h.size))}</td>
+                        <td className="nowrap">{size(sum(heaps, (h) => h.inDumpBytes))}</td>
                     </tr>
                 </tfoot>
             </table>

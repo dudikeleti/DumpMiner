@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AnalysisReport, Finding, RuleRun, Verdict } from '../host/protocol';
-import { byLeadOrder, checkLabel, checkSentences, confidenceWords, findingLabel, findingTone, reportStatus, verdictStatus } from './labels';
+import type { AnalysisReport, Finding, RuleCatalog, RuleRun, Verdict } from '../host/protocol';
+import { byLeadOrder, checkLabel, checkSentences, checkTone, confidenceWords, findingLabel, findingTone, helpOf, reportStatus, verdictStatus } from './labels';
 
 const verdict = (kind: Verdict['kind'], findingIds: string[] = []): Verdict => ({ kind, text: '', findingIds });
 const finding = (confidence: Finding['confidence']): Finding => ({ confidence }) as Finding;
@@ -26,6 +26,31 @@ describe('Labels', () => {
         expect(checkLabel('cancelled', [], [], 'time-limit')).toBe('Cut off');
         expect(checkLabel('cancelled', [], [], 'engine-crashed')).toBe('Engine stopped');
         expect(checkLabel('cancelled', [])).toBe('Stopped');
+    });
+
+    it('says that a check that found only facts worth knowing found a fact, not a problem', () => {
+        const fact = { role: 'info', confidence: 'high' } as Finding;
+        const cause = { role: 'cause', confidence: 'medium' } as Finding;
+        expect(checkLabel('found', [fact])).toBe('Fact');
+        expect(checkTone('found', [fact, fact])).toBe('fact');
+        // One problem among the facts makes it a check that found a problem.
+        expect(checkLabel('found', [fact, cause])).toBe('Found, not proven');
+        expect(checkTone('found', [fact, cause])).toBe('found');
+        expect(checkTone('ruled-out', [])).toBe('ruled-out');
+    });
+
+    it("gives a fact worth knowing the rule's texts about facts, and every other finding the rule's own", () => {
+        const rule = {
+            description: 'Reports exceptions that threads were throwing.',
+            whatToDo: 'Catch it at the boundary.',
+            whenItCanBeWrong: 'It may be caught a moment later.',
+            fact: { description: 'Threads that caught the exception they had thrown.', whatToDo: 'Nothing, if the program means to.', whenItCanBeWrong: null },
+        } as RuleCatalog['rules'][number];
+        const caught = { role: 'info' } as Finding;
+        const thrown = { role: 'cause' } as Finding;
+        expect(helpOf(rule, caught)).toEqual(rule.fact);
+        expect(helpOf(rule, thrown)).toBe(rule);
+        expect(helpOf({ ...rule, fact: null }, caught).whatToDo).toBe('Catch it at the boundary.');
     });
 
     it('calls a finding proven when another check is sure of the same thing', () => {
@@ -126,21 +151,25 @@ describe('The status line of a finished analysis', () => {
         expect(reportStatus(report('no-findings', []))).toBe('Done. No known problem found.');
     });
 
-    it('says how an analysis cut short ended, what it found, and how many checks did not run', () => {
+    it('says how an analysis cut short ended, what it found, and how many checks did not finish', () => {
         const stopped = [...times(7, { outcome: 'cancelled' as const }), { outcome: 'cancelled' as const }];
-        expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...stopped], [cause]))).toBe('Stopped by you: diagnosed, 8 of 18 checks did not run.');
+        expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...stopped], [cause]))).toBe(
+            'Stopped by you: diagnosed, 8 of 18 checks did not finish.',
+        );
         const timedOut = times(8, { outcome: 'cancelled' as const, reasonCode: 'time-limit' as const });
         expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...timedOut], [cause]))).toBe(
-            'Cut off by the time limit: diagnosed, 8 of 18 checks did not run.',
+            'Cut off by the time limit: diagnosed, 8 of 18 checks did not finish.',
         );
         const crashed = [
             { outcome: 'failed' as const, reasonCode: 'engine-crashed' as const },
             ...times(7, { outcome: 'cancelled' as const, reasonCode: 'engine-crashed' as const }),
         ];
         expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...crashed], [cause]))).toBe(
-            'The analysis engine stopped: diagnosed, 8 of 18 checks did not run.',
+            'The analysis engine stopped: diagnosed, 8 of 18 checks did not finish.',
         );
-        expect(reportStatus(report('inconclusive', crashed))).toBe('The analysis engine stopped: no known problem found so far, 8 of 18 checks did not run.');
+        expect(reportStatus(report('inconclusive', crashed))).toBe(
+            'The analysis engine stopped: no known problem found so far, 8 of 18 checks did not finish.',
+        );
     });
 
     it('says a dump that was not read could not be analysed', () => {

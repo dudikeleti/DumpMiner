@@ -65,6 +65,20 @@ public sealed partial record RuleDescriptor
     /// </summary>
     public string? WhenItCanBeWrong => RuleDocumentation.Section(Id, RuleDocumentation.WhenItCanBeWrong);
 
+    /// <summary>
+    /// What the rule's findings that are facts worth knowing (role info) are, what to do about them and when they can be
+    /// wrong, from the sections of its documentation page about them; null for a rule whose page has none, whose facts
+    /// read as its other findings do.
+    /// </summary>
+    public RuleFactHelp? Fact => RuleDocumentation.Section(Id, RuleDocumentation.Fact) is { } description
+        ? new RuleFactHelp
+        {
+            Description = description,
+            WhatToDo = RuleDocumentation.Section(Id, RuleDocumentation.WhatToDoAboutFact),
+            WhenItCanBeWrong = RuleDocumentation.Section(Id, RuleDocumentation.WhenFactCanBeWrong),
+        }
+        : null;
+
     [GeneratedRegex("^DM[0-9]{4}$")]
     private static partial Regex RuleId();
 

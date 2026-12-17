@@ -592,6 +592,7 @@ ObjectField.token                        dump-name
 ObjectField.type                         dump-name
 ObjectField.typeMethodTable              dump-name
 ObjectField.value                        dump-name
+ObjectHeader.address                     dump-name
 ObjectHeader.content                     generated
 ObjectHeader.finalizerSuppressed         dump-name
 ObjectHeader.hashCode                    dump-name
@@ -757,6 +758,9 @@ RootPathView.schemaVersion               generated
 RootPathView.status                      generated
 RootPathView.unscannedThreadStacks       generated
 RuleCatalog.schemaVersion                generated
+RuleFactHelp.description                generated-text
+RuleFactHelp.whatToDo                   generated-text
+RuleFactHelp.whenItCanBeWrong           generated-text
 RuleInfo.cost                            generated
 RuleInfo.description                     generated-text
 RuleInfo.heapAccess                      generated

@@ -267,6 +267,11 @@ describe('a counter of objects', () => {
         const pool = textOf(renderToStaticMarkup(<EvidenceBody evidence={queued} />));
         expect(pool).toContain('The thread pool: its counters, its threads and every queued work item');
         expect(pool).toContain('threadpool -wi');
+        // What hill climbing changed is in the pool's log, which only -hc prints.
+        const blocking = { ...queued, name: 'thread-pool-blocking-adjustments', value: 2 } as typeof base;
+        const raised = textOf(renderToStaticMarkup(<EvidenceBody evidence={blocking} />));
+        expect(raised).toContain('threadpool -hcThey are the CooperativeBlocking entries that threadpool -hc lists, those that raise the thread count.');
+        expect(raised).not.toContain('threadpool -wi');
         const native = { ...base, name: 'unclaimed-native-bytes', objects: null } as typeof base;
         const memory = textOf(renderToStaticMarkup(<EvidenceBody evidence={native} />));
         expect(memory).toContain('maddress -summary');

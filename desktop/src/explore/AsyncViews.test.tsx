@@ -30,7 +30,7 @@ async function explorer(queries: readonly Query[], answers: Record<string, unkno
     await tick();
     const value: Explorer = { go: vi.fn(), replace: vi.fn(), session, dumpPath: '/dumps/shop.dmp' };
     const render = (node: ReactNode) => renderToStaticMarkup(<ExploreContext value={value}>{node}</ExploreContext>);
-    return { client, render, text: (node: ReactNode) => textOf(render(node)) };
+    return { client, session, render, text: (node: ReactNode) => textOf(render(node)) };
 }
 
 afterEach(() => setExpert(false));
@@ -182,13 +182,18 @@ describe('the async calls', () => {
 
     it('show an expert each chain as dumpasync lists it, with the SOS command for the chains listed', async () => {
         setExpert(true);
-        const { text } = await explorer([ask.async()]);
+        const { session, text } = await explorer([ask.async(), ask.async(0, true)]);
         const shown = text(<ThreadsLists view="async" skip={0} />);
         expect(shown).toContain('STACK 1 · 3 frames · rooted by Shop.Quotes.QuoteClient.Pending');
         expect(shown).toContain('10x7f16a9c2b4280x7f23437ab1000Shop.Quotes.QuoteClient+<GetQuoteAsync>d__6');
         expect(shown).toContain('<>u__1 0x7f16a9c2b460 0x7f23437ab9c8 System.Runtime.CompilerServices.TaskAwaiter<System.Decimal> 0x7f16a9c108b0');
         expect(shown).toContain('thread 4 waits');
-        expect(shown).toContain('dumpasyncdumpasync --stats');
+        // The chains are numbered as dumpasync --tasks lists them, whether or not the list shows the chains of tasks alone.
+        expect(shown).toContain('dumpasync --tasksdumpasync --statsThe STACK numbers are those of dumpasync --tasks');
+        session.kept.set('async.tasks', true);
+        const all = text(<ThreadsLists view="async" skip={0} />);
+        expect(all).toContain('dumpasync --tasksdumpasync --stats');
+        expect(all).not.toContain('The STACK numbers');
     });
 
     it('put the calls that await the same task alike together, under it, with every thread that blocks on one', async () => {
@@ -210,7 +215,7 @@ describe('the async calls', () => {
         const chains = { total: 1, skip: 0, truncated: false, items: [{ ...chain(1, []), frames, frameCount: 5, rooted: true }] };
         const { text } = await explorer([ask.async()], { asyncCalls: { ...report, chains } });
         expect(text(<ThreadsLists view="async" skip={0} />)).toContain(
-            'A chain of awaits (5 links)a Task<decimal> that its owner completes, such as a TaskCompletionSourceawaited by QuoteClient.GetQuoteAsync, suspended at an await (2 calls)waited for by threads 4, 9, which block until it completes: sync over async, which holds those threads for as long as the awaits take',
+            'A chain of awaits (3 links)a Task<decimal> that its owner completes, such as a TaskCompletionSourceawaited by QuoteClient.GetQuoteAsync, suspended at an await (2 calls)waited for by threads 4, 9, which block until it completes: sync over async, which holds those threads for as long as the awaits take',
         );
     });
 

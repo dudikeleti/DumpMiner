@@ -18,6 +18,9 @@ internal sealed class WebRequestsScenario : Scenario
 
     private const string BlockingMethod = "DumpMiner.Corpus.Scenarios.Storefront.OrdersController.GetAvailability";
 
+    // How long the trap's thread pool must finish no work item before the dump.
+    private static readonly TimeSpan QuietPool = TimeSpan.FromMilliseconds(500);
+
     private readonly bool _blocks;
 
     private WebRequestsScenario(string name, string title, string description, bool blocks)
@@ -78,6 +81,26 @@ internal sealed class WebRequestsScenario : Scenario
         else
         {
             ScenarioContext.WaitUntil(() => inventory.Held == Requests, $"{Requests} requests wait for the inventory service");
+
+            // The last request reaches the service before the pool threads that sent and served it are back in the
+            // pool, and the trap says that none runs or blocks: the dump waits until the pool has finished no work
+            // item for a while.
+            long completed = -1;
+            DateTime quietSince = DateTime.UtcNow;
+            ScenarioContext.WaitUntil(
+                () =>
+                {
+                    long now = ThreadPool.CompletedWorkItemCount;
+                    if (now != completed || ThreadPool.PendingWorkItemCount > 0)
+                    {
+                        completed = now;
+                        quietSince = DateTime.UtcNow;
+                        return false;
+                    }
+
+                    return DateTime.UtcNow - quietSince >= QuietPool;
+                },
+                "the thread pool has finished no work item for a while");
         }
 
         var facts = new JsonObject

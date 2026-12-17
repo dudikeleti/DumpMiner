@@ -6,6 +6,7 @@ import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/prot
 import { isFullPath } from '../host/paths';
 import { inTauri } from '../host/tauri-transport';
 import { bytes, count, plural, rootKind, rootName, when } from '../report/format';
+import { Breakable } from '../report/Breakable';
 import { MemberName, TypeName } from '../report/names';
 import {
     MAX_DUMPS,
@@ -21,10 +22,11 @@ import {
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { GrowthCharts, MeasureSwitch, type Measure } from '../explore/graphs/GrowthCharts';
 import { ViewSwitch } from '../explore/graphs/ViewSwitch';
+import { useSize } from '../explore/HeapParts';
 import { stepGloss } from '../explore/chains';
 import { PlaceLink } from '../explore/links';
 import { typePlace } from '../explore/places';
-import { Sos } from '../report/Evidence';
+import { Sos, THREAD_STATIC_LIVE } from '../report/Evidence';
 import { ownerChains } from './owner-chains';
 
 /** The file name of a path from any operating system. */
@@ -63,7 +65,7 @@ const ORDER_SAID: Record<ListOrder, string> = {
     recorded: 'DumpMiner lists them oldest first, by the time each dump records.',
     'file times':
         'These dumps do not record when they were written, so DumpMiner lists them oldest first by when their files were written: A is the first. Copying a file changes its time, so if these files are copies, check the order; Earlier and Later move a dump.',
-    names: 'These dumps do not record when they were written, and their file times cannot tell them apart, so DumpMiner lists them in the order of their names, numbers counted as numbers (2 before 10): A is the first. A name does not say when a dump was taken, so say the order before comparing: move a dump with Earlier or Later, or keep this order.',
+    names: 'These dumps do not record when they were written, so DumpMiner lists them in the order of their names, numbers counted as numbers (2 before 10): A is the first. A name does not say when a dump was taken, so say the order before comparing: move a dump with Earlier or Later, or keep this order.',
     yours: 'These dumps do not record when they were written, so they are in the order you put them, oldest first: A is the first dump taken. Earlier and Later move a dump.',
 };
 
@@ -376,6 +378,7 @@ export function DiffResult({ report }: { report: DiffReport }) {
             {expert && (
                 <Sos
                     where="on each dump, to compare by hand"
+                    note={THREAD_STATIC_LIVE}
                     commands={[
                         'dumpheap -stat -live',
                         ...types.items
@@ -415,18 +418,34 @@ function Verdict({ kind, text }: { kind: string; text: string }) {
     return (
         <p className={`diff-verdict ${kind}`}>
             {end < 0 ? (
-                <span className="lead">{text}</span>
+                <span className="lead">
+                    <NameBreaks text={text} />
+                </span>
             ) : (
                 <>
-                    <span className="lead">{text.slice(0, end + 1)}</span>
-                    {text.slice(end + 1)}
+                    <span className="lead">
+                        <NameBreaks text={text.slice(0, end + 1)} />
+                    </span>
+                    <NameBreaks text={text.slice(end + 1)} />
                 </>
             )}
         </p>
     );
 }
 
+/**
+ * A sentence whose .NET names break at their dots rather than inside a word, as names do elsewhere; its other words,
+ * numbers such as 12,000 among them, keep the breaks of text.
+ */
+export function NameBreaks({ text }: { text: string }) {
+    return text.split(/( +)/).map((word, i) =>
+        // The words never move, so their position is their identity.
+        /[\w>\]]\.[A-Za-z_]/u.test(word) ? <Breakable key={i} text={word} /> : word,
+    );
+}
+
 function DumpLine({ dump, index }: { dump: DiffDump; index: number }) {
+    const size = useSize();
     return (
         <li>
             <b>{letter(index)}</b>{' '}
@@ -436,7 +455,7 @@ function DumpLine({ dump, index }: { dump: DiffDump; index: number }) {
             {dump.dump.capturedAt !== null && <span className="mute"> (written {when(dump.dump.capturedAt)})</span>}
             {dump.compared && dump.liveBytes !== null && dump.liveObjects !== null ? (
                 <>
-                    : {bytes(dump.liveBytes)} live in {plural(dump.liveObjects, 'object')}.
+                    : {size(dump.liveBytes)} live in {plural(dump.liveObjects, 'object')}.
                 </>
             ) : (
                 <>: not compared.</>
@@ -651,6 +670,7 @@ function ChangeTable({
     rows: Change[];
     name: (props: { row: Change }) => ReactNode;
 }) {
+    const size = useSize();
     return (
         <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
             <table className="changes">
@@ -680,7 +700,7 @@ function ChangeTable({
                                         <span className="mute">not compared</span>
                                     ) : (
                                         <>
-                                            {bytes(value)}
+                                            {size(value)}
                                             <br />
                                             <span className="small mute">{count(row.counts[j] ?? 0)}</span>
                                         </>
@@ -688,7 +708,7 @@ function ChangeTable({
                                 </td>
                             ))}
                             <td className="num">
-                                {signed(row.bytesDelta, bytes)}
+                                {signed(row.bytesDelta, size)}
                                 <br />
                                 <span className="small mute">{signed(row.countDelta, count)} objects</span>
                             </td>

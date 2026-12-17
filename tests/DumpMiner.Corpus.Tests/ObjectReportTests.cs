@@ -173,7 +173,8 @@ public sealed class ObjectReportTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrObject client = session.Runtime!.Heap.EnumerateObjects().First(o => o.Type?.Name == "System.Net.Http.HttpClient");
 
-        IReadOnlyList<ObjectField> fields = ObjectReport.Read(session, client.Address, new ObjectOptions(), TestContext.Current.CancellationToken).Fields!;
+        ObjectReport report = ObjectReport.Read(session, client.Address, new ObjectOptions(), TestContext.Current.CancellationToken);
+        IReadOnlyList<ObjectField> fields = report.Fields!;
 
         ObjectField policy = Assert.Single(fields, f => f.Name == "_defaultVersionPolicy");
         Assert.Equal((ObjectValueKind.Value, "0", "RequestVersionOrLower"), (policy.Kind, policy.Value, policy.EnumMember));
@@ -182,6 +183,10 @@ public sealed class ObjectReportTests
         ObjectField timeout = Assert.Single(fields, f => f.Name.StartsWith("_timeout", StringComparison.Ordinal));
         Assert.Equal(("_timeout._ticks", "System.Int64", ObjectValueKind.Value), (timeout.Name, timeout.Type, timeout.Kind));
         Assert.Equal(TimeSpan.FromMilliseconds(-1).Ticks.ToString(CultureInfo.InvariantCulture), timeout.Value);
+        // The field that holds the TimeSpan says where it is and what it is, as dumpvc takes them.
+        InlineStruct held = Assert.Single(report.Structs!, s => s.Name == "_timeout");
+        Assert.Equal(("System.TimeSpan", "System.Private.CoreLib.dll", timeout.Offset, Hex.Address(client.Address + (ulong)timeout.Offset)), (held.Type, held.TypeModule, held.Offset, held.Address));
+        Assert.Equal(Hex.Address(session.Runtime.Heap.GetTypeByName("System.TimeSpan")!.MethodTable), held.TypeMethodTable);
         Assert.Contains(fields, f => f.Name == "_maxResponseContentBufferSize" && f.Value == int.MaxValue.ToString(CultureInfo.InvariantCulture));
     }
 

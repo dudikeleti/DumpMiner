@@ -38,7 +38,7 @@ export function HeapView({ place }: { place: HeapPlace }) {
             {place.kind === 'sync-blocks' && <SyncBlocksList skip={place.skip} heldOnly={place.heldOnly === true} />}
             {place.kind === 'heap-check' && <HeapCheckList skip={place.skip} />}
             {place.kind === 'out-of-memory' && <OutOfMemoryList />}
-            {place.kind === 'memory' && <MemoryView address={place.address} unit={place.unit} />}
+            {place.kind === 'memory' && <MemoryView address={place.address} unit={place.unit} mark={place.mark} />}
         </div>
     );
 }
@@ -111,7 +111,7 @@ function Types() {
             >
                 {(report) => <TypeTable report={report} busy={current.status === 'running'} onMore={setTop} />}
             </Answered>
-            <SosHeap commands={sosStatistics(counted)} liveness={counted.liveness} />
+            <SosHeap commands={sosStatistics(counted)} liveness={counted.liveness} report={answer.status === 'done' ? answer.result : null} />
         </section>
     );
 }
@@ -237,7 +237,7 @@ function Objects({ place }: { place: Extract<HeapPlace, { kind: 'objects' }> }) 
                 {(report) => (
                     <>
                         <ObjectTable place={place} report={report} />
-                        <SosHeap commands={objectCommands(type, methodTable, report, filter)} liveness={filter.liveness} />
+                        <SosHeap commands={objectCommands(type, methodTable, report, filter)} liveness={filter.liveness} report={report} />
                     </>
                 )}
             </Answered>

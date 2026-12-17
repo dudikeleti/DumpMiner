@@ -89,7 +89,7 @@ describe('Report', () => {
             textOf(/<p class="summary[^"]*">(.*?)<\/p>/.exec(renderToStaticMarkup(<Report report={report} catalog={catalog} />))?.[1] ?? '');
         expect(summary(sample())).toMatch(/^app Shop · linux X64 · /);
         // The heap's size says what it counts, apart from the live objects of the Heap tab and the memory of the Memory tab.
-        expect(summary(sample())).toMatch(/ · whole heap read: [\d.]+ [KMG]iB of objects, dead ones and free space included · /);
+        expect(summary(sample())).toMatch(/ · whole heap read: [\d.]+ [KMG]iB of allocated heap space · /);
 
         const at = '2026-12-11T05:12:30+00:00';
         const windows = sample();
@@ -224,6 +224,32 @@ describe('Report', () => {
         expect(advice.map((m) => m[1] !== undefined)).toEqual([true, ...advice.slice(1).map(() => false)]);
         expect(textOf(advice[0]?.[2] ?? '')).toBe((rule?.whatToDo ?? '').replace(/`/g, '').replace(/\n\n/g, ''));
         expect(markup).toContain('<details class="help"><summary>When this can be wrong</summary><ul><li>');
+    });
+
+    it("gives a caught exception the rule's texts about a fact worth knowing, its advice folded, and not those about one in flight", () => {
+        const report = sample();
+        const caught = report.findings[1];
+        if (caught === undefined) {
+            throw new Error('The golden report changed: it has fewer than two findings.');
+        }
+
+        Object.assign(caught, { ruleId: 'DM0001', role: 'info', confidence: 'high', subjects: [] });
+        Object.assign(report, { links: [] });
+        Object.assign(report.verdict, { kind: 'inconclusive', findingIds: [caught.id], text: `A fact worth knowing, to check: ${caught.message.text}` });
+        const rule = catalog.rules.find((r) => r.id === 'DM0001');
+        if (rule?.fact?.whatToDo == null || rule.fact.whenItCanBeWrong === null) {
+            throw new Error('The rule catalog changed: DM0001 has no texts about a caught exception.');
+        }
+
+        const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+        const station = /<li class="station info">([\s\S]*?)<\/li>/.exec(markup)?.[1] ?? '';
+        const text = textOf(station);
+        expect(text).toContain(ruleGloss(rule.fact.description));
+        expect(text).not.toContain(ruleGloss(rule.description));
+        expect(station).toContain('<details class="help what-to-do"><summary>What to do</summary>');
+        expect(text).toContain(textOf(rule.fact.whatToDo.replace(/\[(DM\d{4})\]\(DM\d{4}\.md\)/g, '')).slice(0, 40));
+        expect(text).not.toContain('NullReferenceException');
+        expect(text).not.toContain('likely cause');
     });
 
     it('makes the lead finding words that cite evidence into claims', () => {

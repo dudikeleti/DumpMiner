@@ -46,7 +46,11 @@ export function StringsList({ skip, liveness }: { skip: number; liveness: Livene
             <Answered answer={answer} query={query} doing="Counting the strings by value: this walks the heap">
                 {(report) => <StringTable report={report} />}
             </Answered>
-            <SosHeap commands={[`dumpheap -strings${sosFilter({ liveness, generation: null })}`]} liveness={liveness} />
+            <SosHeap
+                commands={[`dumpheap -strings${sosFilter({ liveness, generation: null })}`]}
+                liveness={liveness}
+                report={answer.status === 'done' ? answer.result : null}
+            />
         </section>
     );
 }
@@ -466,8 +470,11 @@ function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
             )}
             {report.records.length > 0 && (
                 <p className="verdict-line cause-text">
-                    {report.records.length === 1 ? 'An allocation' : `${count(report.records.length)} allocations`} failed for lack of memory, of{' '}
-                    {plural(report.heaps, 'GC heap')}.
+                    {report.records.length === 1 ? 'An allocation' : `${count(report.records.length)} allocations`} failed for lack of memory,{' '}
+                    {report.heaps === 1
+                        ? 'on the only GC heap'
+                        : `on ${count(new Set(report.records.map((r) => r.heap)).size)} of the ${count(report.heaps)} GC heaps`}
+                    .
                 </p>
             )}
             {report.records.length > 0 && (
@@ -483,9 +490,12 @@ function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
                                 </th>
                                 <th scope="col">On the</th>
                                 <th scope="col">Why</th>
-                                <th scope="col" className="num">
-                                    During collection
-                                </th>
+                                {/* The number of the garbage collection, as SOS's analyzeoom prints it: a debugger's measure. */}
+                                {expert && (
+                                    <th scope="col" className="num">
+                                        During collection
+                                    </th>
+                                )}
                                 {expert && <th scope="col">As SOS prints it</th>}
                                 {expert && <th scope="col">Details</th>}
                                 {expert && (
@@ -504,7 +514,7 @@ function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
                                     <td className="num">{record.reason === 'budget' ? 'not recorded' : count(record.allocationBytes)}</td>
                                     <td>{heapOf(record)}</td>
                                     <td>{REASON[record.reason].words}</td>
-                                    <td className="num">{count(record.gcIndex)}</td>
+                                    {expert && <td className="num">{count(record.gcIndex)}</td>}
                                     {expert && <td>{REASON[record.reason].sos}</td>}
                                     {expert && (
                                         <td>
