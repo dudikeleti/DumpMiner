@@ -240,7 +240,7 @@ export const REPORT_WORDS: Readonly<Record<string, string>> = {
         'A check proved what caused the trouble, but some checks could not decide or were left out, so their problems may be present too.',
     Inconclusive: 'No check proved what caused the trouble. The verdict names the finding to look at first, or says which checks could not decide.',
     'Root cause': 'Where the trouble starts, and its check is sure of it.',
-    'Likely cause, not proven': 'Where the trouble likely starts: its check found signs of it, but they do not prove it.',
+    'Likely cause, not proven': 'Where the trouble likely starts, though its check could not prove it.',
     'Result, proven': 'Something the check is sure causes trouble, but another finding leads to it, so it is not where the trouble starts.',
     'Likely result, not proven': 'Something that likely causes trouble, but another finding leads to it, and its check could not prove it.',
     'Best lead, not proven': 'The finding to look at first, though no check proved it caused the trouble.',

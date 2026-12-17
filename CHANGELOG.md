@@ -27,10 +27,11 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   build, and the report says which file. The Plain view tells it in sentences;
   the Expert view lists every field as the file stores it.
 - AI help's note on how often it is right names the model it measured, the
-  day, and three lines: with the checks' results, on its own, and false alarms.
-  "Compare the measured models" opens a table of every measured model on the
-  same 37 corpus dumps, strongest first, each score with its 95% range:
-  `qwen3.5:9b` on Ollama and four models of the OpenAI API.
+  day, and three lines: with the checks' results; on its own, with how often it
+  named a wrong problem; and false alarms. "Compare the measured models" opens a
+  table of every measured model on the same 37 corpus dumps, strongest first,
+  each score with its 95% range: `qwen3.5:9b` on Ollama and four models of the
+  OpenAI API. On a narrow window each model's scores go under its name.
 - The expert view and the JSON of `object` show each field as `dumpobj` does:
   the name as metadata stores it (`<Name>k__BackingField`), the declared type
   of a reference, the declared type's method table and the field's token; GC
@@ -87,11 +88,12 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   full symbol table or its separate debug file (found by build ID, by
   `.gnu_debuglink`, next to the module or in the symbol cache), by a Windows
   module's PDB (its procedures, or its public symbols), else by the module's
-  exports; `symbolFrom` says which. For a .NET runtime's own ELF modules, the
-  parts of the debug file that name functions (about 2 MB of libcoreclr.so's
-  130 MB) are downloaded from the symbol servers unless `--offline`. C++ names
-  are decoded, as `WKS::gc_heap::mark_object_simple`. AI help hides a native
-  function name that reads as a sentence, as it hides other names from the dump.
+  exports; `symbolFrom` says which, for a frame and for where a crash faulted.
+  For a .NET runtime's own ELF modules, the parts of the debug file that name
+  functions (about 2 MB of libcoreclr.so's 130 MB) are downloaded from the
+  symbol servers unless `--offline`. C++ names are decoded, as
+  `WKS::gc_heap::mark_object_simple`. AI help hides a native function name
+  that reads as a sentence, as it hides other names from the dump.
   In a Linux core, frames in the dynamic loader (`ld-linux-x86-64.so.2`), which
   ClrMD does not list, are named too, so a thread inside `dlopen`, such as one
   running a library's initializer, shows the whole call.
