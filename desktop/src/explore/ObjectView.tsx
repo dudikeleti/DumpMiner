@@ -20,7 +20,7 @@ import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
 import { CompareWith } from './CompareView';
 import { Crumbs, generationText, Pager, useObjectSize } from './HeapParts';
-import { MethodLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
+import { MethodLink, MethodTableLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { ReferenceGraph } from './graphs/ReferenceGraph';
 import { ViewSwitch } from './graphs/ViewSwitch';
@@ -122,7 +122,9 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                     {expert && report.methodTable !== null && (
                                         <>
                                             <dt>Method table</dt>
-                                            <dd className="mono">{report.methodTable}</dd>
+                                            <dd>
+                                                <MethodTableLink methodTable={report.methodTable} />
+                                            </dd>
                                         </>
                                     )}
                                     {expert && report.typeToken !== null && (
@@ -335,7 +337,7 @@ function FieldRow({ field, part = false, tokenFrom = null }: { field: ObjectFiel
             <td className="mono small">{field.type === null ? <UnnamedType kind={field.kind} /> : <TypeName type={field.type} />}</td>
             {expert && (
                 <>
-                    <td className="mono small">{field.typeMethodTable ?? ''}</td>
+                    <td className="mono small">{field.typeMethodTable !== null && <MethodTableLink methodTable={field.typeMethodTable} />}</td>
                     <td className="mono small">
                         {/* The module breaks at its dots and before the token, so that it does not widen the column. */}
                         {tokenFrom !== null && field.token !== null && (
@@ -420,7 +422,7 @@ function HolderRow({ holder }: { holder: InlineStruct }) {
                     <TypeName type={holder.type} />
                 )}
             </td>
-            <td className="mono small">{holder.typeMethodTable ?? ''}</td>
+            <td className="mono small">{holder.typeMethodTable !== null && <MethodTableLink methodTable={holder.typeMethodTable} />}</td>
             <td className="mono small">{holder.token ?? ''}</td>
             <td>
                 <span className="mute">its fields follow</span>
@@ -1126,7 +1128,8 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
 
     return (
         <section aria-labelledby="header">
-            <h3 id="header">Lock and hash code</h3>
+            {/* An expert looks for the header by its name; Plain says what it tells. */}
+            <h3 id="header">{expert ? 'Object header: lock and hash code' : 'Lock and hash code'}</h3>
             <ul className="plain">
                 {monitor !== null && (
                     <li>

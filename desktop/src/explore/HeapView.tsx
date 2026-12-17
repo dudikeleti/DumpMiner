@@ -11,7 +11,7 @@ import { CompareView } from './CompareView';
 import { Crumbs, generationText, HeapFilterFields, HeapTallyTable, LIVENESS_WORDS, Pager, SosHeap, sosFilter, sosStatistics, useSize } from './HeapParts';
 import { HeapCheckList, OutOfMemoryList, StringsList, SyncBlocksList } from './HeapHealth';
 import { ExceptionsList, FinalizerList, HandlesList, HeapNav, SegmentsList } from './HeapLists';
-import { ObjectLink, PlaceLink } from './links';
+import { MethodTableLink, ObjectLink, PlaceLink } from './links';
 import { MemoryView } from './MemoryView';
 import { ObjectView } from './ObjectView';
 import { filterOf, objectsPlace, PART_WORDS, typeCodePlace, type HeapPlace } from './places';
@@ -192,7 +192,11 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
                                                     {item.type}
                                                 </PlaceLink>
                                             </th>
-                                            {byMethodTable && <td className="mono method-table">{item.methodTable ?? 'not read'}</td>}
+                                            {byMethodTable && (
+                                                <td className="mono method-table">
+                                                    {item.methodTable === null ? 'not read' : <MethodTableLink methodTable={item.methodTable} />}
+                                                </td>
+                                            )}
                                             {byMethodTable && <td className="mono">{item.module ?? 'not known'}</td>}
                                         </tr>
                                     ))}

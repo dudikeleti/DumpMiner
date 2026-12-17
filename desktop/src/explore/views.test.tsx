@@ -886,6 +886,12 @@ describe('HeapView', () => {
         const expert = textOf(expertMarkup);
         expect(expert).toContain('0x7f3a29c0b0b0 System.Byte[]');
         expect(expert).toContain('LastPrice._flags0x10System.Int32');
+        // An expert finds the header by its name, and a method table says that it opens in the Modules tab.
+        expect(expert).toContain('Object header: lock and hash code');
+        expect(text).not.toContain('Object header');
+        expect(expertMarkup).toMatch(
+            /aria-label="Method table 0x7f3a3a206e18, in the Modules tab"[^>]*><span title="Opens the method table in the Modules tab/,
+        );
     });
 
     it('sets struct elements in one table, a column for each field, and in the expert view lists each struct as it is stored', async () => {
@@ -908,6 +914,7 @@ describe('HeapView', () => {
                     enumMember: null,
                     address,
                     objectType: 'System.EventHandler<System.Decimal>',
+                    typeMethodTable: null,
                 },
             ],
         });
@@ -930,6 +937,7 @@ describe('HeapView', () => {
                     enumMember: null,
                     address: null,
                     objectType: null,
+                    typeMethodTable: null,
                 },
                 {
                     name: '_hi32',
@@ -942,6 +950,7 @@ describe('HeapView', () => {
                     enumMember: null,
                     address: null,
                     objectType: null,
+                    typeMethodTable: null,
                 },
                 {
                     name: '_lo64',
@@ -954,6 +963,7 @@ describe('HeapView', () => {
                     enumMember: null,
                     address: null,
                     objectType: null,
+                    typeMethodTable: null,
                 },
             ],
         });
@@ -2786,6 +2796,9 @@ describe('RuntimeView', () => {
         expect(expert).toContain('dumpmt -md 0x7f29a5ed3650');
         expect(expert).toContain('dumpclass 0x7f29a5ed3650');
         expect(expert).toContain('CriticalFinalizerObject · parent method table 0x7f29a5ed2028');
+        // Reached from a method table's address, the expert view names what it opened.
+        expect(expert).toContain('Method table of System.Threading.Thread');
+        expect(expert).not.toContain('What the runtime keeps of');
         expect(expert).toContain('· BaseSize 0x58');
         expect(expert).toContain('Metadata sayssealed · Class Attributes 0x00100101');
         expect(shown).not.toContain('BaseSize');
