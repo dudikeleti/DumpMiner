@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { bytes, csharpMember, csharpName, duration, firstSentence, isUserFrame, nameParts, plural, rootKind, rootName, ruleGloss } from './format';
+import {
+    bytes,
+    csharpMember,
+    csharpName,
+    duration,
+    firstSentence,
+    isUserFrame,
+    nameParts,
+    plural,
+    rootKind,
+    rootName,
+    ruleGloss,
+    storedShortMember,
+    storedShortName,
+} from './format';
 
 describe('format', () => {
     it('gives a root’s name only where it says more than the root’s kind', () => {
@@ -72,6 +86,17 @@ describe('format', () => {
         expect(csharpMember('Shop.Repository.Load<System.Int32>')).toBe('Repository.Load<int>');
         expect(csharpMember('Shop.Sessions.SessionCache.Sessions')).toBe('SessionCache.Sessions');
         expect(csharpMember('Main')).toBe('Main');
+    });
+
+    it('shortens a name as the runtime stores it by its namespaces only, for the labels of the expert view', () => {
+        expect(storedShortName('System.Delegate+Wrapper[]')).toBe('Delegate+Wrapper[]');
+        expect(storedShortName('System.Byte[]')).toBe('Byte[]');
+        expect(storedShortName('System.EventHandler<System.Decimal>')).toBe('EventHandler<Decimal>');
+        expect(storedShortName('System.Collections.Generic.Dictionary<System.String, Shop.Item>')).toBe('Dictionary<String, Item>');
+        expect(storedShortName('Shop.Repository+<LoadAsync>d__5<System.Int32>')).toBe('Repository+<LoadAsync>d__5<Int32>');
+        expect(storedShortMember('Shop.Pricing.PriceFeed.PriceChanged')).toBe('PriceFeed.PriceChanged');
+        expect(storedShortMember('Shop.Quotes.QuoteClient+<>c__DisplayClass4_0.<Prefetch>b__0')).toBe('QuoteClient+<>c__DisplayClass4_0.<Prefetch>b__0');
+        expect(storedShortName('not a type name')).toBe('not a type name');
     });
 
     it('leaves text that is not a name as it is', () => {

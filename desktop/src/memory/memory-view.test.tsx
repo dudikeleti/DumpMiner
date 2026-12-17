@@ -90,20 +90,48 @@ describe('Composition', () => {
         expect(markup).not.toContain('<img');
     });
 
-    it('says nothing was measured, once, when no part could be', () => {
+    it('leaves saying that nothing was measured to the status, when no part could be', () => {
         const report = memory();
         const note = "The dump leaves out the process's private memory, such as the managed heap, so nothing can be measured.";
         Object.assign(report, { status: 'partial', reasonCode: 'memory-not-in-dump', note });
         for (const category of report.categories) {
             Object.assign(category, { bytes: null });
+            for (const part of category.children) {
+                Object.assign(part, { bytes: null });
+            }
         }
 
         Object.assign(report.totals, { committedBytes: null });
         const text = textOf(renderToStaticMarkup(<Composition report={report} />));
-        expect(text).toContain('No part of the memory could be measured.');
+        expect(text).not.toContain('could be measured');
         expect(text).not.toContain('add up to');
         // The note starts with what the reason code says, so the reason is not repeated before it.
         expect(text).toContain(`Not measured: ${note}`);
+    });
+
+    it('names the parts a minidump measures, the generations from the runtime, instead of saying nothing was measured', () => {
+        const report = memory();
+        Object.assign(report, { status: 'partial', reasonCode: 'memory-not-in-dump', note: null });
+        for (const category of report.categories) {
+            Object.assign(category, { bytes: null });
+            for (const part of category.children) {
+                Object.assign(part, { bytes: category.category === 'managed-heap' ? part.bytes : null });
+            }
+        }
+
+        Object.assign(report.totals, { committedBytes: null });
+        const text = textOf(renderToStaticMarkup(<Composition report={report} />));
+        expect(text).toContain(
+            "Only these parts could be measured: The GC's own structures, 120.0 KiB; Generation 0, 103.2 KiB; Committed for new objects, 101.3 KiB; Frozen objects, such as string literals, 63.5 KiB; GC handles, 8.0 KiB; Pinned objects, 8.0 KiB.",
+        );
+        expect(text).toContain('Partly measured:');
+        expect(text).not.toContain('No part');
+        setExpert(true);
+        try {
+            expect(textOf(renderToStaticMarkup(<Composition report={report} />))).toContain('Generation 0, 105,672 bytes;');
+        } finally {
+            setExpert(false);
+        }
     });
 });
 
@@ -278,12 +306,17 @@ describe('MemoryView', () => {
         const composition = memory();
         for (const category of composition.categories) {
             Object.assign(category, { bytes: null });
+            for (const part of category.children) {
+                Object.assign(part, { bytes: null });
+            }
         }
 
         const owners = retained();
         Object.assign(owners, { status: 'failed', reasonCode: 'no-runtime', heap: null, roots: null, owners: null });
         const text = textOf(view({ composition, retained: owners }));
         expect(text).toContain('Nothing could be measured.');
+        // Once: the composition does not say it again.
+        expect(text).not.toContain('No part of the memory');
         expect(text).not.toContain('Done');
         expect(text).not.toContain('Measured.');
     });

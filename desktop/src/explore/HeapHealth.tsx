@@ -12,12 +12,12 @@ import type {
     SyncBlockReport,
 } from '../host/protocol';
 import { Breakable } from '../report/Breakable';
-import { bytes, count, plural } from '../report/format';
+import { count, plural } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
 import { Segmented } from './graphs/ViewSwitch';
-import { generationText, LIVENESS, LIVENESS_WORDS, Pager, SosHeap, sosFilter, useSize } from './HeapParts';
+import { generationText, LIVENESS, LIVENESS_WORDS, Pager, SosHeap, sosFilter, useBytes, useSize } from './HeapParts';
 import { HeapNav, useTurn } from './HeapLists';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { objectPlace } from './places';
@@ -79,6 +79,7 @@ function StringText({ value }: { value: DuplicateString }) {
 function StringTable({ report }: { report: StringReport }) {
     const expert = useExpert();
     const size = useSize();
+    const said = useBytes();
     const turn = useTurn((skip) => ({ kind: 'strings', skip, ...(report.thresholds.liveness === 'live' ? {} : { liveness: report.thresholds.liveness }) }));
     const { strings, values } = report;
     return (
@@ -86,8 +87,8 @@ function StringTable({ report }: { report: StringReport }) {
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {strings !== null && (
                 <p className="verdict-line">
-                    {plural(strings.objects, 'string')}, {bytes(strings.bytes)}, hold {plural(strings.values, 'distinct value')}. Copies beyond the first of
-                    each value take <b>{bytes(strings.wastedBytes)}</b>.
+                    {plural(strings.objects, 'string')}, {said(strings.bytes)}, hold {plural(strings.values, 'distinct value')}. Copies beyond the first of each
+                    value take <b>{said(strings.wastedBytes)}</b>.
                 </p>
             )}
             {values !== null && values.total === 0 && <p>No text is kept more than once.</p>}
