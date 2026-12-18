@@ -14,6 +14,10 @@
   WriteRegStr SHCTX "Software\Classes\.dmp\OpenWithProgids" "${DUMPMINER_PROGID}" ""
   WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" ".dmp" ""
   System::Call "shell32::SHChangeNotify(i 0x08000000, i 0x1000, p 0, p 0)"
+
+  ; Tauri writes only UninstallString, which opens the uninstall wizard. Package managers such as winget uninstall
+  ; without asking with QuietUninstallString when there is one. The uninstaller deletes the whole key.
+  WriteRegStr SHCTX "${UNINSTKEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
