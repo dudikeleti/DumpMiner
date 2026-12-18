@@ -1,6 +1,6 @@
 # 0018. The desktop page talks to a .NET host through the shell
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-10
 - Builds on: [0016](0016-one-engine-process-per-dump.md), one engine process
   per dump, and [0017](0017-desktop-shell-tauri-with-dotnet-host.md), a Tauri

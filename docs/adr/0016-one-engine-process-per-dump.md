@@ -1,6 +1,6 @@
 # 0016. Front ends analyse each dump in its own engine process
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-06
 - Builds on: [0006](0006-platform-and-dependencies.md), which chose the MCP C#
   SDK, and [0012](0012-analysis-report-contract.md), whose documents the engine
