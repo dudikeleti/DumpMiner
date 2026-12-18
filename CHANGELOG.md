@@ -107,7 +107,11 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     local that holds the same pointer, and for a jump to an address with no
     code, the call that went there. On Windows it reads the exception record
     that the exception dispatch leaves on the thread's stack when the dump
-    file has none, as in the crash dumps the runtime writes.
+    file has none, as in the crash dumps the runtime writes. On Windows it
+    also explains an unhandled C++ exception (its type, and the message of a
+    `std::exception`), a fail-fast with its reason code, naming the function
+    whose stack buffer overran, and a damaged heap, from the heap's own report
+    of the failure.
 - Native frames are named as native debuggers name them: by an ELF module's
   full symbol table or its separate debug file (found by build ID, by
   `.gnu_debuglink`, next to the module or in the symbol cache), by a Windows

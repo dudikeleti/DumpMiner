@@ -56,7 +56,8 @@ ruled out.
 
 | Kind | Problems ([rules](docs/rules/README.md)) |
 |---|---|
-| Crashes | Unhandled exception ([DM0002](docs/rules/DM0002.md)), exception in flight ([DM0001](docs/rules/DM0001.md)), fatal error: a stack overflow, `Environment.FailFast`, or a crash in native code such as an access violation, with the module and function where it faulted, the instruction, the address it touched and what is there (null, a garbage pointer, unmapped or reserved memory, the stack guard page), and the managed argument or local that likely passed the pointer ([DM0013](docs/rules/DM0013.md)), broken IL from a CLR profiler or an IL rewriter ([DM0014](docs/rules/DM0014.md)), unobserved task exception ([DM0009](docs/rules/DM0009.md)) |
+| Crashes | Unhandled exception ([DM0002](docs/rules/DM0002.md)), exception in flight ([DM0001](docs/rules/DM0001.md)), stack overflow and `Environment.FailFast` ([DM0013](docs/rules/DM0013.md)), broken IL from a CLR profiler or an IL rewriter ([DM0014](docs/rules/DM0014.md)), unobserved task exception ([DM0009](docs/rules/DM0009.md)) |
+| Native crashes | An access violation or another fault in native code, with the module and function where it faulted, the instruction, the address it touched and what is there (null, a garbage pointer, unmapped or reserved memory, the stack guard page), and the managed argument or local that likely passed the pointer; on Windows also an unhandled C++ exception with its type and message, a fail-fast with its reason, such as a stack buffer overrun, and a damaged native heap with what the heap found ([DM0013](docs/rules/DM0013.md)) |
 | Hangs | Deadlock ([DM0003](docs/rules/DM0003.md)), lock contention ([DM0004](docs/rules/DM0004.md)), sync over async, UI threads included ([DM0006](docs/rules/DM0006.md)), thread-pool starvation ([DM0007](docs/rules/DM0007.md)), async calls that wait forever ([DM0010](docs/rules/DM0010.md)), blocked finalizer ([DM0005](docs/rules/DM0005.md)), excessive threads ([DM0008](docs/rules/DM0008.md)) |
 | High CPU | Threads that run without waiting, as an endless loop or a backtracking regular expression does ([DM0011](docs/rules/DM0011.md)), exceptions thrown and caught by the thousand ([DM0012](docs/rules/DM0012.md)) |
 | Memory | Event subscribers kept alive only by the event ([DM0100](docs/rules/DM0100.md)), collection that only grows ([DM0101](docs/rules/DM0101.md)), memory held by one root ([DM0102](docs/rules/DM0102.md)), finalization queue backlog ([DM0103](docs/rules/DM0103.md)), fragmented large object heap ([DM0104](docs/rules/DM0104.md)), timer leak ([DM0105](docs/rules/DM0105.md)), `HttpClient` created per use ([DM0106](docs/rules/DM0106.md)), `IMemoryCache` without a size limit ([DM0107](docs/rules/DM0107.md)), Entity Framework Core `DbContext` that lives as long as the app ([DM0108](docs/rules/DM0108.md)), native memory outside the runtime ([DM0200](docs/rules/DM0200.md)) |
@@ -76,7 +77,7 @@ read what a debugger reads, without its commands:
   frames between them, named from each module's symbols as a native debugger
   names them. Locks are drawn as a graph of who waits for whom, with a deadlock
   as a red loop. Also the thread pool's queues, the timers, and the chains of
-  async calls that have not completed.
+  async calls that have not completed, with whether each can still go on.
 - **Heap**: live objects by type; an object's fields, elements or text, its
   header, which thread holds its lock, and the methods a delegate calls; the roots
   that keep it alive, what freeing it would free, and a graph of its references;
@@ -245,10 +246,11 @@ Limits worth knowing before you start:
   objects: enough for a crash, not for a hang or a memory problem. Rules that
   need objects then report *inconclusive*, never *ruled out*, and the heap views
   have nothing to show.
-- **Arm64 code.** Native frames are unwound, and a crash in native code is
-  explained from the registers of the code that faulted, in x64 dumps of Windows
-  and Linux processes; machine code is disassembled for x64 and x86. Dumps of
-  Apple silicon Macs show none of these yet.
+- **Native code on macOS.** Native frames are unwound, and a crash in native
+  code is explained from the registers of the code that faulted, in x64 dumps of
+  Windows and Linux processes; machine code is disassembled for x64 and x86.
+  Dumps of Apple silicon Macs show none of these yet, and as a macOS core
+  records no crash, a crash in native code there is not found.
 - **Not yet.** `.gcdump` files, and WinDbg and LLDB extensions, are on the
   [roadmap](docs/roadmap.md).
 
