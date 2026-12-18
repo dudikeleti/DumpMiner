@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- On Windows, package managers such as winget uninstall the app without opening
+  the uninstall wizard: the installer now writes the silent uninstall command
+  (`QuietUninstallString`) next to the one that opens the wizard.
+
 ## [2.0.0] - 2026-12-18
 
 DumpMiner 2.0 is a rewrite. Version 1.x was a WPF application for Windows; it
