@@ -46,23 +46,18 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
 
     /// <summary>
     /// The instruction that faulted on the thread: the one the crash record gives, or else the one where the thread's
-    /// signal frame or exception dispatch says the thread was interrupted. Null for a signal that a process sent, such as
-    /// an abort, which no instruction faulted for, and when neither is known.
+    /// signal frame or exception dispatch says the thread was interrupted, with the registers the operating system saved
+    /// there. Null for a signal that a process sent, such as an abort, which no instruction faulted for, and when neither
+    /// is known.
     /// </summary>
     /// <param name="crash">What the dump's crash record says of the thread; null when the record does not name it.</param>
     /// <param name="osThreadId">The OS ID of the thread.</param>
     /// <param name="cancellationToken">Cancels the walk of the thread's native frames.</param>
-    public NativeCodeLocation? FaultLocation(CrashRecord? crash, uint osThreadId, CancellationToken cancellationToken)
+    public CrashSiteFault? Fault(CrashRecord? crash, uint osThreadId, CancellationToken cancellationToken)
     {
         if (session is null)
         {
             return null;
-        }
-
-        if (crash?.InstructionAddress is { } instruction)
-        {
-            NativeModule? module = session.NativeModules.Find(instruction);
-            return module is null && IsManaged(instruction) ? null : Location(instruction, module, module?.FindSymbol(instruction));
         }
 
         if (crash is { Kind: CrashRecordKind.Signal } && (crash.SignalCode <= 0 || crash.Code == SigAbrt))
@@ -70,21 +65,68 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
             return null;
         }
 
-        IDataReader reader = session.Target.DataReader;
+        (NativeEntry Frame, SavedContext? Saved)? interrupted = Interrupted(osThreadId, cancellationToken);
+        SavedContext? saved = interrupted?.Saved;
+
+        // Registers saved for another exception, as one that a handler dispatched before a debugger stopped at this one,
+        // do not explain the one the dump records.
+        if (saved is not null && crash is { Kind: CrashRecordKind.Exception, InstructionAddress: { } recorded } && saved.Registers.Rip != recorded)
+        {
+            saved = null;
+        }
+
+        NativeCodeLocation? location;
+        if (crash?.InstructionAddress is { } instruction)
+        {
+            NativeModule? module = session.NativeModules.Find(instruction);
+            location = module is null && IsManaged(instruction) ? null : Location(instruction, module, module?.FindSymbol(instruction));
+        }
+        else if (interrupted is ({ } frame, _))
+        {
+            location = frame.Module is null && IsManaged(frame.InstructionPointer) ? null : Location(frame.InstructionPointer, frame.Module, frame.Symbol());
+        }
+        else
+        {
+            location = null;
+        }
+
+        return location is null && saved is null ? null : new CrashSiteFault(location, saved);
+    }
+
+    /// <summary>What the registers saved for the fault show of it; see <see cref="NativeFaults.Explain"/>. Null when no session was opened.</summary>
+    public NativeFault? Explain(CrashRecord? record, SavedContext? saved, NativeCodeLocation? location, ClrThread? thread, CancellationToken cancellationToken) =>
+        session is null ? null : NativeFaults.Explain(session, record, saved, location, thread, cancellationToken);
+
+    /// <summary>
+    /// The frame where the operating system interrupted the thread, with the registers it saved there. Of several, as when
+    /// a handler faulted again, the innermost whose record is of a crash, else the innermost.
+    /// </summary>
+    private (NativeEntry Frame, SavedContext? Saved)? Interrupted(uint osThreadId, CancellationToken cancellationToken)
+    {
+        IDataReader reader = session!.Target.DataReader;
         if (!NativeStack.Supports(reader))
         {
             return null;
         }
 
+        (NativeEntry Frame, SavedContext? Saved)? first = null;
         foreach (StackEntry entry in NativeStack.Read(session.NativeModules, reader, session.Runtime, osThreadId, [], cut: false, cancellationToken))
         {
-            if (entry is NativeEntry { Source: NativeFrameSource.InterruptedContext } frame)
+            if (entry is not NativeEntry { Source: NativeFrameSource.InterruptedContext } frame)
             {
-                return frame.Module is null && IsManaged(frame.InstructionPointer) ? null : Location(frame.InstructionPointer, frame.Module, frame.Symbol());
+                continue;
             }
+
+            SavedContext? saved = SavedContext.Read(reader, frame, osThreadId);
+            if (saved?.Record is { } record && FatalErrors.IsCrash(record))
+            {
+                return (frame, saved);
+            }
+
+            first ??= (frame, saved);
         }
 
-        return null;
+        return first;
     }
 
     /// <summary>
@@ -165,3 +207,8 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
         };
     }
 }
+
+/// <summary>Where native code faulted, and the registers the operating system saved for it.</summary>
+/// <param name="Location">The instruction that faulted; null when it is in managed code, or not known.</param>
+/// <param name="Saved">The registers and the record saved on the thread's stack; null when not found.</param>
+internal sealed record CrashSiteFault(NativeCodeLocation? Location, SavedContext? Saved);

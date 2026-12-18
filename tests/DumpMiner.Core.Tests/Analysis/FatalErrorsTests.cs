@@ -161,6 +161,65 @@ public sealed class FatalErrorsTests
     public void A_crash_without_a_fault_address_is_named_as_before() =>
         Assert.Equal("exception 0xc0000409 (a fail-fast, raised to end the process at once)", CrashText.DescribeFault(Record(signal: false, 0xc0000409)));
 
+    [Fact]
+    public void An_address_no_process_can_use_is_the_one_the_instruction_used_not_the_all_ones_windows_records()
+    {
+        var record = new CrashRecord(CrashRecordKind.Exception, 1, 0xc0000005) { FaultAddress = ulong.MaxValue, Access = FaultAccess.Read };
+
+        Assert.Equal(
+            "exception 0xc0000005 (an access violation), writing to address 0xdeadbeefdeadbeef, which no process can use: a pointer that holds garbage",
+            CrashText.DescribeFault(record, Detail("0xdeadbeefdeadbeef", FaultAddressKind.NonCanonical, OperandAccess.Write)));
+    }
+
+    [Fact]
+    public void A_signal_without_an_address_takes_the_one_the_instruction_used_and_how()
+    {
+        var record = new CrashRecord(CrashRecordKind.Signal, 1, 11) { SignalCode = 0x80 };
+
+        Assert.Equal(
+            "signal 11 (SIGSEGV, an access to memory it may not touch), reading address 0xdeadbeefdeadbefb, which no process can use: a pointer that holds garbage",
+            CrashText.DescribeFault(record, Detail("0xdeadbeefdeadbefb", FaultAddressKind.NonCanonical, OperandAccess.Read)));
+    }
+
+    [Fact]
+    public void A_record_s_address_and_access_stand_and_the_memory_map_says_what_is_there()
+    {
+        var record = new CrashRecord(CrashRecordKind.Exception, 1, 0xc0000005) { FaultAddress = 0x1ff803b0000, Access = FaultAccess.Write };
+
+        Assert.Equal(
+            "exception 0xc0000005 (an access violation), writing to address 0x1ff803b0000, memory the dump shows read-only",
+            CrashText.DescribeFault(record, Detail("0x1ff803b0000", FaultAddressKind.ReadOnly, OperandAccess.Write) with
+            {
+                Address = new FaultAddress { Address = "0x1ff803b0000", Kind = FaultAddressKind.ReadOnly, From = FaultAddressSource.Record, Meanings = [], Protection = "r--" },
+            }));
+    }
+
+    [Fact]
+    public void A_control_flow_guard_check_names_the_call_target_not_the_guard_s_bitmap()
+    {
+        var record = new CrashRecord(CrashRecordKind.Exception, 1, 0xc0000005) { FaultAddress = 0x7df541258d10, Access = FaultAccess.Read };
+
+        Assert.Equal(
+            "exception 0xc0000005 (an access violation), in Windows Control Flow Guard's check of a call to 0x1234560, where no code was ever loaded",
+            CrashText.DescribeFault(record, Detail("0x7df541258d10", FaultAddressKind.Reserved, OperandAccess.Read) with { GuardCheckedTarget = "0x1234560" }));
+    }
+
+    // What the registers show of a fault at an address the instruction computed, through its one memory operand.
+    private static NativeFault Detail(string address, FaultAddressKind kind, OperandAccess access) => new()
+    {
+        RegistersFrom = SavedContextSource.SignalFrame,
+        ContextAddress = "0x7f67877c5300",
+        Instruction = new FaultInstruction { Address = "0x7f22160a706d", Bytes = "48890a", Text = "mov qword ptr [rdx], rcx", CodeFrom = CodeSource.Dump },
+        Operands = [new FaultOperand { Text = "qword ptr [rdx]", Address = address, Size = 8, Access = access, Registers = [new RegisterValue("rdx", address)], Faulted = true }],
+        Address = new FaultAddress { Address = address, Kind = kind, From = FaultAddressSource.Instruction, Meanings = [], Protection = null },
+        Registers = [],
+        PointerOrigin = null,
+        Call = null,
+        GuardCheckedTarget = null,
+        Explanation = [],
+        Limits = [],
+    };
+
     private static CrashRecord Record(bool signal, uint code) => new(signal ? CrashRecordKind.Signal : CrashRecordKind.Exception, OSThreadId: 1, Code: code);
 
     private static IEnumerable<string> Repeat(string[] cycle, int times) => Enumerable.Repeat(cycle, times).SelectMany(c => c);

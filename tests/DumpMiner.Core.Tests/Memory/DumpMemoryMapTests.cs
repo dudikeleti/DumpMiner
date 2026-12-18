@@ -131,10 +131,10 @@ public sealed class DumpMemoryMapTests : IDisposable
         Assert.True(map.KnowsReserved);
         Assert.Equal(
             [
-                new MapRegion(new(0x1_0000, 0x1_1000), true, RegionBacking.Private, 0x1_0000, null),
+                new MapRegion(new(0x1_0000, 0x1_1000), true, RegionBacking.Private, 0x1_0000, null, RegionProtection.Read | RegionProtection.Write),
                 new MapRegion(new(0x1_1000, 0x1_4000), false, RegionBacking.Private, 0x1_0000, null),
-                new MapRegion(new(0x4_0000, 0x4_2000), true, RegionBacking.Image, 0x4_0000, null),
-                new MapRegion(new(0x6_0000, 0x6_1000), true, RegionBacking.Mapped, 0x6_0000, null),
+                new MapRegion(new(0x4_0000, 0x4_2000), true, RegionBacking.Image, 0x4_0000, null, RegionProtection.Read | RegionProtection.Write),
+                new MapRegion(new(0x6_0000, 0x6_1000), true, RegionBacking.Mapped, 0x6_0000, null, RegionProtection.Read | RegionProtection.Write),
             ],
             map.Regions);
         Assert.Equal([(0x1_0000UL, 0x1_1000UL)], map.SavedRanges);
@@ -188,11 +188,11 @@ public sealed class DumpMemoryMapTests : IDisposable
         Assert.Null(map.SavedRanges);
         Assert.Equal(
             [
-                new MapRegion(new(0x1_0000, 0x1_1000), true, RegionBacking.Private, 0x1_0000, null),
-                new MapRegion(new(0x1_1000, 0x1_2000), true, RegionBacking.Mapped, 0x1_1000, "/data/a.bin"),
-                new MapRegion(new(0x1_2000, 0x1_4000), true, RegionBacking.Private, 0x1_2000, null),
-                new MapRegion(new(0x2_0000, 0x2_2000), false, RegionBacking.Private, 0x2_0000, null),
-                new MapRegion(new(0x3_0000, 0x3_1000), true, RegionBacking.Mapped, 0x3_0000, "/lib/b.so"),
+                new MapRegion(new(0x1_0000, 0x1_1000), true, RegionBacking.Private, 0x1_0000, null, RegionProtection.Read | RegionProtection.Write),
+                new MapRegion(new(0x1_1000, 0x1_2000), true, RegionBacking.Mapped, 0x1_1000, "/data/a.bin", RegionProtection.Read | RegionProtection.Write),
+                new MapRegion(new(0x1_2000, 0x1_4000), true, RegionBacking.Private, 0x1_2000, null, RegionProtection.Read | RegionProtection.Write),
+                new MapRegion(new(0x2_0000, 0x2_2000), false, RegionBacking.Private, 0x2_0000, null, RegionProtection.None),
+                new MapRegion(new(0x3_0000, 0x3_1000), true, RegionBacking.Mapped, 0x3_0000, "/lib/b.so", RegionProtection.Read | RegionProtection.Execute),
             ],
             map.Regions);
         Assert.Equal(0x1_3f00UL, map.ThreadPointers[77]);
@@ -462,9 +462,9 @@ public sealed class DumpMemoryMapTests : IDisposable
 
         Assert.Equal(
             [
-                new MapRegion(new(0x1_0000, 0x1_2000), true, RegionBacking.Mapped, 0x1_0000, "/lib/c.so"),
-                new MapRegion(new(0x1_2000, 0x1_5000), false, RegionBacking.Private, 0x1_2000, null),
-                new MapRegion(new(0x1_5000, 0x1_6000), true, RegionBacking.Mapped, 0x1_0000, "/lib/c.so"),
+                new MapRegion(new(0x1_0000, 0x1_2000), true, RegionBacking.Mapped, 0x1_0000, "/lib/c.so", RegionProtection.Read | RegionProtection.Execute),
+                new MapRegion(new(0x1_2000, 0x1_5000), false, RegionBacking.Private, 0x1_2000, null, RegionProtection.None),
+                new MapRegion(new(0x1_5000, 0x1_6000), true, RegionBacking.Mapped, 0x1_0000, "/lib/c.so", RegionProtection.Read | RegionProtection.Write),
             ],
             map.Regions);
     }
@@ -500,6 +500,23 @@ public sealed class DumpMemoryMapTests : IDisposable
 
         return stream.ToArray();
     }
+
+    [Theory]
+    // PAGE_* values, and what they allow as RegionProtection's bits: read 1, write 2, execute 4, guard 8.
+    [InlineData(0x01u, 0)]
+    [InlineData(0x02u, 1)]
+    [InlineData(0x04u, 1 | 2)]
+    [InlineData(0x08u, 1 | 2)]
+    [InlineData(0x10u, 4)]
+    [InlineData(0x20u, 1 | 4)]
+    [InlineData(0x40u, 1 | 2 | 4)]
+    [InlineData(0x104u, 1 | 2 | 8)]
+    [InlineData(0x204u, 1 | 2)]
+    public void A_windows_page_protection_says_what_the_memory_allows(uint protect, int expected) =>
+        Assert.Equal((RegionProtection)expected, DumpMemoryMap.Protection(protect));
+
+    [Fact]
+    public void A_protection_that_is_not_a_windows_one_is_not_known() => Assert.Null(DumpMemoryMap.Protection(0));
 
     private static byte[] MemoryInfoList(params (ulong Start, ulong AllocationBase, ulong Size, uint State, uint Type)[] regions)
     {

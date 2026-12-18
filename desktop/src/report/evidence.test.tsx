@@ -188,6 +188,7 @@ describe('a fatal error', () => {
         faultLocation: null,
         duringGarbageCollection: null,
         abortMessage: null,
+        fault: null,
         ...fields,
     });
 
@@ -272,6 +273,73 @@ describe('a fatal error', () => {
         expect(library).not.toContain("runtime's own code");
         expect(library).not.toContain('Garbage collection');
         expect(library).toContain('C library messagefree(): double free detected in tcache 2');
+    });
+
+    const fault = {
+        registersFrom: 'exception-dispatch',
+        contextAddress: '0xae5237ddc0',
+        instruction: { address: '0x7fffc03cbdbf', bytes: 'c5fc1101', text: 'vmovups ymmword ptr [rcx], ymm0', codeFrom: 'file' },
+        operands: [{ text: 'ymmword ptr [rcx]', address: '0x10', size: 32, access: 'write', registers: [{ name: 'rcx', value: '0x10' }], faulted: true }],
+        address: { address: '0x10', kind: 'near-null', from: 'record', meanings: [], protection: null },
+        registers: [
+            { name: 'rcx', value: '0x10', pointsTo: null },
+            { name: 'rsp', value: '0xae5237e4e8', pointsTo: 'On the stack of thread 2 (OS thread 0x197c), 0x1b18 bytes below its base.' },
+        ],
+        pointerOrigin: {
+            register: 'rcx',
+            value: '0x10',
+            frame: 9,
+            method: method('Shop.Pixels.Clear'),
+            isArgument: true,
+            name: 'buffer',
+            index: 0,
+            type: 'System.IntPtr',
+        },
+        call: null,
+        guardCheckedTarget: null,
+        explanation: ['Address 0x10 lies in the first 64 KiB, where no memory is ever mapped.'],
+        limits: ["The managed frames' arguments and locals could not be read."],
+    } satisfies Extract<Evidence, { kind: 'fatal-error' }>['fault'];
+
+    it('says why native code faulted, and what it could not read', () => {
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'native-crash', fault })} />));
+        expect(text).toContain('Why it faultedAddress 0x10 lies in the first 64 KiB, where no memory is ever mapped.');
+        expect(text).toContain("Not shownThe managed frames' arguments and locals could not be read.");
+        // The registers and the instruction are the expert view's.
+        expect(text).not.toContain('vmovups');
+        expect(text).not.toContain('Registers');
+    });
+
+    it('shows the instruction, the address, the managed variable, the registers and WinDbg commands in the expert view', () => {
+        setExpert(true);
+        try {
+            const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'native-crash', fault })} />));
+            expect(text).toContain('Instruction0x7fffc03cbdbf vmovups ymmword ptr [rcx], ymm0 (c5fc1101, read from the module’s file');
+            expect(text).toContain('Address0x10: near 0: null plus an offset');
+            expect(text).toContain('Same value in managed codercx = 0x10, as argument buffer of Shop.Pixels.Clear holds it (frame 9)');
+            expect(text).toContain('rsp0xae5237e4e8On the stack of thread 2');
+            expect(text).toContain('.cxr 0xae5237ddc0');
+            expect(text).toContain('.exr 0xae5237ddc0+0x4f0');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it("says when the crash record was read from the thread's stack", () => {
+        const crash: Evidence = {
+            kind: 'crash',
+            title: 'exception 0xc0000005 (an access violation) on OS thread 0x4d2',
+            osThreadId: 0x4d2,
+            signal: null,
+            exceptionCode: '0xc0000005',
+            unhandled: null,
+            signalCode: null,
+            faultAddress: '0x10',
+            faultAccess: 'write',
+            instructionAddress: '0x7fffc03cbdbf',
+            recordedIn: 'thread-stack',
+        };
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={crash} />))).toContain('The dump file holds no crash record');
     });
 
     it('says when a later version names an error this one does not know', () => {
