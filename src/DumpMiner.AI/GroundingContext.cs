@@ -260,6 +260,27 @@ internal sealed class GroundingContext : IGrounding
         return node;
     }
 
+    /// <summary>
+    /// What the registers show of a native fault, as the sentences say it and the facts they rest on: the instruction,
+    /// the address and what the memory there allows, the managed variable that holds the pointer, and the call that went
+    /// to a bad address. The raw operands, the saved context's address and what each register points to are left out.
+    /// </summary>
+    private static JsonObject Fault(NativeFault fault) => new()
+    {
+        ["explanation"] = new JsonArray([.. fault.Explanation.Select(s => (JsonNode)JsonValue.Create(s))]),
+        ["limits"] = new JsonArray([.. fault.Limits.Select(s => (JsonNode)JsonValue.Create(s))]),
+        ["instruction"] = fault.Instruction?.Text,
+        ["address"] = fault.Address is { } address
+            ? new JsonObject { ["address"] = address.Address, ["kind"] = Value(address.Kind), ["protection"] = address.Protection }
+            : null,
+        ["registers"] = new JsonArray([.. fault.Registers.Select(r => (JsonNode)new JsonObject { ["name"] = r.Name, ["value"] = r.Value })]),
+        ["pointerOrigin"] = fault.PointerOrigin is { } origin
+            ? new JsonObject { ["register"] = origin.Register, ["method"] = origin.Method.Name, ["name"] = origin.Name, ["isArgument"] = origin.IsArgument }
+            : null,
+        ["call"] = fault.Call is { } call ? new JsonObject { ["location"] = call.Location, ["text"] = call.Text } : null,
+        ["guardCheckedTarget"] = fault.GuardCheckedTarget,
+    };
+
     private static JsonObject Node<T>(T value) => JsonSerializer.SerializeToNode(value, Compact.GetTypeInfo<T>())!.AsObject();
 
     private static JsonNode? Value<T>(T value) => JsonSerializer.SerializeToNode(value, Compact.GetTypeInfo<T>());
@@ -347,6 +368,7 @@ internal sealed class GroundingContext : IGrounding
                 node["abortMessageWithheld"] = true;
             }
 
+            node["fault"] = evidence.Fault is { } fault ? Fault(fault) : null;
             return node;
         }
 

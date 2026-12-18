@@ -265,18 +265,29 @@ public sealed class ThreadRuleTests
                     Assert.Null(fatal.DuringGarbageCollection);
                     Assert.Equal("Thread {0} ended the process with {1}, in {2}, which {3} called through {4}.", finding.Message.Template);
                     Assert.Equal(
-                        $"Thread {thread} ended the process with signal 11 (SIGSEGV, an access to memory it may not touch), accessing address 0x0, a null pointer, in native code at {fault}, which {facts["caller"]!.GetValue<string>()} called through {facts["nativeMethod"]!.GetValue<string>()}.",
+                        $"Thread {thread} ended the process with signal 11 (SIGSEGV, an access to memory it may not touch), writing to address 0x0, a null pointer, in native code at {fault}, which {facts["caller"]!.GetValue<string>()} called through {facts["nativeMethod"]!.GetValue<string>()}.",
                         finding.Message.Text);
                 }
 
+                AssertFaultExplained(fatal, facts, linux);
                 break;
         }
 
-        // A Linux core records the signal of the thread; the dumps the runtime writes on Windows record no crash.
+        // A Linux core records the signal of the thread; the dumps the runtime writes on Windows record no crash, but the
+        // thread that crashed in native code holds the record Windows' exception dispatch saved on its stack.
         if (linux)
         {
             Assert.Equal(Confidence.High, finding.Confidence);
             Assert.Equal(facts["signal"]?.GetValue<int>() ?? 6, Assert.Single(cited.OfType<CrashEvidence>()).Signal);
+        }
+        else if (corpusCase.Scenario == "native-crash")
+        {
+            Assert.Equal(Confidence.High, finding.Confidence);
+            CrashEvidence saved = Assert.Single(cited.OfType<CrashEvidence>());
+            Assert.Equal(
+                (facts["exceptionCode"]!.GetValue<string>(), facts["faultAddress"]!.GetValue<string>(), FaultAccess.Write, CrashRecordSource.ThreadStack),
+                (saved.ExceptionCode, saved.FaultAddress, saved.FaultAccess, saved.RecordedIn));
+            Assert.StartsWith($"Thread {thread} ended the process with exception 0xc0000005 (an access violation), writing to address 0x0, a null pointer, in native code at ", finding.Message.Text, StringComparison.Ordinal);
         }
         else
         {
@@ -288,6 +299,42 @@ public sealed class ThreadRuleTests
         Assert.Equal(RuleOutcome.RuledOut, unhandled.Outcome);
         Assert.Contains("not with an exception that code threw", unhandled.Message, StringComparison.Ordinal);
         Assert.Equal(RuleOutcome.RuledOut, report.Rules.Single(r => r.RuleId == "DM0001").Outcome);
+    }
+
+    // memset wrote at the null pointer that PixelBuffer.Clear passed on: the registers that the signal frame or the exception
+    // dispatch saved show the instruction, the address and the managed argument that holds it.
+    private static void AssertFaultExplained(FatalErrorEvidence fatal, JsonObject facts, bool linux)
+    {
+        NativeFault fault = Assert.IsType<NativeFault>(fatal.Fault);
+        Assert.Equal(linux ? SavedContextSource.SignalFrame : SavedContextSource.ExceptionDispatch, fault.RegistersFrom);
+        Assert.NotNull(fault.ContextAddress);
+        FaultInstruction instruction = Assert.IsType<FaultInstruction>(fault.Instruction);
+        Assert.Equal(fatal.FaultLocation?.Address, instruction.Address);
+        FaultOperand faulted = Assert.Single(fault.Operands, o => o.Faulted);
+        Assert.Equal((facts["faultAddress"]!.GetValue<string>(), OperandAccess.Write), (faulted.Address, faulted.Access));
+        FaultAddress address = Assert.IsType<FaultAddress>(fault.Address);
+        Assert.Equal((facts["faultAddress"]!.GetValue<string>(), FaultAddressKind.NearNull, FaultAddressSource.Record), (address.Address, address.Kind, address.From));
+        Assert.Equal(17, fault.Registers.Count);
+        Assert.Null(fault.Call);
+        Assert.Contains("Address 0x0 is a null pointer", string.Join(" ", fault.Explanation), StringComparison.Ordinal);
+
+        // The argument that holds the null pointer: the caller's, or that of the method that marshals it to memset. On
+        // Windows .NET 10 the runtime's data access library fails to read the caller's variables, and the fault says so.
+        string caller = facts["caller"]!.GetValue<string>();
+        if (fault.PointerOrigin is not { } origin)
+        {
+            Assert.False(linux);
+            string limit = Assert.Single(fault.Limits);
+            Assert.StartsWith("No pointer argument or local in the ", limit, StringComparison.Ordinal);
+            Assert.Contains($" holds 0x0 where its value was read, so where the pointer came from is not known. The arguments and locals of {caller} (frame ", limit, StringComparison.Ordinal);
+            Assert.Contains("), the managed code nearest the fault, were not read: the runtime's data access library ", limit, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Equal(("0x0", true), (origin.Value, origin.IsArgument));
+        Assert.Contains(origin.Method.Name, (string[])[caller, facts["nativeMethod"]!.GetValue<string>()]);
+        Assert.Equal(faulted.Registers.Select(r => r.Name), [origin.Register]);
+        Assert.Empty(fault.Limits);
     }
 
     // Only Linux dumps carry a crash record, so the path that Windows and macOS rely on is run on every OS.

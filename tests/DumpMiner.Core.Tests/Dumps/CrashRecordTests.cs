@@ -63,6 +63,16 @@ public sealed class CrashRecordTests
     }
 
     [Fact]
+    public void A_fault_the_kernel_raised_without_an_address_records_none()
+    {
+        // A general protection fault, which an access through an address that no process can use raises, is SI_KERNEL
+        // with si_addr 0: not a null pointer.
+        byte[] core = ElfCore(Status(threadId: 931, signal: 11), SignalInfo(signal: 11, code: 0x80, address: 0));
+
+        Assert.Equal(new CrashRecord(CrashRecordKind.Signal, 931, 11) { SignalCode = 0x80 }, CrashRecord.ReadElf(new MemoryStream(core)));
+    }
+
+    [Fact]
     public void A_minidump_names_the_thread_of_its_exception_record()
     {
         byte[] dump = Minidump(withException: true);
@@ -135,7 +145,7 @@ public sealed class CrashRecordTests
         byte[] dump = DumpFiles.Minidump((3, new byte[4]), (6, Exception(0xc0000005, address: 0x7ffb_1234_5678, 2, how, 0x10)));
 
         Assert.Equal(
-            new CrashRecord(CrashRecordKind.Exception, 0x1234, 0xc0000005) { InstructionAddress = 0x7ffb_1234_5678, FaultAddress = 0x10, Access = access },
+            new CrashRecord(CrashRecordKind.Exception, 0x1234, 0xc0000005) { InstructionAddress = 0x7ffb_1234_5678, FaultAddress = 0x10, Access = access, Parameters = [how, 0x10] },
             CrashRecord.ReadMinidump(new MemoryStream(dump)));
     }
 
@@ -146,9 +156,9 @@ public sealed class CrashRecordTests
         byte[] unknownAccess = DumpFiles.Minidump((6, Exception(0xc0000006, address: 0x7ffb_0000_1000, 3, 5, 0x20, 0xc000009c)));
         byte[] oneParameter = DumpFiles.Minidump((6, Exception(0xc0000005, address: 0, 1, 1)));
 
-        Assert.Equal(new CrashRecord(CrashRecordKind.Exception, 0x1234, 0x80000003) { InstructionAddress = 0x7ffb_0000_1000 }, CrashRecord.ReadMinidump(new MemoryStream(breakpoint)));
-        Assert.Equal(new CrashRecord(CrashRecordKind.Exception, 0x1234, 0xc0000006) { InstructionAddress = 0x7ffb_0000_1000, FaultAddress = 0x20 }, CrashRecord.ReadMinidump(new MemoryStream(unknownAccess)));
-        Assert.Equal(new CrashRecord(CrashRecordKind.Exception, 0x1234, 0xc0000005), CrashRecord.ReadMinidump(new MemoryStream(oneParameter)));
+        Assert.Equal(new CrashRecord(CrashRecordKind.Exception, 0x1234, 0x80000003) { InstructionAddress = 0x7ffb_0000_1000, Parameters = [1, 0x10] }, CrashRecord.ReadMinidump(new MemoryStream(breakpoint)));
+        Assert.Equal(new CrashRecord(CrashRecordKind.Exception, 0x1234, 0xc0000006) { InstructionAddress = 0x7ffb_0000_1000, FaultAddress = 0x20, Parameters = [5, 0x20, 0xc000009c] }, CrashRecord.ReadMinidump(new MemoryStream(unknownAccess)));
+        Assert.Equal(new CrashRecord(CrashRecordKind.Exception, 0x1234, 0xc0000005) { Parameters = [1] }, CrashRecord.ReadMinidump(new MemoryStream(oneParameter)));
     }
 
     [Fact]

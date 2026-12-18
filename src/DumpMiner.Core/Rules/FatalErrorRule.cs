@@ -88,11 +88,18 @@ internal sealed class FatalErrorRule : IRule
             + "runtime's own code while a garbage collection ran is reported as most likely a damaged managed heap. A Linux "
             + "core records the thread whose signal ended the "
             + "process, and then the finding has high confidence; so does a Windows minidump's exception record of a stack "
-            + "overflow or a fail-fast. Without such a record, as in the crash dumps the runtime writes on Windows and "
-            + "macOS, the thread is the one that holds the runtime's own exception for the error, with medium confidence. "
-            + "A native crash that a Windows minidump's exception record names has medium confidence too, and its sentence "
-            + "says only that the dump was written for the exception, because a tool may have written it before native code "
-            + "handled the exception.",
+            + "overflow or a fail-fast. The crash dumps the runtime writes on Windows hold no exception record, but the "
+            + "thread that crashed in native code still holds the record and the registers Windows saved on its stack when "
+            + "it dispatched the exception; read from there, the finding has high confidence too. Without either, as in "
+            + "the crash dumps the runtime writes on macOS, the thread is the one that holds the runtime's own exception for "
+            + "the error, with medium confidence. A native crash that a Windows minidump's exception record names has "
+            + "medium confidence too, and its sentence says only that the dump was written for the exception, because a "
+            + "tool may have written it before native code handled the exception. For a native crash on x64 Windows or "
+            + "Linux, the evidence explains the fault from the registers: the instruction that faulted, decoded; the "
+            + "address it accessed and what is there (near 0, an address no process can use, nothing mapped, reserved, "
+            + "read-only, data rather than code, or the end of the stack); a managed argument or local that holds the same "
+            + "pointer; and for a jump to an address that holds no code, the call that went there. Where it cannot tell, "
+            + "it says why.",
         MessageFormat = CalledItself,
         OtherMessageFormats =
         [
@@ -279,8 +286,9 @@ internal sealed class FatalErrorRule : IRule
             };
         }
 
-        var code = new MessageArgument { Text = CrashText.DescribeFault(context.Crash), EvidenceId = crashId };
-        if (context.Crash.Kind == CrashRecordKind.Exception)
+        CrashRecord record = error.Record ?? context.Crash;
+        var code = new MessageArgument { Text = CrashText.DescribeFault(record, evidence.Fault), EvidenceId = crashId };
+        if (error.Recorded && record.Kind == CrashRecordKind.Exception)
         {
             // A tool can write the dump at the first chance to handle the exception, so the sentence does not say that the
             // process ended.
