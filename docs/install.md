@@ -43,6 +43,13 @@ files. In the names below, replace `2.0.0` with the version you download.
 | `dumpminer.2.0.0.nupkg` and `dumpminer.<system>.2.0.0.nupkg` | The [.NET tool](#the-net-tool)'s packages, the files nuget.org serves. |
 | `SHA256SUMS` | The SHA-256 checksum of every other file, to [check a download](#checking-a-download). |
 
+Releases after 2.0.0 hold each desktop installer a second time, the same file
+under a name without the version: `DumpMiner-windows-x64-setup.exe`,
+`DumpMiner-macos-arm64.dmg`, `DumpMiner-linux-x64.deb` and
+`DumpMiner-linux-x64.rpm`. A link such as
+`https://github.com/dudikeleti/DumpMiner/releases/latest/download/DumpMiner-windows-x64-setup.exe`
+always gives the latest release's installer. `SHA256SUMS` lists these names too.
+
 `DumpMiner.app.tar.gz`, the `.sig` files and `latest.json` are for the desktop
 app's updater, and `dotnet tool install` fetches the `.nupkg` files from
 nuget.org. You do not need to download them.
