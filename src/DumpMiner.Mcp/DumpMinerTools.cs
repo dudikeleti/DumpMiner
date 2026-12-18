@@ -144,7 +144,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "List the timers of an open dump that have not been disposed, as SOS's timerinfo prints them: each runtime timer (TimerQueueTimer) with its queue and list, due time and period in milliseconds (no period for a timer that fires once), the method it calls, the delegate, its target and its state, and what it is: a System.Threading.Timer, a System.Timers.Timer (with its Elapsed handlers), a PeriodicTimer, a Task.Delay or a CancellationTokenSource timeout; with all timers grouped by kind and method. Paged.",
                 McpArgumentsContext.Default.ListTimersArguments, McpSchemas.TimerListView, openWorld: online, ListTimersAsync),
             Define("list_async", "List the chains of async calls",
-                "List the async calls of an open dump, as SOS's dumpasync prints them: every task on the heap that has not completed, joined into chains, each from the task it waits for to the calls that await it, and on to the outermost; each frame with its address, method table, type, state machine and state (<>1__state), task status and state flags decoded, the awaiter it is suspended at and what that holds, and whether a root reaches it; a thread blocked in Task.Wait or .Result shows as a frame with the waiting thread; .NET 11 runtime-async calls show as their tasks and continuations, without the methods inside them. Also every async method with calls in progress, counted by state. The first call walks the whole heap, which takes a while on a large dump. Paged by chain, the longest first.",
+                "List the async calls of an open dump, as SOS's dumpasync prints them: every task on the heap that has not completed, joined into chains, each from the task it waits for to the calls that await it, and on to the outermost; each frame with its address, method table, type, state machine and state (<>1__state), task status and state flags decoded, the awaiter it is suspended at and what that holds, and whether a root reaches it; a thread blocked in Task.Wait or .Result shows as a frame with the waiting thread; .NET 11 runtime-async calls show as their tasks and continuations, without the methods inside them. Also every async method with calls in progress, counted by state and by whether its live calls can still go on, as rule DM0010's checks find: hung (nothing but calls that wait reaches what they wait for), unheld-lock (a SemaphoreSlim used as a lock that nothing that can run holds), only-static-fields (a source many calls share that only static fields reach), not-checked (timers, Task.WhenAny, I/O and others the checks do not follow) or can-end; each chain also says what its first task is, its verdict and the root that reaches it, which is what can complete it. wait lists only chains with calls of one verdict. The first call walks the whole heap, which takes a while on a large dump. Paged by chain, the longest first.",
                 McpArgumentsContext.Default.ListAsyncArguments, McpSchemas.AsyncListView, openWorld: online, ListAsyncAsync),
             .. (settings.Rerun is null ? (ToolDefinition[])[] :
             [
@@ -1312,7 +1312,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             throw new ArgumentException($"address must be {ObjectReport.AddressFormat}.");
         }
 
-        string query = $"list_async\n{arguments.Handle}\n{arguments.Method}\n{arguments.Address}\n{arguments.IncludeTaskOnlyChains}\n{arguments.GarbageOnly}";
+        if (arguments.Wait == AsyncWaitVerdict.Unknown)
+        {
+            throw new ArgumentException($"wait must name a verdict: {string.Join(", ", Enum.GetValues<AsyncWaitVerdict>().Where(v => v != AsyncWaitVerdict.Unknown).Select(AnalysisJsonContext.Wire))}.");
+        }
+
+        string query = $"list_async\n{arguments.Handle}\n{arguments.Method}\n{arguments.Address}\n{arguments.IncludeTaskOnlyChains}\n{arguments.GarbageOnly}\n{arguments.Wait}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new AsyncOptions
         {
@@ -1320,6 +1325,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Address = arguments.Address,
             IncludeTaskOnlyChains = arguments.IncludeTaskOnlyChains,
             GarbageOnly = arguments.GarbageOnly,
+            Wait = arguments.Wait,
             Skip = offset,
             Top = arguments.MaxItems,
             MaxFrames = arguments.MaxFrames,
@@ -1346,13 +1352,23 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position.NextCursor is { } cursor
-                    ? [Next("list_async", arguments.Handle, "More chains follow.", ("method", arguments.Method), ("address", arguments.Address), ("includeTaskOnlyChains", arguments.IncludeTaskOnlyChains), ("garbageOnly", arguments.GarbageOnly), ("cursor", cursor), ("maxItems", arguments.MaxItems), ("maxFrames", arguments.MaxFrames))]
+                    ? [Next("list_async", arguments.Handle, "More chains follow.", ("method", arguments.Method), ("address", arguments.Address), ("includeTaskOnlyChains", arguments.IncludeTaskOnlyChains), ("garbageOnly", arguments.GarbageOnly), ("wait", arguments.Wait is { } wait ? AnalysisJsonContext.Wire(wait) : null), ("cursor", cursor), ("maxItems", arguments.MaxItems), ("maxFrames", arguments.MaxFrames))]
+                    : Array.Empty<NextCall>(),
+                .. arguments.Wait is null && GravestWait(report.Methods) is { } gravest
+                    ? [Next("list_async", arguments.Handle, "See the chains of the calls that may wait forever, the gravest first.", ("wait", AnalysisJsonContext.Wire(gravest)))]
                     : Array.Empty<NextCall>(),
                 .. page is [{ Frames: [var first, ..] }, ..] ? [Next("find_roots", arguments.Handle, "See what keeps the first chain's first task alive.", ("address", first.Address))] : Array.Empty<NextCall>(),
             ],
         };
         return Success(document, McpJsonContext.Default.AsyncListView, redactor);
     }
+
+    // The gravest verdict of a call that may wait forever, if any call has one.
+    private static AsyncWaitVerdict? GravestWait(IReadOnlyList<AsyncMethodGroup> methods) =>
+        methods.Any(static m => m.Waits?.Hung > 0) ? AsyncWaitVerdict.Hung
+        : methods.Any(static m => m.Waits?.UnheldLock > 0) ? AsyncWaitVerdict.UnheldLock
+        : methods.Any(static m => m.Waits?.OnlyStaticFields > 0) ? AsyncWaitVerdict.OnlyStaticFields
+        : null;
 
     // The part of a type name that a near miss most likely shares: "List" of "System.Collections.Generic.List<Shop.Item>".
     private static string ShortName(string type)

@@ -108,7 +108,10 @@ without claiming more than the evidence shows.
    queues with the method each will run: many waiting items while every worker
    runs mean starvation; `list_timers` lists the timers with what they call and
    how often; `list_async` lists the chains of async calls with each state
-   machine's state, what it awaits, and the threads that block on a task.
+   machine's state, what it awaits, and the threads that block on a task, and
+   says whether each call can still go on: `hung` calls wait forever, and
+   `wait.reachedFrom` names what can complete a call that can end. Call it with
+   `wait: "hung"` to list only the calls that wait forever.
 7. To look inside an object that a finding, a path, `list_objects` or another
    object names, call `get_object(handle, address)`: its fields with their
    values and the objects they reference, an array's elements, or a string's

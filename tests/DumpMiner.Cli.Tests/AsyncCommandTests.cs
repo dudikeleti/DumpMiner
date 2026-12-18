@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using DumpMiner.Analysis;
@@ -111,6 +112,74 @@ public sealed class AsyncCommandTests
 
         AsyncReport atAddress = Read(AnalysisJsonContext.Default.AsyncReport, "async", dump, "--address", machine.Address);
         Assert.Equal(chains[0].Number, Assert.Single(atAddress.Chains!.Items).Number);
+    }
+
+    // The verdicts are the checks of DM0010 for every call: the calls the rule reports of a method are those that async
+    // says wait forever, on a lock nothing holds or on a source only static fields reach, and async finds such calls only
+    // where the rule finds some. It finds more methods: the rule names at most five, and of the calls on a source only
+    // static fields reach, only the methods that await the source, while their callers wait as long. The trap and the
+    // dump of pending requests have none.
+    [Theory]
+    [InlineData("async-hang.net10.0")]
+    [InlineData("async-hang.net11.0")]
+    [InlineData("async-waits.net10.0")]
+    [InlineData("async-waits.net11.0")]
+    [InlineData("async-static-gate.net10.0")]
+    [InlineData("async-static-gate.net11.0")]
+    [InlineData("async-lock-leak.net10.0")]
+    [InlineData("async-lock-leak.net11.0")]
+    [InlineData("async-busy-locks.net10.0")]
+    [InlineData("async-busy-locks.net11.0")]
+    [InlineData("awaiting-requests.net10.0")]
+    [InlineData("awaiting-requests.net11.0")]
+    public void A_call_waits_forever_where_rule_DM0010_finds_it_does(string corpusCase)
+    {
+        string dump = CorpusDump(corpusCase);
+        AsyncReport calls = Read(AnalysisJsonContext.Default.AsyncReport, "async", dump, "--top", "1");
+        Finding[] findings = [.. Read(AnalysisJsonContext.Default.AnalysisReport, "analyze", dump, "--rule", "DM0010").Findings.Where(f => f.RuleId == "DM0010")];
+
+        Assert.All(calls.Methods, m => Assert.Equal(m.Live, Sum(m.Waits!)));
+        Dictionary<string, int> stuck = calls.Methods.Where(m => Stuck(m.Waits!) > 0).ToDictionary(m => m.Method, m => Stuck(m.Waits!), StringComparer.Ordinal);
+        Dictionary<string, int> reported = findings
+            .GroupBy(f => f.Message.Arguments[1].Text, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Sum(f => Calls(f.Message.Arguments[0].Text)), StringComparer.Ordinal);
+        Assert.All(reported, r => Assert.Equal((r.Key, r.Value), (r.Key, stuck.GetValueOrDefault(r.Key))));
+        Assert.Equal(findings.Length == 0, stuck.Count == 0);
+
+        if (corpusCase.StartsWith("async-hang.", StringComparison.Ordinal))
+        {
+            Assert.NotEmpty(findings);
+        }
+        else if (corpusCase.StartsWith("async-waits.", StringComparison.Ordinal) || corpusCase.StartsWith("awaiting-requests.", StringComparison.Ordinal))
+        {
+            Assert.Empty(stuck);
+        }
+
+        static int Sum(AsyncWaitCounts w) => w.Hung + w.UnheldLock + w.OnlyStaticFields + w.NotChecked + w.CanEnd;
+        static int Stuck(AsyncWaitCounts w) => w.Hung + w.UnheldLock + w.OnlyStaticFields;
+        static int Calls(string count) => int.Parse(count.Split(' ')[0], NumberStyles.AllowThousands, CultureInfo.InvariantCulture);
+    }
+
+    // A chain that starts at a hung task says so and names no root that could complete it; --wait lists only the chains
+    // with a call of that verdict, and every chain with one.
+    [Theory]
+    [InlineData("async-hang.net10.0")]
+    [InlineData("async-hang.net11.0")]
+    public void Wait_lists_the_chains_of_calls_that_wait_forever(string corpusCase)
+    {
+        string dump = CorpusDump(corpusCase);
+        AsyncReport all = Read(AnalysisJsonContext.Default.AsyncReport, "async", dump, "--top", "0", "--frames", "0");
+        AsyncReport hung = Read(AnalysisJsonContext.Default.AsyncReport, "async", dump, "--top", "0", "--frames", "0", "--wait", "hung");
+
+        int[] expected = [.. all.Chains!.Items.Where(c => c.Frames.Any(f => f.Wait == AsyncWaitVerdict.Hung)).Select(c => c.Number).Order()];
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, hung.Chains!.Items.Select(c => c.Number).Order());
+        Assert.All(hung.Chains.Items.Where(c => c.Wait is not null), c => Assert.Equal((AsyncWaitVerdict.Hung, (PathRoot?)null), (c.Wait!.Verdict, c.Wait.ReachedFrom)));
+        Assert.All(all.Chains.Items.Where(c => c.Wait?.Verdict == AsyncWaitVerdict.CanEnd), c => Assert.NotNull(c.Wait!.ReachedFrom));
+
+        var (exitCode, _, error) = Run("async", dump, "--wait", "stuck");
+        Assert.Equal(CliApp.UsageError, exitCode);
+        Assert.Contains("hung", error, StringComparison.Ordinal);
     }
 
     [Fact]

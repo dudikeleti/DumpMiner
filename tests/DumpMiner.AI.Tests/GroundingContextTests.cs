@@ -183,9 +183,9 @@ public sealed class GroundingContextTests
         string[] reviewed =
         [
             "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "call", "caller", "calls", "catchType", "caughtBy", "code",
-            "confidence", "count", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "explanation",
-            "fault", "faultAccess", "faultAddress", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound",
-            "frames", "from", "function", "generation", "generations", "guardCheckedTarget", "hResult", "heapCount", "id", "inRuntime", "innerException", "instruction", "instructionAddress",
+            "confidence", "count", "cxxException", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "explanation",
+            "failFast", "fault", "faultAccess", "faultAddress", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound",
+            "frames", "from", "function", "generation", "generations", "guardCheckedTarget", "hResult", "heapCount", "heapFailure", "id", "inRuntime", "innerException", "instruction", "instructionAddress",
             "isArgument", "isServerGC", "kind", "limits", "line", "links", "location", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "message", "messageWithheld",
             "method", "module", "name", "nativeMethod", "notChecked", "offset", "operationName", "origin", "os", "osThreadId", "outcome", "owner",
             "parentSpanId", "pointerOrigin", "problem", "problems", "protection", "reasonCode", "recordedIn", "recursion", "recursionSource", "relation", "register", "registers", "returnAddresses", "role", "root", "ruleId",

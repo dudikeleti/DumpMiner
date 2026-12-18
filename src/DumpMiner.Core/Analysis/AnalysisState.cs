@@ -137,9 +137,9 @@ internal sealed class AnalysisState : IDisposable
         return evidence;
     }
 
-    public HeapGraph Heap => _heap.Value;
+    public HeapGraph Heap { get => _heap.Value; internal init => _heap = new(value); }
 
-    public HeapInstances Instances => _instances.Value;
+    public HeapInstances Instances { get => _instances.Value; internal init => _instances = new(value); }
 
     public HeapDominators Dominators => _dominators.Value;
 

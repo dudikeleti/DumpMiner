@@ -297,6 +297,9 @@ describe('a fatal error', () => {
         },
         call: null,
         guardCheckedTarget: null,
+        cxxException: null,
+        failFast: null,
+        heapFailure: null,
         explanation: ['Address 0x10 lies in the first 64 KiB, where no memory is ever mapped.'],
         limits: ["The managed frames' arguments and locals could not be read."],
     } satisfies Extract<Evidence, { kind: 'fatal-error' }>['fault'];
@@ -325,6 +328,86 @@ describe('a fatal error', () => {
         }
     });
 
+    const raised = {
+        ...fault,
+        registersFrom: null,
+        contextAddress: null,
+        instruction: null,
+        operands: [],
+        address: null,
+        registers: [],
+        pointerOrigin: null,
+        explanation: ['C++ code in crashlib.dll threw an exception of type OrderError (a std::runtime_error), at crashlib.dll!throw_order+0x3b.'],
+        limits: [],
+    } satisfies Extract<Evidence, { kind: 'fatal-error' }>['fault'];
+    const cxx = {
+        ...raised,
+        cxxException: {
+            types: ['OrderError', 'std::runtime_error', 'std::exception'],
+            message: 'order total is negative',
+            module: 'crashlib.dll',
+            thrownAt: { address: '0x7ffb1c2a10bb', module: 'crashlib.dll', function: 'throw_order', symbolFrom: 'pdb', offset: 0x3b, inRuntime: false },
+            objectAddress: '0xae5237e5a0',
+        },
+    } satisfies Extract<Evidence, { kind: 'fatal-error' }>['fault'];
+    const thrownAt = { address: '0x7ffb1c2a10bb', module: 'crashlib.dll', function: 'throw_order', symbolFrom: 'pdb' as const, offset: 0x3b, inRuntime: false };
+
+    it('says what happened when C++ code threw an exception no catch clause took, with its type and message', () => {
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'native-crash', fault: cxx, faultLocation: thrownAt })} />));
+        expect(text).toContain('Where it was throwncrashlib.dll!throw_order+0x3b');
+        expect(text).toContain('C++ exceptionOrderError (a std::runtime_error)');
+        expect(text).toContain('Its messageorder total is negative');
+        expect(text).toContain('What happenedC++ code in crashlib.dll threw');
+        expect(text).not.toContain('Why it faulted');
+        // The types and the thrown object are the expert view's.
+        expect(text).not.toContain('Thrown object');
+    });
+
+    it('names the thrown type alone when no std:: type is among the ones a catch clause can catch it as', () => {
+        const plain = { ...cxx, cxxException: { ...cxx.cxxException, types: ['int'], message: null } };
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'native-crash', fault: plain })} />));
+        expect(text).toContain('C++ exceptionint');
+        expect(text).not.toContain('Its message');
+    });
+
+    it("shows a C++ exception's types, thrown object and throw statement in the expert view", () => {
+        setExpert(true);
+        try {
+            const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'native-crash', fault: cxx })} />));
+            expect(text).toContain('Types a catch clause can catch it asOrderErrorstd::runtime_errorstd::exception');
+            expect(text).toContain('Thrown object0xae5237e5a0, thrown by crashlib.dll');
+            expect(text).toContain('Throw statementcrashlib.dll!throw_order+0x3b');
+            // A raised exception has no instruction, registers or exception dispatch context to show.
+            expect(text).not.toContain('Registers');
+            expect(text).not.toContain('.cxr');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it("shows a fail-fast's reason and a damaged heap's report in the expert view", () => {
+        setExpert(true);
+        try {
+            const failFast = { ...raised, failFast: { code: 2, name: 'FAST_FAIL_STACK_COOKIE_CHECK_FAILURE' } };
+            const unknown = { ...raised, failFast: { code: 90, name: null } };
+            const heap = {
+                ...raised,
+                heapFailure: { type: 'HEAP_FAILURE_BUFFER_OVERRUN', heap: '0x1f0000', block: '0x1f8a40', blockBefore: '0x1f8a00', blockAfter: null },
+            };
+            const text = (value: Extract<Evidence, { kind: 'fatal-error' }>['fault']) =>
+                textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'native-crash', fault: value })} />));
+            expect(text(failFast)).toContain('Fail-fast reason2 FAST_FAIL_STACK_COOKIE_CHECK_FAILURE');
+            expect(text(failFast)).toContain('What happened');
+            expect(text(unknown)).toContain('Fail-fast reason90, a code this version of DumpMiner does not name');
+            expect(text(heap)).toContain('What the heap reportedHEAP_FAILURE_BUFFER_OVERRUN, block 0x1f8a40 of heap 0x1f0000');
+            expect(text(heap)).toContain('Nearest blocks it could still read: before, 0x1f8a00');
+            expect(text(heap)).not.toContain('after,');
+            expect(text(heap)).toContain('!heap -s');
+        } finally {
+            setExpert(false);
+        }
+    });
+
     it("says when the crash record was read from the thread's stack", () => {
         const crash: Evidence = {
             kind: 'crash',
@@ -339,7 +422,11 @@ describe('a fatal error', () => {
             instructionAddress: '0x7fffc03cbdbf',
             recordedIn: 'thread-stack',
         };
-        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={crash} />))).toContain('The dump file holds no crash record');
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={crash} />))).toContain('where the operating system saved it when it dispatched the fault');
+        const thrown = { ...crash, exceptionCode: '0xe06d7363', faultAddress: null, faultAccess: null };
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={thrown} />))).toContain(
+            'where the code that raised the exception and Windows’ dispatch of it left copies',
+        );
     });
 
     it('says when a later version names an error this one does not know', () => {

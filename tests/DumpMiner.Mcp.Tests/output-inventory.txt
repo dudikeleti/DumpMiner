@@ -53,6 +53,9 @@ AsyncCallsEvidence.method                dump-name
 AsyncChain.frameCount                    generated
 AsyncChain.number                        generated
 AsyncChain.rooted                        generated
+AsyncChainWait.field                     dump-name        # the field that keeps a lock, as Namespace.Type.Field
+AsyncChainWait.kind                      generated
+AsyncChainWait.verdict                   generated
 AsyncCounts.chains                       generated
 AsyncCounts.live                         generated
 AsyncCounts.runtimeAsyncContinuations    generated
@@ -75,6 +78,7 @@ AsyncFrame.stateMachineType              dump-name
 AsyncFrame.status                        generated
 AsyncFrame.suspendedMethods              dump-name        # a count of continuation objects read from the dump
 AsyncFrame.type                          dump-name
+AsyncFrame.wait                          generated
 AsyncListView.handle                     generated
 AsyncListView.notes                      generated-text
 AsyncListView.reasonCode                 generated
@@ -86,6 +90,11 @@ AsyncMethodGroup.method                  dump-name
 AsyncMethodGroup.stateMachineType        dump-name
 AsyncStateCount.count                    generated
 AsyncStateCount.state                    dump-name
+AsyncWaitCounts.canEnd                   generated
+AsyncWaitCounts.hung                     generated
+AsyncWaitCounts.notChecked               generated
+AsyncWaitCounts.onlyStaticFields         generated
+AsyncWaitCounts.unheldLock               generated
 AttributeUse.arguments                   dump-name        # C# of the arguments; string arguments are withheld like dump-contents
 AttributeUse.type                        dump-name
 AwaitPoint.ilOffset                      dump-name        # the IL offset in MoveNext where it stores that state
@@ -162,6 +171,10 @@ CrashEvidence.recordedIn                 generated
 CrashEvidence.signal                     dump-name
 CrashEvidence.signalCode                 dump-name
 CrashEvidence.unhandled                  generated
+CxxThrow.message                         dump-text        # what() of a thrown std::exception; withheld unless --include-exception-messages
+CxxThrow.module                          dump-name        # a module's file name, never its path
+CxxThrow.objectAddress                   dump-name
+CxxThrow.types                           dump-name        # C++ type names from the module's run-time type information
 DacCandidate.path                        path
 DacCandidate.source                      generated
 DacCandidate.verification                generated
@@ -280,6 +293,8 @@ ExtractedModules.folder                  path             # the new folder insid
 ExtractedModules.handle                  generated
 ExtractedModules.modulesWithoutImage     dump-name
 ExtractedModules.schemaVersion           generated
+FailFastReason.code                      dump-name
+FailFastReason.name                      generated
 FatalErrorEvidence.abortMessage          dump-text        # the message glibc recorded before it aborted; withheld unless --include-exception-messages
 FatalErrorEvidence.duringGarbageCollection generated
 FatalErrorEvidence.error                 generated
@@ -397,6 +412,11 @@ HeapCorruption.segment                   dump-name
 HeapCorruption.tableIndex                dump-name
 HeapCorruption.type                      dump-name
 HeapCorruption.value                     dump-name        # a reference, header or method table: a pointer-sized number, never the contents of a string or array
+HeapFailure.block                        dump-name
+HeapFailure.blockAfter                   dump-name
+HeapFailure.blockBefore                  dump-name
+HeapFailure.heap                         dump-name
+HeapFailure.type                         generated
 HeapObject.address                       dump-name
 HeapObject.generation                    generated
 HeapObject.live                          generated

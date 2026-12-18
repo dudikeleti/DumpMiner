@@ -199,15 +199,27 @@ public static class MarkdownAsyncWriter
 
         if (report.Methods.Count > 0)
         {
+            bool judged = report.Methods.Any(static m => m.Waits is not null);
             writer.WriteLine();
             writer.WriteLine("## Async methods in progress");
             writer.WriteLine();
-            writer.WriteLine("| Calls | Live | Method | States |");
-            writer.WriteLine("| --- | --- | --- | --- |");
+            if (judged)
+            {
+                writer.WriteLine(
+                    "Can go on counts the live calls by what the checks of rule DM0010 find: hung, nothing but calls that wait reaches what they wait for; "
+                    + "unheld lock, a SemaphoreSlim used as a lock that nothing that can run holds; only static fields, a source many calls share that only "
+                    + "the program's static fields reach; not checked, a wait the checks do not follow, such as a timer, Task.WhenAny or I/O; can end, code "
+                    + "that does not wait reaches what they wait for.");
+                writer.WriteLine();
+            }
+
+            writer.WriteLine(judged ? "| Calls | Live | Method | States | Can go on |" : "| Calls | Live | Method | States |");
+            writer.WriteLine(judged ? "| --- | --- | --- | --- | --- |" : "| --- | --- | --- | --- |");
             foreach (AsyncMethodGroup method in report.Methods)
             {
                 string states = string.Join(", ", method.States.Select(s => string.Create(Invariant, $"{s.State}: {s.Count:N0}")));
-                writer.WriteLine(string.Create(Invariant, $"| {method.Count:N0} | {method.Live:N0} | {Escape(method.Method)} | {states} |"));
+                string waits = judged ? $" {(method.Waits is { } byVerdict ? WaitCounts(byVerdict) : string.Empty)} |" : string.Empty;
+                writer.WriteLine(string.Create(Invariant, $"| {method.Count:N0} | {method.Live:N0} | {Escape(method.Method)} | {states} |{waits}"));
             }
         }
 
@@ -218,9 +230,15 @@ public static class MarkdownAsyncWriter
         foreach (AsyncChain chain in chains.Items)
         {
             writer.WriteLine();
-            string root = chain.Root is { } r ? $"rooted by {Words(r.Kind)}{(r.Name is { } name ? $" {Escape(name)}" : string.Empty)}" : chain.Rooted ? "rooted" : "garbage: no root reaches it";
+            string root = chain.Root is { } r ? $"rooted by {MarkdownRetainedWriter.RootName(r.Kind, r.Name)}" : chain.Rooted ? "rooted" : "garbage: no root reaches it";
             writer.WriteLine(string.Create(Invariant, $"### Chain {chain.Number}, {chain.FrameCount:N0} frames, {root}"));
             writer.WriteLine();
+            if (chain.Wait is { } wait)
+            {
+                writer.WriteLine(Wait(wait));
+                writer.WriteLine();
+            }
+
             foreach (AsyncFrame frame in chain.Frames)
             {
                 string what = frame switch
@@ -233,7 +251,8 @@ public static class MarkdownAsyncWriter
                 string status = frame.Status is { } s ? $", {Words(s)}" : string.Empty;
                 string awaits = frame.Awaits is { } awaited ? $", awaits {awaited.Address} ({Escape(awaited.Type)})" : string.Empty;
                 string again = frame.Repeated ? ", listed above" : string.Empty;
-                writer.WriteLine($"{new string(' ', 2 * Math.Min(frame.Depth, 20))}- {frame.Address} {what}{status}{awaits}{again}{(frame.Live ? string.Empty : ", garbage")}");
+                string goesOn = frame.Wait is { } verdict ? $", {Words(verdict)}" : string.Empty;
+                writer.WriteLine($"{new string(' ', 2 * Math.Min(frame.Depth, 20))}- {frame.Address} {what}{status}{awaits}{goesOn}{again}{(frame.Live ? string.Empty : ", garbage")}");
             }
 
             if (chain.Frames.Count < chain.FrameCount)
@@ -243,5 +262,40 @@ public static class MarkdownAsyncWriter
         }
 
         HeapListHeader.WriteFooter(report.Tool, report.SchemaVersion, writer);
+    }
+
+    // The verdicts a method's calls have, gravest first, leaving out those no call has.
+    private static string WaitCounts(AsyncWaitCounts counts)
+    {
+        (AsyncWaitVerdict Verdict, int Count)[] all =
+        [
+            (AsyncWaitVerdict.Hung, counts.Hung), (AsyncWaitVerdict.UnheldLock, counts.UnheldLock), (AsyncWaitVerdict.OnlyStaticFields, counts.OnlyStaticFields),
+            (AsyncWaitVerdict.NotChecked, counts.NotChecked), (AsyncWaitVerdict.CanEnd, counts.CanEnd),
+        ];
+        return string.Join(", ", all.Where(static c => c.Count > 0).Select(static c => string.Create(Invariant, $"{Words(c.Verdict)} {c.Count:N0}")));
+    }
+
+    // What the task a chain starts at is, whether code can still complete it, and what reaches it.
+    private static string Wait(AsyncChainWait wait)
+    {
+        string what = wait.Kind switch
+        {
+            AsyncWaitKind.CompletionSource => "the task of a TaskCompletionSource",
+            AsyncWaitKind.Semaphore => "a SemaphoreSlim",
+            AsyncWaitKind.NeverStarted => "a task that was never started",
+            _ => "a task",
+        };
+        string from = wait.ReachedFrom is { } r ? MarkdownRetainedWriter.RootName(r.Kind, r.Name) : "a weak or dependent handle, or an object that waits for its finalizer,";
+        string holder = wait.Field is { } f ? Escape(f) : "a field";
+        return wait.Verdict switch
+        {
+            AsyncWaitVerdict.Hung => $"Waits for {what}: hung, nothing but calls that wait reaches it, so no code can complete it.",
+            AsyncWaitVerdict.UnheldLock => $"Waits for {what}: unheld lock, {holder} keeps it as a lock, and no call or thread that can still run holds it.",
+            AsyncWaitVerdict.OnlyStaticFields => wait.ReachedFrom is { } field
+                ? $"Waits for {what}: only static fields, {MarkdownRetainedWriter.RootName(field.Kind, field.Name)} is all that reaches it besides calls that wait; it ends only if code that reads that field completes it."
+                : $"Waits for {what}: only static fields, the program's static fields are all that reach it besides calls that wait; it ends only if code that reads them completes it.",
+            AsyncWaitVerdict.NotChecked => $"Waits for {what}: not checked, the code that releases {holder} could not be read.",
+            _ => $"Waits for {what}: can end, {from} reaches it, which is what can complete it.",
+        };
     }
 }

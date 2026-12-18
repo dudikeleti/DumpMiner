@@ -1225,12 +1225,34 @@ SOS lists it, with `repeated` after its first listing. Chains are numbered as
 listed with the most frames first. Every async method with calls in progress is
 counted by state. The first call walks the heap and marks what roots reach.
 
+SOS does not say whether a call can still go on, and a call that waits forever
+looks like one that waits for a reply: both are live and suspended at an await.
+`async` says it, with the checks of rule DM0010 (async hang), for every live call,
+not only those the rule reports. Each method counts its live calls by verdict
+(`waits`), each live call has one (`wait`), and a chain that starts at a task only
+one party can complete (a `TaskCompletionSource`'s task, a `SemaphoreSlim` wait
+or a task never started) says what it is, its verdict and the root that first
+reaches it, which is what can complete it (`wait.reachedFrom`):
+
+| Verdict | Meaning |
+|---|---|
+| `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it: they wait forever. |
+| `unheld-lock` | A `SemaphoreSlim` that a field keeps as a lock (`wait.field`), which no call or thread that can still run holds. |
+| `only-static-fields` | A source that at least 10 calls share, as a gate, which only the program's static fields reach: it ends only if code that reads them completes it. |
+| `not-checked` | The checks do not follow what it waits for (a timer, `Task.WhenAny`, `WaitAsync`, I/O through a `ValueTask`, a runtime-async call), or could not read the code that releases a lock. |
+| `can-end` | Code that does not wait reaches what it waits for. |
+
+A call that waits for several tasks, as through `Task.WhenAll`, takes the
+gravest verdict of theirs. On .NET Framework the verdicts are left out, as the
+notes say: its async calls resume through objects the checks do not follow.
+
 | Option | Meaning |
 |---|---|
 | `--method <method>` | List only chains with a call of this async method, as `Namespace.Type.Method`. |
 | `--address <address>` | List only the chain with the task or box at this address. |
 | `--tasks` | Also list chains with no async method call, as `dumpasync --tasks` does. |
 | `--garbage` | List only chains that no root reaches, which nothing can resume. |
+| `--wait <verdict>` | List only chains with a call of this verdict: `hung`, `unheld-lock`, `only-static-fields`, `not-checked` or `can-end`. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`async-report.schema.json`](../schemas/1.0/async-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |

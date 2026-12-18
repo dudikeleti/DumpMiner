@@ -279,6 +279,18 @@ internal sealed class GroundingContext : IGrounding
             : null,
         ["call"] = fault.Call is { } call ? new JsonObject { ["location"] = call.Location, ["text"] = call.Text } : null,
         ["guardCheckedTarget"] = fault.GuardCheckedTarget,
+
+        // The message is added by the projection, which withholds it unless exception messages are included.
+        ["cxxException"] = fault.CxxException is { } thrown
+            ? new JsonObject
+            {
+                ["types"] = new JsonArray([.. thrown.Types.Select(t => (JsonNode)JsonValue.Create(t))]),
+                ["module"] = thrown.Module,
+                ["thrownAt"] = thrown.ThrownAt?.ToString(),
+            }
+            : null,
+        ["failFast"] = fault.FailFast is { } reason ? new JsonObject { ["code"] = reason.Code, ["name"] = reason.Name } : null,
+        ["heapFailure"] = fault.HeapFailure is { } failure ? new JsonObject { ["type"] = failure.Type, ["block"] = failure.Block } : null,
     };
 
     private static JsonObject Node<T>(T value) => JsonSerializer.SerializeToNode(value, Compact.GetTypeInfo<T>())!.AsObject();
@@ -369,6 +381,19 @@ internal sealed class GroundingContext : IGrounding
             }
 
             node["fault"] = evidence.Fault is { } fault ? Fault(fault) : null;
+            if (evidence.Fault?.CxxException is { Message: { } cxxMessage } && node["fault"]?["cxxException"] is JsonObject thrown)
+            {
+                if (includeExceptionMessages)
+                {
+                    thrown["message"] = cxxMessage;
+                }
+                else
+                {
+                    WithheldMessages++;
+                    thrown["messageWithheld"] = true;
+                }
+            }
+
             return node;
         }
 

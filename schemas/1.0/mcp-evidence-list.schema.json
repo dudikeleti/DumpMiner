@@ -2451,6 +2451,181 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "cxxException": {
+                    "description": "For a C++ exception that Microsoft's C++ runtime threw (exception 0xe06d7363), what it is, read from the throw information the compiler wrote into the throwing module; null for any other record, and in reports of an earlier version.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "types": {
+                        "description": "The types a catch clause can catch it as, the thrown type first, as the compiler recorded them: OrderError, std::runtime_error, std::exception. A type that is not a class, struct, union, enum, built-in type or pointer to one, such as a template, keeps its decorated name. Empty when the dump and the module's file do not hold the throw information.",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "message": {
+                        "description": "The text what() returns, read from the thrown object, for a std::exception; null when it is not one, or the dump does not hold the object or its text. Free text that the program wrote, withheld as exception messages are.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "module": {
+                        "description": "The file name of the module that threw it: the one that holds the throw information the record points to.",
+                        "type": "string"
+                      },
+                      "thrownAt": {
+                        "description": "Where it was thrown: the innermost frame in module; null when the thread's stack no longer holds it.",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "address": {
+                            "description": "The instruction's address, in hex.",
+                            "type": "string"
+                          },
+                          "module": {
+                            "description": "The file name of the module that holds it; null when no module does, as for code made while the process ran.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "function": {
+                            "description": "The function that holds it, from the module's symbol table, debug file, PDB or exports; null when none of them names a function that holds the instruction, or no file of the module was read.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "symbolFrom": {
+                            "description": "Where function's name comes from, as a stack frame's symbolFrom says it; null when function is, and in reports of an earlier version.",
+                            "oneOf": [
+                              {
+                                "const": "exports",
+                                "description": "The functions the module exports for other modules to call, which it keeps in memory."
+                              },
+                              {
+                                "const": "symbol-table",
+                                "description": "The full symbol table of the module's own file, which names its functions that are not exported too."
+                              },
+                              {
+                                "const": "debug-file",
+                                "description": "The separate debug file of the module's build, which keeps the symbol table that was stripped from the module's file: found by its GNU build ID or the name the module's file records, on this machine or in the symbol cache."
+                              },
+                              {
+                                "const": "pdb",
+                                "description": "The module's PDB, the file of debug information that its build wrote for it: the functions its compiler described, with their sizes, or in a PDB stripped of them, as symbol servers publish most, its public symbols."
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "x-dumpminer-open": true
+                          },
+                          "offset": {
+                            "description": "The instruction's offset in function, or in the module when function is null; null when module is.",
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "inRuntime": {
+                            "description": "Whether the module is the .NET runtime's own native code, such as coreclr or the JIT compiler, rather than native code that the program called.",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "address",
+                          "module",
+                          "function",
+                          "symbolFrom",
+                          "offset",
+                          "inRuntime"
+                        ]
+                      },
+                      "objectAddress": {
+                        "description": "The thrown object's address, in hex.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "types",
+                      "message",
+                      "module",
+                      "thrownAt",
+                      "objectAddress"
+                    ]
+                  },
+                  "failFast": {
+                    "description": "For a fail-fast (exception 0xc0000409), the reason code that the code that ended the process gave Windows; null for any other record, when the record holds no code, and in reports of an earlier version.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "code": {
+                        "description": "The code, as the record's first parameter holds it.",
+                        "type": "integer"
+                      },
+                      "name": {
+                        "description": "Its name in the Windows SDK, such as FAST_FAIL_STACK_COOKIE_CHECK_FAILURE; null for a code this version does not know.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "name"
+                    ]
+                  },
+                  "heapFailure": {
+                    "description": "For a damaged heap (exception 0xc0000374), what Windows' heap reported it found, from its own report of the failure that the record points to; null for any other record, when the dump does not hold the report, and in reports of an earlier version.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "type": {
+                        "description": "The failure, as the debugger's !heap names it, such as HEAP_FAILURE_BUFFER_OVERRUN.",
+                        "type": "string"
+                      },
+                      "heap": {
+                        "description": "The heap, in hex.",
+                        "type": "string"
+                      },
+                      "block": {
+                        "description": "The block where the heap found the damage, in hex.",
+                        "type": "string"
+                      },
+                      "blockBefore": {
+                        "description": "The nearest block before the damage that the heap could still read, in hex; null when it did not report one.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "blockAfter": {
+                        "description": "The nearest block after the damage that the heap could still read, in hex; null when it did not report one.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "heap",
+                      "block",
+                      "blockBefore",
+                      "blockAfter"
+                    ]
                   }
                 },
                 "required": [
@@ -2464,7 +2639,10 @@
                   "call",
                   "guardCheckedTarget",
                   "explanation",
-                  "limits"
+                  "limits",
+                  "cxxException",
+                  "failFast",
+                  "heapFailure"
                 ]
               },
               "abortMessage": {

@@ -368,7 +368,7 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
             Exception = Exception(exception.Exception, maxFrames),
             CaughtBy = exception.CaughtBy is { Source: { } source } caught && !includePaths ? caught with { Source = source with { File = Redaction.FileNameOf(source.File) } } : exception.CaughtBy,
         },
-        FatalErrorEvidence fatal when !includeExceptionMessages && (fatal.Message is not null || fatal.AbortMessage is not null) => Withheld(fatal),
+        FatalErrorEvidence fatal when !includeExceptionMessages && (fatal.Message is not null || fatal.AbortMessage is not null || fatal.Fault?.CxxException?.Message is not null) => Withheld(fatal),
         AsyncCallsEvidence calls when !includePaths => calls with { Calls = [.. calls.Calls.Select(Await)] },
         _ => evidence,
     };
@@ -409,8 +409,13 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
 
     private FatalErrorEvidence Withheld(FatalErrorEvidence fatal)
     {
-        _exceptionMessages += (fatal.Message is null ? 0 : 1) + (fatal.AbortMessage is null ? 0 : 1);
-        return fatal with { Message = null, AbortMessage = null };
+        _exceptionMessages += (fatal.Message is null ? 0 : 1) + (fatal.AbortMessage is null ? 0 : 1) + (fatal.Fault?.CxxException?.Message is null ? 0 : 1);
+        return fatal with
+        {
+            Message = null,
+            AbortMessage = null,
+            Fault = fatal.Fault is { CxxException: { Message: not null } thrown } fault ? fault with { CxxException = thrown with { Message = null } } : fatal.Fault,
+        };
     }
 
     /// <summary>Removes paths from every string in <paramref name="node"/>, unless paths are included.</summary>
