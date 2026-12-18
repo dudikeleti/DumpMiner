@@ -729,9 +729,11 @@ function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number)
                 </dl>
             )}
             {report.methods.length > 0 && (
-                <div className="table-wrap">
+                <div className="table-wrap" role="region" aria-labelledby="async-methods" tabIndex={0}>
                     <table className="changes explore-table async-methods">
-                        <caption className="small mute">The async methods with calls in progress, most first</caption>
+                        <caption id="async-methods" className="small mute">
+                            The async methods with calls in progress, most first
+                        </caption>
                         <thead>
                             <tr>
                                 <th scope="col" className="num">
