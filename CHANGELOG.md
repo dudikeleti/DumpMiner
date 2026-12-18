@@ -87,7 +87,14 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     says when a crash in the runtime's own code happened during a garbage
     collection, which most often means a damaged managed heap, and quotes the
     message glibc recorded when it aborted, such as for a double free.
-    `SIGBUS` counts as a crash.
+    `SIGBUS` counts as a crash. On x64 Windows and Linux it explains the fault
+    from the registers of the code that faulted: the instruction, the address
+    it accessed and what is there (null, a garbage pointer, the stack guard
+    page, memory not mapped, reserved or protected), the managed argument or
+    local that holds the same pointer, and for a jump to an address with no
+    code, the call that went there. On Windows it reads the exception record
+    that the exception dispatch leaves on the thread's stack when the dump
+    file has none, as in the crash dumps the runtime writes.
 - Native frames are named as native debuggers name them: by an ELF module's
   full symbol table or its separate debug file (found by build ID, by
   `.gnu_debuglink`, next to the module or in the symbol cache), by a Windows
