@@ -175,6 +175,38 @@ internal static class NativeFaults
         };
     }
 
+    /// <summary>
+    /// What the dump shows of an exception that code raised rather than one an instruction faulted for, such as a C++
+    /// throw, a fail-fast or a damaged heap: what the explanation and the limits say of it, and the registers saved for it
+    /// when <paramref name="withRegisters"/>.
+    /// </summary>
+    public static NativeFault Raised(DumpSession session, CrashRecord record, SavedContext? saved, bool withRegisters, List<string> explanation, List<string> limits, CxxThrow? cxx, FailFastReason? failFast, CancellationToken cancellationToken)
+    {
+        X64Registers? registers = withRegisters ? saved?.Registers ?? record.Registers : null;
+        AddressLookup? lookup = registers is not null && session.Runtime is { } runtime ? new AddressLookup(runtime, session.Dac, session.MemoryMap?.Held) : null;
+        return new NativeFault
+        {
+            RegistersFrom = registers is null ? null : saved?.Kind switch
+            {
+                SavedContextKind.ExceptionDispatch => SavedContextSource.ExceptionDispatch,
+                SavedContextKind.SignalFrame => SavedContextSource.SignalFrame,
+                _ => SavedContextSource.CrashRecord,
+            },
+            ContextAddress = registers is null || saved is null ? null : Hex.Address(saved.Address),
+            Instruction = null,
+            Operands = [],
+            Address = null,
+            Registers = registers is null ? [] : Registers(registers, session, lookup, cancellationToken),
+            PointerOrigin = null,
+            Call = null,
+            GuardCheckedTarget = null,
+            Explanation = explanation,
+            Limits = limits,
+            CxxException = cxx,
+            FailFast = failFast,
+        };
+    }
+
     /// <summary>Whether an address is canonical on x64: its upper 17 bits are all equal, as the processor requires of every address it uses.</summary>
     internal static bool IsCanonical(ulong address) => (address >> 47) is 0 or 0x1ffff;
 

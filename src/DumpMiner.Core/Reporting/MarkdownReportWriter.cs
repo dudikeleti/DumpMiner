@@ -215,7 +215,7 @@ public static class MarkdownReportWriter
                 if (fatal.FaultLocation is { } fault)
                 {
                     writer.WriteLine();
-                    writer.WriteLine($"Faulted at: {Escape(fault.ToString())}{(fault.ToString() == fault.Address ? string.Empty : $" ({fault.Address})")}{(fault.InRuntime ? ", in the .NET runtime's own code" : string.Empty)}.");
+                    writer.WriteLine($"{(fatal.Fault?.CxxException is null ? "Faulted at" : "Thrown at")}: {Escape(fault.ToString())}{(fault.ToString() == fault.Address ? string.Empty : $" ({fault.Address})")}{(fault.InRuntime ? ", in the .NET runtime's own code" : string.Empty)}.");
                 }
 
                 if (fatal.DuringGarbageCollection == true)
@@ -235,9 +235,11 @@ public static class MarkdownReportWriter
                 }
 
                 break;
-            case CrashEvidence { RecordedIn: CrashRecordSource.ThreadStack }:
+            case CrashEvidence { RecordedIn: CrashRecordSource.ThreadStack } crash:
                 writer.WriteLine();
-                writer.WriteLine("The dump file holds no crash record: this one was read from the thread's stack, where the operating system saved it when it dispatched the fault.");
+                writer.WriteLine(crash.ExceptionCode == "0xe06d7363"
+                    ? "The dump file holds no crash record: this one was read from the thread's stack, where the code that raised the exception and Windows' dispatch of it left copies."
+                    : "The dump file holds no crash record: this one was read from the thread's stack, where the operating system saved it when it dispatched the fault.");
                 break;
             case GcStateEvidence gc:
                 writer.WriteLine();
@@ -288,6 +290,31 @@ public static class MarkdownReportWriter
         }
 
         List<string> lines = [];
+        if (fault.CxxException is { } thrown)
+        {
+            if (thrown.Types.Count > 0)
+            {
+                lines.Add($"C++ type: {string.Join(", ", thrown.Types)}");
+            }
+
+            if (thrown.Message is { } message)
+            {
+                lines.Add($"Message: {message}");
+            }
+
+            lines.Add($"Thrown object: {thrown.ObjectAddress}, by {thrown.Module}");
+        }
+
+        if (fault.FailFast is { } reason)
+        {
+            lines.Add(string.Create(Invariant, $"Fail-fast reason: {reason.Code}{(reason.Name is { } name ? $" ({name})" : string.Empty)}"));
+        }
+
+        if (fault.HeapFailure is { } failure)
+        {
+            lines.Add($"Heap failure: {failure.Type}, block {failure.Block}, heap {failure.Heap}");
+        }
+
         if (fault.Instruction is { } instruction)
         {
             lines.Add($"{instruction.Address} {instruction.Bytes} {instruction.Text}");
