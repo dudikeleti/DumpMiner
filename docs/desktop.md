@@ -738,7 +738,10 @@ The `.rpm` is installed on Fedora in a container, where its `dumpminer` analyses
 the same dump.
 
 Each run then puts the three systems' files side by side, as a release holds
-them, checks that every installer is there, and writes `latest.json` and
+them, checks that every installer is there, writes `latest.json`, copies each
+installer to a name without the version and writes the release notes' Download
+section from them
+([`release_downloads.py`](../.github/scripts/release_downloads.py)), then
 `SHA256SUMS`. A tag `vX.Y.Z` or `vX.Y.Z-pre`, whose `X.Y.Z` must be the
 `VersionPrefix` in [`Directory.Build.props`](../Directory.Build.props), builds
 the same installers with that version, attests where each file was built

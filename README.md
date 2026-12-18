@@ -146,14 +146,16 @@ The command-line tool can also use any other OpenAI-compatible service
 
 ### Desktop app
 
-Download the installer for your system from the
-[latest release](https://github.com/dudikeleti/DumpMiner/releases).
+Download DumpMiner 2.0.0 for your system:
 
-| System | Installer | Before the first start |
+| System | Download | Before the first start |
 |---|---|---|
-| Windows x64 | `.exe`, installs for the current user without administrator rights | Not code-signed yet: SmartScreen asks you to confirm. |
-| macOS, Apple silicon | `.dmg` | Not notarized: allow the app once in System Settings > Privacy & Security. |
-| Linux x64 | `.deb` or `.rpm` | None. |
+| Windows x64 | [Installer (`.exe`)](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner_2.0.0_x64-setup.exe), installs for the current user without administrator rights | Not code-signed yet: SmartScreen asks you to confirm. |
+| macOS, Apple silicon | [Disk image (`.dmg`)](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner_2.0.0_aarch64.dmg) | Not notarized: allow the app once in System Settings > Privacy & Security. |
+| Linux x64 | [`.deb`](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner_2.0.0_amd64.deb) for Debian and Ubuntu, or [`.rpm`](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner-2.0.0-1.x86_64.rpm) for Fedora | None. |
+
+Every file of each release, with its notes, is on the
+[releases page](https://github.com/dudikeleti/DumpMiner/releases).
 
 Each release lists `SHA256SUMS`, and each file can be checked with
 `gh attestation verify <file> --repo dudikeleti/DumpMiner`. The app becomes one
