@@ -53,6 +53,9 @@ AsyncCallsEvidence.method                dump-name
 AsyncChain.frameCount                    generated
 AsyncChain.number                        generated
 AsyncChain.rooted                        generated
+AsyncChainWait.field                     dump-name        # the field that keeps a lock, as Namespace.Type.Field
+AsyncChainWait.kind                      generated
+AsyncChainWait.verdict                   generated
 AsyncCounts.chains                       generated
 AsyncCounts.live                         generated
 AsyncCounts.runtimeAsyncContinuations    generated
@@ -75,6 +78,7 @@ AsyncFrame.stateMachineType              dump-name
 AsyncFrame.status                        generated
 AsyncFrame.suspendedMethods              dump-name        # a count of continuation objects read from the dump
 AsyncFrame.type                          dump-name
+AsyncFrame.wait                          generated
 AsyncListView.handle                     generated
 AsyncListView.notes                      generated-text
 AsyncListView.reasonCode                 generated
@@ -86,6 +90,11 @@ AsyncMethodGroup.method                  dump-name
 AsyncMethodGroup.stateMachineType        dump-name
 AsyncStateCount.count                    generated
 AsyncStateCount.state                    dump-name
+AsyncWaitCounts.canEnd                   generated
+AsyncWaitCounts.hung                     generated
+AsyncWaitCounts.notChecked               generated
+AsyncWaitCounts.onlyStaticFields         generated
+AsyncWaitCounts.unheldLock               generated
 AttributeUse.arguments                   dump-name        # C# of the arguments; string arguments are withheld like dump-contents
 AttributeUse.type                        dump-name
 AwaitPoint.ilOffset                      dump-name        # the IL offset in MoveNext where it stores that state

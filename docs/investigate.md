@@ -97,12 +97,13 @@ process. The steps are the same, with three differences:
   or module name that reads as a sentence is shown to the model with a
   placeholder, as results show it.
 - **Calls.** The model may also call `list_exceptions`, `list_handles`,
-  `get_finalizer_queue`, `list_segments` and `get_metadata` (10 items a page),
-  which an investigation without a question does not offer until an evaluation
-  measures what they change there. `get_method` (100 IL instructions) and
-  `decompile` (120 lines of C#) show only the method a question is about: the
-  model reads frames without their instruction pointers, so it has no address to
-  give them.
+  `get_finalizer_queue`, `list_segments`, `get_metadata`, `get_threadpool`,
+  `list_timers` and `list_sync_blocks` (10 items a page) and `list_async` (5
+  chains of at most 12 frames), which an investigation without a question does
+  not offer until an evaluation measures what they change there. `get_method`
+  (100 IL instructions) and `decompile` (120 lines of C#) show only the method a
+  question is about: the model reads frames without their instruction pointers,
+  so it has no address to give them.
 - **Answer.** The model ends with an answer in place of a conclusion: a summary
   of one to three sentences, whether the results cannot decide the question
   (`cannotTell`), more statements, what to capture next time, and at most three

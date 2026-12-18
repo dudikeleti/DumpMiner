@@ -308,6 +308,10 @@ describe('Places to ask about', () => {
         expect(stepWords('get_method', { address: '0x7f2000' })).toBe('Read the IL of the method at 0x7f2000');
         expect(stepWords('decompile', { target: '0x7f2000' })).toBe('Decompile the method at 0x7f2000 into C#');
         expect(stepWords('get_metadata', { target: 'Shop.Banking.Ledger' })).toBe('Read the metadata of Shop.Banking.Ledger');
+        expect(stepWords('list_async', { method: 'Shop.Orders.OrderDesk.ReserveAsync' })).toBe('List the async calls of OrderDesk.ReserveAsync');
+        expect(stepWords('list_async', {})).toBe('List the chains of async calls');
+        expect(stepWords('get_threadpool', {})).toBe('Read the thread pool and its queued work');
+        expect(stepWords('list_timers', {})).toBe('List the timers');
         expect(stepWords('unknown_tool', {})).toBe('unknown_tool');
     });
 

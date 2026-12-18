@@ -481,6 +481,9 @@ internal sealed record ListAsyncArguments
     [Description("Only chains that no root reaches, which nothing can resume.")]
     public bool GarbageOnly { get; init; }
 
+    [Description("Only chains with a call whose wait has this verdict: hung, unheld-lock, only-static-fields, not-checked or can-end; omit for any.")]
+    public AsyncWaitVerdict? Wait { get; init; }
+
     [Range(1, Limits.MaxItems)]
     [Description("Most chains to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;

@@ -16,6 +16,19 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
 
 ### Added
 
+- `async`, `list_async` and the desktop app's Async calls say whether each live
+  async call can still go on, with the checks of rule DM0010 and for every call,
+  not only those the rule reports: `hung` (nothing but calls that wait reaches
+  what they wait for), `unheld-lock`, `only-static-fields`, `not-checked` or
+  `can-end`, counted for each method; a chain that starts at a
+  `TaskCompletionSource`'s task, a `SemaphoreSlim` wait or a task never started
+  names the root that can complete it, or the field that keeps the lock.
+  `async --wait` and `list_async`'s `wait` list only the chains of one verdict.
+  Before, a call that waits forever and one that waits for a reply looked the
+  same.
+- AI help can call `list_async`, `get_threadpool`, `list_timers` and
+  `list_sync_blocks` when it answers a question, so it can tell why async calls
+  do not go on, what the thread pool runs and which locks are held.
 - `modules --image`, the MCP tool `list_modules` with `image`, and **About its
   file** in the desktop app's Modules view read what each module's file says
   about itself: PE headers (machine, time stamp, ASLR, DEP and Control Flow

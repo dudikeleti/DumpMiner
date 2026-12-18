@@ -15,12 +15,14 @@ import {
     type AwaitNode,
     callbackWords,
     chainGroups,
+    chainWaitWords,
     firesWords,
     frameWords,
     methodWords,
     poolSummary,
     TIMER_KIND,
     timersSummary,
+    waitCountsWords,
     WORK_ITEM_KIND,
 } from './async-words';
 import { useAnswer, useExplorer, useKept } from './context';
@@ -700,6 +702,7 @@ function AsyncView({ skip }: { skip: number }) {
 function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number) => void }) {
     const expert = useExpert();
     const { chains, counts } = report;
+    const judged = report.methods.some((m) => m.waits !== null);
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -726,9 +729,11 @@ function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number)
                 </dl>
             )}
             {report.methods.length > 0 && (
-                <div className="table-wrap">
+                <div className="table-wrap" role="region" aria-labelledby="async-methods" tabIndex={0}>
                     <table className="changes explore-table async-methods">
-                        <caption className="small mute">The async methods with calls in progress, most first</caption>
+                        <caption id="async-methods" className="small mute">
+                            The async methods with calls in progress, most first
+                        </caption>
                         <thead>
                             <tr>
                                 <th scope="col" className="num">
@@ -739,6 +744,7 @@ function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number)
                                     Still referenced
                                 </th>
                                 {expert && <th scope="col">States</th>}
+                                {judged && <th scope="col">Can the calls go on</th>}
                             </tr>
                         </thead>
                         <tbody>
@@ -756,6 +762,7 @@ function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number)
                                     </th>
                                     <td className="num">{count(method.live)}</td>
                                     {expert && <td className="mono">{method.states.map((s) => `${String(s.state)}: ${count(s.count)}`).join(', ')}</td>}
+                                    {judged && <td>{method.waits === null ? '' : waitCountsWords(method.waits)}</td>}
                                 </tr>
                             ))}
                         </tbody>
@@ -811,6 +818,7 @@ function ChainGroups({ chains }: { chains: readonly AsyncChain[] }) {
                         {first.frames.length < first.frameCount && (
                             <p className="small mute">and {plural(first.frameCount - first.frames.length, 'more entry', 'more entries')} not listed.</p>
                         )}
+                        {first.wait !== null && <p>{chainWaitWords(first.wait)}</p>}
                         <p className="small mute">{same.length === 1 ? rootWords(first) : rootedWords(same)}</p>
                     </li>
                 );
@@ -897,6 +905,8 @@ function ExpertChains({ chains }: { chains: readonly AsyncChain[] }) {
                 <caption className="small mute">
                     STACK {chain.number} · {plural(chain.frameCount, 'frame')} ·{' '}
                     {chain.rooted ? (chain.root === null ? 'rooted' : `rooted by ${chain.root.name}`) : 'garbage'}
+                    {chain.wait !== null &&
+                        ` · ${chain.wait.kind} ${chain.wait.verdict}${chain.wait.reachedFrom === null ? '' : ` from ${chain.wait.reachedFrom.name}`}${chain.wait.field === null ? '' : ` (${chain.wait.field})`}`}
                 </caption>
                 <thead>
                     <tr>
@@ -936,7 +946,13 @@ function ExpertChains({ chains }: { chains: readonly AsyncChain[] }) {
                                 {frame.suspendedMethods !== null && <span className="small"> {plural(frame.suspendedMethods, 'suspended method')}</span>}
                             </td>
                             <td className="mono small">
-                                {[frame.status, frame.stateFlags === null ? null : `0x${frame.stateFlags.toString(16)}`, ...frame.flags, frame.otherFlags]
+                                {[
+                                    frame.status,
+                                    frame.stateFlags === null ? null : `0x${frame.stateFlags.toString(16)}`,
+                                    ...frame.flags,
+                                    frame.otherFlags,
+                                    frame.wait,
+                                ]
                                     .filter((word): word is string => word !== null)
                                     .map((word, i) => (
                                         <Fragment key={`${String(i)} ${word}`}>

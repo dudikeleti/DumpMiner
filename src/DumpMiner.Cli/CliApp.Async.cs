@@ -90,14 +90,16 @@ internal sealed partial class CliApp
         });
         var tasks = new Option<bool>("--tasks") { Description = "Also list chains of tasks with no async method call, as SOS's dumpasync --tasks does." };
         var garbage = new Option<bool>("--garbage") { Description = "List only chains that no root reaches, which nothing can resume." };
+        var wait = new Option<string>("--wait") { Description = $"List only chains with a call whose wait has this verdict: {string.Join(", ", Kebab<AsyncWaitVerdict>().Keys)}." };
+        wait.AcceptOnlyFromAmong([.. Kebab<AsyncWaitVerdict>().Keys]);
         var top = NonNegative("--top", "List at most this many chains; 0 lists all.", AsyncOptions.DefaultTop);
         var skip = NonNegative("--skip", "Leave out this many chains first.", 0);
         var frames = NonNegative("--frames", "List at most this many frames of each chain; 0 lists all.", AsyncOptions.DefaultMaxFrames);
         var command = new Command(
             "async",
-            "Show the async calls of a dump, as SOS's dumpasync prints them: every task not completed, joined into chains from what each waits for to the calls that await it, with each state machine's state.")
+            "Show the async calls of a dump, as SOS's dumpasync prints them: every task not completed, joined into chains from what each waits for to the calls that await it, with each state machine's state and whether each call can still go on.")
         {
-            dump, method, address, tasks, garbage, format, json, output, top, skip, frames,
+            dump, method, address, tasks, garbage, wait, format, json, output, top, skip, frames,
         };
         AddAll(command, dumpOptions);
         command.SetAction(parse =>
@@ -108,6 +110,7 @@ internal sealed partial class CliApp
                 Address = parse.GetValue(address),
                 IncludeTaskOnlyChains = parse.GetValue(tasks),
                 GarbageOnly = parse.GetValue(garbage),
+                Wait = parse.GetValue(wait) is { } verdict ? Kebab<AsyncWaitVerdict>()[verdict] : null,
                 Top = parse.GetValue(top),
                 Skip = parse.GetValue(skip),
                 MaxFrames = parse.GetValue(frames),
