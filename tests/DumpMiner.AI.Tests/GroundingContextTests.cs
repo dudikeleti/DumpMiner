@@ -124,19 +124,74 @@ public sealed class GroundingContextTests
         Assert.Contains("The analysis engine stopped while the check ran (exit code 139).", GroundingContext.Build(report, All).Json, StringComparison.Ordinal);
     }
 
+    private static readonly CaughtBy Caught = new()
+    {
+        Method = "Shop.Ledger.TryTransfer",
+        MethodDesc = "0x7f5a0c3b1f28",
+        CatchType = "System.InvalidOperationException",
+        PassedAt = 0x12,
+        TryOffset = 0x10,
+        TryLength = 0x08,
+        HandlerOffset = 0x18,
+        HandlerLength = 0x0c,
+        RunsAt = 0x1a,
+        Source = new SourceLocation("/src/Shop/Ledger.cs", 57, 13),
+        SourceNote = null,
+    };
+
+    [Fact]
+    public void A_caught_exception_is_sent_with_its_catch_by_method_type_file_name_and_line_never_with_the_path_the_PDB_records()
+    {
+        AnalysisReport sample = SampleReport.Create();
+        AnalysisReport report = sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence) { ["E6"] = (ExceptionEvidence)sample.Evidence["E6"] with { CaughtBy = Caught } },
+        };
+        foreach (bool paths in (bool[])[false, true])
+        {
+            JsonNode evidence = JsonNode.Parse(GroundingContext.Build(report, All with { IncludePaths = paths }).Json)!["evidence"]!;
+
+            Assert.Equal(
+                """{"method":"Shop.Ledger.TryTransfer","catchType":"System.InvalidOperationException","file":"Ledger.cs","line":57}""",
+                evidence["E6"]!["caughtBy"]!.ToJsonString());
+            Assert.DoesNotContain("/src/Shop", evidence.ToJsonString(), StringComparison.Ordinal);
+        }
+
+        // An exception the dump does not show caught says nothing about a catch.
+        Assert.Null(JsonNode.Parse(GroundingContext.Build(sample, All).Json)!["evidence"]!["E6"]!["caughtBy"]);
+    }
+
     // A new property in the report must not reach a model unnoticed: add it here only after deciding it may be sent.
+    [Fact]
+    public void A_hung_call_is_sent_with_the_name_of_the_file_it_waits_in_and_the_line_never_with_the_path_the_PDB_records()
+    {
+        foreach (bool paths in (bool[])[false, true])
+        {
+            JsonNode evidence = JsonNode.Parse(GroundingContext.Build(SampleReport.Create(), All with { IncludePaths = paths }).Json)!["evidence"]!;
+            JsonArray calls = evidence["E8"]!["calls"]!.AsArray();
+
+            Assert.Equal("""{"file":"Checkout.cs","line":41}""", calls[0]!["waitsAt"]!.ToJsonString());
+            // A call whose await is not known says nothing about where it waits.
+            Assert.Null(calls[1]!["waitsAt"]);
+            Assert.DoesNotContain("/src/Shop", evidence.ToJsonString(), StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void Only_reviewed_properties_are_sent()
     {
         string[] reviewed =
         [
-            "address", "architecture", "awaits", "call", "caller", "calls", "count", "confidence", "doubt", "dump", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
-            "field", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
-            "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "links", "lockObject", "locks",
-            "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "method", "name", "nativeMethod", "notChecked", "operationName", "os", "osThreadId",
-            "outcome", "owner", "parentSpanId", "problem", "reasonCode", "recursion", "recursionSource", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
-            "spanId", "startTime", "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
-            "unit", "value", "verdict", "version", "waiters",
+            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "call", "caller", "calls", "catchType", "caughtBy", "code",
+            "confidence", "count", "cxxException", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "explanation",
+            "failFast", "fault", "faultAccess", "faultAddress", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound",
+            "frames", "from", "function", "generation", "generations", "guardCheckedTarget", "hResult", "heapCount", "heapFailure", "id", "inRuntime", "innerException", "instruction", "instructionAddress",
+            "isArgument", "isServerGC", "kind", "limits", "line", "links", "location", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "message", "messageWithheld",
+            "method", "module", "name", "nativeMethod", "notChecked", "offset", "operationName", "origin", "os", "osThreadId", "outcome", "owner",
+            "parentSpanId", "pointerOrigin", "problem", "problems", "protection", "reasonCode", "recordedIn", "recursion", "recursionSource", "relation", "register", "registers", "returnAddresses", "role", "root", "ruleId",
+            "rules", "runtimes", "severity", "signal", "signalCode", "sizeBytes",
+            "spanId", "startTime", "status", "steps", "subjects", "symbolFrom", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
+            "unit", "unverifiable", "value", "verdict", "version", "waiters", "waitsAt",
         ];
         AnalysisReport sample = SampleReport.WithFailFast();
         var fatal = (FatalErrorEvidence)sample.Evidence["E9"];
@@ -144,16 +199,44 @@ public sealed class GroundingContextTests
         {
             Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
             {
+                ["E6"] = (ExceptionEvidence)sample.Evidence["E6"] with { CaughtBy = Caught },
                 ["E9"] = fatal with
                 {
                     NativeMethod = new MethodRef { Name = "Shop.Native.Memset" },
                     Recursion = ["Shop.Menu.Trail"],
                     RecursionSource = RecursionSource.ReturnAddresses,
                     ReturnAddresses = 10_701,
+                    FaultLocation = new NativeCodeLocation { Address = "0x7f22160a706d", Module = "libshop.so", Function = "shop_fill", Offset = 0x1c, InRuntime = false },
+                    DuringGarbageCollection = false,
+                    AbortMessage = "free(): double free detected in tcache 2",
+                    Fault = new NativeFault
+                    {
+                        RegistersFrom = SavedContextSource.SignalFrame,
+                        ContextAddress = "0x7f67877c5300",
+                        Instruction = new FaultInstruction { Address = "0x7f22160a706d", Bytes = "c5fc1101", Text = "vmovups ymmword ptr [rcx], ymm0", CodeFrom = CodeSource.Dump },
+                        Operands = [new FaultOperand { Text = "ymmword ptr [rcx]", Address = "0xc", Size = 32, Access = OperandAccess.Write, Registers = [new RegisterValue("rcx", "0xc")], Faulted = true }],
+                        Address = new FaultAddress { Address = "0xc", Kind = FaultAddressKind.NearNull, From = FaultAddressSource.Record, Meanings = [], Protection = null },
+                        Registers = [new FaultRegister { Name = "rcx", Value = "0xc", PointsTo = null }],
+                        PointerOrigin = new FaultPointerOrigin { Register = "rcx", Value = "0xc", Frame = 9, Method = new MethodRef { Name = "Shop.Pixels.Clear" }, IsArgument = true, Name = "buffer", Index = 0, Type = "System.IntPtr" },
+                        Call = new FaultCall { Address = "0x7f2216000180", Location = "libshop.so!invoke+0x10", Text = "call qword ptr [rax+8]", Slot = "0x7ffdf474e608", Registers = [new RegisterValue("rax", "0x7ffdf474e600")] },
+                        GuardCheckedTarget = null,
+                        Explanation = ["Address 0xc lies in the first 64 KiB, where no memory is ever mapped."],
+                        Limits = ["The managed frames' arguments and locals could not be read."],
+                    },
                 },
-                ["E10"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005" },
+                ["E10"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005", SignalCode = 1, FaultAddress = "0xc", RecordedIn = CrashRecordSource.ThreadStack },
+                ["E11"] = new ILCheckEvidence
+                {
+                    Title = "The IL of Shop.Menu.Trail: 1 problem the runtime meets",
+                    Method = new MethodRef { Name = "Shop.Menu.Trail", Signature = "Shop.Menu.Trail(Int32)" },
+                    Origin = MethodILOrigin.Rejit,
+                    RejitId = 2,
+                    Problems = [new ILProblem(7, ILProblemEffect.TypeUnsafe, "StackUnexpected", "The instruction needs ref 'string' on the stack but finds Int32.", "Int32", "ref 'string'", null, null)],
+                    Unverifiable = 1,
+                    Limits = "ILVerify stopped at a stack deeper than the body's maxstack at IL_0009, so it did not check the code it had not reached.",
+                },
             },
-            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10"] }],
+            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10", "E11"] }],
         };
         Assert.Equal(
             typeof(Evidence).GetCustomAttributes<JsonDerivedTypeAttribute>().Select(a => a.DerivedType).OrderBy(t => t.Name),
@@ -162,7 +245,9 @@ public sealed class GroundingContextTests
 
         foreach (bool include in (bool[])[false, true])
         {
-            Collect(JsonNode.Parse(GroundingContext.Build(report, All with { IncludeExceptionMessages = include }).Json), sent);
+            string json = GroundingContext.Build(report, All with { IncludeExceptionMessages = include }).Json;
+            Assert.Equal(include, json.Contains("double free detected", StringComparison.Ordinal));
+            Collect(JsonNode.Parse(json), sent);
         }
 
         Assert.Equal(reviewed.Order(StringComparer.Ordinal), sent);

@@ -114,12 +114,19 @@
     --viz-cat-5-label: var(--tone-ink);
     --viz-cat-6: var(--tone-chart-6);
     --viz-cat-6-label: var(--tone-ink);
+    /* Parts 3 and 4 are too light to stand 3:1 on the page by themselves, so every part is drawn with the edge of a control. */
+    --viz-cat-edge: var(--edge);
     --viz-other: var(--tone-other);
     --viz-ramp-1: color-mix(in oklab, var(--tone-ramp) 31%, var(--tone-page));
     --viz-ramp-2: color-mix(in oklab, var(--tone-ramp) 48%, var(--tone-page));
     --viz-ramp-3: color-mix(in oklab, var(--tone-ramp) 66%, var(--tone-page));
     --viz-ramp-4: color-mix(in oklab, var(--tone-ramp) 83%, var(--tone-page));
     --viz-ramp-5: var(--tone-ramp);
+    --layout-value: color-mix(in oklab, var(--tone-chart-3) 48%, var(--tone-page));
+    --layout-runtime: color-mix(in oklab, var(--tone-edge) 52%, var(--tone-page));
+    /* A set bit of the header word: ink, which no part of the layout is filled with. */
+    --layout-bit-set: var(--tone-ink);
+    --layout-bit-set-text: var(--tone-page);
     --viz-ramp-edge: var(--tone-ramp);
     --viz-grid: var(--tone-rule);
     --viz-axis: var(--tone-quiet);

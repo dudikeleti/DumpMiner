@@ -86,6 +86,7 @@ const systems = {
     win32: () => {
         const folder = join(process.env.LOCALAPPDATA, 'DumpMiner');
         const classes = 'HKCU\\Software\\Classes';
+        const uninstallKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DumpMiner';
         return {
             folder,
             host: join(folder, 'host', 'dumpminer.exe'),
@@ -111,6 +112,11 @@ const systems = {
             },
             launch: () => spawn(join(folder, 'dumpminer-desktop.exe'), [dump], { detached: true, stdio: 'ignore' }).pid,
             uninstall: async () => {
+                // What winget runs to uninstall without asking.
+                const quiet = run('reg', ['query', uninstallKey, '/v', 'QuietUninstallString']);
+                if (!quiet.includes(`"${join(folder, 'uninstall.exe')}" /S`)) {
+                    throw new Error(`QuietUninstallString is not the silent uninstaller: ${quiet}`);
+                }
                 // The uninstaller copies itself to a temporary folder and returns at once; wait for the copy's work.
                 run(join(folder, 'uninstall.exe'), ['/S']);
                 await waitFor('Uninstalling', 120, () => !existsSync(join(folder, 'dumpminer-desktop.exe')));

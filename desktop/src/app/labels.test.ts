@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AnalysisReport, Finding, RuleRun, Verdict } from '../host/protocol';
-import { byLeadOrder, checkLabel, checkSentences, confidenceWords, findingLabel, findingTone, reportStatus, verdictStatus } from './labels';
+import type { AnalysisReport, Finding, RuleCatalog, RuleRun, Verdict } from '../host/protocol';
+import { byLeadOrder, checkLabel, checkSentences, checkTone, confidenceWords, findingLabel, findingTone, helpOf, reportStatus, verdictStatus } from './labels';
 
 const verdict = (kind: Verdict['kind'], findingIds: string[] = []): Verdict => ({ kind, text: '', findingIds });
 const finding = (confidence: Finding['confidence']): Finding => ({ confidence }) as Finding;
@@ -11,7 +11,7 @@ describe('Labels', () => {
         expect(verdictStatus(verdict('diagnosed', ['F1']), lead('cause'))).toBe('Diagnosed');
         expect(verdictStatus(verdict('inconclusive', ['F1']), lead('cause'))).toBe('Likely cause found, not proven');
         expect(verdictStatus(verdict('inconclusive', ['F1']), lead('symptom'))).toBe('Best lead found, not proven');
-        expect(verdictStatus(verdict('inconclusive', ['F1']), lead('info'))).toBe('No cause found, one fact worth knowing');
+        expect(verdictStatus(verdict('inconclusive', ['F1']), lead('info'))).toBe('One fact worth knowing, to check');
         expect(verdictStatus(verdict('inconclusive', ['F1']), [])).toBe('Best lead found, not proven');
         expect(verdictStatus(verdict('inconclusive'), [])).toBe('No known problem found, but some checks could not decide');
         expect(verdictStatus(verdict('no-findings'), [])).toBe('No known problem found');
@@ -22,6 +22,51 @@ describe('Labels', () => {
         expect(checkLabel('found', [finding('medium'), finding('low')])).toBe('Found, not proven');
         expect(checkLabel('found', [finding('medium'), finding('high')])).toBe('Found');
         expect(checkLabel('ruled-out', [])).toBe('Ruled out');
+        // The time limit cut it off, which the user did not ask for.
+        expect(checkLabel('cancelled', [], [], 'time-limit')).toBe('Cut off');
+        expect(checkLabel('cancelled', [], [], 'engine-crashed')).toBe('Engine stopped');
+        expect(checkLabel('cancelled', [])).toBe('Stopped');
+    });
+
+    it('says that a check that found only facts worth knowing found a fact, not a problem', () => {
+        const fact = { role: 'info', confidence: 'high' } as Finding;
+        const cause = { role: 'cause', confidence: 'medium' } as Finding;
+        expect(checkLabel('found', [fact])).toBe('Fact');
+        expect(checkTone('found', [fact, fact])).toBe('fact');
+        // One problem among the facts makes it a check that found a problem.
+        expect(checkLabel('found', [fact, cause])).toBe('Found, not proven');
+        expect(checkTone('found', [fact, cause])).toBe('found');
+        expect(checkTone('ruled-out', [])).toBe('ruled-out');
+    });
+
+    it("gives a fact worth knowing the rule's texts about facts, and every other finding the rule's own", () => {
+        const rule = {
+            description: 'Reports exceptions that threads were throwing.',
+            whatToDo: 'Catch it at the boundary.',
+            whenItCanBeWrong: 'It may be caught a moment later.',
+            fact: { description: 'Threads that caught the exception they had thrown.', whatToDo: 'Nothing, if the program means to.', whenItCanBeWrong: null },
+        } as RuleCatalog['rules'][number];
+        const caught = { role: 'info' } as Finding;
+        const thrown = { role: 'cause' } as Finding;
+        expect(helpOf(rule, caught)).toEqual(rule.fact);
+        expect(helpOf(rule, thrown)).toBe(rule);
+        expect(helpOf({ ...rule, fact: null }, caught).whatToDo).toBe('Catch it at the boundary.');
+    });
+
+    it('calls a finding proven when another check is sure of the same thing', () => {
+        const about = (confidence: Finding['confidence']) =>
+            ({
+                role: 'cause',
+                confidence,
+                subjects: [
+                    { kind: 'thread', id: '5' },
+                    { kind: 'type', id: 'System.OutOfMemoryException' },
+                ],
+            }) as Finding;
+        expect(checkLabel('found', [about('medium')], [about('medium'), about('high')])).toBe('Found');
+        expect(checkLabel('found', [about('medium')], [about('medium'), { ...about('high'), subjects: [{ kind: 'thread', id: '6' }] }])).toBe(
+            'Found, not proven',
+        );
     });
 
     it('lets a check that cites the finding of another check say its own sentence, naming that check instead of an id', () => {
@@ -50,6 +95,9 @@ describe('Labels', () => {
         const of = (role: Finding['role'], confidence: Finding['confidence']) => ({ role, confidence }) as Finding;
         expect(findingLabel(of('cause', 'high'), false)).toBe('Root cause');
         expect(findingLabel(of('cause', 'medium'), false)).toBe('Likely cause, not proven');
+        // A chain has one root: a cause another finding leads to is its result.
+        expect(findingLabel(of('cause', 'high'), false, true)).toBe('Result, proven');
+        expect(findingLabel(of('cause', 'medium'), false, true)).toBe('Likely result, not proven');
         expect(findingLabel(of('cause', 'low'), true)).toBe('Likely cause, not proven');
         expect(findingLabel(of('symptom', 'high'), true)).toBe('Best lead, not proven');
         expect(findingLabel(of('symptom', 'high'), false)).toBe('What you see');
@@ -103,21 +151,25 @@ describe('The status line of a finished analysis', () => {
         expect(reportStatus(report('no-findings', []))).toBe('Done. No known problem found.');
     });
 
-    it('says how an analysis cut short ended, what it found, and how many checks did not run', () => {
+    it('says how an analysis cut short ended, what it found, and how many checks did not finish', () => {
         const stopped = [...times(7, { outcome: 'cancelled' as const }), { outcome: 'cancelled' as const }];
-        expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...stopped], [cause]))).toBe('Stopped by you: diagnosed, 8 of 18 checks did not run.');
+        expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...stopped], [cause]))).toBe(
+            'Stopped by you: diagnosed, 8 of 18 checks did not finish.',
+        );
         const timedOut = times(8, { outcome: 'cancelled' as const, reasonCode: 'time-limit' as const });
         expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...timedOut], [cause]))).toBe(
-            'Cut off by the time limit: diagnosed, 8 of 18 checks did not run.',
+            'Cut off by the time limit: diagnosed, 8 of 18 checks did not finish.',
         );
         const crashed = [
             { outcome: 'failed' as const, reasonCode: 'engine-crashed' as const },
             ...times(7, { outcome: 'cancelled' as const, reasonCode: 'engine-crashed' as const }),
         ];
         expect(reportStatus(report('diagnosed', [{ outcome: 'found' }, ...crashed], [cause]))).toBe(
-            'The analysis engine stopped: diagnosed, 8 of 18 checks did not run.',
+            'The analysis engine stopped: diagnosed, 8 of 18 checks did not finish.',
         );
-        expect(reportStatus(report('inconclusive', crashed))).toBe('The analysis engine stopped: no known problem found so far, 8 of 18 checks did not run.');
+        expect(reportStatus(report('inconclusive', crashed))).toBe(
+            'The analysis engine stopped: no known problem found so far, 8 of 18 checks did not finish.',
+        );
     });
 
     it('says a dump that was not read could not be analysed', () => {
@@ -151,7 +203,7 @@ describe('The status line of a finished analysis', () => {
 
     it('follows the verdict of a fact worth knowing, and says which checks were left out', () => {
         const fact = { id: 'F1', role: 'info', confidence: 'high' } as const;
-        expect(reportStatus(report('inconclusive', [{ outcome: 'found' }], [fact]))).toBe('Done. No cause found, one fact worth knowing.');
+        expect(reportStatus(report('inconclusive', [{ outcome: 'found' }], [fact]))).toBe('Done. One fact worth knowing, to check.');
         const rerun = report('diagnosed', [{ outcome: 'found' }], [cause]);
         rerun.rules.pop();
         expect(reportStatus(rerun, ['Native memory outside the runtime'])).toBe('Diagnosed. The check “Native memory outside the runtime” was left out.');

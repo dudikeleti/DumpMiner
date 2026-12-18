@@ -22,18 +22,24 @@ internal sealed class ExceptionInFlightRule : IRule
             "Reports managed exceptions that a thread was throwing when the dump was taken, one finding for each "
             + "exception type and method that threw it, which names every thread throwing it there. In a crash dump "
             + "this is usually the exception that ended the process. In a dump taken while the process was running, "
-            + "the exception may still have been caught, so the finding has medium confidence.",
+            + "the exception may still have been caught, so the finding has medium confidence. A thread that runs the catch "
+            + "block that caught its exception is a fact worth knowing instead.",
         MessageFormat = CompositeFormat.Parse("Thread {0} was throwing {1} in {2} when the dump was taken."),
-        OtherMessageFormats = [SeveralThreads],
+        OtherMessageFormats = [SeveralThreads, Caught, SeveralCaught],
     };
 
     private static readonly CompositeFormat SeveralThreads = CompositeFormat.Parse("Threads {0} were throwing {1} in {2} when the dump was taken.");
 
+    private static readonly CompositeFormat Caught = CompositeFormat.Parse("Thread {0} was running the catch block in {3} that caught {1}, thrown in {2}, when the dump was taken.");
+
+    private static readonly CompositeFormat SeveralCaught = CompositeFormat.Parse("Threads {0} were running the catch block in {3} that caught {1}, thrown in {2}, when the dump was taken.");
+
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
-        // Threads that throw the same type in the same method, as workers that all hit one error do, are one problem; a
-        // thread whose exception does not show the method that threw it is one by itself.
-        OrderedDictionary<(string Type, string? Thrower, ulong Alone), List<(ClrThread Thread, ExceptionEvidence Exception)>> throwing = [];
+        // Threads that throw the same type in the same method, as workers that all hit one error do, are one problem, and
+        // so are those that caught it in the same method; a thread whose exception does not show the method that threw it
+        // is one by itself.
+        OrderedDictionary<(string Type, string? Thrower, string? Catcher, ulong Alone), List<(ClrThread Thread, ExceptionEvidence Exception)>> throwing = [];
         int checkedThreads = 0;
         List<ClrThread> endedByFatalError = [];
         foreach (ClrThread thread in context.Runtime.Threads)
@@ -58,7 +64,7 @@ internal sealed class ExceptionInFlightRule : IRule
             }
 
             string? thrower = RuleSupport.ThrowingFrame(exception.Exception)?.Name;
-            var key = (exception.Exception.Type, thrower, thrower is null ? thread.Address : 0);
+            var key = (exception.Exception.Type, thrower, exception.CaughtBy?.Method, thrower is null ? thread.Address : 0);
             if (!throwing.TryGetValue(key, out var threads))
             {
                 throwing.Add(key, threads = []);
@@ -69,18 +75,38 @@ internal sealed class ExceptionInFlightRule : IRule
 
         return throwing.Count > 0
             ? new Detected([.. throwing.Select(g => g is { Key.Thrower: { } thrower, Value.Count: > 1 }
-                ? ReportThreads(context, Subject.Method(thrower), g.Value)
-                : ReportThread(context, g.Value[0].Thread, g.Value[0].Exception))])
+                ? ReportThreads(context, Subject.Method(thrower), g.Key.Catcher is { } catcher ? Subject.Method(catcher) : null, g.Value)
+                : ReportThread(context, g.Value[0].Thread, g.Value[0].Exception, g.Key.Catcher is { } alone ? Subject.Method(alone) : null))])
             : endedByFatalError.Count > 0 ? new RuledOut(string.Create(CultureInfo.InvariantCulture, $"None of the {checkedThreads} live managed threads was throwing an exception that code threw: {RuntimesOwn(endedByFatalError)} the runtime's own, made for the fatal error that ended the process."))
             : new RuledOut(string.Create(CultureInfo.InvariantCulture, $"None of the {checkedThreads} live managed threads was throwing an exception."));
     }
 
-    private static Finding ReportThread(RuleContext context, ClrThread thread, ExceptionEvidence exception)
+    private static Finding ReportThread(RuleContext context, ClrThread thread, ExceptionEvidence exception, Subject? caughtIn)
     {
         ExceptionDetail detail = exception.Exception;
         string exceptionId = context.AddEvidence(exception);
         string? stackId = context.AddStackOf(thread);
         Subject? thrower = RuleSupport.ThrowingFrame(detail) is { } frame ? Subject.Method(frame.Name) : null;
+
+        if (caughtIn is not null)
+        {
+            return context.CreateFinding(
+                FindingRole.Info,
+                Severity.Info,
+                Confidence.High,
+                arguments:
+                [
+                    new MessageArgument { Text = RuleSupport.Id(thread), EvidenceId = stackId ?? exceptionId },
+                    new MessageArgument { Text = detail.Type, EvidenceId = exceptionId },
+                    new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
+                    new MessageArgument { Text = caughtIn.Id, EvidenceId = exceptionId },
+                ],
+                subjects: thrower is null
+                    ? [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), caughtIn]
+                    : [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), thrower, caughtIn],
+                evidenceIds: stackId is null ? [exceptionId] : [exceptionId, stackId],
+                messageFormat: Caught);
+        }
 
         return context.CreateFinding(
             FindingRole.Cause,
@@ -103,38 +129,47 @@ internal sealed class ExceptionInFlightRule : IRule
     /// One finding for threads that throw the same type in the same method: its sentence names every thread, and it
     /// cites each thread's exception and stack.
     /// </summary>
-    private static Finding ReportThreads(RuleContext context, Subject thrower, List<(ClrThread Thread, ExceptionEvidence Exception)> throwing)
+    private static Finding ReportThreads(RuleContext context, Subject thrower, Subject? caughtIn, List<(ClrThread Thread, ExceptionEvidence Exception)> throwing)
     {
         throwing.Sort(static (a, b) => a.Thread.ManagedThreadId.CompareTo(b.Thread.ManagedThreadId));
         ExceptionDetail detail = throwing[0].Exception.Exception;
         string threadsId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"{RuleSupport.Count(throwing.Count, "thread", "threads")} throwing {detail.Type} in {thrower.Id}",
+            Title = caughtIn is null
+                ? $"{RuleSupport.Count(throwing.Count, "thread", "threads")} throwing {detail.Type} in {thrower.Id}"
+                : $"{RuleSupport.Count(throwing.Count, "thread", "threads")} in the catch block in {caughtIn.Id} that caught {detail.Type}",
             Name = "threads-throwing",
             Value = throwing.Count,
             Unit = CounterUnit.Count,
         });
         List<string> exceptionIds = [.. throwing.Select(t => context.AddEvidence(t.Exception))];
+        List<string> stackIds = context.AddStacksOf(throwing.Select(t => t.Thread));
+        List<MessageArgument> arguments =
+        [
+            new MessageArgument { Text = RuleSupport.List([.. throwing.Select(t => RuleSupport.Id(t.Thread))]), EvidenceId = threadsId },
+            new MessageArgument { Text = detail.Type, EvidenceId = exceptionIds[0] },
+            new MessageArgument { Text = thrower.Id, EvidenceId = exceptionIds[0] },
+        ];
+        List<Subject> subjects = [.. throwing.Select(t => Subject.Thread(t.Thread.ManagedThreadId)), Subject.Type(detail.Type), thrower];
 
-        return context.CreateFinding(
-            FindingRole.Cause,
-            Severity.High,
-            Confidence.Medium,
-            arguments:
-            [
-                new MessageArgument { Text = RuleSupport.List([.. throwing.Select(t => RuleSupport.Id(t.Thread))]), EvidenceId = threadsId },
-                new MessageArgument { Text = detail.Type, EvidenceId = exceptionIds[0] },
-                new MessageArgument { Text = thrower.Id, EvidenceId = exceptionIds[0] },
-            ],
-            subjects:
-            [
-                .. throwing.Select(t => Subject.Thread(t.Thread.ManagedThreadId)),
-                Subject.Type(detail.Type),
-                thrower,
-            ],
-            evidenceIds: [threadsId, .. exceptionIds, .. context.AddStacksOf(throwing.Select(t => t.Thread))],
-            messageFormat: SeveralThreads,
-            doubt: "One dump cannot show whether the exceptions were about to be caught.");
+        return caughtIn is null
+            ? context.CreateFinding(
+                FindingRole.Cause,
+                Severity.High,
+                Confidence.Medium,
+                arguments: arguments,
+                subjects: subjects,
+                evidenceIds: [threadsId, .. exceptionIds, .. stackIds],
+                messageFormat: SeveralThreads,
+                doubt: "One dump cannot show whether the exceptions were about to be caught.")
+            : context.CreateFinding(
+                FindingRole.Info,
+                Severity.Info,
+                Confidence.High,
+                arguments: [.. arguments, new MessageArgument { Text = caughtIn.Id, EvidenceId = exceptionIds[0] }],
+                subjects: [.. subjects, caughtIn],
+                evidenceIds: [threadsId, .. exceptionIds, .. stackIds],
+                messageFormat: SeveralCaught);
     }
 
     private static string RuntimesOwn(List<ClrThread> threads) => threads is [var only]

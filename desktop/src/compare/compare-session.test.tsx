@@ -1,14 +1,30 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HostError, type HostClient } from '../host/client';
-import type { DiffReport, DumpFolder, OpenResult } from '../host/protocol';
+import type { CompareShortfall, DiffReport, DumpFolder, OpenResult } from '../host/protocol';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { when } from '../report/format';
+import { FULL_DUMP_COMMAND } from '../report/reasons';
+import { wordsOf } from '../testing/text';
 import { CompareSession, MAX_DUMPS, TOP, againstFileTimes, againstTime, apps, type DumpOrigin } from './compare-session';
+import { CompareView } from './CompareView';
 
 const report = { status: 'complete', verdict: { kind: 'growth', text: 'Grew.' } } as unknown as DiffReport;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** What the host returns for an open dump: its handle, and where it came from as far as the dump records it. */
-const opened = (handle: string, capturedAt: string | null = null, entryAssembly: string | null = null): OpenResult =>
-    ({ handle, info: { schemaVersion: '1.0', dump: { capturedAt, entryAssembly } } }) as unknown as OpenResult;
+/** What the host returns for an open dump: its handle, where it came from as far as the dump records it, and why `diff` would leave it out. */
+const opened = (
+    handle: string,
+    capturedAt: string | null = null,
+    entryAssembly: string | null = null,
+    notCompared: CompareShortfall | null = null,
+): OpenResult => ({ handle, info: { schemaVersion: '1.0', dump: { capturedAt, entryAssembly } }, notCompared }) as unknown as OpenResult;
+
+/** What the host says of a minidump, as the engine's census says it. */
+const heapNotInDump: CompareShortfall = {
+    reason: 'heap-not-in-dump',
+    because: 'the dump does not hold the whole managed heap, so a heap walk can miss objects',
+    remedy: `To compare it, take a full dump: ${FULL_DUMP_COMMAND}, or on Windows procdump -ma <pid> or Task Manager's Create dump file.`,
+};
 
 /** The folder of the report's dump: the dump itself, then each other dump with when its file was written. */
 const folder = (others: Record<string, string>): DumpFolder => ({
@@ -103,6 +119,12 @@ describe('CompareSession', () => {
         await tick();
         expect(session.getSnapshot()).toMatchObject({ beside: null, besideError: { message: 'Access denied' } });
         await session.add('/d/b.dmp');
+        // Ordered only by their names, which say nothing of when they were taken: the user says the order first.
+        expect(session.getSnapshot().order).toBe('names');
+        expect(session.orderToSay).toBe(true);
+        expect(session.canCompare).toBe(false);
+        session.keepOrder();
+        expect(session.getSnapshot().order).toBe('yours');
         expect(session.canCompare).toBe(true);
     });
 
@@ -154,6 +176,7 @@ describe('CompareSession', () => {
         const { client, session } = fake();
         await session.add('/d/b.dmp');
         await session.add('/d/c.dmp');
+        session.keepOrder();
         await session.compare();
 
         session.remove(0);
@@ -162,6 +185,20 @@ describe('CompareSession', () => {
         expect(handles(session)).toEqual(['h-own', 'h-/d/c.dmp']);
         expect(client.close).toHaveBeenCalledExactlyOnceWith('h-/d/b.dmp');
         expect(session.getSnapshot()).toMatchObject({ report, stale: true });
+    });
+
+    it('forgets why the last dump was not added once the list is moved or compared', async () => {
+        const { session } = fake();
+        await session.add('/d/b.dmp');
+        await session.add('/d/b.dmp');
+        expect(session.getSnapshot().addError?.message).toBe('This dump is in the list already.');
+        session.move(1, -1);
+        expect(session.getSnapshot().addError).toBeNull();
+
+        await session.add('/d/b.dmp');
+        expect(session.getSnapshot().addError).not.toBeNull();
+        await session.compare();
+        expect(session.getSnapshot().addError).toBeNull();
     });
 
     it('refuses a dump twice, by path or by the handle the host gives an open dump, and past the limit', async () => {
@@ -184,6 +221,33 @@ describe('CompareSession', () => {
         expect(session.getSnapshot().addError?.message).toBe(`At most ${String(MAX_DUMPS)} dumps can be compared at once.`);
     });
 
+    it('does not add a dump the comparison would leave out, closes it, and marks it where the folder offers it', async () => {
+        const mini = (path: string) => Promise.resolve(opened(`h-${path}`, null, null, path.includes('mini') ? heapNotInDump : null));
+        const { client, session } = fake(mini, null, () => Promise.resolve(folder({ '/d/dump.mini.dmp': '2026-12-11T04:00:00Z' })));
+        await tick();
+        await session.add('/d/dump.mini.dmp');
+        expect(handles(session)).toEqual(['h-own']);
+        expect(client.close).toHaveBeenCalledWith('h-/d/dump.mini.dmp');
+        // Offered by the folder, it says why where it is offered, in place of its Add button; the hint is said once.
+        expect(session.getSnapshot().addError).toBeNull();
+        const shown = wordsOf(renderToStaticMarkup(<CompareView session={session} />));
+        expect(shown).toContain(
+            `dump.mini.dmp · file written ${when('2026-12-11T04:00:00Z')} · 100 bytes · cannot be compared: the dump does not hold the whole managed heap, so a heap walk can miss objects.`,
+        );
+        expect(shown.split(heapNotInDump.remedy ?? '')).toHaveLength(2);
+        expect(renderToStaticMarkup(<CompareView session={session} />)).not.toContain('aria-label="Add dump.mini.dmp"');
+
+        // Added by its path, the same dump from elsewhere says why where the path was typed.
+        await session.add('/e/other.mini.dmp');
+        expect(session.getSnapshot().addError).toEqual({
+            path: '/e/other.mini.dmp',
+            message: 'It cannot be compared: the dump does not hold the whole managed heap, so a heap walk can miss objects.',
+            hint: heapNotInDump.remedy,
+        });
+        expect(handles(session)).toEqual(['h-own']);
+        expect(session.canCompare).toBe(false);
+    });
+
     it('shows why a dump could not be opened, with the host hint, and leaves it out', async () => {
         const { session } = fake(() =>
             Promise.reject(new HostError('open', -32000, 'Dump not found: /d/x.dmp', { code: 'dump-not-found', message: 'x', hint: 'Check the path.' })),
@@ -199,6 +263,7 @@ describe('CompareSession', () => {
     it('keeps the last result when a comparison fails or is stopped', async () => {
         const { client, session } = fake();
         await session.add('/d/b.dmp');
+        session.keepOrder();
         await session.compare();
 
         client.diff.mockRejectedValueOnce(

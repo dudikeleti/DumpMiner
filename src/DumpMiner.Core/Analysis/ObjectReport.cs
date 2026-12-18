@@ -78,11 +78,23 @@ public sealed record ObjectReport
     /// </summary>
     public required IReadOnlyList<ObjectField>? Fields { get; init; }
 
+    /// <summary>
+    /// The fields of <see cref="Fields"/> that hold a struct inline whose fields are listed in its place, outermost
+    /// first, in the order of <see cref="Fields"/>; null when <see cref="Fields"/> is null.
+    /// </summary>
+    public required IReadOnlyList<InlineStruct>? Structs { get; init; }
+
     /// <summary>The elements of an array; null for any other object.</summary>
     public required ArrayElements? Elements { get; init; }
 
     /// <summary>The text of a string; null for any other object.</summary>
     public required StringText? Text { get; init; }
+
+    /// <summary>
+    /// How the object lies in memory, part by part from its header word, with its first bytes; null when the object was
+    /// not read.
+    /// </summary>
+    public required ObjectLayout? Layout { get; init; }
 
     /// <summary>Reads the object that starts at <paramref name="address"/> in an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
@@ -125,8 +137,10 @@ public sealed record ObjectReport
                 Retained = null,
                 Saved = null,
                 Fields = null,
+                Structs = null,
                 Elements = null,
                 Text = null,
+                Layout = null,
             };
         }
 
@@ -135,6 +149,9 @@ public sealed record ObjectReport
         (ClrObject obj, ClrType type, ClrSegment segment) = ObjectReader.At(heap, address) ?? throw new UnknownObjectException(address);
         var reader = new ObjectReader(heap, cancellationToken);
         SavedObject? saved = options.Save is { } save ? ObjectFile.Save(runtime.DataTarget.DataReader, obj, type, save, cancellationToken) : null;
+        List<InlineStruct>? structs = type.IsString || type.IsArray ? null : [];
+        List<int>? sizes = structs is null ? null : [];
+        List<ObjectField>? fields = structs is null ? null : reader.Fields(type, address, interior: false, sizes, structs);
         return new ObjectReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -151,9 +168,11 @@ public sealed record ObjectReport
             Delegate = DelegateCallReader.Read(obj, type, options),
             Retained = options.Retained ? Retention(session, address, dominators, cancellationToken) : null,
             Saved = saved,
-            Fields = type.IsString || type.IsArray ? null : reader.Fields(type, address, interior: false),
+            Fields = fields,
+            Structs = structs,
             Elements = type.IsArray ? reader.Elements(obj, options) : null,
             Text = type.IsString ? reader.Text(obj, options.MaxTextLength) : null,
+            Layout = ObjectLayouts.Read(runtime, obj, type, fields, sizes),
         };
     }
 
@@ -251,16 +270,30 @@ public sealed record ObjectField
     public required string Name { get; init; }
 
     /// <summary>
+    /// The field's name as its metadata stores it, as SOS's <c>dumpobj</c> prints it, such as
+    /// <c>&lt;Balance&gt;k__BackingField</c>, with the names of the struct fields that hold it, in the form of
+    /// <see cref="Name"/>; null when it is <see cref="Name"/>.
+    /// </summary>
+    public required string? StoredName { get; init; }
+
+    /// <summary>
     /// Full name of the type that declares the field, when the object has another field of the same name, declared by
     /// a base type; null otherwise.
     /// </summary>
     public required string? DeclaringType { get; init; }
 
     /// <summary>
-    /// The field's declared type for a value or a struct; null for a reference, whose <see cref="ObjectType"/> names the
-    /// type of the object it references, and when the dump does not describe the type.
+    /// The field's declared type; null when the dump does not describe it, and for a reference of a generic type, which
+    /// ClrMD names with the type's arguments or with placeholders depending on what was read before. For a reference,
+    /// <see cref="ObjectType"/> names the type of the object it references, which can derive from this one.
     /// </summary>
     public required string? Type { get; init; }
+
+    /// <summary>
+    /// The method table of the field's declared type, as SOS's <c>dumpobj</c> prints it in <c>MT</c>; null when
+    /// <see cref="Type"/> is null or the runtime has not loaded the type.
+    /// </summary>
+    public required string? TypeMethodTable { get; init; }
 
     /// <summary>
     /// Where the field is, in bytes from where the object starts (its method table pointer), or, for a field of a
@@ -302,6 +335,43 @@ public sealed record ObjectField
 
     /// <summary>The type of the object a reference field references; null when there is none.</summary>
     public required string? ObjectType { get; init; }
+}
+
+/// <summary>A field of an object that holds a struct inline, as SOS's <c>dumpobj</c> lists it, to read with <c>dumpvc</c>.</summary>
+public sealed record InlineStruct
+{
+    /// <summary>The field's name, as <see cref="ObjectField.Name"/>: the struct's fields are named after it, then a dot.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The field's name as its metadata stores it, as <see cref="ObjectField.StoredName"/>; null when it is <see cref="Name"/>.</summary>
+    public required string? StoredName { get; init; }
+
+    /// <summary>The type that declares the field, as <see cref="ObjectField.DeclaringType"/>.</summary>
+    public required string? DeclaringType { get; init; }
+
+    /// <summary>
+    /// The struct's type; null when the field or its type is generic, which ClrMD names depending on what it read
+    /// before, as for <see cref="ObjectField.Type"/>.
+    /// </summary>
+    public required string? Type { get; init; }
+
+    /// <summary>The method table of <see cref="Type"/>, as <c>dumpvc</c> takes it; null when <see cref="Type"/> is null or the runtime has not loaded it.</summary>
+    public required string? TypeMethodTable { get; init; }
+
+    /// <summary>
+    /// File name of the module that defines the struct's type, where the tokens of its fields are; null when the
+    /// runtime does not say.
+    /// </summary>
+    public required string? TypeModule { get; init; }
+
+    /// <summary>Where the struct is, in bytes from where the object starts, as <c>dumpobj</c> prints it.</summary>
+    public required int Offset { get; init; }
+
+    /// <summary>The field's metadata token, as <see cref="ObjectField.Token"/>.</summary>
+    public required string? Token { get; init; }
+
+    /// <summary>Where the struct is: the object's address plus <see cref="Offset"/>, as <c>dumpobj</c> prints it in <c>Value</c>.</summary>
+    public required string Address { get; init; }
 }
 
 /// <summary>What a field or an array element holds. New kinds may be added; treat an unknown kind as opaque.</summary>
@@ -360,7 +430,14 @@ public enum StructNote
 /// <param name="Skip">Number of elements before the first of <see cref="Items"/>; at most <see cref="Total"/>.</param>
 /// <param name="Truncated">Whether elements follow the last of <see cref="Items"/>; false when they were withheld.</param>
 /// <param name="Items">The elements read; none when they were withheld.</param>
-public sealed record ArrayElements(string? ElementType, int Total, int Skip, bool Truncated, IReadOnlyList<ArrayElement> Items);
+public sealed record ArrayElements(string? ElementType, int Total, int Skip, bool Truncated, IReadOnlyList<ArrayElement> Items)
+{
+    /// <summary>
+    /// The method table of the element type, as dumparray prints it as the element method table: with the address of a
+    /// struct element, what dumpvc takes. Null when the dump does not describe the element type.
+    /// </summary>
+    public string? ElementMethodTable { get; init; }
+}
 
 /// <summary>An element of an array.</summary>
 public sealed record ArrayElement
@@ -377,7 +454,10 @@ public sealed record ArrayElement
     /// <summary>The name of the enum member whose value <see cref="Value"/> is; null when there is none.</summary>
     public required string? EnumMember { get; init; }
 
-    /// <summary>The address of the object a reference element references; null for other elements and for a null reference.</summary>
+    /// <summary>
+    /// The address of the object a reference element references, or where a struct element is held in the array, as
+    /// dumparray prints them; null for value elements, a null reference, and a struct element the runtime does not locate.
+    /// </summary>
     public required string? Address { get; init; }
 
     /// <summary>The type of the object a reference element references; null when there is none.</summary>

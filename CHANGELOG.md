@@ -6,7 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.0] - Unreleased
+## [Unreleased]
+
+### Fixed
+
+- On Windows, package managers such as winget uninstall the app without opening
+  the uninstall wizard: the installer now writes the silent uninstall command
+  (`QuietUninstallString`) next to the one that opens the wizard.
+
+## [2.0.0] - 2026-12-18
 
 DumpMiner 2.0 is a rewrite. Version 1.x was a WPF application for Windows; it
 stays on the `legacy/wpf` branch and the `v1-wpf` tag. 2.0 reads a .NET memory
@@ -16,18 +24,119 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
 
 ### Added
 
+- `async`, `list_async` and the desktop app's Async calls say whether each live
+  async call can still go on, with the checks of rule DM0010 and for every call,
+  not only those the rule reports: `hung` (nothing but calls that wait reaches
+  what they wait for), `unheld-lock`, `only-static-fields`, `not-checked` or
+  `can-end`, counted for each method; a chain that starts at a
+  `TaskCompletionSource`'s task, a `SemaphoreSlim` wait or a task never started
+  names the root that can complete it, or the field that keeps the lock.
+  `async --wait` and `list_async`'s `wait` list only the chains of one verdict.
+  Before, a call that waits forever and one that waits for a reply looked the
+  same.
+- AI help can call `list_async`, `get_threadpool`, `list_timers` and
+  `list_sync_blocks` when it answers a question, so it can tell why async calls
+  do not go on, what the thread pool runs and which locks are held.
+- `modules --image`, the MCP tool `list_modules` with `image`, and **About its
+  file** in the desktop app's Modules view read what each module's file says
+  about itself: PE headers (machine, time stamp, ASLR, DEP and Control Flow
+  Guard), CLI and ReadyToRun headers, assembly identity and attributes (file and
+  informational version, commit, repository, target framework), the debug
+  directory (PDB path, ID and age, deterministic build, embedded PDB), whether
+  the header points to an Authenticode signature, imports, exports and the
+  version resource. Parts the dump lacks are read from a file of the same
+  build, and the report says which file. The Plain view tells it in sentences;
+  the Expert view lists every field as the file stores it.
+- AI help's note on how often it is right names the model it measured, the
+  day, and three lines: with the checks' results; on its own, with how often it
+  named a wrong problem; and false alarms. "Compare the measured models" opens a
+  table of every measured model on the same 37 corpus dumps, strongest first,
+  each score with its 95% range: `qwen3.5:9b` on Ollama and four models of the
+  OpenAI API. On a narrow window each model's scores go under its name.
+- The expert view and the JSON of `object` show each field as `dumpobj` does:
+  the name as metadata stores it (`<Name>k__BackingField`), the declared type
+  of a reference, the declared type's method table and the field's token; GC
+  handles show the object's address, size and SOS's kind name; modules show the
+  runtime's module and assembly addresses, layout and size, as
+  `clrmodules -v` prints them; segments show exact sizes and where each part
+  ends. Type names are written in full in the expert view and as C# writes them
+  in the plain view.
+- The JSON of `object` gives an array's element method table and where each
+  struct element is held, as `dumparray` prints them, and the expert view offers
+  `dumpvc` with them. The JSON of `diff` also gives its verdict with exact byte
+  counts (`exactText`), which the expert view shows. A rule's sentences, the
+  arguments of a finding's message and the titles of its counters give their
+  sizes to the byte too (`exactMessage`, `exactText`, `exactTitle`), so the
+  expert view states every size of the report in one form.
+- An object's memory layout: the JSON of `object` and MCP's `get_object` say
+  where each part of the object lies, from the header word in front of it, with
+  its bytes (withheld from MCP unless it includes object contents), and the
+  desktop app draws it, byte by byte, with the header word bit by bit as the
+  runtime that wrote the dump lays it out. A reference on a thread's stack that
+  points inside an object, as a `ref` or a `Span<T>` does, has the address it
+  holds (`interiorAddress` in `stack` and `roots`), and the desktop app opens
+  the layout with that byte marked, from the stack or from an address typed in
+  the palette.
 - Analysis rules, each with a stable ID, run by `dumpminer analyze` and every
   other front end, and listed by `dumpminer rules` (`docs/rules/README.md`):
   - Threads, locks and exceptions: exception in flight (DM0001), unhandled
     exception (DM0002), deadlock (DM0003), lock contention (DM0004), blocked
     finalizer (DM0005), sync over async (DM0006), thread-pool starvation
     (DM0007), excessive threads (DM0008), unobserved task exception (DM0009),
-    async hang (DM0010).
+    async hang (DM0010), high CPU (DM0011), exception storm (DM0012).
   - The managed heap: event subscribers kept alive only by the event (DM0100),
     collection that only grows (DM0101), memory held by one root (DM0102),
     finalization queue backlog (DM0103), fragmented large object heap (DM0104),
-    timer leak (DM0105), HttpClient created per use (DM0106).
-  - The process's memory: native memory outside the runtime (DM0200).
+    timer leak (DM0105), HttpClient created per use (DM0106), memory cache
+    without a size limit (DM0107), database context that lives as long as the
+    app (DM0108).
+  - The process's memory: native memory outside the runtime (DM0200). Where
+    the dump tells the allocations apart (glibc's own mappings of large
+    `malloc` blocks, Windows allocation bases), it cites the sizes many of
+    them share, names the allocations nothing points to the start of, from a
+    scan of all the memory the dump holds and every thread's registers, as a
+    leak checker does, and names the types of the managed objects that hold
+    pointers to them. The evidence lists the first 20 of those allocations by
+    address, each with its header's address and its size, to open in the
+    memory view or read with `db`.
+  - Crashes: fatal error (DM0013), a stack overflow, a call to
+    `Environment.FailFast` or a crash in native code. A native crash names the
+    address the faulting instruction accessed and why it could not (from a
+    Linux core's signal information or a minidump's access violation record),
+    and the module and function where it faulted, read where the
+    thread's signal frame or exception dispatch says it was interrupted; it
+    says when a crash in the runtime's own code happened during a garbage
+    collection, which most often means a damaged managed heap, and quotes the
+    message glibc recorded when it aborted, such as for a double free.
+    `SIGBUS` counts as a crash. On x64 Windows and Linux it explains the fault
+    from the registers of the code that faulted: the instruction, the address
+    it accessed and what is there (null, a garbage pointer, the stack guard
+    page, memory not mapped, reserved or protected), the managed argument or
+    local that holds the same pointer, and for a jump to an address with no
+    code, the call that went there. On Windows it reads the exception record
+    that the exception dispatch leaves on the thread's stack when the dump
+    file has none, as in the crash dumps the runtime writes. On Windows it
+    also explains an unhandled C++ exception (its type, and the message of a
+    `std::exception`), a fail-fast with its reason code, naming the function
+    whose stack buffer overran, and a damaged heap, from the heap's own report
+    of the failure.
+- Native frames are named as native debuggers name them: by an ELF module's
+  full symbol table or its separate debug file (found by build ID, by
+  `.gnu_debuglink`, next to the module or in the symbol cache), by a Windows
+  module's PDB (its procedures, or its public symbols), else by the module's
+  exports; `symbolFrom` says which, for a frame and for where a crash faulted.
+  For a .NET runtime's own ELF modules, the parts of the debug file that name
+  functions (about 2 MB of libcoreclr.so's 130 MB) are downloaded from the
+  symbol servers unless `--offline`. C++ names are decoded, as
+  `WKS::gc_heap::mark_object_simple`. AI help hides a native function name
+  that reads as a sentence, as it hides other names from the dump.
+  In a Linux core, frames in the dynamic loader (`ld-linux-x86-64.so.2`), which
+  ClrMD does not list, are named too, so a thread inside `dlopen`, such as one
+  running a library's initializer, shows the whole call.
+- `modules`, the MCP tool `list_modules` and the desktop app's Modules view list
+  the native libraries of a Linux or macOS dump, which are not PE files: each
+  ELF file or Mach-O image with its address, size, build ID and, for .NET's own
+  libraries, the version they stamp into themselves.
 - The analysis report: a verdict, findings with their severity, confidence and
   links to the evidence (threads, stacks, objects, GC roots), and the outcome of
   every rule, with the problems ruled out and the checks that could not decide.
@@ -57,6 +166,19 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
   holds, as on a Windows heap dump, of which the runtime reports nothing, and
   `roots` no longer says an object such a frame may hold can be freed. GC
   information missing from a heap dump is read from the module's file.
+- `method` shows the IL the runtime compiles: a body a CLR profiler gave the
+  method with `SetILFunctionBody`, or a ReJIT version, is read from the dump and
+  marked as such, beside the IL the module defines; on .NET 11 and later the
+  references and strings a profiler added are named from the runtime's metadata
+  in the dump. It checks that IL as the runtime would (body header, local
+  signature, tokens, exception clauses, and the evaluation stack and its types
+  with ILVerify) and says what the runtime does with each problem: rejects the
+  method, cannot resolve a token, throws, or runs IL that is not type-safe.
+  Rule DM0014 (invalid IL) ties an `InvalidProgramException`,
+  `BadImageFormatException`, `TypeLoadException` or `MissingMethodException` to
+  the method and the problem in its IL, reports threads that run type-unsafe IL
+  a profiler wrote and the exceptions it throws, and finds broken IL a profiler
+  gave a method before anything calls it.
 - Memory: `memory` shows where the process's memory goes, each byte counted
   once; `retained` shows what keeps the heap alive, by root and by owner;
   `whatif` shows what removing some references would free; `diff` compares

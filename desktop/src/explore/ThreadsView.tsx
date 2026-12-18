@@ -1,9 +1,11 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { HeldLock, LockReport, ThreadDetails, ThreadGroup, ThreadReport } from '../host/protocol';
+import { Words } from '../report/Breakable';
 import { Frames, lockSos, Sos, StackSignature } from '../report/Evidence';
 import { count, plural } from '../report/format';
+import { useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useCurrentPlace, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
@@ -320,8 +322,9 @@ function Group({
         marked.current?.focus();
     }, [focus]);
 
+    const names = useNames();
     const ids = allIds ? group.threads : group.threads.slice(0, IDS_SHOWN);
-    const { headline, top } = groupHeadline(group);
+    const { headline, top } = groupHeadline(group, names);
     return (
         <li className={focus === null ? 'thread-group' : 'thread-group focused'} data-signature={group.stackSignature}>
             <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -578,14 +581,4 @@ function ThreadRow({ thread: t }: { thread: ThreadDetails }) {
             </td>
         </tr>
     );
-}
-
-/** Text that breaks only at its spaces, not at the hyphen in a word such as "fully-initialized" or "Transfer-1". */
-function Words({ text }: { text: string }) {
-    return text.split(' ').map((word, i) => (
-        <Fragment key={i}>
-            {i > 0 && ' '}
-            <span className="nowrap">{word}</span>
-        </Fragment>
-    ));
 }

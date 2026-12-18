@@ -213,9 +213,13 @@ it could be opened. See [Memory composition](memory.md).
 
 ### `modules <dump>`
 
-Lists the PE modules in the dump. `--extract <folder>` writes them as files into
-a new or empty folder, `--name <text>` keeps only modules whose file name
-contains the text (repeat it for several), and `--json` writes the result
+Lists the modules in the dump: the PE modules, then on Linux and macOS the
+native libraries, which are not PE files, with their build ID and, for .NET's
+own, version. `--extract <folder>` writes the PE modules as files into
+a new or empty folder, `--name <text>` keeps only modules and libraries whose file name
+contains the text (repeat it for several), `--image` also reads what each PE
+module's file says about itself (PE and CLI headers, assembly attributes, PDB,
+signature, imports, exports and version resource), and `--json` writes the result
 ([`module-report.schema.json`](../schemas/1.0/module-report.schema.json)). It takes
 the same DAC and symbol options as `analyze`. The exit code is 1 when a runtime
 could not be opened or a module could not be extracted complete. See
@@ -390,7 +394,10 @@ its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
 - The objects a frame keeps alive are the references the runtime's garbage
   collector reports for it: each in a stack slot, with the register and offset
   the slot is addressed from (`rbp-0x90`), or in a register, and whether it points
-  inside the object or pins it. A catch or finally block runs as a separate frame
+  inside the object or pins it. A reference that points inside the object, as a
+  `ref` local, an `in`, `out` or `ref` argument or a `Span<T>` does, has the
+  address it holds, read from its slot, in `interiorAddress`; a register's is
+  not read, and is null. A catch or finally block runs as a separate frame
   and reports the locals of the method it belongs to, so its slots can lie in
   that method's frame further out. An argument can lie in the caller's frame,
   where the caller passed it or, on Windows x64, where the callee stores it. A ref
@@ -488,7 +495,11 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   address on top of the stack (`leaf-function`). A thread can also stop in a
   precode, the stub in no module that a call to a method goes through to the
   method's code or to the runtime to compile it; it keeps nothing on the stack
-  either, so its caller is found the same way. The frame a signal handler or
+  either, so its caller is found the same way. So is that of a thread stopped at
+  an entry of an ELF module's procedure linkage table, the stub through which a
+  call reaches a function of another module, which linkers write no call frame
+  information for: the entry is recognized by its jump, read from the dump, else
+  from a file of the same build. The frame a signal handler or
   the exception dispatcher interrupted stands at the instruction that was
   running, such as the one that faulted (`interrupted-context`). A signal
   handler that runs on a stack of its own, as the runtime's does when native code
@@ -497,13 +508,41 @@ lists, innermost first; on other platforms `nativeFramesNote` is
 - A module's unwind information is read from the dump, else from a file of the
   same build: where the dump says the module was, in the symbol cache, and, for
   the files of a .NET runtime only, on the symbol servers.
-- A native frame is named `module!function+0x1d` when the module exports the
-  function that holds the instruction, else `module+0x98e31` (`moduleOffset`),
-  else by its address when no module holds it. Names from debug symbols (PDB,
-  DWARF) are not read. An ELF symbol has a size, so its name is exact; on Windows
-  the function table says where a function starts, and a frame in a function the
-  module does not export is named by the nearest export before it only when no
-  other function starts between them, with `symbolIsExact` false.
+- A native frame is named `module!function+0x1d` when the function that holds
+  the instruction is named, else `module+0x98e31` (`moduleOffset`), else by its
+  address when no module holds it. `symbolFrom` says where the name comes from,
+  in the order native debuggers look:
+  - an ELF module's full symbol table, in its file of the same build
+    (`symbol-table`), which names the functions it does not export too;
+  - the separate debug file that a stripped ELF module's symbol table went to
+    (`debug-file`): by the module's build ID under `/usr/lib/debug/.build-id/`;
+    by the name its `.gnu_debuglink` records (checked by its CRC-32) next to the
+    module, in a `.debug` folder next to it, or under `/usr/lib/debug`; as
+    `<module>.dbg` next to the module, where `dotnet-symbol` puts the .NET
+    runtime's; and in the symbol cache as `_.debug/elf-buildid-sym-<build ID>/_.debug`;
+  - a Windows module's PDB (`pdb`), matched by the GUID and age its debug
+    directory records: at the path its build wrote, next to the module, and in the
+    symbol cache as `<name>.pdb/<GUID><age>/<name>.pdb`. Its procedures name every
+    function the compiler described, static ones too; a PDB stripped to its public
+    symbols, as symbol servers publish most, names the others;
+  - the functions the module exports (`exports`), which it keeps in memory.
+
+  For the modules of a .NET runtime only, as for its unwind information, the
+  debug file is also read from the symbol servers, unless `--offline`; no name of
+  the application's own files leaves the machine. Only the parts that name
+  functions are downloaded, with range requests, and kept in the symbol cache:
+  about 2 MB of libcoreclr.so's 130 MB debug file, which is mostly DWARF. A server
+  that sends only whole files is not used for them. PDBs are not downloaded: a PDB
+  is read whole, and coreclr.dll's is about 45 MB; put one in the symbol cache or
+  next to the module to have it read. A C++
+  name is shown as debuggers show a frame's function: decoded, without its
+  parameter types, with template arguments as `<…>`
+  (`WKS::gc_heap::mark_object_simple`); a name DumpMiner does not fully decode is
+  shown as recorded. A symbol with a size names its function exactly; a PE export
+  or a PDB's public symbol has none, so on Windows the function table says where a
+  function starts, and a frame in a function with no symbol is named by the
+  nearest symbol before it only when no other function starts between them, with
+  `symbolIsExact` false.
 - The runtime keeps no record of the native code that called the outermost
   managed frame, such as the runtime code that runs the program's entry point.
   When that frame's method was precompiled, the unwind information its module
@@ -695,7 +734,8 @@ DAC and symbol options as `analyze`, and exits like `retained`.
 
 Shows the GC handles of the dump, every one counted by kind, then one page of
 them in the order of the runtime's handle table: each handle's address, kind
-and the object it refers to; for a dependent handle, the object it keeps alive
+and the object it refers to, with the object's size as SOS `gchandles` prints
+it (`targetSize`); for a dependent handle, the object it keeps alive
 for as long as its own object lives (none once that object was let go of); for
 a reference-counted handle, its count. Strong and pinned handles keep their
 objects alive, and a pinned one keeps its object from moving; `roots` shows
@@ -725,7 +765,9 @@ are registered for finalization and not queued, because they are in use or no
 collection of their generation found them yet. An object whose finalizer
 `GC.SuppressFinalize` turned off stays registered. The types come with both
 counts, most objects first, then one page of the objects, the queued ones first
-in the order the finalizer thread takes them. Many queued objects mean the
+in the order the runtime's queue stores them, as SOS `finalizequeue` lists them:
+the finalizer thread takes the last one first, and those with a critical
+finalizer (`CriticalFinalizerObject`) after all others. Many queued objects mean the
 finalizer thread falls behind or is blocked: `threads` shows what it is doing,
 and rules DM0005 (a blocked finalizer thread) and DM0103 (a finalizer backlog)
 report it.
@@ -865,7 +907,12 @@ Shows, for each GC heap, the last allocation it could not make room for, as SOS
 `analyzeoom`: the reason, what the garbage collector failed to get from the
 operating system and how many bytes, whether it was for the large object heap,
 the size asked for, the commit space available at the time and the collection
-it happened in; or that no heap recorded one. The reasons are `budget`,
+it happened in; or that no heap recorded one. The runtime records the heap only
+with a failure to get memory: with failure `none`, `largeObjectHeap` is null and
+the Markdown report says what the size tells (85,000 bytes or more is for the
+large object heap unless the array was pinned or `GCLOHThreshold` raised that
+size). For the reason `budget` the runtime records an internal budget in place
+of the size asked for. The reasons are `budget`,
 `cant-commit`, `cant-reserve`, `large-object-segment`, `low-memory` and
 `unproductive-full-gc`; the failures `reserve-segment`, `commit-segment-begin`,
 `commit-ephemeral-segment`, `grow-table` and `commit-table`, or `none`. An
@@ -902,6 +949,7 @@ With `--type`, by its method table (`0x…`, as `types`, `objects`, `object`
 and `metadata` give it) or the full name of a loaded type as its metadata
 writes it, what the type's method table holds, as SOS `dumpmt -md` and
 `dumpclass` print it: its parent, module and token, base and element sizes,
+its metadata's type attributes (`attributeFlags`, `dumpclass`'s Class Attributes),
 whether it holds references and belongs to a collectible assembly, its method
 count, its instance, static and thread-static field counts, the EEClass
 (before .NET 9; from .NET 9 the runtime's data access library gives the
@@ -944,7 +992,7 @@ sentence (`description`) and what the other commands take to read more of it:
 | `kind` | What the address is |
 |---|---|
 | `object-start` | The start of an object: its type and method table. |
-| `inside-object` | A place inside an object: the object, its type, the offset, and the field or array element there. |
+| `inside-object` | A place inside an object: the object, its type, the offset, and the field or array element there; or the header word in front of the object, which its size counts, at a negative offset. |
 | `free`, `heap-segment` | Free space of the GC heap, or a heap segment outside every object. |
 | `method-table` | A type's method table, which `runtime --type` reads. |
 | `method-desc` | A method's descriptor, which `method` and `decompile` take. |
@@ -1177,12 +1225,34 @@ SOS lists it, with `repeated` after its first listing. Chains are numbered as
 listed with the most frames first. Every async method with calls in progress is
 counted by state. The first call walks the heap and marks what roots reach.
 
+SOS does not say whether a call can still go on, and a call that waits forever
+looks like one that waits for a reply: both are live and suspended at an await.
+`async` says it, with the checks of rule DM0010 (async hang), for every live call,
+not only those the rule reports. Each method counts its live calls by verdict
+(`waits`), each live call has one (`wait`), and a chain that starts at a task only
+one party can complete (a `TaskCompletionSource`'s task, a `SemaphoreSlim` wait
+or a task never started) says what it is, its verdict and the root that first
+reaches it, which is what can complete it (`wait.reachedFrom`):
+
+| Verdict | Meaning |
+|---|---|
+| `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it: they wait forever. |
+| `unheld-lock` | A `SemaphoreSlim` that a field keeps as a lock (`wait.field`), which no call or thread that can still run holds. |
+| `only-static-fields` | A source that at least 10 calls share, as a gate, which only the program's static fields reach: it ends only if code that reads them completes it. |
+| `not-checked` | The checks do not follow what it waits for (a timer, `Task.WhenAny`, `WaitAsync`, I/O through a `ValueTask`, a runtime-async call), or could not read the code that releases a lock. |
+| `can-end` | Code that does not wait reaches what it waits for. |
+
+A call that waits for several tasks, as through `Task.WhenAll`, takes the
+gravest verdict of theirs. On .NET Framework the verdicts are left out, as the
+notes say: its async calls resume through objects the checks do not follow.
+
 | Option | Meaning |
 |---|---|
 | `--method <method>` | List only chains with a call of this async method, as `Namespace.Type.Method`. |
 | `--address <address>` | List only the chain with the task or box at this address. |
 | `--tasks` | Also list chains with no async method call, as `dumpasync --tasks` does. |
 | `--garbage` | List only chains that no root reaches, which nothing can resume. |
+| `--wait <verdict>` | List only chains with a call of this verdict: `hung`, `unheld-lock`, `only-static-fields`, `not-checked` or `can-end`. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`async-report.schema.json`](../schemas/1.0/async-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -1260,7 +1330,7 @@ own libraries come from the runtime DumpMiner runs on; where its version is not
 the dump's, only the program's own frames of a rerun's exception are compared.
 What cannot be rebuilt as the dump holds it, such as operating system handles
 and addresses of the dumped process, is set to null or zero and listed in the
-report's notes. A rerun that depends on time, on other threads or on resources
+report's notes, the addresses in one note that names their types. A rerun that depends on time, on other threads or on resources
 of the dumped process, such as an `OutOfMemoryException`, may not throw again.
 
 | Option | Meaning |
@@ -1284,11 +1354,22 @@ its type's method table, the module that defines the type and the type's
 metadata token (`0x02...`; none for an array), its header, and
 
 - for an object that is neither an array nor a string, its fields, those of its
-  base types included, each with its offset from the start of the object and
-  its metadata token (`0x04...`): a number, Boolean, character, enum or pointer
-  as its value (an enum also by its member's name), a reference as the address
-  and type of the object it references, and a struct held inline as its own
-  fields, `field.inner`, through three structs held in one another. A struct
+  base types included, each with its offset from the start of the object, its
+  metadata token (`0x04...`), its declared `type` and that type's method table
+  (`typeMethodTable`, as `dumpobj` prints it in `MT`; both null for a reference
+  of a generic type), and, for a property's backing field, which is named after
+  the property, the name as metadata stores it (`storedName`, such as
+  `<Balance>k__BackingField`, as `dumpobj` prints it): a number, Boolean,
+  character, enum or pointer as its value (an enum also by its member's name),
+  a reference as the address and type of the object it references, and a
+  struct held inline as its own fields, `field.inner`, through three structs
+  held in one another. `structs` lists each field that holds such a struct,
+  outermost first: its name, `storedName`, offset and token as for a field, the
+  struct's `type`, its method table (`typeMethodTable`), the module that defines
+  it (`typeModule`, where the tokens of its fields are) and the struct's
+  `address`, as `dumpobj` prints it in `Value`, to read it with
+  `dumpvc <typeMethodTable> <address>`; `type` and `typeMethodTable` are null
+  for a generic struct. A struct
   that is not listed as its fields is listed whole, `kind: struct`, with a
   `structNote` that says why: `no-fields` (its type has none, as the
   `VoidTaskResult` of a `Task` that returns nothing), `too-deep` (it lies inside
@@ -1340,6 +1421,28 @@ The header is the 32-bit word the runtime keeps in front of the object, as
 | `syncBlockIndex` | The sync block's index, as SOS `syncblk` prints it. |
 | `finalizerSuppressed` | `GC.SuppressFinalize` was called on the object (and not undone by `GC.ReRegisterForFinalize`): its finalizer will not run. |
 | `monitor` | The thread that holds the object's monitor (`lock`, `Monitor.Enter`): its managed thread ID, the thread, how many times it entered without leaving (`acquisitions`, 1 for once), and on .NET 11 the `System.Threading.Lock` that implements a monitor that outgrew the header. Null when no thread holds it. |
+
+`layout` says where each part of the object lies in memory, from the header
+slot in front of it, as the memory layout of the desktop app draws it. Each of
+its `parts` has an `offset` from the object's address (negative for the
+header), a `size` in bytes and a `kind`: `header-padding` (on 64-bit, the 4
+bytes of the header slot that the header word leaves unused), `header-word`,
+`method-table`, `field` (named as in `fields`, so a struct held inline is each of
+its fields, `Balance._flags`), `unlisted-struct` (a struct whose fields are not
+listed, up to the next field), `padding` (bytes nothing uses), for an array
+`array-length`, `array-bounds` (a multidimensional array's lengths, then its
+lower bounds; `count` is its rank) and `elements` (`count` of them), and for a
+string `string-length`, `characters` (`count` of them, UTF-16) and `terminator`.
+`pointerSize` is 4 or 8, `boxed` says that the object is a boxed struct, and
+`headerWord` says where the runtime keeps a thin lock in the header word:
+`wide` for .NET 7 and later (the owner's managed thread ID in bits 0-15, the
+recursion level in bits 16-21), `narrow` for .NET Core up to 6 (bits 0-9 and
+10-15; .NET Core 1.0 to 2.2 also kept an app domain index in bits 16-26), and
+`narrow-with-app-domain` for .NET Framework. `bytes` are the object's bytes
+from the header slot, as hexadecimal, at most 512 of them; null when the dump
+lacks them. The corpus tests check on every dump that the parts cover each
+object's bytes once, in order, that the fields are where `fields` puts them,
+and that `bytes` are the bytes the dump holds there.
 
 With `--retained`, the report also says what the object keeps alive by itself:
 the bytes and the number of objects the garbage collector would free if nothing
@@ -1513,8 +1616,22 @@ its data access library, for 64-bit processes of .NET 5 or later; for other
 dumps `codeHeaderNote`, `codeVersionsNote` and `nativeExceptionClausesNote` say
 why they are null.
 
-The IL is read from the dump, at the address the runtime holds for it, so IL a
-profiler replaced while the process ran is what is shown. When the dump lacks
+The IL is the IL the runtime compiles the method from. A CLR profiler can give a
+method a new body with `ICorProfilerInfo::SetILFunctionBody`, or ask for a new
+version with ReJIT; the runtime's data access library says where that IL is, and
+it is read from the dump. `il.origin` says whose IL it is (`module`, `profiler`
+or `rejit`, with `il.rejitId`), and `moduleIL` holds the IL the module defines
+for comparison. A ReJIT version without IL of its own runs the module's IL,
+and `il.originNote` says so; when `moduleIL` is null beside a profiler's body,
+as when neither the dump nor a file of the same build holds it, `il.originNote`
+says why. Where the library cannot be used, as for the .NET Framework,
+`il.origin` is null and `il.originNote` says why. A profiler also adds the
+references and strings its IL uses to the module's metadata while the process
+runs; on .NET 11 and later that metadata is rebuilt from the runtime's own copy
+in the dump, so the tokens a profiler added are named (`il.metadataChange`
+`read`); when that copy cannot be read, `il.metadataChange` is `unread`, and
+before .NET 11, which does not describe it, null; `il.metadataNote` says why.
+When the dump lacks
 it, as a Windows heap dump lacks module images, the same build of the module is
 used: the file on this machine, the symbol cache, or a symbol server for files of
 the runtime (see [Dump access](dump-access.md)); `il.source` says which. When
@@ -1524,6 +1641,32 @@ it from the module's image. The names come from the module's metadata, read the
 same way; without it, tokens stand for them and `il.metadataSource` is null. A
 method with no IL, such as an abstract method or one the runtime implements, has
 `il` null and an `ilNote` that says why. A string literal is cut after 1,000 characters.
+
+`ilCheck` checks the IL as the runtime would, for broken IL such as a profiler
+can write: the body's header and the local variables' signature, as the
+runtime reads them before it compiles the method; every token against the end
+of its table; how the exception clauses lie and nest (ECMA-335 I.12.4.2.7 and
+II.19); and, with ILVerify, the evaluation stack and the types on it at every
+instruction and what every token names, against the assemblies the process
+loaded. Each problem in `ilCheck.problems` has its IL offset, ILVerify's or
+DumpMiner's code for it, a message, the types found and expected where they
+apply, the token, and its `effect`: what the runtime does with it and, in
+`exception`, what it throws:
+
+| `effect` | What the runtime does |
+|---|---|
+| `rejected` | The JIT compiler, or the runtime before it, refuses the method: `InvalidProgramException`, or `BadImageFormatException` for a bad header, local signature or token |
+| `unresolved` | A token names something the loaded modules do not define: `TypeLoadException`, `MissingMethodException` or `MissingFieldException` when the method is compiled |
+| `throws` | The method compiles, and the instruction throws when it runs, such as `MethodAccessException` |
+| `type-unsafe` | The JIT compiler trusts the types on the stack and compiles the IL as written: the code then uses a value as a type it is not |
+| `unverifiable` | Legal IL that only a verifier objects to, as compilers emit for unsafe code, pointers and `Unsafe`; it runs as written |
+
+`ilCheck.limits` says what was not checked, such as tokens a profiler added
+that could not be read, assemblies the process did not load, or the code after
+a problem ILVerify stops at, such as a stack underflow; `ilCheckNote`
+says why there is no check. In Markdown, the IL check is a table of the
+problems that are not `unverifiable`, with a count of those that are, and the
+IL the module defines follows when it differs.
 
 The native code is read the same way; `disassembly.source` says where. Code for
 other processors, such as Arm64, is not decoded yet: `disassembly` is null and
@@ -1679,7 +1822,8 @@ or register of the thread's frames that holds the object or an object that leads
 to it, as SOS's `gcroot` lists them, each of which `gcroot` counts as a root: the
 frame's index on the thread's [stack](#stack-dump---thread-id), its method with
 its signature, its stack pointer, the slot with the register and offset it is
-addressed from (`rbp-0x30`) or the register, the object it holds, and `length`,
+addressed from (`rbp-0x30`) or the register, the object it holds (and, for a
+reference that points inside it, the address in `interiorAddress`), and `length`,
 the objects on a shortest chain from that object to this one, both counted. The
 stack's own chain is the shortest of them. The slots are the references the
 runtime reports for the frames. The heap walk scans every word of a stack, so it

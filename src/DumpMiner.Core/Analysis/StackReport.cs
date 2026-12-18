@@ -308,6 +308,7 @@ public sealed record StackReport
             Symbol = null,
             SymbolOffset = null,
             SymbolIsExact = null,
+            SymbolFrom = null,
             FoundBy = null,
             UnwindNote = null,
         };
@@ -315,7 +316,7 @@ public sealed record StackReport
 
     private static ThreadFrame Describe(int index, NativeEntry frame, bool rootsRead)
     {
-        ExportSymbol? symbol = frame.Symbol();
+        NativeSymbol? symbol = frame.Symbol();
         string offset = $"0x{frame.InstructionPointer - (frame.Module?.Base ?? 0):x}";
         return new ThreadFrame
         {
@@ -345,6 +346,7 @@ public sealed record StackReport
             Symbol = symbol?.Name,
             SymbolOffset = symbol is null ? null : $"0x{symbol.Offset:x}",
             SymbolIsExact = symbol?.Exact,
+            SymbolFrom = symbol?.From,
             FoundBy = frame.Source,
             UnwindNote = frame.Note,
         };
@@ -402,6 +404,7 @@ public sealed record StackReport
             Symbol = null,
             SymbolOffset = null,
             SymbolIsExact = null,
+            SymbolFrom = null,
             FoundBy = null,
             UnwindNote = null,
         };
@@ -429,7 +432,7 @@ public sealed record StackReport
     // that holds the instruction. ClrMD reads the map of the method's current native code only, which a frame that still
     // runs another version, such as tier-0 code or code compiled to replace a long-running loop, lies outside; it is
     // read when the runtime's library cannot be asked. An entry's end is where the next one starts.
-    private static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip, DacProcess? ilOffsets)
+    internal static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip, DacProcess? ilOffsets)
     {
         if (ilOffsets?.IlOffset(ip) is { } found)
         {
@@ -471,7 +474,17 @@ public sealed record StackReport
         root.RegisterName is { Length: > 0 } register ? Register(register, root.RegisterOffset) : null,
         ClrMapping.Reference(root.Object),
         root.IsInterior,
-        root.IsPinned);
+        root.IsPinned,
+        InteriorAddress(root));
+
+    // What an interior reference in a stack slot holds: the address inside its object that a ref or a span points to.
+    private static string? InteriorAddress(ClrStackRoot root) =>
+        root is { IsInterior: true, Address: not 0 }
+        && root.Object.Type?.Heap.Runtime.DataTarget.DataReader is { } memory
+        && memory.ReadPointer(root.Address, out ulong held)
+        && held != 0
+            ? Hex.Address(held)
+            : null;
 
     // "rbp-0x90", "rbx".
     private static string Register(string name, int offset) => offset switch
@@ -538,8 +551,8 @@ public sealed record ThreadFrame
 
     /// <summary>
     /// <c>Namespace.Type.Method</c> for a managed frame, as other reports name frames; the runtime's name for a runtime
-    /// frame; for a native frame, <c>module!export+0x1d</c> when the module exports the function that holds the
-    /// instruction, else <c>module+0x98e31</c>, else the instruction's address.
+    /// frame; for a native frame, <c>module!function+0x1d</c> when the function that holds the instruction is named (see
+    /// <see cref="Symbol"/>), else <c>module+0x98e31</c>, else the instruction's address.
     /// </summary>
     public required string Name { get; init; }
 
@@ -604,9 +617,11 @@ public sealed record ThreadFrame
     public required string? ModuleOffset { get; init; }
 
     /// <summary>
-    /// The name under which a native frame's module exports the function that holds the instruction; null when it
-    /// exports none there, for other frames, and when the module could not be read. Names from debug symbols (PDB,
-    /// DWARF) are not read.
+    /// The name of the function of a native frame's module that holds the instruction, as native debuggers show it: a
+    /// C++ name decoded, without its parameter types, as <c>WKS::gc_heap::mark_object_simple</c>, with template
+    /// arguments shown as <c>&lt;…&gt;</c>. It comes from the module's own symbols where they were found, else from the
+    /// functions it exports; <see cref="SymbolFrom"/> says which. Null when neither names a function there, for other
+    /// frames, and when the module could not be read.
     /// </summary>
     public required string? Symbol { get; init; }
 
@@ -615,11 +630,17 @@ public sealed record ThreadFrame
 
     /// <summary>
     /// Whether the module records that <see cref="Symbol"/> holds the instruction: an ELF symbol has a size, and a
-    /// Windows module's function table says where the function starts. False when the symbol is the nearest export
-    /// before the instruction, which is the function's only if the function between them is not exported; null when
-    /// there is no symbol.
+    /// Windows module's function table says where the function starts. False when the symbol is the nearest one before
+    /// the instruction, which is the function's only if the function between them has no symbol; null when there is no
+    /// symbol.
     /// </summary>
     public required bool? SymbolIsExact { get; init; }
+
+    /// <summary>
+    /// Where <see cref="Symbol"/> comes from: the module's exports, which name only the functions other modules call; its
+    /// full symbol table; its separate debug file; or its PDB. Null when there is no symbol.
+    /// </summary>
+    public required NativeSymbolSource? SymbolFrom { get; init; }
 
     /// <summary>How a native frame was found; null for other frames.</summary>
     public required NativeFrameSource? FoundBy { get; init; }
@@ -737,7 +758,11 @@ public sealed record SourceLocation(string File, int Line, int Column);
 /// <param name="Target">The object; null when the reference is not to a valid object.</param>
 /// <param name="Interior">Whether it points inside the object rather than at its start, as a <c>ref</c> or a span does.</param>
 /// <param name="Pinned">Whether it pins the object, as <c>fixed</c> does.</param>
-public sealed record StackRoot(string? Slot, string? Register, ObjectRef? Target, bool Interior, bool Pinned);
+/// <param name="InteriorAddress">
+/// For an interior reference in a stack slot, the address it holds, inside <paramref name="Target"/>; null for a
+/// reference to an object's start, and for one in a register.
+/// </param>
+public sealed record StackRoot(string? Slot, string? Register, ObjectRef? Target, bool Interior, bool Pinned, string? InteriorAddress);
 
 /// <summary>Why a frame's IL offset is not known. New values may be added; treat an unknown one as "not known".</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<IlOffsetNote>))]

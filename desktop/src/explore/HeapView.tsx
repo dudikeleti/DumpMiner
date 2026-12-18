@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Breakable } from '../report/Breakable';
 import { Button, CheckboxButton, CheckboxField, Input, Label, SearchField, Text } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { Liveness, ObjectListReport, TypeReport } from '../host/protocol';
-import { bytes, count, plural, shortName } from '../report/format';
+import { bytes, count, plural } from '../report/format';
+import { TypeName, useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, LIVE, type Answer, type HeapFilter } from './explore-session';
@@ -11,7 +11,7 @@ import { CompareView } from './CompareView';
 import { Crumbs, generationText, HeapFilterFields, HeapTallyTable, LIVENESS_WORDS, Pager, SosHeap, sosFilter, sosStatistics, useSize } from './HeapParts';
 import { HeapCheckList, OutOfMemoryList, StringsList, SyncBlocksList } from './HeapHealth';
 import { ExceptionsList, FinalizerList, HandlesList, HeapNav, SegmentsList } from './HeapLists';
-import { ObjectLink, PlaceLink } from './links';
+import { MethodTableLink, ObjectLink, PlaceLink } from './links';
 import { MemoryView } from './MemoryView';
 import { ObjectView } from './ObjectView';
 import { filterOf, objectsPlace, PART_WORDS, typeCodePlace, type HeapPlace } from './places';
@@ -27,7 +27,15 @@ export function HeapView({ place }: { place: HeapPlace }) {
         <div className="explore heap-view">
             {place.kind === 'types' && <Types />}
             {place.kind === 'objects' && <Objects place={place} />}
-            {place.kind === 'object' && <ObjectView address={place.address} elementOffset={place.elementOffset} graph={place.graph === true} />}
+            {place.kind === 'object' && (
+                <ObjectView
+                    address={place.address}
+                    elementOffset={place.elementOffset}
+                    graph={place.graph === true}
+                    layout={place.layout === true}
+                    at={place.at}
+                />
+            )}
             {place.kind === 'whatif' && <WhatIfView cuts={place.cuts} />}
             {place.kind === 'compare' && <CompareView left={place.left} right={place.right} elementOffset={place.elementOffset} />}
             {place.kind === 'exceptions' && <ExceptionsList skip={place.skip} />}
@@ -38,7 +46,7 @@ export function HeapView({ place }: { place: HeapPlace }) {
             {place.kind === 'sync-blocks' && <SyncBlocksList skip={place.skip} heldOnly={place.heldOnly === true} />}
             {place.kind === 'heap-check' && <HeapCheckList skip={place.skip} />}
             {place.kind === 'out-of-memory' && <OutOfMemoryList />}
-            {place.kind === 'memory' && <MemoryView address={place.address} unit={place.unit} />}
+            {place.kind === 'memory' && <MemoryView address={place.address} unit={place.unit} mark={place.mark} />}
         </div>
     );
 }
@@ -77,23 +85,30 @@ function Types() {
     const query = ask.types(top, nameContains, counted, byMethodTable);
     const current = useAnswer(session, query);
     const answer = useLastDone(current);
+    // A dump without the managed heap, as a minidump, has no list to count or find types in, so it offers no choices for one.
+    const unread = answer.status === 'done' && answer.result.status === 'failed' && answer.result.reasonCode === 'heap-not-in-dump';
     return (
         <section aria-labelledby="types">
             <HeapNav current="types" />
             <h2 id="types" tabIndex={-1}>
                 Objects on the heap, by type
             </h2>
-            <p>
-                Pick a type to list its objects. Each object counts its own size only, so the type with the most bytes is not always the cause: its objects may
-                be the buffers of smaller objects that something keeps alive. To see what keeps an object alive, open it and press Find what keeps it alive.
-            </p>
-            <HeapFilterFields filter={counted} onChange={setCounted} noun="objects" />
-            <p className="small mute">{LIVENESS_WORDS[counted.liveness]}</p>
-            <SearchField className="filter" value={filter} onChange={setFilter}>
-                <Label>Find types by name</Label>
-                <Input />
-            </SearchField>
-            {expert && (
+            {!unread && (
+                <>
+                    <p>
+                        Pick a type to list its objects. Each object counts its own size only, so the type with the most bytes is not always the cause: its
+                        objects may be the buffers of smaller objects that something keeps alive. To see what keeps an object alive, open it and press Find what
+                        keeps it alive.
+                    </p>
+                    <HeapFilterFields filter={counted} onChange={setCounted} noun="objects" />
+                    <p className="small mute">{LIVENESS_WORDS[counted.liveness]}</p>
+                    <SearchField className="filter" value={filter} onChange={setFilter}>
+                        <Label>Find types by name</Label>
+                        <Input />
+                    </SearchField>
+                </>
+            )}
+            {expert && !unread && (
                 <CheckboxField className="check" isSelected={split} onChange={setSplit}>
                     <CheckboxButton>
                         <span className="mark" aria-hidden="true" />
@@ -111,7 +126,7 @@ function Types() {
             >
                 {(report) => <TypeTable report={report} busy={current.status === 'running'} onMore={setTop} />}
             </Answered>
-            <SosHeap commands={sosStatistics(counted)} liveness={counted.liveness} />
+            <SosHeap commands={sosStatistics(counted)} liveness={counted.liveness} report={answer.status === 'done' ? answer.result : null} />
         </section>
     );
 }
@@ -150,10 +165,8 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
                         <div className="table-wrap" role="region" aria-label={`The objects by ${noun}`} tabIndex={0}>
                             <table className="changes explore-table types">
                                 <thead>
+                                    {/* The numbers first, as SOS lists them: a long name in a narrow window then hides none of them. */}
                                     <tr>
-                                        <th scope="col">Type</th>
-                                        {byMethodTable && <th scope="col">Method table</th>}
-                                        {byMethodTable && <th scope="col">Module</th>}
                                         <th scope="col" className="num">
                                             Objects
                                         </th>
@@ -170,22 +183,29 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
                                                 Dead
                                             </th>
                                         )}
+                                        <th scope="col">Type</th>
+                                        {byMethodTable && <th scope="col">Method table</th>}
+                                        {byMethodTable && <th scope="col">Module</th>}
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {types.items.map((item) => (
                                         <tr key={item.methodTable ?? item.type}>
+                                            <td className="num">{count(item.count)}</td>
+                                            <td className="num">{size(item.bytes)}</td>
+                                            {split && <td className="num">{count(item.live?.count ?? 0)}</td>}
+                                            {split && <td className="num">{count(item.dead?.count ?? 0)}</td>}
                                             <th scope="row">
                                                 <PlaceLink to={objectsPlace(item.type, filter, item.methodTable ?? null)} mono>
                                                     {item.type}
                                                 </PlaceLink>
                                             </th>
-                                            {byMethodTable && <td className="mono">{item.methodTable ?? 'not read'}</td>}
+                                            {byMethodTable && (
+                                                <td className="mono method-table">
+                                                    {item.methodTable === null ? 'not read' : <MethodTableLink methodTable={item.methodTable} />}
+                                                </td>
+                                            )}
                                             {byMethodTable && <td className="mono">{item.module ?? 'not known'}</td>}
-                                            <td className="num">{count(item.count)}</td>
-                                            <td className="num">{size(item.bytes)}</td>
-                                            {split && <td className="num">{count(item.live?.count ?? 0)}</td>}
-                                            {split && <td className="num">{count(item.dead?.count ?? 0)}</td>}
                                         </tr>
                                     ))}
                                 </tbody>
@@ -208,6 +228,7 @@ function Objects({ place }: { place: Extract<HeapPlace, { kind: 'objects' }> }) 
     const explorer = useExplorer();
     const { type, skip } = place;
     const methodTable = place.methodTable ?? null;
+    const names = useNames();
     const filter = filterOf(place);
     const query = ask.objects(type, skip, filter, methodTable);
     const answer = useLastDone(useAnswer(session, query));
@@ -220,7 +241,7 @@ function Objects({ place }: { place: Extract<HeapPlace, { kind: 'objects' }> }) 
             <Crumbs place={place} type={type} />
             <h2 id="objects" tabIndex={-1}>
                 <span className="mono">
-                    <Breakable text={shortName(type)} />
+                    <TypeName type={type} />
                 </span>{' '}
                 objects
             </h2>
@@ -231,11 +252,11 @@ function Objects({ place }: { place: Extract<HeapPlace, { kind: 'objects' }> }) 
                 </p>
             )}
             <HeapFilterFields filter={filter} onChange={choose} noun="objects" />
-            <Answered answer={answer} query={query} doing={`Finding the ${shortName(type)} objects: this walks the heap`}>
+            <Answered answer={answer} query={query} doing={`Finding the ${names.type(type)} objects: this walks the heap`}>
                 {(report) => (
                     <>
                         <ObjectTable place={place} report={report} />
-                        <SosHeap commands={objectCommands(type, methodTable, report, filter)} liveness={filter.liveness} />
+                        <SosHeap commands={objectCommands(type, methodTable, report, filter)} liveness={filter.liveness} report={report} />
                     </>
                 )}
             </Answered>
@@ -252,12 +273,13 @@ function objectCommands(type: string, methodTable: string | null, report: Object
     return tables.length > 0 ? tables.map((mt) => `dumpheap -mt ${mt}${sosFilter(filter)}`) : [`dumpheap -type ${type}${sosFilter(filter)}`];
 }
 
-/** A type's full name, when it is longer than the short one, and the way to its C#. */
+/** A type's full name, when the view writes it shorter, and the way to its C#. */
 function TypeFacts({ type }: { type: string }) {
+    const names = useNames();
     const code = typeCodePlace(type);
     return (
         <p className="small">
-            {shortName(type) !== type && <span className="mute mono">{type} </span>}
+            {names.type(type) !== type && <span className="mute mono">{type} </span>}
             {code !== null && <PlaceLink to={code}>Read its C#</PlaceLink>}
         </p>
     );
@@ -306,7 +328,7 @@ function ObjectTable({ place, report }: { place: Extract<HeapPlace, { kind: 'obj
                                                 {item.type !== type && (
                                                     <span className="small mute mono">
                                                         {' '}
-                                                        <Breakable text={shortName(item.type)} />
+                                                        <TypeName type={item.type} />
                                                     </span>
                                                 )}
                                             </th>

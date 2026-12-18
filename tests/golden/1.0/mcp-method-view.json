@@ -28,6 +28,11 @@
   },
   "il": {
     "source": "dump",
+    "origin": "profiler",
+    "originNote": null,
+    "rejitId": null,
+    "metadataChange": "read",
+    "metadataNote": null,
     "address": "0x7f3a9c0d2250",
     "sizeBytes": 21,
     "maxStack": 2,
@@ -96,6 +101,13 @@
     ]
   },
   "ilNote": null,
+  "moduleIL": null,
+  "moduleILNote": "Ask with list module-il for the IL the method's module defines.",
+  "ilCheck": {
+    "problems": [],
+    "limits": null
+  },
+  "ilCheckNote": null,
   "ilToNative": [
     {
       "ilOffset": null,

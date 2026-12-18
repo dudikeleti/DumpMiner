@@ -1,8 +1,8 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs, ToggleButton, Tooltip, TooltipTrigger, type Key } from 'react-aria-components';
 import { useAiState } from '../ai/model-check';
 import { settingsProblem, showAiSettings, useAiSettings } from '../ai/settings';
-import type { InvestigationPlace, RuleCatalog, Verdict } from '../host/protocol';
+import type { Finding, InvestigationPlace, RuleCatalog, Verdict } from '../host/protocol';
 import { askWith, AskPanel } from '../ask/AskPanel';
 import { AskContext, type AskAbout } from '../ask/context';
 import { EXPLAIN_VERDICT } from '../ask/AskButton';
@@ -22,16 +22,17 @@ import '../explore/explore.css';
 import { evidenceTitle, hasBody, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
 import { Breakable } from '../report/Breakable';
-import { Report } from '../report/Report';
+import { findingText, Report, runText } from '../report/Report';
+import { useNames } from '../report/names';
 import { choiceName, setThemeChoice, THEME_CHOICES, useThemeChoice } from '../themes/theme';
 import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
 import { setExpert, useCheckIds, useExpert } from './expert';
 import { showSettings } from './SettingsDialog';
 import { Palette, type PaletteItem } from './Palette';
-import { checkLabel, checkSentences, fileName, kindLabel, reportStatus, sentenceSaysKind, verdictStatus } from './labels';
+import { CHECK_WORDS, checkLabel, checkSentences, checkTone, fileName, kindLabel, reportStatus, sentenceSaysKind, verdictStatus } from './labels';
 import type { AnalysisOptions } from './analysis-options';
-import { elapsed } from '../report/format';
+import { elapsed, plural } from '../report/format';
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator.userAgent);
 
@@ -102,6 +103,7 @@ export function AnalysisScreen({
     }, []);
 
     const expert = useExpert();
+    const names = useNames();
     const theme = useThemeChoice();
     const [evidence, setEvidence] = useState<OpenEvidence | null>(null);
     const [palette, setPalette] = useState(false);
@@ -219,7 +221,7 @@ export function AnalysisScreen({
                       const finding = report.findings.find((f) => f.evidenceIds.includes(evidenceId));
                       return {
                           id: `evidence-${evidenceId}`,
-                          label: evidenceTitle(item),
+                          label: evidenceTitle(item, names, expert),
                           group:
                               finding === undefined
                                   ? 'Evidence'
@@ -245,7 +247,16 @@ export function AnalysisScreen({
                   },
               ]
             : []),
-        ...(report === null ? [] : [{ id: 'ask', label: `Ask AI about ${placeWords(askPlace(place))}`, group: 'AI', run: () => openAsk(true) }]),
+        ...(report === null
+            ? []
+            : [
+                  {
+                      id: 'ask',
+                      label: `Ask AI about ${placeWords(askPlace(place), names)}${ai.on ? '' : ' (AI help is off)'}`,
+                      group: 'AI',
+                      run: () => openAsk(true),
+                  },
+              ]),
         { id: 'expert', label: expert ? 'Turn the expert view off' : 'Turn the expert view on', group: 'Setting', run: () => setExpert(!expert) },
         { id: 'settings', label: 'Settings', group: 'Setting', run: () => showSettings(true) },
         ...THEME_CHOICES.map((choice) => ({
@@ -307,7 +318,8 @@ export function AnalysisScreen({
                     )}
                     {state.report !== null && (
                         <ToggleButton ref={askToggle} className="react-aria-ToggleButton ask-toggle" isSelected={askOpen} onChange={openAsk}>
-                            Ask AI
+                            {/* Ask AI needs AI help, so the button says when it is off; the panel then says how to turn it on. */}
+                            {ai.on ? 'Ask AI' : 'Ask AI (off)'}
                         </ToggleButton>
                     )}
                     <Button className="react-aria-Button quiet" onPress={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
@@ -433,7 +445,7 @@ export function AnalysisScreen({
                 isOpen={palette}
                 onOpenChange={setPalette}
                 items={items}
-                fromQuery={(query) => queryItems(explore, query, go)}
+                fromQuery={(query) => queryItems(explore, query, go, names)}
                 onQuerySettled={(query) => lookUpQuery(explore, query)}
                 subscribe={explore?.subscribe}
             />
@@ -443,6 +455,7 @@ export function AnalysisScreen({
 
 /** Back or forward, which names where it goes when pointed at or focused. */
 function Move({ label, to, keys, shortcut, onPress }: { label: string; to: Place | null; keys: string; shortcut: string; onPress: () => void }) {
+    const names = useNames();
     return (
         <TooltipTrigger delay={300} closeDelay={0}>
             <Button className="react-aria-Button quiet" isDisabled={to === null} aria-keyshortcuts={shortcut} onPress={onPress}>
@@ -451,7 +464,7 @@ function Move({ label, to, keys, shortcut, onPress }: { label: string; to: Place
                 {label === 'Forward' ? ' →' : ''}
             </Button>
             <Tooltip className="tip" placement="bottom">
-                {label} to {to === null ? '' : describePlace(to)} <kbd>{keys}</kbd>
+                {label} to {to === null ? '' : describePlace(to, names)} <kbd>{keys}</kbd>
             </Tooltip>
         </TooltipTrigger>
     );
@@ -544,56 +557,101 @@ export function Elapsed({ state, catalog }: { state: AnalysisState; catalog: Rul
 export function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
     const titleOf = (ruleId: string) => catalog.rules.find((rule) => rule.id === ruleId)?.title;
     const checkIds = useCheckIds();
+    const expert = useExpert();
     const running = runningCheck(state, catalog);
+    const allFindings = state.report?.findings ?? state.findings;
     const groups = [
         { cost: 'stacks', title: 'Thread checks', note: 'run first, so a first verdict comes early' },
         { cost: 'heap', title: 'Heap checks', note: 'walk every object' },
     ] as const;
+    const checks = catalog.rules.map((rule) => {
+        const run = state.report?.rules.find((r) => r.ruleId === rule.id) ?? state.runs.get(rule.id);
+        const findings = allFindings.filter((f) => run?.findingIds.includes(f.id) === true);
+        const word =
+            run !== undefined
+                ? checkLabel(run.outcome, findings, allFindings, run.reasonCode)
+                : rule.id === running?.id
+                  ? 'Running'
+                  : state.phase === 'analyzing'
+                    ? 'Waiting'
+                    : 'Not run';
+        const tone = run !== undefined ? checkTone(run.outcome, findings) : rule.id === running?.id ? 'pending running' : 'pending';
+        return { rule, run, findings, word, tone };
+    });
+    const lists = groups.map(({ cost, title, note }) => (
+        <div key={cost}>
+            <h3>
+                {title} <span className="mute small">{note}</span>
+            </h3>
+            <ul className="plain checks">
+                {checks
+                    .filter(({ rule }) => rule.cost === cost)
+                    .map(({ rule, run, findings, word, tone }) => (
+                        <li key={rule.id} className={tone} data-rule={rule.id}>
+                            <span className="out">{word}</span>
+                            <span>
+                                {rule.title}
+                                {checkIds && <span className="mute small mono"> {rule.id}</span>}
+                                {run !== undefined &&
+                                    checkSentences(run, findings, titleOf, (f) => findingText(state.report, f, expert), runText(run, expert)).map(
+                                        (sentence) => (
+                                            <span key={sentence} className="small mute found-text">
+                                                {sentence}
+                                            </span>
+                                        ),
+                                    )}
+                            </span>
+                        </li>
+                    ))}
+            </ul>
+        </div>
+    ));
+    // When none ran, the report says why once; a list of checks that all say Skipped would only repeat it.
     return (
         <section aria-labelledby="checks">
             <h2 id="checks">Checks</h2>
-            {groups.map(({ cost, title, note }) => (
-                <div key={cost}>
-                    <h3>
-                        {title} <span className="mute small">{note}</span>
-                    </h3>
-                    <ul className="plain checks">
-                        {catalog.rules
-                            .filter((rule) => rule.cost === cost)
-                            .map((rule) => {
-                                const run = state.report?.rules.find((r) => r.ruleId === rule.id) ?? state.runs.get(rule.id);
-                                const findings = (state.report?.findings ?? state.findings).filter((f) => run?.findingIds.includes(f.id) === true);
-                                return (
-                                    <li
-                                        key={rule.id}
-                                        className={run !== undefined ? run.outcome : rule.id === running?.id ? 'pending running' : 'pending'}
-                                        data-rule={rule.id}
-                                    >
-                                        <span className="out">
-                                            {run !== undefined
-                                                ? checkLabel(run.outcome, findings)
-                                                : rule.id === running?.id
-                                                  ? 'Running'
-                                                  : state.phase === 'analyzing'
-                                                    ? 'Waiting'
-                                                    : 'Not run'}
-                                        </span>
-                                        <span>
-                                            {rule.title}
-                                            {checkIds && <span className="mute small mono"> {rule.id}</span>}
-                                            {run !== undefined &&
-                                                checkSentences(run, findings, titleOf).map((sentence) => (
-                                                    <span key={sentence} className="small mute found-text">
-                                                        {sentence}
-                                                    </span>
-                                                ))}
-                                        </span>
-                                    </li>
-                                );
-                            })}
-                    </ul>
-                </div>
-            ))}
+            {state.report?.verdict.kind === 'not-analyzed' ? (
+                <details className="others">
+                    <summary>The {plural(catalog.rules.length, 'check')}, none of which ran</summary>
+                    {lists}
+                </details>
+            ) : (
+                <>
+                    <CheckWords words={checks.map((c) => c.word)} verdict={state.report?.verdict ?? state.firstVerdict} findings={allFindings} />
+                    {lists}
+                </>
+            )}
         </section>
+    );
+}
+
+/**
+ * The key to the words the list shows, each once, in the order the list first shows them. The verdict's "not proven"
+ * is about the cause, not about what a check found, so where the verdict says it the key says how the two differ.
+ */
+function CheckWords({ words, verdict, findings }: { words: readonly string[]; verdict: Verdict | null; findings: readonly Finding[] }) {
+    const shown = [...new Set(words)].filter((word) => CHECK_WORDS[word] !== undefined);
+    const lead = verdict?.kind === 'inconclusive' ? findings.find((f) => f.id === verdict.findingIds[0]) : undefined;
+    if (shown.length === 0) {
+        return null;
+    }
+
+    return (
+        <details className="others check-words">
+            <summary>What these words mean</summary>
+            <dl className="facts small">
+                {shown.map((word) => (
+                    <Fragment key={word}>
+                        <dt>{word}</dt>
+                        <dd>{CHECK_WORDS[word]}</dd>
+                    </Fragment>
+                ))}
+            </dl>
+            {lead !== undefined && lead.role !== 'info' && (
+                <p className="small">
+                    The verdict says “not proven” when no check proved what caused the trouble, even where a check is sure of what it found.
+                </p>
+            )}
+        </details>
     );
 }

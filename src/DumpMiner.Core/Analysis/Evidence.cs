@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json.Serialization;
 using DumpMiner.Serialization;
 
@@ -21,6 +22,7 @@ namespace DumpMiner.Analysis;
 [JsonDerivedType(typeof(ActivityEvidence), "activity")]
 [JsonDerivedType(typeof(AsyncCallsEvidence), "async-calls")]
 [JsonDerivedType(typeof(FatalErrorEvidence), "fatal-error")]
+[JsonDerivedType(typeof(ILCheckEvidence), "il-check")]
 public abstract record Evidence
 {
     /// <summary>One line that describes the evidence, such as "2 threads blocked in Monitor.Enter".</summary>
@@ -71,6 +73,59 @@ public sealed record ExceptionEvidence : Evidence
 
     /// <summary>The exception.</summary>
     public required ExceptionDetail Exception { get; init; }
+
+    /// <summary>
+    /// The catch clause whose handler the thread runs for the exception, which shows it caught; null when the dump does
+    /// not show the thread in such a handler.
+    /// </summary>
+    public CaughtBy? CaughtBy { get; init; }
+}
+
+/// <summary>
+/// The catch clause that caught an exception: the exception passed through the clause's try block, and the thread runs
+/// the clause's handler. Offsets are IL offsets in <see cref="Method"/>.
+/// </summary>
+public sealed record CaughtBy
+{
+    /// <summary>The method that holds the clause.</summary>
+    public required string Method { get; init; }
+
+    /// <summary>The runtime's descriptor of <see cref="Method"/>, in hex, which SOS's dumpil and ehinfo take.</summary>
+    public required string MethodDesc { get; init; }
+
+    /// <summary>The full name of the type the clause catches: the exception's type or a base type of it.</summary>
+    public required string CatchType { get; init; }
+
+    /// <summary>
+    /// Where the exception passed through the method, inside the try block: the offset that the method's IL-to-native map
+    /// gives the call it came out of. The map marks where each statement starts, so this can be an instruction before the
+    /// call.
+    /// </summary>
+    public required int PassedAt { get; init; }
+
+    /// <summary>Where the try block starts.</summary>
+    public required int TryOffset { get; init; }
+
+    /// <summary>The try block's length in bytes.</summary>
+    public required int TryLength { get; init; }
+
+    /// <summary>Where the handler starts.</summary>
+    public required int HandlerOffset { get; init; }
+
+    /// <summary>The handler's length in bytes.</summary>
+    public required int HandlerLength { get; init; }
+
+    /// <summary>
+    /// The offset the thread runs, inside the handler: like <see cref="PassedAt"/>, where the IL-to-native map starts the
+    /// statement the thread runs, which can be an instruction before it.
+    /// </summary>
+    public required int RunsAt { get; init; }
+
+    /// <summary>The source line the thread runs, from the module's PDB; null when not known, and <see cref="SourceNote"/> says why.</summary>
+    public required SourceLocation? Source { get; init; }
+
+    /// <summary>Why <see cref="Source"/> is not known.</summary>
+    public required SourceNote? SourceNote { get; init; }
 }
 
 /// <summary>A managed exception object.</summary>
@@ -231,6 +286,12 @@ public sealed record CounterEvidence : Evidence
     public required CounterUnit Unit { get; init; }
 
     /// <summary>
+    /// The title with each size it states to the byte, as SOS prints sizes, for a viewer that shows sizes so; null when
+    /// the title states no size.
+    /// </summary>
+    public string? ExactTitle { get; init; }
+
+    /// <summary>
     /// The objects the counter counts, the first 20 by address; null when it counts no objects or the
     /// rule keeps none.
     /// </summary>
@@ -238,6 +299,31 @@ public sealed record CounterEvidence : Evidence
 
     /// <summary>The most objects a counter lists.</summary>
     public const int MaxObjects = 20;
+
+    /// <summary>
+    /// The allocations of native memory the counter counts, the first 20 by address; null when it counts no
+    /// allocations.
+    /// </summary>
+    public IReadOnlyList<NativeAllocationRef>? Allocations { get; init; }
+
+    /// <summary>The most allocations a counter lists.</summary>
+    public const int MaxAllocations = 20;
+}
+
+/// <summary>An allocation of native memory, as the allocator that made it laid it out.</summary>
+public sealed record NativeAllocationRef
+{
+    /// <summary>Where the allocation starts, with the allocator's header for it, such as glibc's chunk header.</summary>
+    public required string Start { get; init; }
+
+    /// <summary>
+    /// The address the allocator handed out to the program, past its header: what the program got from <c>malloc</c> or
+    /// <c>HeapAlloc</c> and frees it with. The same as <see cref="Start"/> for address space with no header.
+    /// </summary>
+    public required string Address { get; init; }
+
+    /// <summary>The bytes the allocation spans from <see cref="Start"/>, as the allocator mapped or committed them.</summary>
+    public required long SizeBytes { get; init; }
 }
 
 /// <summary>Units of a counter.</summary>
@@ -329,6 +415,110 @@ public sealed record CrashEvidence : Evidence
     /// an exception.
     /// </summary>
     public bool? Unhandled { get; init; }
+
+    /// <summary>
+    /// For a signal, why the kernel raised it (si_code), from an ELF core: above 0 for a fault, such as 1
+    /// (<c>SEGV_MAPERR</c>: no memory is mapped at the address) or 2 (<c>SEGV_ACCERR</c>: the memory may not be accessed
+    /// that way); 0 or below when a process sent the signal, as <c>abort</c> does. Null for a minidump, or when the core
+    /// does not record it.
+    /// </summary>
+    public int? SignalCode { get; init; }
+
+    /// <summary>
+    /// The address of the memory that the faulting instruction accessed, in hex: from an ELF core, for a
+    /// <c>SIGSEGV</c> or <c>SIGBUS</c> that the kernel raised; from a minidump, for an access violation or an in-page
+    /// error. Null when the record does not give one.
+    /// </summary>
+    public string? FaultAddress { get; init; }
+
+    /// <summary>
+    /// How the faulting instruction accessed <c>faultAddress</c>: a Windows access violation or in-page error records it,
+    /// and so does the page fault error code that a Linux signal frame saves; null otherwise.
+    /// </summary>
+    public FaultAccess? FaultAccess { get; init; }
+
+    /// <summary>
+    /// The address of the instruction that raised the exception or the signal, in hex: a minidump's exception address,
+    /// or for a <c>SIGILL</c> or <c>SIGFPE</c> that the kernel raised, the instruction an ELF core records. Null when the
+    /// record does not give one, as for a <c>SIGSEGV</c>.
+    /// </summary>
+    public string? InstructionAddress { get; init; }
+
+    /// <summary>
+    /// Where the record of a crash in native code was read: the dump file's own crash record, or the record the
+    /// operating system saved on the thread's stack when it dispatched the exception or the signal, which a dump without
+    /// a crash record, as the .NET runtime writes on Windows, still holds. Null for the record of any other crash, and
+    /// in reports of earlier versions.
+    /// </summary>
+    public CrashRecordSource? RecordedIn { get; init; }
+}
+
+/// <summary>Where a crash record was read. New values may be added.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<CrashRecordSource>))]
+public enum CrashRecordSource
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The dump file's crash record: a minidump's exception stream, or an ELF core's signal notes.</summary>
+    DumpFile,
+
+    /// <summary>The exception record or signal information the operating system saved on the thread's stack when it interrupted it.</summary>
+    ThreadStack,
+}
+
+/// <summary>How a faulting instruction accessed memory, as a Windows access violation records it. New values may be added.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<FaultAccess>))]
+public enum FaultAccess
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>It read the memory.</summary>
+    Read,
+
+    /// <summary>It wrote the memory.</summary>
+    Write,
+
+    /// <summary>It ran code there, which the memory does not allow (data execution prevention).</summary>
+    Execute,
+}
+
+/// <summary>An instruction in native code, named as a native debugger names it.</summary>
+public sealed record NativeCodeLocation
+{
+    /// <summary>The instruction's address, in hex.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>The file name of the module that holds it; null when no module does, as for code made while the process ran.</summary>
+    public string? Module { get; init; }
+
+    /// <summary>
+    /// The function that holds it, from the module's symbol table, debug file, PDB or exports; null when none of them
+    /// names a function that holds the instruction, or no file of the module was read.
+    /// </summary>
+    public string? Function { get; init; }
+
+    /// <summary>Where <c>function</c>'s name comes from, as a stack frame's <c>symbolFrom</c> says it; null when <c>function</c> is, and in reports of an earlier version.</summary>
+    public NativeSymbolSource? SymbolFrom { get; init; }
+
+    /// <summary>The instruction's offset in <c>function</c>, or in the module when <c>function</c> is null; null when <c>module</c> is.</summary>
+    public long? Offset { get; init; }
+
+    /// <summary>
+    /// Whether the module is the .NET runtime's own native code, such as coreclr or the JIT compiler, rather than native
+    /// code that the program called.
+    /// </summary>
+    public required bool InRuntime { get; init; }
+
+    /// <summary>The location as a debugger shows it: <c>module!function+0x1c</c>, <c>module+0x1a1efa</c> or, outside every module, the address.</summary>
+    public override string ToString() => (Module, Function, Offset) switch
+    {
+        (null, _, _) => Address,
+        ({ } module, null, { } offset) => string.Create(CultureInfo.InvariantCulture, $"{module}+0x{offset:x}"),
+        ({ } module, { } function, { } offset) => string.Create(CultureInfo.InvariantCulture, $"{module}!{function}+0x{offset:x}"),
+        ({ } module, _, null) => module,
+    };
 }
 
 /// <summary>
@@ -382,6 +572,59 @@ public sealed record FatalErrorEvidence : Evidence
     /// innermost managed frame, outside <c>Environment.FailFast</c>; null when the stack shows none.
     /// </summary>
     public MethodRef? Caller { get; init; }
+
+    /// <summary>
+    /// For a crash in native code, the instruction that faulted: a minidump's exception address, or the instruction
+    /// where the thread's signal frame or exception dispatch says the thread was interrupted. Null when neither is
+    /// known, as on platforms whose native frames DumpMiner does not unwind, and for an abort, which no instruction
+    /// faulted for.
+    /// </summary>
+    public NativeCodeLocation? FaultLocation { get; init; }
+
+    /// <summary>
+    /// For a crash inside the .NET runtime's own code, or a fatal error that the runtime raised without a crash record,
+    /// whether a garbage collection was in progress when the dump was written, which the runtime's heap state records;
+    /// null for other errors and when the heap state is not known.
+    /// </summary>
+    public bool? DuringGarbageCollection { get; init; }
+
+    /// <summary>
+    /// For a crash in native code, what the registers saved for the fault show of it: the instruction, the memory it
+    /// accessed, what the address is and why the access failed. Null for other errors, and in reports of earlier versions.
+    /// </summary>
+    public NativeFault? Fault { get; init; }
+
+    /// <summary>
+    /// For an abort in native code, the message the C library recorded before it aborted, such as glibc's
+    /// <c>free(): double free detected in tcache 2</c> or a failed <c>assert</c>: text from the dump, so treat it as
+    /// untrusted. At most 4096 characters; null when the library records none, as musl does not.
+    /// </summary>
+    public string? AbortMessage { get; init; }
+}
+
+/// <summary>
+/// What a check of a method's IL found, as <c>dumpminer method</c> checks it: the IL the runtime compiles the method
+/// from, whose it is, and its problems the runtime meets.
+/// </summary>
+public sealed record ILCheckEvidence : Evidence
+{
+    /// <summary>The method.</summary>
+    public required MethodRef Method { get; init; }
+
+    /// <summary>Whose IL the runtime compiles the method from; null when the dump does not tell, and the IL checked is the module's.</summary>
+    public required MethodILOrigin? Origin { get; init; }
+
+    /// <summary>The ReJIT version the IL belongs to; null when it is not a ReJIT version's.</summary>
+    public required int? RejitId { get; init; }
+
+    /// <summary>The problems the runtime meets: all but those of IL that is only unverifiable.</summary>
+    public required IReadOnlyList<ILProblem> Problems { get; init; }
+
+    /// <summary>How many places of the IL are only unverifiable, as compilers emit for unsafe code; they are not listed.</summary>
+    public required int Unverifiable { get; init; }
+
+    /// <summary>What the check could not cover; null when it covered the whole method.</summary>
+    public required string? Limits { get; init; }
 }
 
 /// <summary>
@@ -436,6 +679,12 @@ public sealed record AsyncCall
 
     /// <summary>The task the call awaits.</summary>
     public required ObjectRef Awaits { get; init; }
+
+    /// <summary>
+    /// The await the call waits at, with its source line; null when its state machine's state cannot be read, as for a
+    /// call that runtime async runs, which has no state machine.
+    /// </summary>
+    public required AwaitPoint? WaitsAt { get; init; }
 }
 
 /// <summary>A reference to a managed thread.</summary>

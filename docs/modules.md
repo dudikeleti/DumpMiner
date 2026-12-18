@@ -1,9 +1,10 @@
 # Extracting modules
 
-`dumpminer modules` lists the PE modules of a dump: the assemblies the .NET
-runtime loaded, and on Windows the native DLLs too. With `--extract` it writes
-them back as files, for a decompiler, a symbol lookup or a comparison with what
-was deployed (see the limits below).
+`dumpminer modules` lists the modules of a dump: the PE modules, which are the
+assemblies the .NET runtime loaded and on Windows the native DLLs too, and on
+Linux and macOS the native libraries, which are not PE files. With `--extract`
+it writes the PE modules back as files, for a decompiler, a symbol lookup or a
+comparison with what was deployed (see the limits below).
 
 ```shell
 dumpminer modules crash.dmp                          # list the modules
@@ -21,12 +22,50 @@ dumpminer modules crash.dmp --extract out --name MyApp --json
   files. A mapping is kept only when its PE header is in the dump and the runtime
   does not list the same file.
 
+Each module has the address it is loaded at (`imageBase`) and `sizeBytes`, the
+size the dump's module list gives it, as `lm` prints it, or the runtime's size
+for a module only the runtime lists. A module the runtime lists also has
+`runtime`, what the runtime keeps of it, as SOS `clrmodules -v` prints it: its
+`address` (`ModuleAddress`), `assemblyAddress`, `layout` (`Flat`, `Mapped` or
+`Loaded`) and `sizeBytes` (`Size`: the file's size for a flat layout, the PE
+header's `SizeOfImage` for the others).
+
 Modules the runtime lists without a PE image in memory, such as those generated
 with `System.Reflection.Emit`, cannot be extracted; they are listed by name only,
 under `modulesWithoutImage`.
 
 When a runtime in the dump cannot be opened, the modules only it lists are
 missing. The result is then incomplete and the exit code is 1.
+
+## Native libraries
+
+On Linux and macOS, the native code of the process is in files that are not PE
+files: ELF files on Linux, Mach-O images on macOS. They are listed apart, under
+`nativeLibraries`, by address, and `--extract` and `--image` do not read them. A
+Windows dump has none there: its native DLLs are PE modules.
+
+- On Linux, every ELF file the core's file table maps that starts with an ELF
+  header in the dump: the executable that started the process (`dotnet` or the
+  application's own host), the shared objects, and the dynamic loader
+  (`ld-linux-x86-64.so.2`), which ClrMD does not list. Native stacks name its
+  frames too, so a thread inside `dlopen` shows the whole call.
+- On macOS, the Mach-O images ClrMD lists for the core.
+
+Each library has its `name`, `path`, `imageBase`, `sizeBytes` (for an ELF file,
+the span of its loadable segments in memory, the zero-filled `.bss` at the end
+included, where `lm` prints the size of the file's mappings; for a Mach-O image,
+that of its `__TEXT` segment), `format` (`elf` or `mach-o`) and:
+
+- `buildId`: the ELF file's GNU build ID or the Mach-O image's UUID, in
+  lowercase hexadecimal, null when the dump lacks it. It names the exact build:
+  debuggers and symbol servers look files up by it.
+- `version`: the file version the library stamps into itself as
+  `@(#)Version`, as .NET's own native files do (`libcoreclr.so`, `libclrjit.so`,
+  `libSystem.Native.so`, `libhostfxr.so`, the `dotnet` host and others), such
+  as `11.0.26.53018`. A heap dump often lacks the read-only page that holds it;
+  for .NET's own files the version is then read from the file at `path` on this
+  machine when its build ID is the same. DumpMiner reads no version of other
+  libraries, which record it in forms of their own, if at all: theirs is null.
 
 ## Where the bytes come from
 
@@ -81,6 +120,59 @@ machine that wrote it, or take a full dump.
 `--offline`, `--symbol-server` and `--symbol-cache` work as for
 [opening dumps](dump-access.md).
 
+## What a module's file says about itself
+
+`modules --image` (the `image` argument of the MCP tool `list_modules`, the
+`image` parameter of the engine's `modules` method, and **About its file** in
+the desktop app's Modules view) reads what each listed module's file says about
+itself, as `dumpbin /headers /imports /exports`, `corflags` and WinDbg's
+`lmv m` read a file:
+
+- **PE headers**: format (PE32 or PE32+), machine, time stamp, characteristics,
+  subsystem, DLL characteristics (ASLR, DEP, Control Flow Guard), linker
+  version, the header's ImageBase, size of the image, checksum, entry point and
+  the sections. A ReadyToRun image built for another operating system has its
+  machine value XORed with that system's value (0x7B79 for Linux), as the
+  runtime's `pedecoder.h` defines; `machineTargetOS` names it.
+- **CLI header** of a .NET assembly: its version and flags (`ILONLY`,
+  `32BITREQUIRED`, `32BITPREFERRED`, `STRONGNAMESIGNED`, `NATIVE_ENTRYPOINT`,
+  …), the metadata version string, the entry point token and the size of the
+  strong-name signature.
+- **ReadyToRun header**: version, flags, whether the image is composite or
+  points to the composite image that holds its code, and the compiler that
+  wrote it.
+- **Assembly identity** from the metadata: name, version, culture, public key
+  token, and the assembly attributes the .NET SDK writes: file version,
+  informational version (and the commit after its `+`), repository, target
+  framework, configuration, company and product.
+- **Debug directory**: each entry with its type and version; the PDB's path, ID
+  and age, and whether it is a portable PDB; a PDB checksum; a deterministic
+  build; an embedded PDB; the ReadyToRun perf map.
+- **Signature, imports and exports**: whether the header points to an
+  Authenticode certificate table, the DLLs and number of functions imported,
+  and the number of functions exported, and of those by name.
+- **Version resource**: the fixed file and product versions, the file flags and
+  the strings of the first string table.
+
+Each part is read from the module's image in the dump first. A part whose pages
+the dump lacks is looked for in a file of the same build, as
+[above](#where-the-bytes-come-from); `source` and `sourcePath` say which file
+was read, and `notes` what the dump lacked. Linux and macOS dumps often lack
+pages that the process never touched, such as an assembly's version resource or
+the string a ReadyToRun header points to, so their modules are often read from a
+file. A part that neither has is listed in `missing` and not shown.
+
+A loaded image never holds the Authenticode signature: the loader does not map
+the certificate table into memory. For a module read from the dump,
+`signature.held` is `false` and only the header's pointer to the table is
+known. DumpMiner never checks a signature, read from a file or not. The header's
+ImageBase of a module that Windows relocated is the address it is loaded at
+([above](#where-the-bytes-come-from)).
+
+dotnet-dump's `modules -v` prints each module's file version and PDB from the
+same bytes; the tests compare them with DumpMiner's on the corpus
+dumps. Only PE files are read: ELF and Mach-O modules are not listed.
+
 ## Signatures
 
 The loader never maps an Authenticode signature into memory, so a module rebuilt
@@ -112,4 +204,6 @@ and `null` when the module's CLI header is not in the dump or is not valid. Its
 summary's `symbolNotes` include the lookups made while extracting. A module that
 could not be rebuilt from the dump or found elsewhere has an `error`, and the
 other modules are still extracted. A file that cannot be written stops the
-command with the error `output-not-writable`.
+command with the error `output-not-writable`. With `--image`, `images` holds what
+each module's file says about itself
+([above](#what-a-modules-file-says-about-itself)).

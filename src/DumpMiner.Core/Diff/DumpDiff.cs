@@ -361,7 +361,16 @@ public static class DumpDiff
         return perDump;
     }
 
+    // The verdict, with its sizes rounded, and again with them exact for a viewer that shows sizes as SOS prints them.
     private static DiffVerdict Verdict(IReadOnlyList<HeapCensus> censuses, LiveHeap[] heaps, List<TypeChange> types, List<OwnerChange>? owners, int ownersMissing, bool? sameProcess, DiffOptions options)
+    {
+        DiffVerdict verdict = Verdict(censuses, heaps, types, owners, ownersMissing, sameProcess, options, HeapFindings.Bytes);
+        string exact = Verdict(censuses, heaps, types, owners, ownersMissing, sameProcess, options, HeapFindings.ExactBytes).Text;
+        return verdict with { ExactText = exact == verdict.Text ? null : exact };
+    }
+
+
+    private static DiffVerdict Verdict(IReadOnlyList<HeapCensus> censuses, LiveHeap[] heaps, List<TypeChange> types, List<OwnerChange>? owners, int ownersMissing, bool? sameProcess, DiffOptions options, Func<long, string> size)
     {
         var c = CultureInfo.InvariantCulture;
         int notCompared = censuses.Count - heaps.Length;
@@ -377,7 +386,7 @@ public static class DumpDiff
             // Sorted growing first, so the first type and the first chain are those that gained the most. The owner comes
             // first when one grew: what keeps the growth alive is what a fix changes, while the type that grew the most is
             // often only what the owner holds, such as byte arrays.
-            string topType = growingTypes == 0 ? string.Empty : string.Create(c, $"the most, {types[0].Type}, by {Gained(types[0].BytesDelta, types[0].CountDelta)}.");
+            string topType = growingTypes == 0 ? string.Empty : string.Create(c, $"the most, {types[0].Type}, by {Gained(types[0].BytesDelta, types[0].CountDelta, size)}.");
             OwnerChange? chain = chains.Count == 0 ? null : chains[0];
 
             // The chain is named whole, from its root down to where the objects accumulate, so that what holds them (such
@@ -387,8 +396,8 @@ public static class DumpDiff
             // How much of the live heap's growth the chain's gain is, so that its figure is not read as one more sum of types.
             string? share = chain is null ? null : HeapShare(chain.BytesDelta, heaps[^1].Bytes - heaps[0].Bytes);
             string kept = chain is null ? string.Empty : chains.Count == 1
-                ? string.Create(c, $"{root} kept more and more objects alive over the {heaps.Length} dumps compared: {Gained(chain.BytesDelta, chain.CountDelta)} more{(share is null ? string.Empty : $", {share}")}.")
-                : string.Create(c, $"{chains.Count} chains of references kept more and more objects alive over the {heaps.Length} dumps compared; the one that gained the most, {Gained(chain.BytesDelta, chain.CountDelta)} more{(share is null ? string.Empty : $" ({share})")}, starts at {root}.");
+                ? string.Create(c, $"{root} kept more and more objects alive over the {heaps.Length} dumps compared: {Gained(chain.BytesDelta, chain.CountDelta, size)} more{(share is null ? string.Empty : $", {share}")}.")
+                : string.Create(c, $"{chains.Count} chains of references kept more and more objects alive over the {heaps.Length} dumps compared; the one that gained the most, {Gained(chain.BytesDelta, chain.CountDelta, size)} more{(share is null ? string.Empty : $" ({share})")}, starts at {root}.");
             string steps = chain is null ? string.Empty : $" The chain, each holding the next: {OwnerChains.Describe(path, shown: 6)}.";
 
             // The types that grew on that chain are named in its order, each with its gain, so that they read as what the
@@ -397,7 +406,7 @@ public static class DumpDiff
             // When the objects the chain gained are exactly those of the types that grew, the verdict says so, so that its count
             // (such as 12,000) is read as these types' objects together and not as a figure of its own.
             string its = chains.Count == 1 ? "its" : "that";
-            string listed = And(onChain.Select(t => $"{t.Type} ({Rose(t.BytesDelta, t.CountDelta)})"));
+            string listed = And(onChain.Select(t => $"{t.Type} ({Rose(t.BytesDelta, t.CountDelta, size)})"));
             string grewTypes = onChain.Count == growingTypes && growingTypes is > 0 and <= 4
                 ? chain is not null && chain.CountDelta > 0 && onChain.All(t => t.CountDelta > 0) && onChain.Sum(t => t.CountDelta) == chain.CountDelta
                     ? string.Create(c, $"The {HeapFindings.Count(chain.CountDelta)} objects {(chains.Count == 1 ? "it" : "that chain")} gained are of the {(growingTypes == 1 ? "one type that grew, on" : string.Create(c, $"{growingTypes} types that grew, all on"))} {its} chain of references: {listed}.")
@@ -422,7 +431,7 @@ public static class DumpDiff
             };
         }
 
-        string threshold = string.Create(c, $"in every interval, by {HeapFindings.Bytes(options.MinBytes)} or {HeapFindings.Count(options.MinCount)} objects in all,");
+        string threshold = string.Create(c, $"in every interval, by {size(options.MinBytes)} or {HeapFindings.Count(options.MinCount)} objects in all,");
         if (notCompared > 0)
         {
             return new DiffVerdict
@@ -435,7 +444,7 @@ public static class DumpDiff
         return new DiffVerdict
         {
             Kind = DiffVerdictKind.NoGrowth,
-            Text = string.Create(c, $"No {what} grew {threshold} over the {heaps.Length} dumps; the live heap went from {HeapFindings.Bytes(heaps[0].Bytes)} to {HeapFindings.Bytes(heaps[^1].Bytes)}.{noOwners}{processes}"),
+            Text = string.Create(c, $"No {what} grew {threshold} over the {heaps.Length} dumps; the live heap went from {size(heaps[0].Bytes)} to {size(heaps[^1].Bytes)}.{noOwners}{processes}"),
         };
     }
 
@@ -458,9 +467,9 @@ public static class DumpDiff
     }
 
     // What rose, objects first: "+4,000 objects, +15.7 MiB".
-    private static string Rose(long bytes, long count) => string.Join(
+    private static string Rose(long bytes, long count, Func<long, string> size) => string.Join(
         ", ",
-        new[] { count > 0 ? string.Create(CultureInfo.InvariantCulture, $"+{HeapFindings.Count(count)} objects") : null, bytes > 0 ? $"+{HeapFindings.Bytes(bytes)}" : null }.OfType<string>());
+        new[] { count > 0 ? string.Create(CultureInfo.InvariantCulture, $"+{HeapFindings.Count(count)} objects") : null, bytes > 0 ? $"+{size(bytes)}" : null }.OfType<string>());
 
     private static string Capital(string text) => text.Length == 0 ? text : string.Concat(char.ToUpperInvariant(text[0]).ToString(), text.AsSpan(1));
 
@@ -474,10 +483,10 @@ public static class DumpDiff
     private static string Many(int count, string noun) => string.Create(CultureInfo.InvariantCulture, $"{count} {noun}{(count == 1 ? string.Empty : "s")}");
 
     // Only what rose: a growing type or owner rose in bytes, in objects, or both.
-    private static string Gained(long bytes, long count) => (bytes > 0, count > 0) switch
+    private static string Gained(long bytes, long count, Func<long, string> size) => (bytes > 0, count > 0) switch
     {
-        (true, true) => string.Create(CultureInfo.InvariantCulture, $"{HeapFindings.Bytes(bytes)} and {HeapFindings.Count(count)} objects"),
-        (true, false) => HeapFindings.Bytes(bytes),
+        (true, true) => string.Create(CultureInfo.InvariantCulture, $"{size(bytes)} and {HeapFindings.Count(count)} objects"),
+        (true, false) => size(bytes),
         _ => string.Create(CultureInfo.InvariantCulture, $"{HeapFindings.Count(count)} objects"),
     };
 

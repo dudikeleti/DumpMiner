@@ -156,15 +156,23 @@ public sealed class McpCompatibilityTests
                 {
                     SchemaVersion = report.SchemaVersion,
                     Handle = Handle,
-                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    Page = new Page { Total = 5, Truncated = true, NextCursor = "c3" },
                     Modules =
                     [
-                        redactor.Module(new DumpModule("libcoreclr.so", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so", "0x7f3a2b100000", 7_340_032, InLoaderList: true, InRuntimeList: false)),
+                        redactor.Module(new DumpModule("System.Private.CoreLib.dll", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/System.Private.CoreLib.dll", "0x7f3a2b100000", 18_175_488, InLoaderList: true, InRuntimeList: true)),
                         redactor.Module(new DumpModule("Shop.dll", "/app/Shop.dll", "0x7f3a40000000", 65_536, InLoaderList: true, InRuntimeList: true)),
                     ],
-                    ModulesWithoutImage = ["libssl.so.3"],
+                    ModulesWithoutImage = ["Shop.Plugins.Generated"],
+                    NativeLibraries =
+                    [
+                        redactor.Library(new NativeLibrary("libcoreclr.so", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so", "0x7f3a81400000", 5_630_216, NativeLibraryFormat.Elf)
+                        {
+                            BuildId = "2e5299ab22fd653a381ea8fe12c9b89646056681",
+                            Version = "11.0.26.53018",
+                        }),
+                    ],
                     Redactions = redactor.Redactions,
-                    Next = [Next("list_modules", "More modules follow.", ("cursor", "c2"), ("maxItems", 2))],
+                    Next = [Next("list_modules", "More modules follow.", ("cursor", "c3"), ("maxItems", 3))],
                 },
                 McpJsonContext.Default.ModuleList),
             "mcp-extracted-modules" => Serialize(
@@ -520,20 +528,38 @@ public sealed class McpCompatibilityTests
                     MethodTable = "0x7f3a3a2071a0",
                     TypeModule = "Shop.dll",
                     TypeToken = "0x0200002a",
-                    Header = new ObjectHeader { Value = "0x0d1c7a8c", Content = HeaderContent.HashCode, HashCode = 0x011c7a8c, HashCodeKnown = true, SyncBlockIndex = null, FinalizerSuppressed = false, Monitor = null },
+                    Header = new ObjectHeader { Address = "0x7f3a2c01d2e0", Value = "0x0d1c7a8c", Content = HeaderContent.HashCode, HashCode = 0x011c7a8c, HashCodeKnown = true, SyncBlockIndex = null, FinalizerSuppressed = false, Monitor = null },
                     Exception = null,
                     Delegate = null,
                     Retained = null,
                     Fields =
                     [
-                        new ObjectField { Name = "Key", DeclaringType = null, Type = null, Offset = 8, Token = "0x04000081", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
-                        new ObjectField { Name = "_state", DeclaringType = null, Type = "Shop.EntryState", Offset = 24, Token = "0x04000083", Kind = ObjectValueKind.Value, StructNote = null, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
-                        new ObjectField { Name = "Created._dateData", DeclaringType = null, Type = "System.UInt64", Offset = 32, Token = "0x04000452", Kind = ObjectValueKind.Value, StructNote = null, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
-                        new ObjectField { Name = "_next", DeclaringType = null, Type = null, Offset = 16, Token = "0x04000082", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "Key", StoredName = null, DeclaringType = null, Type = "System.String", TypeMethodTable = "0x7f3a2c4b1e40", Offset = 8, Token = "0x04000081", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
+                        new ObjectField { Name = "_state", StoredName = null, DeclaringType = null, Type = "Shop.EntryState", TypeMethodTable = null, Offset = 24, Token = "0x04000083", Kind = ObjectValueKind.Value, StructNote = null, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
+                        new ObjectField { Name = "Created._dateData", StoredName = "<Created>k__BackingField._dateData", DeclaringType = null, Type = "System.UInt64", TypeMethodTable = "0x7f3a2c4b2a18", Offset = 32, Token = "0x04000452", Kind = ObjectValueKind.Value, StructNote = null, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "_next", StoredName = null, DeclaringType = null, Type = null, TypeMethodTable = null, Offset = 16, Token = "0x04000082", Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = null, ObjectType = null },
                     ],
                     Page = null,
                     Elements = null,
                     Text = null,
+                    Layout = redactor.Layout(new ObjectLayout
+                    {
+                        PointerSize = 8,
+                        Boxed = false,
+                        HeaderWord = HeaderWordLayout.Wide,
+                        Parts =
+                        [
+                            new LayoutPart(-8, 4, LayoutPartKind.HeaderPadding, null, null),
+                            new LayoutPart(-4, 4, LayoutPartKind.HeaderWord, null, null),
+                            new LayoutPart(0, 8, LayoutPartKind.MethodTable, null, null),
+                            new LayoutPart(8, 8, LayoutPartKind.Field, "Key", null),
+                            new LayoutPart(16, 8, LayoutPartKind.Field, "_next", null),
+                            new LayoutPart(24, 4, LayoutPartKind.Field, "_state", null),
+                            new LayoutPart(28, 4, LayoutPartKind.Padding, null, null),
+                            new LayoutPart(32, 8, LayoutPartKind.Field, "Created._dateData", null),
+                        ],
+                        Bytes = "000000008c7a1c0da071203a3a7f000018d3012c3a7f00000000000000000000020000000000000000d0b988693dda48",
+                    }),
                     Redactions = redactor.Redactions,
                     Next = [],
                 },
@@ -625,7 +651,7 @@ public sealed class McpCompatibilityTests
                             IlOffsetNote = null,
                             Source = new SourceLocation("/src/Shop/Banking/Account.cs", 28, 13),
                             SourceNote = null,
-                            Roots = [new StackRoot("0x7f3a24ffdc00", "rbp-0x30", new ObjectRef { Address = "0x7f3a29c0b088", Type = "Shop.Banking.Account" }, Interior: false, Pinned: false)],
+                            Roots = [new StackRoot("0x7f3a24ffdc00", "rbp-0x30", new ObjectRef { Address = "0x7f3a29c0b088", Type = "Shop.Banking.Account" }, Interior: false, Pinned: false, InteriorAddress: null)],
                             RootsNote = null,
                             Arguments =
                             [
@@ -666,6 +692,7 @@ public sealed class McpCompatibilityTests
                             Symbol = null,
                             SymbolOffset = null,
                             SymbolIsExact = null,
+                            SymbolFrom = null,
                             FoundBy = null,
                             UnwindNote = null,
                         }),
@@ -691,6 +718,7 @@ public sealed class McpCompatibilityTests
                             Symbol = null,
                             SymbolOffset = null,
                             SymbolIsExact = null,
+                            SymbolFrom = null,
                             FoundBy = NativeFrameSource.RuntimeFrame,
                             UnwindNote = null,
                         }),
@@ -745,6 +773,11 @@ public sealed class McpCompatibilityTests
                     IL = new MethodIL
                     {
                         Source = ModuleFileSource.Dump,
+                        Origin = MethodILOrigin.Profiler,
+                        OriginNote = null,
+                        RejitId = null,
+                        MetadataChange = MetadataChange.Read,
+                        MetadataNote = null,
                         Address = "0x7f3a9c0d2250",
                         SizeBytes = 21,
                         MaxStack = 2,
@@ -764,6 +797,10 @@ public sealed class McpCompatibilityTests
                         Locals = [new LocalVariable(0, "class Shop.CacheEntry", Pinned: false, ByRef: false, "1208")],
                     },
                     ILNote = null,
+                    ModuleIL = null,
+                    ModuleILNote = "Ask with list module-il for the IL the method's module defines.",
+                    ILCheck = new ILCheck { Problems = [], Limits = null },
+                    ILCheckNote = null,
                     ILToNative =
                     [
                         new ILToNative(null, ILToNativeKind.Prolog, "0x7f3a80586820", "0x7f3a80586830"),
@@ -941,7 +978,7 @@ public sealed class McpCompatibilityTests
                                     Method = new MethodRef { Name = "Shop.Ledger.Transfer", Signature = "Shop.Ledger.Transfer(Shop.Account, Shop.Account)", Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f2baa738bd0" },
                                     StackPointer = "0x7f1eee119b10",
                                     InstructionPointer = "0x7f2baa0b4492",
-                                    Root = new StackRoot("0x7f1eee119b80", "rbp-0x30", new ObjectRef { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false),
+                                    Root = new StackRoot("0x7f1eee119b80", "rbp-0x30", new ObjectRef { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry" }, Interior: false, Pinned: false, InteriorAddress: null),
                                     RootsNote = null,
                                     Length = 1,
                                 },
@@ -1020,6 +1057,7 @@ public sealed class McpCompatibilityTests
                         Category(MemoryCategory.Stacks, 12_582_912, count: 24),
                         Category(MemoryCategory.MappedFiles, 0),
                     ],
+                    NativeShare = new NativeShare { NativeBytes = 52_428_800, PrivateBytes = 411_041_792, Percent = 12 },
                     Redactions = redactor.Redactions,
                     Next = [Next("get_retained", "The managed heap holds the most memory; list who keeps its objects alive.")],
                 },
@@ -1089,6 +1127,7 @@ public sealed class McpCompatibilityTests
                     {
                         Kind = DiffVerdictKind.Growth,
                         Text = "The static field Shop.Cache.Entries kept more and more objects alive over the 3 dumps compared: 3.8 MiB and 2,000 objects more. 1 type grew; the most, Shop.CacheEntry, by 3.8 MiB and 2,000 objects. The chain, each holding the next: System.Collections.Generic.List<Shop.CacheEntry>.",
+                        ExactText = "The static field Shop.Cache.Entries kept more and more objects alive over the 3 dumps compared: 4,000,000 bytes and 2,000 objects more. 1 type grew; the most, Shop.CacheEntry, by 4,000,000 bytes and 2,000 objects. The chain, each holding the next: System.Collections.Generic.List<Shop.CacheEntry>.",
                     },
                     SameProcess = true,
                     Thresholds = new DiffThresholds { MinBytes = DiffOptions.DefaultMinBytes, MinCount = DiffOptions.DefaultMinCount },

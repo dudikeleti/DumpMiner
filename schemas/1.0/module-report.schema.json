@@ -317,7 +317,7 @@
             "type": "string"
           },
           "sizeBytes": {
-            "description": "Size of the module in memory, in bytes.",
+            "description": "Size of the module in memory, in bytes: the size the dump's module list gives it, which lm prints, when the loader lists it; otherwise the runtime's SizeBytes.",
             "type": "integer"
           },
           "inLoaderList": {
@@ -327,6 +327,40 @@
           "inRuntimeList": {
             "description": "Whether a .NET runtime lists the module, which makes it a managed assembly.",
             "type": "boolean"
+          },
+          "runtime": {
+            "description": "What the runtime keeps of the module, as SOS clrmodules -v prints it; null when no runtime lists it.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "address": {
+                "description": "Address of the runtime's module object (ModuleAddress), in hexadecimal.",
+                "type": "string"
+              },
+              "assemblyAddress": {
+                "description": "Address of the runtime's assembly object (AssemblyAddress), in hexadecimal; null when the runtime gives none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "layout": {
+                "description": "How the runtime laid out the image (Layout): Flat for the file's bytes as they are on disk, Mapped or Loaded for sections at their addresses, or several of them separated by commas.",
+                "type": "string"
+              },
+              "sizeBytes": {
+                "description": "Size of the image as the runtime laid it out (Size), in bytes: the file's size for a flat layout, the PE header's SizeOfImage for the others.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "address",
+              "assemblyAddress",
+              "layout",
+              "sizeBytes"
+            ]
           }
         },
         "required": [
@@ -335,7 +369,8 @@
           "imageBase",
           "sizeBytes",
           "inLoaderList",
-          "inRuntimeList"
+          "inRuntimeList",
+          "runtime"
         ]
       }
     },
@@ -373,7 +408,7 @@
                 "type": "string"
               },
               "sizeBytes": {
-                "description": "Size of the module in memory, in bytes.",
+                "description": "Size of the module in memory, in bytes: the size the dump's module list gives it, which lm prints, when the loader lists it; otherwise the runtime's SizeBytes.",
                 "type": "integer"
               },
               "inLoaderList": {
@@ -383,6 +418,10 @@
               "inRuntimeList": {
                 "description": "Whether a .NET runtime lists the module, which makes it a managed assembly.",
                 "type": "boolean"
+              },
+              "runtime": {
+                "description": "What the runtime keeps of the module, as SOS clrmodules -v prints it; null when no runtime lists it.",
+                "$ref": "#/properties/modules/items/properties/runtime"
               }
             },
             "required": [
@@ -391,7 +430,8 @@
               "imageBase",
               "sizeBytes",
               "inLoaderList",
-              "inRuntimeList"
+              "inRuntimeList",
+              "runtime"
             ]
           },
           "outputPath": {
@@ -472,6 +512,776 @@
           "notes"
         ]
       }
+    },
+    "images": {
+      "description": "What the modules' files say about themselves, one per module listed; empty unless it was asked for.",
+      "type": "array",
+      "items": {
+        "description": "What a module's PE file says about itself: its headers, CLI header, ReadyToRun header, assembly attributes, debug directory, signature, imports, exports and version resource. Read from the image in the dump, or from a file of the same build when the dump lacks a part of it.",
+        "type": "object",
+        "properties": {
+          "imageBase": {
+            "description": "The module's ImageBase.",
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the bytes read came from: the dump, or a file of the same build.",
+            "oneOf": [
+              {
+                "const": "dump",
+                "description": "Rebuilt from the dump's memory."
+              },
+              {
+                "const": "local-file",
+                "description": "The file on this machine at the path recorded in the dump, with the same build."
+              },
+              {
+                "const": "symbol-cache",
+                "description": "The symbol cache, with the same build."
+              },
+              {
+                "const": "symbol-server",
+                "description": "Downloaded from a symbol server, with the same build."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "sourcePath": {
+            "description": "The file read, or null when Source is the dump.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "missing": {
+            "description": "Parts of the file that the source lacks.",
+            "type": "array",
+            "items": {
+              "description": "A part of a PE file that ModuleImageInfo reads.",
+              "oneOf": [
+                {
+                  "const": "headers",
+                  "description": "The DOS, COFF and optional headers and the section table."
+                },
+                {
+                  "const": "cli-header",
+                  "description": "The CLI header."
+                },
+                {
+                  "const": "metadata",
+                  "description": "The metadata."
+                },
+                {
+                  "const": "ready-to-run-header",
+                  "description": "The ReadyToRun header and its sections."
+                },
+                {
+                  "const": "debug-directory",
+                  "description": "The debug directory, or the data an entry points to."
+                },
+                {
+                  "const": "imports",
+                  "description": "The import table."
+                },
+                {
+                  "const": "exports",
+                  "description": "The export table."
+                },
+                {
+                  "const": "version-resource",
+                  "description": "The version resource."
+                }
+              ],
+              "x-dumpminer-open": true
+            }
+          },
+          "notes": {
+            "description": "How the source was chosen, and what the values mean where a loaded image differs from the file.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "headers": {
+            "description": "The COFF and optional headers and the section table; null when the source lacks them.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "format": {
+                "description": "PE32 or PE32+, from the optional header's magic.",
+                "type": "string"
+              },
+              "machine": {
+                "description": "The COFF header's machine, by its IMAGE_FILE_MACHINE_ name, or 0x and hexadecimal digits.",
+                "type": "string"
+              },
+              "machineValue": {
+                "description": "The machine field, 0x and hexadecimal digits.",
+                "type": "string"
+              },
+              "timeStamp": {
+                "description": "The COFF header's TimeDateStamp, 0x and hexadecimal digits: a hash in a deterministic build.",
+                "type": "string"
+              },
+              "characteristics": {
+                "description": "The COFF header's flags, by their IMAGE_FILE_ names.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "subsystem": {
+                "description": "The subsystem, by its IMAGE_SUBSYSTEM_ name.",
+                "type": "string"
+              },
+              "dllCharacteristics": {
+                "description": "The optional header's DLL flags, by their IMAGE_DLLCHARACTERISTICS_ names.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "linkerVersion": {
+                "description": "The linker's major and minor version.",
+                "type": "string"
+              },
+              "headerImageBase": {
+                "description": "The optional header's ImageBase, 0x and hexadecimal digits.",
+                "type": "string"
+              },
+              "sizeOfImage": {
+                "description": "The optional header's SizeOfImage.",
+                "type": "integer"
+              },
+              "checkSum": {
+                "description": "The optional header's CheckSum, 0x and hexadecimal digits.",
+                "type": "string"
+              },
+              "entryPoint": {
+                "description": "The AddressOfEntryPoint RVA, 0x and hexadecimal digits; 0x0 for none.",
+                "type": "string"
+              },
+              "sections": {
+                "description": "The section table.",
+                "type": "array",
+                "items": {
+                  "description": "A row of the section table.",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "description": "The section's name.",
+                      "type": "string"
+                    },
+                    "virtualAddress": {
+                      "description": "Its RVA, 0x and hexadecimal digits.",
+                      "type": "string"
+                    },
+                    "virtualSize": {
+                      "description": "Its size in memory.",
+                      "type": "integer"
+                    },
+                    "rawSize": {
+                      "description": "Its size in the file.",
+                      "type": "integer"
+                    },
+                    "characteristics": {
+                      "description": "Its flags, by their IMAGE_SCN_ names.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "virtualAddress",
+                    "virtualSize",
+                    "rawSize",
+                    "characteristics"
+                  ]
+                }
+              },
+              "machineTargetOS": {
+                "description": "The operating system that ReadyToRun code in the image is for, from the machine field, which crossgen2 XORs with a value per system; null when the field is a plain machine.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "format",
+              "machine",
+              "machineValue",
+              "timeStamp",
+              "characteristics",
+              "subsystem",
+              "dllCharacteristics",
+              "linkerVersion",
+              "headerImageBase",
+              "sizeOfImage",
+              "checkSum",
+              "entryPoint",
+              "sections",
+              "machineTargetOS"
+            ]
+          },
+          "clr": {
+            "description": "The CLI header of a .NET assembly; null for a native module.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "headerVersion": {
+                "description": "The CLI header's runtime major and minor version, such as 2.5.",
+                "type": "string"
+              },
+              "flags": {
+                "description": "The CLI header's flags, by their COMIMAGE_FLAGS_ names.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "strongNameSignatureSize": {
+                "description": "Size of the strong name signature the CLI header points to; 0 for none.",
+                "type": "integer"
+              },
+              "metadataVersion": {
+                "description": "The metadata's version string, such as v4.0.30319; null when the metadata is not in the source.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "entryPointToken": {
+                "description": "The entry point's method token, 0x and eight hexadecimal digits; null for a library or a native entry point.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nGenImage": {
+                "description": "Whether the managed native header points to code compiled by NGen (it has no ReadyToRun signature).",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "headerVersion",
+              "flags",
+              "strongNameSignatureSize",
+              "metadataVersion",
+              "entryPointToken",
+              "nGenImage"
+            ]
+          },
+          "readyToRun": {
+            "description": "The ReadyToRun header, of an assembly compiled ahead of time or of a composite image; null when there is none.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "majorVersion": {
+                "description": "The format's major version.",
+                "type": "integer"
+              },
+              "minorVersion": {
+                "description": "The format's minor version.",
+                "type": "integer"
+              },
+              "flags": {
+                "description": "The header's flags, by their READYTORUN_FLAG_ names, or 0x and hexadecimal digits for one this version does not know.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "composite": {
+                "description": "Whether the code is in a composite image: this assembly is a component of one (OwnerComposite names it), or this is the composite image (ComponentAssemblies counts its assemblies).",
+                "type": "boolean"
+              },
+              "ownerComposite": {
+                "description": "The file name of the composite image that holds this component assembly's code; null otherwise.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "componentAssemblies": {
+                "description": "How many assemblies a composite image holds the code of; null for an image that is not one.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "compiler": {
+                "description": "The compiler that wrote the image, from its compiler identifier section; null when it has none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "majorVersion",
+              "minorVersion",
+              "flags",
+              "composite",
+              "ownerComposite",
+              "componentAssemblies",
+              "compiler"
+            ]
+          },
+          "assembly": {
+            "description": "The assembly's identity and its version attributes, from its metadata; null for a native module.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "description": "The assembly's simple name.",
+                "type": "string"
+              },
+              "version": {
+                "description": "The assembly version.",
+                "type": "string"
+              },
+              "culture": {
+                "description": "The culture; null for a neutral assembly.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "publicKeyToken": {
+                "description": "The public key token, 16 hexadecimal digits; null for an assembly without a public key.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fileVersion": {
+                "description": "The AssemblyFileVersionAttribute.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "informationalVersion": {
+                "description": "The AssemblyInformationalVersionAttribute, the product version.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sourceRevision": {
+                "description": "The source control revision the .NET SDK appends to InformationalVersion after a +, when what follows it is a 40-digit hexadecimal commit; null otherwise.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "repositoryUrl": {
+                "description": "The RepositoryUrl of an AssemblyMetadataAttribute, which Source Link adds.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "targetFramework": {
+                "description": "The TargetFrameworkAttribute, such as .NETCoreApp,Version=v10.0.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "configuration": {
+                "description": "The AssemblyConfigurationAttribute, such as Release.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "company": {
+                "description": "The AssemblyCompanyAttribute.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "product": {
+                "description": "The AssemblyProductAttribute.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "version",
+              "culture",
+              "publicKeyToken",
+              "fileVersion",
+              "informationalVersion",
+              "sourceRevision",
+              "repositoryUrl",
+              "targetFramework",
+              "configuration",
+              "company",
+              "product"
+            ]
+          },
+          "debug": {
+            "description": "The debug directory's entries, in the file's order.",
+            "type": "array",
+            "items": {
+              "description": "An entry of the debug directory, as dumpbin /headers lists it.",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "description": "The entry's type: code-view, reproducible, embedded-portable-pdb, pdb-checksum, r2r-perf-map, coff, fpo, misc, vc-feature, pogo, iltcg, ex-dll-characteristics, or type- and its number.",
+                  "type": "string"
+                },
+                "typeValue": {
+                  "description": "The type's number.",
+                  "type": "integer"
+                },
+                "majorVersion": {
+                  "description": "The entry's major version.",
+                  "type": "integer"
+                },
+                "minorVersion": {
+                  "description": "The entry's minor version.",
+                  "type": "integer"
+                },
+                "dataSize": {
+                  "description": "Size of the data the entry points to.",
+                  "type": "integer"
+                },
+                "pdb": {
+                  "description": "The PDB a code-view entry names; null for other entries or when its data is not in the source.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "path": {
+                      "description": "The PDB's path when the module was built.",
+                      "type": "string"
+                    },
+                    "signature": {
+                      "description": "The PDB's GUID signature.",
+                      "type": "string"
+                    },
+                    "age": {
+                      "description": "The PDB's age.",
+                      "type": "integer"
+                    },
+                    "portable": {
+                      "description": "Whether the PDB is a portable PDB, which the entry's minor version 0x504D (\"PM\") says.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "signature",
+                    "age",
+                    "portable"
+                  ]
+                },
+                "checksumAlgorithm": {
+                  "description": "The hash algorithm of a pdb-checksum entry.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "checksum": {
+                  "description": "The PDB's checksum of a pdb-checksum entry, in hexadecimal digits.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "perfMapFile": {
+                  "description": "The perf map file that crossgen2 names in an r2r-perf-map entry, such as System.Private.CoreLib.ni.r2rmap.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "exDllCharacteristics": {
+                  "description": "The flags of an ex-dll-characteristics entry, by their IMAGE_DLLCHARACTERISTICS_EX_ names.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "type",
+                "typeValue",
+                "majorVersion",
+                "minorVersion",
+                "dataSize",
+                "pdb",
+                "checksumAlgorithm",
+                "checksum",
+                "perfMapFile",
+                "exDllCharacteristics"
+              ]
+            }
+          },
+          "signature": {
+            "description": "The certificate table (Authenticode) the header points to; null when the header points to none.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "tableSize": {
+                "description": "The table's size, as the header gives it.",
+                "type": "integer"
+              },
+              "held": {
+                "description": "Whether the source holds the table. The loader does not map it, so a loaded image never does; a flat image does when its mapping covers the whole file.",
+                "type": "boolean"
+              },
+              "certificateType": {
+                "description": "The first certificate's type, by its WIN_CERT_TYPE_ name, such as PKCS_SIGNED_DATA; null when the table is not held. DumpMiner does not check the signature.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "tableSize",
+              "held",
+              "certificateType"
+            ]
+          },
+          "imports": {
+            "description": "The modules the import table names; null when the file has no import table.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "modules": {
+                "description": "The imported modules, in the table's order.",
+                "type": "array",
+                "items": {
+                  "description": "A module the import table names.",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "description": "The module's file name.",
+                      "type": "string"
+                    },
+                    "functions": {
+                      "description": "Functions imported from it.",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "functions"
+                  ]
+                }
+              },
+              "functions": {
+                "description": "Functions imported from all of them.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "modules",
+              "functions"
+            ]
+          },
+          "exports": {
+            "description": "The export table; null when the file has none.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "description": "The DLL name the table gives; null when it gives none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "functions": {
+                "description": "The table's NumberOfFunctions.",
+                "type": "integer"
+              },
+              "names": {
+                "description": "The table's NumberOfNames: functions exported by name.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "functions",
+              "names"
+            ]
+          },
+          "version": {
+            "description": "The version resource; null when the file has none.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "fileVersion": {
+                "description": "The fixed file version, four numbers.",
+                "type": "string"
+              },
+              "productVersion": {
+                "description": "The fixed product version, four numbers.",
+                "type": "string"
+              },
+              "fileFlags": {
+                "description": "The fixed file flags that the flag mask allows, by their VS_FF_ names.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "strings": {
+                "description": "The first string table's strings, such as FileVersion and CompanyName, in the file's order.",
+                "type": "array",
+                "items": {
+                  "description": "A string of a version resource.",
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "description": "The string's name, such as CompanyName.",
+                      "type": "string"
+                    },
+                    "value": {
+                      "description": "Its value.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "value"
+                  ]
+                }
+              },
+              "language": {
+                "description": "The string table's language and code page, eight hexadecimal digits such as 040904b0; null when it has none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "fileVersion",
+              "productVersion",
+              "fileFlags",
+              "strings",
+              "language"
+            ]
+          }
+        },
+        "required": [
+          "imageBase",
+          "source",
+          "sourcePath",
+          "missing",
+          "notes",
+          "headers",
+          "clr",
+          "readyToRun",
+          "assembly",
+          "debug",
+          "signature",
+          "imports",
+          "exports",
+          "version"
+        ]
+      }
+    },
+    "nativeLibraries": {
+      "description": "Native libraries that are not PE files, by address: the ELF executable, shared objects and dynamic loader of a Linux process, the Mach-O images of a macOS one. Empty for a Windows dump, whose native modules are PE files and in Modules.",
+      "type": "array",
+      "items": {
+        "description": "A native library loaded in the dumped process that is not a PE file: an ELF file or a Mach-O image.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "File name, such as libcoreclr.so.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path recorded in the dump, or null when it records none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "imageBase": {
+            "description": "Address the library is loaded at, in hexadecimal.",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "Size of its image in memory, in bytes; for a Mach-O image, that of its __TEXT segment.",
+            "type": "integer"
+          },
+          "format": {
+            "description": "Its file format.",
+            "oneOf": [
+              {
+                "const": "elf",
+                "description": "An ELF file, as on Linux."
+              },
+              {
+                "const": "mach-o",
+                "description": "A Mach-O image, as on macOS."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "buildId": {
+            "description": "The ELF file's GNU build ID or the Mach-O image's UUID, in lowercase hexadecimal: it names the exact build, as debuggers and symbol servers look files up by it. Null when the dump lacks it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "The file version the library stamps into itself as @(#)Version, as .NET's own native files do, such as 11.0.26.53018: read from the dump or, for .NET's own files when the dump lacks the page that holds it, from the file at Path on this machine when it is the same build. Null for a library that records none, as most do, and when neither holds it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "imageBase",
+          "sizeBytes",
+          "format",
+          "buildId",
+          "version"
+        ]
+      }
     }
   },
   "required": [
@@ -479,6 +1289,8 @@
     "dump",
     "modules",
     "modulesWithoutImage",
-    "extractions"
+    "extractions",
+    "images",
+    "nativeLibraries"
   ]
 }

@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { LockReport, StackFrame, StackReport, StackRoot, ThreadDetails } from '../host/protocol';
-import { isUserFrame, plural, shortName } from '../report/format';
+import { symbolFromWords } from './native-names';
+import { csharpNames, isUserFrame, plural, type Names } from '../report/format';
+import { useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { ilLabel } from './il';
 import { useAnswer, useExplorer } from './context';
@@ -11,7 +13,8 @@ import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { Sos } from '../report/Evidence';
 import { Quoted } from './ObjectView';
 import { FrameVariables } from './FrameVariables';
-import { codePlace, memoryPlace } from './places';
+import { offsetText } from './layout';
+import { codePlace, insidePlace, memoryPlace, offsetFrom } from './places';
 import { RunAgain } from './ReproduceView';
 import { frameRootsNoteWords, methodTitle, roleWords, rootsNoteWords } from './threads';
 
@@ -79,13 +82,19 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                 {frames.items.some((f) => f.kind !== 'native') && (
                     <>
                         {' '}
-                        Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source. Under a frame are{' '}
-                        {report.variablesNote === null && 'its arguments and locals, with their values where it stands, and '}the objects it keeps alive: the
-                        references in its stack slots and registers, which the garbage collector counts as roots.
+                        {expert
+                            ? 'Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source.'
+                            : 'Each frame says where it is: its line of source when the module’s PDB is found, and the call it is in.'}{' '}
+                        Under a frame are {report.variablesNote === null && 'its arguments and locals, with their values where it stands, and '}the objects it
+                        keeps alive: the references in its stack slots and registers, which the garbage collector counts as roots.
                     </>
                 )}
                 {frames.items.some((f) => f.kind === 'native') && (
-                    <> A native frame names its module and, where the module exports it, its function; names from debug symbols are not read.</>
+                    <>
+                        {' '}
+                        A native frame names its module and the function that holds it, from the module’s symbol table, debug file, PDB or exports; each frame
+                        says which in the Expert view.
+                    </>
                 )}
             </p>
             {expert && report.threadDetails !== null && <ThreadFacts details={report.threadDetails} />}
@@ -99,7 +108,7 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                 </p>
             )}
             {report.variablesNote !== null && frames.total > 0 && <p className="small">{report.variablesNote}</p>}
-            {[...mapNotes(frames.items), ...sourceNotes(frames.items)].map((note) => (
+            {[...mapNotes(frames.items), ...sourceNotes(frames.items, expert)].map((note) => (
                 <p key={note} className="small">
                     {note}
                 </p>
@@ -246,7 +255,8 @@ export const calleeOf = (frames: readonly StackFrame[], frame: StackFrame): Stac
 
 function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: StackFrame | null; user: boolean; locks: ThreadLocks }) {
     const expert = useExpert();
-    const where = whereWords(frame, callee);
+    const names = useNames();
+    const where = whereWords(frame, callee, names, expert);
     const methodDesc = frame.method?.methodDesc ?? null;
     return (
         <li className={user ? 'user' : undefined}>
@@ -273,6 +283,7 @@ function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: Stac
                 </span>
             )}
             {expert && frame.foundBy !== null && <span className="small mute">, {foundByWords(frame.foundBy)}</span>}
+            {expert && frame.symbolFrom !== null && <span className="small mute">, {symbolFromWords(frame.symbolFrom)}</span>}
             {where !== '' && <div className="small">{where}</div>}
             {frame.unwindNote !== null && <div className="small">{unwindNoteWords(frame.unwindNote)}</div>}
             <FrameVariables frame={frame} open={user} />
@@ -288,15 +299,24 @@ function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: Stac
  */
 export const frameTitle = (frame: StackFrame, expert: boolean): string => methodTitle(frame.name, frame.method?.signature ?? null, expert);
 
-/** Where a frame is in its method's IL and source, and the call it is in, in words; empty for a runtime frame, which runs no IL. */
-export function whereWords(frame: StackFrame, callee: StackFrame | null = null): string {
+/**
+ * Where a frame is in its method's IL and source, and the call it is in, in words; empty for a runtime frame, which runs
+ * no IL. The IL offset is the one the method's IL-to-native map gives the frame's native code, which can start before
+ * the call instruction the frame waits in. Outside the expert view a frame says its source line and the call it is in,
+ * never its IL offset: without a line, the call is what is known in words the user reads.
+ */
+export function whereWords(frame: StackFrame, callee: StackFrame | null = null, names: Names = csharpNames, expert = true): string {
     if (frame.kind !== 'managed') {
         return '';
     }
 
+    if (!expert) {
+        return plainWhereWords(frame, callee === null ? null : names.member(callee.name));
+    }
+
     const il =
         frame.ilOffset !== null
-            ? `At ${ilLabel(frame.ilOffset)}`
+            ? `In the code for ${ilLabel(frame.ilOffset)}`
             : frame.ilOffsetNote === 'prolog'
               ? 'In the prolog, before the method’s first IL instruction'
               : frame.ilOffsetNote === 'epilog'
@@ -304,7 +324,7 @@ export function whereWords(frame: StackFrame, callee: StackFrame | null = null):
                 : frame.ilOffsetNote === 'no-map'
                   ? 'At code the runtime maps to no IL, such as a stub'
                   : 'At an IL offset that is not known';
-    const call = callee === null ? '' : `, in its call to ${shortName(callee.name)}`;
+    const call = callee === null ? '' : `, in its call to ${names.member(callee.name)}`;
     if (frame.source !== null) {
         return `${il}, line ${String(frame.source.line)} of ${frame.source.file}${call}.`;
     }
@@ -315,6 +335,33 @@ export function whereWords(frame: StackFrame, callee: StackFrame | null = null):
         : `${il}${call}.`;
 }
 
+/** Where a frame is, outside the expert view: its source line and the call it is in, or, where the IL offset is all there is, nothing. */
+function plainWhereWords(frame: StackFrame, callee: string | null): string {
+    const line = frame.source === null ? null : `line ${String(frame.source.line)} of ${frame.source.file}`;
+    const call = callee === null ? null : `in its call to ${callee}`;
+    if (line !== null) {
+        return `At ${line}${call === null ? '' : `, ${call}`}.`;
+    }
+
+    const part =
+        frame.ilOffset !== null
+            ? null
+            : frame.ilOffsetNote === 'prolog'
+              ? 'At the method’s start, before its first line runs'
+              : frame.ilOffsetNote === 'epilog'
+                ? 'At the method’s end, as it returns'
+                : frame.ilOffsetNote === 'no-map'
+                  ? 'In code the runtime made for the method, such as a stub'
+                  : null;
+    const at = part === null ? call : call === null ? part : `${part}, ${call}`;
+    const where = at === null ? null : `${at.charAt(0).toUpperCase()}${at.slice(1)}`;
+    if (frame.sourceNote === 'no-sequence-point') {
+        return `${where === null ? 'No' : `${where}; no`} source line for this instruction, as for code the compiler generated.`;
+    }
+
+    return where === null ? '' : `${where}.`;
+}
+
 type NativeFrameSource = NonNullable<StackFrame['foundBy']>;
 type UnwindNote = NonNullable<StackFrame['unwindNote']>;
 
@@ -322,7 +369,11 @@ type UnwindNote = NonNullable<StackFrame['unwindNote']>;
 export function nativeWords(frame: StackFrame): string {
     return [
         ', native code',
-        frame.symbolIsExact === false ? ', named by the nearest function its module exports before it' : '',
+        frame.symbolIsExact === false
+            ? frame.symbolFrom === 'pdb'
+                ? ', named by the nearest function its PDB names before it'
+                : ', named by the nearest function its module exports before it'
+            : '',
         frame.foundBy === 'interrupted-context' ? ', where the thread was interrupted, as by a signal or an exception' : '',
     ].join('');
 }
@@ -339,6 +390,8 @@ const FOUND_BY: Record<NativeFrameSource, string> = {
 export function foundByWords(source: string): string {
     return Object.hasOwn(FOUND_BY, source) ? FOUND_BY[source as NativeFrameSource] : 'found by native unwinding';
 }
+
+export { symbolFromWords };
 
 const UNWIND_NOTES: Record<UnwindNote, string> = {
     'image-not-found': 'its module is not in the dump and no file of the same build was found, so its unwind information was not read',
@@ -394,7 +447,7 @@ export function mapNotes(frames: readonly StackFrame[]): string[] {
 }
 
 /** Why frames have no source line, once for each module whose PDB is missing, not on every frame of it. */
-export function sourceNotes(frames: readonly StackFrame[]): string[] {
+export function sourceNotes(frames: readonly StackFrame[], expert = true): string[] {
     const modules = (note: StackFrame['sourceNote']): string[] => [
         ...new Set(frames.flatMap((f) => (f.kind === 'managed' && f.sourceNote === note && f.module !== null ? [f.module] : []))),
     ];
@@ -426,7 +479,9 @@ export function sourceNotes(frames: readonly StackFrame[]): string[] {
     }
 
     // A missing source line reads as a damaged dump to someone who has not met PDBs.
-    return notes.length === 0 ? notes : [...notes, 'Nothing is wrong with the dump: each frame still names its method and where it is in its IL.'];
+    return notes.length === 0
+        ? notes
+        : [...notes, `Nothing is wrong with the dump: each frame still names its method${expert ? ' and where it is in its IL' : ''}.`];
 }
 
 const listed = (names: readonly string[]): string => (names.length === 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`);
@@ -455,11 +510,38 @@ function Roots({ roots, locks }: { roots: readonly StackRoot[]; locks: ThreadLoc
                         {type === 'System.String' && <Quoted address={address} />}
                         <LockRole address={address} locks={locks} />
                         {words !== '' && <span className="mute">, {words}</span>}
+                        <PointsTo object={address} held={held} />
                     </li>
                 );
             })}
             {invalid.length > 0 && <li className="mute">Holds {plural(invalid.length, 'reference')} to no valid object.</li>}
         </ul>
+    );
+}
+
+/** Where the frame's references into an object point, each a link to the object's memory layout with that byte marked. */
+function PointsTo({ object, held }: { object: string; held: readonly StackRoot[] }) {
+    const expert = useExpert();
+    const offsets = [...new Set(held.flatMap((r) => (r.interiorAddress === null ? [] : [offsetFrom(object, r.interiorAddress)])))].sort((a, b) => a - b);
+    if (offsets.length === 0) {
+        return null;
+    }
+
+    return (
+        <>
+            {' '}
+            (to {offsets.length === 1 ? 'byte' : 'bytes'}{' '}
+            {offsets.map((at, i) => (
+                <span key={at}>
+                    {i > 0 && (i === offsets.length - 1 ? ' and ' : ', ')}
+                    <PlaceLink to={insidePlace(object, at)} mono>
+                        {/* An element, so the link does not break the offset after its sign. */}
+                        <span>{offsetText(at, expert)}</span>
+                    </PlaceLink>
+                </span>
+            ))}{' '}
+            of it)
+        </>
     );
 }
 

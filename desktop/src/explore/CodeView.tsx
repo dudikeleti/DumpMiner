@@ -3,14 +3,15 @@ import { Button, Form, Input, Label, Tab, TabList, TabPanel, Tabs, TextField } f
 import { useExpert } from '../app/expert';
 import type { DecompileReport, ILInstruction, ILToNative, MethodReport, NativeInstruction } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { count, plural, shortName } from '../report/format';
-import { Answered, Incomplete } from './Answered';
+import { count, plural } from '../report/format';
+import { MemberName } from '../report/names';
+import { Answered, Incomplete, NOT_FOUND } from './Answered';
 import { ilLabel, SHOWN, sourceOf } from './il';
 import { IL, type ILMark } from './ILView';
 import { JitView } from './JitView';
 import { useAnswer, useExplorer, useKept } from './context';
 import { lexCSharp, type CSharpKind } from './csharp';
-import { ask } from './explore-session';
+import { ask, type Answer } from './explore-session';
 import { MethodLink, PlaceLink } from './links';
 import { codePlace, isAddress } from './places';
 import { Breakable } from '../report/Breakable';
@@ -34,7 +35,6 @@ const OFFERED = 20;
 
 function CodeStart() {
     const explorer = useExplorer();
-    const [text, setText] = useState('');
     const opened = explorer?.session?.openedMethods() ?? [];
     return (
         <>
@@ -55,24 +55,40 @@ function CodeStart() {
                 </>
             )}
             <Running />
-            <Form
-                className="code-open"
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    const target = text.trim();
-                    if (target !== '') {
-                        explorer?.go(codePlace(target));
-                    }
-                }}
-            >
-                <TextField value={text} onChange={setText}>
-                    <Label>Or paste a method's address, or a type's full name for the type's C#</Label>
-                    <Input className="react-aria-Input mono" />
-                </TextField>
-                <Button type="submit">Open</Button>
-            </Form>
+            <CodeOpen label="Or paste a method's address, or a type's full name for the type's C#" initial="" />
         </>
     );
+}
+
+/** The field that opens a method or a type by what the user types. */
+function CodeOpen({ label, initial }: { label: string; initial: string }) {
+    const explorer = useExplorer();
+    const [text, setText] = useState(initial);
+    return (
+        <Form
+            className="code-open"
+            onSubmit={(event) => {
+                event.preventDefault();
+                const target = text.trim();
+                if (target !== '') {
+                    explorer?.go(codePlace(target));
+                }
+            }}
+        >
+            <TextField value={text} onChange={setText}>
+                <Label>{label}</Label>
+                <Input className="react-aria-Input mono" />
+            </TextField>
+            <Button type="submit">Open</Button>
+        </Form>
+    );
+}
+
+/** After a method or type the dump does not have, the text that named it, to correct it. */
+function Correct({ target, failed }: { target: string; failed: Answer<unknown> }) {
+    return failed.status === 'failed' && NOT_FOUND.has(failed.code ?? '') ? (
+        <CodeOpen key={target} label="Correct the address or the name, or paste another" initial={target} />
+    ) : null;
 }
 
 /** The method each distinct stack was running, innermost managed frame first, as the threads report groups them. */
@@ -116,9 +132,12 @@ function MethodCode({ address }: { address: string }) {
     const query = ask.method(address);
     const answer = useAnswer(explorer?.session ?? null, query);
     return (
-        <Answered answer={answer} query={query} doing="Reading the method">
-            {(report) => <Method key={address} report={report} address={address} />}
-        </Answered>
+        <>
+            <Answered answer={answer} query={query} doing="Reading the method">
+                {(report) => <Method key={address} report={report} address={address} />}
+            </Answered>
+            <Correct target={address} failed={answer} />
+        </>
     );
 }
 
@@ -161,9 +180,11 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
     const expert = useExpert();
     const [chosen, setShow] = useKept<string | null>('code.show', null);
     const [mark, setMark] = useState<ILMark | null>(null);
-    // Until the user picks a tab, the method opens on its C#, or on its IL when there is no C# to read.
+    // Until the user picks a tab, the method opens on its C#, or on its IL when there is no C# to read or a profiler gave
+    // it IL of its own, which its C# does not show.
     const decompiled = useAnswer(useExplorer()?.session ?? null, ask.decompile(report.method?.methodDesc ?? address));
-    const show = chosen ?? (decompiled.status === 'done' && decompiled.result.code === null ? 'il' : 'csharp');
+    const profilerIL = profilerGave(report);
+    const show = chosen ?? (profilerIL || (decompiled.status === 'done' && decompiled.result.code === null) ? 'il' : 'csharp');
     const method = report.method;
     if (method === null) {
         return <Incomplete status={report.status === 'complete' ? 'failed' : report.status} reasonCode={report.reasonCode} />;
@@ -185,7 +206,9 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
-            <h3 className="mono code-title">{method.signature}</h3>
+            <h3 className="mono code-title">
+                <Breakable text={method.signature ?? ''} />
+            </h3>
             <dl className="facts">
                 <dt>Module</dt>
                 <dd className="mono">{method.module}</dd>
@@ -195,10 +218,22 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     <>
                         <dt>Native code</dt>
                         <dd>
-                            {plural(hot.sizeBytes, 'byte')} at <span className="mono">{hot.start}</span>
+                            {plural(hot.sizeBytes, 'byte')}
+                            {expert && (
+                                <>
+                                    {' '}
+                                    at <span className="mono">{hot.start}</span>
+                                </>
+                            )}
                             {cold !== undefined && (
                                 <>
-                                    , and {plural(cold.sizeBytes, 'byte')} of rarely run code at <span className="mono">{cold.start}</span>
+                                    , and {plural(cold.sizeBytes, 'byte')} of rarely run code
+                                    {expert && (
+                                        <>
+                                            {' '}
+                                            at <span className="mono">{cold.start}</span>
+                                        </>
+                                    )}
                                 </>
                             )}
                         </dd>
@@ -209,25 +244,47 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                         <dt>The frame</dt>
                         <dd>
                             {call === undefined ? (
-                                <>
-                                    at <span className="mono">{address}</span>
-                                    {at === undefined ? '' : `, ${mappingWords(at)}`}
-                                </>
+                                expert ? (
+                                    <>
+                                        at <span className="mono">{address}</span>
+                                        {at === undefined ? '' : `, ${mappingWords(at, true)}`}
+                                    </>
+                                ) : (
+                                    `${at === undefined ? 'in native code the dump maps to no line of the method' : mappingWords(at, false)}.`
+                                )
                             ) : (
                                 <>
-                                    in the call
+                                    in {callee === null && !expert ? 'a' : 'the'} call
                                     {callee !== null && (
                                         <>
                                             {' '}
                                             to{' '}
-                                            <span className="mono">
-                                                <Breakable text={shortName(callee)} />
-                                            </span>
+                                            {call.target?.method != null ? (
+                                                <MethodLink method={call.target.method} />
+                                            ) : (
+                                                <span className="mono">
+                                                    <MemberName name={callee} />
+                                                </span>
+                                            )}
                                         </>
                                     )}
-                                    {ilCall !== undefined ? ` at ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}, at{' '}
-                                    <span className="mono">{call.address}</span> in the native code. The stack records <span className="mono">{address}</span>:
-                                    not where the thread is, but where it goes on once the call returns.
+                                    {expert ? (
+                                        <>
+                                            {ilCall !== undefined
+                                                ? ` at ${ilLabel(ilCall.offset)} in the IL`
+                                                : at === undefined
+                                                  ? ''
+                                                  : `, ${mappingWords(at, true)}`}
+                                            , at <span className="mono nowrap">{call.address}</span> in the native code
+                                            {ilCall !== undefined && at?.kind === 'il' && at.ilOffset !== ilCall.offset
+                                                ? ` for ${ilLabel(at.ilOffset ?? 0)}`
+                                                : ''}
+                                            . The stack records <span className="mono nowrap">{`${address}:`}</span> not where the thread is, but where it goes
+                                            on once the call returns.
+                                        </>
+                                    ) : (
+                                        '.'
+                                    )}
                                 </>
                             )}
                         </dd>
@@ -243,6 +300,12 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                 )}
             </dl>
             {report.codeNote !== null && <p className="small banner">{report.codeNote}</p>}
+            {profilerIL && (
+                <p className="small banner">
+                    A profiler gave this method IL of its own while the program ran. The C# is the method as it was built, not what the runtime compiles: the IL
+                    tab shows that.
+                </p>
+            )}
             <Tabs selectedKey={show} onSelectionChange={(key) => setShow(String(key))} className="react-aria-Tabs code-tabs">
                 <TabList aria-label="The method's code" className="react-aria-TabList views">
                     <Tab id="csharp">C#</Tab>
@@ -263,7 +326,7 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                       noIL:
                                           report.ilToNative.length === 0
                                               ? 'the dump keeps no map from the method’s native code to its IL'
-                                              : `the frame is ${at === undefined ? 'outside the code the map covers' : mappingWords(at)}`,
+                                              : `the frame is ${at === undefined ? 'outside the code the map covers' : mappingWords(at, expert)}`,
                                   }
                                 : null
                         }
@@ -291,27 +354,57 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                 </TabPanel>
             </Tabs>
             {expert && (
-                <Sos
-                    commands={[
-                        `ip2md ${address}`,
-                        ...['dumpil', 'u', 'dumpmd', 'ehinfo', 'gcinfo'].map((command) => `${command} ${method.methodDesc ?? address}`),
-                    ]}
-                />
+                <Sos {...methodSos(method.methodDesc ?? address, fromFrame ? where : null, hot !== undefined, fromFrame && report.disassembly === null)} />
             )}
         </>
     );
 }
 
-function mappingWords(mapping: ILToNative): string {
+/**
+ * The SOS commands that show a method, each given what it reads: ip2md an address in the method's native code, the
+ * others its MethodDesc. ip2md is given the call a frame waits in where that is known, as a return address is in the
+ * code for the line after the call. A method with no native code has no EH or GC information and nothing to
+ * disassemble, and u runs in WinDbg and cdb only.
+ */
+/** Whether the runtime compiles IL a profiler gave the method, rather than the IL its module defines, which its C# shows. */
+export function profilerGave(report: MethodReport): boolean {
+    return report.il?.origin === 'profiler' || (report.il?.origin === 'rejit' && report.moduleIL !== null);
+}
+
+export function methodSos(
+    methodDesc: string,
+    instructionPointer: string | null,
+    compiled: boolean,
+    mayReturnTo = false,
+): { commands: string[]; note?: string } {
+    const commands = [
+        ...(instructionPointer === null ? [] : [`ip2md ${instructionPointer}`]),
+        `dumpmd ${methodDesc}`,
+        `dumpil ${methodDesc}`,
+        ...(compiled ? [`ehinfo ${methodDesc}`, `gcinfo ${methodDesc}`, `u ${methodDesc}`] : []),
+    ];
+    const notes = [
+        ...(mayReturnTo && instructionPointer !== null
+            ? ['If the frame waits in a call, its address is where the call returns to, and ip2md can give the source line after the call.']
+            : []),
+        ...(compiled ? ['u runs in WinDbg and cdb, not in dotnet-dump.'] : []),
+    ];
+    return notes.length === 0 ? { commands } : { commands, note: notes.join(' ') };
+}
+
+/** Where in a method's code a frame is; outside the expert view, without IL offsets or the names of the code's parts. */
+function mappingWords(mapping: ILToNative, expert: boolean): string {
     switch (mapping.kind) {
         case 'il':
-            return `in the code for ${ilLabel(mapping.ilOffset ?? 0)}`;
+            return expert ? `in the code for ${ilLabel(mapping.ilOffset ?? 0)}` : 'at the place marked in its code below';
         case 'prolog':
-            return 'in the prolog, which sets up the frame';
+            return expert ? 'in the prolog, which sets up the frame' : 'at the method’s start, before its first line runs';
         case 'epilog':
-            return 'in an epilog, which tears the frame down';
+            return expert ? 'in an epilog, which tears the frame down' : 'at the method’s end, as it returns';
         default:
-            return 'in code made for no IL instruction, such as a call to a helper';
+            return expert
+                ? 'in code made for no IL instruction, such as a call to a helper'
+                : 'in code made for no line of the method, such as a call into the runtime';
     }
 }
 
@@ -433,9 +526,12 @@ function CSharp({ target, method = false, frame = null }: { target: string; meth
     const query = ask.decompile(target);
     const answer = useAnswer(explorer?.session ?? null, query);
     return (
-        <Answered answer={answer} query={query} doing="Decompiling">
-            {(report) => <Decompiled report={report} method={method} frame={frame} />}
-        </Answered>
+        <>
+            <Answered answer={answer} query={query} doing="Decompiling">
+                {(report) => <Decompiled report={report} method={method} frame={frame} />}
+            </Answered>
+            {!method && <Correct target={target} failed={answer} />}
+        </>
     );
 }
 
@@ -480,7 +576,7 @@ export function markedWords(point: SequencePoint, frame: FrameAt, expert: boolea
     const what = frame.inCall ? `make${many ? '' : 's'} the call the frame waits in` : `${many ? 'are' : 'is'} where the frame is`;
     const from =
         expert && frame.il !== null
-            ? `: the decompiler made ${many ? 'them' : 'it'} from ${ilLabel(point.ilOffset)} to the instruction before ${ilLabel(point.endIlOffset)}, and the frame is at ${ilLabel(frame.il)}`
+            ? `: the decompiler made ${many ? 'them' : 'it'} from ${ilLabel(point.ilOffset)} to the instruction before ${ilLabel(point.endIlOffset)}, and the ${frame.inCall ? 'call' : 'frame'} is at ${ilLabel(frame.il)}`
             : '';
     return `The marked line${many ? 's' : ''} ${what}${from}.`;
 }
@@ -882,7 +978,9 @@ function TypeCode({ type }: { type: string }) {
 
     return (
         <>
-            <h3 className="mono code-title">{name}</h3>
+            <h3 className="mono code-title">
+                <Breakable text={name} />
+            </h3>
             {bang > 0 && <p className="small mute">In {type.slice(0, bang)}</p>}
             <CSharp target={type} />
         </>
@@ -896,7 +994,9 @@ function TokenCode({ target, module, token }: { target: string; module: string; 
     const methodDesc = item?.method?.methodDesc ?? null;
     return (
         <>
-            <h3 className="mono code-title">{item?.name ?? token}</h3>
+            <h3 className="mono code-title">
+                <Breakable text={item?.name ?? token} />
+            </h3>
             <p className="small mute">
                 In {module}, by its metadata token <span className="mono">{token}</span>.
                 {methodDesc !== null ? (

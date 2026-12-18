@@ -305,6 +305,10 @@ internal sealed class AsyncHangScenario : Scenario
             ["inspectorGate"] = "DumpMiner.Corpus.Scenarios.Fulfillment.SafetyInspection.Opened",
             ["manifests"] = ManifestExports,
             ["manifestsIn"] = WaitingIn(typeof(Manifests)),
+
+            // The first part of each manifest waits at the second await of its method, the hour's delay.
+            ["laterAwaitIn"] = $"{typeof(ManifestExport).FullName}.{nameof(ManifestExport.WritePartAsync)}",
+            ["laterAwait"] = "await Task.Delay(",
             ["abandonedType"] = typeof(CourierCall).FullName,
             ["quotesIn"] = "DumpMiner.Corpus.Scenarios.Fulfillment.QuoteBoard.Waiting",
 

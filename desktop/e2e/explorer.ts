@@ -36,6 +36,7 @@ export interface CliRoots {
 
 export interface CliModules {
     modules: { name: string }[];
+    nativeLibraries: { name: string }[];
 }
 
 /** The explorer's views of a dump as the command-line tool reports them: the page asks the same of the same engine. */
@@ -175,6 +176,8 @@ export async function expectModules(page: Page, cli: CliExplorer): Promise<void>
     await page.getByRole('tab', { name: 'Modules' }).click();
     const panel = await answered(page, 'Modules', 'modules');
     expect(await rowHeads(panel.locator('table.modules'))).toEqual(cli.modules.modules.map((m) => m.name));
+    // Linux's and macOS's native libraries are a list of their own; Windows' native DLLs are modules.
+    expect(await rowHeads(panel.locator('table.native-libraries'))).toEqual(cli.modules.nativeLibraries.map((l) => l.name));
 }
 
 /**

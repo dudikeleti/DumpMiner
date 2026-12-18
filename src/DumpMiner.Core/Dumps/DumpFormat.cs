@@ -50,6 +50,9 @@ internal static class DumpFormat
     /// <summary>NT_FILE: the mapped files.</summary>
     public const uint NoteFile = 0x4649_4C45;
 
+    /// <summary>NT_SIGINFO: the siginfo_t of the signal that ended the process.</summary>
+    public const uint NoteSignalInfo = 0x5349_4749;
+
     /// <summary>NT_AUXV: the auxiliary vector the kernel passed the process, pairs of 64-bit type and value.</summary>
     public const uint NoteAuxiliaryVector = 6;
 
@@ -138,6 +141,9 @@ internal ref struct ElfNoteReader(ReadOnlySpan<byte> notes)
     /// <summary>The current note's type.</summary>
     public uint Type { get; private set; }
 
+    /// <summary>The current note's name, with its terminating NUL, such as <c>CORE\0</c> or <c>GNU\0</c>.</summary>
+    public ReadOnlySpan<byte> Name { get; private set; }
+
     /// <summary>The current note's description.</summary>
     public ReadOnlySpan<byte> Description { get; private set; }
 
@@ -162,6 +168,7 @@ internal ref struct ElfNoteReader(ReadOnlySpan<byte> notes)
         }
 
         Type = BinaryPrimitives.ReadUInt32LittleEndian(_rest[8..]);
+        Name = _rest.Slice(12, (int)nameSize);
         Description = _rest.Slice((int)descriptionStart, (int)descriptionSize);
         ulong next = descriptionStart + Align4(descriptionSize);
         _rest = next < (ulong)_rest.Length ? _rest[(int)next..] : [];

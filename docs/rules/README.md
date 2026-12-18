@@ -19,6 +19,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0011](DM0011.md) | High CPU | `high-cpu` | stacks | none |
 | [DM0012](DM0012.md) | Exception storm | `exception-storm` | heap | objects |
 | [DM0013](DM0013.md) | Fatal error | `fatal-error` | stacks | none |
+| [DM0014](DM0014.md) | Invalid IL | `invalid-il` | heap | objects |
 | [DM0100](DM0100.md) | Event subscribers kept alive only by the event | `memory-leak` | heap | objects |
 | [DM0101](DM0101.md) | Collection that only grows | `memory-growth` | heap | objects |
 | [DM0102](DM0102.md) | Memory held by one root | `large-retention` | heap | objects |
@@ -35,7 +36,11 @@ DM01xx the managed heap, DM02xx the process's memory as a whole.
 
 `dumpminer rules --json` lists the rules of the installed version, with each
 page's "What to do" and "When it can be wrong" sections as `whatToDo` and
-`whenItCanBeWrong`.
+`whenItCanBeWrong`. A page whose rule reports facts worth knowing that are no
+problem, such as an exception a thread caught, says what such a fact is, what
+to do about it and when it can be wrong in the sections "When it is a fact worth
+knowing", "What to do about the fact" and "When the fact can be wrong", which
+the catalog gives as `fact`.
 
 ## Writing a rule
 

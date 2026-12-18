@@ -245,6 +245,10 @@ internal static partial class ClrTasks
             : default;
     }
 
+    /// <summary>The state machine of a call of an async method: the one in the runtime's box, or the object itself when it is one.</summary>
+    internal static StateMachine? StateMachineIn(ClrObject call) =>
+        StateMachineOf(call) ?? (call.Type?.GetFieldByName("<>1__state") is not null ? new StateMachine(call.Type, call.Address, Interior: false) : null);
+
     // A box's StateMachine field holds the state machine: a struct in a release build, an object in a debug one.
     private static StateMachine? StateMachineOf(ClrObject box)
     {
@@ -320,7 +324,7 @@ internal static partial class ClrTasks
         (0x40000000, TaskStateBit.TaskScheduledWasFired),
     ];
 
-    private readonly record struct StateMachine(ClrType Type, ulong Address, bool Interior);
+    internal readonly record struct StateMachine(ClrType Type, ulong Address, bool Interior);
 
     /// <summary>The awaiter a state machine is suspended at.</summary>
     /// <param name="Field">The state machine's field that holds it, such as <c>&lt;&gt;u__1</c>.</param>

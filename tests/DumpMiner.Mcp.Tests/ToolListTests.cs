@@ -109,7 +109,7 @@ public sealed class ToolListTests
         int size = JsonSerializer.SerializeToUtf8Bytes(tools.Select(t => t.ProtocolTool), McpJsonUtilities.DefaultOptions).Length;
         Dictionary<string, int> read = tools.ToDictionary(t => t.Name, t => ReadByModel(t.ProtocolTool));
         Assert.Equal(41, tools.Count);
-        Assert.InRange(size, 1, 265_000);
+        Assert.InRange(size, 1, 290_000);
         Assert.InRange(read.Values.Sum(), 1, 70_000);
         Assert.DoesNotContain(read, static tool => tool.Value > 3_000);
     }

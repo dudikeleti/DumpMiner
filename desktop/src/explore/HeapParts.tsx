@@ -1,9 +1,9 @@
 import { Button, Label, ListBox, ListBoxItem, Popover, Select, SelectValue } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { Generation, HeapTally, Liveness } from '../host/protocol';
-import { Sos } from '../report/Evidence';
-import { Breakable } from '../report/Breakable';
-import { bytes, count, shortName } from '../report/format';
+import { Sos, THREAD_STATIC_LIVE } from '../report/Evidence';
+import { bytes, count, exactBytes, hex } from '../report/format';
+import { TypeName } from '../report/names';
 import { PAGE, type HeapFilter } from './explore-session';
 import { Segmented } from './graphs/ViewSwitch';
 import { PlaceLink } from './links';
@@ -11,7 +11,10 @@ import { objectPlace, PART_WORDS, tabStart, typePlace, type HeapPlace } from './
 
 // Parts that the views of the heap share.
 
-/** Where in the heap the view is, from the list of types down; `type` is the type of the object shown, once known. */
+/**
+ * Where in the heap the view is, from the list of types down; `type` is the type of the object shown, once known. A
+ * view whose heading names it, such as the memory at an address, adds no crumb that would say it again.
+ */
 export function Crumbs({ place, type }: { place: HeapPlace; type: string | null }) {
     return (
         <nav aria-label="Where you are in the heap" className="crumbs small">
@@ -23,22 +26,18 @@ export function Crumbs({ place, type }: { place: HeapPlace; type: string | null 
                     <li aria-current={place.kind === 'objects' ? 'page' : undefined}>
                         {place.kind === 'objects' ? (
                             <span className="mono">
-                                <Breakable text={shortName(type)} />
+                                <TypeName type={type} />
                             </span>
                         ) : (
-                            <PlaceLink to={typePlace(type)}>{shortName(type)}</PlaceLink>
+                            <PlaceLink to={typePlace(type)}>
+                                <TypeName type={type} />
+                            </PlaceLink>
                         )}
                     </li>
                 )}
                 {place.kind === 'object' && (
                     <li aria-current="page">
                         <span className="mono">{place.address}</span>
-                    </li>
-                )}
-                {place.kind === 'whatif' && <li aria-current="page">What a fix would free</li>}
-                {place.kind === 'memory' && (
-                    <li aria-current="page">
-                        Memory at <span className="mono">{place.address}</span>
                     </li>
                 )}
                 {place.kind === 'compare' && (
@@ -173,23 +172,27 @@ export const sosStatistics = (filter: HeapFilter): string[] => [
 
 /**
  * In Expert view, the SOS commands that list what a heap list shows, and for a list of live or dead objects why SOS can
- * count them differently.
+ * count them differently. Nothing when the list's `report` was not read because the dump does not hold the heap, as a
+ * minidump does not: dumpheap prints nothing there.
  */
-export function SosHeap({ commands, liveness = 'all' }: { commands: readonly string[]; liveness?: Liveness }) {
+export function SosHeap({
+    commands,
+    liveness = 'all',
+    report = null,
+}: {
+    commands: readonly string[];
+    liveness?: Liveness;
+    report?: { readonly status: string; readonly reasonCode: string | null } | null;
+}) {
     const expert = useExpert();
-    if (!expert) {
+    if (!expert || (report?.status === 'failed' && report.reasonCode === 'heap-not-in-dump')) {
         return null;
     }
 
     return (
         <>
             <Sos commands={commands} />
-            {liveness !== 'all' && (
-                <p className="small mute">
-                    SOS&apos;s -live and -dead do not follow thread-static fields: an object that only a thread-static field keeps alive is live here and dead
-                    to SOS, so SOS can count fewer live objects and more dead ones than this list. Live and dead together are the same.
-                </p>
-            )}
+            {liveness !== 'all' && <p className="small mute">{THREAD_STATIC_LIVE} Live and dead together are the same.</p>}
         </>
     );
 }
@@ -198,6 +201,18 @@ export function SosHeap({ commands, liveness = 'all' }: { commands: readonly str
 export function useSize(): (value: number) => string {
     const expert = useExpert();
     return expert ? count : bytes;
+}
+
+/** Bytes in a sentence: rounded, or in Expert view exact with their unit, 9,368,570 bytes, as SOS's numbers can be checked against. */
+export function useBytes(): (value: number) => string {
+    const expert = useExpert();
+    return expert ? exactBytes : bytes;
+}
+
+/** An object's size in words: rounded, or in Expert view exact with its hex, as dumpobj prints it: 262,168 bytes (0x40018). */
+export function useObjectSize(): (value: number) => string {
+    const expert = useExpert();
+    return expert ? (value) => `${exactBytes(value)} (${hex(value)})` : bytes;
 }
 
 /** The objects of the heap, or of one part of it, live and dead, and the free space between them, as SOS's statistics total them. */

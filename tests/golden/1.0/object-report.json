@@ -48,6 +48,7 @@
   "typeModule": "Shop.Pricing.dll",
   "typeToken": "0x02000014",
   "header": {
+    "address": "0x7f3a29c0b080",
     "value": "0x08000003",
     "content": "sync-block",
     "hashCode": null,
@@ -84,8 +85,10 @@
   "fields": [
     {
       "name": "_buffer",
+      "storedName": null,
       "declaringType": null,
       "type": null,
+      "typeMethodTable": null,
       "offset": 8,
       "token": "0x04000031",
       "kind": "reference",
@@ -97,8 +100,10 @@
     },
     {
       "name": "LastPrice._flags",
+      "storedName": null,
       "declaringType": null,
       "type": "System.Int32",
+      "typeMethodTable": null,
       "offset": 16,
       "token": "0x04000a1c",
       "kind": "value",
@@ -110,8 +115,10 @@
     },
     {
       "name": "LastPrice._hi32",
+      "storedName": null,
       "declaringType": null,
       "type": "System.UInt32",
+      "typeMethodTable": null,
       "offset": 20,
       "token": "0x04000a1d",
       "kind": "value",
@@ -123,8 +130,10 @@
     },
     {
       "name": "LastPrice._lo64",
+      "storedName": null,
       "declaringType": null,
       "type": "System.UInt64",
+      "typeMethodTable": null,
       "offset": 24,
       "token": "0x04000a1e",
       "kind": "value",
@@ -135,6 +144,76 @@
       "objectType": null
     }
   ],
+  "structs": [
+    {
+      "name": "LastPrice",
+      "storedName": null,
+      "declaringType": null,
+      "type": "System.Decimal",
+      "typeMethodTable": "0x7f3a2c4b3d20",
+      "typeModule": "System.Private.CoreLib.dll",
+      "offset": 16,
+      "token": "0x04000032",
+      "address": "0x7f3a29c0b098"
+    }
+  ],
   "elements": null,
-  "text": null
+  "text": null,
+  "layout": {
+    "pointerSize": 8,
+    "boxed": false,
+    "headerWord": "wide",
+    "parts": [
+      {
+        "offset": -8,
+        "size": 4,
+        "kind": "header-padding",
+        "field": null,
+        "count": null
+      },
+      {
+        "offset": -4,
+        "size": 4,
+        "kind": "header-word",
+        "field": null,
+        "count": null
+      },
+      {
+        "offset": 0,
+        "size": 8,
+        "kind": "method-table",
+        "field": null,
+        "count": null
+      },
+      {
+        "offset": 8,
+        "size": 8,
+        "kind": "field",
+        "field": "_buffer",
+        "count": null
+      },
+      {
+        "offset": 16,
+        "size": 4,
+        "kind": "field",
+        "field": "LastPrice._flags",
+        "count": null
+      },
+      {
+        "offset": 20,
+        "size": 4,
+        "kind": "field",
+        "field": "LastPrice._hi32",
+        "count": null
+      },
+      {
+        "offset": 24,
+        "size": 8,
+        "kind": "field",
+        "field": "LastPrice._lo64",
+        "count": null
+      }
+    ],
+    "bytes": "0000000003000008186e203a3a7f0000b0b0c0293a7f000000000000000000000000000000000000"
+  }
 }

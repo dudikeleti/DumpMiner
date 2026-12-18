@@ -32,8 +32,9 @@ public sealed record HeapVerificationReport
     public required AnalysisStatus Status { get; init; }
 
     /// <summary>
-    /// Why the heap was not checked: <c>no-runtime</c>, or <c>heap-not-in-dump</c> when the dump lacks the objects;
-    /// null when it was.
+    /// Why the heap was not checked: <c>no-runtime</c>, or <c>heap-not-in-dump</c> when the dump lacks the objects or
+    /// was written during a garbage collection, when a walk of the heap can miss objects (the runtime's
+    /// <c>managedHeapCoverage</c> and <c>managedHeapWalkable</c> tell the two apart); null when it was.
     /// </summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
@@ -263,6 +264,7 @@ public sealed class HeapVerification
         // reported twice.
         HashSet<string> reported = [.. found.Where(static c => c.Kind is HeapCorruptionKind.SyncBlockMismatch or HeapCorruptionKind.SyncBlockZero).Select(static c => c.Address)];
         int syncBlocks = 0;
+        ThinLockLayout layout = ObjectHeaders.ThinLockLayoutOf(runtime.ClrInfo);
         foreach ((int index, ulong address) in table.ObjectAt.OrderBy(static e => e.Key))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -272,7 +274,7 @@ public sealed class HeapVerification
                 continue;
             }
 
-            (HeaderContent content, uint payload) = ObjectHeaders.Decode(header);
+            (HeaderContent content, uint payload) = ObjectHeaders.Decode(header, layout);
             if (content != HeaderContent.SyncBlock || payload != index)
             {
                 HeapCorruptionKind kind = content == HeaderContent.SyncBlock && payload == 0 ? HeapCorruptionKind.SyncBlockZero : HeapCorruptionKind.SyncBlockMismatch;

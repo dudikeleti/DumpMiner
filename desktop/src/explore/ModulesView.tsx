@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
 import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { LoadedModule, ModuleReport } from '../host/protocol';
+import type { LoadedModule, ModuleReport, NativeLibrary } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { bytes, count, plural } from '../report/format';
+import { bytes, count, hex, plural } from '../report/format';
 import { Answered } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { PlaceLink } from './links';
 import { MetadataView } from './MetadataView';
+import { ModuleImageView } from './ModuleImageView';
 import { TokenView } from './TokenView';
 import { metadataPlace } from './places';
 import { Domains, RuntimeTypeView } from './RuntimeView';
@@ -16,7 +17,7 @@ import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 import { Breakable } from '../report/Breakable';
 
 /** Whether a module matches what the user typed, in its file name or its path, ignoring case. */
-export const moduleMatches = (module: LoadedModule, text: string): boolean => {
+export const moduleMatches = (module: Pick<LoadedModule, 'name' | 'path'>, text: string): boolean => {
     const wanted = text.trim().toLowerCase();
     return wanted === '' || module.name.toLowerCase().includes(wanted) || (module.path?.toLowerCase().includes(wanted) ?? false);
 };
@@ -133,6 +134,17 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
     const expert = useExpert();
     const [filter, setFilter] = useKept('modules.filter', '');
     const [chosen, setChosen] = useState<LoadedModule | null>(null);
+    // The modules whose file the user opened, by image base: each is read when it is first opened.
+    const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+    const toggle = (imageBase: string): void =>
+        setOpened((current) => {
+            const next = new Set(current);
+            if (!next.delete(imageBase)) {
+                next.add(imageBase);
+            }
+
+            return next;
+        });
     const saveHeading = useRef<HTMLHeadingElement>(null);
     const focused = useRef<HTMLTableRowElement>(null);
     useEffect(() => {
@@ -149,11 +161,18 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
             ? 'your program'
             : `${m.inRuntimeList ? '.NET assembly' : 'native DLL'}${own.folder !== null && m.path !== null && folderOf(m.path) === own.folder ? (fromMicrosoft(m) ? ", a Microsoft package in your program's folder" : ", in your program's folder") : ''}`;
     const shown = report.modules.filter((m) => m.name === focus || moduleMatches(m, filter));
+    const libraries = report.nativeLibraries;
+    const librariesShown = libraries.filter((l) => l.name === focus || moduleMatches(l, filter));
+    // Mach-O images on macOS, ELF files on Linux: one dump holds one kind.
+    const libraryFiles =
+        libraries[0]?.format === 'mach-o' ? 'Mach-O images: the executable and its .dylib libraries' : 'ELF files: the executable and its .so libraries';
+    const focusedLibrary = shown.some((m) => m.name === focus) ? null : focus;
     return (
         <>
             <p>
-                {plural(report.modules.length, 'module')} loaded: {plural(managed, '.NET assembly', '.NET assemblies')}
-                {native > 0 && ` and ${plural(native, 'native DLL')}`}.{' '}
+                {plural(report.modules.length + libraries.length, 'module')} loaded: {plural(managed, '.NET assembly', '.NET assemblies')}
+                {native > 0 && ` and ${plural(native, 'native DLL')}`}
+                {libraries.length > 0 && ` and ${plural(libraries.length, 'native library', 'native libraries')}`}.{' '}
                 {own.module !== undefined && (
                     <>
                         Your program is <span className="mono">{own.module.name}</span>. <Beside modules={besideIt} />
@@ -161,8 +180,9 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                     </>
                 )}
                 <span className="small mute">
-                    The list holds .NET assemblies, and on Windows native DLLs too. The native libraries of Linux and macOS, .so and .dylib files, are not in
-                    it.
+                    {libraries.length === 0
+                        ? 'The list holds .NET assemblies, and on Windows native DLLs too.'
+                        : 'The list holds .NET assemblies; the native libraries are in their own list, below it.'}
                 </span>
             </p>
             {report.modulesWithoutImage.length > 0 && (
@@ -179,11 +199,17 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
             </SearchField>
             {filter.trim() !== '' && (
                 <p className="small mute" role="status">
-                    {shown.length === 0 ? 'No module matches.' : `${plural(shown.length, 'module')} of ${count(report.modules.length)}.`}
+                    {libraries.length === 0
+                        ? shown.length === 0
+                            ? 'No module matches.'
+                            : `${plural(shown.length, 'module')} of ${count(report.modules.length)}.`
+                        : shown.length === 0 && librariesShown.length === 0
+                          ? 'No module or native library matches.'
+                          : `${plural(shown.length, 'module')} of ${count(report.modules.length)}, ${plural(librariesShown.length, 'native library', 'native libraries')} of ${count(libraries.length)}.`}
                 </p>
             )}
             {shown.length > 0 && (
-                <div className="table-wrap">
+                <div className="table-wrap modules-wrap">
                     <table className="changes explore-table modules">
                         <thead>
                             <tr>
@@ -192,58 +218,221 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                 <th scope="col" className="num">
                                     Size
                                 </th>
-                                <th scope="col">Loaded at</th>
+                                {/* Where a module was loaded matters to a debugger user; in the plain view the table fits 400 px without it. */}
+                                {expert && (
+                                    <>
+                                        <th scope="col">ImageBase</th>
+                                        <th scope="col" className="num">
+                                            Runtime&apos;s size
+                                        </th>
+                                        <th scope="col">Layout</th>
+                                        <th scope="col">Module address</th>
+                                        <th scope="col">Assembly address</th>
+                                    </>
+                                )}
                             </tr>
                         </thead>
                         <tbody>
                             {shown.map((m) => (
-                                <tr
-                                    key={m.imageBase}
-                                    ref={m.name === focus ? focused : undefined}
-                                    tabIndex={m.name === focus ? -1 : undefined}
-                                    className={m.name === focus ? 'focused' : undefined}
-                                >
-                                    <th scope="row">
-                                        <span className="mono">
-                                            <Breakable text={m.name} />
-                                        </span>
-                                        <span className="small mute mono module-path">
-                                            <Breakable text={m.path ?? 'no path: loaded from bytes'} />
-                                        </span>
-                                        <span className="small module-actions">
-                                            {m.inRuntimeList && <PlaceLink to={metadataPlace(m.name)}>Its types</PlaceLink>}
-                                            <Button
-                                                className="react-aria-Button link"
-                                                onPress={() => {
-                                                    setChosen(m);
-                                                    // The save section is below the list: the next step is there.
-                                                    requestAnimationFrame(() => saveHeading.current?.focus());
-                                                }}
-                                            >
-                                                Save its file
-                                            </Button>
-                                        </span>
-                                    </th>
-                                    <td>
-                                        {kind(m)}
-                                        {expert && !m.inLoaderList && <span className="small mute"> · not in the loader's list</span>}
-                                    </td>
-                                    <td className="num">{bytes(m.sizeBytes)}</td>
-                                    <td className="mono small">{m.imageBase}</td>
-                                </tr>
+                                <Fragment key={m.imageBase}>
+                                    <tr
+                                        ref={m.name === focus ? focused : undefined}
+                                        tabIndex={m.name === focus ? -1 : undefined}
+                                        className={m.name === focus ? 'focused' : undefined}
+                                    >
+                                        <th scope="row">
+                                            <span className="mono">
+                                                <Breakable text={m.name} />
+                                            </span>
+                                            <span className="small mute mono module-path">
+                                                <Breakable text={m.path ?? 'no path: loaded from bytes'} />
+                                            </span>
+                                            <span className="small module-actions">
+                                                {/* It opens in place, so it is a twisty that turns, as every disclosure is, not a link. */}
+                                                <Button
+                                                    className="react-aria-Button link toggle"
+                                                    aria-expanded={opened.has(m.imageBase)}
+                                                    {...(opened.has(m.imageBase) ? { 'aria-controls': imageRowId(m) } : {})}
+                                                    onPress={() => toggle(m.imageBase)}
+                                                >
+                                                    <span className="twisty" aria-hidden="true">
+                                                        ▸
+                                                    </span>{' '}
+                                                    About its file
+                                                </Button>
+                                                {m.inRuntimeList && <PlaceLink to={metadataPlace(m.name)}>Its types</PlaceLink>}
+                                                <Button
+                                                    className="react-aria-Button link"
+                                                    onPress={() => {
+                                                        setChosen(m);
+                                                        // The save section is below the list: the next step is there.
+                                                        requestAnimationFrame(() => saveHeading.current?.focus());
+                                                    }}
+                                                >
+                                                    Save its file
+                                                </Button>
+                                            </span>
+                                        </th>
+                                        <td>
+                                            {kind(m)}
+                                            {expert && !m.inLoaderList && <span className="small mute"> · not in the loader's list</span>}
+                                        </td>
+                                        <td className={expert ? 'num mono small' : 'num'}>{expert ? hex(m.sizeBytes) : bytes(m.sizeBytes)}</td>
+                                        {expert && (
+                                            <>
+                                                <td className="mono small">{m.imageBase}</td>
+                                                <RuntimeCells runtime={m.runtime} />
+                                            </>
+                                        )}
+                                    </tr>
+                                    {opened.has(m.imageBase) && (
+                                        <tr id={imageRowId(m)} className="module-image-row">
+                                            <td colSpan={expert ? 8 : 3}>
+                                                <ModuleImageView module={m} />
+                                            </td>
+                                        </tr>
+                                    )}
+                                </Fragment>
                             ))}
                         </tbody>
                     </table>
                 </div>
             )}
-            {expert && <Sos commands={['lm']} />}
+            {expert && shown.length > 0 && (
+                <p className="small mute">
+                    Size is what the loader&apos;s list in the dump gives for the image at the row&apos;s ImageBase; for a module not in that list, it is the
+                    runtime&apos;s. <span className="mono">lm</span> can list a file at another base, with another size, where the file is mapped too; a .NET
+                    assembly&apos;s ImageBase here is where the runtime loaded it, as <span className="mono">clrmodules -v</span> prints it. The runtime&apos;s
+                    size is <span className="mono">clrmodules -v</span>&apos;s Size: the file&apos;s size for a Flat layout, the PE header&apos;s SizeOfImage
+                    for a Mapped or Loaded one.
+                </p>
+            )}
+            {expert && <Sos commands={native > 0 || libraries.length > 0 ? ['clrmodules -v', 'lm'] : ['clrmodules -v']} />}
+            {librariesShown.length > 0 && <NativeLibraries libraries={librariesShown} files={libraryFiles} focus={focusedLibrary} focused={focused} />}
             <SaveModules
+                // What was written belongs to the modules chosen then: another choice starts with no result shown.
+                key={chosen?.imageBase ?? (filter.trim() === '' ? 'all' : `shown:${shown.map((m) => m.imageBase).join(' ')}`)}
                 shown={filter.trim() === '' ? null : shown}
                 total={report.modules.length}
                 chosen={chosen}
                 onAll={() => setChosen(null)}
                 heading={saveHeading}
             />
+        </>
+    );
+}
+
+/**
+ * The native libraries that are not PE files: the ELF files of a Linux process, the Mach-O images of a macOS one. They
+ * are listed, not saved: saving rebuilds PE files only.
+ */
+function NativeLibraries({
+    libraries,
+    files,
+    focus,
+    focused,
+}: {
+    libraries: readonly NativeLibrary[];
+    files: string;
+    focus: string | null;
+    focused: RefObject<HTMLTableRowElement | null>;
+}) {
+    const expert = useExpert();
+    return (
+        <section aria-labelledby="native-libraries">
+            <h3 id="native-libraries" tabIndex={-1}>
+                Native libraries
+            </h3>
+            <p>
+                The native code the process loaded, as {files}: the executable that started it, the libraries of the .NET runtime and those of the system. Their
+                files cannot be saved here.{' '}
+                <span className="small mute">
+                    .NET&apos;s own libraries record their version in the file, read from the dump or, where the dump lacks it, from the same build&apos;s file
+                    on this machine; DumpMiner reads no version of other libraries.{' '}
+                    {expert
+                        ? 'The build ID names the exact build: debuggers and symbol servers look files up by it.'
+                        : 'The Expert view shows the build ID, which names the exact build.'}
+                </span>
+            </p>
+            <div className="table-wrap" role="region" aria-labelledby="native-libraries" tabIndex={0}>
+                <table className="changes explore-table native-libraries">
+                    <thead>
+                        <tr>
+                            <th scope="col">Library</th>
+                            <th scope="col">Version</th>
+                            <th scope="col" className="num">
+                                Size
+                            </th>
+                            {expert && (
+                                <>
+                                    <th scope="col">ImageBase</th>
+                                    <th scope="col">Build ID</th>
+                                </>
+                            )}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {libraries.map((l) => (
+                            <tr
+                                key={l.imageBase}
+                                ref={l.name === focus ? focused : undefined}
+                                tabIndex={l.name === focus ? -1 : undefined}
+                                className={l.name === focus ? 'focused' : undefined}
+                            >
+                                <th scope="row">
+                                    <span className="mono">
+                                        <Breakable text={l.name} />
+                                    </span>
+                                    {l.path !== null && (
+                                        <span className="small mute mono module-path">
+                                            <Breakable text={l.path} />
+                                        </span>
+                                    )}
+                                </th>
+                                <td className={l.version === null ? 'mute' : 'mono'}>{l.version ?? 'not read'}</td>
+                                <td className={expert ? 'num mono small' : 'num'}>{expert ? hex(l.sizeBytes) : bytes(l.sizeBytes)}</td>
+                                {expert && (
+                                    <>
+                                        <td className="mono small">{l.imageBase}</td>
+                                        <td className="mono small">
+                                            {l.buildId === null ? <span className="mute">none in the dump</span> : <Breakable text={l.buildId} />}
+                                        </td>
+                                    </>
+                                )}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+            {expert && (
+                <p className="small mute">
+                    Size is the span of the library&apos;s loadable segments in memory, from its ImageBase, the zero-filled .bss at the end included;{' '}
+                    <span className="mono">lm</span> prints the size of the file&apos;s mappings, which can leave the .bss out.
+                </p>
+            )}
+        </section>
+    );
+}
+
+/** The id of the row that shows what a module's file says about itself. */
+const imageRowId = (module: LoadedModule): string => `module-image-${module.imageBase}`;
+
+/** What the runtime keeps of a module, as clrmodules -v prints it; blank cells for a module no runtime lists. */
+function RuntimeCells({ runtime }: { runtime: LoadedModule['runtime'] }) {
+    if (runtime == null) {
+        return (
+            <td colSpan={4} className="small mute">
+                not a .NET assembly
+            </td>
+        );
+    }
+
+    return (
+        <>
+            <td className="num mono small">{hex(runtime.sizeBytes)}</td>
+            <td className="small">{runtime.layout}</td>
+            <td className="mono small">{runtime.address}</td>
+            <td className="mono small">{runtime.assemblyAddress ?? <span className="mute">none</span>}</td>
         </>
     );
 }

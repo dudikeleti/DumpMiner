@@ -112,6 +112,12 @@ public static class MarkdownReportWriter
                     writer.WriteLine($"Thrown on thread {Thread(thread)}.");
                 }
 
+                if (exception.CaughtBy is { } caught)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine(string.Create(Invariant, $"Caught by `catch ({Escape(caught.CatchType)})` in {Escape(caught.Method)}: the exception passed through IL_{caught.PassedAt:x4}, inside the try block from IL_{caught.TryOffset:x4} up to IL_{caught.TryOffset + caught.TryLength:x4}, and the thread runs IL_{caught.RunsAt:x4}, inside the handler from IL_{caught.HandlerOffset:x4} up to IL_{caught.HandlerOffset + caught.HandlerLength:x4}{(caught.Source is { } source ? $", {Escape(source.File)}:{source.Line}" : "")}."));
+                }
+
                 for (ExceptionDetail? detail = exception.Exception; detail is not null; detail = detail.InnerException)
                 {
                     string header = string.Create(Invariant, $"{detail.Type}: {detail.Message ?? "(no message)"} (HRESULT 0x{detail.HResult:x8})");
@@ -141,14 +147,25 @@ public static class MarkdownReportWriter
                     }
                 }
 
+                if (counter.Allocations is { Count: > 0 } allocations)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine(allocations.Count < CounterEvidence.MaxAllocations ? "Each allocation:" : string.Create(Invariant, $"The first {allocations.Count} allocations by address:"));
+                    writer.WriteLine();
+                    foreach (NativeAllocationRef allocation in allocations)
+                    {
+                        writer.WriteLine(string.Create(Invariant, $"- {allocation.Address}, {allocation.SizeBytes:#,0} bytes from {allocation.Start}"));
+                    }
+                }
+
                 break;
             case AsyncCallsEvidence calls:
                 writer.WriteLine();
-                writer.WriteLine("| Call | Awaits |");
-                writer.WriteLine("|---|---|");
+                writer.WriteLine("| Call | Awaits | Waits at |");
+                writer.WriteLine("|---|---|---|");
                 foreach (AsyncCall call in calls.Calls)
                 {
-                    writer.WriteLine($"| {Escape(call.Call.Type)} at {call.Call.Address} | {Escape(call.Awaits.Type)} at {call.Awaits.Address} |");
+                    writer.WriteLine($"| {Escape(call.Call.Type)} at {call.Call.Address} | {Escape(call.Awaits.Type)} at {call.Awaits.Address} | {WaitsAt(call.WaitsAt)} |");
                 }
 
                 if (calls.Count > calls.Calls.Count)
@@ -195,6 +212,34 @@ public static class MarkdownReportWriter
                     WriteCode([$"Message: {message}"], writer);
                 }
 
+                if (fatal.FaultLocation is { } fault)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine($"{(fatal.Fault?.CxxException is null ? "Faulted at" : "Thrown at")}: {Escape(fault.ToString())}{(fault.ToString() == fault.Address ? string.Empty : $" ({fault.Address})")}{(fault.InRuntime ? ", in the .NET runtime's own code" : string.Empty)}.");
+                }
+
+                if (fatal.DuringGarbageCollection == true)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine("A garbage collection was in progress when the dump was written.");
+                }
+
+                if (fatal.AbortMessage is { } abort)
+                {
+                    WriteCode([$"C library message: {abort}"], writer);
+                }
+
+                if (fatal.Fault is { } faultDetail)
+                {
+                    WriteFault(faultDetail, writer);
+                }
+
+                break;
+            case CrashEvidence { RecordedIn: CrashRecordSource.ThreadStack } crash:
+                writer.WriteLine();
+                writer.WriteLine(crash.ExceptionCode == "0xe06d7363"
+                    ? "The dump file holds no crash record: this one was read from the thread's stack, where the code that raised the exception and Windows' dispatch of it left copies."
+                    : "The dump file holds no crash record: this one was read from the thread's stack, where the operating system saved it when it dispatched the fault.");
                 break;
             case GcStateEvidence gc:
                 writer.WriteLine();
@@ -233,6 +278,78 @@ public static class MarkdownReportWriter
         }
 
         WriteCode(lines, writer);
+    }
+
+    // Why the instruction faulted, then the instruction and the registers as a debugger shows them.
+    private static void WriteFault(NativeFault fault, TextWriter writer)
+    {
+        foreach (string sentence in fault.Explanation)
+        {
+            writer.WriteLine();
+            writer.WriteLine(Escape(sentence));
+        }
+
+        List<string> lines = [];
+        if (fault.CxxException is { } thrown)
+        {
+            if (thrown.Types.Count > 0)
+            {
+                lines.Add($"C++ type: {string.Join(", ", thrown.Types)}");
+            }
+
+            if (thrown.Message is { } message)
+            {
+                lines.Add($"Message: {message}");
+            }
+
+            lines.Add($"Thrown object: {thrown.ObjectAddress}, by {thrown.Module}");
+        }
+
+        if (fault.FailFast is { } reason)
+        {
+            lines.Add(string.Create(Invariant, $"Fail-fast reason: {reason.Code}{(reason.Name is { } name ? $" ({name})" : string.Empty)}"));
+        }
+
+        if (fault.HeapFailure is { } failure)
+        {
+            lines.Add($"Heap failure: {failure.Type}, block {failure.Block}, heap {failure.Heap}");
+        }
+
+        if (fault.Instruction is { } instruction)
+        {
+            lines.Add($"{instruction.Address} {instruction.Bytes} {instruction.Text}");
+        }
+
+        if (fault.Registers.Count > 0)
+        {
+            // Three to a line, padded as WinDbg pads them.
+            string[] registers = [.. fault.Registers.Select(r => $"{r.Name,3}={ulong.Parse(r.Value.AsSpan(2), NumberStyles.HexNumber, Invariant):x16}")];
+            lines.AddRange(registers.Chunk(3).Select(row => string.Join(' ', row)));
+        }
+
+        if (lines.Count > 0)
+        {
+            WriteCode(lines, writer);
+        }
+
+        string? from = (fault.RegistersFrom, fault.ContextAddress) switch
+        {
+            (SavedContextSource.ExceptionDispatch, { } at) => $"the exception dispatch saved on the thread's stack at {at}",
+            (SavedContextSource.SignalFrame, { } at) => $"the signal frame saved on the thread's stack at {at}",
+            (SavedContextSource.CrashRecord, _) => "the thread context of the dump's exception record",
+            _ => null,
+        };
+        if (from is not null)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"Registers read from {from}.");
+        }
+
+        foreach (string limit in fault.Limits)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"Not shown: {Escape(limit)}");
+        }
     }
 
     private static void WriteCode(IReadOnlyList<string> lines, TextWriter writer)
@@ -289,6 +406,18 @@ public static class MarkdownReportWriter
             writer.WriteLine($"| [{run.RuleId}]({run.HelpUri}) {Escape(run.Title)} | {run.Problem} | {Words(run.Outcome)} | {detail} |");
         }
     }
+
+    // "await 1, Shop/Checkout.cs:41", or what is known of it.
+    private static string WaitsAt(AwaitPoint? at) => at switch
+    {
+        null => "not known",
+        { Source: { } source } => string.Create(Invariant, $"await {at.State}, {Escape(source.File)}:{source.Line}"),
+        { IlOffset: null } => string.Create(Invariant, $"await {at.State}, IL offset not known"),
+        { SourceNote: SourceNote.NoPdb } => string.Create(Invariant, $"await {at.State}, IL_{at.IlOffset:x4}, no PDB"),
+        { SourceNote: SourceNote.PdbNotFound } => string.Create(Invariant, $"await {at.State}, IL_{at.IlOffset:x4}, PDB not found"),
+        { SourceNote: SourceNote.WindowsPdb } => string.Create(Invariant, $"await {at.State}, IL_{at.IlOffset:x4}, Windows PDB, not read"),
+        _ => string.Create(Invariant, $"await {at.State}, IL_{at.IlOffset:x4}, no source line"),
+    };
 
     internal static string Thread(ThreadRef thread) => string.Create(Invariant, $"{thread.ManagedThreadId} (OS 0x{thread.OSThreadId:x})");
 }

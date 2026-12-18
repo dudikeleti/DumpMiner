@@ -169,11 +169,15 @@ public sealed class HeapHealthCommandTests
         var (_, markdown, _) = Run("out-of-memory", CorpusDump("loh-fragmentation-oom.net11.0"));
 
         OutOfMemoryRecord record = Assert.Single(failed.Records);
-        Assert.Equal((OomReason.CantCommit, false), (record.Reason, record.LargeObjectHeap));
-        Assert.True(record.AllocationBytes > 0);
+        // The runtime records no failure to get memory here, so it leaves the heap unrecorded; the 24 MiB array's size
+        // says it was for the large object heap.
+        Assert.Equal((OomReason.CantCommit, OomFailure.None, null), (record.Reason, record.Failure, record.LargeObjectHeap));
+        Assert.True(record.AllocationBytes >= OutOfMemoryRecord.LargeObjectHeapThreshold);
         Assert.Equal((AnalysisStatus.Complete, 1), (healthy.Status, healthy.Heaps));
         Assert.Empty(healthy.Records);
         Assert.Contains("- Reason (cant commit): Didn't have enough memory to commit", markdown, StringComparison.Ordinal);
+        Assert.Contains("on a heap the runtime did not record (by its size, the large object heap,", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("small object heap", markdown, StringComparison.Ordinal);
     }
 
     [Theory]

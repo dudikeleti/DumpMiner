@@ -108,10 +108,11 @@ public sealed partial class SosAgreementTests
             type.Slots!.Select(s => (Address(s.Entry ?? "0"), Address(s.MethodDesc ?? "0"), SosSlotCode[s.Code], (ulong)(uint)(s.Slot ?? -1))));
     }
 
-    // dumpclass: the field counts, then one row per field: MT Field Offset Type VT Attr Value Name, a thread-static
-    // one followed by its value on each thread, as OS thread ID:value.
+    // dumpclass: the class attributes and field counts, then one row per field: MT Field Offset Type VT Attr Value Name, a
+    // thread-static one followed by its value on each thread, as OS thread ID:value.
     private static void AssertSameClass(RuntimeType type, string output)
     {
+        Assert.Equal(Address(type.AttributeFlags!), Address(SosField(output, "Class Attributes")));
         Assert.Equal(type.InstanceFields, int.Parse(SosField(output, "NumInstanceFields"), CultureInfo.InvariantCulture));
         Assert.Equal(type.StaticFields, int.Parse(SosField(output, "NumStaticFields"), CultureInfo.InvariantCulture));
         Assert.Equal(type.ThreadStaticFields ?? 0, output.Contains("NumThreadStaticFields:", StringComparison.Ordinal) ? int.Parse(SosField(output, "NumThreadStaticFields"), CultureInfo.InvariantCulture) : 0);

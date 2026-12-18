@@ -25,6 +25,7 @@ on:
       - NOTICE
       - .github/scripts/mcp_handshake.py
       - .github/scripts/gatekeeper.sh
+      - .github/scripts/release_downloads.py
       - .github/workflows/release.yml
   workflow_dispatch:
 
@@ -349,7 +350,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: source
-          sparse-checkout: desktop
+          sparse-checkout: |
+            desktop
+            .github/scripts
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -404,6 +407,15 @@ jobs:
             --require windows-x86_64-nsis,darwin-aarch64-app,linux-x86_64-deb,linux-x86_64-rpm "${pubkeys[@]}"
           cat installers/latest.json
 
+      # After the update manifest, which lists the installers under their names with the version. The Download section
+      # of the release notes is written here too, so that every run checks it, not only a release.
+      - name: Copy each installer to its name without the version
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          python3 source/.github/scripts/release_downloads.py copy installers
+          python3 source/.github/scripts/release_downloads.py notes installers --repository "$GITHUB_REPOSITORY" --tag "v$VERSION"
+
       - name: Write checksums
         working-directory: installers
         run: |
@@ -457,7 +469,7 @@ jobs:
         with:
           subject-checksums: installers/SHA256SUMS
 
-      # The version's notes from the changelog, then what to download.
+      # What to download, then the version's notes from the changelog.
       - name: Create a draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -465,26 +477,9 @@ jobs:
         run: |
           prerelease=()
           if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
-          version=${TAG#v}
-          cp changes.md notes.md
-          cat >> notes.md <<EOF
-
-          ## Downloads
-
-          Built by this repository's release workflow from ${TAG}.
-          Step by step, with what each system asks the first time: [Installing DumpMiner](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/install.md).
-
-          The desktop app:
-
-          - **Windows** (x64): the \`.exe\` installs for the current user, without administrator rights. It is not code signed yet, so SmartScreen may ask you to confirm.
-          - **macOS** (Apple silicon): open the \`.dmg\` and drag DumpMiner to Applications. The app is not notarized: on first open, confirm it in System Settings > Privacy & Security > Open Anyway.
-          - **Linux** (x64, glibc): the \`.deb\` (Debian, Ubuntu) and \`.rpm\` (Fedora) packages.
-
-          The command-line tool and MCP server, \`dumpminer\`, without the app; it brings its own .NET runtime, and on Linux needs glibc (not Alpine):
-
-          - **.NET tool**, from nuget.org: \`dotnet tool install --global dumpminer --version ${version}\`, with the .NET 10 SDK or later. The \`.nupkg\` files here are its packages.
-          - **Archives**: \`dumpminer-${version}-win-x64.zip\`, \`dumpminer-${version}-linux-x64.tar.gz\` and \`dumpminer-${version}-osx-arm64.tar.gz\` each hold one folder; run \`dumpminer\` from it. On macOS, if the system refuses to run it, remove the quarantine attribute: \`xattr -dr com.apple.quarantine dumpminer-${version}-osx-arm64\`.
-
-          Check a download with \`SHA256SUMS\`, or check where it was built with \`gh attestation verify <file> --repo ${GITHUB_REPOSITORY}\`.
-          EOF
+          {
+            python3 source/.github/scripts/release_downloads.py notes installers --repository "$GITHUB_REPOSITORY" --tag "$TAG"
+            printf '\n## Changes\n\n'
+            cat changes.md
+          } > notes.md
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "DumpMiner ${TAG#v}" --notes-file notes.md "${prerelease[@]}" installers/*

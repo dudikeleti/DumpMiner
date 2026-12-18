@@ -46,9 +46,9 @@ describe('DiffResult', () => {
         const markup = renderToStaticMarkup(<DiffResult report={report()} />);
         const text = wordsOf(markup);
         expect(text).toContain(golden.verdict.text);
-        // Its first sentence is the headline.
+        // Its first sentence is the headline; a name in it breaks at its dots, a number such as 12,000 does not.
         expect(markup).toContain(
-            '<span class="lead">The static field Shop.Auditing.AuditTrail.Entries kept more and more objects alive over the 3 dumps compared: 6.5 MiB and 12,000 objects more.</span> 2 types grew',
+            '<span class="lead">The static field Shop.<wbr aria-hidden="true"/>Auditing.<wbr aria-hidden="true"/>AuditTrail.<wbr aria-hidden="true"/>Entries kept more and more objects alive over the 3 dumps compared: 6.5 MiB and 12,000 objects more.</span> 2 types grew',
         );
         expect(text).toContain('A shop-1.dmp : 3.3 MiB live in 6,565 objects.');
         expect(text).toContain('C shop-3.dmp : 9.8 MiB live in 18,566 objects.');
@@ -67,8 +67,8 @@ describe('DiffResult', () => {
 
     it('lists what grew first, folds what only changed, and says how many the report left out', () => {
         const markup = renderToStaticMarkup(<DiffResult report={report()} />);
-        expect(rowNames(markup, 'Types that grew')).toEqual(['System.Byte[] Growing', 'Auditing.AuditEntry Growing']);
-        expect(rowNames(markup, 'Types that changed without growing')).toEqual(['Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry>+Entry[]']);
+        expect(rowNames(markup, 'Types that grew')).toEqual(['byte[] Growing', 'AuditEntry Growing']);
+        expect(rowNames(markup, 'Types that changed without growing')).toEqual(['Dictionary<long, AuditEntry>.Entry[]']);
         expect(wordsOf(markup)).toContain('1 more type changed without growing from each dump to the next');
         expect(wordsOf(markup)).toContain(
             'A type or an owner counts as growing when it gains at least 512.0 KiB or 500 objects in each step, A to B and B to C: 1.0 MiB or 1,000 objects in all.',
@@ -81,7 +81,7 @@ describe('DiffResult', () => {
     it('names the root of each top owner and puts an owner under the owner that holds it', () => {
         const markup = renderToStaticMarkup(<DiffResult report={report()} />);
         const owners = rowNames(markup, 'Owners that grew');
-        expect(owners[0]).toBe('static field AuditTrail.Entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry> Growing');
+        expect(owners[0]).toBe('static field AuditTrail.Entries → Dictionary<long, AuditEntry> Growing');
         const indents = [...markup.matchAll(/padding-inline-start:([\d.]+)rem/g)].map((m) => Number(m[1]));
         expect(indents[0]).toBe(0);
         expect(indents.slice(1).every((indent) => indent > 0)).toBe(true);
@@ -141,9 +141,9 @@ describe('the growth charts', () => {
         expect(charts(markup, 'Types that grew')).toEqual(['System.Byte[] 3015,6015,9015', 'Shop.Auditing.AuditEntry 3000,6000,9000']);
         // One chart per chain, its top's values, named from the root down to the chain's end, with the types on it that grew.
         expect(charts(markup, 'Owners that grew')).toEqual(['092af16a80b750c4 6003,12003,18003']);
-        expect(wordsOf(markup)).toContain('The type on it that grew in the heap: Auditing.AuditEntry +6,000 objects.');
+        expect(wordsOf(markup)).toContain('The type on it that grew in the heap: AuditEntry +6,000 objects.');
         expect(wordsOf(markup)).toContain(
-            'static field AuditTrail.Entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry> ._entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry>+Entry[] → Auditing.AuditEntry ',
+            'static field AuditTrail.Entries → Dictionary<long, AuditEntry> ._entries → Dictionary<long, AuditEntry>.Entry[] → AuditEntry ',
         );
         expect(markup).not.toContain('role="region" aria-label="Types that grew"');
         expect(rowNames(markup, 'Types that changed without growing')).not.toEqual([]);
@@ -171,6 +171,24 @@ describe('the growth charts', () => {
         } finally {
             setExpert(false);
         }
+    });
+
+    it('give exact bytes in the expert view, as dumpheap -stat prints them, each number with its unit', () => {
+        setExpert(true);
+        try {
+            const text = wordsOf(renderToStaticMarkup(<DiffResult report={report()} />));
+            expect(text).toContain('A shop-1.dmp : 3,428,342 bytes live in 6,565 objects.');
+            expect(text).toContain(
+                'System.Byte[] Growing 3,165,018 bytes 3,015 objects 6,309,018 bytes 6,015 objects 9,453,018 bytes 9,015 objects +6,288,000 bytes +6,000 objects',
+            );
+        } finally {
+            setExpert(false);
+        }
+
+        // The plain view rounds the bytes, and still says which number counts objects.
+        expect(wordsOf(renderToStaticMarkup(<DiffResult report={report()} />))).toContain(
+            'byte[] Growing 3.0 MiB 3,015 objects 6.0 MiB 6,015 objects 9.0 MiB 9,015 objects +6.0 MiB +6,000 objects',
+        );
     });
 
     it('are only tables outside the views of a dump', () => {
@@ -202,8 +220,23 @@ describe('the growth charts', () => {
         expect(sizes.match(/Drawn to its own scale, 0 to 281\.3 KiB: on the scale the other charts share, its rise would look flat\./g)).toHaveLength(1);
         const markup = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' });
         expect(markup.match(/class="growth-chart own-scale"/g)).toHaveLength(1);
-        expect(markup).toContain('own scale: 281.3 KiB at the top</text>');
+        expect(markup).toContain('own scale: 281.3\u00a0KiB at the top</text>');
         expect(sizes).toContain("A type's bytes are its objects' own size");
         expect(counts).not.toContain("A type's bytes are its objects' own size");
+        // The expert view gives the bytes exactly, as the tables do; the plot's own labels stay short.
+        setExpert(true);
+        try {
+            const exact = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' });
+            expect(wordsOf(exact)).toContain('A 3,165,018 · B 6,309,018 · C 9,453,018 bytes +6,288,000 bytes , +6,000 objects');
+            expect(exact).toContain('own scale: 281.3\u00a0KiB at the top</text>');
+            // The caption gives the scale in the form of the plot's own label.
+            expect(wordsOf(exact)).toContain('Drawn to its own scale, 0 to 281.3 KiB');
+            // The verdict's sizes are exact too, as the engine writes them for the expert view.
+            expect(wordsOf(exact)).toContain(
+                'compared: 6,857,160 bytes and 12,000 objects more. 2 types grew, 1 of them on its chain; the most, System.Byte[], by 6,288,000 bytes and 6,000 objects.',
+            );
+        } finally {
+            setExpert(false);
+        }
     });
 });

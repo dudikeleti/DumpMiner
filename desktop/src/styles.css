@@ -101,7 +101,7 @@ code,
 h1,
 h2,
 .verdict .sentence,
-.diff-verdict,
+.diff-verdict .lead,
 .figure,
 .drop .big {
     font-family: var(--font-display);
@@ -468,6 +468,12 @@ code.command .nowrap {
     color: var(--ok);
 }
 
+/* A fact worth knowing is no problem: it reads as text, not in the cause's color. */
+.checks .fact .out {
+    color: var(--text);
+    font-weight: var(--weight-strong);
+}
+
 .checks .inconclusive .out,
 .checks .failed .out,
 .checks .cancelled .out {
@@ -527,6 +533,8 @@ p.elapsed {
     padding: 0;
     text-decoration: underline;
     font-size: inherit;
+    /* A link's words that wrap line up with the text around them, as a link's would. */
+    text-align: start;
 }
 
 /* Two classes, to win over the plain list's margins and padding. */
@@ -683,9 +691,10 @@ p.elapsed {
     gap: 0.25rem 1rem;
 }
 
+/* A value breaks inside a word only when the word alone is wider than the line, never to fill one: an address split to
+   fill a line reads as a shorter address. */
 .facts dd {
     margin: 0;
-    word-break: break-all;
 }
 
 .sizes th {
@@ -720,6 +729,12 @@ ul.chips {
     color: var(--text);
     border-bottom-color: var(--claim);
     font-weight: var(--weight-strong);
+}
+
+/* A view the dump cannot fill: dimmed like any control that does nothing, and no pointer that offers a press. */
+.react-aria-Tab[data-disabled] {
+    color: var(--text-disabled);
+    cursor: default;
 }
 
 .react-aria-Tab[data-focus-visible],
@@ -761,12 +776,14 @@ ul.chips {
     margin: 0.2rem 0 0.4rem;
 }
 
-/* Data, not something to press: a part's bar takes the part's color, an owner's the ink of the axes. */
+/* Data, not something to press: a part's bar takes the part's color, an owner's the ink of the axes; a theme whose
+   parts do not all stand 3:1 on the track outlines them, as in the bar above the list. */
 .meter > span {
     display: block;
     block-size: 100%;
     background: var(--part, var(--viz-axis));
     border-radius: 3px;
+    box-shadow: inset 0 0 0 1px var(--viz-cat-edge);
 }
 
 ul.parts ul.parts {
@@ -800,6 +817,63 @@ ul.parts ul.parts {
     margin: 0.5rem 0;
 }
 
+/*
+ * The expert view's table of categories scrolls sideways when it is wider than its column. A category's explanation,
+ * in a row under it across every column, stays in view at the start of the table, as wide as what shows of it.
+ */
+.stored-composition .table-wrap {
+    container-type: inline-size;
+}
+
+/*
+ * A category's name opens its explanation as the list above opens a part: a twisty that turns when it is open, in the
+ * table's own ink, not a link's, which would promise to go somewhere.
+ */
+.react-aria-Button.link.toggle {
+    color: inherit;
+    text-decoration: none;
+}
+
+.react-aria-Button.link.toggle[data-hovered] {
+    text-decoration: underline;
+}
+
+.react-aria-Button.toggle .twisty {
+    display: inline-block;
+    color: var(--text-quiet);
+}
+
+.react-aria-Button.toggle[aria-expanded='true'] .twisty {
+    transform: rotate(90deg);
+}
+
+/* A part is a row of its category's; it is not a heading, so its name and ID weigh what its parent's do. */
+table.explore-table.stored-categories tr.part > th {
+    padding-block-start: 0.35rem;
+    font-weight: var(--weight-text);
+}
+
+/* A part's mark stays beside its name when the name wraps. */
+.category-cell {
+    display: flex;
+    gap: 0.4em;
+    align-items: flex-start;
+}
+
+.category-help {
+    position: sticky;
+    inset-inline-start: 0;
+    max-inline-size: min(48rem, calc(100cqi - 1.2rem));
+}
+
+.category-help p {
+    margin: 0.25rem 0;
+}
+
+.column-legend li + li {
+    margin-block-start: 0.25rem;
+}
+
 /* Compare: the dumps in order, and what changed between them. */
 .dump-list {
     margin: 0.75rem 0;
@@ -827,13 +901,18 @@ ul.parts ul.parts {
     gap: 0.25rem;
 }
 
+/* The verdict's first sentence is its headline, at display size on a line of its own; the rest names the types and the
+   chain, which the sections below show again, so it reads at the size of text. */
 .diff-verdict {
-    font-size: var(--fs-5);
-    line-height: 1.3;
+    font-size: var(--fs-3);
+    line-height: 1.45;
 }
 
-/* The verdict's first sentence is its headline; the rest names the types and the chain. */
 .diff-verdict .lead {
+    display: block;
+    margin-block-end: 0.35rem;
+    font-size: var(--fs-5);
+    line-height: 1.3;
     font-weight: var(--weight-strong);
 }
 
@@ -864,9 +943,186 @@ details.others > summary {
     margin: 0.5rem 0;
 }
 
-.table-wrap:focus-visible {
+summary:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
+}
+
+/* Inside the box: the fade below masks what is drawn outside it. */
+.table-wrap:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}
+
+/* A table wider than its column scrolls sideways. While more of it lies out of view on a side, that side fades out, so
+   a value cut at the edge, such as an address short of its last digit, does not read as complete. The fade follows the
+   scroll position; a table that fits has no scroll timeline, so nothing fades. A mask rather than a shadow, as a table
+   sits on every surface of every theme. */
+@property --table-fade-start {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
+@property --table-fade-end {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
+@keyframes table-scrolled {
+    0% {
+        --table-fade-start: 0px;
+        --table-fade-end: 2.5rem;
+    }
+    5% {
+        --table-fade-start: 2.5rem;
+    }
+    95% {
+        --table-fade-end: 2.5rem;
+    }
+    100% {
+        --table-fade-start: 2.5rem;
+        --table-fade-end: 0px;
+    }
+}
+
+@supports (animation-timeline: scroll(x self)) {
+    .table-wrap {
+        animation: table-scrolled linear both;
+        animation-timeline: scroll(x self);
+        /* A mask reads only how opaque its colors are: any opaque color of the theme shows the table as it is. */
+        mask-image: linear-gradient(to right, transparent, var(--text) var(--table-fade-start), var(--text) calc(100% - var(--table-fade-end)), transparent);
+    }
+}
+
+/* The measured models side by side: a model's name, where it runs under it, then its scores. */
+table.scores {
+    border-collapse: collapse;
+    inline-size: 100%;
+    font-size: var(--fs-2);
+}
+
+table.scores th,
+table.scores td {
+    padding: 0.4rem 0.6rem;
+    border-bottom: 1px solid var(--rule);
+    text-align: start;
+    vertical-align: top;
+}
+
+table.scores thead th {
+    color: var(--text-quiet);
+}
+
+table.scores tbody th {
+    font-weight: var(--weight-text);
+}
+
+table.scores .num {
+    text-align: end;
+    white-space: nowrap;
+}
+
+table.scores .where {
+    display: block;
+    color: var(--text-quiet);
+    font-size: var(--fs-1);
+}
+
+/* The range that likely holds a score's true rate, under the score. */
+table.scores .likely {
+    display: block;
+    font-size: var(--fs-1);
+}
+
+table.scores tr.yours > th {
+    border-inline-start: 3px solid var(--claim);
+}
+
+/* The model the settings use: marked in the claim's color, as what the user chose, not as a cause. */
+table.scores .tag.yours {
+    color: var(--claim);
+    background: var(--claim-wash);
+    white-space: nowrap;
+}
+
+/* The comparison on a narrow window: each model's scores go under its name, each named by its column. */
+.scores-wrap {
+    container-type: inline-size;
+}
+
+@container (max-width: 36rem) {
+    table.scores,
+    table.scores tbody,
+    table.scores tr,
+    table.scores th,
+    table.scores td {
+        display: block;
+    }
+
+    /* Out of sight, not out of the table: a screen reader still names each cell's column from it. */
+    table.scores thead {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    table.scores tbody tr {
+        padding-block: 0.4rem;
+        border-bottom: 1px solid var(--rule);
+    }
+
+    table.scores th,
+    table.scores td {
+        padding: 0.15rem 0.6rem;
+        border-bottom: none;
+    }
+
+    table.scores td.num {
+        display: grid;
+        grid-template-columns: 8.5rem 1fr;
+        column-gap: 0.75rem;
+        text-align: start;
+    }
+
+    /* The column's name, which the header row gives a screen reader already. */
+    table.scores td::before {
+        content: attr(data-label);
+        content: attr(data-label) / '';
+        color: var(--text-quiet);
+    }
+
+    table.scores tr.yours {
+        border-inline-start: 3px solid var(--claim);
+    }
+
+    table.scores tr.yours > th {
+        border-inline-start: none;
+    }
+}
+
+.measured ul {
+    margin: 0.25rem 0;
+    padding-inline-start: 1.25rem;
+}
+
+.measured li {
+    margin: 0.2rem 0;
+    max-inline-size: var(--measure);
+}
+
+.score-key dt {
+    font-weight: var(--weight-strong);
+    margin-block-start: 0.5rem;
+}
+
+.score-key dd {
+    margin: 0.1rem 0 0;
+    max-inline-size: var(--measure);
 }
 
 table.changes {
@@ -919,21 +1175,51 @@ table.changes tr.growing > th {
     background: var(--warn-wash);
 }
 
-/* The expert view: the switch in the header, and what only it shows. */
+/*
+ * The expert view: the switch in the header, and what only it shows. It looks like the switches in Settings, so that
+ * on reads as on and not as a button to press: never filled like the screen's main action.
+ */
 .expert-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
     font: inherit;
     font-size: var(--fs-2);
     color: var(--claim);
     background: transparent;
     border: 1px solid var(--claim);
     border-radius: 4px;
-    padding: 0.15rem 0.7rem;
+    padding: 0.15rem 0.6rem;
     cursor: pointer;
 }
 
-.expert-toggle[data-selected] {
-    color: var(--text-on-claim);
+.expert-toggle .track {
+    position: relative;
+    inline-size: 1.7rem;
+    block-size: 0.95rem;
+    flex: none;
+    border-radius: 1rem;
+    background: var(--edge);
+}
+
+.expert-toggle .track::after {
+    content: '';
+    position: absolute;
+    inset-block-start: 0.125rem;
+    inset-inline-start: 0.125rem;
+    inline-size: 0.7rem;
+    block-size: 0.7rem;
+    border-radius: 50%;
+    background: var(--surface-page);
+    transition: transform 0.15s;
+}
+
+.expert-toggle[data-selected] .track {
     background: var(--claim);
+}
+
+.expert-toggle[data-selected] .track::after {
+    transform: translateX(0.75rem);
 }
 
 .expert-toggle[data-focus-visible] {
@@ -1010,6 +1296,13 @@ kbd {
     border-radius: 4px;
 }
 
+/* The field keeps the keyboard while an item of the list is the active one, and react-aria then no longer marks the
+   field focused: it keeps the theme's ring, not the browser's. */
+.palette .react-aria-Input:focus {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+}
+
 /* Tall enough for every view and piece of evidence at once; once text is typed, arrow keys move through a longer list. */
 .palette-items {
     max-block-size: 70vh;
@@ -1024,7 +1317,14 @@ kbd {
     outline: none;
 }
 
+/* The item Enter runs: a fill alone is too faint to tell it from the rest in every theme. */
 .palette-items .react-aria-MenuItem[data-focused] {
+    background: var(--surface-sunken);
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}
+
+.palette-items .react-aria-MenuItem[data-hovered] {
     background: var(--surface-sunken);
 }
 
@@ -1272,7 +1572,8 @@ pre.sent:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .switch .track::after {
+    .switch .track::after,
+    .expert-toggle .track::after {
         transition: none;
     }
 }
@@ -1462,7 +1763,8 @@ pre.stored-json {
 
     .meter > span,
     .download-bar .fill,
-    .switch .track::after {
+    .switch .track::after,
+    .expert-toggle .track::after {
         forced-color-adjust: none;
         background: CanvasText;
     }
@@ -1472,14 +1774,15 @@ pre.stored-json {
     .react-aria-RadioButton[data-selected] .mark::after,
     .palette-items .react-aria-MenuItem[data-focused],
     .model-item:is([data-focused], [data-hovered]),
-    .expert-toggle[data-selected] {
+    .expert-toggle[data-selected] .track {
         forced-color-adjust: none;
         color: HighlightText;
         background: Highlight;
         border-color: Highlight;
     }
 
-    .react-aria-SwitchButton[data-selected] .track::after {
+    .react-aria-SwitchButton[data-selected] .track::after,
+    .expert-toggle[data-selected] .track::after {
         background: HighlightText;
     }
 

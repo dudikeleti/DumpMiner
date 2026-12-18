@@ -54,9 +54,10 @@ internal sealed class LohFragmentationRule : IRule
 
         if (loh.FreeBytes * 100 <= loh.Bytes * MinFreePercent || loh.FreeBytes < SignificantBytes(loh.ManagedHeapBytes))
         {
-            return new RuledOut(string.Create(
+            string Reason(Func<long, string> size) => string.Create(
                 CultureInfo.InvariantCulture,
-                $"The large object heap has {Bytes(loh.FreeBytes)} free, {Percent(loh.FreeBytes, loh.Bytes)}% of its {Bytes(loh.Bytes)}; a finding needs more than {MinFreePercent}% and {SignificantBytesReason(loh.ManagedHeapBytes, "managed heap")}."));
+                $"The large object heap has {size(loh.FreeBytes)} free, {Percent(loh.FreeBytes, loh.Bytes)}% of its {size(loh.Bytes)}; a finding needs more than {MinFreePercent}% and {SignificantBytesReason(loh.ManagedHeapBytes, "managed heap", size)}.");
+            return new RuledOut(Reason(Bytes)) { ExactReason = Reason(ExactBytes) };
         }
 
         List<ExceptionEvidence> outOfMemory = [.. context.Runtime.Threads
@@ -68,7 +69,8 @@ internal sealed class LohFragmentationRule : IRule
         SeparatorGroup? separators = Group(context.Heap, loh.Separators, cancellationToken);
         string freeId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"{Bytes(loh.FreeBytes)} of the {Bytes(loh.Bytes)} large object heap is free",
+            Title = $"{Bytes(loh.FreeBytes)} of the large object heap's {Bytes(loh.Bytes)} is free",
+            ExactTitle = $"{ExactBytes(loh.FreeBytes)} of the large object heap's {ExactBytes(loh.Bytes)} is free",
             Name = "loh-free-bytes",
             Value = loh.FreeBytes,
             Unit = CounterUnit.Bytes,
@@ -82,7 +84,8 @@ internal sealed class LohFragmentationRule : IRule
         });
         string heapShareId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"The free space is {Percent(loh.FreeBytes, loh.ManagedHeapBytes)}% of the {Bytes(loh.ManagedHeapBytes)} managed heap",
+            Title = $"The free space is {Percent(loh.FreeBytes, loh.ManagedHeapBytes)}% of the managed heap's {Bytes(loh.ManagedHeapBytes)}",
+            ExactTitle = $"The free space is {Percent(loh.FreeBytes, loh.ManagedHeapBytes)}% of the managed heap's {ExactBytes(loh.ManagedHeapBytes)}",
             Name = "share-of-managed-heap",
             Value = Percent(loh.FreeBytes, loh.ManagedHeapBytes),
             Unit = CounterUnit.Percent,
@@ -97,6 +100,7 @@ internal sealed class LohFragmentationRule : IRule
         string largestId = context.AddEvidence(new CounterEvidence
         {
             Title = $"The largest free block is {Bytes(loh.LargestHoleBytes)}; a larger object cannot use any of them",
+            ExactTitle = $"The largest free block is {ExactBytes(loh.LargestHoleBytes)}; a larger object cannot use any of them",
             Name = "largest-loh-hole-bytes",
             Value = loh.LargestHoleBytes,
             Unit = CounterUnit.Bytes,
@@ -127,10 +131,10 @@ internal sealed class LohFragmentationRule : IRule
             outOfMemory.Count > 0 ? Confidence.High : Confidence.Medium,
             arguments:
             [
-                new MessageArgument { Text = Bytes(loh.FreeBytes), EvidenceId = freeId },
+                new MessageArgument { Text = Bytes(loh.FreeBytes), ExactText = ExactBytes(loh.FreeBytes), EvidenceId = freeId },
                 new MessageArgument { Text = string.Create(CultureInfo.InvariantCulture, $"{Percent(loh.FreeBytes, loh.Bytes)}%"), EvidenceId = shareId },
                 new MessageArgument { Text = Count(loh.Holes), EvidenceId = holesId },
-                new MessageArgument { Text = Bytes(loh.LargestHoleBytes), EvidenceId = largestId },
+                new MessageArgument { Text = Bytes(loh.LargestHoleBytes), ExactText = ExactBytes(loh.LargestHoleBytes), EvidenceId = largestId },
                 new MessageArgument { Text = separators?.Type ?? "unknown objects", EvidenceId = separatorsId ?? holesId },
                 new MessageArgument { Text = separators?.Holder ?? "an unknown root", EvidenceId = pathId ?? separatorsId ?? holesId },
             ],

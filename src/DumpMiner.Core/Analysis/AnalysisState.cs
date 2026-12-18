@@ -30,6 +30,7 @@ internal sealed class AnalysisState : IDisposable
     private readonly Lazy<DumpMemoryMap?> _memoryMap;
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
     private readonly HeapMeasurements? _shared;
+    private SourceLines? _sources;
 
     public AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
         : this(dump, runtime, synchronizationContexts: null, cancellationToken)
@@ -59,7 +60,7 @@ internal sealed class AnalysisState : IDisposable
         _locks = new(() => new LockTable(runtime, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
-        _fatalErrors = new(() => Analysis.FatalErrors.Find(Crash, Stacks, ExceptionOf, cancellationToken), LazyThreadSafetyMode.None);
+        _fatalErrors = new(() => Analysis.FatalErrors.Find(Crash, Stacks, ExceptionOf, cancellationToken, new CrashSite(Session, HeapState)), LazyThreadSafetyMode.None);
         _heap = new(() => shared?.Heap(cancellationToken) ?? new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _instances = new(() => new HeapInstances(runtime.Heap, cancellationToken), LazyThreadSafetyMode.None);
         _dominators = new(() => shared?.Dominators(cancellationToken) ?? HeapDominators.Compute(_heap.Value, cancellationToken), LazyThreadSafetyMode.None);
@@ -83,6 +84,9 @@ internal sealed class AnalysisState : IDisposable
     /// <summary>The open dump, for what a rule reads through it, such as a method's IL; null where a test builds the state from a runtime alone.</summary>
     internal DumpSession? Session { get; init; }
 
+    /// <summary>The most a rule of this analysis may cost; a rule of a lower cost reads the marked heap only when this allows it.</summary>
+    internal RuleCost MaxCost { get; init; } = RuleCost.Heap;
+
     public HeapState HeapState { get; }
 
     public ClrRuntime Runtime { get; }
@@ -102,6 +106,7 @@ internal sealed class AnalysisState : IDisposable
     /// <summary>
     /// The exception a live thread is throwing, as one evidence instance however many rules cite it: the one the runtime
     /// marked unhandled, else the thread's last thrown exception, which a handler that ran after the mark may have replaced.
+    /// It says where the thread caught the exception, when the dump shows that.
     /// </summary>
     public ExceptionEvidence? ExceptionOf(ClrThread thread)
     {
@@ -126,14 +131,15 @@ internal sealed class AnalysisState : IDisposable
             Title = string.Create(CultureInfo.InvariantCulture, $"{detail.Type} on thread {threadRef.ManagedThreadId}"),
             Thread = threadRef,
             Exception = detail,
+            CaughtBy = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, _sources ??= new SourceLines(session)) : null,
         };
         _exceptions.Add(thread.Address, evidence);
         return evidence;
     }
 
-    public HeapGraph Heap => _heap.Value;
+    public HeapGraph Heap { get => _heap.Value; internal init => _heap = new(value); }
 
-    public HeapInstances Instances => _instances.Value;
+    public HeapInstances Instances { get => _instances.Value; internal init => _instances = new(value); }
 
     public HeapDominators Dominators => _dominators.Value;
 
@@ -168,6 +174,7 @@ internal sealed class AnalysisState : IDisposable
 
     public void Dispose()
     {
+        _sources?.Dispose();
         if (_shared is null && _dominators.IsValueCreated)
         {
             _dominators.Value.Dispose();

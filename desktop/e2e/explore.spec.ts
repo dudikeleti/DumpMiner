@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { bytes, count, plural, shortName } from '../src/report/format';
+import { bytes, count, csharpMember, csharpName, plural } from '../src/report/format';
 import {
     answered,
     expectExplorer,
@@ -20,7 +20,7 @@ import {
 } from './explorer';
 import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
 import { methodTitle } from '../src/explore/threads';
-import type { AnalysisReport, ReproduceReport } from '../src/host/protocol';
+import type { AnalysisReport, ModuleReport, ObjectReport, ReproduceReport } from '../src/host/protocol';
 import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
 interface CliReferenceField {
@@ -93,6 +93,7 @@ interface CliMethod {
     } | null;
     disassembly: { instructions: { target: { method: { name: string; signature: string } | null } | null }[] } | null;
     ilToNative: { kind: string }[];
+    code: { kind: string; start: string }[];
     codeHeader: { gcInfo: string } | null;
     codeVersions: { holdsAddress: boolean }[] | null;
     nativeExceptionClauses: unknown[] | null;
@@ -139,6 +140,7 @@ interface CliStack {
             kind: string;
             method: { signature: string | null } | null;
             ilOffset: number | null;
+            source: { line: number } | null;
             roots: { target: { address: string } | null }[] | null;
             arguments: CliVariable[] | null;
             locals: CliVariable[] | null;
@@ -276,7 +278,7 @@ interface CliLockStates {
 
 interface CliOutOfMemory {
     heaps: number;
-    records: { heap: number; allocationBytes: number; largeObjectHeap: boolean; gcIndex: number }[];
+    records: { heap: number; allocationBytes: number; largeObjectHeap: boolean | null; gcIndex: number }[];
 }
 
 /** How many items of a list the page shows on its first page. */
@@ -399,6 +401,18 @@ test.describe('the explorer', () => {
         const panel = await answered(page, 'Code', 'code');
         await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
         await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+        // Where the frame is, in words: the call it waits in; its IL offset and native addresses are for the expert view.
+        const facts = panel.locator('dl.facts').first();
+        await expect(facts.locator('dt', { hasText: 'The frame' }).locator('+ dd')).toHaveText('in the call to Monitor.Enter.');
+        await expect(facts).not.toContainText(/IL_[0-9a-f]{4}|0x[0-9a-f]{6,}/);
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await expect(facts.locator('dt', { hasText: 'The frame' }).locator('+ dd')).toContainText(
+            /^in the call to System\.Threading\.Monitor\.Enter at IL_[0-9a-f]{4} in the IL, at 0x[0-9a-f]+ in the native code/,
+        );
+        await expect(facts.locator('dt', { hasText: 'Native code' }).locator('+ dd')).toContainText(
+            `at ${method.code.find((c) => c.kind === 'hot')?.start ?? ''}`,
+        );
+        await page.getByRole('button', { name: 'Expert view' }).click();
 
         // The C# comes first; without it, the IL, and the C# tab says why the decompiler could not make it.
         await answered(page, 'Code', 'code');
@@ -532,7 +546,11 @@ test.describe('the explorer', () => {
         await expect(panel.locator('ol.clauses > li')).toHaveCount(clauses.length);
         await expect(panel.locator('ol.clauses').getByText('The frame is in its protected code')).toHaveCount(clauses.length === 0 ? 0 : 2);
         if (method.codeHeader !== null) {
+            // Where the GC information is matters to someone reading gcinfo: only the expert view says it.
+            await expect(panel).not.toContainText('The GC information');
+            await expertView.click();
             await expect(panel).toContainText(`The GC information is at ${method.codeHeader.gcInfo}`);
+            await expertView.click();
         }
         await expectReadsWell(page, 'the JIT records of a method');
         // A handler as compiled leads to the IL clause it was compiled from, marked.
@@ -638,16 +656,107 @@ test.describe('the explorer', () => {
         }
     });
 
+    test("deadlock.net11.0: a lock's object in memory, byte by byte from its header word, is what the command-line tool reads, and the keyboard walks its parts", async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const locks = await cliJson<CliLocks>('locks', dump);
+        const lock = locks.locks.items[0]?.lockObject.address ?? '';
+        const [cli] = await Promise.all([cliJson<ObjectReport>('object', dump, lock), analyze(page, dump)]);
+        const layout = cli.layout;
+        expect(layout?.parts.map((p) => p.kind).slice(0, 3)).toEqual(['header-padding', 'header-word', 'method-table']);
+        expect(cli.header?.content).toBe('sync-block');
+
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(lock);
+        await page.getByRole('menuitem', { name: `Open the object at ${lock}` }).click();
+        const heap = await answered(page, 'Heap', 'object');
+        // The object opens on its details, as before: the memory layout is there for whoever asks for it.
+        await expect(heap.getByRole('radio', { name: 'Details', exact: true })).toBeChecked();
+        await expect(heap.locator('section.layout')).toHaveCount(0);
+        await choose(heap, 'Memory layout');
+        const view = heap.locator('section.layout');
+        await expect(view.getByRole('heading', { name: `${String(cli.target?.size ?? '')} bytes, from the header slot`, level: 3 })).toBeVisible();
+        await expect(view).toContainText('How the object lies in memory, byte by byte');
+
+        // Every byte from the header slot, 8 bytes in front of the object, as the command-line tool read them, and each part named.
+        expect((await view.locator('.layout-byte').allTextContents()).join('')).toBe(layout?.bytes);
+        const parts = view.getByRole('listbox', { name: 'Parts of the object, in address order' }).getByRole('option');
+        await expect(parts).toHaveCount(layout?.parts.length ?? 0);
+        await expect(parts.first()).toHaveAccessibleName('Unused half of the header slot: bytes −8 to −5, 4 bytes');
+        await expect(parts.nth(3)).toHaveAccessibleName(`${layout?.parts[3]?.field ?? ''}: bytes +8 to +15, 8 bytes`);
+
+        // The header word is described first, bit by bit: this lock went to a sync block.
+        const detail = view.locator('section.layout-detail');
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText('Header word');
+        await expect(detail).toContainText(`Read lowest byte first, they are ${cli.header?.value ?? ''}:`);
+        const bits = detail.getByRole('table');
+        await expect(bits.getByRole('row', { name: /^27 / })).toContainText('Holds a hash code or a sync block index: yes.');
+        await expect(bits.getByRole('row', { name: /^25–0 / })).toContainText(`Sync block index: ${String(cli.header?.syncBlockIndex ?? '')}.`);
+
+        // The arrows walk the parts in address order; the part reached is the one described.
+        const chosen = parts.and(page.locator('[aria-selected="true"]'));
+        await chosen.focus();
+        await page.keyboard.press('ArrowDown');
+        await expect(chosen).toHaveAccessibleName('Method table pointer: bytes +0 to +7, 8 bytes');
+        await expect(chosen).toBeFocused();
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText('Method table pointer');
+        await expect(detail.getByRole('link', { name: /^Method table / })).toBeVisible();
+        await page.keyboard.press('End');
+        const last = layout?.parts.at(-1);
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText(last?.field ?? '');
+        await expect(detail).toContainText('It is a field of the struct');
+        await page.keyboard.press('Home');
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText('Unused half of the header slot');
+        // A byte pressed chooses its part.
+        await view
+            .locator('.layout-byte')
+            .nth(8 + 8)
+            .click();
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText(layout?.parts[3]?.field ?? '');
+        await expect(detail).toContainText('A reference: these 8 bytes are the address of an object stored elsewhere on the heap');
+        await expectReadsWell(page, "an object's memory layout");
+        await expectReadsWellInChosenThemes(page, "an object's memory layout");
+        await expectKeyboardReachesEverything(page);
+
+        // The expert view writes offsets as SOS does, and the address of each part.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await parts.nth(1).click();
+        await expect(detail).toContainText(`bytes −0x4 to −0x1 from the object’s address, 4 bytes, at 0x${(BigInt(lock) - 4n).toString(16)}:`);
+        await expect(bits).toContainText('BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX');
+        await expectReadsWell(page, "an object's memory layout in the expert view", ['light']);
+        await page.getByRole('button', { name: 'Expert view' }).click();
+
+        // An address inside the object, as a ref to its first field holds, opens the layout with that byte marked and its part described.
+        const inside = `0x${(BigInt(lock) + 8n).toString(16)}`;
+        const field = layout?.parts[3]?.field ?? '';
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(inside);
+        await page.getByRole('menuitem', { name: new RegExp(`^${inside}: .* into `) }).click();
+        await expect(heap.getByRole('radio', { name: 'Memory layout', exact: true })).toBeChecked();
+        await expect(view.locator('.layout-pointed')).toContainText(
+            `A reference points inside this object: +8 from its address, at ${inside}, in its field ${field}.`,
+        );
+        await expect(view.locator('.layout-byte.pointed')).toHaveCount(1);
+        await expect(view.locator('.layout-byte').nth(8 + 8)).toHaveClass(/\bpointed\b/);
+        await expect(chosen).toHaveAccessibleName(`${field}: bytes +8 to +15, 8 bytes`);
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText(field);
+        await expectReadsWell(page, "an object's memory layout at the byte a reference points to", ['light']);
+    });
+
     test("deadlock.net11.0: an object's raw bytes, as bytes and as named pointers, are the bytes the command-line tool reads and saves", async ({ page }) => {
         const dump = corpusDump('deadlock.net11.0');
         const folder = await tempFolder();
         try {
             const locks = await cliJson<CliLocks>('locks', dump);
-            const lock = locks.locks.items[0]?.lockObject.address ?? '';
+            const lockObject = locks.locks.items[0]?.lockObject;
+            const lock = lockObject?.address ?? '';
+            // The raw bytes start at the object's header word, the 8 bytes in front of it.
+            const header = `0x${(BigInt(lock) - 8n).toString(16)}`;
             const [asBytes, asPointers, saved] = await Promise.all([
-                cliJson<CliMemory>('read', dump, lock, '--length', '256'),
-                cliJson<CliMemory>('read', dump, lock, '--length', '256', '--unit', 'pointers'),
-                cliJson<CliMemory>('read', dump, lock, '--length', '256', '--save', join(folder, 'cli.bin')),
+                cliJson<CliMemory>('read', dump, header, '--length', '256'),
+                cliJson<CliMemory>('read', dump, header, '--length', '256', '--unit', 'pointers'),
+                cliJson<CliMemory>('read', dump, header, '--length', '256', '--save', join(folder, 'cli.bin')),
                 analyze(page, dump),
             ]);
             // An object of a dump with the whole heap: every byte is there, so the range saves without zeros.
@@ -656,17 +765,30 @@ test.describe('the explorer', () => {
             await page.keyboard.press('Control+k');
             await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(lock);
             await page.getByRole('menuitem', { name: `Open the object at ${lock}` }).click();
-            await (await answered(page, 'Heap', 'object')).getByRole('link', { name: 'Raw bytes' }).click();
+            // Raw bytes are for the expert: the plain view offers no page of hexadecimal.
+            const object = await answered(page, 'Heap', 'object');
+            await expect(object.getByRole('link', { name: 'Raw bytes' })).toHaveCount(0);
+            const expertView = page.getByRole('button', { name: 'Expert view' });
+            await expertView.click();
+            await object.getByRole('link', { name: 'Raw bytes' }).click();
             let heap = await answered(page, 'Heap', 'memory');
-            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at ${lock}`);
+            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at ${header}`);
             await expect(heap.locator('section[aria-labelledby="memory"] > p').first()).toHaveText(asBytes.meanings[0]?.description ?? '');
-            await expect(heap.locator('table')).toHaveCount(0);
-
-            await page.getByRole('button', { name: 'Expert view' }).click();
+            expect(asBytes.meanings[0]?.description).toContain(`In the header word of the ${lockObject?.type ?? ''} at ${lock}`);
             const cells = () =>
                 heap.locator('table.memory-grid tbody tr').evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent)));
             const missing = (report: CliMemory) => '??'.repeat(report.unitSize);
-            expect(await cells()).toEqual(asBytes.rows.map((r) => [r.address, r.values.map((v) => v ?? missing(asBytes)).join(' '), r.text ?? '']));
+            const asRead = asBytes.rows.map((r) => [r.address, r.values.map((v) => v ?? missing(asBytes)).join(' '), r.text ?? '']);
+            expect(await cells()).toEqual(asRead);
+            await expect(heap.getByText(`The object at ${lock} is the `)).toContainText(`from its header word at ${header} to `);
+            await expect(heap.locator('mark.object-bytes').first()).toHaveText(/^[0-9a-f]{2}( [0-9a-f]{2})*$/);
+
+            // The page keeps its bytes and the object's mark in the plain view, which leaves out the other units and ranges.
+            await expertView.click();
+            await expect(heap.getByRole('button', { name: 'Next 256 bytes' })).toHaveCount(0);
+            expect(await cells()).toEqual(asRead);
+            await expect(heap.locator('mark.object-bytes').first()).toBeVisible();
+            await expertView.click();
             await expectReadsWell(page, "an object's raw bytes");
             await expectKeyboardReachesEverything(page);
 
@@ -693,7 +815,7 @@ test.describe('the explorer', () => {
             expect(Buffer.compare(await readFile(path), await readFile(saved.saved?.path ?? ''))).toBe(0);
 
             await heap.getByRole('button', { name: 'Next 256 bytes' }).click();
-            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at 0x${(BigInt(lock) + 256n).toString(16)}`);
+            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at 0x${(BigInt(header) + 256n).toString(16)}`);
             await answered(page, 'Heap', 'memory');
         } finally {
             await rm(folder, { recursive: true, force: true });
@@ -855,7 +977,7 @@ test.describe('the explorer', () => {
 
         // One row per method table, with its module, as SOS lists them.
         await heap.getByText('One row per method table, with its module').click();
-        await expect(heap.locator('table.types tbody td:nth-child(2)')).toHaveText((byMethodTable.types?.items ?? []).map((t) => t.methodTable ?? 'not read'));
+        await expect(heap.locator('table.types tbody td.method-table')).toHaveText((byMethodTable.types?.items ?? []).map((t) => t.methodTable ?? 'not read'));
         await expectReadsWell(page, 'the objects of generation 0 by method table, live and dead, in the expert view');
 
         // The live objects only: SOS's -live does not follow thread-static fields, which the page says.
@@ -921,9 +1043,13 @@ test.describe('the explorer', () => {
         expect(oom.records.length).toBeGreaterThan(0);
         await expect(heap.locator('table.out-of-memory tbody th')).toHaveText(oom.records.map((r) => String(r.heap)));
         await expect(heap.locator('table.out-of-memory tbody td:nth-child(2)')).toHaveText(oom.records.map((r) => count(r.allocationBytes)));
+        // The scenario's 24 MiB array fails with no failure to get memory, so the runtime leaves its heap unrecorded.
         await expect(heap.locator('table.out-of-memory tbody td:nth-child(3)')).toHaveText(
-            oom.records.map((r) => (r.largeObjectHeap ? 'large object heap' : 'small object heap')),
+            oom.records.map((r) =>
+                r.largeObjectHeap == null ? 'large object heap, by its size' : r.largeObjectHeap ? 'large object heap' : 'small object heap',
+            ),
         );
+        await expect(heap.getByText('By its size, an allocation of 85,000 bytes or more is for the large object heap')).toBeVisible();
         await expect(heap.locator('.sos')).toHaveCount(0);
         await expectReadsWell(page, 'an allocation that failed for lack of memory');
     });
@@ -980,7 +1106,7 @@ test.describe('the explorer', () => {
         panel = await answered(page, 'Threads', 'async');
         await expect(panel.locator('table.async-methods tbody tr')).toHaveCount(chains.methods.length);
         await expect(panel.locator('table.async-chain-table')).toHaveCount(firstPage(chains.chains?.total ?? 0));
-        await expect(panel.locator('.sos code')).toHaveText(['dumpasync', 'dumpasync --stats']);
+        await expect(panel.locator('.sos code')).toHaveText(['dumpasync --tasks', 'dumpasync --stats']);
         const first = chains.chains?.items[0];
         if (first !== undefined) {
             await expect(panel.locator(`table[data-chain="${String(first.number)}"] tbody tr`)).toHaveCount(first.frames.length);
@@ -1050,7 +1176,7 @@ test.describe('the explorer', () => {
         }
 
         // Chains of tasks alone come in too, from the first page again.
-        await choose(panel.getByRole('radiogroup', { name: 'Chains to list' }), 'Also tasks alone');
+        await choose(panel.getByRole('radiogroup', { name: 'Chains to list' }), 'Also tasks no async method awaits');
         await expect(panel.locator('p.verdict-line')).toBeVisible();
         if ((chains.chains?.total ?? 0) > 100) {
             await expect(panel.locator('.pager [role="status"]')).toContainText('Chains 1 to');
@@ -1081,6 +1207,57 @@ test.describe('the explorer', () => {
         } finally {
             await rm(folder, { recursive: true, force: true });
         }
+    });
+
+    test('deadlock.net11.0: tells what the file of a module says about itself, as the command-line tool reads it', async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const report = await cliJson<ModuleReport>('modules', dump, '--image', '--name', 'DumpMiner.Corpus.dll');
+        const image = report.images[0];
+        const pdb = image?.debug.find((d) => d.pdb !== null)?.pdb;
+        expect(image?.assembly?.name).toBe('DumpMiner.Corpus');
+        expect(pdb).toBeDefined();
+
+        await analyze(page, dump);
+        await page.getByRole('tab', { name: 'Modules' }).click();
+        const panel = await answered(page, 'Modules', 'modules');
+        const row = panel.locator('table.modules > tbody > tr').filter({ has: page.locator('th > span.mono', { hasText: /^DumpMiner\.Corpus\.dll$/ }) });
+        await expect(row).toHaveCount(1);
+        const about = row.getByRole('button', { name: 'About its file' });
+        await about.click();
+        await expect(about).toHaveAttribute('aria-expanded', 'true');
+        const file = panel.locator(`#${(await about.getAttribute('aria-controls')) ?? ''}`);
+        await expect(file).toContainText(`.NET assembly DumpMiner.Corpus, version ${image?.assembly?.version ?? ''}`);
+        await expect(file).toContainText(`Built from commit ${image?.assembly?.sourceRevision ?? ''}`);
+        await expect(file).toContainText(`which a symbol server finds by the ID ${pdb?.signature ?? ''} and age ${String(pdb?.age)}`);
+        await expect(file).toContainText(image?.source === 'dump' ? "Read from the file's copy in the dump." : 'which has the same build');
+        await expectReadsWell(page, 'a module file in the Plain view');
+
+        const expertView = page.getByRole('button', { name: 'Expert view' });
+        await expertView.click();
+        await expect(file.getByRole('heading', { name: 'PE headers' })).toBeVisible();
+        await expect(file.locator('table.image-sections > tbody > tr')).toHaveCount(image?.headers?.sections.length ?? 0);
+        await expect(file.locator('table.image-debug > tbody > tr')).toHaveCount(image?.debug.length ?? 0);
+        await expect(file).toContainText(image?.headers?.machineValue ?? '');
+        // The fact lists share one column of names, so that every value starts at the same x.
+        const size = page.viewportSize();
+        await page.setViewportSize({ width: 1440, height: 900 });
+        const starts = await file
+            .locator('.image-fields > .facts > dd')
+            .evaluateAll((values) => [...new Set(values.map((v) => Math.round(v.getBoundingClientRect().left)))]);
+        const names = await file.locator('.image-fields > .facts > dt').evaluateAll((dts) => dts.map((d) => Math.round(d.getBoundingClientRect().left)));
+        expect(starts).toHaveLength(1);
+        expect(names.every((x) => x < (starts[0] ?? 0))).toBe(true);
+        if (size !== null) {
+            await page.setViewportSize(size);
+        }
+        await expectReadsWell(page, 'a module file in the Expert view');
+        await expectReadsWellInChosenThemes(page, 'a module file in the Expert view');
+        await expertView.click();
+
+        await about.click();
+        await expect(about).toHaveAttribute('aria-expanded', 'false');
+        await expect(file).toHaveCount(0);
+        await expectKeyboardReachesEverything(page);
     });
 
     test('deadlock.net11.0: saves the file of one module by itself, which is the file the command-line tool writes', async ({ page }) => {
@@ -1150,7 +1327,7 @@ test.describe('the explorer', () => {
         await answered(page, 'Heap', 'whatif');
         await expect(heap.locator('.cuts li')).toContainText(`root:${root}`);
         await expect(heap.locator('.figure-text')).toContainText(`in ${(whatIf.freed?.objects ?? 0).toLocaleString('en-US')} objects would be freed`);
-        expect(await heap.locator('table.freed tbody th').allTextContents()).toEqual((whatIf.freed?.types.items ?? []).map((t) => t.type));
+        expect(await heap.locator('table.freed tbody th').allTextContents()).toEqual((whatIf.freed?.types.items ?? []).map((t) => csharpName(t.type)));
         await expectReadsWell(page, 'what a fix would free');
         await page.setViewportSize({ width: 1280, height: 900 });
 
@@ -1190,8 +1367,15 @@ test.describe('the explorer', () => {
         const rows = rerun.locator('ol.frames-run > li');
         await expect(rows).toHaveCount(cli.frames.length);
         for (const [i, frame] of cli.frames.entries()) {
-            await expect(rows.nth(i).locator('div').first()).toContainText(`Frame ${String(frame.index)} ${shortName(frame.method.name)}`);
+            await expect(rows.nth(i).locator('div').first()).toContainText(`Frame ${String(frame.index)} ${csharpMember(frame.method.name)}`);
+            // Where the frame is in its IL, and its code's tier, are for the expert view.
+            await expect(rows.nth(i)).not.toContainText(/IL_[0-9a-f]{4}|tier/);
         }
+
+        // What the rerun set to zero is said once, as the tool says it.
+        await expect(rerun.locator('.reproduction > ul > li')).toHaveText(cli.notes);
+        await expect(rerun.getByText('set to zero')).toHaveCount(cli.notes.filter((note) => note.includes('set to zero')).length);
+        expect(cli.notes.filter((note) => note.includes('set to zero')).length).toBeLessThanOrEqual(1);
 
         await expect(rerun).toContainText(sandboxWords(cli));
         await expectAccessible(page);
@@ -1231,9 +1415,15 @@ test.describe('the explorer', () => {
             stack.frames.items.map((f) => (f.kind === 'managed' ? methodTitle(f.name, f.method?.signature ?? null, false) : f.name)),
         );
         for (const [i, frame] of stack.frames.items.entries()) {
-            if (frame.ilOffset !== null) {
-                await expect(frames.nth(i)).toContainText(`At IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
+            // Outside the expert view a frame says its source line and the call it is in, never its IL offset.
+            const callee = stack.frames.items[i - 1];
+            if (frame.source !== null) {
+                await expect(frames.nth(i)).toContainText(`At line ${String(frame.source.line)} of `);
+            } else if (frame.kind === 'managed' && callee?.kind === 'managed') {
+                await expect(frames.nth(i)).toContainText(`its call to ${csharpMember(callee.name)}`);
             }
+
+            await expect(frames.nth(i)).not.toContainText(/IL_[0-9a-f]{4}/);
         }
 
         // Each frame's arguments and locals, with the tool's values where it stands.
@@ -1285,7 +1475,7 @@ test.describe('the explorer', () => {
         const calls = page.locator('section[aria-labelledby="calls"]');
         const call = delegate.delegate?.invocations.items[0];
         await expect(calls).toContainText('Invoked, it calls one method.');
-        await expect(calls.locator('li').first()).toContainText(shortName(call?.method?.name ?? ''));
+        await expect(calls.locator('li').first()).toContainText(csharpMember(call?.method?.name ?? ''));
         if (call?.target != null) {
             await expect(calls.getByRole('link', { name: call.target.address, exact: true })).toBeVisible();
         }
@@ -1399,9 +1589,36 @@ test.describe('the explorer', () => {
         await expect(selectedTab(page)).toHaveText('Threads');
         await expect(page.locator('.thread-group.focused .here')).toHaveText(String(thread));
 
-        // An address says what it is, as the command-line tool's whatis does, and goes to the view that shows it.
+        // An address says what it is, as the command-line tool's whatis does, and goes to the view that shows it. The answer
+        // replaces the items made from the address: the first new one is in focus, as the field says, and Enter runs it.
         const lock = locks.locks.items[0]?.lockObject.address ?? '';
-        await go(lock.toUpperCase().replace('0X', '0x'), `${lock}: An object of the type `);
+        await page.keyboard.press('Control+k');
+        await palette.fill(lock.toUpperCase().replace('0X', '0x'));
+        await expect(page.getByRole('menuitem').first()).toContainText(`${lock}: An object of the type `);
+        await expect(async () => {
+            const active = await palette.getAttribute('aria-activedescendant');
+            expect(active).not.toBeNull();
+            await expect(page.locator(`[id="${active ?? ''}"]`)).toContainText(`${lock}: An object of the type `, { timeout: 100 });
+        }).toPass();
+        await expectAccessible(page);
+
+        // Text that then matches nothing leaves no item in focus: the field names no item that has gone. The menu sets
+        // the item in focus half a second after the user types forward, so the check waits that long.
+        await palette.fill('zzqx');
+        await expect(page.getByText('Nothing here matches.')).toBeVisible();
+        await page.waitForTimeout(700);
+        const none = await palette.getAttribute('aria-activedescendant');
+        if (none !== null) {
+            await expect(page.locator(`[id="${none}"]`)).toHaveCount(1);
+        }
+        await expectAccessible(page);
+        await palette.fill(lock);
+        await expect(page.getByRole('menuitem').first()).toContainText(`${lock}: An object of the type `);
+        await expect(async () => {
+            const active = await palette.getAttribute('aria-activedescendant');
+            await expect(page.locator(`[id="${active ?? ''}"]`)).toContainText(`${lock}: An object of the type `, { timeout: 100 });
+        }).toPass();
+        await page.keyboard.press('Enter');
         await expect(selectedTab(page)).toHaveText('Heap');
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText(lock);
 

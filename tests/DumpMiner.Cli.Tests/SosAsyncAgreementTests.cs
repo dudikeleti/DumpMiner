@@ -3,6 +3,8 @@
 
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Cli;
 
@@ -25,7 +27,52 @@ public sealed partial class SosAgreementTests
 
         AssertSamePool(pool, outputs[0]);
         AssertSameTimers(timers, outputs[1]);
-        AssertSameChains(calls, outputs[2], tables => [.. Sos(sos, dump, runtimeDirectory, [.. tables.Select(t => $"dumpheap -mt {t}")]).SelectMany(ObjectRows).Select(r => r.Address)]);
+        AssertSameChains(calls, outputs[2], (tables, collected) =>
+        {
+            (HashSet<ulong> reached, MemoryRange[] segments) = WalkedWithoutCare(dump);
+            MemoryRange? SegmentOf(ulong address) => segments.Select(static r => (MemoryRange?)r).FirstOrDefault(r => r!.Value.Contains(address));
+
+            // The furthest object dumpasync's walk is shown to have reached in each segment: one it collected.
+            Dictionary<ulong, ulong> furthest = collected.Select(a => (Segment: SegmentOf(a), Address: a)).Where(static p => p.Segment is not null)
+                .GroupBy(static p => p.Segment!.Value.Start).ToDictionary(static g => g.Key, static g => g.Max(static p => p.Address));
+            return [.. Sos(sos, dump, runtimeDirectory, [.. tables.Select(t => $"dumpheap -mt {t}")]).SelectMany(ObjectRows).Select(r => r.Address)
+                .Where(a => reached.Contains(a) && SegmentOf(a) is { } segment && furthest.TryGetValue(segment.Start, out ulong last) && a <= last)];
+        });
+    }
+
+    // The objects a walk of the heap without care reaches, as dumpasync walks it (ClrHeap.EnumerateObjects()): such a walk
+    // ends a region at the first object whose type it cannot read, where dumpheap and DumpMiner walk with care and step
+    // over it. A walk steps over the free part of each allocation context, and also over the gap the GC keeps after it
+    // for a filler object, which holds no object yet. The ClrMD that dotnet-dump 10.0.750501 ships (4.2.747901) knows
+    // only the contexts that have room left (start < end); at a full one (start == end) it reads that gap as an object
+    // of no type and ends the region there. The ClrMD that DumpMiner uses (4.2.751201) steps over a full context too, so
+    // this walk ends the region where dotnet-dump's ends it.
+    private static (HashSet<ulong> Reached, MemoryRange[] Segments) WalkedWithoutCare(string dump)
+    {
+        using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        ulong pointerSize = (ulong)runtime.DataTarget.DataReader.PointerSize;
+        HashSet<ulong> full = [.. runtime.Threads.Select(static t => t.AllocationContext).Concat(runtime.Heap.SubHeaps.Select(static h => h.AllocationContext))
+            .Where(static c => c.Start != 0 && c.Start == c.End).Select(static c => c.Start)];
+        HashSet<ulong> reached = [];
+        foreach (ClrSegment segment in runtime.Heap.Segments)
+        {
+            // As ClrMD walks: sizes aligned to 8 bytes on the large and pinned object heaps, else to the pointer size;
+            // allocation contexts skipped everywhere but on the large object heap and in frozen segments.
+            bool contexts = segment.Kind is not (GCSegmentKind.Large or GCSegmentKind.Frozen);
+            ulong alignment = segment.Kind is GCSegmentKind.Large or GCSegmentKind.Pinned ? 7 : pointerSize - 1;
+            foreach (ClrObject obj in segment.EnumerateObjects(carefully: false))
+            {
+                reached.Add(obj.Address);
+                ulong end = obj.Address + ((Math.Max(obj.Size, 3 * pointerSize) + alignment) & ~alignment);
+                if (contexts && full.Contains(end))
+                {
+                    break;
+                }
+            }
+        }
+
+        return (reached, [.. runtime.Heap.Segments.Select(static s => s.ObjectRange)]);
     }
 
     // threadpool: the counters as "Name: value" rows, or "Failed to obtain ThreadPool data." for a pool that never
@@ -87,7 +134,7 @@ public sealed partial class SosAgreementTests
     // is not one), the type, and for a task that runs a delegate its method in braces. A chain that starts at a state
     // machine box first shows what it awaits: "<< Awaiting: address method-table type >>", which indents the frames one
     // level more.
-    private static void AssertSameChains(AsyncReport calls, string output, Func<IEnumerable<string>, HashSet<ulong>> listedByDumpheap)
+    private static void AssertSameChains(AsyncReport calls, string output, Func<IEnumerable<string>, HashSet<ulong>, HashSet<ulong>> withinReach)
     {
         List<(ulong Address, ulong MethodTable)?> awaiting = [];
         List<List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)>> stacks = [];
@@ -131,12 +178,16 @@ public sealed partial class SosAgreementTests
             return;
         }
 
-        // dumpasync finds the tasks by walking the heap, and the walk of this SOS can stop in a region before the end
-        // DumpMiner's walk reaches: on dumps of Windows and Linux, every object it left out lay past its last object in
-        // one region. An object SOS's own dumpheap does not list either is out of its reach, so the chains are compared on
-        // the objects it walks: each it walks is one dumpasync prints, as the same object, and a chain of only such
-        // objects is the stack it prints from the same first object.
-        HashSet<ulong> walked = listedByDumpheap(unprinted.Select(f => f.MethodTable).Distinct(StringComparer.Ordinal));
+        // dumpasync finds the tasks by walking the heap without care, so its walk can end a region before the end
+        // DumpMiner's careful walk reaches: on dumps of Windows and Linux, every object it left out lay past its last
+        // object in one region. The chains are compared on the objects within its reach: those SOS's own dumpheap
+        // lists, that a walk without care reaches, and that lie no further in their region than an object dumpasync
+        // collected, which shows that its walk got that far. dumpasync collected the first object of each stack and
+        // each state machine box it prints with its await state; one it only reached as a continuation shows its
+        // flags instead. Each object within reach is one dumpasync prints, as the same object, and a chain of only
+        // such objects is the stack it prints from the same first object.
+        HashSet<ulong> collected = [.. stacks.SelectMany(static s => s.Where((f, i) => i == 0 || int.TryParse(f.State, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out _)).Select(static f => f.Address))];
+        HashSet<ulong> walked = withinReach(unprinted.Select(f => f.MethodTable).Distinct(StringComparer.Ordinal), collected);
         AsyncFrame[] missed = [.. unprinted.Where(f => walked.Contains(Address(f.Address)))];
         Assert.True(
             missed.Length == 0,

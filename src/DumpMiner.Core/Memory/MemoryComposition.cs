@@ -8,6 +8,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
@@ -58,6 +59,7 @@ public static class MemoryComposition
         var stopwatch = Stopwatch.StartNew();
         var composer = new Composer(map, target, runtime, HeapState.Of(summary), cancellationToken);
         (IReadOnlyList<MemoryCategoryNode> categories, IReadOnlyList<NativeBlock>? unclaimed, long walkMs) = composer.Compose(options.MeasureFreeSpace);
+        MemoryTotals totals = composer.Totals;
         var report = new MemoryReport
         {
             SchemaVersion = MemoryReport.CurrentSchemaVersion,
@@ -67,9 +69,10 @@ public static class MemoryComposition
             ReasonCode = composer.Reason,
             Note = composer.Note,
             Source = composer.Source,
-            Totals = composer.Totals,
+            Totals = totals,
             ProcessCounters = map?.Counters,
             Categories = categories,
+            NativeShare = unclaimed is not null && totals.PrivateBytes is { } privateBytes ? NativeMemoryRule.ShareOf(unclaimed, privateBytes, composer.Source) : null,
             Timing = new MemoryTiming { TotalMs = stopwatch.ElapsedMilliseconds, HeapWalkMs = walkMs },
         };
         return (report, unclaimed);
@@ -81,6 +84,22 @@ public static class MemoryComposition
     /// A claim takes only addresses the dump describes as committed that no earlier claim took, so the categories
     /// add up to the total by construction.
     /// </summary>
+    /// <summary>
+    /// The memory the GC keeps for objects: the committed memory of each segment, which holds its objects and, past them,
+    /// what objects it freed left behind, and the regions the GC freed.
+    /// </summary>
+    internal static AddressRanges GcMemory(ClrRuntime runtime) => AddressRanges.From(
+    [
+        .. runtime.Heap.Segments.Select(static s => Range(s.CommittedMemory)),
+        .. runtime.EnumerateClrNativeHeaps().Where(IsFreeRegion).Select(static h => Range(h.MemoryRange)),
+    ]);
+
+    private static AddressRange Range(MemoryRange range) => new(range.Start, range.End);
+
+    private static bool IsFreeRegion(ClrNativeHeapInfo heap) =>
+        heap.Kind is NativeHeapKind.GCFreeRegion or NativeHeapKind.GCFreeGlobalHugeRegion or NativeHeapKind.GCFreeGlobalRegion
+            or NativeHeapKind.GCFreeSohSegment or NativeHeapKind.GCFreeUohSegment;
+
     private sealed class Composer
     {
         private readonly DumpMemoryMap? _map;
@@ -191,7 +210,7 @@ public static class MemoryComposition
             if (_map.Source != MemoryMapKind.MinidumpMemoryInfo && _heap is not { Walkable: true } and not { Coverage: 1 })
             {
                 return (OutcomeReason.MemoryNotInDump,
-                    $"The dump leaves out the process's private memory, such as the managed heap and native allocations, so only the managed heap's generations can be measured, from the runtime's own records. To measure the rest, {HeapState.FullDumpInstruction}.");
+                    $"The dump leaves out the process's private memory, such as the managed heap and native allocations, so of the managed heap only the size of each generation can be measured, from the runtime's own records, and not the objects in it. To measure the rest, {HeapState.FullDumpInstruction}.");
             }
 
             return (null, null);
@@ -374,10 +393,11 @@ public static class MemoryComposition
             HashSet<string> managedFiles = _runtime is null ? [] : [.. _runtime.EnumerateModules().Select(static m => m.Name).OfType<string>()];
 
             // Off Windows, ClrMD lists every mapped file that is not ELF as a PE module, so only the files of native
-            // modules and of the runtime's assemblies are images; other mapped files are data.
+            // modules and of the runtime's assemblies are images; other mapped files are data. The native modules are the
+            // ones the Modules tab lists, the dynamic loader that ClrMD leaves out included.
             HashSet<string> moduleFiles =
             [
-                .. _target.EnumerateModules().Where(static m => m.Kind is ModuleKind.Elf or ModuleKind.MachO).Select(static m => m.FileName).Where(static f => !string.IsNullOrEmpty(f)),
+                .. DumpModules.All(_target, _map).Where(static m => m.Kind is ModuleKind.Elf or ModuleKind.MachO).Select(static m => m.FileName).Where(static f => !string.IsNullOrEmpty(f)),
                 .. managedFiles,
             ];
             var managed = new List<AddressRange>();
@@ -457,29 +477,7 @@ public static class MemoryComposition
         private IEnumerable<AddressRange> MachOImageRanges() =>
             [.. _machOImages.SelectMany(static i => i.Segments), .. _sharedCache is { } cache ? [cache] : Array.Empty<AddressRange>()];
 
-        private MapRegion? RegionAt(ulong address)
-        {
-            IReadOnlyList<MapRegion> regions = _map!.Regions;
-            int low = 0, high = regions.Count - 1;
-            while (low <= high)
-            {
-                int middle = low + ((high - low) / 2);
-                if (address < regions[middle].Range.Start)
-                {
-                    high = middle - 1;
-                }
-                else if (address >= regions[middle].Range.End)
-                {
-                    low = middle + 1;
-                }
-                else
-                {
-                    return regions[middle].Committed ? regions[middle] : null;
-                }
-            }
-
-            return null;
-        }
+        private MapRegion? RegionAt(ulong address) => _map!.RegionAt(address);
 
         private IEnumerable<MapRegion> Committed(RegionBacking? backing) =>
             _map?.Source is null or MemoryMapKind.MinidumpSavedMemory ? [] : _map.Regions.Where(r => r.Committed && (backing is null || r.Backing == backing));
@@ -509,10 +507,6 @@ public static class MemoryComposition
         private static bool IsGcHeap(ClrNativeHeapInfo heap) =>
             IsFreeRegion(heap) || heap.Kind is NativeHeapKind.GCBookkeeping or NativeHeapKind.HandleTable;
 
-        private static bool IsFreeRegion(ClrNativeHeapInfo heap) =>
-            heap.Kind is NativeHeapKind.GCFreeRegion or NativeHeapKind.GCFreeGlobalHugeRegion or NativeHeapKind.GCFreeGlobalRegion
-                or NativeHeapKind.GCFreeSohSegment or NativeHeapKind.GCFreeUohSegment;
-
         private static MemoryCategory RuntimeCategory(NativeHeapKind kind) => kind switch
         {
             NativeHeapKind.HighFrequencyHeap or NativeHeapKind.LowFrequencyHeap => MemoryCategory.LoaderHeaps,
@@ -522,8 +516,6 @@ public static class MemoryComposition
                 or NativeHeapKind.FixupPrecodeHeap or NativeHeapKind.NewStubPrecodeHeap or NativeHeapKind.ThunkHeap => MemoryCategory.Stubs,
             _ => MemoryCategory.OtherRuntimeHeaps,
         };
-
-        private static AddressRange Range(MemoryRange range) => new(range.Start, range.End);
 
         private static MemoryCategoryNode Leaf(MemoryCategory category, ulong? bytes, ulong? freeBytes = null) =>
             new() { Category = category, Bytes = bytes, Count = null, FreeBytes = freeBytes, WrittenBytes = null, MissingBytes = null, Children = [] };

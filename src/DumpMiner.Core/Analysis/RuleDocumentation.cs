@@ -15,6 +15,12 @@ internal static class RuleDocumentation
     public const string WhatToDo = "What to do";
     public const string WhenItCanBeWrong = "When it can be wrong";
 
+    /// <summary>What a finding of the rule that is a fact worth knowing (role info) is, when it differs from the rule's other findings.</summary>
+    public const string Fact = "When it is a fact worth knowing";
+
+    public const string WhatToDoAboutFact = "What to do about the fact";
+    public const string WhenFactCanBeWrong = "When the fact can be wrong";
+
     private static readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, string>> Pages = new(StringComparer.Ordinal);
 
     /// <summary>

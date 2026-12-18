@@ -12,12 +12,13 @@ import type {
     SyncBlockReport,
 } from '../host/protocol';
 import { Breakable } from '../report/Breakable';
-import { bytes, count, plural } from '../report/format';
+import { Sos } from '../report/Evidence';
+import { count, exactBytes, plural } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
 import { Segmented } from './graphs/ViewSwitch';
-import { generationText, LIVENESS, LIVENESS_WORDS, Pager, SosHeap, sosFilter, useSize } from './HeapParts';
+import { generationText, LIVENESS, LIVENESS_WORDS, Pager, SosHeap, sosFilter, useBytes, useSize } from './HeapParts';
 import { HeapNav, useTurn } from './HeapLists';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { objectPlace } from './places';
@@ -46,7 +47,11 @@ export function StringsList({ skip, liveness }: { skip: number; liveness: Livene
             <Answered answer={answer} query={query} doing="Counting the strings by value: this walks the heap">
                 {(report) => <StringTable report={report} />}
             </Answered>
-            <SosHeap commands={[`dumpheap -strings${sosFilter({ liveness, generation: null })}`]} liveness={liveness} />
+            <SosHeap
+                commands={[`dumpheap -strings${sosFilter({ liveness, generation: null })}`]}
+                liveness={liveness}
+                report={answer.status === 'done' ? answer.result : null}
+            />
         </section>
     );
 }
@@ -75,6 +80,7 @@ function StringText({ value }: { value: DuplicateString }) {
 function StringTable({ report }: { report: StringReport }) {
     const expert = useExpert();
     const size = useSize();
+    const said = useBytes();
     const turn = useTurn((skip) => ({ kind: 'strings', skip, ...(report.thresholds.liveness === 'live' ? {} : { liveness: report.thresholds.liveness }) }));
     const { strings, values } = report;
     return (
@@ -82,8 +88,8 @@ function StringTable({ report }: { report: StringReport }) {
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {strings !== null && (
                 <p className="verdict-line">
-                    {plural(strings.objects, 'string')}, {bytes(strings.bytes)}, hold {plural(strings.values, 'distinct value')}. Copies beyond the first of
-                    each value take <b>{bytes(strings.wastedBytes)}</b>.
+                    {plural(strings.objects, 'string')}, {said(strings.bytes)}, hold {plural(strings.values, 'distinct value')}. Copies beyond the first of each
+                    value take <b>{said(strings.wastedBytes)}</b>.
                 </p>
             )}
             {values !== null && values.total === 0 && <p>No text is kept more than once.</p>}
@@ -392,6 +398,7 @@ function CorruptionTable({ report }: { report: HeapVerificationReport }) {
 
 /** The allocations each GC heap could not satisfy for lack of memory, as SOS's analyzeoom reads them. */
 export function OutOfMemoryList() {
+    const expert = useExpert();
     const explorer = useExplorer();
     const query = ask.outOfMemory();
     const answer = useAnswer(explorer?.session ?? null, query);
@@ -408,7 +415,12 @@ export function OutOfMemoryList() {
             <Answered answer={answer} query={query} doing="Reading the records of the GC heaps">
                 {(report) => <OutOfMemoryRecords report={report} />}
             </Answered>
-            <SosHeap commands={['analyzeoom']} />
+            {expert && (
+                <Sos
+                    commands={['analyzeoom']}
+                    note="analyzeoom prints the reason, and the details when the garbage collector failed to get memory, but not the bytes asked for or the collection's number: those come from the same record of the runtime (each GC heap's oom_info), which it reads without printing them."
+                />
+            )}
         </section>
     );
 }
@@ -443,8 +455,18 @@ const FAILURE: Readonly<Record<OomFailure, string>> = {
     'commit-table': "Didn't have enough memory to commit the internal GC data structures",
 };
 
+/** Size in bytes from which an allocation is for the large object heap unless the process changed it. */
+const LARGE_OBJECT_HEAP_BYTES = 85_000;
+
+/** The heap the allocation was for, as the runtime recorded it, or as its size tells when it did not. */
+function heapOf(record: OutOfMemoryRecord): string {
+    if (record.largeObjectHeap != null) return record.largeObjectHeap ? 'large object heap' : 'small object heap';
+    return record.reason !== 'budget' && record.allocationBytes >= LARGE_OBJECT_HEAP_BYTES ? 'large object heap, by its size' : 'not recorded';
+}
+
 function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
     const expert = useExpert();
+    const unrecorded = report.records.some((record) => record.largeObjectHeap == null);
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -456,8 +478,11 @@ function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
             )}
             {report.records.length > 0 && (
                 <p className="verdict-line cause-text">
-                    {report.records.length === 1 ? 'An allocation' : `${count(report.records.length)} allocations`} failed for lack of memory, of{' '}
-                    {plural(report.heaps, 'GC heap')}.
+                    {report.records.length === 1 ? 'An allocation' : `${count(report.records.length)} allocations`} failed for lack of memory,{' '}
+                    {report.heaps === 1
+                        ? 'on the only GC heap'
+                        : `on ${count(new Set(report.records.map((r) => r.heap)).size)} of the ${count(report.heaps)} GC heaps`}
+                    .
                 </p>
             )}
             {report.records.length > 0 && (
@@ -473,9 +498,12 @@ function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
                                 </th>
                                 <th scope="col">On the</th>
                                 <th scope="col">Why</th>
-                                <th scope="col" className="num">
-                                    During collection
-                                </th>
+                                {/* The number of the garbage collection, as SOS's analyzeoom prints it: a debugger's measure. */}
+                                {expert && (
+                                    <th scope="col" className="num">
+                                        During collection
+                                    </th>
+                                )}
                                 {expert && <th scope="col">As SOS prints it</th>}
                                 {expert && <th scope="col">Details</th>}
                                 {expert && (
@@ -491,24 +519,35 @@ function OutOfMemoryRecords({ report }: { report: OutOfMemoryReport }) {
                                     <th scope="row" className="num">
                                         {record.heap}
                                     </th>
-                                    <td className="num">{count(record.allocationBytes)}</td>
-                                    <td>{record.largeObjectHeap ? 'large object heap' : 'small object heap'}</td>
+                                    <td className="num">{record.reason === 'budget' ? 'not recorded' : count(record.allocationBytes)}</td>
+                                    <td>{heapOf(record)}</td>
                                     <td>{REASON[record.reason].words}</td>
-                                    <td className="num">{count(record.gcIndex)}</td>
+                                    {expert && <td className="num">{count(record.gcIndex)}</td>}
                                     {expert && <td>{REASON[record.reason].sos}</td>}
                                     {expert && (
                                         <td>
                                             {record.failure === 'none'
                                                 ? 'none'
-                                                : `${record.largeObjectHeap ? 'LOH' : 'SOH'} ${FAILURE[record.failure]} ${count(record.failureBytes)} bytes`}
+                                                : `${record.largeObjectHeap === true ? 'LOH' : 'SOH'} ${FAILURE[record.failure]} ${exactBytes(record.failureBytes)}`}
                                         </td>
                                     )}
-                                    {expert && <td className="num">{`${count(record.availableCommitMegabytes)} MB`}</td>}
+                                    {expert && (
+                                        <td className="num">
+                                            {record.availableCommitMegabytes === 0 ? 'not recorded' : `${count(record.availableCommitMegabytes)} MB`}
+                                        </td>
+                                    )}
                                 </tr>
                             ))}
                         </tbody>
                     </table>
                 </div>
+            )}
+            {unrecorded && (
+                <p className="small mute">
+                    The runtime records which heap an allocation was for only when it failed to get memory from the operating system. By its size, an allocation
+                    of {count(LARGE_OBJECT_HEAP_BYTES)} bytes or more is for the large object heap, unless it is a pinned array (the pinned object heap) or the
+                    GCLOHThreshold setting raised that size.
+                </p>
             )}
         </>
     );

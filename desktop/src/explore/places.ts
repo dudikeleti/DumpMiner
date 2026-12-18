@@ -1,5 +1,5 @@
 import type { Generation, Liveness, MemoryUnit } from '../host/protocol';
-import { shortName } from '../report/format';
+import { csharpNames, type Names } from '../report/format';
 import type { HeapFilter } from './explore-session';
 
 /**
@@ -21,8 +21,18 @@ export type HeapPlace =
           /** Only the objects of this part of the heap. */
           readonly generation?: Generation;
       }
-    /** `graph` true draws the object's references as a graph rather than listing its fields. */
-    | { readonly kind: 'object'; readonly address: string; readonly elementOffset: number; readonly graph?: true }
+    /**
+     * `graph` true draws the object's references as a graph rather than listing its fields; `layout` true draws its bytes
+     * as they lie in memory, and `at` marks the byte, from the object's address, that a reference into the object points to.
+     */
+    | {
+          readonly kind: 'object';
+          readonly address: string;
+          readonly elementOffset: number;
+          readonly graph?: true;
+          readonly layout?: true;
+          readonly at?: number;
+      }
     | { readonly kind: 'whatif'; readonly cuts: readonly string[] }
     | { readonly kind: 'compare'; readonly left: string; readonly right: string; readonly elementOffset: number }
     | { readonly kind: 'exceptions'; readonly skip: number }
@@ -35,8 +45,15 @@ export type HeapPlace =
     | { readonly kind: 'sync-blocks'; readonly skip: number; readonly heldOnly?: true }
     | { readonly kind: 'heap-check'; readonly skip: number }
     | { readonly kind: 'out-of-memory' }
-    /** The memory from an address on, shown as `unit`. */
-    | { readonly kind: 'memory'; readonly address: string; readonly unit: MemoryUnit };
+    /** The memory from an address on, shown as `unit`; `mark` marks an object's bytes in it. */
+    | { readonly kind: 'memory'; readonly address: string; readonly unit: MemoryUnit; readonly mark?: MemoryMark };
+
+/** An object's bytes, which a memory view marks: from its header word in front of it, as many as its size. */
+export interface MemoryMark {
+    readonly object: string;
+    readonly start: string;
+    readonly length: number;
+}
 
 /** The heap's lists, which the heap view leads to from each of them. */
 export type HeapList = Extract<
@@ -110,6 +127,18 @@ export function tabStart(tab: Tab): Place {
 
 export const objectPlace = (address: string): Place => ({ tab: 'heap', heap: { kind: 'object', address, elementOffset: 0 } });
 
+/**
+ * The memory layout of an object with the byte marked that an address inside it points to, as a ref, a ref return or a
+ * span does: `at` bytes from the object's address, negative in its header.
+ */
+export const insidePlace = (object: string, at: number): Place => ({
+    tab: 'heap',
+    heap: { kind: 'object', address: object, elementOffset: 0, layout: true, at },
+});
+
+/** How far an address is from an object's address. */
+export const offsetFrom = (object: string, address: string): number => Number(BigInt(address) - BigInt(object));
+
 export const typePlace = (type: string): Place => ({ tab: 'heap', heap: { kind: 'objects', type, skip: 0 } });
 
 /** The objects of a type, or of one of its method tables, that a filter counts, from the first page. */
@@ -143,10 +172,10 @@ export const PART_WORDS: Readonly<Record<Generation, string>> = {
 
 export const threadPlace = (thread: number): Place => ({ tab: 'threads', thread });
 
-/** The process's memory from an address on, as bytes unless another unit is given. */
-export const memoryPlace = (address: string, unit: MemoryUnit = 'bytes'): Place => ({
+/** The process's memory from an address on, as bytes unless another unit is given, with an object's bytes marked. */
+export const memoryPlace = (address: string, unit: MemoryUnit = 'bytes', mark?: MemoryMark): Place => ({
     tab: 'heap',
-    heap: { kind: 'memory', address: address.toLowerCase(), unit },
+    heap: { kind: 'memory', address: address.toLowerCase(), unit, ...(mark === undefined ? {} : { mark }) },
 });
 
 export const whatIfPlace = (cuts: readonly string[]): Place => ({ tab: 'heap', heap: { kind: 'whatif', cuts } });
@@ -186,11 +215,11 @@ export const codePlace = (target: string): Place => ({ tab: 'code', target: isAd
 
 export const isAddress = (text: string): boolean => /^0x[0-9a-f]+$/i.test(text);
 
-/** A type's code by its short name; a method's by its metadata token, which names it only with the dump open. */
-function codeName(target: string): string {
+/** A type's code by its name as the view writes it; a method's by its metadata token, which names it only with the dump open. */
+function codeName(target: string, names: Names): string {
     const bang = target.indexOf('!');
     const name = target.slice(bang + 1);
-    return isAddress(name) ? `the method ${name} of ${target.slice(0, bang)}` : `the code of ${shortName(name)}`;
+    return isAddress(name) ? `the method ${name} of ${target.slice(0, bang)}` : `the code of ${names.type(name)}`;
 }
 
 /**
@@ -235,7 +264,7 @@ export function typeCodePlace(type: string): Place | null {
 const samePlace = (a: Place, b: Place): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** A place in words, as back and forward name where they go. */
-export function describePlace(place: Place): string {
+export function describePlace(place: Place, names: Names = csharpNames): string {
     switch (place.tab) {
         case 'report':
             return 'the report';
@@ -260,20 +289,20 @@ export function describePlace(place: Place): string {
                   ? `the method table ${place.runtime}`
                   : place.metadata !== undefined
                     ? place.metadata.includes('!')
-                        ? `the members of ${shortName(place.metadata.slice(place.metadata.indexOf('!') + 1))}`
+                        ? `the members of ${names.type(place.metadata.slice(place.metadata.indexOf('!') + 1))}`
                         : `the types of ${place.metadata}`
                     : place.module === null
                       ? 'the modules'
                       : `module ${place.module}`;
         case 'code':
-            return place.target === null ? 'the code view' : isAddress(place.target) ? `the method at ${place.target}` : codeName(place.target);
+            return place.target === null ? 'the code view' : isAddress(place.target) ? `the method at ${place.target}` : codeName(place.target, names);
         case 'heap':
             switch (place.heap.kind) {
                 case 'types':
                     return 'the heap by type';
                 case 'objects':
                     return [
-                        `the ${place.heap.liveness === 'dead' ? 'dead ' : ''}${shortName(place.heap.type)} objects`,
+                        `the ${place.heap.liveness === 'dead' ? 'dead ' : ''}${names.type(place.heap.type)} objects`,
                         place.heap.methodTable === undefined ? '' : ` of method table ${place.heap.methodTable}`,
                         place.heap.generation === undefined ? '' : ` in ${PART_WORDS[place.heap.generation]}`,
                         place.heap.liveness === 'all' ? ', live and dead' : '',

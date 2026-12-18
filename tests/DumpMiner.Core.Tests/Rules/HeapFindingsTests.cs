@@ -20,7 +20,7 @@ public sealed class HeapFindingsTests
 
     [Fact]
     public void Ruled_out_messages_say_how_the_significant_size_was_chosen() =>
-        Assert.Equal("the larger of 16.0 MiB and 10% of the 1000.0 MiB live heap", HeapFindings.SignificantBytesReason(1000 * MiB));
+        Assert.Equal("the larger of 16.0 MiB and 10% of the live heap's 1000.0 MiB", HeapFindings.SignificantBytesReason(1000 * MiB));
 
     [Theory]
     [InlineData(50, 100, Severity.High)]

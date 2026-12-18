@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ObjectField } from '../host/protocol';
-import { dateTimeOffsetText, dateTimeText, decimalText, fieldRows, guidText, knownElement, timeSpanText } from './known-structs';
+import type { InlineStruct, ObjectField } from '../host/protocol';
+import { dateTimeOffsetText, dateTimeText, decimalText, fieldRows, guidText, holders, knownElement, timeSpanText, tokenModule } from './known-structs';
 
 /** Each value's fields, as reflection reads them on .NET 11, and the value's own ToString() with the invariant culture. */
 describe('a struct of the base library read from its fields', () => {
@@ -72,8 +72,10 @@ describe('a struct of the base library read from its fields', () => {
 
 const field = (name: string, type: string | null, value: string | null, offset: number, kind: ObjectField['kind'] = 'value'): ObjectField => ({
     name,
+    storedName: null,
     declaringType: null,
     type,
+    typeMethodTable: null,
     offset,
     token: null,
     kind,
@@ -114,6 +116,55 @@ describe('fieldRows', () => {
         const balance = fieldRows(fields)[1];
         expect(balance?.kind === 'known' && balance.struct.offset).toBe(16);
         expect(balance?.kind === 'known' && balance.struct.parts.map((p) => p.name)).toEqual(['Balance._flags', 'Balance._hi32', 'Balance._lo64']);
+    });
+
+    it('gives each field that holds a struct a row of its own, with the struct of a known layout, and names the module of its fields', () => {
+        const holder = (name: string, offset: number, typeModule: string): InlineStruct => ({
+            name,
+            storedName: null,
+            declaringType: null,
+            type: null,
+            typeMethodTable: null,
+            typeModule,
+            offset,
+            token: null,
+            address: `0x${(0x1000 + offset).toString(16)}`,
+        });
+        const fields = [
+            field('Name', null, null, 8, 'reference'),
+            field('Balance._flags', 'System.Int32', '131072', 16),
+            field('Balance._hi32', 'System.UInt32', '0', 20),
+            field('Balance._lo64', 'System.UInt64', '150', 24),
+            field('Opened._dateTime._dateData', 'System.UInt64', '639329401850000000', 32),
+            field('Opened._offsetMinutes', 'System.Int32', '60', 40),
+            field('Pair.Left._dateData', 'System.UInt64', '0', 64),
+            field('Pair.Right', 'System.Int32', '7', 72),
+        ];
+        const structs = holders([
+            holder('Balance', 16, 'System.Private.CoreLib.dll'),
+            holder('Opened', 32, 'System.Private.CoreLib.dll'),
+            holder('Opened._dateTime', 32, 'System.Private.CoreLib.dll'),
+            holder('Pair', 64, 'Shop.dll'),
+            holder('Pair.Left', 64, 'System.Private.CoreLib.dll'),
+        ]);
+        const rows = fieldRows(fields, structs).map((row) =>
+            row.kind === 'field'
+                ? row.field.name
+                : row.kind === 'struct'
+                  ? `${row.holder.name} at ${row.holder.address}`
+                  : `${row.struct.name} at ${row.holder?.address ?? '?'}`,
+        );
+        expect(rows).toEqual(['Name', 'Balance at 0x1010', 'Opened at 0x1020', 'Pair at 0x1040', 'Pair.Left at 0x1040', 'Pair.Right']);
+        expect(fields.map((f) => tokenModule(f, structs))).toEqual([
+            null,
+            'System.Private.CoreLib.dll',
+            'System.Private.CoreLib.dll',
+            'System.Private.CoreLib.dll',
+            'System.Private.CoreLib.dll',
+            'System.Private.CoreLib.dll',
+            'System.Private.CoreLib.dll',
+            'Shop.dll',
+        ]);
     });
 
     it('reads a nullable without a value as null, and one of a plain value as that value', () => {

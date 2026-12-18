@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { bytes, count } from '../../report/format';
+import { bytes, count, exactBytes } from '../../report/format';
+import { useExpert } from '../../app/expert';
 import { CHART, growthPlot } from './growth';
 import { Segmented } from './ViewSwitch';
 import './graphs.css';
@@ -61,9 +62,12 @@ export function GrowthCharts<T extends GrowthRow>({
 
 function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: string; measure: Measure; scale: number; name: ReactNode }) {
     const [values, others] = measure === 'bytes' ? [row.bytes, row.counts] : [row.counts, row.bytes];
-    const sayBytes = (value: number): string => bytes(value);
+    const expert = useExpert();
+    // Expert view gives exact bytes, as the tables beside the charts do; the plot's own axis labels stay short.
+    const sayBytes = expert ? exactBytes : bytes;
     const sayCount = (value: number): string => `${count(value)} ${value === 1 ? 'object' : 'objects'}`;
     const [say, sayOther] = measure === 'bytes' ? [sayBytes, sayCount] : [sayCount, sayBytes];
+    const axis = measure === 'bytes' ? bytes : say;
     const shared = growthPlot(values, scale);
     const [first, last] = [shared.points.at(0), shared.points.at(-1)];
     const change = first === undefined || last === undefined || first === last ? null : last.value - first.value;
@@ -74,9 +78,9 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
     const said = values.map((value, i) => `${letter(i)} ${value === null ? 'not compared' : say(value)}`).join(', ');
     // Bytes carry their own unit each; a count says "objects" once.
     const shown =
-        measure === 'bytes'
+        measure === 'bytes' && !expert
             ? values.map((value, i) => `${letter(i)} ${value === null ? 'not compared' : bytes(value)}`).join(' · ')
-            : `${values.map((value, i) => `${letter(i)} ${value === null ? 'not compared' : count(value)}`).join(' · ')} objects`;
+            : `${values.map((value, i) => `${letter(i)} ${value === null ? 'not compared' : count(value)}`).join(' · ')} ${measure === 'bytes' ? 'bytes' : 'objects'}`;
     // A line that rises a few pixels on the shared scale reads as flat, though the row grew: it is drawn to its own scale
     // instead, which its chart says in words and on the plot, so that its height is not compared with the others'.
     const own = change !== null && change > 0 && first !== undefined && last !== undefined && first.y - last.y < 6;
@@ -100,7 +104,8 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
                     )}
                     {own && (
                         <span className="mute">
-                            Drawn to its own scale, 0 to {say(plot.top)}: on the scale the other charts share, its rise would look flat.
+                            {/* The scale in the form the plot's own label gives it. */}
+                            Drawn to its own scale, 0 to {axis(plot.top)}: on the scale the other charts share, its rise would look flat.
                             {measure === 'bytes' && " A type's bytes are its objects' own size: the arrays and strings they hold count under their own types."}
                         </span>
                     )}
@@ -118,12 +123,12 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
                     or when the chart has a scale of its own. */}
                 {own ? (
                     <text className="axis own" x={CHART.left} y={CHART.top - 5}>
-                        {`own scale: ${say(plot.top)} at the top`}
+                        {`own scale: ${axis(plot.top)} at the top`}
                     </text>
                 ) : (
                     end?.value !== plot.top && (
                         <text className="axis" x={CHART.left} y={CHART.top - 5}>
-                            {say(plot.top)}
+                            {axis(plot.top)}
                         </text>
                     )
                 )}
@@ -142,7 +147,7 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
                 ))}
                 {end !== undefined && (
                     <text className="end" x={end.x + 8} y={end.y + 4}>
-                        {say(end.value)}
+                        {axis(end.value)}
                     </text>
                 )}
             </svg>

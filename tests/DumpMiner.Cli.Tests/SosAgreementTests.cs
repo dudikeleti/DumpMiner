@@ -12,6 +12,7 @@ using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
 using DumpMiner.Dumps;
+using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Tests.Cli.CliRunner;
 
@@ -43,12 +44,15 @@ public sealed partial class SosAgreementTests
     // ehinfo for this many methods of the stacks per dump at most.
     private const int MaxMethods = 30;
 
+    // dumparray for this many elements of each array of structs.
+    private const int StructElements = 4;
+
     public static TheoryData<string> Cases()
     {
         var data = new TheoryData<string>();
         if (Environment.GetEnvironmentVariable("DUMPMINER_CORPUS") is { Length: > 0 } root && Directory.Exists(root))
         {
-            foreach (string dump in Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            foreach (string dump in CorpusPart.Of(Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)))
             {
                 data.Add(Path.GetFileName(Path.GetDirectoryName(dump))!);
             }
@@ -135,6 +139,75 @@ public sealed partial class SosAgreementTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Modules_have_the_addresses_layout_and_size_clrmodules_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        ModuleReport report = Read(AnalysisJsonContext.Default.ModuleReport, "modules", dump, "--offline");
+        string output = Sos(sos, dump, runtimeDirectory, ["clrmodules -v"])[0];
+
+        // clrmodules -v: one block of "Name: value" lines per module; those without an image are not listed here.
+        var printed = new List<(ulong ImageBase, long Size, ulong Module, ulong Assembly, string Layout)>();
+        foreach (string block in ModuleBlock().Split(output).Where(b => b.Contains("ModuleAddress:", StringComparison.Ordinal)))
+        {
+            Dictionary<string, string> fields = ModuleField().Matches(block).ToDictionary(m => m.Groups["name"].Value, m => m.Groups["value"].Value.Trim());
+            if (fields["IsDynamic"] == "False" && Parse(fields["ImageBase"]) != 0)
+            {
+                printed.Add((Parse(fields["ImageBase"]), (long)Parse(fields["Size"]), Parse(fields["ModuleAddress"]), Parse(fields["AssemblyAddress"]), fields["Layout"]));
+            }
+        }
+
+        Assert.NotEmpty(printed);
+        var listed = report.Modules.Where(m => m.InRuntimeList)
+            .Select(m => (Address(m.ImageBase), m.Runtime!.SizeBytes, Address(m.Runtime.Address), Address(m.Runtime.AssemblyAddress ?? "0x0"), m.Runtime.Layout))
+            .ToList();
+        Assert.Equal(printed.Order(), listed.Order());
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Module_images_have_the_file_version_and_PDB_modules_v_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        ModuleReport report = Read(AnalysisJsonContext.Default.ModuleReport, "modules", dump, "--offline", "--image");
+        string output = Sos(sos, dump, runtimeDirectory, ["modules -v"])[0];
+
+        // modules -v: a block per module, "N path" and then "Name: value" lines; Version and PdbInfo are "<none>" when it reads none.
+        Dictionary<ulong, ModuleImageInfo> images = report.Images.ToDictionary(i => Address(i.ImageBase));
+        int compared = 0;
+        foreach (string block in ModuleBlock().Split(output).Where(b => b.Contains("IsPEImage:       True", StringComparison.Ordinal)))
+        {
+            // PdbInfo comes once for each CodeView entry of the debug directory, which may name more than one PDB.
+            ILookup<string, string> lines = ModuleField().Matches(block).ToLookup(m => m.Groups["name"].Value, m => m.Groups["value"].Value.Trim());
+            Dictionary<string, string> fields = lines.ToDictionary(l => l.Key, l => l.First());
+            // A part the dump lacks, with no file of the same build on this machine, is said to be missing, not read.
+            if (!images.TryGetValue(Parse(fields["Address"]), out ModuleImageInfo? image) || image.Missing.Count > 0)
+            {
+                continue;
+            }
+
+            string where = $"{block.Split('\n')[0].Trim()} ({string.Join(" ", image.Notes)})";
+            if (fields.TryGetValue("Version", out string? version) && version != "<none>")
+            {
+                Assert.True(version == image.Version?.FileVersion, $"{where}: modules -v prints version {version}, DumpMiner {image.Version?.FileVersion ?? "none"}.");
+                compared++;
+            }
+
+            // On Windows dumps modules -v prints no PdbInfo line for some modules; "<none>" says the same.
+            if (lines["PdbInfo"].Any(p => p != "<none>"))
+            {
+                string printedPdbs = string.Join(" | ", lines["PdbInfo"]);
+                string expected = string.Join(" | ", image.Debug.Select(d => d.Pdb).OfType<PdbReference>().Select(pdb => $"{pdb.Signature} {pdb.Age}{(pdb.Portable ? " (portable)" : "")} {pdb.Path}"));
+                Assert.True(printedPdbs == expected, $"{where}: modules -v prints PdbInfo {printedPdbs}, DumpMiner {expected}.");
+                compared++;
+            }
+        }
+
+        Assert.True(compared > 0, "modules -v printed no version or PDB of a module DumpMiner lists.");
+        TestContext.Current.SendDiagnosticMessage($"{id}: {compared} versions and PDBs compared with modules -v.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Delegates_call_the_methods_sos_names(string id)
     {
         (string sos, string dump, RuntimeSummary runtime, string runtimeDirectory) = SosCase(id);
@@ -165,6 +238,31 @@ public sealed partial class SosAgreementTests
             Assert.True(
                 sosRows.Length == rows.Length && sosRows.Zip(rows).All(r => r.First.Target == r.Second.Target && (r.First.Method ?? r.Second.Method) == r.Second.Method),
                 $"{report.Target!.Address} ({report.Target.Type}): SOS printed\n{output}\nDumpMiner read\n{string.Join('\n', rows.Select(r => $"{r.Target:x16} {r.Method:x16}"))}");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Struct_arrays_have_the_element_method_table_and_addresses_dumparray_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+        // Two arrays of each struct type, such as the entries of a dictionary.
+        ObjectReport[] reports = [.. session.Runtime!.Heap.EnumerateObjects()
+            .Where(o => o is { IsValid: true, IsArray: true, Type.ComponentType: { IsValueType: true, IsEnum: false, ElementType: ClrElementType.Struct } } && o.AsArray().Length > 0)
+            .GroupBy(o => o.Type!.MethodTable)
+            .SelectMany(g => g.Take(2))
+            .Take(MaxObjects)
+            .Select(o => ObjectReport.Read(session, o.Address, new ObjectOptions { MaxElements = StructElements }, TestContext.Current.CancellationToken))];
+        Assert.NotEmpty(reports);
+        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. reports.Select(r => $"dumparray -length {StructElements} {r.Target!.Address}")]);
+
+        foreach ((ObjectReport report, string output) in reports.Zip(outputs))
+        {
+            ArrayElements elements = report.Elements!;
+            Assert.Equal(Parse(ElementMethodTableLine().Match(output).Groups[1].Value), Address(elements.ElementMethodTable!));
+            ulong[] printed = [.. ArrayElementLine().Matches(output).Select(m => Parse(m.Groups["address"].Value))];
+            Assert.Equal(printed, elements.Items.Select(e => Address(e.Address!)));
         }
     }
 
@@ -301,8 +399,10 @@ public sealed partial class SosAgreementTests
                 {
                     Match parameter = SosParameter().Match(line);
                     // On a Windows heap dump SOS can name a parameter that the library reads no name for in DumpMiner.
+                    // A method emitted at run time (no module, as for hostile-names) can define a parameter without a
+                    // name: SOS then prints an empty name, or a stray one ("a" in one Linux run), and DumpMiner none.
                     Assert.True(
-                        parameter.Groups["name"].Value == (variable.Name ?? string.Empty) || variable.Name is null && windows,
+                        parameter.Groups["name"].Value == (variable.Name ?? string.Empty) || variable.Name is null && (windows || frame.Module is null),
                         $"{where}: SOS printed {line}, DumpMiner read {variable}");
                     AssertSame(where, line, parameter, variable);
                 }
@@ -646,8 +746,10 @@ public sealed partial class SosAgreementTests
         Assert.Equal(file[(file.LastIndexOfAny(['/', '\\']) + 1)..], report.TypeModule);
     }
 
-    // dumpobj: the method table and size, and each instance field's token and offset. The fields of a struct held inline
-    // are listed by their own tokens, so a struct field SOS prints is found by its offset, where its first field starts.
+    // dumpobj: the method table and size, and each instance field's token and offset, and the name as stored and the
+    // declared type's method table of the field of that token. The fields of a struct held inline are listed by their
+    // own tokens, so a struct field SOS prints is found by its offset, where its first field starts, and in the structs,
+    // with the struct's address as its value.
     private static void AssertSameObject(ObjectReport report, string output)
     {
         Assert.Equal(Address(report.MethodTable!), Parse(MethodTableLine().Match(output).Groups[1].Value));
@@ -663,26 +765,45 @@ public sealed partial class SosAgreementTests
             // declares, or one of a struct held inline, can share it.
             ObjectField[] sameToken = [.. report.Fields!.Where(f => f.Token == token)];
             Assert.Contains(sameToken.Length > 0 ? sameToken : report.Fields!, f => f.Offset == offset);
+            ulong methodTable = Parse(field.Groups["mt"].Value);
+            if (sameToken.FirstOrDefault(f => f.Offset == offset && !f.Name.Contains('.', StringComparison.Ordinal)) is { } same)
+            {
+                Assert.Equal(field.Groups["name"].Value, same.StoredName ?? same.Name);
+                if (same.TypeMethodTable is { } declared && methodTable != 0)
+                {
+                    Assert.Equal(methodTable, Address(declared));
+                }
+            }
+
+            if (report.Structs?.FirstOrDefault(s => s.Token == token && s.Offset == offset && !s.Name.Contains('.', StringComparison.Ordinal)) is { } held)
+            {
+                Assert.Equal(field.Groups["name"].Value, held.StoredName ?? held.Name);
+                Assert.Equal(Parse(field.Groups["value"].Value), Address(held.Address));
+                if (held.TypeMethodTable is { } declared && methodTable != 0)
+                {
+                    Assert.Equal(methodTable, Address(declared));
+                }
+            }
         }
     }
 
     // gchandles: Handle Type Object Size [Data] Type, where Data is a dependent handle's dependent object or 0.
     private static void AssertSameHandles(HandleReport report, string output)
     {
-        var printed = new List<(ulong Handle, string Kind, ulong Object, ulong? Data)>();
+        var printed = new List<(ulong Handle, string Kind, ulong Object, long Size, ulong? Data)>();
         foreach (string line in output.Split('\n'))
         {
             string[] parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts is [var handle, var kind, var target, var size, ..] && Hex64().IsMatch(handle) && Hex64().IsMatch(target) && long.TryParse(size, CultureInfo.InvariantCulture, out _))
+            if (parts is [var handle, var kind, var target, var size, ..] && Hex64().IsMatch(handle) && Hex64().IsMatch(target) && long.TryParse(size, CultureInfo.InvariantCulture, out long bytes))
             {
                 ulong? data = parts.Length > 4 && Hex64().IsMatch(parts[4]) ? ulong.Parse(parts[4], NumberStyles.HexNumber, CultureInfo.InvariantCulture) : null;
-                printed.Add((Parse(handle), kind, Parse(target), data));
+                printed.Add((Parse(handle), kind, Parse(target), bytes, data));
             }
         }
 
         Assert.NotEmpty(printed);
         var listed = report.Handles!.Items
-            .Select(h => (Address(h.Address), h.Kind.ToString(), Address(h.Target?.Address ?? "0x0"), h.Kind == GCHandleKind.Dependent ? Address(h.Dependent?.Address ?? "0x0") : (ulong?)null))
+            .Select(h => (Address(h.Address), h.Kind.ToString(), Address(h.Target?.Address ?? "0x0"), h.TargetSize ?? 0, h.Kind == GCHandleKind.Dependent ? Address(h.Dependent?.Address ?? "0x0") : (ulong?)null))
             .ToList();
         Assert.Equal(printed.Order(), listed.Order());
     }
@@ -756,9 +877,10 @@ public sealed partial class SosAgreementTests
         if (exception.ThrowSite is { } site)
         {
             // pe prints the address the runtime recorded: for a call, its return address, which ClrMD moves back a byte
-            // into the call unless the runtime already did, so that it is always in the frame's own method.
+            // into the call unless the runtime already did, so that it is always in the frame's own method. A method that
+            // threw while the runtime prepared it, as one whose IL the JIT rejected, has no code, and the address is 0.
             ulong printed = Parse(frames[0][1]);
-            Assert.InRange(Address(site.InstructionPointer), printed - 1, printed);
+            Assert.InRange(Address(site.InstructionPointer), printed == 0 ? 0 : printed - 1, printed);
             // "Module!Type.Method(...)": the module's file name on Linux and macOS, without its extension on Windows.
             string printedSite = WithoutGenericArguments(string.Join(' ', frames[0][2..]));
             int bang = printedSite.IndexOf('!', StringComparison.Ordinal);
@@ -934,6 +1056,13 @@ public sealed partial class SosAgreementTests
     [GeneratedRegex("^[0-9A-Fa-f]{16}$")]
     private static partial Regex Hex64();
 
+    // A module's block of clrmodules -v starts with its unindented name.
+    [GeneratedRegex(@"\n(?=\S)")]
+    private static partial Regex ModuleBlock();
+
+    [GeneratedRegex(@"^\s+(?<name>\w+):\s*(?<value>.*)$", RegexOptions.Multiline)]
+    private static partial Regex ModuleField();
+
     [GeneratedRegex("^[0-9a-fA-F]{6,16}$")]
     private static partial Regex HexAddress();
 
@@ -949,12 +1078,18 @@ public sealed partial class SosAgreementTests
     [GeneratedRegex(@"^Total\s+(\d+)", RegexOptions.Multiline)]
     private static partial Regex SyncBlockTotal();
 
+    [GeneratedRegex(@"^Element Methodtable:\s+([0-9a-fA-F]+)", RegexOptions.Multiline)]
+    private static partial Regex ElementMethodTableLine();
+
+    [GeneratedRegex(@"^\[\d+\] (?<address>[0-9a-fA-F]{16})\s*$", RegexOptions.Multiline)]
+    private static partial Regex ArrayElementLine();
+
     [GeneratedRegex(@"^MethodTable:\s+([0-9a-fA-F]+)", RegexOptions.Multiline)]
     private static partial Regex MethodTableLine();
 
     [GeneratedRegex(@"^Size:\s+(\d+)\(", RegexOptions.Multiline)]
     private static partial Regex SizeLine();
 
-    [GeneratedRegex(@"^\s*[0-9a-fA-F]{16}\s+(?<token>[0-9a-fA-F]{8})\s+(?<offset>[0-9a-fA-F]+)\s.*\s(Yes|No)\s+instance\s", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^\s*(?<mt>[0-9a-fA-F]{16})\s+(?<token>[0-9a-fA-F]{8})\s+(?<offset>[0-9a-fA-F]+)\s.*\s(Yes|No)\s+instance\s+(?<value>\S+)\s+(?<name>\S+)\s*$", RegexOptions.Multiline)]
     private static partial Regex InstanceField();
 }

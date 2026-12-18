@@ -25,13 +25,34 @@ internal enum RegionBacking
     Mapped,
 }
 
+/// <summary>What code may do with a region's memory.</summary>
+[Flags]
+internal enum RegionProtection
+{
+    /// <summary>Nothing: any access faults.</summary>
+    None = 0,
+
+    /// <summary>It may be read.</summary>
+    Read = 1,
+
+    /// <summary>It may be written.</summary>
+    Write = 2,
+
+    /// <summary>It may be run as code.</summary>
+    Execute = 4,
+
+    /// <summary>A guard page: the first access faults, as below a Windows thread's committed stack.</summary>
+    Guard = 8,
+}
+
 /// <summary>A region of the dumped process's address space.</summary>
 /// <param name="Range">The addresses.</param>
 /// <param name="Committed">Whether the region is committed (backed by memory or a file); otherwise it is only reserved.</param>
 /// <param name="Backing">What backs it.</param>
 /// <param name="AllocationBase">The start of the allocation the region belongs to, or the region's own start when unknown.</param>
 /// <param name="File">The mapped file, when the dump names it.</param>
-internal readonly record struct MapRegion(AddressRange Range, bool Committed, RegionBacking Backing, ulong AllocationBase, string? File);
+/// <param name="Protection">What code may do with its memory, when the dump records it: a minidump's memory information, or an ELF core's segment flags.</param>
+internal readonly record struct MapRegion(AddressRange Range, bool Committed, RegionBacking Backing, ulong AllocationBase, string? File, RegionProtection? Protection = null);
 
 /// <summary>The CPU time a thread used, as the dump file records it.</summary>
 /// <param name="Used">User and kernel time together.</param>
@@ -117,6 +138,34 @@ internal sealed class DumpMemoryMap
 
     /// <summary>The address ranges whose memory the file holds, by its index, for every format.</summary>
     public AddressRanges Held { get; }
+
+    /// <summary>The committed region that holds <paramref name="address"/>, or null.</summary>
+    public MapRegion? RegionAt(ulong address) => AnyRegionAt(address) is { Committed: true } region ? region : null;
+
+    /// <summary>The region that holds <paramref name="address"/>, committed or only reserved, or null.</summary>
+    public MapRegion? AnyRegionAt(ulong address)
+    {
+        IReadOnlyList<MapRegion> regions = Regions;
+        int low = 0, high = regions.Count - 1;
+        while (low <= high)
+        {
+            int middle = low + ((high - low) / 2);
+            if (address < regions[middle].Range.Start)
+            {
+                high = middle - 1;
+            }
+            else if (address >= regions[middle].Range.End)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                return regions[middle];
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>The process counters the dump records, or null.</summary>
     public ProcessMemoryCounters? Counters { get; }
@@ -284,11 +333,27 @@ internal sealed class DumpMemoryMap
                     MemMapped => RegionBacking.Mapped,
                     _ => RegionBacking.Unknown,
                 };
-                regions.Add(new(new(start, start + length), state == MemCommit, backing, BinaryPrimitives.ReadUInt64LittleEndian(e[8..]), null));
+                regions.Add(new(new(start, start + length), state == MemCommit, backing, BinaryPrimitives.ReadUInt64LittleEndian(e[8..]), null, state == MemCommit ? Protection(BinaryPrimitives.ReadUInt32LittleEndian(e[36..])) : null));
             }
         }
 
         return regions;
+    }
+
+    /// <summary>What a Windows PAGE_* protection allows; null for a value that is not one.</summary>
+    internal static RegionProtection? Protection(uint protect)
+    {
+        RegionProtection? access = (protect & 0xff) switch
+        {
+            0x01 => RegionProtection.None,
+            0x02 => RegionProtection.Read,
+            0x04 or 0x08 => RegionProtection.Read | RegionProtection.Write,
+            0x10 => RegionProtection.Execute,
+            0x20 => RegionProtection.Read | RegionProtection.Execute,
+            0x40 or 0x80 => RegionProtection.Read | RegionProtection.Write | RegionProtection.Execute,
+            _ => null,
+        };
+        return access is { } known && (protect & 0x100) != 0 ? known | RegionProtection.Guard : access;
     }
 
     private static void SavedMemory(SafeFileHandle file, long rva, uint size, int headerBytes, bool countIs64, List<(ulong Start, ulong End)> ranges)
@@ -356,7 +421,7 @@ internal sealed class DumpMemoryMap
         int entryBytes = BinaryPrimitives.ReadUInt16LittleEndian(header[54..]);
         Require(entryBytes >= DumpFormat.ElfProgramHeaderSize);
         byte[] table = ReadBytes(file, Offset(BinaryPrimitives.ReadUInt64LittleEndian(header[32..])), count * entryBytes);
-        var loads = new List<(AddressRange Range, bool Accessible)>();
+        var loads = new List<(AddressRange Range, bool Accessible, RegionProtection Protection)>();
         var files = new List<(AddressRange Range, string Name)>();
         Dictionary<uint, ulong>? threadPointers = BinaryPrimitives.ReadUInt16LittleEndian(header[18..]) == MachineX64 ? [] : null;
         ulong? pageSize = null;
@@ -372,7 +437,10 @@ internal sealed class DumpMemoryMap
             ulong memorySize = BinaryPrimitives.ReadUInt64LittleEndian(p[40..]);
             if (type == DumpFormat.ElfLoad && memorySize > 0 && memorySize <= ulong.MaxValue - address)
             {
-                loads.Add((new(address, address + memorySize), BinaryPrimitives.ReadUInt32LittleEndian(p[4..]) != 0));
+                // p_flags: PF_X 1, PF_W 2, PF_R 4.
+                uint flags = BinaryPrimitives.ReadUInt32LittleEndian(p[4..]);
+                RegionProtection protection = ((flags & 4) != 0 ? RegionProtection.Read : 0) | ((flags & 2) != 0 ? RegionProtection.Write : 0) | ((flags & 1) != 0 ? RegionProtection.Execute : 0);
+                loads.Add((new(address, address + memorySize), flags != 0, protection));
                 held.Add((address, address + Math.Min(memorySize, BinaryPrimitives.ReadUInt64LittleEndian(p[32..]))));
             }
             else if (type == DumpFormat.ElfNote)
@@ -390,12 +458,20 @@ internal sealed class DumpMemoryMap
         AddressRanges mapped = AddressRanges.From(files.Select(static f => f.Range)).Subtract(reserved);
         var regions = new List<MapRegion>();
         int cursor = 0;
-        foreach (var (range, accessible) in loads.OrderBy(static l => l.Range.Start))
+        loads.Sort(static (a, b) => a.Range.Start.CompareTo(b.Range.Start));
+        foreach (var (range, accessible, protection) in loads)
         {
             foreach (AddressRange part in mapped.Outside(range, ref cursor))
             {
-                regions.Add(new(part, accessible, RegionBacking.Private, part.Start, null));
+                regions.Add(new(part, accessible, RegionBacking.Private, part.Start, null, protection));
             }
+        }
+
+        // A file mapping's protection is that of the segment the core wrote for it.
+        RegionProtection? SegmentProtection(ulong address)
+        {
+            int index = loads.FindLastIndex(l => l.Range.Start <= address);
+            return index >= 0 && address < loads[index].Range.End ? loads[index].Protection : null;
         }
 
         cursor = 0;
@@ -403,7 +479,7 @@ internal sealed class DumpMemoryMap
         {
             foreach (AddressRange part in reserved.Outside(range, ref cursor))
             {
-                regions.Add(new(part, Committed: true, RegionBacking.Mapped, range.Start, name));
+                regions.Add(new(part, Committed: true, RegionBacking.Mapped, range.Start, name, SegmentProtection(part.Start)));
             }
         }
 

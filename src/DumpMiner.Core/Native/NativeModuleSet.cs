@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 
@@ -12,18 +14,23 @@ internal sealed class NativeModuleSet : IDisposable
     private readonly NativeModule[] _modules;
     private readonly ulong[] _bases;
 
-    public NativeModuleSet(DataTarget target, SymbolStoreFileLocator files)
-        : this(target.EnumerateModules(), target.DataReader, info => Open(info, files))
+    /// <summary>The modules of <paramref name="target"/>, with the ELF files <paramref name="map"/> shows ClrMD leaves out.</summary>
+    public NativeModuleSet(DataTarget target, DumpMemoryMap? map, SymbolStoreFileLocator files)
+        : this(DumpModules.All(target, map), target.DataReader, info => Open(info, files), new NativeSymbolFiles(files, NativeSymbolFiles.DefaultDebugFolders).Find)
     {
     }
 
-    /// <summary>The modules <paramref name="modules"/> names, read from <paramref name="memory"/>, or where it lacks pages, from the file <paramref name="findFile"/> finds.</summary>
-    public NativeModuleSet(IEnumerable<ModuleInfo> modules, IDataReader memory, Func<ModuleInfo, LoadedImageFile?> findFile)
+    /// <summary>
+    /// The modules <paramref name="modules"/> names, read from <paramref name="memory"/>, or where it lacks pages, from the
+    /// file <paramref name="findFile"/> finds; their functions named by what <paramref name="findSymbols"/> finds, and
+    /// by their exports.
+    /// </summary>
+    public NativeModuleSet(IEnumerable<ModuleInfo> modules, IDataReader memory, Func<ModuleInfo, LoadedImageFile?> findFile, Func<NativeModule, SymbolTable?>? findSymbols = null)
     {
         _modules = [.. modules
             .Where(m => m.ImageSize > 0)
             .OrderBy(m => m.ImageBase)
-            .Select(m => new NativeModule(m, memory, findFile))];
+            .Select(m => new NativeModule(m, memory, findFile, findSymbols))];
         _bases = [.. _modules.Select(m => m.Base)];
     }
 

@@ -128,6 +128,8 @@ export interface CompareState {
     readonly beside: DumpFolder | null;
     /** Why the folder could not be listed. */
     readonly besideError: CompareFailure | null;
+    /** The dumps not added because `diff` would leave them out, by path: why, as a clause, and what helps. */
+    readonly cannotCompare: ReadonlyMap<string, CompareFailure>;
 }
 
 const failure = (error: unknown): CompareFailure =>
@@ -161,6 +163,7 @@ export class CompareSession {
             error: null,
             beside: null,
             besideError: null,
+            cannotCompare: new Map(),
         };
         void this.#listBeside(handle);
     }
@@ -224,7 +227,7 @@ export class CompareSession {
             dumps: [...this.#state.dumps, { path, handle: null, own: false, capturedAt: null, app: null, modifiedAt: this.#fileTime(path) }],
         });
         try {
-            const { handle, info } = await this.#client.open(path);
+            const { handle, info, notCompared } = await this.#client.open(path);
             if (this.#closed) {
                 await this.#client.close(handle).catch(() => undefined);
                 return;
@@ -236,6 +239,21 @@ export class CompareSession {
                     phase: 'idle',
                     addError: { path, message: 'This dump is in the list already.', hint: null },
                     dumps: this.#state.dumps.filter((d) => d.path !== path),
+                });
+                return;
+            }
+
+            // Only an open dump says how much of its heap it holds; the list keeps none the comparison would leave out.
+            if (notCompared !== null) {
+                const why = { message: notCompared.because, hint: notCompared.remedy };
+                await this.#client.close(handle).catch(() => undefined);
+                // A dump the folder offers says why where it is offered; one added by its path, here.
+                const offered = this.#state.beside?.dumps.some((file) => file.path === path) === true;
+                this.#update({
+                    phase: 'idle',
+                    addError: offered ? null : { path, message: `It cannot be compared: ${why.message}.`, hint: why.hint },
+                    dumps: this.#state.dumps.filter((d) => d.path !== path),
+                    cannotCompare: new Map([...this.#state.cannotCompare, [path, why]]),
                 });
                 return;
             }
@@ -263,7 +281,17 @@ export class CompareSession {
         dumps.splice(index, 1);
         dumps.splice(to, 0, moved);
         this.#moved = true;
-        this.#update({ dumps, order: allTimed(dumps) ? 'recorded' : 'yours', stale: this.#state.report !== null });
+        this.#update({ dumps, order: allTimed(dumps) ? 'recorded' : 'yours', stale: this.#state.report !== null, addError: null });
+    }
+
+    /** Takes the list as it is as the order the dumps were taken, as a move would; for dumps listed only by their names. */
+    keepOrder(): void {
+        if (this.#state.phase !== 'idle' || this.#state.order !== 'names') {
+            return;
+        }
+
+        this.#moved = true;
+        this.#update({ order: 'yours', addError: null });
     }
 
     /** Removes a dump this view added, and closes it. */
@@ -279,8 +307,14 @@ export class CompareSession {
         }
     }
 
+    /** Whether the dumps can be compared now: two or more, and in an order known or said, never one guessed from their names. */
     get canCompare(): boolean {
-        return this.#state.phase === 'idle' && this.#state.dumps.length >= 2;
+        return this.#state.phase === 'idle' && this.#state.dumps.length >= 2 && !this.orderToSay;
+    }
+
+    /** Whether the list is ordered only by the dumps' names, which the user must check before a comparison. */
+    get orderToSay(): boolean {
+        return this.#state.dumps.length >= 2 && this.#state.order === 'names' && !allTimed(this.#state.dumps);
     }
 
     /** Compares the dumps in their order; a stop keeps the last report. */
@@ -292,7 +326,7 @@ export class CompareSession {
 
         const stop = new AbortController();
         this.#stop = stop;
-        this.#update({ phase: 'comparing', error: null, stopped: false });
+        this.#update({ phase: 'comparing', error: null, stopped: false, addError: null });
         try {
             const report = await this.#client.diff({ handles: handles as string[], top: TOP }, stop.signal);
             this.#update(stop.signal.aborted ? { stopped: true } : { report, stale: false });

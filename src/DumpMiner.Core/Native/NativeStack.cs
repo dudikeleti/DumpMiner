@@ -108,6 +108,7 @@ internal static class NativeStack
         void Walk(X64Registers registers, NativeFrameSource source, ClrStackFrame? next)
         {
             NativeEntry? last = null;
+            ulong? interruptedFrom = null;
             bool crossedSignal = false;
             ulong? bound = next?.StackPointer;
             // A walk that starts above the managed frame it must reach first runs on another stack, as a signal handler
@@ -147,7 +148,7 @@ internal static class NativeStack
                 }
 
                 NativeModule? module = modules.Find(ip);
-                last = new NativeEntry(ip, sp, registers.RipIsExact, module, source, null);
+                last = new NativeEntry(ip, sp, registers.RipIsExact, module, source, null) { InterruptedFrom = interruptedFrom };
                 native.Add(last);
                 if (otherStack)
                 {
@@ -195,6 +196,7 @@ internal static class NativeStack
 
                 crossedSignal |= caller.StackPointer <= sp;
                 otherStack &= caller.StackPointer > sp;
+                interruptedFrom = step.Source == NativeFrameSource.InterruptedContext ? sp : null;
                 registers = caller;
                 source = step.Source;
             }
@@ -282,12 +284,19 @@ internal sealed record RuntimeEntry(int Index, UnwindNote? Note) : StackEntry;
 /// <param name="Note">Why the frames past it were not found; null when they were, or it started the thread.</param>
 internal sealed record NativeEntry(ulong InstructionPointer, ulong StackPointer, bool InstructionPointerIsExact, NativeModule? Module, NativeFrameSource Source, UnwindNote? Note) : StackEntry
 {
-    /// <summary>The exported function that holds the frame's instruction, with the instruction's offset in it; null when not known.</summary>
-    public ExportSymbol? Symbol()
+    /// <summary>
+    /// For a frame the operating system interrupted (<see cref="NativeFrameSource.InterruptedContext"/>), the stack
+    /// pointer of the frame unwinding went through to find it: Windows' exception dispatcher, or the signal handler's
+    /// return trampoline, where the operating system saved the interrupted registers. Null for other frames.
+    /// </summary>
+    public ulong? InterruptedFrom { get; init; }
+
+    /// <summary>The function that holds the frame's instruction, with the instruction's offset in it; null when not known.</summary>
+    public NativeSymbol? Symbol()
     {
         // A return address can be the first byte after its function, when the call is the function's last instruction.
         ulong lookup = InstructionPointerIsExact ? InstructionPointer : InstructionPointer - 1;
-        return Module?.Exports?.Find(lookup, Module.Unwind) is { } found
+        return Module?.FindSymbol(lookup) is { } found
             ? found with { Offset = found.Offset + (InstructionPointer - lookup) }
             : null;
     }

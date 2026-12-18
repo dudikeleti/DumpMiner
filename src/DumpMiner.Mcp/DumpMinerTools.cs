@@ -78,7 +78,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "Show evidence items of the latest analyze_dump result by ID, such as the stacks of a thread group or a lock table.",
                 McpArgumentsContext.Default.GetEvidenceArguments, McpSchemas.EvidenceList, openWorld: online, GetEvidenceAsync),
             Define("list_modules", "List modules",
-                "List the PE modules loaded in the dumped process, by address, with their size and whether the OS loader and the .NET runtime list them. Paged.",
+                "List the modules loaded in the dumped process: PE modules by address, with their size and whether the OS loader and the .NET runtime list them, then the native libraries that are not PE files (Linux ELF, macOS Mach-O), with build ID and, for .NET's own, version. Paged.",
                 McpArgumentsContext.Default.ListModulesArguments, McpSchemas.ModuleList, openWorld: online, ListModulesAsync),
             .. (settings.WriteFilesTo is null ? (ToolDefinition[])[] :
             [
@@ -144,7 +144,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "List the timers of an open dump that have not been disposed, as SOS's timerinfo prints them: each runtime timer (TimerQueueTimer) with its queue and list, due time and period in milliseconds (no period for a timer that fires once), the method it calls, the delegate, its target and its state, and what it is: a System.Threading.Timer, a System.Timers.Timer (with its Elapsed handlers), a PeriodicTimer, a Task.Delay or a CancellationTokenSource timeout; with all timers grouped by kind and method. Paged.",
                 McpArgumentsContext.Default.ListTimersArguments, McpSchemas.TimerListView, openWorld: online, ListTimersAsync),
             Define("list_async", "List the chains of async calls",
-                "List the async calls of an open dump, as SOS's dumpasync prints them: every task on the heap that has not completed, joined into chains, each from the task it waits for to the calls that await it, and on to the outermost; each frame with its address, method table, type, state machine and state (<>1__state), task status and state flags decoded, the awaiter it is suspended at and what that holds, and whether a root reaches it; a thread blocked in Task.Wait or .Result shows as a frame with the waiting thread; .NET 11 runtime-async calls show as their tasks and continuations, without the methods inside them. Also every async method with calls in progress, counted by state. The first call walks the whole heap, which takes a while on a large dump. Paged by chain, the longest first.",
+                "List the async calls of an open dump, as SOS's dumpasync prints them: every task on the heap that has not completed, joined into chains, each from the task it waits for to the calls that await it, and on to the outermost; each frame with its address, method table, type, state machine and state (<>1__state), task status and state flags decoded, the awaiter it is suspended at and what that holds, and whether a root reaches it; a thread blocked in Task.Wait or .Result shows as a frame with the waiting thread; .NET 11 runtime-async calls show as their tasks and continuations, without the methods inside them. Also every async method with calls in progress, counted by state and by whether its live calls can still go on, as rule DM0010's checks find: hung (nothing but calls that wait reaches what they wait for), unheld-lock (a SemaphoreSlim used as a lock that nothing that can run holds), only-static-fields (a source many calls share that only static fields reach), not-checked (timers, Task.WhenAny, I/O and others the checks do not follow) or can-end; each chain also says what its first task is, its verdict and the root that reaches it, which is what can complete it. wait lists only chains with calls of one verdict. The first call walks the whole heap, which takes a while on a large dump. Paged by chain, the longest first.",
                 McpArgumentsContext.Default.ListAsyncArguments, McpSchemas.AsyncListView, openWorld: online, ListAsyncAsync),
             .. (settings.Rerun is null ? (ToolDefinition[])[] :
             [
@@ -153,13 +153,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                     McpArgumentsContext.Default.ReproduceExceptionArguments, McpSchemas.ReproductionView, openWorld: true, ReproduceExceptionAsync) with { RunsDumpCode = true },
             ]),
             Define("get_object", "Show an object",
-                "Show one object of an open dump's heap by address: its type, size and generation, its method table, module and type token, its header (hash code, sync block, whether its finalizer is suppressed, and the thread that holds its monitor), and its fields with their offsets, values and the objects they reference, or one page of an array's elements, or a string's length. An exception object also shows its type, HRESULT, stack and inner exceptions. With retained, it also measures what the object keeps alive and the object or root that keeps it alive; the first such call walks the whole heap, which takes a while on a large dump. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings, the elements of arrays of numbers, characters and Booleans, and exception messages are withheld unless the user started the server with --include-object-contents and --include-exception-messages.",
+                "Show one object of an open dump's heap by address: its type, size and generation, its method table, module and type token, its header (hash code, sync block, whether its finalizer is suppressed, and the thread that holds its monitor), and its fields with their offsets, values and the objects they reference, or one page of an array's elements, or a string's length, and its memory layout: where its header word, method table pointer, fields, padding and an array's length and elements lie, at offsets from its address. An exception object also shows its type, HRESULT, stack and inner exceptions. With retained, it also measures what the object keeps alive and the object or root that keeps it alive; the first such call walks the whole heap, which takes a while on a large dump. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings, the elements of arrays of numbers, characters and Booleans, the layout's bytes, and exception messages are withheld unless the user started the server with --include-object-contents and --include-exception-messages.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
             Define("compare_objects", "Compare two objects",
                 "Compare two objects of an open dump's heap by address: two objects' fields matched by name, side by side with whether each holds the same bytes (a reference is equal when it is to the same object); two arrays of one type, or of references, element by element, with one page of the elements that differ; or two strings' lengths and the index where they first differ, never their text. Every field, element and character is compared; differences and notCompared count them. Objects of kinds that do not compare (a string and an array, say) give compared: none. Use it to see what sets two instances of a leaking type apart, or whether two buffers or caches hold the same data. The values of differing elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents; their indexes and counts stay.",
                 McpArgumentsContext.Default.CompareObjectsArguments, McpSchemas.ObjectComparisonView, openWorld: online, CompareObjectsAsync),
             Define("get_stack", "Show a thread's stack",
-                "Show one thread's stack by its managed thread ID or its OS thread ID, innermost frame first, with the thread's row of the thread table: each frame's method (name, signature, module, metadata token, method descriptor), stack pointer, IL offset and source line, and the objects the frame keeps alive with the stack slot or register that holds each. On x64 Windows and Linux dumps also the native frames between them, each by module, offset and the exported function that holds it, with how it was found and why unwinding stopped where it did. Source lines come from the modules' portable PDBs, where the dump's modules were built, next to them, embedded, or in the symbol cache; a frame without one says why. Thread IDs come from list_threads, list_locks and findings; OS thread IDs also from native debuggers and crash reports, and an OS thread the runtime does not know has only native frames, on platforms where those are read. Source files are reduced to their names unless the user started the server with --include-paths. Paged.",
+                "Show one thread's stack by its managed thread ID or its OS thread ID, innermost frame first, with the thread's row of the thread table: each frame's method (name, signature, module, metadata token, method descriptor), stack pointer, IL offset and source line, and the objects the frame keeps alive with the stack slot or register that holds each. On x64 Windows and Linux dumps also the native frames between them, each by module, offset and the function that holds it, named from the module's symbol table, debug file, PDB or exports (symbolFrom says which), with how it was found and why unwinding stopped where it did. Source lines come from the modules' portable PDBs, where the dump's modules were built, next to them, embedded, or in the symbol cache; a frame without one says why. Thread IDs come from list_threads, list_locks and findings; OS thread IDs also from native debuggers and crash reports, and an OS thread the runtime does not know has only native frames, on platforms where those are read. Source files are reduced to their names unless the user started the server with --include-paths. Paged.",
                 McpArgumentsContext.Default.GetStackArguments, McpSchemas.StackView, openWorld: online, GetStackAsync),
             Define("get_method", "Show a method's IL and native code",
                 "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked; with list=native, its x64 or x86 instructions instead of the IL, each call or jump out of the method with the method or JIT helper it reaches, also through a precode or call counting stub. Instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
@@ -378,9 +378,23 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Modules, request, EngineJsonContext.Default.ModulesRequest, AnalysisJsonContext.Default.ModuleReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
+        DumpModule[] listed = [.. report.Modules.Skip(offset).Take(maxItems)];
+        IReadOnlyList<ModuleImageInfo> images = [];
+        if (arguments.Image && listed.Length > 0)
+        {
+            // Only the modules of this page: reading every module's image can take a while on a big dump.
+            var imageRequest = new ModulesRequest { ImageBases = [.. listed.Select(m => m.ImageBase)], Image = true };
+            images = (await _dumps.UseAnyAsync(
+                arguments.Handle,
+                (_, engine, budget) => engine.RequestAsync(EngineProtocol.Modules, imageRequest, EngineJsonContext.Default.ModulesRequest, AnalysisJsonContext.Default.ModuleReport, null, budget.Token),
+                cancellationToken).ConfigureAwait(false)).Images;
+        }
+
+        // Native libraries follow the PE modules, so one cursor walks both lists.
+        NativeLibrary[] native = [.. report.NativeLibraries.Skip(Math.Max(0, offset - report.Modules.Count)).Take(maxItems - listed.Length)];
         var redactor = Redactor();
-        DumpModule[] page = [.. report.Modules.Skip(offset).Take(maxItems).Select(redactor.Module)];
-        Page position = Paging.PageOf(report.Modules.Count, offset, page.Length, query);
+        DumpModule[] page = [.. listed.Select(redactor.Module)];
+        Page position = Paging.PageOf(report.Modules.Count + report.NativeLibraries.Count, offset, page.Length + native.Length, query);
         var document = new ModuleList
         {
             SchemaVersion = report.SchemaVersion,
@@ -388,9 +402,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             Modules = page,
             ModulesWithoutImage = report.ModulesWithoutImage,
+            Images = [.. images.Select(redactor.Image)],
+            NativeLibraries = [.. native.Select(redactor.Library)],
             Redactions = redactor.Redactions,
             Next = position.NextCursor is { } cursor
-                ? [Next("list_modules", arguments.Handle, "More modules follow.", ("cursor", cursor), ("maxItems", arguments.MaxItems), ("nameContains", arguments.NameContains))]
+                ? [Next("list_modules", arguments.Handle, "More modules follow.", ("cursor", cursor), ("maxItems", arguments.MaxItems), ("nameContains", arguments.NameContains), ("image", arguments.Image ? true : null))]
                 : [],
         };
         return Success(document, McpJsonContext.Default.ModuleList, redactor);
@@ -1296,7 +1312,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             throw new ArgumentException($"address must be {ObjectReport.AddressFormat}.");
         }
 
-        string query = $"list_async\n{arguments.Handle}\n{arguments.Method}\n{arguments.Address}\n{arguments.IncludeTaskOnlyChains}\n{arguments.GarbageOnly}";
+        if (arguments.Wait == AsyncWaitVerdict.Unknown)
+        {
+            throw new ArgumentException($"wait must name a verdict: {string.Join(", ", Enum.GetValues<AsyncWaitVerdict>().Where(v => v != AsyncWaitVerdict.Unknown).Select(AnalysisJsonContext.Wire))}.");
+        }
+
+        string query = $"list_async\n{arguments.Handle}\n{arguments.Method}\n{arguments.Address}\n{arguments.IncludeTaskOnlyChains}\n{arguments.GarbageOnly}\n{arguments.Wait}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new AsyncOptions
         {
@@ -1304,6 +1325,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Address = arguments.Address,
             IncludeTaskOnlyChains = arguments.IncludeTaskOnlyChains,
             GarbageOnly = arguments.GarbageOnly,
+            Wait = arguments.Wait,
             Skip = offset,
             Top = arguments.MaxItems,
             MaxFrames = arguments.MaxFrames,
@@ -1330,13 +1352,23 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position.NextCursor is { } cursor
-                    ? [Next("list_async", arguments.Handle, "More chains follow.", ("method", arguments.Method), ("address", arguments.Address), ("includeTaskOnlyChains", arguments.IncludeTaskOnlyChains), ("garbageOnly", arguments.GarbageOnly), ("cursor", cursor), ("maxItems", arguments.MaxItems), ("maxFrames", arguments.MaxFrames))]
+                    ? [Next("list_async", arguments.Handle, "More chains follow.", ("method", arguments.Method), ("address", arguments.Address), ("includeTaskOnlyChains", arguments.IncludeTaskOnlyChains), ("garbageOnly", arguments.GarbageOnly), ("wait", arguments.Wait is { } wait ? AnalysisJsonContext.Wire(wait) : null), ("cursor", cursor), ("maxItems", arguments.MaxItems), ("maxFrames", arguments.MaxFrames))]
+                    : Array.Empty<NextCall>(),
+                .. arguments.Wait is null && GravestWait(report.Methods) is { } gravest
+                    ? [Next("list_async", arguments.Handle, "See the chains of the calls that may wait forever, the gravest first.", ("wait", AnalysisJsonContext.Wire(gravest)))]
                     : Array.Empty<NextCall>(),
                 .. page is [{ Frames: [var first, ..] }, ..] ? [Next("find_roots", arguments.Handle, "See what keeps the first chain's first task alive.", ("address", first.Address))] : Array.Empty<NextCall>(),
             ],
         };
         return Success(document, McpJsonContext.Default.AsyncListView, redactor);
     }
+
+    // The gravest verdict of a call that may wait forever, if any call has one.
+    private static AsyncWaitVerdict? GravestWait(IReadOnlyList<AsyncMethodGroup> methods) =>
+        methods.Any(static m => m.Waits?.Hung > 0) ? AsyncWaitVerdict.Hung
+        : methods.Any(static m => m.Waits?.UnheldLock > 0) ? AsyncWaitVerdict.UnheldLock
+        : methods.Any(static m => m.Waits?.OnlyStaticFields > 0) ? AsyncWaitVerdict.OnlyStaticFields
+        : null;
 
     // The part of a type name that a near miss most likely shares: "List" of "System.Collections.Generic.List<Shop.Item>".
     private static string ShortName(string type)
@@ -1398,6 +1430,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             Elements = elements,
             Text = redactor.Text(report.Text),
+            Layout = redactor.Layout(report.Layout),
             Redactions = redactor.Redactions,
             Next =
             [
@@ -1528,7 +1561,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string address = AddressOf(arguments.Address);
         int maxItems = arguments.MaxItems;
         bool native = arguments.List == MethodList.Native;
-        string query = $"get_method\n{arguments.Handle}\n{address}\n{(native ? "native" : "il")}";
+        bool moduleList = arguments.List == MethodList.ModuleIL;
+        string query = $"get_method\n{arguments.Handle}\n{address}\n{arguments.List}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new MethodRequest { Address = address };
         MethodReport report = await _dumps.UseAnyAsync(
@@ -1540,8 +1574,26 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string? ilNote = report.IL is null ? report.ILNote : "Ask with list il for the IL.";
         MethodDisassembly? disassembly = null;
         string? disassemblyNote = report.Disassembly is null ? report.DisassemblyNote : "Ask with list native for the native instructions.";
+        MethodIL? moduleIL = null;
+        string? moduleILNote = report.ModuleIL is null ? null : "Ask with list module-il for the IL the method's module defines.";
         Page? position = null;
-        if (!native && report.IL is { } fullIL)
+        if (moduleList)
+        {
+            if (report.ModuleIL is { } fullModuleIL)
+            {
+                ILInstruction[] page = [.. fullModuleIL.Instructions.Skip(offset).Take(maxItems)];
+                position = Paging.PageOf(fullModuleIL.Instructions.Count, offset, page.Length, query);
+                moduleIL = fullModuleIL with { Instructions = redactor.Instructions(page) };
+                moduleILNote = null;
+            }
+            else
+            {
+                moduleILNote = report.IL is { Origin: MethodILOrigin.Profiler or MethodILOrigin.Rejit, OriginNote: { } why } ? why
+                    : report.IL is null ? report.ILNote
+                    : "The runtime compiles the method from the IL its module defines, which list il returns.";
+            }
+        }
+        else if (!native && report.IL is { } fullIL)
         {
             ILInstruction[] page = [.. fullIL.Instructions.Skip(offset).Take(maxItems)];
             position = Paging.PageOf(fullIL.Instructions.Count, offset, page.Length, query);
@@ -1571,6 +1623,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             IL = il,
             ILNote = ilNote,
+            ModuleIL = moduleIL,
+            ModuleILNote = moduleILNote,
+            ILCheck = report.ILCheck,
+            ILCheckNote = report.ILCheckNote,
             ILToNative = report.ILToNative,
             ILToNativeNote = report.ILToNativeNote,
             Disassembly = disassembly,
@@ -1584,6 +1640,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Redactions = redactor.Redactions,
             Next = position?.NextCursor is not { } cursor ? []
                 : native ? [Next("get_method", arguments.Handle, "More native instructions follow.", ("address", address), ("list", "native"), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
+                : moduleList ? [Next("get_method", arguments.Handle, "More IL instructions of the module follow.", ("address", address), ("list", "module-il"), ("cursor", cursor), ("maxItems", arguments.MaxItems))]
                 : [Next("get_method", arguments.Handle, "More IL instructions follow.", ("address", address), ("cursor", cursor), ("maxItems", arguments.MaxItems))],
         };
         return Success(document, McpJsonContext.Default.MethodView, redactor);
@@ -1874,6 +1931,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Totals = report.Totals,
             ProcessCounters = report.ProcessCounters,
             Categories = report.Categories,
+            NativeShare = report.NativeShare,
             Redactions = redactor.Redactions,
             Next = LargestCost(report) switch
             {
@@ -1895,7 +1953,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     /// </summary>
     private static MemoryCategory? LargestCost(MemoryReport report) =>
         report.Status == AnalysisStatus.Complete
-            ? report.Categories.MaxBy(c => (c.Category == MemoryCategory.NativeUnclaimed && report.Source != MemoryMapKind.MinidumpMemoryInfo ? c.WrittenBytes : c.Bytes) ?? 0)?.Category
+            ? report.Categories.MaxBy(c => (c.Category == MemoryCategory.NativeUnclaimed ? report.NativeShare?.NativeBytes : c.Bytes) ?? 0)?.Category
             : null;
 
     private async Task<ToolResult> GetRetainedAsync(GetRetainedArguments arguments, ToolCall call, CancellationToken cancellationToken)
@@ -2130,6 +2188,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             RuleIds = request.Rules?.Select(r => r.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal),
             MaxCost = request.MaxCost,
             TimeLimit = budget.Remaining,
+            StatedTimeLimit = budget.Limit,
         };
         // One notification per rule, out of every rule the analysis reports on; the one that completes the rules of a
         // cost adds the verdict so far, since the stack rules end in seconds and the heap rules can take minutes.

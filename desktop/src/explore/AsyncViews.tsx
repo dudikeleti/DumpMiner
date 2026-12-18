@@ -3,7 +3,8 @@ import { useExpert } from '../app/expert';
 import type { AsyncChain, AsyncReport, QueuedTimer, QueuedWorkItem, ThreadPoolReport, TimerReport } from '../host/protocol';
 import { Breakable } from '../report/Breakable';
 import { Sos } from '../report/Evidence';
-import { count, plural, shortName } from '../report/format';
+import { count, plural } from '../report/format';
+import { MemberName, TypeName } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import {
     alike,
@@ -14,20 +15,22 @@ import {
     type AwaitNode,
     callbackWords,
     chainGroups,
+    chainWaitWords,
     firesWords,
     frameWords,
     methodWords,
     poolSummary,
     TIMER_KIND,
     timersSummary,
+    waitCountsWords,
     WORK_ITEM_KIND,
 } from './async-words';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { Segmented } from './graphs/ViewSwitch';
 import { Pager } from './HeapParts';
-import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
-import { codePlace, runtimeTypePlace, threadsListPlace, type ThreadsList } from './places';
+import { MethodTableLink, ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
+import { codePlace, threadsListPlace, type ThreadsList } from './places';
 
 type Callback = NonNullable<QueuedWorkItem['callback']>;
 type ObjectRef = NonNullable<QueuedWorkItem['target']>;
@@ -300,7 +303,9 @@ function ThreadPool({ report }: { report: ThreadPoolReport }) {
                                                 )}
                                             </>
                                         ) : (
-                                            <ObjectLink address={item.address}>{shortName(item.type ?? item.address)}</ObjectLink>
+                                            <ObjectLink address={item.address}>
+                                                <TypeName type={item.type ?? item.address} />
+                                            </ObjectLink>
                                         )}
                                     </th>
                                     <td>
@@ -667,8 +672,8 @@ function AsyncView({ skip }: { skip: number }) {
                 label="Chains to list"
                 value={tasks ? 'all' : 'methods'}
                 options={[
-                    ['methods', 'With an async method'],
-                    ['all', 'Also tasks alone'],
+                    ['methods', 'Those through an async method'],
+                    ['all', 'Also tasks no async method awaits'],
                 ]}
                 onChange={(chosen) => {
                     setTasks(chosen === 'all');
@@ -680,7 +685,16 @@ function AsyncView({ skip }: { skip: number }) {
             <Answered answer={answer} query={query} doing="Following the tasks on the heap: this walks the heap">
                 {(report) => <Async report={report} onTurn={turn} />}
             </Answered>
-            {expert && <Sos commands={[tasks ? 'dumpasync --tasks' : 'dumpasync', 'dumpasync --stats']} />}
+            {expert && (
+                <Sos
+                    commands={['dumpasync --tasks', 'dumpasync --stats']}
+                    {...(tasks
+                        ? {}
+                        : {
+                              note: 'The STACK numbers are those of dumpasync --tasks, which also lists the chains of tasks alone. dumpasync without --tasks leaves them out, so its numbers differ.',
+                          })}
+                />
+            )}
         </section>
     );
 }
@@ -688,6 +702,7 @@ function AsyncView({ skip }: { skip: number }) {
 function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number) => void }) {
     const expert = useExpert();
     const { chains, counts } = report;
+    const judged = report.methods.some((m) => m.waits !== null);
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -714,9 +729,11 @@ function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number)
                 </dl>
             )}
             {report.methods.length > 0 && (
-                <div className="table-wrap">
+                <div className="table-wrap" role="region" aria-labelledby="async-methods" tabIndex={0}>
                     <table className="changes explore-table async-methods">
-                        <caption className="small mute">The async methods with calls in progress, most first</caption>
+                        <caption id="async-methods" className="small mute">
+                            The async methods with calls in progress, most first
+                        </caption>
                         <thead>
                             <tr>
                                 <th scope="col" className="num">
@@ -727,6 +744,7 @@ function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number)
                                     Still referenced
                                 </th>
                                 {expert && <th scope="col">States</th>}
+                                {judged && <th scope="col">Can the calls go on</th>}
                             </tr>
                         </thead>
                         <tbody>
@@ -738,12 +756,13 @@ function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number)
                                             <TypeLink type={method.stateMachineType} full />
                                         ) : (
                                             <span className="mono">
-                                                <Breakable text={shortName(method.method)} />
+                                                <MemberName name={method.method} />
                                             </span>
                                         )}
                                     </th>
                                     <td className="num">{count(method.live)}</td>
                                     {expert && <td className="mono">{method.states.map((s) => `${String(s.state)}: ${count(s.count)}`).join(', ')}</td>}
+                                    {judged && <td>{method.waits === null ? '' : waitCountsWords(method.waits)}</td>}
                                 </tr>
                             ))}
                         </tbody>
@@ -779,12 +798,15 @@ function ChainGroups({ chains }: { chains: readonly AsyncChain[] }) {
                 }
 
                 const roots = same.flatMap((c) => awaitTree(c.frames));
+                // How deep the chain goes, not how many calls it holds: twenty calls that await one task are two links.
+                const links = Math.max(0, ...first.frames.map((f) => f.depth)) + 1;
                 return (
                     <li key={signature} className="async-chain" data-chains={same.map((c) => c.number).join(' ')}>
                         <p>
-                            <b>{same.length === 1 ? `Chain ${String(first.number)}` : `${String(same.length)} chains alike`}</b>{' '}
+                            <b>{same.length === 1 ? 'A chain of awaits' : `${String(same.length)} chains alike`}</b>{' '}
                             <span className="small mute">
-                                ({plural(first.frameCount, 'frame')}
+                                ({first.frames.length < first.frameCount ? 'at least ' : ''}
+                                {plural(links, 'link')}
                                 {same.length === 1 ? '' : ' each'})
                             </span>
                         </p>
@@ -794,8 +816,9 @@ function ChainGroups({ chains }: { chains: readonly AsyncChain[] }) {
                             awaits={first.frames.some((f) => f.kind === 'state-machine' || f.kind === 'runtime-async')}
                         />
                         {first.frames.length < first.frameCount && (
-                            <p className="small mute">and {plural(first.frameCount - first.frames.length, 'more frame')}.</p>
+                            <p className="small mute">and {plural(first.frameCount - first.frames.length, 'more entry', 'more entries')} not listed.</p>
                         )}
+                        {first.wait !== null && <p>{chainWaitWords(first.wait)}</p>}
                         <p className="small mute">{same.length === 1 ? rootWords(first) : rootedWords(same)}</p>
                     </li>
                 );
@@ -882,6 +905,8 @@ function ExpertChains({ chains }: { chains: readonly AsyncChain[] }) {
                 <caption className="small mute">
                     STACK {chain.number} · {plural(chain.frameCount, 'frame')} ·{' '}
                     {chain.rooted ? (chain.root === null ? 'rooted' : `rooted by ${chain.root.name}`) : 'garbage'}
+                    {chain.wait !== null &&
+                        ` · ${chain.wait.kind} ${chain.wait.verdict}${chain.wait.reachedFrom === null ? '' : ` from ${chain.wait.reachedFrom.name}`}${chain.wait.field === null ? '' : ` (${chain.wait.field})`}`}
                 </caption>
                 <thead>
                     <tr>
@@ -906,9 +931,7 @@ function ExpertChains({ chains }: { chains: readonly AsyncChain[] }) {
                                 <ObjectLink address={frame.address} />
                             </th>
                             <td>
-                                <PlaceLink to={runtimeTypePlace(frame.methodTable)} mono>
-                                    {frame.methodTable}
-                                </PlaceLink>
+                                <MethodTableLink methodTable={frame.methodTable} />
                             </td>
                             <td className="num mono">{frame.state ?? ''}</td>
                             <td>
@@ -923,7 +946,13 @@ function ExpertChains({ chains }: { chains: readonly AsyncChain[] }) {
                                 {frame.suspendedMethods !== null && <span className="small"> {plural(frame.suspendedMethods, 'suspended method')}</span>}
                             </td>
                             <td className="mono small">
-                                {[frame.status, frame.stateFlags === null ? null : `0x${frame.stateFlags.toString(16)}`, ...frame.flags, frame.otherFlags]
+                                {[
+                                    frame.status,
+                                    frame.stateFlags === null ? null : `0x${frame.stateFlags.toString(16)}`,
+                                    ...frame.flags,
+                                    frame.otherFlags,
+                                    frame.wait,
+                                ]
                                     .filter((word): word is string => word !== null)
                                     .map((word, i) => (
                                         <Fragment key={`${String(i)} ${word}`}>
@@ -935,7 +964,8 @@ function ExpertChains({ chains }: { chains: readonly AsyncChain[] }) {
                             <td>
                                 {frame.awaiter !== null && (
                                     <span className="mono small">
-                                        {frame.awaiter.field} {frame.awaiter.address} {frame.awaiter.methodTable} <Breakable text={frame.awaiter.type} />
+                                        {frame.awaiter.field} {frame.awaiter.address} <MethodTableLink methodTable={frame.awaiter.methodTable} />{' '}
+                                        <Breakable text={frame.awaiter.type} />
                                     </span>
                                 )}
                                 {frame.awaits !== null && (

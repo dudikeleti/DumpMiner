@@ -9,6 +9,7 @@ distributed and are not listed.
 | Microsoft.Diagnostics.Runtime (ClrMD) | 4.2.751201 | MIT | .NET Foundation and Contributors | https://github.com/microsoft/clrmd |
 | ICSharpCode.Decompiler | 11.3.0.10298 | MIT | AlphaSierraPapa for the SharpDevelop Team | https://github.com/icsharpcode/ILSpy |
 | Iced | 1.22.0 | MIT | iced project and contributors | https://github.com/icedland/iced |
+| Microsoft.ILVerification | 11.0.1 | MIT | Microsoft Corporation | https://github.com/dotnet/runtime |
 | Microsoft.Diagnostics.NETCore.Client | 0.2.750501 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/diagnostics |
 | System.CommandLine | 3.0.1 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/command-line-api |
 | Microsoft.Bcl.AsyncInterfaces | 10.0.3 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/dotnet |
@@ -34,6 +35,12 @@ authenticate to private symbol servers.
 
 Iced decodes and formats the x64 native code of methods for `dumpminer method`;
 ICSharpCode.Decompiler turns a module of the dump back into C# for `dumpminer decompile`.
+Microsoft.ILVerification (ILVerify) checks the evaluation stack and the types of
+a method's IL for `dumpminer method` and rule DM0014. DumpMiner's checks of how
+exception clauses lie and nest are adapted from ILVerify's source in
+dotnet/runtime, and its reading of the metadata the runtime changed follows the
+runtime's documented data contracts (`docs/design/datacontracts` in
+dotnet/runtime); both are MIT, .NET Foundation and Contributors.
 
 Microsoft.Extensions.AI, OpenAI and OllamaSharp are used by `dumpminer explain`
 to talk to a language model; System.Numerics.Tensors is a dependency of

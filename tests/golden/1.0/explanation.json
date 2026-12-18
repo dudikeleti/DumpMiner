@@ -144,11 +144,13 @@
           "arguments": [
             {
               "text": "4 and 5",
-              "evidenceId": "E1"
+              "evidenceId": "E1",
+              "exactText": null
             },
             {
               "text": "Shop.Account",
-              "evidenceId": "E2"
+              "evidenceId": "E2",
+              "exactText": null
             }
           ]
         },
@@ -199,7 +201,8 @@
           "arguments": [
             {
               "text": "Shop.Cache",
-              "evidenceId": null
+              "evidenceId": null,
+              "exactText": null
             }
           ]
         },
@@ -333,7 +336,9 @@
         "name": "retained-bytes",
         "value": 67108864,
         "unit": "bytes",
-        "objects": null
+        "exactTitle": null,
+        "objects": null,
+        "allocations": null
       },
       "E5": {
         "kind": "gc-state",
@@ -395,7 +400,8 @@
             "frameCountIsLowerBound": false,
             "innerException": null
           }
-        }
+        },
+        "caughtBy": null
       },
       "E7": {
         "kind": "activity",
@@ -420,6 +426,7 @@
         "helpUri": "https://example.com/rules/DM9001",
         "outcome": "found",
         "message": null,
+        "exactMessage": null,
         "reasonCode": null,
         "findingIds": [
           "F1"
@@ -435,6 +442,7 @@
         "helpUri": "https://example.com/rules/DM9002",
         "outcome": "found",
         "message": null,
+        "exactMessage": null,
         "reasonCode": null,
         "findingIds": [
           "F2"
@@ -450,6 +458,7 @@
         "helpUri": "https://example.com/rules/DM9003",
         "outcome": "ruled-out",
         "message": "The finalizer thread is idle.",
+        "exactMessage": null,
         "reasonCode": null,
         "findingIds": [],
         "evidenceIds": [
@@ -470,6 +479,7 @@
         "helpUri": "https://example.com/rules/DM9004",
         "outcome": "not-applicable",
         "message": "The process has no cache type.",
+        "exactMessage": null,
         "reasonCode": null,
         "findingIds": [],
         "evidenceIds": [],
@@ -483,6 +493,7 @@
         "helpUri": "https://example.com/rules/DM9005",
         "outcome": "failed",
         "message": "InvalidOperationException: the stack could not be read.",
+        "exactMessage": null,
         "reasonCode": null,
         "findingIds": [],
         "evidenceIds": [],
@@ -496,6 +507,7 @@
         "helpUri": "https://example.com/rules/DM9006",
         "outcome": "skipped",
         "message": "Excluded by the cost limit.",
+        "exactMessage": null,
         "reasonCode": "cost-limit",
         "findingIds": [],
         "evidenceIds": [],
@@ -509,6 +521,7 @@
         "helpUri": "https://example.com/rules/DM9007",
         "outcome": "cancelled",
         "message": "The analysis was cancelled.",
+        "exactMessage": null,
         "reasonCode": null,
         "findingIds": [],
         "evidenceIds": [],
@@ -522,6 +535,7 @@
         "helpUri": "https://example.com/rules/DM9008",
         "outcome": "inconclusive",
         "message": "The dump lacks the contents of some objects.",
+        "exactMessage": null,
         "reasonCode": "heap-contents-partial",
         "findingIds": [],
         "evidenceIds": [],

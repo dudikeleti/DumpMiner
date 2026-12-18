@@ -146,7 +146,7 @@ public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposab
             try
             {
                 EngineClient engine = dump.EngineOf(second) is { HasEnded: false } running ? running : await StartAgainAsync(dump, second, limit.Token).ConfigureAwait(false);
-                T result = await action(dump, engine, new CallBudget(settings.CallTimeLimit - TimeProvider.System.GetElapsedTime(started), limit.Token)).ConfigureAwait(false);
+                T result = await action(dump, engine, new CallBudget(settings.CallTimeLimit - TimeProvider.System.GetElapsedTime(started), settings.CallTimeLimit, limit.Token)).ConfigureAwait(false);
 
                 // Closing ends the engine, and an analysis then reports its rules as stopped instead of failing.
                 return dump.IsClosed ? throw UnknownHandle(dump.Handle, closedWhileRunning: true) : result;
@@ -556,5 +556,6 @@ public sealed class RegisteredDump(string handle, string path, OpenRequest reque
 
 /// <summary>What a request on an open dump may spend: <see cref="Token"/> ends at the call time limit, and <see cref="Remaining"/> is the time left when the request started.</summary>
 /// <param name="Remaining">The part of the call time limit left when the request started.</param>
+/// <param name="Limit">The call time limit, as it was set.</param>
 /// <param name="Token">Cancelled at the call time limit, or when the caller cancels.</param>
-public readonly record struct CallBudget(TimeSpan Remaining, CancellationToken Token);
+public readonly record struct CallBudget(TimeSpan Remaining, TimeSpan Limit, CancellationToken Token);

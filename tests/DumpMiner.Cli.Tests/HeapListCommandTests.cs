@@ -63,7 +63,7 @@ public sealed class HeapListCommandTests
         Assert.Equal(report.Ready + report.Registered, report.Objects!.Total);
         Assert.Equal(report.Types.Sum(t => t.Bytes), report.Objects.Items.Sum(o => o.Size));
 
-        // The queued objects come first, as the finalizer thread takes them.
+        // The queued objects come first, in the order the queue stores them.
         Assert.Equal(report.Objects.Items.OrderByDescending(o => o.Ready), report.Objects.Items);
         Assert.Equal(report.Objects.Items.Where(o => o.Ready), ready.Objects!.Items);
         Assert.Equal(report.Ready, ready.Objects.Total);

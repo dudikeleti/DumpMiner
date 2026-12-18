@@ -94,7 +94,9 @@
       "name": "retained-bytes",
       "value": 67108864,
       "unit": "bytes",
-      "objects": null
+      "exactTitle": null,
+      "objects": null,
+      "allocations": null
     },
     "E5": {
       "kind": "gc-state",
@@ -150,7 +152,8 @@
           "frameCountIsLowerBound": false,
           "innerException": null
         }
-      }
+      },
+      "caughtBy": null
     },
     "E7": {
       "kind": "activity",
@@ -179,6 +182,16 @@
           "awaits": {
             "address": "0x7f8000",
             "type": "System.Threading.Tasks.Task<System.Int32>"
+          },
+          "waitsAt": {
+            "state": 0,
+            "ilOffset": 42,
+            "source": {
+              "file": "Checkout.cs",
+              "line": 41,
+              "column": 13
+            },
+            "sourceNote": null
           }
         },
         {
@@ -189,7 +202,8 @@
           "awaits": {
             "address": "0x7f8000",
             "type": "System.Threading.Tasks.Task<System.Int32>"
-          }
+          },
+          "waitsAt": null
         }
       ]
     }

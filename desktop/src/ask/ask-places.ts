@@ -1,5 +1,5 @@
 import type { Investigation, InvestigationPlace } from '../host/protocol';
-import { shortName } from '../report/format';
+import { csharpNames, type Names } from '../report/format';
 import { objectPlace, threadPlace, typePlace, type Place } from '../explore/places';
 
 export type Statement = Investigation['statements'][number];
@@ -27,7 +27,7 @@ export function askPlace(place: Place): InvestigationPlace | null {
 }
 
 /** A place a question is about, in words; null is the whole dump. A finding is named by its check's title where `titleOf` knows it. */
-export function placeWords(place: InvestigationPlace | null, titleOf?: (findingId: string) => string | undefined): string {
+export function placeWords(place: InvestigationPlace | null, names: Names = csharpNames, titleOf?: (findingId: string) => string | undefined): string {
     if (place === null) {
         return 'the whole dump';
     }
@@ -36,7 +36,7 @@ export function placeWords(place: InvestigationPlace | null, titleOf?: (findingI
         case 'object':
             return `the object at ${place.value}`;
         case 'type':
-            return `the ${shortName(place.value)} objects`;
+            return `the ${names.type(place.value)} objects`;
         case 'thread':
             return `thread ${place.value}`;
         case 'module':
@@ -152,7 +152,7 @@ export function splitMentions(text: string, mentions: readonly Mention[] | null)
 const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
 
 /** What a tool call reads, in words, as the steps of an answer show it. */
-export function stepWords(tool: string, args: Readonly<Record<string, unknown>>): string {
+export function stepWords(tool: string, args: Readonly<Record<string, unknown>>, names: Names = csharpNames): string {
     switch (tool) {
         case 'analyze_dump':
             return 'Read the analysis';
@@ -168,7 +168,7 @@ export function stepWords(tool: string, args: Readonly<Record<string, unknown>>)
             return 'Count the heap’s objects by type';
         case 'list_objects':
             return text(args.type) !== null
-                ? `List the ${shortName(String(args.type))} objects`
+                ? `List the ${names.type(String(args.type))} objects`
                 : text(args.methodTable) !== null
                   ? `List the objects of method table ${String(args.methodTable)}`
                   : 'List objects';
@@ -196,12 +196,18 @@ export function stepWords(tool: string, args: Readonly<Record<string, unknown>>)
             return 'Count the duplicate strings';
         case 'list_sync_blocks':
             return 'List the sync block table';
+        case 'list_async':
+            return text(args.method) !== null ? `List the async calls of ${names.member(String(args.method))}` : 'List the chains of async calls';
+        case 'get_threadpool':
+            return 'Read the thread pool and its queued work';
+        case 'list_timers':
+            return 'List the timers';
         case 'verify_heap':
             return 'Check the heap for corruption';
         case 'get_out_of_memory':
             return 'Read the allocations that failed for lack of memory';
         case 'get_metadata':
-            return text(args.target) === null ? 'Read metadata' : `Read the metadata of ${shortName(String(args.target))}`;
+            return text(args.target) === null ? 'Read metadata' : `Read the metadata of ${String(args.target)}`;
         case 'get_method':
             return `Read the IL of the method at ${text(args.address) ?? '?'}`;
         case 'decompile':

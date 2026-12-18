@@ -138,7 +138,10 @@ public sealed record EvidenceList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
-/// <summary>Result of <c>list_modules</c>: one page of the dump's PE modules, by address.</summary>
+/// <summary>
+/// Result of <c>list_modules</c>: one page of the dump's modules, the PE modules by address and then the native
+/// libraries that are not PE files, by address.
+/// </summary>
 public sealed record ModuleList
 {
     /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
@@ -155,6 +158,15 @@ public sealed record ModuleList
 
     /// <summary>Names of modules the runtime lists without a PE image in memory, such as those emitted at run time.</summary>
     public required IReadOnlyList<string> ModulesWithoutImage { get; init; }
+
+    /// <summary>What the files of the modules on this page say about themselves; empty unless asked for with <c>image</c>.</summary>
+    public IReadOnlyList<ModuleImageInfo> Images { get; init; } = [];
+
+    /// <summary>
+    /// The native libraries on this page that are not PE files: Linux's ELF files and macOS's Mach-O images. They
+    /// follow the PE modules, so the page counts both; <c>image</c> and <c>extract_modules</c> do not read them.
+    /// </summary>
+    public IReadOnlyList<NativeLibrary> NativeLibraries { get; init; } = [];
 
     /// <summary>What was left out of this result to protect personal data.</summary>
     public required Redactions Redactions { get; init; }
@@ -616,8 +628,8 @@ public sealed record FinalizerQueueView
     public required IReadOnlyList<FinalizableType>? Types { get; init; }
 
     /// <summary>
-    /// The objects on this page, those queued first, in the order the finalizer thread takes them; null when types were
-    /// asked for.
+    /// The objects on this page, those queued first, in the order the runtime's queue stores them (the finalizer thread
+    /// takes the last one first, and those with a critical finalizer after all others); null when types were asked for.
     /// </summary>
     public required IReadOnlyList<FinalizableObject>? Objects { get; init; }
 
@@ -1039,13 +1051,28 @@ public sealed record MethodView
     public required Page? Page { get; init; }
 
     /// <summary>
-    /// The method's IL with the instructions of this page; null when the call asked for the native instructions, or the IL
-    /// was not read, with <see cref="ILNote"/> saying which.
+    /// The IL the runtime compiles the method from, with the instructions of this page; null when the call asked for other
+    /// instructions, or the IL was not read, with <see cref="ILNote"/> saying which.
     /// </summary>
     public required MethodIL? IL { get; init; }
 
     /// <summary>Why <see cref="IL"/> is null; null when it is not.</summary>
     public required string? ILNote { get; init; }
+
+    /// <summary>
+    /// The IL the method's module defines, with the instructions of this page, when a profiler gave the method other IL and
+    /// the call asked for it; null otherwise, with <see cref="ModuleILNote"/> saying how to ask when there is one.
+    /// </summary>
+    public required MethodIL? ModuleIL { get; init; }
+
+    /// <summary>Why <see cref="ModuleIL"/> is null although the module's IL differs, or why there is none to list; null otherwise.</summary>
+    public required string? ModuleILNote { get; init; }
+
+    /// <summary>What a check of the IL the runtime compiles the method from found; null, with <see cref="ILCheckNote"/> saying why, when it was not checked.</summary>
+    public required ILCheck? ILCheck { get; init; }
+
+    /// <summary>Why <see cref="ILCheck"/> is null; null when it is not.</summary>
+    public required string? ILCheckNote { get; init; }
 
     /// <summary>Which native code each IL offset became, from the runtime's debug information.</summary>
     public required IReadOnlyList<ILToNative> ILToNative { get; init; }
@@ -1248,6 +1275,12 @@ public sealed record ObjectView
 
     /// <summary>The text of a string; null for any other object.</summary>
     public required StringText? Text { get; init; }
+
+    /// <summary>
+    /// Where each part of the object lies in memory, from the header slot in front of it, as <c>dumpminer object --json</c>
+    /// gives it; its bytes withheld unless the server includes object contents. Null when the object was not read.
+    /// </summary>
+    public required ObjectLayout? Layout { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
@@ -1559,6 +1592,12 @@ public sealed record MemoryView
     /// every category's children add up to it, when the result is complete.
     /// </summary>
     public required IReadOnlyList<MemoryCategoryNode> Categories { get; init; }
+
+    /// <summary>
+    /// The native memory that nothing accounts for as a share of the process's private memory, as DM0200 measures both;
+    /// null when the result is partial. It differs from the share <c>native-unclaimed</c> takes of the committed total.
+    /// </summary>
+    public required NativeShare? NativeShare { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }

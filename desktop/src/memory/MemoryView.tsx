@@ -1,17 +1,19 @@
-import { useSyncExternalStore } from 'react';
-import { Breakable } from '../report/Breakable';
+import { Fragment, useState, useSyncExternalStore } from 'react';
 import { useExpert } from '../app/expert';
 import { Button } from 'react-aria-components';
 import type { MemoryCategory, MemoryReport, Owner, RetainedReport } from '../host/protocol';
-import { bytes, count, plural, rootKind, rootName, share, shortName } from '../report/format';
+import { bytes, count, NBSP, plural, rootKind, rootName, share, type Names } from '../report/format';
+import { MemberName, TypeName, useNames } from '../report/names';
+import { useBytes } from '../explore/HeapParts';
 import { categoryLabel } from './categories';
+import { CategoryHelp, hasHelp } from './CategoryHelp';
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { CompositionBar } from '../explore/graphs/CompositionBar';
 import { bySize, slotOf } from '../explore/graphs/composition';
 import { OwnerTreemap } from '../explore/graphs/OwnerTreemap';
 import { ViewSwitch } from '../explore/graphs/ViewSwitch';
 import { reasonText } from '../report/reasons';
-import { Sos } from '../report/Evidence';
+import { Sos, THREAD_STATIC_LIVE } from '../report/Evidence';
 import type { MemoryFailure, MemorySession } from './memory-session';
 
 /** Where the dumped process's memory goes, and what keeps its .NET objects alive. */
@@ -31,7 +33,9 @@ export function MemoryView({ session }: { session: MemorySession }) {
                             : state.compositionError === null && state.retainedError === null
                               ? nothingMeasured(state.composition, state.retained)
                                   ? 'Nothing could be measured.'
-                                  : 'Measured.'
+                                  : partlyMeasured(state.composition, state.retained)
+                                    ? 'Partly measured.'
+                                    : 'Measured.'
                               : 'Part of it could not be measured.'}
                 </p>
                 {running && (
@@ -50,7 +54,27 @@ export function MemoryView({ session }: { session: MemorySession }) {
 
 /** A run that measured no part of the memory and no owner, as for a dump whose runtime could not be read. */
 function nothingMeasured(composition: MemoryReport | null, retained: RetainedReport | null): boolean {
-    return (composition === null || composition.categories.every((c) => c.bytes === null || c.bytes === 0)) && retained?.heap == null;
+    return (
+        (composition === null ||
+            (composition.categories.every((c) => c.bytes === null || c.bytes === 0) && measuredParts(composition).every((part) => part.bytes === 0))) &&
+        retained?.heap == null
+    );
+}
+
+/** A run whose reports left a part out, as on a minidump, which holds the sizes of the heap's generations but not its objects. */
+function partlyMeasured(composition: MemoryReport | null, retained: RetainedReport | null): boolean {
+    return (composition !== null && composition.status !== 'complete') || (retained !== null && retained.status !== 'complete');
+}
+
+/**
+ * The parts of the managed heap measured when the heap could not be measured whole, largest first, empty ones too: on a
+ * minidump, the size of each generation, from the runtime's own records. Only the heap has parts with a size without one.
+ */
+function measuredParts(report: MemoryReport): MemoryCategory['children'][number][] {
+    return report.categories
+        .filter((c) => c.category === 'managed-heap' && c.bytes === null)
+        .flatMap((c) => c.children.filter((part) => part.bytes !== null))
+        .sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
 }
 
 /** The reason in plain words, then the report's note, without saying the same thing twice when the note starts with it. */
@@ -74,14 +98,28 @@ function Failure({ title, failure }: { title: string; failure: MemoryFailure }) 
     );
 }
 
+/**
+ * A category that could not be measured whole, by its name, or when some of its parts were measured, as the managed heap's
+ * generations on a minidump, by what of it was not: the list above has just named those parts as measured.
+ */
+function unmeasuredLabel(category: MemoryCategory): string {
+    if (!category.children.some((part) => part.bytes !== null)) {
+        return categoryLabel(category.category);
+    }
+
+    return category.category === 'managed-heap' ? 'The objects of the managed heap' : `${categoryLabel(category.category)}, beyond the parts above`;
+}
+
 /** The process's memory by category, largest first, each with what it is made of. */
 export function Composition({ report }: { report: MemoryReport }) {
     const expert = useExpert();
+    const size = useBytes();
     // Largest first, in the order the bar draws them.
     const measured = bySize(report.categories.filter((c) => c.bytes !== null && c.bytes > 0));
     const total = report.totals.committedBytes ?? measured.reduce((sum, c) => sum + (c.bytes ?? 0), 0);
     const largest = measured[0];
     const unmeasured = report.categories.filter((c) => c.bytes === null);
+    const parts = measured.length === 0 ? measuredParts(report) : [];
     return (
         <section aria-labelledby="composition">
             <h2 id="composition">Where the memory goes</h2>
@@ -91,7 +129,8 @@ export function Composition({ report }: { report: MemoryReport }) {
                         The process had <b>{bytes(total)}</b> committed.
                     </>
                 ) : measured.length === 0 ? (
-                    <>No part of the memory could be measured.</>
+                    // With nothing measured, the status above already says so.
+                    parts.length > 0 && <>Only these parts of the managed heap could be measured:</>
                 ) : (
                     <>
                         The parts that could be measured add up to <b>{bytes(total)}</b>; the shares below are of that, not of the whole process.
@@ -104,9 +143,19 @@ export function Composition({ report }: { report: MemoryReport }) {
                     </>
                 )}
             </p>
+            {parts.length > 0 && (
+                <ul className="plain measured-parts">
+                    {parts.map((part) => (
+                        <li key={part.category}>
+                            {categoryLabel(part.category)}: {part.bytes === 0 ? 'empty' : size(part.bytes ?? 0)}
+                        </li>
+                    ))}
+                </ul>
+            )}
             {report.status !== 'complete' && (
                 <p className="small banner">
-                    <b>{measured.length === 0 ? 'Not measured' : 'Partly measured'}</b>: {why(report.reasonCode ?? report.status, report.note)}
+                    <b>{measured.length === 0 && parts.length === 0 ? 'Not measured' : 'Partly measured'}</b>:{' '}
+                    {why(report.reasonCode ?? report.status, report.note)}
                 </p>
             )}
             <CompositionBar report={report} />
@@ -119,10 +168,12 @@ export function Composition({ report }: { report: MemoryReport }) {
                         top
                         dotnetThreads={report.dump.runtimes[0]?.threads ?? null}
                         os={report.dump.os}
+                        nativeShare={report.nativeShare}
+                        privateBytes={report.totals.privateBytes}
                     />
                 ))}
             </ul>
-            {unmeasured.length > 0 && <p className="small mute">Not measured: {unmeasured.map((c) => categoryLabel(c.category)).join('; ')}.</p>}
+            {unmeasured.length > 0 && <p className="small mute">Not measured: {unmeasured.map(unmeasuredLabel).join('; ')}.</p>}
             {expert && <StoredComposition report={report} />}
         </section>
     );
@@ -138,14 +189,22 @@ const exact = (value: number | null): string => (value === null ? '–' : count(
 function StoredComposition({ report }: { report: MemoryReport }) {
     const rows = report.categories.flatMap((category) => [{ category, part: false }, ...category.children.map((child) => ({ category: child, part: true }))]);
     const { totals, processCounters } = report;
+    const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+    const toggle = (category: string) => setOpen((now) => (now.has(category) ? new Set([...now].filter((c) => c !== category)) : new Set([...now, category])));
     return (
         <div className="stored-composition">
             <h3 className="small">As the report stores it</h3>
             <p className="small">
-                Read from the dump&apos;s <span className="mono">{report.source}</span>: committed {exact(totals.committedBytes)} bytes, private{' '}
+                Read from the dump&apos;s <span className="mono">{report.source}</span>: committed {exact(totals.committedBytes)}&nbsp;bytes, private{' '}
                 {exact(totals.privateBytes)}, reserved {exact(totals.reservedBytes)}, resident {exact(totals.residentBytes)}.
                 {processCounters !== null &&
-                    ` The process's own counters: private ${exact(processCounters.privateBytes)} bytes, working set ${exact(processCounters.workingSetBytes)}, virtual ${exact(processCounters.virtualBytes)}.`}{' '}
+                    ` The process's own counters: private ${exact(processCounters.privateBytes)}${NBSP}bytes, working set ${exact(processCounters.workingSetBytes)}, virtual ${exact(processCounters.virtualBytes)}.`}
+                {report.nativeShare !== null &&
+                    ` DM0200 counts ${exact(report.nativeShare.nativeBytes)}${NBSP}bytes of native memory, ${String(report.nativeShare.percent)}% of ${exact(report.nativeShare.privateBytes)}${NBSP}bytes of private memory${
+                        totals.privateBytes !== null && report.nativeShare.privateBytes < totals.privateBytes
+                            ? `: the private ${exact(totals.privateBytes)} less the ${exact(totals.privateBytes - report.nativeShare.privateBytes)}${NBSP}bytes of native pages that hold no data or that the dump lacks, which it leaves out of the native memory too`
+                            : ''
+                    }.`}{' '}
                 A dash is a number the report does not have.
             </p>
             <div className="table-wrap" role="region" aria-label="The categories as the report stores them" tabIndex={0}>
@@ -171,25 +230,76 @@ function StoredComposition({ report }: { report: MemoryReport }) {
                         </tr>
                     </thead>
                     <tbody>
-                        {rows.map(({ category, part }) => (
-                            <tr key={category.category} className={part ? 'part' : undefined}>
-                                <th scope="row" className="mono small">
-                                    {part && <span aria-hidden="true">└ </span>}
-                                    {category.category}
-                                </th>
-                                <td className="num mono small">{exact(category.bytes)}</td>
-                                <td className="num mono small">{exact(category.count)}</td>
-                                <td className="num mono small">{exact(category.freeBytes)}</td>
-                                <td className="num mono small">{exact(category.writtenBytes)}</td>
-                                <td className="num mono small">{exact(category.missingBytes)}</td>
-                            </tr>
-                        ))}
+                        {rows.map(({ category, part }) => {
+                            const id = category.category;
+                            const explained = open.has(id) && hasHelp(id);
+                            return (
+                                <Fragment key={id}>
+                                    <tr className={part ? 'part' : undefined}>
+                                        <th scope="row" className="small">
+                                            <span className="category-cell">
+                                                {part && <span aria-hidden="true">└</span>}
+                                                <span>
+                                                    {hasHelp(id) ? (
+                                                        <Button
+                                                            className="react-aria-Button link toggle"
+                                                            aria-expanded={explained}
+                                                            {...(explained ? { 'aria-controls': `memory-help-${id}` } : {})}
+                                                            onPress={() => toggle(id)}
+                                                        >
+                                                            <span className="twisty" aria-hidden="true">
+                                                                ▸
+                                                            </span>{' '}
+                                                            {categoryLabel(id)}
+                                                        </Button>
+                                                    ) : (
+                                                        categoryLabel(id)
+                                                    )}{' '}
+                                                    <span className="mono mute nowrap">{id}</span>
+                                                </span>
+                                            </span>
+                                        </th>
+                                        <td className="num mono small">{exact(category.bytes)}</td>
+                                        <td className="num mono small">{exact(category.count)}</td>
+                                        <td className="num mono small">{exact(category.freeBytes)}</td>
+                                        <td className="num mono small">{exact(category.writtenBytes)}</td>
+                                        <td className="num mono small">{exact(category.missingBytes)}</td>
+                                    </tr>
+                                    {explained && (
+                                        <tr className="category-explained" id={`memory-help-${id}`}>
+                                            <td colSpan={6}>
+                                                <CategoryHelp category={id} />
+                                            </td>
+                                        </tr>
+                                    )}
+                                </Fragment>
+                            );
+                        })}
                     </tbody>
                 </table>
             </div>
+            <ul className="plain small mute column-legend">
+                <li>
+                    <b>Category</b>: open a name for what it counts, how DumpMiner measured it, and where SOS and the other views show it. Each byte counts
+                    once, in the first category that claims it, in this order: the GC&apos;s memory, the runtime&apos;s heaps, thread stacks, images, mapped
+                    files; native memory nothing else accounts for is what is left.
+                </li>
+                <li>
+                    <b>Count</b>: the threads of the stacks, the modules of the images.
+                </li>
+                <li>
+                    <b>Free</b>: of the bytes of the managed heap and its parts, the free space between objects, as gcheapstat prints it.
+                </li>
+                <li>
+                    <b>Written</b>: of the native memory nothing else accounts for, the bytes in pages that hold data.
+                </li>
+                <li>
+                    <b>Missing</b>: of the same, the bytes in pages the dump lacks, which may or may not hold data.
+                </li>
+            </ul>
             <Sos
                 commands={['maddress -summary', 'eeheap -gc']}
-                note="maddress breaks the address space down by what uses it; eeheap -gc lists the GC's own heap."
+                note="maddress breaks the address space down by what uses it, and runs in WinDbg and cdb, not in dotnet-dump; eeheap -gc lists the GC's own heap."
             />
         </div>
     );
@@ -201,6 +311,8 @@ function Part({
     top = false,
     dotnetThreads = null,
     os = 'windows',
+    nativeShare = null,
+    privateBytes = null,
 }: {
     category: MemoryCategory | MemoryCategory['children'][number];
     total: number;
@@ -209,6 +321,10 @@ function Part({
     /** How many threads .NET knows, which the Report counts. */
     dotnetThreads?: number | null;
     os?: MemoryReport['dump']['os'];
+    /** The share of the private memory the Report gives native memory, where the list gives a share of the committed memory. */
+    nativeShare?: MemoryReport['nativeShare'];
+    /** The process's private memory, of which the share's can leave out the native pages that hold no data. */
+    privateBytes?: number | null;
 }) {
     const size = category.bytes ?? 0;
     const children = category.children.filter((c) => c.bytes !== null && c.bytes > 0).sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
@@ -250,15 +366,17 @@ function Part({
             )}
             {category.category === 'native-unclaimed' && category.writtenBytes !== null && (
                 <p className="small mute">
-                    {bytes(category.writtenBytes)} of it holds data{category.missingBytes ? ', or more: the dump lacks some of its pages' : ''}. A native leak
-                    or a native cache shows up here while the .NET heap stays small.
+                    {bytes(category.writtenBytes)} of it holds data{category.missingBytes ? ', or more: the dump lacks some of its pages' : ''}.
+                    {nativeShare !== null &&
+                        ` The Report counts ${nativeShare.nativeBytes === category.writtenBytes ? 'that part' : nativeShare.nativeBytes === size ? 'all of it' : `${bytes(nativeShare.nativeBytes)} of it`}: ${String(nativeShare.percent)}% of ${bytes(nativeShare.privateBytes)} of private memory${privateBytes !== null && nativeShare.privateBytes < privateBytes ? `, which, like the ${bytes(nativeShare.nativeBytes)}, leaves out native pages that hold no data${category.missingBytes ? ' or that the dump lacks' : ''}` : ''}. The ${share(size, total)} above is of all the memory the process committed.`}{' '}
+                    A native leak or a native cache shows up here while the .NET heap stays small.
                 </p>
             )}
             {category.category === 'stacks' && (
                 <p className="small mute">
-                    The room each thread sets aside for its calls
-                    {category.count !== null && category.count > 0 && `, about ${bytes(size / category.count)} each`}. It counts every thread of the process,
-                    native ones too{dotnetThreads !== null && `, where the Report counts the ${plural(dotnetThreads, 'thread')} .NET knows`}.
+                    The room the threads set aside for their calls. Each thread has its own size, which the program or the runtime chose when the thread
+                    started, so this total does not tell what one thread costs. It counts every thread of the process, native ones too
+                    {dotnetThreads !== null && `, where the Report counts the ${plural(dotnetThreads, 'thread')} .NET knows`}.
                     {os === 'linux' && ' On Linux a stack counts in full, as the room it was given, though a thread writes only the part it uses.'} It grows
                     with the number of threads, not with the data the program keeps.
                 </p>
@@ -291,6 +409,7 @@ function countOf(category: string, value: number): string {
  * sizes of one heap must not have to guess which is right.
  */
 function Sizes({ live, composition }: { live: number; composition: MemoryReport | null }) {
+    const bytes = useBytes();
     const gc = composition?.categories.find((c) => c.category === 'managed-heap')?.bytes ?? null;
     return (
         <p className="small mute">
@@ -302,14 +421,17 @@ function Sizes({ live, composition }: { live: number; composition: MemoryReport 
     );
 }
 
-const rootWords = (root: Owner['root']): string => {
+const rootWords = (root: Owner['root'], names: Names): string => {
     const name = rootName(root);
-    return root.name === null ? `a ${rootKind(root.kind)}` : `the ${rootKind(root.kind)}${name === null ? '' : ` ${shortName(name)}`}`;
+    return root.name === null ? `a ${rootKind(root.kind)}` : `the ${rootKind(root.kind)}${name === null ? '' : ` ${names.member(name)}`}`;
 };
 
 /** What keeps the managed heap's objects alive: the owners that retain the most, each under the owner that holds it. */
 export function Owners({ report, composition = null }: { report: RetainedReport; composition?: MemoryReport | null }) {
     const expert = useExpert();
+    // Exact in the expert view, as SOS prints sizes.
+    const bytes = useBytes();
+    const names = useNames();
     const { heap, owners } = report;
     const top = owners?.items.find((owner) => owner.parent === null);
     const explorer = useExplorer();
@@ -334,7 +456,7 @@ export function Owners({ report, composition = null }: { report: RetainedReport;
                     ) : (
                         <>
                             <b className="owner-root" title={top.root.name ?? undefined}>
-                                {rootWords(top.root).replace(/^./, (c) => c.toUpperCase())}
+                                {rootWords(top.root, names).replace(/^./, (c) => c.toUpperCase())}
                             </b>{' '}
                             keeps <b>{bytes(top.retainedBytes)}</b> alive: {share(top.retainedBytes, heap.liveBytes)} of the {bytes(heap.liveBytes)} in{' '}
                             {plural(heap.liveObjects, 'live object')}.
@@ -372,7 +494,7 @@ export function Owners({ report, composition = null }: { report: RetainedReport;
             {expert && heap !== null && (
                 <Sos
                     commands={['dumpheap -stat -live']}
-                    note="SOS has no view of what each owner keeps alive. dumpheap -stat lists the live objects by type; objsize with an object's address counts every object it reaches, also those that something else keeps alive too, and gcroot with that address lists its roots."
+                    note={`SOS has no view of what each owner keeps alive. dumpheap -stat lists the live objects by type; objsize with an object's address counts every object it reaches, also those that something else keeps alive too, and gcroot with that address lists its roots. ${THREAD_STATIC_LIVE} gcroot finds no root for such an object either.`}
                 />
             )}
         </section>
@@ -381,6 +503,7 @@ export function Owners({ report, composition = null }: { report: RetainedReport;
 
 function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
     const expert = useExpert();
+    const bytes = useBytes();
     const bySignature = new Map(items.map((owner) => [owner.signature, owner]));
     // Only owners in the list count: one whose holder was left out starts again from its root.
     const depth = (owner: Owner): number => {
@@ -404,8 +527,8 @@ function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
                                 <span className="mute">
                                     <span className="small">{rootKind(owner.root.kind)}</span>{' '}
                                     {name !== null && (
-                                        <span className="mono" title={name}>
-                                            <Breakable text={shortName(name)} />
+                                        <span className="mono">
+                                            <MemberName name={name} />
                                         </span>
                                     )}{' '}
                                     →{' '}
@@ -413,9 +536,7 @@ function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
                             ) : (
                                 <span className="mute">{last?.field == null ? '→ ' : `.${last.field} → `}</span>
                             )}
-                            <span className="mono" title={last?.type}>
-                                {last === undefined ? '' : shortName(last.type)}
-                            </span>
+                            <span className="mono">{last !== undefined && <TypeName type={last.type} />}</span>
                             {expert && (
                                 <span className="small mute">
                                     {' '}

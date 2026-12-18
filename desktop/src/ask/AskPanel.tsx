@@ -22,6 +22,7 @@ import { Experimental } from '../ai/measured';
 import { checkModelsAgain, useAiState, type AiState } from '../ai/model-check';
 import { DEFAULT_OLLAMA_MODEL, modelChoice, settingsProblem, showAiSettings, useAiSettings, type AiSettings } from '../ai/settings';
 import { useExpert } from '../app/expert';
+import { useNames } from '../report/names';
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import type { AnalysisReport, Investigation, InvestigationPlace } from '../host/protocol';
 import { count, plural } from '../report/format';
@@ -78,7 +79,7 @@ export function AskPanel({
 }) {
     const state = useSyncExternalStore(session?.subscribe ?? nothing, session?.getSnapshot ?? (() => NO_STATE), session?.getSnapshot ?? (() => NO_STATE));
     const settings = useAiSettings();
-    const problem = settings.on ? settingsProblem(settings) : 'Turn on AI help and choose a model first.';
+    const problem = settings.on ? settingsProblem(settings) : OFF;
     const reach = useAiState(settings);
     // A model that did not answer may have been started since: the panel asks again when it opens.
     useEffect(() => {
@@ -88,7 +89,8 @@ export function AskPanel({
         // Once, when the panel opens.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
-    const words = (place: InvestigationPlace | null) => placeWords(place, (id) => findingTitle(report, id));
+    const names = useNames();
+    const words = (place: InvestigationPlace | null) => placeWords(place, names, (id) => findingTitle(report, id));
     // What the next question is about: the place on screen, a place an answer named, or the whole dump.
     const [about, setAbout] = useState<About>({ choice: 'here', named: null });
     const input = useRef<HTMLTextAreaElement>(null);
@@ -133,12 +135,17 @@ export function AskPanel({
                             follow={problem === null && follows && exchange === last ? { busy, onAbout: askAbout, onWhy: askWhy, onAsk: askNext } : null}
                         />
                     ))}
-                    {problem === null && <Reach state={reach} />}
+                    {/* A question that just failed says what is wrong with its own actions; the model's state would say it again. */}
+                    {problem === null && state.exchanges.at(-1)?.error == null && <Reach state={reach} />}
                     {problem === null ? (
                         <Composer session={session} state={state} settings={settings} about={about} onAbout={setAbout} input={input} words={words} />
                     ) : (
                         <div className="box">
-                            <p>A language model answers questions about this dump by reading it with DumpMiner&apos;s own tools, as you would. {problem}</p>
+                            {/* Ask AI needs AI help: with it off, that comes first. */}
+                            <p>
+                                {problem === OFF ? <strong>{OFF} </strong> : null}A language model answers questions about this dump by reading it with
+                                DumpMiner&apos;s own tools, as you would. {problem === OFF ? 'Turn it on and choose a model first.' : problem}
+                            </p>
                             <Button onPress={() => showAiSettings(true)}>Set up AI help</Button>
                         </div>
                     )}
@@ -169,6 +176,9 @@ function findingTitle(report: AnalysisReport | null, findingId: string): string 
     const finding = report?.findings.find((f) => f.id === findingId);
     return finding === undefined ? undefined : (report?.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? undefined);
 }
+
+/** What the Ask AI panel says first while AI help is off. */
+const OFF = 'AI help is off.';
 
 /** What the check found when the place did not answer or lacked what it needs, which may have changed since. */
 const UNANSWERED: readonly string[] = ['not answering', 'no key', 'no model'];
@@ -265,7 +275,7 @@ function Composer({
                         <RadioField value="here" className="place">
                             <RadioButton>
                                 <span className="mark" aria-hidden="true" />
-                                {placeWords(current)}
+                                {words(current)}
                             </RadioButton>
                         </RadioField>
                     )}
@@ -419,7 +429,7 @@ function ExchangeView({
                     {exchange.error.hint !== null && <p className="small">{exchange.error.hint}</p>}
                     <div className="setup-actions">
                         <Button className="react-aria-Button quiet" onPress={checkModelsAgain}>
-                            Check the model again
+                            Check again
                         </Button>
                         <Button className="react-aria-Button quiet" onPress={() => showAiSettings(true)}>
                             AI help settings
@@ -469,6 +479,7 @@ function readWords(exchange: Exchange): string {
 }
 
 function Steps({ steps, label = 'What the model read' }: { steps: readonly LiveStep[]; label?: string }) {
+    const names = useNames();
     return (
         <ol className="plain steps" aria-label={label}>
             {steps.map((step) => (
@@ -476,7 +487,7 @@ function Steps({ steps, label = 'What the model read' }: { steps: readonly LiveS
                     <span className="step-mark" aria-hidden="true">
                         {step.result === null ? '…' : step.result.error === null ? '✓' : '✗'}
                     </span>{' '}
-                    {stepWords(step.tool, step.arguments)}
+                    {stepWords(step.tool, step.arguments, names)}
                     {step.result === null && <span className="visually-hidden"> (reading)</span>}
                     {step.result?.error != null && <span className="small"> (failed: {step.result.error})</span>}
                     {step.result?.truncated === true && <span className="small mute"> (cut to fit)</span>}
@@ -714,13 +725,14 @@ function KeepInvestigating({
 
 /** What a statement rests on: the results it cites, in words. */
 function Rests({ statement, steps }: { statement: Statement | Answered['summary']; steps: readonly LiveStep[] }) {
+    const names = useNames();
     if (statement.citations.length === 0) {
         return null;
     }
 
     const words = statement.citations.map((id) => {
         const step = steps.find((s) => s.observationId === id);
-        return step === undefined ? id : `${id}, ${stepWords(step.tool, step.arguments).toLowerCase()}`;
+        return step === undefined ? id : `${id}, ${stepWords(step.tool, step.arguments, names).toLowerCase()}`;
     });
     return <span className="small mute rests">(rests on {words.join('; ')})</span>;
 }

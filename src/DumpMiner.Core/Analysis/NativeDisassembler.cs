@@ -19,6 +19,21 @@ internal static class NativeDisassembler
     /// <summary>Most bytes of code read for one region; a method's code is far smaller.</summary>
     private const ulong MaxRegionBytes = 1 << 20;
 
+    /// <summary>A formatter that writes instructions as WinDbg and SOS write them.</summary>
+    internal static MasmFormatter CreateFormatter()
+    {
+        var formatter = new MasmFormatter();
+        formatter.Options.HexPrefix = "0x";
+        formatter.Options.HexSuffix = null;
+        formatter.Options.UppercaseHex = false;
+        formatter.Options.FirstOperandCharIndex = 0;
+        formatter.Options.SpaceAfterOperandSeparator = true;
+        // Every memory operand with its size, branch targets without leading zeros.
+        formatter.Options.MemorySizeOptions = MemorySizeOptions.Always;
+        formatter.Options.BranchLeadingZeros = false;
+        return formatter;
+    }
+
     public static (MethodDisassembly? Disassembly, string? Note) Disassemble(DumpSession session, ClrRuntime runtime, ClrMethod method, IReadOnlyList<(ulong Start, ulong Size)> regions)
     {
         if (regions.Count == 0)
@@ -36,15 +51,7 @@ internal static class NativeDisassembler
         var sources = new ModuleSources(session, method.Type.Module);
         ModuleFileSource? source = null;
         List<NativeInstruction> instructions = [];
-        var formatter = new MasmFormatter();
-        formatter.Options.HexPrefix = "0x";
-        formatter.Options.HexSuffix = null;
-        formatter.Options.UppercaseHex = false;
-        formatter.Options.FirstOperandCharIndex = 0;
-        formatter.Options.SpaceAfterOperandSeparator = true;
-        // As WinDbg and SOS write it: every memory operand with its size, branch targets without leading zeros.
-        formatter.Options.MemorySizeOptions = MemorySizeOptions.Always;
-        formatter.Options.BranchLeadingZeros = false;
+        MasmFormatter formatter = CreateFormatter();
         var text = new StringOutput();
         var targets = new TargetResolver(runtime, bitness, regions);
         foreach ((ulong start, ulong size) in regions)

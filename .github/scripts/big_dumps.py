@@ -4,9 +4,10 @@
 
   big_dumps.py run --name NAME --results FILE --stdout FILE [--max-seconds S] [--max-private-mb M] [--status complete] -- COMMAND...
       Runs the command and records its time, its peak private memory and its peak mapped temporary files.
-  big_dumps.py evaluation FILE
+  big_dumps.py evaluation FILE [--analysis FILE]
       Checks an evaluation report (dumpminer eval --json): every case analysed completely, every expected finding found,
-      no finding with the wrong subjects or an unexpected problem.
+      no finding with the wrong subjects or an unexpected problem. With the analysis report of the same dump, it also
+      prints what each rule that missed concluded and found.
   big_dumps.py check --results FILE
       Fails when a recorded command failed or passed a limit.
 
@@ -138,12 +139,36 @@ def evaluation_problems(cases: list[dict]) -> list[str]:
     return problems
 
 
+def missed_rules(cases: list[dict]) -> set[str]:
+    return {rule for case in cases for expected in case["expected"] if not expected["foundBy"] for rule in expected["missedBy"]}
+
+
+def explain_misses(rules: set[str], analysis: dict) -> list[str]:
+    """What each rule that missed an expected finding concluded in the analysis of the same dump, and what it found."""
+    lines = []
+    findings = {f["id"]: f for f in analysis.get("findings", [])}
+    for rule in analysis.get("rules", []):
+        if rule["ruleId"] not in rules:
+            continue
+        lines.append(f"{rule['ruleId']} {rule['outcome']}: {rule.get('message') or ''}")
+        for finding_id in rule.get("findingIds", []):
+            finding = findings.get(finding_id, {})
+            subjects = ", ".join(s.get("id") or str(s) for s in finding.get("subjects", []))
+            lines.append(f"  {finding_id}: {finding.get('message', {}).get('text', '')} [{subjects}]")
+    return lines
+
+
 def evaluation(arguments: argparse.Namespace) -> int:
     with open(arguments.report, encoding="utf-8") as report:
         cases = json.load(report)["cases"]
     problems = evaluation_problems(cases)
     for problem in problems:
         print(f"::error title=Evaluation::{problem}")
+    # The analysis of the same dump says why a rule missed: the dump itself stays on the runner.
+    if problems and arguments.analysis and os.path.exists(arguments.analysis):
+        with open(arguments.analysis, encoding="utf-8") as analysis:
+            for line in explain_misses(missed_rules(cases), json.load(analysis)):
+                print(line)
     print(f"{len(cases)} cases, {len(problems)} problems")
     return 1 if problems else 0
 
@@ -184,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     measure.set_defaults(handler=run)
     evaluate = commands.add_parser("evaluation")
     evaluate.add_argument("report")
+    evaluate.add_argument("--analysis", help="The analysis report (dumpminer analyze --json) of the same dump, to say why a rule missed.")
     evaluate.set_defaults(handler=evaluation)
     gate = commands.add_parser("check")
     gate.add_argument("--results", required=True)

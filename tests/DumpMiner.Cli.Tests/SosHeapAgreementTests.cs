@@ -32,15 +32,14 @@ public sealed partial class SosAgreementTests
         var data = new TheoryData<string>();
         if (Environment.GetEnvironmentVariable("DUMPMINER_CORPUS") is { Length: > 0 } root && Directory.Exists(root))
         {
-            foreach (string scenario in HeapScenarios)
+            IEnumerable<string> cases =
+                from scenario in HeapScenarios
+                from runtime in (string[])["net10.0", "net11.0"]
+                where File.Exists(Path.Combine(root, $"{scenario}.{runtime}", "dump.dmp"))
+                select $"{scenario}.{runtime}";
+            foreach (string id in CorpusPart.Of(cases))
             {
-                foreach (string runtime in (string[])["net10.0", "net11.0"])
-                {
-                    if (File.Exists(Path.Combine(root, $"{scenario}.{runtime}", "dump.dmp")))
-                    {
-                        data.Add($"{scenario}.{runtime}");
-                    }
-                }
+                data.Add(id);
             }
         }
 
@@ -235,9 +234,10 @@ public sealed partial class SosAgreementTests
         {
             Assert.Contains(SosReason[record.Reason], output, StringComparison.Ordinal);
             // SOS prints the commit space the GC saw only under a failure to get memory; the record keeps it either way.
+            Assert.Equal(record.Failure == OomFailure.None, record.LargeObjectHeap is null);
             if (record.Failure != OomFailure.None)
             {
-                Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"Details: {(record.LargeObjectHeap ? "LOH" : "SOH")} {SosMemoryFailure[record.Failure]} {record.FailureBytes:N0} bytes"), output, StringComparison.Ordinal);
+                Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"Details: {(record.LargeObjectHeap == true ? "LOH" : "SOH")} {SosMemoryFailure[record.Failure]} {record.FailureBytes:N0} bytes"), output, StringComparison.Ordinal);
                 Assert.Equal(
                     record.AvailableCommitMegabytes != 0,
                     output.Contains(string.Create(CultureInfo.InvariantCulture, $"on GC entry available commit space was {record.AvailableCommitMegabytes:N0} MB"), StringComparison.Ordinal));

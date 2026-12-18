@@ -46,13 +46,14 @@ internal sealed class GroundingContext : IGrounding
             [typeof(ExceptionEvidence)] = static (e, p) => p.Exception((ExceptionEvidence)e),
             [typeof(LockTableEvidence)] = static (e, _) => WithoutLockState(Node(e)),
             [typeof(ObjectPathEvidence)] = static (e, _) => Without(Node(e), "signature"),
-            // The objects a counter lists are addresses to open, which tell a model nothing the count does not.
-            [typeof(CounterEvidence)] = static (e, _) => Without(Node(e), "objects"),
+            // The objects and allocations a counter lists are addresses to open, which tell a model nothing the count does not.
+            [typeof(CounterEvidence)] = static (e, _) => Without(Without(Without(Node(e), "objects"), "allocations"), "exactTitle"),
             [typeof(GcStateEvidence)] = static (e, _) => Node(e),
             [typeof(CrashEvidence)] = static (e, _) => Node(e),
             [typeof(ActivityEvidence)] = static (e, _) => Node(e),
             [typeof(AsyncCallsEvidence)] = static (e, _) => FirstCalls((AsyncCallsEvidence)e),
             [typeof(FatalErrorEvidence)] = static (e, p) => p.FatalError((FatalErrorEvidence)e),
+            [typeof(ILCheckEvidence)] = static (e, _) => ILCheck((ILCheckEvidence)e),
         }.ToFrozenDictionary();
 
     private readonly FrozenDictionary<string, Item> _items;
@@ -202,10 +203,47 @@ internal sealed class GroundingContext : IGrounding
         return new GroundingContext(root, items.ToFrozenDictionary(StringComparer.Ordinal), projection.WithheldMessages, projection.OmittedFrames, hidden);
     }
 
-    /// <summary>Hung calls with only their first few listed: the count says how many there are, and each call looks alike.</summary>
-    private static JsonObject FirstCalls(AsyncCallsEvidence calls) => Node<Evidence>(calls with { Calls = [.. calls.Calls.Take(CallsPerEvidence)] });
+    /// <summary>
+    /// Hung calls with only their first few listed: the count says how many there are, and each call looks alike. Where
+    /// a call waits is sent as its source file's name and line only: the PDB records the path of the machine that built
+    /// the program, and the await's state and IL offset tell a model nothing the line does not.
+    /// </summary>
+    private static JsonObject FirstCalls(AsyncCallsEvidence calls)
+    {
+        JsonObject node = Node<Evidence>(calls with { Calls = [.. calls.Calls.Take(CallsPerEvidence)] });
+        JsonArray sent = node["calls"]!.AsArray();
+        for (int i = 0; i < sent.Count; i++)
+        {
+            JsonObject call = sent[i]!.AsObject();
+            call.Remove("waitsAt");
+            if (calls.Calls[i].WaitsAt?.Source is { } source)
+            {
+                call["waitsAt"] = new JsonObject { ["file"] = Redaction.FileNameOf(source.File), ["line"] = source.Line };
+            }
+        }
+
+        return node;
+    }
 
     /// <summary>A lock's state belongs to the lock report; an analysis report's lock table holds none, so it is not sent.</summary>
+    // A check of a method's IL: the method by name, whose IL it is, and each problem by where it is, what the runtime does
+    // with it and what it is. A problem's message already names the types and the token it is about, and the number of
+    // a ReJIT version tells a model nothing.
+    private static JsonObject ILCheck(ILCheckEvidence check)
+    {
+        JsonObject node = Without(Node<Evidence>(check), "rejitId");
+        node["method"] = check.Method.Name;
+        foreach (JsonNode? problem in node["problems"]!.AsArray())
+        {
+            foreach (string property in (ReadOnlySpan<string>)["found", "expected", "token"])
+            {
+                problem!.AsObject().Remove(property);
+            }
+        }
+
+        return node;
+    }
+
     private static JsonObject WithoutLockState(JsonObject node)
     {
         foreach (JsonNode? entry in node["locks"]!.AsArray())
@@ -221,6 +259,39 @@ internal sealed class GroundingContext : IGrounding
         node.Remove(property);
         return node;
     }
+
+    /// <summary>
+    /// What the registers show of a native fault, as the sentences say it and the facts they rest on: the instruction,
+    /// the address and what the memory there allows, the managed variable that holds the pointer, and the call that went
+    /// to a bad address. The raw operands, the saved context's address and what each register points to are left out.
+    /// </summary>
+    private static JsonObject Fault(NativeFault fault) => new()
+    {
+        ["explanation"] = new JsonArray([.. fault.Explanation.Select(s => (JsonNode)JsonValue.Create(s))]),
+        ["limits"] = new JsonArray([.. fault.Limits.Select(s => (JsonNode)JsonValue.Create(s))]),
+        ["instruction"] = fault.Instruction?.Text,
+        ["address"] = fault.Address is { } address
+            ? new JsonObject { ["address"] = address.Address, ["kind"] = Value(address.Kind), ["protection"] = address.Protection }
+            : null,
+        ["registers"] = new JsonArray([.. fault.Registers.Select(r => (JsonNode)new JsonObject { ["name"] = r.Name, ["value"] = r.Value })]),
+        ["pointerOrigin"] = fault.PointerOrigin is { } origin
+            ? new JsonObject { ["register"] = origin.Register, ["method"] = origin.Method.Name, ["name"] = origin.Name, ["isArgument"] = origin.IsArgument }
+            : null,
+        ["call"] = fault.Call is { } call ? new JsonObject { ["location"] = call.Location, ["text"] = call.Text } : null,
+        ["guardCheckedTarget"] = fault.GuardCheckedTarget,
+
+        // The message is added by the projection, which withholds it unless exception messages are included.
+        ["cxxException"] = fault.CxxException is { } thrown
+            ? new JsonObject
+            {
+                ["types"] = new JsonArray([.. thrown.Types.Select(t => (JsonNode)JsonValue.Create(t))]),
+                ["module"] = thrown.Module,
+                ["thrownAt"] = thrown.ThrownAt?.ToString(),
+            }
+            : null,
+        ["failFast"] = fault.FailFast is { } reason ? new JsonObject { ["code"] = reason.Code, ["name"] = reason.Name } : null,
+        ["heapFailure"] = fault.HeapFailure is { } failure ? new JsonObject { ["type"] = failure.Type, ["block"] = failure.Block } : null,
+    };
 
     private static JsonObject Node<T>(T value) => JsonSerializer.SerializeToNode(value, Compact.GetTypeInfo<T>())!.AsObject();
 
@@ -302,6 +373,27 @@ internal sealed class GroundingContext : IGrounding
                 node["messageWithheld"] = true;
             }
 
+            if (evidence.AbortMessage is not null && !includeExceptionMessages)
+            {
+                WithheldMessages++;
+                node.Remove("abortMessage");
+                node["abortMessageWithheld"] = true;
+            }
+
+            node["fault"] = evidence.Fault is { } fault ? Fault(fault) : null;
+            if (evidence.Fault?.CxxException is { Message: { } cxxMessage } && node["fault"]?["cxxException"] is JsonObject thrown)
+            {
+                if (includeExceptionMessages)
+                {
+                    thrown["message"] = cxxMessage;
+                }
+                else
+                {
+                    WithheldMessages++;
+                    thrown["messageWithheld"] = true;
+                }
+            }
+
             return node;
         }
 
@@ -317,6 +409,19 @@ internal sealed class GroundingContext : IGrounding
         {
             JsonObject node = Node<Evidence>(evidence);
             node["exception"] = Exception(evidence.Exception);
+            // Where the exception was caught, by name and line: the try and handler offsets tell a model nothing more.
+            node.Remove("caughtBy");
+            if (evidence.CaughtBy is { } caught)
+            {
+                node["caughtBy"] = new JsonObject
+                {
+                    ["method"] = caught.Method,
+                    ["catchType"] = caught.CatchType,
+                    ["file"] = caught.Source is { } source ? Redaction.FileNameOf(source.File) : null,
+                    ["line"] = caught.Source?.Line,
+                };
+            }
+
             return node;
         }
 

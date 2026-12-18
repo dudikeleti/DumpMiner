@@ -62,18 +62,49 @@ public static class MarkdownMethodWriter
         {
             writer.WriteLine(string.Create(Invariant, $"- IL: {il.SizeBytes:N0} bytes at {il.Address}, max stack {il.MaxStack}{(il.InitLocals ? ", locals zeroed" : string.Empty)}, read from {Source(il.Source)}"));
             writer.WriteLine($"- Body header: {Words(il.Header.Format)}, `{il.Header.Bytes}`");
+            if (Whose(il, report.ModuleIL is not null) is { } whose)
+            {
+                writer.WriteLine($"- Whose IL: {whose}");
+            }
+
             if (il.MetadataSource is null)
             {
                 writer.WriteLine("- Names: the module's metadata could not be read, so tokens stand for the names.");
             }
+            else if (il.MetadataChange == MetadataChange.Read)
+            {
+                writer.WriteLine("- Names: from the module's metadata as the runtime changed it while the program ran, read from the dump: something added to it, as a profiler adds the references and strings its IL uses.");
+            }
+            else if (il.MetadataNote is { } metadataNote)
+            {
+                writer.WriteLine($"- Names: {Escape(metadataNote)}");
+            }
+
+            if (report.ILCheck is null && report.ILCheckNote is { } checkNote)
+            {
+                writer.WriteLine($"- IL check: {Escape(checkNote)}");
+            }
 
             WriteLocals(il, writer);
-            WriteInstructions(il, writer);
+            WriteInstructions(il, "IL", writer);
             WriteClauses(il, writer);
+            if (report.ILCheck is { } check)
+            {
+                WriteCheck(check, writer);
+            }
+
+            if (report.ModuleIL is { } moduleIL)
+            {
+                WriteInstructions(moduleIL, "IL the module defines", writer);
+            }
         }
         else if (report.ILNote is { } note)
         {
             writer.WriteLine($"- IL: {Escape(note)}");
+            if (report.ILCheck is { } check)
+            {
+                WriteCheck(check, writer);
+            }
         }
 
         if (report.ILToNative.Count > 0)
@@ -190,8 +221,65 @@ public static class MarkdownMethodWriter
         }
     }
 
+    // Whose IL the runtime compiles the method from, when it is not plainly the module's.
+    private static string? Whose(MethodIL il, bool moduleListed) => il.Origin switch
+    {
+        MethodILOrigin.Profiler => $"a profiler replaced the module's IL with this body (SetILFunctionBody){(moduleListed ? "; the module's own is under \"IL the module defines\"" : string.Empty)}.{Also(il)}",
+        MethodILOrigin.Rejit when moduleListed => string.Create(Invariant, $"ReJIT version {il.RejitId}, whose IL a profiler gave it after the method was compiled; the module's own is under \"IL the module defines\"."),
+        MethodILOrigin.Rejit => string.Create(Invariant, $"ReJIT version {il.RejitId}.{Also(il)}"),
+        null => il.OriginNote is { } why ? Escape(why) : null,
+        _ => null,
+    };
+
+    private static string Also(MethodIL il) => il.OriginNote is { } note ? $" {Escape(note)}" : string.Empty;
+
+    // What the check of the IL found: the problems the runtime meets, by offset, then how much is only unverifiable.
+    private static void WriteCheck(ILCheck check, TextWriter writer)
+    {
+        writer.WriteLine();
+        writer.WriteLine("## IL check");
+        writer.WriteLine();
+        ILProblem[] met = [.. check.Problems.Where(static p => p.Effect != ILProblemEffect.Unverifiable)];
+        ILProblem[] unverifiable = [.. check.Problems.Where(static p => p.Effect == ILProblemEffect.Unverifiable)];
+        if (met.Length == 0)
+        {
+            writer.WriteLine("No problem the runtime meets.");
+        }
+        else
+        {
+            writer.WriteLine("| Where | What the runtime does | Problem | Found | Expected |");
+            writer.WriteLine("| --- | --- | --- | --- | --- |");
+            foreach (ILProblem problem in met)
+            {
+                writer.WriteLine($"| {(problem.Offset is { } offset ? ILDecoder.Label(offset) : "body")} | {Effect(problem)} | {Escape(problem.Message)} `{problem.Code}`{(problem.Token is { } token ? $" ({token})" : string.Empty)} | {Escape(problem.Found ?? string.Empty)} | {Escape(problem.Expected ?? string.Empty)} |");
+            }
+        }
+
+        if (unverifiable.Length > 0)
+        {
+            writer.WriteLine();
+            string where = string.Join(", ", unverifiable.Select(static p => p.Offset is { } offset ? $"{ILDecoder.Label(offset)} {p.Code}" : p.Code).Take(8));
+            writer.WriteLine(string.Create(Invariant, $"Unverifiable but legal, as compilers emit for unsafe code, run as written: {unverifiable.Length:N0} ({where}{(unverifiable.Length > 8 ? ", ..." : string.Empty)})."));
+        }
+
+        if (check.Limits is { } limits)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"Not checked: {Escape(limits)}");
+        }
+    }
+
+    private static string Effect(ILProblem problem) => problem.Effect switch
+    {
+        ILProblemEffect.Rejected => $"rejects the method: calling it throws {problem.Exception ?? "an exception"}",
+        ILProblemEffect.Unresolved => $"cannot resolve it: compiling the method throws {problem.Exception ?? "a missing member exception"}",
+        ILProblemEffect.Throws => $"throws {problem.Exception ?? "an exception"} when the instruction runs",
+        ILProblemEffect.TypeUnsafe => "compiles it as written: the code reads or writes memory as a type it is not",
+        _ => Words(problem.Effect),
+    };
+
     // The instructions as IL assembly lists them, inside the blocks of their exception clauses.
-    private static void WriteInstructions(MethodIL il, TextWriter writer)
+    private static void WriteInstructions(MethodIL il, string heading, TextWriter writer)
     {
         var listing = new StringBuilder();
         Stack<(int End, string Close)> open = [];
@@ -222,7 +310,7 @@ public static class MarkdownMethodWriter
         string text = Visible(listing.ToString().TrimEnd('\n'));
         string fence = Fence(text);
         writer.WriteLine();
-        writer.WriteLine("## IL");
+        writer.WriteLine($"## {heading}");
         writer.WriteLine();
         writer.WriteLine(fence);
         writer.WriteLine(text);

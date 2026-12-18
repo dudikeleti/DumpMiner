@@ -27,7 +27,7 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
     public static TheoryData<string> Cases()
     {
         var data = new TheoryData<string>();
-        foreach (string dump in CorpusDumps())
+        foreach (string dump in CorpusPart.Of(CorpusDumps()))
         {
             data.Add(Path.GetFileName(Path.GetDirectoryName(dump))!);
         }
@@ -136,18 +136,29 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             pathEnds.AddRange(objectPaths.Select(path => path.GetProperty("steps")[path.GetProperty("steps").GetArrayLength() - 1].GetProperty("address").GetString()!));
         }
 
+        // Native libraries follow the PE modules: a small page has a page that holds both.
         int modules = 0;
+        var libraries = new List<JsonElement>();
         string? cursor = null;
         int total;
         do
         {
-            JsonElement page = await Call("list_modules", McpSchemas.ModuleList.Name, cursor is null ? new { handle, maxItems = 100 } : new { handle, maxItems = 100, cursor });
-            modules += page.GetProperty("modules").GetArrayLength();
+            JsonElement page = await Call("list_modules", McpSchemas.ModuleList.Name, cursor is null ? new { handle, maxItems = 7 } : new { handle, maxItems = 7, cursor });
+            int onPage = page.GetProperty("modules").GetArrayLength();
+            Assert.True(onPage == 0 || libraries.Count == 0, "A PE module came after a native library.");
+            modules += onPage;
+            libraries.AddRange(page.GetProperty("nativeLibraries").EnumerateArray());
             total = page.GetProperty("page").GetProperty("total").GetInt32();
             cursor = page.GetProperty("page").GetProperty("nextCursor").GetString();
         }
         while (cursor is not null);
-        Assert.Equal(total, modules);
+        Assert.Equal(total, modules + libraries.Count);
+        Assert.Equal(libraries.Count, libraries.Select(l => l.GetProperty("imageBase").GetString()).Distinct().Count());
+        Assert.All(libraries, l => Assert.Equal("<path>", l.GetProperty("path").GetString()));
+        if (opened.GetProperty("dump").GetProperty("os").GetString() == "linux")
+        {
+            Assert.Contains(libraries, l => l.GetProperty("name").GetString() == "libcoreclr.so");
+        }
 
         // Two groups a page, so that most dumps take more than one.
         var groups = new JsonArray();
@@ -795,6 +806,13 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             JsonSerializer.Serialize(redactor.Elements(report.Elements)?.Items ?? [], AnalysisJsonContext.Default.IReadOnlyListArrayElement),
             JsonSerializer.Serialize<IReadOnlyList<ArrayElement>>(elements, AnalysisJsonContext.Default.IReadOnlyListArrayElement));
         Assert.Equal(redactor.Text(report.Text), lastPage.GetProperty("text").Deserialize(AnalysisJsonContext.Default.StringText));
+        // The layout's parts as the command line lays them out, its bytes withheld.
+        ObjectLayout? layout = lastPage.GetProperty("layout").Deserialize(AnalysisJsonContext.Default.ObjectLayout);
+        Assert.NotNull(layout);
+        Assert.Equal(report.Layout!.Parts, layout.Parts);
+        Assert.Equal((report.Layout.PointerSize, report.Layout.Boxed, report.Layout.HeaderWord), (layout.PointerSize, layout.Boxed, layout.HeaderWord));
+        Assert.Equal(redactor.Layout(report.Layout)?.Bytes, layout.Bytes);
+        Assert.Null(layout.Bytes);
         Assert.Equal(redactor.Redactions.ObjectContents, lastPage.GetProperty("redactions").GetProperty("objectContents").GetInt32());
     }
 
@@ -831,6 +849,41 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, $"{id}.{index}.json"), group.Text[(DumpMinerTools.Preamble.Length + 1)..]);
         }
+    }
+
+    /// <summary>
+    /// list_async offers the chains of the calls that may wait forever, the gravest verdict first, and lists only those;
+    /// it offers none where every call can go on.
+    /// </summary>
+    [Theory]
+    [InlineData("async-hang.net11.0", "hung")]
+    [InlineData("async-lock-leak.net11.0", "hung")]
+    [InlineData("async-static-gate.net11.0", "only-static-fields")]
+    [InlineData("async-waits.net11.0", null)]
+    public async Task List_async_offers_the_calls_that_may_wait_forever(string id, string? gravest)
+    {
+        string dump = CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) ?? throw SkipNoCorpus();
+        McpServerProcess server = fixture.Server;
+        string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
+
+        JsonElement all = await server.CallOkAsync("list_async", new { handle, maxItems = 1, maxFrames = 1 });
+        JsonElement[] offered = [.. all.GetProperty("next").EnumerateArray().Where(n => n.GetProperty("tool").GetString() == "list_async" && n.GetProperty("arguments").TryGetProperty("wait", out _))];
+        if (gravest is null)
+        {
+            Assert.Empty(offered);
+            Assert.All(all.GetProperty("methods").EnumerateArray(), m => Assert.Equal(0, m.GetProperty("waits").GetProperty("hung").GetInt32()));
+        }
+        else
+        {
+            JsonElement hint = Assert.Single(offered);
+            AssertHint(hint, "list_async", new JsonObject { ["handle"] = handle, ["wait"] = gravest });
+            JsonElement stuck = await server.CallOkAsync("list_async", new { handle, wait = gravest, maxItems = 50 });
+            JsonElement[] chains = [.. stuck.GetProperty("chains").EnumerateArray()];
+            Assert.NotEmpty(chains);
+            Assert.All(chains, c => Assert.Contains(c.GetProperty("frames").EnumerateArray(), f => f.GetProperty("wait").GetString() == gravest));
+        }
+
+        await server.CallOkAsync("close_dump", new { handle });
     }
 
     /// <summary>A minidump has no heap: the heap tools say so, with nothing to page and no call to follow.</summary>

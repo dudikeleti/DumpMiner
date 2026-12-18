@@ -1,8 +1,10 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Modules;
@@ -12,7 +14,7 @@ namespace DumpMiner.Modules;
 /// <param name="Source">Where it was found.</param>
 internal sealed record ModuleFile(string Path, ModuleFileSource Source);
 
-/// <summary>Lists the PE modules of a dump and writes them back as files.</summary>
+/// <summary>Lists the modules of a dump, PE modules and native libraries, and writes the PE modules back as files.</summary>
 /// <remarks>
 /// Modules come from the loader's list and from the runtime's, which also has assemblies loaded from bytes. Outside
 /// Windows there is no PE loader: ClrMD lists every mapped file that is not ELF or Mach-O as a PE module, including the
@@ -21,11 +23,12 @@ internal sealed record ModuleFile(string Path, ModuleFileSource Source);
 /// some of its pages, the same build is taken from this machine, the symbol cache or, for files of a runtime version
 /// folder, a symbol server.
 /// </remarks>
-public sealed class ModuleExtractor
+public sealed partial class ModuleExtractor
 {
     private readonly DumpSession _session;
     private readonly Dictionary<string, Candidate> _candidates;
     private readonly Dictionary<(string File, int TimeStamp, int ImageSize), ModuleExtraction> _written = [];
+    private readonly Lazy<IReadOnlyList<NativeLibrary>> _nativeLibraries;
 
     /// <summary>Reads the module lists of <paramref name="session"/>.</summary>
     public ModuleExtractor(DumpSession session)
@@ -59,8 +62,9 @@ public sealed class ModuleExtractor
                 }
 
                 ImageLayout? layout = PeImageRebuilder.LayoutOf(module.Layout);
+                var runtimeModule = new RuntimeModule(Hex.Address(module.Address), module.AssemblyAddress == 0 ? null : Hex.Address(module.AssemblyAddress), module.Layout.ToString(), (long)module.Size);
                 byBase[module.ImageBase] = byBase.TryGetValue(module.ImageBase, out Candidate? listed)
-                    ? listed with { Module = listed.Module with { InRuntimeList = true }, Layout = layout }
+                    ? listed with { Module = listed.Module with { InRuntimeList = true, Runtime = runtimeModule }, Layout = layout }
                     : new Candidate(
                         new DumpModule(
                             FileNameOf(name ?? Hex.Address(module.ImageBase)),
@@ -68,7 +72,8 @@ public sealed class ModuleExtractor
                             Hex.Address(module.ImageBase),
                             (long)module.Size,
                             InLoaderList: false,
-                            InRuntimeList: true),
+                            InRuntimeList: true)
+                        { Runtime = runtimeModule },
                         module.ImageBase,
                         layout,
                         TimeStamp: 0,
@@ -90,6 +95,7 @@ public sealed class ModuleExtractor
 
         Modules = [.. byBase.Values.Select(c => c.Module)];
         ModulesWithoutImage = withoutImage;
+        _nativeLibraries = new(() => ReadNativeLibraries(session), LazyThreadSafetyMode.None);
         _candidates = byBase.Values.ToDictionary(c => c.Module.ImageBase, StringComparer.Ordinal);
     }
 
@@ -98,6 +104,16 @@ public sealed class ModuleExtractor
 
     /// <summary>Gets the names of modules the runtime lists without a PE image in memory, which cannot be extracted.</summary>
     public IReadOnlyList<string> ModulesWithoutImage { get; }
+
+    /// <summary>Gets the native libraries that are not PE files, by address; read on first use.</summary>
+    public IReadOnlyList<NativeLibrary> NativeLibraries => _nativeLibraries.Value;
+
+    /// <summary>The native libraries whose file name contains any of <paramref name="names"/>, ignoring case; all of them when it is empty.</summary>
+    public IReadOnlyList<NativeLibrary> SelectNative(IReadOnlyCollection<string> names)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        return names.Count == 0 ? NativeLibraries : [.. NativeLibraries.Where(m => names.Any(n => m.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))];
+    }
 
     /// <summary>The modules whose file name contains any of <paramref name="names"/>, ignoring case; all of them when it is empty.</summary>
     public IReadOnlyList<DumpModule> Select(IReadOnlyCollection<string> names)
@@ -162,10 +178,83 @@ public sealed class ModuleExtractor
     /// <exception cref="UnauthorizedAccessException"><paramref name="parent"/> cannot be written to.</exception>
     public static string CreateFolder(string parent, string dumpPath) => OutputFolder.Create(parent, dumpPath, "modules");
 
-    /// <summary>The report of <paramref name="modules"/> and what was extracted of them.</summary>
-    public ModuleReport Report(IReadOnlyList<DumpModule> modules, IReadOnlyList<ModuleExtraction> extractions) =>
+    /// <summary>The report of <paramref name="modules"/>, what was extracted of them and what their files say about themselves.</summary>
+    public ModuleReport Report(IReadOnlyList<DumpModule> modules, IReadOnlyList<ModuleExtraction> extractions, IReadOnlyList<ModuleImageInfo>? images = null, IReadOnlyList<NativeLibrary>? nativeLibraries = null) =>
         // Lookups for missing pages add symbol notes after the dump was opened.
-        ModuleReport.Create(_session.Summary with { SymbolNotes = _session.SymbolNotes }, modules, ModulesWithoutImage, extractions);
+        ModuleReport.Create(_session.Summary with { SymbolNotes = _session.SymbolNotes }, modules, ModulesWithoutImage, extractions, images ?? [], nativeLibraries ?? []);
+
+    /// <summary>
+    /// Reads what each of <paramref name="modules"/>' files says about itself, one at a time as the caller reads the
+    /// results.
+    /// </summary>
+    public IEnumerable<ModuleImageInfo> ReadImages(IEnumerable<DumpModule> modules, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(modules);
+        foreach (DumpModule module in modules)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return ReadImage(module);
+        }
+    }
+
+    /// <summary>
+    /// Reads what <paramref name="module"/>'s file says about itself from the dump, or, when the dump lacks a part of
+    /// it, from a file of the same build, looked for as <see cref="Extract(DumpModule, string)"/> does.
+    /// </summary>
+    /// <param name="module">One of <see cref="Modules"/>.</param>
+    /// <exception cref="ArgumentException"><paramref name="module"/> is not a module of this dump.</exception>
+    public ModuleImageInfo ReadImage(DumpModule module)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        if (!_candidates.TryGetValue(module.ImageBase, out Candidate? candidate) || candidate.Module != module)
+        {
+            throw new ArgumentException("The module is not one of this dump's modules.", nameof(module));
+        }
+
+        ModuleImageInfo image = ModuleImageReader.FromMemory(_session.Target.DataReader.Read, candidate.ImageBase, candidate.Layout, [], out var build);
+        if (image.Missing.Count == 0)
+        {
+            return image;
+        }
+
+        // Missing says what the dump lacks of an image read from the dump; of one read from a file, only this note does.
+        string lacks = $"The dump lacks {InWords([.. image.Missing.Select(PartName)])}.";
+        var notes = new List<string>();
+        (int timeStamp, int imageSize) = build ?? (candidate.TimeStamp, candidate.ImageSize);
+        if (timeStamp == 0 || imageSize == 0)
+        {
+            notes.Add("The dump does not record the module's build, so no file of the same build could be looked for.");
+        }
+        else if (FindSameBuild(module, timeStamp, imageSize, notes) is { } file)
+        {
+            try
+            {
+                return ModuleImageReader.FromFile(file.Path, file.Source, module.ImageBase, [lacks, .. notes]);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                notes.Add($"{file.Path} has the same build but could not be read: {ex.Message}");
+            }
+        }
+
+        return image with { Notes = [.. notes, .. image.Notes] };
+    }
+
+    /// <summary>Words of a list: "a", "a and b", "a, b and c".</summary>
+    private static string InWords(string[] items) => items.Length < 2 ? string.Concat(items) : $"{string.Join(", ", items[..^1])} and {items[^1]}";
+
+    private static string PartName(ImagePart part) => part switch
+    {
+        ImagePart.Headers => "the PE headers",
+        ImagePart.CliHeader => "the CLI header",
+        ImagePart.Metadata => "the metadata",
+        ImagePart.ReadyToRunHeader => "the ReadyToRun header or a section it points to",
+        ImagePart.DebugDirectory => "the debug directory",
+        ImagePart.Imports => "the import table",
+        ImagePart.Exports => "the export table",
+        ImagePart.VersionResource => "the version resource",
+        _ => part.ToString(),
+    };
 
     /// <summary>
     /// Writes each of <paramref name="modules"/> into <paramref name="directory"/>, one at a time as the caller reads
@@ -343,6 +432,55 @@ public sealed class ModuleExtractor
         }
 
         return Write(directory, module, file);
+    }
+
+    // .NET's own native files, which stamp their version into themselves: only theirs are looked up on this machine
+    // when the dump lacks the stamp's page, as reading every library's file would be slow.
+    [GeneratedRegex(@"^(dotnet|lib(coreclr|clrjit\w*|clrgc\w*|hostfxr|hostpolicy|mscordaccore|mscordbi|System\.[\w.]+|Microsoft\.[\w.]+)\.(so|dylib))$")]
+    private static partial Regex DotNetFile();
+
+    private static List<NativeLibrary> ReadNativeLibraries(DumpSession session)
+    {
+        IDataReader memory = session.Target.DataReader;
+        var libraries = new SortedDictionary<ulong, NativeLibrary>();
+        foreach (ModuleInfo module in DumpModules.All(session.Target, session.MemoryMap))
+        {
+            if (module.Kind is not (ModuleKind.Elf or ModuleKind.MachO) || module.ImageBase == 0 || libraries.ContainsKey(module.ImageBase))
+            {
+                continue;
+            }
+
+            string name = DacLocator.FileName(module.FileName);
+            long size = (long)ModuleImage.Size(module, memory);
+            libraries[module.ImageBase] = new NativeLibrary(
+                name,
+                string.IsNullOrEmpty(module.FileName) ? null : module.FileName,
+                Hex.Address(module.ImageBase),
+                size,
+                module.Kind == ModuleKind.Elf ? NativeLibraryFormat.Elf : NativeLibraryFormat.MachO)
+            {
+                BuildId = module.BuildId.IsDefaultOrEmpty ? null : Convert.ToHexStringLower(module.BuildId.AsSpan()),
+                Version = RuntimeBuildStamp.FileVersion(DumpSession.ReadRuntimeStamp(memory, module.ImageBase, size) ?? (DotNetFile().IsMatch(name) ? StampOfSameBuild(module) : null)),
+            };
+        }
+
+        return [.. libraries.Values];
+    }
+
+    /// <summary>
+    /// The stamp of the file at <paramref name="module"/>'s path on this machine when it is the same build, by build ID;
+    /// heap dumps leave out the read-only pages that hold it, which the file has.
+    /// </summary>
+    private static string? StampOfSameBuild(ModuleInfo module)
+    {
+        if (module.BuildId.IsDefaultOrEmpty || !DacLocator.IsLocalPath(module.FileName))
+        {
+            return null;
+        }
+
+        var build = new ModuleIdentity(Convert.ToHexString(module.BuildId.AsSpan()), 0, 0);
+        ModuleFormat format = module.Kind == ModuleKind.MachO ? ModuleFormat.MachO : ModuleFormat.Elf;
+        return SymbolFileChecks.Module(format, build: build)(module.FileName) is null ? RuntimeBuildStamp.TryRead(module.FileName) : null;
     }
 
     private sealed record Candidate(DumpModule Module, ulong ImageBase, ImageLayout? Layout, int TimeStamp, int ImageSize);

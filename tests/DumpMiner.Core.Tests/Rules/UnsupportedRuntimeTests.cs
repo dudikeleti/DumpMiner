@@ -38,7 +38,7 @@ public sealed class UnsupportedRuntimeTests
         Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported, message), (run.Outcome, run.ReasonCode, run.Message));
         Assert.Equal((AnalysisStatus.Partial, VerdictKind.Inconclusive), (report.Status, report.Verdict.Kind));
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 1 of 1 checks could not be done, because it does not read this .NET runtime's data. Ruled out 0 of 1 checks.",
+            "Inconclusive. No check could decide: 1 of 1 checks could not be done, because it does not read this .NET runtime's data. Ruled out 0 of 1 checks.",
             report.Verdict.Text);
     }
 

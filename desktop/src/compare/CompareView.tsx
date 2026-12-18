@@ -1,12 +1,13 @@
 import { open as chooseFiles } from '@tauri-apps/plugin-dialog';
-import { Breakable } from '../report/Breakable';
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useExpert } from '../app/expert';
 import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-components';
 import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/protocol';
 import { isFullPath } from '../host/paths';
 import { inTauri } from '../host/tauri-transport';
-import { bytes, count, plural, rootKind, rootName, shortName, when } from '../report/format';
+import { bytes, count, plural, rootKind, rootName, when } from '../report/format';
+import { NameBreaks } from '../report/Breakable';
+import { MemberName, TypeName } from '../report/names';
 import {
     MAX_DUMPS,
     againstFileTimes,
@@ -21,10 +22,11 @@ import {
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { GrowthCharts, MeasureSwitch, type Measure } from '../explore/graphs/GrowthCharts';
 import { ViewSwitch } from '../explore/graphs/ViewSwitch';
+import { useBytes } from '../explore/HeapParts';
 import { stepGloss } from '../explore/chains';
 import { PlaceLink } from '../explore/links';
 import { typePlace } from '../explore/places';
-import { Sos } from '../report/Evidence';
+import { Sos, THREAD_STATIC_LIVE } from '../report/Evidence';
 import { ownerChains } from './owner-chains';
 
 /** The file name of a path from any operating system. */
@@ -63,7 +65,7 @@ const ORDER_SAID: Record<ListOrder, string> = {
     recorded: 'DumpMiner lists them oldest first, by the time each dump records.',
     'file times':
         'These dumps do not record when they were written, so DumpMiner lists them oldest first by when their files were written: A is the first. Copying a file changes its time, so if these files are copies, check the order; Earlier and Later move a dump.',
-    names: 'These dumps do not record when they were written, so DumpMiner lists them in the order of their names, numbers counted as numbers (2 before 10): A is the first. Check that this is the order they were taken; Earlier and Later move a dump.',
+    names: 'These dumps do not record when they were written, so DumpMiner lists them in the order of their names, numbers counted as numbers (2 before 10): A is the first. A name does not say when a dump was taken, so say the order before comparing: move a dump with Earlier or Later, or keep this order.',
     yours: 'These dumps do not record when they were written, so they are in the order you put them, oldest first: A is the first dump taken. Earlier and Later move a dump.',
 };
 
@@ -184,24 +186,36 @@ export function CompareView({ session }: { session: CompareSession }) {
                         <h3 id="beside">Other dumps in the same folder</h3>
                         <p className="small mute mono">{folder}</p>
                         <ul className="plain beside-list">
-                            {beside.map((file) => (
-                                <li key={file.path}>
-                                    <span className="mono">{fileName(file.path)}</span>
-                                    <span className="small mute">
-                                        {' '}
-                                        {timesTell && `· file written ${when(file.modifiedAt)} `}· {bytes(file.bytes)}
-                                    </span>{' '}
-                                    <Button
-                                        className="react-aria-Button quiet"
-                                        aria-label={`Add ${fileName(file.path)}`}
-                                        isDisabled={!idle}
-                                        onPress={() => void session.add(file.path)}
-                                    >
-                                        Add
-                                    </Button>
-                                </li>
-                            ))}
+                            {beside.map((file) => {
+                                const cannot = state.cannotCompare.get(file.path);
+                                return (
+                                    <li key={file.path}>
+                                        <span className="mono">{fileName(file.path)}</span>
+                                        <span className="small mute">
+                                            {' '}
+                                            {timesTell && `· file written ${when(file.modifiedAt)} `}· {bytes(file.bytes)}
+                                        </span>{' '}
+                                        {cannot === undefined ? (
+                                            <Button
+                                                className="react-aria-Button quiet"
+                                                aria-label={`Add ${fileName(file.path)}`}
+                                                isDisabled={!idle}
+                                                onPress={() => void session.add(file.path)}
+                                            >
+                                                Add
+                                            </Button>
+                                        ) : (
+                                            <span className="small">· cannot be compared: {cannot.message}.</span>
+                                        )}
+                                    </li>
+                                );
+                            })}
                         </ul>
+                        {[...new Set(beside.flatMap((file) => state.cannotCompare.get(file.path)?.hint ?? []))].map((hint) => (
+                            <p key={hint} className="small">
+                                {hint}
+                            </p>
+                        ))}
                         {state.beside?.truncated === true && (
                             <p className="small mute">
                                 The folder holds more files than DumpMiner reads; these are the dumps written nearest in time to this one.
@@ -258,6 +272,13 @@ export function CompareView({ session }: { session: CompareSession }) {
                     </Form>
                 )}
                 {state.addError !== null && <Failure title={`${fileName(state.addError.path)} was not added`} failure={state.addError} />}
+                {session.orderToSay && (
+                    <div className="setup-actions">
+                        <Button className="react-aria-Button quiet" isDisabled={!idle} onPress={() => session.keepOrder()}>
+                            They were taken in this order
+                        </Button>
+                    </div>
+                )}
                 <div className="memory-status">
                     <Button isDisabled={!session.canCompare} onPress={() => void session.compare()}>
                         Compare {state.dumps.length >= 2 ? plural(state.dumps.length, 'dump') : 'dumps'}
@@ -305,7 +326,8 @@ export function DiffResult({ report }: { report: DiffReport }) {
     return (
         <section aria-labelledby="diff-result" className="diff-result">
             <h2 id="diff-result">What grew</h2>
-            <Verdict kind={report.verdict.kind} text={report.verdict.text} />
+            {/* Its sizes exact in the expert view, as the tables below and SOS give them. */}
+            <Verdict kind={report.verdict.kind} text={expert ? (report.verdict.exactText ?? report.verdict.text) : report.verdict.text} />
             {report.sameProcess === false && (
                 <p className="small banner">
                     <b>Different processes</b>: growth between these dumps can be a difference between the processes, not growth over time.
@@ -354,7 +376,7 @@ export function DiffResult({ report }: { report: DiffReport }) {
                 </>
             )}
             <h3>Types whose live objects changed</h3>
-            <Changes label="types" rows={types.items} dumps={report.dumps.length} name={drawn?.graph === true ? TypeLinkName : TypeName} drawn={drawn} />
+            <Changes label="types" rows={types.items} dumps={report.dumps.length} name={drawn?.graph === true ? TypeLinkName : TypeRowName} drawn={drawn} />
             {owners === null && (
                 <p className="small mute">
                     <GrowthRule report={report} />
@@ -369,6 +391,7 @@ export function DiffResult({ report }: { report: DiffReport }) {
             {expert && (
                 <Sos
                     where="on each dump, to compare by hand"
+                    note={THREAD_STATIC_LIVE}
                     commands={[
                         'dumpheap -stat -live',
                         ...types.items
@@ -408,11 +431,15 @@ function Verdict({ kind, text }: { kind: string; text: string }) {
     return (
         <p className={`diff-verdict ${kind}`}>
             {end < 0 ? (
-                <span className="lead">{text}</span>
+                <span className="lead">
+                    <NameBreaks text={text} />
+                </span>
             ) : (
                 <>
-                    <span className="lead">{text.slice(0, end + 1)}</span>
-                    {text.slice(end + 1)}
+                    <span className="lead">
+                        <NameBreaks text={text.slice(0, end + 1)} />
+                    </span>
+                    <NameBreaks text={text.slice(end + 1)} />
                 </>
             )}
         </p>
@@ -420,6 +447,7 @@ function Verdict({ kind, text }: { kind: string; text: string }) {
 }
 
 function DumpLine({ dump, index }: { dump: DiffDump; index: number }) {
+    const size = useBytes();
     return (
         <li>
             <b>{letter(index)}</b>{' '}
@@ -429,7 +457,7 @@ function DumpLine({ dump, index }: { dump: DiffDump; index: number }) {
             {dump.dump.capturedAt !== null && <span className="mute"> (written {when(dump.dump.capturedAt)})</span>}
             {dump.compared && dump.liveBytes !== null && dump.liveObjects !== null ? (
                 <>
-                    : {bytes(dump.liveBytes)} live in {plural(dump.liveObjects, 'object')}.
+                    : {size(dump.liveBytes)} live in {plural(dump.liveObjects, 'object')}.
                 </>
             ) : (
                 <>: not compared.</>
@@ -455,11 +483,11 @@ function withDepth(items: readonly OwnerChange[]): (OwnerChange & { depth: numbe
     });
 }
 
-function TypeName({ row }: { row: Change }) {
+function TypeRowName({ row }: { row: Change }) {
     const type = (row as TypeChange).type;
     return (
-        <span className="mono" title={type}>
-            <Breakable text={shortName(type)} />
+        <span className="mono">
+            <TypeName type={type} />
         </span>
     );
 }
@@ -479,8 +507,8 @@ function ChainChartName({ row }: { row: Change }) {
             {name !== null && (
                 <>
                     {' '}
-                    <span className="mono" title={name}>
-                        <Breakable text={shortName(name)} />
+                    <span className="mono">
+                        <MemberName name={name} />
                     </span>
                 </>
             )}
@@ -490,7 +518,9 @@ function ChainChartName({ row }: { row: Change }) {
                     return (
                         <li key={index}>
                             {step.field !== null && <span className="mute mono">.{step.field} </span>}→{' '}
-                            <PlaceLink to={typePlace(step.type)}>{shortName(step.type)}</PlaceLink>
+                            <PlaceLink to={typePlace(step.type)}>
+                                <TypeName type={step.type} />
+                            </PlaceLink>
                             {gloss !== null && <span className="small mute">: {gloss}</span>}
                         </li>
                     );
@@ -503,7 +533,7 @@ function ChainChartName({ row }: { row: Change }) {
                         <span key={type.type}>
                             {index === 0 ? '' : index === grew.length - 1 ? ' and ' : ', '}
                             <span className="mono">
-                                <Breakable text={shortName(type.type)} />
+                                <TypeName type={type.type} />
                             </span>{' '}
                             {signed(type.countDelta, count)}
                         </span>
@@ -518,7 +548,11 @@ function ChainChartName({ row }: { row: Change }) {
 /** A type's name as a link to its objects in the dump of the report. */
 function TypeLinkName({ row }: { row: Change }) {
     const type = (row as TypeChange).type;
-    return <PlaceLink to={typePlace(type)}>{shortName(type)}</PlaceLink>;
+    return (
+        <PlaceLink to={typePlace(type)}>
+            <TypeName type={type} />
+        </PlaceLink>
+    );
 }
 
 function OwnerName({ row }: { row: Change }) {
@@ -533,8 +567,8 @@ function OwnerName({ row }: { row: Change }) {
                 <span className="mute">
                     <span className="small">{rootKind(owner.root.kind)}</span>{' '}
                     {name !== null && (
-                        <span className="mono" title={name}>
-                            <Breakable text={shortName(name)} />
+                        <span className="mono">
+                            <MemberName name={name} />
                         </span>
                     )}{' '}
                     →{' '}
@@ -542,8 +576,8 @@ function OwnerName({ row }: { row: Change }) {
             )}
             {owner.depth > 0 && last?.field !== null && last?.field !== undefined && <span className="mute mono">.{last.field} → </span>}
             {last !== undefined && (
-                <span className="mono" title={last.type}>
-                    <Breakable text={shortName(last.type)} />
+                <span className="mono">
+                    <TypeName type={last.type} />
                 </span>
             )}
             {gloss !== null && <span className="small mute">: {gloss}</span>}
@@ -638,6 +672,8 @@ function ChangeTable({
     rows: Change[];
     name: (props: { row: Change }) => ReactNode;
 }) {
+    // Each number carries its unit, so that neither the eye nor a screen reader has to work out which is bytes.
+    const size = useBytes();
     return (
         <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
             <table className="changes">
@@ -667,15 +703,15 @@ function ChangeTable({
                                         <span className="mute">not compared</span>
                                     ) : (
                                         <>
-                                            {bytes(value)}
+                                            {size(value)}
                                             <br />
-                                            <span className="small mute">{count(row.counts[j] ?? 0)}</span>
+                                            <span className="small mute">{plural(row.counts[j] ?? 0, 'object')}</span>
                                         </>
                                     )}
                                 </td>
                             ))}
                             <td className="num">
-                                {signed(row.bytesDelta, bytes)}
+                                {signed(row.bytesDelta, size)}
                                 <br />
                                 <span className="small mute">{signed(row.countDelta, count)} objects</span>
                             </td>

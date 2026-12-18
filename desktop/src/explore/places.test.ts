@@ -3,10 +3,12 @@ import {
     describePlace,
     filterOf,
     heapListPlace,
+    insidePlace,
     memoryPlace,
     Navigation,
     objectPlace,
     objectsPlace,
+    offsetFrom,
     tabStart,
     threadPlace,
     typeCodePlace,
@@ -14,6 +16,7 @@ import {
     typePlace,
     whatIfPlace,
 } from './places';
+import { fullNames } from '../report/format';
 
 describe('Navigation', () => {
     it('starts on the report, with nowhere to go back or forward to', () => {
@@ -111,7 +114,8 @@ describe('describePlace', () => {
         expect(describePlace({ tab: 'report' })).toBe('the report');
         expect(describePlace(threadPlace(7))).toBe('thread 7');
         expect(describePlace(tabStart('threads'))).toBe('the threads');
-        expect(describePlace(typePlace('Shop.Pricing.PriceWidget'))).toBe('the Pricing.PriceWidget objects');
+        expect(describePlace(typePlace('Shop.Pricing.PriceWidget'))).toBe('the PriceWidget objects');
+        expect(describePlace(typePlace('Shop.Pricing.PriceWidget'), fullNames)).toBe('the Shop.Pricing.PriceWidget objects');
         expect(describePlace(objectPlace('0x7f3a29c0b088'))).toBe('the object at 0x7f3a29c0b088');
         expect(describePlace(whatIfPlace(['root:Shop.Cache.Entries']))).toBe('what a fix would free');
         expect(describePlace({ tab: 'modules', module: 'Shop.dll' })).toBe('module Shop.dll');
@@ -145,6 +149,18 @@ describe('typeDefinition', () => {
         expect(describePlace(heapListPlace('out-of-memory'))).toBe('the allocations that failed for lack of memory');
     });
 
+    it("opens an object's memory layout at the byte an address inside it points to", () => {
+        expect(insidePlace('0x7f3a29c0b088', 24)).toEqual({
+            tab: 'heap',
+            heap: { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, layout: true, at: 24 },
+        });
+        expect(describePlace(insidePlace('0x7f3a29c0b088', 24))).toBe('the object at 0x7f3a29c0b088');
+        expect(offsetFrom('0x7f3a29c0b088', '0x7f3a29c0b0a0')).toBe(24);
+        expect(offsetFrom('0x7f3a29c0b088', '0x7f3a29c0b084')).toBe(-4);
+        // Addresses past 2^53, as kernel-half or tagged pointers are, still give the exact offset.
+        expect(offsetFrom('0xffff800000000001', '0xffff800000000015')).toBe(20);
+    });
+
     it('carries which objects a list counts to the objects of a type, and names them', () => {
         expect(objectsPlace('Shop.Cache', { liveness: 'live', generation: null })).toEqual(typePlace('Shop.Cache'));
         const dead = objectsPlace('System.String', { liveness: 'dead', generation: 'gen2' }, '0x7F3A3A206E18');
@@ -152,9 +168,9 @@ describe('typeDefinition', () => {
             tab: 'heap',
             heap: { kind: 'objects', type: 'System.String', skip: 0, methodTable: '0x7f3a3a206e18', liveness: 'dead', generation: 'gen2' },
         });
-        expect(describePlace(dead)).toBe('the dead System.String objects of method table 0x7f3a3a206e18 in generation 2');
+        expect(describePlace(dead)).toBe('the dead string objects of method table 0x7f3a3a206e18 in generation 2');
         expect(describePlace(objectsPlace('Shop.Cache', { liveness: 'all', generation: 'frozen' }))).toBe(
-            'the Shop.Cache objects in the frozen object heap, live and dead',
+            'the Cache objects in the frozen object heap, live and dead',
         );
         expect(filterOf({ kind: 'objects', type: 'Shop.Cache', skip: 0 })).toEqual({ liveness: 'live', generation: null });
     });

@@ -29,6 +29,29 @@ public sealed class DumpDiffTests
         Assert.Equal(expected, DumpDiff.TrendOf(values));
 
     [Fact]
+    public void A_dump_is_left_out_before_its_heap_is_walked_when_no_runtime_opened_or_a_walk_can_miss_objects()
+    {
+        static RuntimeSummary Runtime(double? coverage, bool? walkable, string? error = null) =>
+            new(RuntimeKind.Core, "11.0.0", null, "libcoreclr.so", null, [], 3, 1 << 20, coverage, walkable, false, error, error is null ? null : RuntimeOpenError.DacNotFound);
+        static CompareShortfall? Of(params RuntimeSummary[] runtimes) => HeapCensus.Shortfall(Summary() with { Runtimes = runtimes });
+
+        Assert.Null(Of(Runtime(1, true)));
+        // As the census, the first runtime that opened counts.
+        Assert.Null(Of(Runtime(null, null, "No DAC was found."), Runtime(1, true)));
+        Assert.Equal(
+            new CompareShortfall(
+                NotComparedReason.HeapNotInDump,
+                "the dump does not hold the whole managed heap, so a heap walk can miss objects",
+                $"To compare it, {HeapState.FullDumpInstruction}."),
+            Of(Runtime(0.04, false)));
+        Assert.Equal(
+            new CompareShortfall(NotComparedReason.HeapNotInDump, "the dump was written during a garbage collection, so a heap walk can miss objects", "To compare it, capture the dump again."),
+            Of(Runtime(1, false)));
+        Assert.Equal(new CompareShortfall(NotComparedReason.NoRuntime, "no .NET runtime in it could be opened", null), Of(Runtime(null, null, "No DAC was found.")));
+        Assert.Equal(new CompareShortfall(NotComparedReason.NoRuntime, "it holds no .NET runtime", null), Of());
+    }
+
+    [Fact]
     public void A_type_whose_bytes_rise_in_every_interval_by_the_threshold_grows()
     {
         DiffReport report = Build(
@@ -125,6 +148,20 @@ public sealed class DumpDiffTests
         Assert.Equal([Widget, "Shrinking"], report.Types.Items.Select(t => t.Type));
         Assert.All(report.Types.Items, t => Assert.True(t.Growing, t.Type));
         Assert.Contains("the most, App.Widget, by 12.0 MiB and 2 objects.", report.Verdict.Text, StringComparison.Ordinal);
+        // The same sentence with exact sizes, for a viewer that shows them as SOS prints them.
+        Assert.Equal(report.Verdict.Text.Replace("12.0 MiB", "12,582,912 bytes", StringComparison.Ordinal), report.Verdict.ExactText);
+    }
+
+    [Fact]
+    public void A_verdict_without_a_size_has_no_exact_text()
+    {
+        DiffReport report = Build(
+            Census(1, (Widget, 1000, 3 * MiB)),
+            Census(1, (Widget, 2000, 2 * MiB)),
+            Census(1, (Widget, 3000, 1 * MiB)));
+
+        Assert.Contains("the most, App.Widget, by 2,000 objects.", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.Null(report.Verdict.ExactText);
     }
 
     [Fact]

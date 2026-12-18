@@ -78,6 +78,7 @@
         "symbol": "pthread_cond_wait",
         "symbolOffset": "0x20d",
         "symbolIsExact": true,
+        "symbolFrom": "exports",
         "foundBy": "thread-context",
         "unwindNote": null
       },
@@ -102,6 +103,7 @@
         "symbol": null,
         "symbolOffset": null,
         "symbolIsExact": null,
+        "symbolFrom": null,
         "foundBy": null,
         "unwindNote": null
       },
@@ -136,7 +138,8 @@
               "type": "Shop.Banking.Account"
             },
             "interior": false,
-            "pinned": false
+            "pinned": false,
+            "interiorAddress": null
           },
           {
             "slot": null,
@@ -146,7 +149,8 @@
               "type": "Shop.Banking.Account"
             },
             "interior": false,
-            "pinned": false
+            "pinned": false,
+            "interiorAddress": null
           }
         ],
         "rootsNote": null,
@@ -252,8 +256,10 @@
             "fields": [
               {
                 "name": "_dateData",
+                "storedName": null,
                 "declaringType": null,
                 "type": "System.UInt64",
+                "typeMethodTable": null,
                 "offset": 0,
                 "token": "0x04000a2b",
                 "kind": "value",
@@ -285,6 +291,7 @@
         "symbol": null,
         "symbolOffset": null,
         "symbolIsExact": null,
+        "symbolFrom": null,
         "foundBy": null,
         "unwindNote": null
       },
@@ -315,6 +322,7 @@
         "symbol": null,
         "symbolOffset": null,
         "symbolIsExact": null,
+        "symbolFrom": null,
         "foundBy": null,
         "unwindNote": null
       },
@@ -339,6 +347,7 @@
         "symbol": null,
         "symbolOffset": null,
         "symbolIsExact": null,
+        "symbolFrom": null,
         "foundBy": "runtime-frame",
         "unwindNote": null
       }

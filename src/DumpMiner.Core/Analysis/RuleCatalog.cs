@@ -31,6 +31,7 @@ public sealed record RuleCatalog
                 HelpUri = r.HelpUri,
                 WhatToDo = r.WhatToDo,
                 WhenItCanBeWrong = r.WhenItCanBeWrong,
+                Fact = r.Fact,
             })],
         };
     }
@@ -77,5 +78,25 @@ public sealed record RuleInfo
     /// When a finding of the rule can be wrong, or the rule can miss its problem, as its documentation says; null when
     /// the rule has no documentation. Markdown, as <c>whatToDo</c>.
     /// </summary>
+    public string? WhenItCanBeWrong { get; init; }
+
+    /// <summary>
+    /// The texts for the rule's findings that are facts worth knowing (role <c>info</c>), such as an exception a thread
+    /// caught, where they differ from the rule's own texts, which are about the problem it looks for; null when the
+    /// rule's facts read as its other findings do.
+    /// </summary>
+    public RuleFactHelp? Fact { get; init; }
+}
+
+/// <summary>What a rule's findings that are facts worth knowing are, what to do about them and when they can be wrong.</summary>
+public sealed record RuleFactHelp
+{
+    /// <summary>What such a finding is, as <c>description</c> says what the rule detects.</summary>
+    public required string Description { get; init; }
+
+    /// <summary>What to do about such a finding; Markdown, as <c>whatToDo</c>. Null when the documentation does not say.</summary>
+    public string? WhatToDo { get; init; }
+
+    /// <summary>When such a finding can be wrong; Markdown, as <c>whatToDo</c>. Null when the documentation does not say.</summary>
     public string? WhenItCanBeWrong { get; init; }
 }

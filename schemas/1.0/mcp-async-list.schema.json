@@ -179,6 +179,42 @@
                 "count"
               ]
             }
+          },
+          "waits": {
+            "description": "The live calls by whether they can still go on, as Wait says of each; null when the waits were not checked (Notes says why).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "hung": {
+                "description": "Calls that wait forever: nothing but calls that wait can reach what they wait for.",
+                "type": "integer"
+              },
+              "unheldLock": {
+                "description": "Calls that wait for a SemaphoreSlim used as a lock that no call or thread that can still run holds.",
+                "type": "integer"
+              },
+              "onlyStaticFields": {
+                "description": "Calls that wait, with many others, for the task of a TaskCompletionSource that only the program's static fields reach.",
+                "type": "integer"
+              },
+              "notChecked": {
+                "description": "Calls the checks do not decide, as NotChecked says.",
+                "type": "integer"
+              },
+              "canEnd": {
+                "description": "Calls whose wait can still end: code that does not wait reaches what they wait for.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hung",
+              "unheldLock",
+              "onlyStaticFields",
+              "notChecked",
+              "canEnd"
+            ]
           }
         },
         "required": [
@@ -186,7 +222,8 @@
           "stateMachineType",
           "count",
           "live",
-          "states"
+          "states",
+          "waits"
         ]
       }
     },
@@ -224,7 +261,7 @@
         "type": "object",
         "properties": {
           "number": {
-            "description": "The chain's number, from 1, in the order SOS's dumpasync would list it: by the address of the task it starts at.",
+            "description": "The chain's number, from 1, in the order SOS's dumpasync --tasks lists it: by the address of the task it starts at, among all chains, those of tasks alone included, whatever the filters.",
             "type": "integer"
           },
           "frameCount": {
@@ -546,6 +583,35 @@
                   "description": "Whether a root reaches it.",
                   "type": "boolean"
                 },
+                "wait": {
+                  "description": "For a live state machine box, whether the call can still go on; null for any other frame, for a box that is garbage, and when the waits were not checked.",
+                  "oneOf": [
+                    {
+                      "const": "hung",
+                      "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it."
+                    },
+                    {
+                      "const": "unheld-lock",
+                      "description": "It waits for a SemaphoreSlim that callers took whole, that an object it uses holds in a field and that its code releases through that field, as a lock is used, and that no call or thread that can still run holds: it waits forever unless code that reaches the lock through a static field releases it."
+                    },
+                    {
+                      "const": "only-static-fields",
+                      "description": "It waits for the task of a TaskCompletionSource that at least 10 calls share, as calls share a gate, and that, besides calls that wait, only the program's static fields reach, and threads that run no code of the program or sleep for good: it waits forever unless code that reads such a field completes it. A call's own source that a static table holds, such as a reply still expected, is CanEnd, reached from that field."
+                    },
+                    {
+                      "const": "not-checked",
+                      "description": "The checks do not decide: it waits for something they do not follow, such as a timer, Task.WhenAny, WaitAsync or a cancellation token, which end a wait on their own, a ValueTask of a socket or a channel, a call that runtime async runs, or more than the checks follow; it waits for a lock whose code could not be read; or it is not waiting."
+                    },
+                    {
+                      "const": "can-end",
+                      "description": "Code that does not wait reaches what it waits for, so it can still end the wait."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "x-dumpminer-open": true
+                },
                 "resumes": {
                   "description": "For a runtime-async continuation, the task of the call it resumes; null for any other frame.",
                   "type": [
@@ -616,6 +682,7 @@
                 "awaiter",
                 "awaits",
                 "live",
+                "wait",
                 "resumes",
                 "suspendedMethods",
                 "waitingThread",
@@ -677,6 +744,123 @@
               "kind",
               "name"
             ]
+          },
+          "wait": {
+            "description": "The task the chain starts at, as a wait that only one party can complete, and whether code that does not wait can still complete it; null when it is another kind of task, is garbage, or the waits were not checked.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "description": "What the task is.",
+                "oneOf": [
+                  {
+                    "const": "completion-source",
+                    "description": "The task of a TaskCompletionSource: its owner completes it."
+                  },
+                  {
+                    "const": "semaphore",
+                    "description": "A SemaphoreSlim.WaitAsync wait: a release of the semaphore completes it."
+                  },
+                  {
+                    "const": "never-started",
+                    "description": "A task with code to run that was created and never started."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "verdict": {
+                "description": "Whether code that does not wait can still complete it; never Unknown.",
+                "oneOf": [
+                  {
+                    "const": "hung",
+                    "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it."
+                  },
+                  {
+                    "const": "unheld-lock",
+                    "description": "It waits for a SemaphoreSlim that callers took whole, that an object it uses holds in a field and that its code releases through that field, as a lock is used, and that no call or thread that can still run holds: it waits forever unless code that reaches the lock through a static field releases it."
+                  },
+                  {
+                    "const": "only-static-fields",
+                    "description": "It waits for the task of a TaskCompletionSource that at least 10 calls share, as calls share a gate, and that, besides calls that wait, only the program's static fields reach, and threads that run no code of the program or sleep for good: it waits forever unless code that reads such a field completes it. A call's own source that a static table holds, such as a reply still expected, is CanEnd, reached from that field."
+                  },
+                  {
+                    "const": "not-checked",
+                    "description": "The checks do not decide: it waits for something they do not follow, such as a timer, Task.WhenAny, WaitAsync or a cancellation token, which end a wait on their own, a ValueTask of a socket or a channel, a call that runtime async runs, or more than the checks follow; it waits for a lock whose code could not be read; or it is not waiting."
+                  },
+                  {
+                    "const": "can-end",
+                    "description": "Code that does not wait reaches what it waits for, so it can still end the wait."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "reachedFrom": {
+                "description": "The root from which code that does not wait first reaches the task, such as a thread's stack, a handle or a static field: what can complete it. For OnlyStaticFields, the static field, when one is the first root that reaches it. Null when the task is hung, is a lock's wait, or is reached only through a weak or dependent handle or an object that waits for its finalizer.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "description": "What kind of root it is.",
+                    "oneOf": [
+                      {
+                        "const": "stack",
+                        "description": "A local variable or argument on a thread's stack."
+                      },
+                      {
+                        "const": "static-field",
+                        "description": "A static field."
+                      },
+                      {
+                        "const": "handle",
+                        "description": "A GC handle, such as a strong or pinned handle."
+                      },
+                      {
+                        "const": "finalizer-queue",
+                        "description": "The finalization queue."
+                      },
+                      {
+                        "const": "other",
+                        "description": "Any other root."
+                      },
+                      {
+                        "const": "multiple",
+                        "description": "More than one root, none of which alone keeps the object alive. Only the root of an owner, in a retained, what-if or diff report, is of this kind."
+                      },
+                      {
+                        "const": "thread-static",
+                        "description": "A [ThreadStatic] field, which holds one value per thread; the name does not say which thread."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "name": {
+                    "description": "The root in words, such as a static field name or \"local in thread 4\".",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ]
+              },
+              "field": {
+                "description": "For a lock's wait, the field that holds the lock, as Namespace.Type.Field; null otherwise.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "verdict",
+              "reachedFrom",
+              "field"
+            ]
           }
         },
         "required": [
@@ -684,7 +868,8 @@
           "frameCount",
           "frames",
           "rooted",
-          "root"
+          "root",
+          "wait"
         ]
       }
     },

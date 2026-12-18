@@ -75,16 +75,21 @@ internal static class VerdictBuilder
         return $"The dump was not analysed: its process ran as {architecture}, and DumpMiner reads the .NET runtime in it only with a DAC, a file of the .NET build that runs as DumpMiner itself does and reads {architecture}; none was found for this build. {NotTheDump} {instead}";
     }
 
-    /// <summary>The verdict on <paramref name="dump"/>, whose first runtime that opened the rules analysed.</summary>
-    public static Verdict Build(IReadOnlyList<Finding> findings, IReadOnlyList<RuleRun> runs, DumpSummary dump)
+    /// <summary>
+    /// The verdict on <paramref name="dump"/>, whose first runtime that opened the rules analysed, within
+    /// <paramref name="timeLimit"/>, which the verdict names when checks ran past it.
+    /// </summary>
+    public static Verdict Build(IReadOnlyList<Finding> findings, IReadOnlyList<RuleRun> runs, DumpSummary dump, TimeSpan? timeLimit = null)
     {
-        Undecided? undecided = Undecided.Of(runs, HeapState.Of(dump));
+        // A dump of a process that the runtime ended for a fatal error cannot be captured again.
+        bool crashed = findings.Any(static f => f.Problem == "fatal-error");
+        Undecided? undecided = Undecided.Of(runs, HeapState.Of(dump), timeLimit, crashed);
         string scope = Scope(dump);
         if (findings.Count == 0)
         {
             string tally = Tally(runs);
-            return undecided is { Clause: var clause, Remedy: var remedy }
-                ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. No known problem was found, but {clause}. {tally}{remedy}{scope}", FindingIds = [] }
+            return undecided is { Clause: var clause, Remedy: var remedy, Lead: var lead }
+                ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. {lead}{clause}. {tally}{remedy}{scope}", FindingIds = [] }
                 : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the checks look for were checked, so this does not show that the process is healthy.{scope}", FindingIds = [] };
         }
 
@@ -107,7 +112,8 @@ internal static class VerdictBuilder
         {
             { Role: FindingRole.Cause, Confidence: Confidence.High } => new Verdict { Kind = VerdictKind.Diagnosed, Text = best.Message.Text + rest, FindingIds = [best.Id] },
             // A fact is not a lead to a cause: naming it as one, beside a high confidence, read as a problem not yet proven.
-            { Role: FindingRole.Info } => new Verdict { Kind = VerdictKind.Inconclusive, Text = $"No cause was found. A fact worth knowing: {best.Message.Text}{rest}", FindingIds = [best.Id] },
+            // Opening with "no cause was found" read as leave it be, beside a field that holds most of the heap.
+            { Role: FindingRole.Info } => new Verdict { Kind = VerdictKind.Inconclusive, Text = $"A fact worth knowing, to check: {best.Message.Text}{rest}", FindingIds = [best.Id] },
             _ => new Verdict { Kind = VerdictKind.Inconclusive, Text = $"{LeadOf(best)}, not proven: {best.Message.Text} {WhyNotProven(best)}{rest}", FindingIds = [best.Id] },
         };
     }
@@ -184,11 +190,11 @@ internal static class VerdictBuilder
         _ => "No check proved it to be the cause.",
     };
 
-    private readonly record struct Undecided(string Clause, string Remedy)
+    private readonly record struct Undecided(string Clause, string Remedy, string Lead)
     {
         private const int NamedFailures = 3;
 
-        public static Undecided? Of(IReadOnlyList<RuleRun> runs, HeapState heap)
+        public static Undecided? Of(IReadOnlyList<RuleRun> runs, HeapState heap, TimeSpan? timeLimit, bool processCrashed)
         {
             List<string> clauses = [];
             List<string> remedies = [];
@@ -202,7 +208,7 @@ internal static class VerdictBuilder
                     .Select(static r => r.ReasonCode ?? throw new UnreachableException("The runner gives every inconclusive rule a reason."))
                     .Distinct()];
                 clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} checks could not decide, so {(inconclusive == 1 ? "its problem" : "their problems")} may be present, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
-                remedies.AddRange(shortfalls.Select(heap.Remedy).OfType<string>().Distinct());
+                remedies.AddRange(shortfalls.Select(s => heap.Remedy(s, "To check them", processCrashed)).OfType<string>().Distinct());
             }
 
             // A check that does not read the runtime never looked, so its problem is not ruled out; another dump cannot help.
@@ -216,7 +222,8 @@ internal static class VerdictBuilder
             int timedOut = runs.Count(r => r.ReasonCode == OutcomeReason.TimeLimit);
             if (timedOut > 0)
             {
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{timedOut} of {runs.Count} checks did not finish, because the analysis ran past its time limit"));
+                string limit = timeLimit is { } given ? $" of {Duration(given)}" : string.Empty;
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{timedOut} of {runs.Count} checks did not finish, because the analysis ran past its time limit{limit}"));
                 remedies.Add("A longer time limit can check them.");
             }
 
@@ -257,8 +264,35 @@ internal static class VerdictBuilder
                 clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{cancelled} of {runs.Count} checks did not finish, because the analysis was cancelled"));
             }
 
-            return clauses.Count == 0 ? null : new(string.Join(", and ", clauses), string.Concat(remedies.Select(r => $" {r}")));
+            return clauses.Count == 0 ? null : new(string.Join(", and ", clauses), string.Concat(remedies.Select(r => $" {r}")), LeadOf(runs, inconclusive, timedOut));
         }
+
+        // When most checks did not decide, "no known problem was found" would read as a clean bill of health from checks
+        // that never looked, so the verdict leads with why: what the dump lacks, the time limit, or only that they did not.
+        private static string LeadOf(IReadOnlyList<RuleRun> runs, int dumpCannotAnswer, int timedOut)
+        {
+            int undecided = runs.Count(static r => r.Outcome is RuleOutcome.Inconclusive or RuleOutcome.Failed or RuleOutcome.Cancelled);
+            return runs.Count switch
+            {
+                var n when dumpCannotAnswer == n => "This dump cannot answer the checks: ",
+                var n when dumpCannotAnswer * 2 > n => "This dump cannot answer most checks: ",
+                var n when timedOut == n => "The time limit stopped every check: ",
+                var n when timedOut * 2 > n => "The time limit stopped most checks: ",
+                var n when undecided == n => "No check could decide: ",
+                var n when undecided * 2 > n => "Most checks could not decide: ",
+                _ => "No known problem was found, but ",
+            };
+        }
+
+        // A time limit as the user chose it, to the second: in whole hours, whole minutes or seconds.
+        private static string Duration(TimeSpan limit) => Math.Max(1, (long)Math.Round(limit.TotalSeconds, MidpointRounding.AwayFromZero)) switch
+        {
+            var seconds when seconds % 3600 == 0 => Count(seconds / 3600, "hour"),
+            var seconds when seconds % 60 == 0 => Count(seconds / 60, "minute"),
+            var seconds => Count(seconds, "second"),
+        };
+
+        private static string Count(long n, string unit) => string.Create(CultureInfo.InvariantCulture, $"{n:N0} {unit}{(n == 1 ? "" : "s")}");
 
         private static bool StoppedByLimitOrCrash(RuleRun run) => run.ReasonCode is OutcomeReason.TimeLimit or OutcomeReason.EngineCrashed or OutcomeReason.ResourceLimit;
     }

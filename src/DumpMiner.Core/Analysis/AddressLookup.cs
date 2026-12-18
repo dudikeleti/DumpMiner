@@ -208,8 +208,21 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
             yield break;
         }
 
-        ClrObject start = heap.GetObject(address) is { IsValid: true } exact ? exact : heap.FindPreviousObjectOnSegment(address + 1);
-        if (!start.IsValid || address - start.Address >= start.Size || start.Type is not { } type)
+        // The object is found by walking the segment before its type is asked for: the type of what is not an object, such
+        // as a header word read as a method table, hands the runtime's DAC an arbitrary pointer.
+        ClrObject start = ObjectReader.At(heap, address) is { } exact ? exact.Object : heap.FindPreviousObjectOnSegment(address + 1);
+        int pointer = heap.Runtime.DataTarget.DataReader.PointerSize;
+
+        // An object's own bytes start at the header word in front of it, which its size counts, so they end a pointer short
+        // of where the walk steps to the next object: what lies past them is padding or the next object's header word.
+        bool pastOwnBytes = !start.IsValid || address - start.Address + (ulong)pointer >= start.Size;
+        if (pastOwnBytes && HeaderWord(heap, segment, start, address, pointer) is { } header)
+        {
+            yield return header;
+            yield break;
+        }
+
+        if (pastOwnBytes || start.Type is not { } type)
         {
             yield return new WhatIsMeaning
             {
@@ -247,7 +260,6 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
             yield break;
         }
 
-        int pointer = heap.Runtime.DataTarget.DataReader.PointerSize;
         string? field = null;
         long? index = null;
         if (type.IsArray && type.ComponentSize > 0 && offset >= 2 * pointer)
@@ -270,6 +282,26 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
             Offset = offset,
             Field = field,
             Index = index,
+        };
+    }
+
+    // The header word that holds the address: of the object after the one the walk found, or of the segment's first object.
+    private static WhatIsMeaning? HeaderWord(ClrHeap heap, ClrSegment segment, ClrObject before, ulong address, int pointer)
+    {
+        ulong next = before.IsValid ? heap.FindNextObjectOnSegment(before.Address, carefully: true) : segment.FirstObjectAddress;
+        if (next <= address || next - address > (ulong)pointer || heap.GetObject(next) is not { IsValid: true, IsFree: false, Type: { } type })
+        {
+            return null;
+        }
+
+        return new WhatIsMeaning
+        {
+            Kind = WhatIsKind.InsideObject,
+            Description = string.Create(CultureInfo.InvariantCulture, $"In the header word of the {type.Name ?? "object"} at {Hex.Address(next)}: the {pointer} bytes in front of it, which its size counts."),
+            ObjectAddress = Hex.Address(next),
+            Type = type.Name,
+            MethodTable = Hex.Address(type.MethodTable),
+            Offset = -(long)(next - address),
         };
     }
 

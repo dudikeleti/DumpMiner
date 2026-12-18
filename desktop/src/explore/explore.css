@@ -72,6 +72,62 @@ table.explore-table tr.focused > th {
     display: block;
 }
 
+/* The modules table may scroll sideways: a module's file panel stays in the part of the table in view, as wide as that part,
+   so its sentences never run out of sight while the user scrolls to a column. */
+.modules-wrap {
+    container-type: inline-size;
+}
+
+.module-image {
+    position: sticky;
+    inset-inline-start: 0;
+    max-inline-size: min(60rem, calc(100cqi - 1.5rem));
+    padding-block: 0.25rem 0.5rem;
+}
+
+.module-image h4 {
+    margin: 1rem 0 0.25rem;
+}
+
+/* The expert view's fact lists share one column of names, as wide as the widest name in any of them, so that every value
+   starts at the same x and values compare down the panel. */
+.image-fields {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: 1rem;
+}
+
+.image-fields > * {
+    grid-column: 1 / -1;
+    min-inline-size: 0;
+    margin-block: 0 1rem;
+}
+
+.image-fields > h4 {
+    margin-block: 0 0.5rem;
+}
+
+.image-fields > .facts {
+    grid-template-columns: subgrid;
+}
+
+/* A name beside its value leaves too little room for a value such as a commit hash in a narrow window: the value goes
+   under its name there. */
+@container (inline-size < 40rem) {
+    .image-fields {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .module-image .facts {
+        grid-template-columns: 1fr;
+        gap: 0;
+    }
+
+    .module-image .facts dd {
+        margin-block-end: 0.4rem;
+    }
+}
+
 /* Stacked links need room for a pointer: 24px targets (axe). */
 .module-actions {
     display: flex;
@@ -230,6 +286,7 @@ pre.text {
 }
 
 .code-title {
+    /* A signature breaks at its dots and commas (Breakable); inside a word only when one piece is wider than the window. */
     overflow-wrap: anywhere;
     font-size: var(--fs-3);
 }
@@ -558,4 +615,277 @@ table.frame-variable-table thead th {
 /* A row of memory keeps its values on one line, as a debugger prints them; the grid scrolls inside its region. */
 table.memory-grid td.values {
     white-space: pre;
+}
+
+/* An object's bytes, from its header word on, in the memory it was opened from: the frame's line wash. */
+table.memory-grid mark.object-bytes {
+    color: inherit;
+    background: var(--code-here);
+}
+
+/* An object's memory layout: its bytes, a pointer's to a row, each part named beside its first bytes. */
+.layout-intro {
+    max-inline-size: 72ch;
+}
+
+.layout-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    list-style: none;
+    font-size: 0.875rem;
+}
+
+.layout-legend li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.layout-swatch {
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+    border: 1px solid var(--edge);
+    border-radius: 2px;
+}
+
+.fill-runtime {
+    background: var(--layout-runtime);
+}
+
+.fill-value {
+    background: var(--layout-value);
+}
+
+.fill-reference {
+    background: var(--claim-wash);
+}
+
+/* Bytes no field uses: the page, striped. */
+.fill-padding {
+    background: repeating-linear-gradient(135deg, var(--surface-page) 0 4px, var(--rule) 4px 5px);
+}
+
+.layout-map {
+    display: grid;
+    gap: 3px;
+    margin-block: 0.5rem 1rem;
+}
+
+.layout-row {
+    display: grid;
+    grid-template-columns: 4.5rem max-content minmax(0, 1fr);
+    align-items: center;
+    column-gap: 0.75rem;
+}
+
+.layout-offset {
+    color: var(--text-quiet);
+    font-size: 0.8125rem;
+    text-align: end;
+}
+
+.layout-bytes {
+    display: flex;
+    gap: 2px;
+}
+
+.layout-byte {
+    inline-size: 1.85rem;
+    padding-block: 0.2rem;
+    font-size: 0.8125rem;
+    line-height: 1.2;
+    text-align: center;
+    color: var(--text);
+    cursor: pointer;
+}
+
+/*
+ * Lines drawn inside a byte, each from its own class: an edge before the first byte of a part or element, a line under a
+ * struct held inline, and a bar over the bytes of the part chosen, which keeps its fill so that it still says what the
+ * part holds. A line not drawn is one of no size.
+ */
+.layout-byte {
+    --line-start: 0 0 0 0 var(--edge);
+    --line-struct: 0 0 0 0 var(--edge);
+    --line-chosen: 0 0 0 0 var(--edge);
+
+    box-shadow:
+        inset var(--line-start),
+        inset var(--line-struct),
+        inset var(--line-chosen);
+}
+
+.layout-byte.starts {
+    --line-start: 2px 0 0 0 var(--edge);
+}
+
+/* A struct held inline: a line under its bytes. */
+.layout-byte.in-struct {
+    --line-struct: 0 -2px 0 0 var(--text-quiet);
+}
+
+.layout-swatch.in-struct {
+    box-shadow: inset 0 -2px 0 0 var(--text-quiet);
+}
+
+/* The byte a reference into the object points to. */
+.layout-byte.pointed {
+    position: relative;
+    outline: 2px solid var(--text);
+    outline-offset: 1px;
+}
+
+.layout-swatch.pointed {
+    outline: 2px solid var(--text);
+    outline-offset: -2px;
+}
+
+.layout-pointed {
+    max-inline-size: 72ch;
+    padding: 0.5rem 0.75rem;
+    border-inline-start: 3px solid var(--edge);
+    background: var(--surface-raised);
+}
+
+/* The bytes of the part chosen: a bar in ink, as its name is ringed in ink; the focus ring marks focus only. */
+.layout-byte.chosen {
+    --line-chosen: 0 3px 0 0 var(--text);
+
+    font-weight: var(--weight-strong);
+}
+
+/* The bit table as wide as what it holds: a run's bits stay on one line, its meaning beside them. */
+table.changes.layout-bits {
+    inline-size: auto;
+}
+
+.layout-names {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.4rem;
+    min-inline-size: 0;
+}
+
+.layout-name {
+    padding: 0.05rem 0.5rem;
+    border: 1px solid var(--edge);
+    border-radius: 999px;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.layout-name.chosen {
+    border-color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--text);
+    font-weight: var(--weight-strong);
+}
+
+.layout-name:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+}
+
+.layout-note {
+    font-size: 0.8125rem;
+}
+
+/* On a narrow window the names go under the bytes. */
+@media (max-width: 40rem) {
+    .layout-row {
+        grid-template-columns: 3rem minmax(0, 1fr);
+        row-gap: 0.2rem;
+    }
+
+    .layout-names {
+        grid-column: 2;
+    }
+
+    .layout-names:empty {
+        display: none;
+    }
+
+    .layout-byte {
+        inline-size: 1.6rem;
+    }
+}
+
+.layout-detail {
+    margin-block-start: 0.5rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--surface-raised);
+}
+
+.layout-detail h4 {
+    margin-block: 0 0.25rem;
+}
+
+/*
+ * The header word's 32 bits on one line, highest first: each run of bits apart from the next, its bits in fours as the
+ * table groups them, closer than the table's.
+ */
+.layout-binary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 1.1rem;
+    font-size: 1rem;
+}
+
+.layout-binary .layout-cells {
+    flex-wrap: wrap;
+    gap: 0.15rem 0.35em;
+}
+
+.layout-binary .layout-cells .bit {
+    min-inline-size: 0.8em;
+}
+
+.layout-run.alt {
+    color: var(--text-quiet);
+}
+
+.layout-cells {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.45em;
+}
+
+/* A run's bits on one line where the window has room for them; its meaning wraps beside them. */
+@media (min-width: 40rem) {
+    .layout-cells {
+        flex-wrap: nowrap;
+    }
+}
+
+.layout-cells .group {
+    display: inline-flex;
+    gap: 1px;
+    white-space: nowrap;
+}
+
+.layout-cells .bit {
+    min-inline-size: 1.1em;
+    text-align: center;
+}
+
+/* A set bit is ink with the page's color in it: no part's fill, so a 1 does not read as a value's byte. */
+.layout-cells .bit.one {
+    color: var(--layout-bit-set-text);
+    background: var(--layout-bit-set);
+    border-radius: 2px;
+    font-weight: var(--weight-strong);
+}
+
+/* High contrast drops the fill, so a line boxes a set bit. */
+@media (forced-colors: active) {
+    .layout-cells .bit.one {
+        outline: 1px solid CanvasText;
+        outline-offset: -1px;
+    }
 }

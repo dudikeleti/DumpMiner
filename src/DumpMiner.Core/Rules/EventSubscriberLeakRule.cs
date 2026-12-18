@@ -124,7 +124,7 @@ internal sealed class EventSubscriberLeakRule : IRule
                 new MessageArgument { Text = Count(subscribers.Count), EvidenceId = countId },
                 new MessageArgument { Text = typeName, EvidenceId = pathId ?? countId },
                 new MessageArgument { Text = eventName, EvidenceId = pathId ?? countId },
-                new MessageArgument { Text = Bytes(subscribers.Bytes), EvidenceId = bytesId },
+                new MessageArgument { Text = Bytes(subscribers.Bytes), ExactText = ExactBytes(subscribers.Bytes), EvidenceId = bytesId },
             ],
             subjects: [Subject.Type(typeName), .. FieldSubjects(field, root)],
             evidenceIds: [.. pathId is null ? [countId, bytesId] : new[] { pathId, countId, bytesId }, .. StackGapEvidence(context, heap)],

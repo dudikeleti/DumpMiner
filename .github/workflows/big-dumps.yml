@@ -107,7 +107,7 @@ jobs:
       - name: Check the evaluation
         run: |
           cat "$BIG/out/evaluation.md" >> "$GITHUB_STEP_SUMMARY"
-          python3 .github/scripts/big_dumps.py evaluation "$BIG/out/evaluation.json"
+          python3 .github/scripts/big_dumps.py evaluation "$BIG/out/evaluation.json" --analysis "$BIG/out/analyze.json"
 
       - name: Check the limits
         if: always()

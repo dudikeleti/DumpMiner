@@ -1,14 +1,15 @@
 import { useExpert } from '../app/expert';
 import type { RuntimeReport } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { bytes, count, plural } from '../report/format';
+import { bytes, count, hex, plural } from '../report/format';
 import { Answered } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
-import { ObjectLink, PlaceLink } from './links';
+import { useSize } from './HeapParts';
+import { MethodTableLink, ObjectLink, PlaceLink } from './links';
 import { structWords } from './ObjectView';
 import { codePlace, runtimeTypePlace, threadPlace, typePlace } from './places';
-import { Breakable } from '../report/Breakable';
+import { Breakable, Words } from '../report/Breakable';
 
 type RuntimeType = NonNullable<RuntimeReport['type']>;
 type Domain = NonNullable<RuntimeReport['domains']>[number];
@@ -129,6 +130,8 @@ function DomainPart({ domain }: { domain: Domain }) {
 }
 
 function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
+    const size = useSize();
+    const expert = useExpert();
     if (heaps.length === 0) {
         return <p className="small mute">No heap.</p>;
     }
@@ -142,8 +145,17 @@ function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
                     <tr>
                         <th scope="col">Kind</th>
                         <th scope="col">Heaps</th>
-                        <th scope="col">Size</th>
-                        <th scope="col">In the dump</th>
+                        {/* SOS's eeheap -loader calls what the dump holds the heaps' Size, so the span they reserve is named apart. */}
+                        <th scope="col">Reserved</th>
+                        <th scope="col">
+                            In the dump
+                            {expert && (
+                                <span className="small mute">
+                                    {' '}
+                                    (<span className="nowrap">eeheap -loader&apos;s</span> Size)
+                                </span>
+                            )}
+                        </th>
                     </tr>
                 </thead>
                 <tbody>
@@ -151,10 +163,12 @@ function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
                         const ofKind = heaps.filter((h) => h.kind === kind);
                         return (
                             <tr key={kind}>
-                                <th scope="row">{HEAP_KINDS[kind]}</th>
+                                <th scope="row">
+                                    <Words text={HEAP_KINDS[kind]} />
+                                </th>
                                 <td>{count(ofKind.length)}</td>
-                                <td className="nowrap">{bytes(sum(ofKind, (h) => h.size))}</td>
-                                <td className="nowrap">{bytes(sum(ofKind, (h) => h.inDumpBytes))}</td>
+                                <td className="nowrap">{size(sum(ofKind, (h) => h.size))}</td>
+                                <td className="nowrap">{size(sum(ofKind, (h) => h.inDumpBytes))}</td>
                             </tr>
                         );
                     })}
@@ -163,8 +177,8 @@ function Heaps({ heaps }: { heaps: readonly LoaderHeap[] }) {
                     <tr>
                         <th scope="row">All of them</th>
                         <td>{count(heaps.length)}</td>
-                        <td className="nowrap">{bytes(sum(heaps, (h) => h.size))}</td>
-                        <td className="nowrap">{bytes(sum(heaps, (h) => h.inDumpBytes))}</td>
+                        <td className="nowrap">{size(sum(heaps, (h) => h.size))}</td>
+                        <td className="nowrap">{size(sum(heaps, (h) => h.inDumpBytes))}</td>
                     </tr>
                 </tfoot>
             </table>
@@ -204,8 +218,10 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
     const expert = useExpert();
     return (
         <>
+            {/* Expert reaches this view from a method table's address, as dumpmt: the heading names what it opened. */}
             <h2 id="runtime-type" tabIndex={-1}>
-                What the runtime keeps of <span className="mono">{type.name}</span>
+                {expert ? 'Method table of ' : 'What the runtime keeps of '}
+                <span className="mono">{type.name}</span>
             </h2>
             <p className="small">
                 The runtime describes each type it loaded in a method table: its size, its methods&apos; slots, the interfaces it implements and where its
@@ -239,9 +255,17 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
                     {type.parent === null ? (
                         <span className="mute">none</span>
                     ) : (
-                        <PlaceLink to={runtimeTypePlace(type.parent.methodTable)} mono>
-                            {type.parent.name}
-                        </PlaceLink>
+                        <>
+                            <PlaceLink to={runtimeTypePlace(type.parent.methodTable)} mono>
+                                {type.parent.name}
+                            </PlaceLink>
+                            {expert && (
+                                <span className="small mute">
+                                    {' · parent method table '}
+                                    <MethodTableLink methodTable={type.parent.methodTable} />
+                                </span>
+                            )}
+                        </>
                     )}
                 </dd>
                 <dt>Module</dt>
@@ -260,6 +284,13 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
                 <dd>
                     {bytes(type.baseSize)} for an instance, header and method table pointer included
                     {type.componentSize > 0 && `, and ${bytes(type.componentSize)} for each element`}
+                    {expert && (
+                        <span className="small mute mono">
+                            {' '}
+                            · BaseSize {hex(type.baseSize)}
+                            {type.componentSize > 0 && ` · ComponentSize ${hex(type.componentSize)}`}
+                        </span>
+                    )}
                 </dd>
                 <dt>References</dt>
                 <dd>{type.containsPointers ? 'its instances hold references the garbage collector follows' : 'its instances hold no references'}</dd>
@@ -269,10 +300,13 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
                         <dd>yes: its assembly can be unloaded</dd>
                     </>
                 )}
-                {type.attributes.length > 0 && (
+                {(type.attributes.length > 0 || (expert && type.attributeFlags != null)) && (
                     <>
                         <dt>Metadata says</dt>
-                        <dd>{type.attributes.join(', ')}</dd>
+                        <dd>
+                            {type.attributes.join(', ')}
+                            {expert && type.attributeFlags != null && <span className="small mute mono"> · Class Attributes {type.attributeFlags}</span>}
+                        </dd>
                     </>
                 )}
                 {type.methods !== null && (

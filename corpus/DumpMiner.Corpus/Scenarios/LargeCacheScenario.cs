@@ -26,8 +26,9 @@ internal sealed class LargeCacheScenario : Scenario
         "(10 GB unless generate --heap-gb says otherwise). Its eviction compares the limit with the number of evictions " +
         "instead of the number of items, so it never evicts. Every list node is referenced by the dictionary and by its " +
         "neighbours, and every key by the dictionary and by its item, so most objects have several referrers: the case " +
-        "measures the cost of retained sizes on a heap shaped like a production cache. Generated only on request: the " +
-        "dump is as large as the heap.";
+        "measures the cost of retained sizes on a heap shaped like a production cache. A request thread holds the node " +
+        "of one item in a local variable while it waits, which reaches every other node through its neighbours. " +
+        "Generated only on request: the dump is as large as the heap.";
 
     public override string Problem => "memory-growth";
 
@@ -51,6 +52,11 @@ internal sealed class LargeCacheScenario : Scenario
             Lookups.ProductLookup.Add(i.ToString("x8", CultureInfo.InvariantCulture), new byte[Lookups.CachedProduct.DetailsSize]);
         }
 
+        using var holding = new ManualResetEventSlim();
+        var request = new Thread(HoldNode) { IsBackground = true, Name = "request" };
+        request.Start((Sku: (items / 2).ToString("x8", CultureInfo.InvariantCulture), Holding: holding));
+        holding.Wait();
+
         return new JsonObject
         {
             ["heapBytesRequested"] = heapBytes,
@@ -59,6 +65,18 @@ internal sealed class LargeCacheScenario : Scenario
             ["capacity"] = Lookups.ProductLookup.Capacity,
             ["index"] = "DumpMiner.Corpus.Scenarios.Lookups.ProductLookup.Index",
             ["recency"] = "DumpMiner.Corpus.Scenarios.Lookups.ProductLookup.Recency",
+            ["requestThread"] = request.ManagedThreadId,
         };
+    }
+
+    // A request that read an item keeps its node in a live local variable while it waits: a thread's stack then reaches
+    // the whole list, which must not hide what the index and the list keep alive.
+    private static void HoldNode(object? state)
+    {
+        var (sku, holding) = ((string Sku, ManualResetEventSlim Holding))state!;
+        LinkedListNode<Lookups.CachedProduct>? node = Lookups.ProductLookup.Peek(sku);
+        holding.Set();
+        Thread.Sleep(Timeout.Infinite);
+        GC.KeepAlive(node);
     }
 }

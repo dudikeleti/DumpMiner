@@ -1,4 +1,5 @@
 import { Button } from 'react-aria-components';
+import { useExpert } from '../app/expert';
 import type { MethodReport } from '../host/protocol';
 import { plural } from '../report/format';
 import { tierName } from './reproduce-words';
@@ -129,6 +130,8 @@ export function partsOf(report: MethodReport): { name: string; start: string; en
 
 function Parts({ report, recorded, waits }: { report: MethodReport; recorded: string | null; waits: boolean }) {
     const parts = partsOf(report);
+    // Where the GC information is, and where the runtime can stop the code, matter to someone reading gcinfo: expert only.
+    const expert = useExpert();
     const header = report.codeHeader;
     return (
         <>
@@ -165,7 +168,7 @@ function Parts({ report, recorded, waits }: { report: MethodReport; recorded: st
             {parts.length === 0 && report.ilToNativeNote !== null && (
                 <p className="small mute">Where the prolog and epilogs are comes from the IL-to-native map. {report.ilToNativeNote}</p>
             )}
-            {header === null ? (
+            {!expert ? null : header === null ? (
                 report.codeHeaderNote !== null && <p className="small mute">{report.codeHeaderNote}</p>
             ) : (
                 <>

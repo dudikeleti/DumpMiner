@@ -1,15 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { AnalysisReport, Finding, RuleCatalog } from '../host/protocol';
+import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/protocol';
 import { DEFAULT_OPTIONS } from '../app/analysis-options';
+import { setExpert } from '../app/expert';
 import { withoutCulprit } from './AnalyseAgain';
 import { FULL_DUMP } from './reasons';
 import golden from '../../../tests/golden/1.0/analysis-report.json';
 import goldenCatalog from '../../../tests/golden/1.0/rule-catalog.json';
-import { EvidenceBody } from './Evidence';
-import { ruleGloss, when } from './format';
-import { Report } from './Report';
+import { checkSentences } from '../app/labels';
+import { EvidenceBody, evidenceTitle, RestOfFinding } from './Evidence';
+import { csharpNames, ruleGloss, when } from './format';
+import { findingText, Message, Report, runText } from './Report';
 import { textOf } from '../testing/text';
 
 const catalog = goldenCatalog as unknown as RuleCatalog;
@@ -89,7 +91,7 @@ describe('Report', () => {
             textOf(/<p class="summary[^"]*">(.*?)<\/p>/.exec(renderToStaticMarkup(<Report report={report} catalog={catalog} />))?.[1] ?? '');
         expect(summary(sample())).toMatch(/^app Shop · linux X64 · /);
         // The heap's size says what it counts, apart from the live objects of the Heap tab and the memory of the Memory tab.
-        expect(summary(sample())).toMatch(/ · whole heap read: [\d.]+ [KMG]iB of objects, dead ones and free space included · /);
+        expect(summary(sample())).toMatch(/ · whole heap read: [\d.]+\u00a0[KMG]iB of allocated heap space · /);
 
         const at = '2026-12-11T05:12:30+00:00';
         const windows = sample();
@@ -226,10 +228,38 @@ describe('Report', () => {
         expect(markup).toContain('<details class="help"><summary>When this can be wrong</summary><ul><li>');
     });
 
+    it("gives a caught exception the rule's texts about a fact worth knowing, its advice folded, and not those about one in flight", () => {
+        const report = sample();
+        const caught = report.findings[1];
+        if (caught === undefined) {
+            throw new Error('The golden report changed: it has fewer than two findings.');
+        }
+
+        Object.assign(caught, { ruleId: 'DM0001', role: 'info', confidence: 'high', subjects: [] });
+        Object.assign(report, { links: [] });
+        Object.assign(report.verdict, { kind: 'inconclusive', findingIds: [caught.id], text: `A fact worth knowing, to check: ${caught.message.text}` });
+        const rule = catalog.rules.find((r) => r.id === 'DM0001');
+        if (rule?.fact?.whatToDo == null || rule.fact.whenItCanBeWrong === null) {
+            throw new Error('The rule catalog changed: DM0001 has no texts about a caught exception.');
+        }
+
+        const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+        const station = /<li class="station info">([\s\S]*?)<\/li>/.exec(markup)?.[1] ?? '';
+        const text = textOf(station);
+        expect(text).toContain(ruleGloss(rule.fact.description));
+        expect(text).not.toContain(ruleGloss(rule.description));
+        expect(station).toContain('<details class="help what-to-do"><summary>What to do</summary>');
+        expect(text).toContain(textOf(rule.fact.whatToDo.replace(/\[(DM\d{4})\]\(DM\d{4}\.md\)/g, '')).slice(0, 40));
+        expect(text).not.toContain('NullReferenceException');
+        expect(text).not.toContain('likely cause');
+    });
+
     it('makes the lead finding words that cite evidence into claims', () => {
         const markup = renderToStaticMarkup(<Report report={sample()} catalog={catalog} />);
-        const claims = [...markup.matchAll(/<span class="claim" role="button" tabindex="0">([^<]*)<\/span>/g)].map((m) => m[1]);
-        expect(claims).toEqual(['4 and 5', 'Shop.Account']);
+        const claims = [...markup.matchAll(/<span class="claim" role="button" aria-label="([^"]*)" tabindex="0">([\s\S]*?)<\/span>/g)];
+        expect(claims.map((m) => m[1])).toEqual(['4 and 5', 'Shop.Account']);
+        // A name breaks at its dots, never inside a word, and its break points are no part of the claim's name.
+        expect(claims.map((m) => m[2])).toEqual(['4 and 5', 'Shop.<wbr aria-hidden="true"/>Account']);
     });
 
     it('says a partial report may miss problems and lists the checks that could not decide', () => {
@@ -238,6 +268,20 @@ describe('Report', () => {
         expect(text).toContain('Partial: 4 of the 8 checks could not finish or decide.');
         expect(text).toContain('Not ruled out');
         expect(text).toContain('Ruled out 1 of 8 checks');
+        expect(text).toContain('What was found is real; what was not found is not ruled out.');
+    });
+
+    it('does not count the checks that could not decide again when the verdict counts them, nor speak of findings when there are none', () => {
+        const report = sample();
+        Object.assign(report, {
+            findings: [],
+            verdict: { kind: 'inconclusive', text: 'Inconclusive. No known problem was found, but 4 of 8 checks could not decide.', findingIds: [] },
+        });
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text).toContain('Partial: we do not know whether the problems of those checks are there.');
+        expect(text).not.toContain('could not finish or decide');
+        expect(text).toContain('What was not found is not ruled out.');
+        expect(text).not.toContain('What was found is real');
     });
 
     it('says that a check which does not read the runtime could not decide, and that another dump cannot help', () => {
@@ -294,6 +338,167 @@ describe('Report', () => {
         expect(textOf(markup).includes(MARKUP)).toBe(evidence.kind !== 'gc-state' && evidence.kind !== 'counter');
     });
 
+    it('gives a size that a sentence cites from a count of bytes exact in the expert view, in the sentence and in its drawer', () => {
+        const report = sample();
+        const [, holds] = report.findings;
+        if (holds === undefined) {
+            throw new Error('The golden report changed: it has fewer than two findings.');
+        }
+
+        // The finding cites the counter of 64 MiB as the engine writes sizes.
+        Object.assign(holds, {
+            message: { text: 'Shop.Cache holds 64.0 MiB.', template: 'Shop.Cache holds {0}.', arguments: [{ text: '64.0 MiB', evidenceId: 'E4' }] },
+        });
+        const counter = report.evidence.E4;
+        if (counter?.kind !== 'counter') {
+            throw new Error('The golden report changed: E4 is not a counter.');
+        }
+
+        const sentence = () => textOf(renderToStaticMarkup(<Message report={report} finding={holds} onOpen={() => undefined} />));
+        expect(sentence()).toBe('Shop.Cache holds 64.0 MiB.');
+        setExpert(true);
+        try {
+            expect(sentence()).toBe('Shop.Cache holds 67,108,864\u00a0bytes.');
+            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toContain('67,108,864\u00a0bytes');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it('gives the sizes of an argument to the byte in the expert view as the engine wrote them, also where the evidence it cites counts something else', () => {
+        const report = sample();
+        const [, holds] = report.findings;
+        if (holds === undefined) {
+            throw new Error('The golden report changed: it has fewer than two findings.');
+        }
+
+        // E1 counts no bytes, so only the engine's own exact text can say this size to the byte.
+        Object.assign(holds, {
+            message: {
+                text: 'Nothing points to 64 allocations of 4.0 MiB.',
+                template: 'Nothing points to {0}.',
+                arguments: [{ text: '64 allocations of 4.0 MiB', evidenceId: 'E1', exactText: '64 allocations of 4,194,304 bytes' }],
+            },
+        });
+        const sentence = () => textOf(renderToStaticMarkup(<Message report={report} finding={holds} onOpen={() => undefined} />));
+        expect(sentence()).toBe('Nothing points to 64 allocations of 4.0 MiB.');
+        expect(findingText(report, holds, false)).toBe('Nothing points to 64 allocations of 4.0 MiB.');
+        setExpert(true);
+        try {
+            expect(sentence()).toBe('Nothing points to 64 allocations of 4,194,304 bytes.');
+            expect(findingText(report, holds, true)).toBe('Nothing points to 64 allocations of 4,194,304 bytes.');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it('gives one finding and its evidence one form per view: the checks list, the evidence titles and lines say the sizes as the sentence does', () => {
+        const report = sample();
+        const [, holds] = report.findings;
+        const counter = report.evidence.E4;
+        if (holds === undefined || counter?.kind !== 'counter') {
+            throw new Error('The golden report changed: it has fewer than two findings, or E4 is not a counter.');
+        }
+
+        Object.assign(holds, {
+            message: { text: 'Shop.Cache holds 64.0 MiB.', template: 'Shop.Cache holds {0}.', arguments: [{ text: '64.0 MiB', evidenceId: 'E4' }] },
+            evidenceIds: ['E4'],
+        });
+        // The engine writes a title that states sizes twice: rounded, and to the byte.
+        Object.assign(counter, {
+            title: '64.0 MiB of the 80.0 MiB heap kept alive by Shop.Cache',
+            exactTitle: '67,108,864 bytes of the 83,886,080 bytes heap kept alive by Shop.Cache',
+        });
+        const run = { ...report.rules[0], ruleId: holds.ruleId, message: null, findingIds: [holds.id] } as unknown as RuleRun;
+        const rest = () => textOf(renderToStaticMarkup(<RestOfFinding report={report} finding={holds} current="none" />));
+
+        expect(findingText(report, holds, false)).toBe('Shop.Cache holds 64.0 MiB.');
+        expect(
+            checkSentences(
+                run,
+                [holds],
+                () => undefined,
+                (f) => findingText(report, f, false),
+            ),
+        ).toEqual(['Shop.Cache holds 64.0 MiB.']);
+        expect(evidenceTitle(counter)).toBe('64.0 MiB of the 80.0 MiB heap kept alive by Shop.Cache');
+        expect(rest()).toContain('64.0 MiB of the 80.0 MiB heap kept alive by Shop.Cache.');
+        setExpert(true);
+        try {
+            expect(findingText(report, holds, true)).toBe('Shop.Cache holds 67,108,864\u00a0bytes.');
+            expect(
+                checkSentences(
+                    run,
+                    [holds],
+                    () => undefined,
+                    (f) => findingText(report, f, true),
+                ),
+            ).toEqual(['Shop.Cache holds 67,108,864\u00a0bytes.']);
+            expect(evidenceTitle(counter, csharpNames, true)).toBe('67,108,864 bytes of the 83,886,080 bytes heap kept alive by Shop.Cache');
+            expect(rest()).toContain('67,108,864 bytes of the 83,886,080 bytes heap kept alive by Shop.Cache.');
+            expect(rest()).not.toContain('MiB');
+            // The exact title states the value, so the drawer does not say it again under it.
+            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).not.toContain('67,108,864');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it("gives a check's own sentence one form per view: a ruled-out reason and a note on a cited finding say sizes to the byte in the expert view", () => {
+        const report = sample();
+        const out = report.rules.find((r) => r.outcome === 'ruled-out');
+        const [cited] = report.findings;
+        if (out === undefined || cited === undefined) {
+            throw new Error('The golden report changed: it has no ruled-out check or no finding.');
+        }
+
+        Object.assign(out, { message: 'No collection holds more than 4.0 MiB.', exactMessage: 'No collection holds more than 4,194,304 bytes.' });
+        const page = () => textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        const noting = {
+            ...out,
+            ruleId: 'DM9999',
+            message: `The object keeps 80.7 MiB alive by itself, which ${cited.id} already reports.`,
+            exactMessage: `The object keeps 84,620,000 bytes alive by itself, which ${cited.id} already reports.`,
+            findingIds: [cited.id],
+        } as RuleRun;
+        const note = (expert: boolean) =>
+            checkSentences(
+                noting,
+                [cited],
+                () => 'Large retention',
+                (f) => f.message.text,
+                runText(noting, expert),
+            ).at(-1);
+
+        expect(page()).toContain('No collection holds more than 4.0 MiB.');
+        expect(note(false)).toBe('The object keeps 80.7 MiB alive by itself, which the check “Large retention” already reports.');
+        setExpert(true);
+        try {
+            expect(page()).toContain('No collection holds more than 4,194,304 bytes.');
+            expect(page()).not.toContain('4.0 MiB');
+            expect(note(true)).toBe('The object keeps 84,620,000 bytes alive by itself, which the check “Large retention” already reports.');
+            // A report from an older engine has no exact sentence: the view shows the one it has.
+            expect(runText({ ...out, exactMessage: undefined } as unknown as RuleRun, true)).toBe('No collection holds more than 4.0 MiB.');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it("gives the GC's generation sizes rounded, and exact in the expert view as eeheap -gc prints them", () => {
+        const gc = Object.values(sample().evidence).find((evidence) => evidence.kind === 'gc-state');
+        if (gc === undefined) {
+            throw new Error('The golden report changed: it has no GC state.');
+        }
+
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh64.0\u00a0MiB');
+        setExpert(true);
+        try {
+            expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={gc} />))).toContain('loh67,108,864\u00a0bytes');
+        } finally {
+            setExpert(false);
+        }
+    });
+
     it('labels every other finding as the lead is labelled, with its confidence, in the order the lead is picked', () => {
         const report = sample();
         const [lead, other] = report.findings;
@@ -335,6 +540,36 @@ describe('Report', () => {
         expect(others.match(/class="role cause"/g)).toHaveLength(1);
     });
 
+    it('gives a key to the words of the verdict and of the labels the page shows, each once, and to no other', () => {
+        const markup = renderToStaticMarkup(<Report report={sample()} catalog={catalog} />);
+        const at = markup.indexOf('What the verdict&#x27;s words mean');
+        const key = textOf(markup.slice(at, markup.indexOf('</details>', at)));
+        // The golden report's verdict is a diagnosis next to checks that could not decide, and its chain runs from a finding
+        // that makes it worse to the cause it leads to.
+        expect(key).toBe(
+            "What the verdict's words mean" +
+                'Diagnosed, partly checkedA check proved what caused the trouble, but some checks could not decide or were left out, so their problems may be present too.' +
+                'Makes it worseMakes a failure worse or more likely, but does not cause it.' +
+                'low confidenceSigns that match the problem, which another reason can also give.' +
+                'Result, provenSomething the check is sure causes trouble, but another finding leads to it, so it is not where the trouble starts.' +
+                'high confidenceThe dump proves it, as threads that wait for each other’s locks prove a deadlock.',
+        );
+
+        // "Inconclusive" is explained only where the verdict's sentence starts with it: a verdict with a lead names its label instead.
+        const keyOf = (verdict: Partial<AnalysisReport['verdict']>): string => {
+            const report = sample();
+            Object.assign(report.verdict, verdict);
+            const html = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+            const from = html.indexOf('What the verdict&#x27;s words mean');
+            return from < 0 ? '' : textOf(html.slice(from, html.indexOf('</details>', from)));
+        };
+        const withLead = sample().verdict.findingIds;
+        expect(keyOf({ kind: 'inconclusive', text: 'Likely cause, not proven: 30 calls wait forever.', findingIds: withLead })).not.toContain('Inconclusive');
+        expect(
+            keyOf({ kind: 'inconclusive', text: 'Inconclusive. This dump cannot answer most checks: 17 of 23 checks could not decide.', findingIds: [] }),
+        ).toContain('InconclusiveNo check proved what caused the trouble.');
+    });
+
     it('calls a lead that is a fact worth knowing just that, and its confidence that of the measurement', () => {
         const report = sample();
         const other = report.findings[1];
@@ -347,7 +582,7 @@ describe('Report', () => {
         Object.assign(report.verdict, {
             kind: 'inconclusive',
             findingIds: [other.id],
-            text: `No cause was found. A fact worth knowing: ${other.message.text}`,
+            text: `A fact worth knowing, to check: ${other.message.text}`,
         });
         const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
         const station = /<li class="station info">([\s\S]*?)<\/li>/.exec(markup)?.[1] ?? '';

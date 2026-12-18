@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Button, FieldError, Form, Input, Label, Text, TextField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { WhatIfReport } from '../host/protocol';
-import { bytes, count, plural, rootKind, rootName, shortName } from '../report/format';
+import { bytes, count, plural, rootKind, rootName, type Names } from '../report/format';
+import { useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
-import { Crumbs } from './HeapParts';
+import { Crumbs, useSize } from './HeapParts';
 import { PlaceLink, TypeLink } from './links';
 import { whatIfPlace } from './places';
 
@@ -14,6 +15,10 @@ type WhatIfOwner = NonNullable<WhatIfReport['owners']>['items'][number];
 
 /** How many of the owners left the view lists before the user asks for the rest. */
 const OWNERS_SHOWN = 10;
+
+/** Where the page offers cuts, for a cut that matched nothing: the engine's hint names the command line and MCP. */
+export const CUT_HINT =
+    'Take a cut from an object: under “What would a fix free?”, each chain that keeps it alive offers the cuts that match it. A field cut names a field that holds a reference.';
 
 /** Checks a cut the user typed; null when it is one the engine takes. */
 export function cutProblem(cut: string, cuts: readonly string[]): string | null {
@@ -70,7 +75,12 @@ export function WhatIfView({ cuts }: { cuts: readonly string[] }) {
             )}
             <AddCut cuts={cuts} />
             {cuts.length > 0 && (
-                <Answered answer={answer} query={query} doing="Measuring the heap without these references: this walks the heap twice">
+                <Answered
+                    answer={answer}
+                    query={query}
+                    doing="Measuring the heap without these references: this walks the heap twice"
+                    hints={{ 'invalid-arguments': CUT_HINT }}
+                >
                     {(report) => <Freed report={report} cuts={cuts} />}
                 </Answered>
             )}
@@ -80,6 +90,7 @@ export function WhatIfView({ cuts }: { cuts: readonly string[] }) {
 
 function AddCut({ cuts }: { cuts: readonly string[] }) {
     const explorer = useExplorer();
+    const expert = useExpert();
     const [cut, setCut] = useState('');
     return (
         <Form
@@ -96,7 +107,9 @@ function AddCut({ cuts }: { cuts: readonly string[] }) {
                 <Label>Add a cut</Label>
                 <Text slot="description" className="small mute">
                     root: and a static field, thread-static field or GC handle, as Shop.Cache.Entries; field: and a type's field, as Shop.Tile._image, for that
-                    field of every object of the type; owner: and an owner's signature, from the owners below.
+                    field of every object of the type
+                    {/* Only Expert view shows an owner's signature, under what would still keep the most alive once a cut is measured. */}
+                    {expert ? "; owner: and an owner's signature, as what would still keep the most alive shows it after a measure." : '.'}
                 </Text>
                 <div className="row">
                     <Input />
@@ -110,15 +123,17 @@ function AddCut({ cuts }: { cuts: readonly string[] }) {
     );
 }
 
-const ownerWords = (owner: WhatIfOwner): string => {
+const ownerWords = (owner: WhatIfOwner, names: Names): string => {
     const last = owner.steps.at(-1);
     const name = rootName(owner.root);
-    const root = name === null ? rootKind(owner.root.kind) : `${rootKind(owner.root.kind)} ${shortName(name)}`;
-    return last === undefined ? root : `${root} → ${shortName(last.type)}`;
+    const root = name === null ? rootKind(owner.root.kind) : `${rootKind(owner.root.kind)} ${names.member(name)}`;
+    return last === undefined ? root : `${root} → ${names.type(last.type)}`;
 };
 
 function Freed({ report, cuts }: { report: WhatIfReport; cuts: readonly string[] }) {
     const expert = useExpert();
+    const names = useNames();
+    const size = useSize();
     const [allOwners, setAllOwners] = useState(false);
     const { before, after, freed, owners } = report;
     const top = (owners?.items ?? []).filter((owner) => owner.parent === null);
@@ -157,10 +172,10 @@ function Freed({ report, cuts }: { report: WhatIfReport; cuts: readonly string[]
                                 {freed.types.items.map((item) => (
                                     <tr key={item.type}>
                                         <th scope="row">
-                                            <TypeLink type={item.type} full />
+                                            <TypeLink type={item.type} />
                                         </th>
                                         <td className="num">{count(item.objects)}</td>
-                                        <td className="num">{bytes(item.bytes)}</td>
+                                        <td className="num">{size(item.bytes)}</td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -179,7 +194,7 @@ function Freed({ report, cuts }: { report: WhatIfReport; cuts: readonly string[]
                     <ul className="plain owners-after">
                         {(allOwners ? top : top.slice(0, OWNERS_SHOWN)).map((owner) => (
                             <li key={owner.signature}>
-                                <span className="mono">{ownerWords(owner)}</span> keeps <b>{bytes(owner.retainedBytes)}</b> alive.{' '}
+                                <span className="mono">{ownerWords(owner, names)}</span> keeps <b>{bytes(owner.retainedBytes)}</b> alive.{' '}
                                 {expert && <span className="small mute mono">{owner.signature} </span>}
                                 <PlaceLink to={whatIfPlace([...cuts, `owner:${owner.signature}`])}>Cut it too</PlaceLink>
                             </li>

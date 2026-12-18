@@ -1,9 +1,11 @@
 import type { AsyncChain, AsyncFrame, AsyncReport, QueuedTimer, ThreadPoolReport, TimerReport } from '../host/protocol';
-import { count, plural, shortName } from '../report/format';
+import { count, csharpMember, csharpName, NBSP, plural } from '../report/format';
 
 type Callback = NonNullable<QueuedTimer['callback']>;
 type WorkItemKind = ThreadPoolReport['callbacks'][number]['kind'];
 type TimerKind = TimerReport['callbacks'][number]['kind'];
+type WaitCounts = NonNullable<AsyncReport['methods'][number]['waits']>;
+type ChainWait = NonNullable<AsyncChain['wait']>;
 
 /**
  * A method by the name its source gives it, from the name the compiler gave it: an async method's `MoveNext` is the
@@ -12,30 +14,27 @@ type TimerKind = TimerReport['callbacks'][number]['kind'];
 export function methodWords(name: string): string {
     const moveNext = /^(.+)\+<([^>]+)>d__\d+\.MoveNext$/.exec(name);
     if (moveNext?.[1] !== undefined && moveNext[2] !== undefined) {
-        return shortName(`${moveNext[1]}.${moveNext[2]}`);
+        return csharpMember(`${moveNext[1]}.${moveNext[2]}`);
     }
 
     // A lambda in a constructor, whose name the runtime cuts after the dot of `<.ctor>`, as SOS prints it too.
     const constructor = /^(.+?)\+<>c(?:__DisplayClass[\d_]+)?\.(?:<\.)?(c?ctor)>b__[\d_]+$/.exec(name);
     if (constructor?.[1] !== undefined) {
-        return `a lambda in the ${constructor[2] === 'cctor' ? 'static constructor' : 'constructor'} of ${typeWords(constructor[1])}`;
+        return `a lambda in the ${constructor[2] === 'cctor' ? 'static constructor' : 'constructor'} of ${csharpName(constructor[1])}`;
     }
 
     const lambda = /^(.+?)\+<>c(?:__DisplayClass[\d_]+)?\.<([^>]+)>b__[\d_]+$/.exec(name);
     if (lambda?.[1] !== undefined && lambda[2] !== undefined) {
-        return `a lambda in ${shortName(`${lambda[1]}.${lambda[2]}`)}`;
+        return `a lambda in ${csharpMember(`${lambda[1]}.${lambda[2]}`)}`;
     }
 
     const local = /^(.+?)(?:\+<>c__DisplayClass[\d_]+)?\.<([^>]+)>g__([^|]+)\|[\d_]+$/.exec(name);
     if (local?.[1] !== undefined && local[2] !== undefined && local[3] !== undefined) {
-        return `${local[3]}, a local function in ${shortName(`${local[1]}.${local[2]}`)}`;
+        return `${local[3]}, a local function in ${csharpMember(`${local[1]}.${local[2]}`)}`;
     }
 
-    return shortName(name);
+    return csharpMember(name);
 }
-
-/** A type without the namespaces of its name and of its type arguments: `Task<Decimal>`. */
-export const typeWords = (type: string): string => type.replace(/(?:[A-Za-z_]\w*\.)+(?=[A-Za-z_])/g, '');
 
 /** A callback in words, or what is known of it when the runtime could not name it. */
 export const callbackWords = (callback: Callback | null): string => (callback === null ? 'a method the runtime cannot name' : methodWords(callback.name));
@@ -69,11 +68,11 @@ export function duration(ms: number): string {
     ];
     for (const [size, unit] of units) {
         if (ms >= size) {
-            return `${decimal.format(ms / size)} ${unit}`;
+            return `${decimal.format(ms / size)}${NBSP}${unit}`;
         }
     }
 
-    return `${count(ms)} ms`;
+    return `${count(ms)}${NBSP}ms`;
 }
 
 /** The thread pool in one sentence: how much work waits, how many workers are busy, and how far the pool can grow. */
@@ -118,7 +117,7 @@ export function timersSummary(report: TimerReport): string {
 export const firesWords = (timer: Pick<QueuedTimer, 'dueTime' | 'period'>): string =>
     timer.period === null ? `once, ${duration(timer.dueTime)} after it was set` : `every ${duration(timer.period)}`;
 
-/** The async calls in progress in one sentence. */
+/** The async calls in progress in one sentence, then whether any can never go on. */
 export function asyncSummary(report: AsyncReport): string {
     const { counts } = report;
     if (counts.tasks === 0) {
@@ -128,8 +127,71 @@ export function asyncSummary(report: AsyncReport): string {
     const calls = `${plural(counts.stateMachines, 'async method call')} ${counts.stateMachines === 1 ? 'is' : 'are'} in progress`;
     const chains = `in ${plural(counts.chains, 'chain')} of awaits`;
     const garbage = counts.tasks - counts.live;
-    return `${calls}, ${chains}. ${plural(counts.tasks, 'task')} in all ${counts.tasks === 1 ? 'has' : 'have'} not completed${garbage > 0 ? `, ${count(garbage)} of them garbage` : ''}.`;
+    const tasks = `${plural(counts.tasks, 'task')} in all ${counts.tasks === 1 ? 'has' : 'have'} not completed${garbage > 0 ? `, ${count(garbage)} of them garbage` : ''}.`;
+    return `${calls}, ${chains}. ${tasks}${stuckWords(report.methods)}`;
 }
+
+/** Whether calls can still go on, in words for one call and for several, gravest first. */
+const VERDICTS: readonly (readonly [keyof WaitCounts, string, string])[] = [
+    ['hung', 'waits forever', 'wait forever'],
+    ['unheldLock', 'waits for a lock nothing holds', 'wait for a lock nothing holds'],
+    ['onlyStaticFields', 'can end only through a static field', 'can end only through a static field'],
+    ['notChecked', 'not checked', 'not checked'],
+    ['canEnd', 'can still end', 'can still end'],
+];
+
+/** A method's live calls by whether they can still go on, gravest first: "40 wait forever, 2 can still end". */
+export function waitCountsWords(waits: WaitCounts): string {
+    return VERDICTS.filter(([key]) => waits[key] > 0)
+        .map(([key, one, many]) => `${count(waits[key])} ${waits[key] === 1 ? one : many}`)
+        .join(', ');
+}
+
+/** The calls that may never go on, in one sentence after the summary; none when the waits were not checked. */
+function stuckWords(methods: AsyncReport['methods']): string {
+    const checked = methods.filter((m) => m.waits !== null);
+    if (checked.length === 0) {
+        return '';
+    }
+
+    const total = (key: keyof WaitCounts): number => checked.reduce((sum, m) => sum + (m.waits?.[key] ?? 0), 0);
+    const parts = [
+        [total('hung'), 'wait forever: nothing but calls that wait reaches what they wait for'],
+        [total('unheldLock'), 'wait for a lock that nothing that can still run holds'],
+        [total('onlyStaticFields'), 'share a wait that only static fields can end'],
+    ] as const;
+    const stuck = parts.filter(([n]) => n > 0).map(([n, words]) => `${plural(n, 'call')} ${words}`);
+    return stuck.length === 0 ? ' No call that the checks follow waits forever.' : ` ${stuck.join('; ')}.`;
+}
+
+/** What the task a chain starts at is, in words. */
+const WAIT_KIND: Readonly<Record<ChainWait['kind'], string>> = {
+    'completion-source': 'the task of a TaskCompletionSource',
+    semaphore: 'a SemaphoreSlim',
+    'never-started': 'a task that was never started',
+};
+
+/** What the task a chain starts at is, whether code can still complete it, and what reaches it, in words. */
+export function chainWaitWords(wait: ChainWait): string {
+    const what = WAIT_KIND[wait.kind];
+    const from = wait.reachedFrom === null ? null : rootName(wait.reachedFrom);
+    const field = wait.field === null ? 'a field' : csharpMember(wait.field);
+    switch (wait.verdict) {
+        case 'hung':
+            return `The calls wait for ${what} that nothing but calls that wait references, so no code can complete it: they wait forever.`;
+        case 'unheld-lock':
+            return `The calls wait for ${what} that ${field} keeps as a lock, and no call or thread that can still run holds it: unless code releases it through that field, they wait forever.`;
+        case 'only-static-fields':
+            return `The calls wait for ${what} that only ${from ?? 'static fields of the program'} references besides the calls that wait: they wait forever unless code reads it and completes it.`;
+        case 'not-checked':
+            return `The calls wait for ${what} that ${field} keeps as a lock; the code that releases it could not be read.`;
+        default:
+            return `The calls wait for ${what} that ${from ?? 'a weak or dependent handle, or an object that waits for its finalizer,'} references, which is what can complete it.`;
+    }
+}
+
+const rootName = (root: NonNullable<ChainWait['reachedFrom']>): string =>
+    root.kind === 'static-field' ? `the static field ${csharpMember(root.name)}` : root.name;
 
 /** A state machine's state in words: the await it is suspended at, or that it runs. */
 export function stateWords(state: number | null): string {
@@ -144,11 +206,11 @@ export function stateWords(state: number | null): string {
 export function frameWords(frame: AsyncFrame): string {
     switch (frame.kind) {
         case 'state-machine':
-            return `${frame.method === null ? shortName(frame.stateMachineType ?? frame.type) : shortName(frame.method)}, ${stateWords(frame.state)}`;
+            return `${frame.method === null ? csharpName(frame.stateMachineType ?? frame.type) : csharpMember(frame.method)}, ${stateWords(frame.state)}`;
         case 'promise':
-            return `a ${typeWords(frame.type)} that its owner completes, such as a TaskCompletionSource`;
+            return `a ${csharpName(frame.type)} that its owner completes, such as a TaskCompletionSource`;
         case 'delegate':
-            return frame.method === null ? `a ${typeWords(frame.type)} that runs a delegate` : `a task that runs ${methodWords(frame.method)}`;
+            return frame.method === null ? `a ${csharpName(frame.type)} that runs a delegate` : `a task that runs ${methodWords(frame.method)}`;
         case 'when-all':
             return 'Task.WhenAll, which completes when all its tasks have';
         case 'when-any':
@@ -166,7 +228,7 @@ export function frameWords(frame: AsyncFrame): string {
         case 'runtime-async-continuation':
             return frame.suspendedMethods === null ? 'a runtime-async call' : `a runtime-async call with ${plural(frame.suspendedMethods, 'suspended method')}`;
         case 'other':
-            return `a ${typeWords(frame.type)}`;
+            return `a ${csharpName(frame.type)}`;
     }
 }
 
@@ -202,7 +264,7 @@ export function awaitTree(frames: readonly AsyncFrame[]): AwaitNode[] {
  */
 export function awaitShape(node: AwaitNode): string {
     const { frame } = node;
-    const own = `${frame.kind} ${frame.method ?? frame.stateMachineType ?? frame.type} ${frame.kind === 'blocking-wait' ? '' : String(frame.state)}${frame.repeated ? ' again' : ''}`;
+    const own = `${frame.kind} ${frame.method ?? frame.stateMachineType ?? frame.type} ${frame.kind === 'blocking-wait' ? '' : String(frame.state)}${frame.repeated ? ' again' : ''}${frame.wait === null ? '' : ` ${frame.wait}`}`;
     const under = [...new Set(node.children.map(awaitShape))].sort();
     return under.length === 0 ? own : `${own} (${under.join(', ')})`;
 }
@@ -219,7 +281,8 @@ export function alike(nodes: readonly AwaitNode[]): AwaitNode[][] {
 }
 
 /** What a chain's frames do, which tells chains that wait the same way apart from others. */
-export const chainSignature = (chain: AsyncChain): string => awaitTree(chain.frames).map(awaitShape).join('\n');
+export const chainSignature = (chain: AsyncChain): string =>
+    [`${chain.wait?.verdict ?? ''} ${chain.wait?.reachedFrom?.name ?? ''} ${chain.wait?.field ?? ''}`, ...awaitTree(chain.frames).map(awaitShape)].join('\n');
 
 /** The chains of one page that wait the same way, together, in the order of their first chain. */
 export function chainGroups(chains: readonly AsyncChain[]): { readonly chains: readonly AsyncChain[]; readonly signature: string }[] {

@@ -136,11 +136,13 @@ internal static class SampleReport
                     {
                         Call = new ObjectRef { Address = "0x7f7000", Type = "System.Runtime.CompilerServices.AsyncTaskMethodBuilder<System.Int32>+AsyncStateMachineBox<Shop.Checkout+<PayAsync>d__4>" },
                         Awaits = new ObjectRef { Address = "0x7f8000", Type = "System.Threading.Tasks.Task<System.Int32>" },
+                        WaitsAt = new AwaitPoint { State = 0, IlOffset = 0x2a, Source = new SourceLocation("/src/Shop/Checkout.cs", 41, 13), SourceNote = null },
                     },
                     new AsyncCall
                     {
                         Call = new ObjectRef { Address = "0x7f9000", Type = "System.Runtime.CompilerServices.AsyncTaskMethodBuilder<System.Int32>+AsyncStateMachineBox<Shop.Checkout+<PayAsync>d__4>" },
                         Awaits = new ObjectRef { Address = "0x7f8000", Type = "System.Threading.Tasks.Task<System.Int32>" },
+                        WaitsAt = null,
                     },
                 ],
             },

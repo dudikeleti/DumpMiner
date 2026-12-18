@@ -5,8 +5,9 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// What holders, such as collections, keep alive together, which a dominator tree cannot tell: an object that two
-/// holders reference is dominated by neither. The graph is marked from node 0 without entering any holder, so an
-/// unmarked node is reachable only through holders. A holder that a marked node references is an entry. An entry
+/// holders reference is dominated by neither. The graph is marked from node 0 without entering any holder or any
+/// transient root, such as a thread's stack, so an unmarked node is reachable only through holders, or through a root
+/// that holds it only for a while. A holder that a marked node references is an entry. An entry
 /// shares the unmarked nodes it reaches without entering another entry with the other entries that reach some of
 /// them the same way, its co-holders: every path from node 0 to those nodes ends through the entry or a co-holder, so
 /// removing them all frees those nodes, and none of the co-holders can be left out.
@@ -45,16 +46,26 @@ internal sealed class JointRetention
     }
 
     /// <summary>
-    /// Marks <paramref name="graph"/> from node 0 without entering <paramref name="holders"/>. Dead ends of
+    /// Marks <paramref name="graph"/> from node 0 without entering <paramref name="holders"/>, and without following
+    /// node 0's references to <paramref name="transientRoots"/>, roots that hold what they reference only for a while,
+    /// such as threads' stacks: what only they and holders lead to counts as kept alive by the holders. A stack holds an object while a method
+    /// uses it, and a conservative scan of a stack also reads values left from earlier work, so one node of a linked
+    /// list on a stack would otherwise keep the whole list out of what its holders keep alive. Dead ends of
     /// <paramref name="index"/> are not marked: each hangs from a single referrer and leads to no other node.
     /// </summary>
-    public static JointRetention Compute(CompressedGraph graph, RetainedIndex index, Func<int, long> size, IEnumerable<int> holders, CancellationToken cancellationToken)
+    public static JointRetention Compute(CompressedGraph graph, RetainedIndex index, Func<int, long> size, IEnumerable<int> holders, IEnumerable<int> transientRoots, CancellationToken cancellationToken)
     {
         int words = (graph.NodeCount + 63) >> 6;
         ulong[] blocked = new ulong[words];
         foreach (int holder in holders)
         {
             Set(blocked, holder);
+        }
+
+        ulong[] transient = new ulong[words];
+        foreach (int root in transientRoots)
+        {
+            Set(transient, root);
         }
 
         ulong[] marked = new ulong[words];
@@ -73,7 +84,7 @@ internal sealed class JointRetention
 
             foreach (int target in targets[offsets[node]..offsets[node + 1]])
             {
-                if (Get(marked, target) || index.IsDeadEnd(target))
+                if (Get(marked, target) || index.IsDeadEnd(target) || (node == 0 && Get(transient, target)))
                 {
                     continue;
                 }

@@ -27,10 +27,23 @@ ArrayElement.kind                        generated
 ArrayElement.objectType                  dump-name
 ArrayElement.structNote                  generated
 ArrayElement.value                       dump-name        # the elements of arrays of numbers, characters and Booleans are withheld like dump-contents
+ArrayElements.elementMethodTable         dump-name
 ArrayElements.elementType                dump-name
 ArrayElements.skip                       generated
 ArrayElements.total                      dump-name
 ArrayElements.truncated                  generated
+AssemblyImageIdentity.company            dump-name
+AssemblyImageIdentity.configuration      dump-name
+AssemblyImageIdentity.culture            dump-name
+AssemblyImageIdentity.fileVersion        dump-name
+AssemblyImageIdentity.informationalVersion dump-name
+AssemblyImageIdentity.name               dump-name
+AssemblyImageIdentity.product            dump-name
+AssemblyImageIdentity.publicKeyToken     generated
+AssemblyImageIdentity.repositoryUrl      dump-name
+AssemblyImageIdentity.sourceRevision     dump-name
+AssemblyImageIdentity.targetFramework    dump-name
+AssemblyImageIdentity.version            dump-name
 AsyncAwaiter.address                     dump-name
 AsyncAwaiter.field                       dump-name
 AsyncAwaiter.methodTable                 dump-name
@@ -40,6 +53,9 @@ AsyncCallsEvidence.method                dump-name
 AsyncChain.frameCount                    generated
 AsyncChain.number                        generated
 AsyncChain.rooted                        generated
+AsyncChainWait.field                     dump-name        # the field that keeps a lock, as Namespace.Type.Field
+AsyncChainWait.kind                      generated
+AsyncChainWait.verdict                   generated
 AsyncCounts.chains                       generated
 AsyncCounts.live                         generated
 AsyncCounts.runtimeAsyncContinuations    generated
@@ -62,6 +78,7 @@ AsyncFrame.stateMachineType              dump-name
 AsyncFrame.status                        generated
 AsyncFrame.suspendedMethods              dump-name        # a count of continuation objects read from the dump
 AsyncFrame.type                          dump-name
+AsyncFrame.wait                          generated
 AsyncListView.handle                     generated
 AsyncListView.notes                      generated-text
 AsyncListView.reasonCode                 generated
@@ -73,17 +90,41 @@ AsyncMethodGroup.method                  dump-name
 AsyncMethodGroup.stateMachineType        dump-name
 AsyncStateCount.count                    generated
 AsyncStateCount.state                    dump-name
+AsyncWaitCounts.canEnd                   generated
+AsyncWaitCounts.hung                     generated
+AsyncWaitCounts.notChecked               generated
+AsyncWaitCounts.onlyStaticFields         generated
+AsyncWaitCounts.unheldLock               generated
 AttributeUse.arguments                   dump-name        # C# of the arguments; string arguments are withheld like dump-contents
 AttributeUse.type                        dump-name
+AwaitPoint.ilOffset                      dump-name        # the IL offset in MoveNext where it stores that state
+AwaitPoint.sourceNote                    generated
+AwaitPoint.state                         dump-name        # the state machine's <>1__state
 CallTarget.address                       dump-name
 CallTarget.cell                          dump-name
 CallTarget.helper                        dump-name        # the runtime's name of a JIT helper
 CallTarget.throughStub                   generated
+CaughtBy.catchType                       dump-name        # the type the catch clause names in the method's metadata
+CaughtBy.handlerLength                   dump-name        # read from the method's IL
+CaughtBy.handlerOffset                   dump-name        # read from the method's IL
+CaughtBy.method                          dump-name
+CaughtBy.methodDesc                      dump-name
+CaughtBy.passedAt                        dump-name        # the IL offset of the exception's stack trace frame
+CaughtBy.runsAt                          dump-name        # the IL offset of the thread's frame
+CaughtBy.sourceNote                      generated
+CaughtBy.tryLength                       dump-name        # read from the method's IL
+CaughtBy.tryOffset                       dump-name        # read from the method's IL
 CausalLink.from                          generated
 CausalLink.relation                      generated
 CausalLink.to                            generated
 ClosedDump.handle                        generated
 ClosedDump.schemaVersion                 generated
+ClrImageHeader.entryPointToken           dump-name
+ClrImageHeader.flags                     generated
+ClrImageHeader.headerVersion             dump-name
+ClrImageHeader.metadataVersion           dump-name
+ClrImageHeader.nGenImage                 generated
+ClrImageHeader.strongNameSignatureSize   dump-name
 CodeItem.kind                      generated
 CodeItem.metadataToken             dump-name
 CodeItem.module                    dump-name
@@ -117,16 +158,35 @@ CompletionPortView.maxFree               dump-name
 CompletionPortView.maxLimit              dump-name
 CompletionPortView.minLimit              dump-name
 CompletionPortView.total                 dump-name
+CounterEvidence.exactTitle               generated-text
 CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
 CounterEvidence.value                    generated
 CrashEvidence.exceptionCode              dump-name
+CrashEvidence.faultAccess                generated
+CrashEvidence.faultAddress               dump-name
+CrashEvidence.instructionAddress         dump-name
 CrashEvidence.osThreadId                 dump-name
+CrashEvidence.recordedIn                 generated
 CrashEvidence.signal                     dump-name
+CrashEvidence.signalCode                 dump-name
 CrashEvidence.unhandled                  generated
+CxxThrow.message                         dump-text        # what() of a thrown std::exception; withheld unless --include-exception-messages
+CxxThrow.module                          dump-name        # a module's file name, never its path
+CxxThrow.objectAddress                   dump-name
+CxxThrow.types                           dump-name        # C++ type names from the module's run-time type information
 DacCandidate.path                        path
 DacCandidate.source                      generated
 DacCandidate.verification                generated
+DebugDirectoryItem.checksum              dump-name
+DebugDirectoryItem.checksumAlgorithm     dump-name
+DebugDirectoryItem.dataSize              dump-name
+DebugDirectoryItem.exDllCharacteristics  generated
+DebugDirectoryItem.majorVersion          dump-name
+DebugDirectoryItem.minorVersion          dump-name
+DebugDirectoryItem.perfMapFile           dump-name
+DebugDirectoryItem.type                  generated
+DebugDirectoryItem.typeValue             dump-name
 DecompileView.code                       dump-name        # C# that the decompiler writes from the module's metadata and IL; string literals are withheld like dump-contents
 DecompileView.handle                     generated
 DecompileView.notes                      generated-text
@@ -155,6 +215,7 @@ DiffDumpView.reasonCode                  generated
 DiffDumpView.unscannedStacks             generated
 DiffThresholds.minBytes                  generated
 DiffThresholds.minCount                  generated
+DiffVerdict.exactText                    generated-text
 DiffVerdict.kind                         generated
 DiffVerdict.text                         generated-text
 DiffView.sameProcess                     generated
@@ -232,12 +293,43 @@ ExtractedModules.folder                  path             # the new folder insid
 ExtractedModules.handle                  generated
 ExtractedModules.modulesWithoutImage     dump-name
 ExtractedModules.schemaVersion           generated
+FailFastReason.code                      dump-name
+FailFastReason.name                      generated
+FatalErrorEvidence.abortMessage          dump-text        # the message glibc recorded before it aborted; withheld unless --include-exception-messages
+FatalErrorEvidence.duringGarbageCollection generated
 FatalErrorEvidence.error                 generated
 FatalErrorEvidence.message               dump-text        # the message given to Environment.FailFast; withheld unless --include-exception-messages
 FatalErrorEvidence.osThreadId            dump-name
 FatalErrorEvidence.recursion             dump-name
 FatalErrorEvidence.recursionSource       generated
 FatalErrorEvidence.returnAddresses       generated
+FaultAddress.address                     dump-name
+FaultAddress.from                        generated
+FaultAddress.kind                        generated
+FaultAddress.protection                  dump-name        # r, w and x as the dump's memory map records them
+FaultCall.address                        dump-name
+FaultCall.location                       dump-name        # module!function+0x10: a module's file name, never its path
+FaultCall.slot                           dump-name
+FaultCall.text                           dump-name        # the call instruction, disassembled from the dump's code
+FaultInstruction.address                 dump-name
+FaultInstruction.bytes                   dump-name        # machine code bytes, never data
+FaultInstruction.codeFrom                generated
+FaultInstruction.text                    dump-name        # the instruction, disassembled from the dump's code
+FaultOperand.access                      generated
+FaultOperand.address                     dump-name
+FaultOperand.faulted                     generated
+FaultOperand.size                        generated
+FaultOperand.text                        dump-name        # a memory operand of the disassembled instruction
+FaultPointerOrigin.frame                 generated
+FaultPointerOrigin.index                 dump-name
+FaultPointerOrigin.isArgument            generated
+FaultPointerOrigin.name                  dump-name        # a parameter or local name from the module's metadata or PDB
+FaultPointerOrigin.register              generated
+FaultPointerOrigin.type                  dump-name
+FaultPointerOrigin.value                 dump-name        # a pointer-sized register value, never memory contents
+FaultRegister.name                       generated
+FaultRegister.pointsTo                   generated-text
+FaultRegister.value                      dump-name        # a general-purpose register of the faulting code, never memory contents
 FieldComparison.declaringType            dump-name
 FieldComparison.equal                    generated
 FieldComparison.name                     dump-name
@@ -299,6 +391,7 @@ FreedTypes.truncated                     generated
 GCHandleEntry.address                    dump-name
 GCHandleEntry.kind                       generated
 GCHandleEntry.referenceCount             dump-name
+GCHandleEntry.targetSize                 dump-name
 GCStopPoints.safePoints                  dump-name
 GcStateEvidence.heapCount                dump-name
 GcStateEvidence.isServerGC               dump-name
@@ -319,6 +412,11 @@ HeapCorruption.segment                   dump-name
 HeapCorruption.tableIndex                dump-name
 HeapCorruption.type                      dump-name
 HeapCorruption.value                     dump-name        # a reference, header or method table: a pointer-sized number, never the contents of a string or array
+HeapFailure.block                        dump-name
+HeapFailure.blockAfter                   dump-name
+HeapFailure.blockBefore                  dump-name
+HeapFailure.heap                         dump-name
+HeapFailure.type                         generated
 HeapObject.address                       dump-name
 HeapObject.generation                    generated
 HeapObject.live                          generated
@@ -345,15 +443,47 @@ HeapVerificationView.segments            generated
 HeapVerificationView.status              generated
 HeapVerificationView.syncBlockSource     generated
 HeapVerificationView.syncBlocks          generated
+ILCheck.limits                           generated-text   # what the check did not cover; names assemblies the process did not load
+ILCheckEvidence.limits                   generated-text
+ILCheckEvidence.origin                   generated
+ILCheckEvidence.rejitId                  dump-name
+ILCheckEvidence.unverifiable             generated
 ILInstruction.bytes                      dump-name        # opcode and operand bytes: a token, never a string's text
 ILInstruction.offset                     dump-name
 ILInstruction.opCode                     dump-name
 ILInstruction.operand                    dump-name        # the names a module's metadata gives; a string literal (ldstr) is withheld like dump-contents
 ILInstruction.token                      dump-name
+ILProblem.code                           generated        # ILVerify's or DumpMiner's code for the problem
+ILProblem.effect                         generated
+ILProblem.exception                      generated        # the exception type the runtime throws for the problem, chosen by DumpMiner
+ILProblem.expected                       dump-name        # a type name, or ILVerify's name of a kind of stack value
+ILProblem.found                          dump-name        # a type name, or ILVerify's name of a kind of stack value
+ILProblem.message                        generated-text   # DumpMiner's or ILVerify's sentence; names types and members, never a string literal
+ILProblem.offset                         dump-name
+ILProblem.token                          dump-name
 ILToNative.end                           dump-name
 ILToNative.ilOffset                      dump-name
 ILToNative.kind                          generated
 ILToNative.start                         dump-name
+ImageExports.functions                   dump-name
+ImageExports.name                        dump-name
+ImageExports.names                       dump-name
+ImageImports.functions                   generated
+ImageSection.characteristics             generated
+ImageSection.name                        dump-name
+ImageSection.rawSize                     dump-name
+ImageSection.virtualAddress              dump-name
+ImageSection.virtualSize                 dump-name
+ImageSignature.certificateType           generated
+ImageSignature.held                      generated
+ImageSignature.tableSize                 dump-name
+ImportedModule.functions                 generated
+ImportedModule.name                      dump-name
+LayoutPart.count                         dump-name
+LayoutPart.field                         dump-name
+LayoutPart.kind                          generated
+LayoutPart.offset                        dump-name
+LayoutPart.size                          dump-name
 LegacyWorkRequestView.context            dump-name
 LegacyWorkRequestView.function           dump-name
 LegacyWorkRequestView.isTimerCallback    generated
@@ -434,7 +564,8 @@ MemoryView.schemaVersion                 generated
 MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
-MessageArgument.text                     dump-name        # an argument that quotes FatalErrorEvidence.message is withheld with it, and the sentence is rebuilt
+MessageArgument.exactText                generated-text
+MessageArgument.text                     dump-name        # an argument that quotes FatalErrorEvidence.message or abortMessage is withheld with it, and the sentence is rebuilt
 MetadataAssemblyReference.culture        dump-name
 MetadataAssemblyReference.loaded         generated
 MetadataAssemblyReference.name           dump-name
@@ -505,7 +636,12 @@ MethodIL.initLocals                      dump-name
 MethodIL.localSignature                  dump-name
 MethodIL.localSignatureBytes             dump-name
 MethodIL.maxStack                        dump-name
+MethodIL.metadataChange                  generated
+MethodIL.metadataNote                    generated-text
 MethodIL.metadataSource                  generated
+MethodIL.origin                          generated
+MethodIL.originNote                      generated-text
+MethodIL.rejitId                         dump-name
 MethodIL.sizeBytes                       dump-name
 MethodIL.source                          generated
 MethodRef.metadataToken                  dump-name
@@ -521,8 +657,10 @@ MethodView.compilation                   generated
 MethodView.disassemblyNote               generated-text
 MethodView.foundBy                       generated
 MethodView.handle                        generated
+MethodView.ilCheckNote                   generated-text
 MethodView.ilNote                        generated-text
 MethodView.ilToNativeNote                generated-text
+MethodView.moduleILNote                  generated-text
 MethodView.nativeExceptionClausesNote    generated-text
 MethodView.reasonCode                    generated
 MethodView.schemaVersion                 generated
@@ -535,6 +673,11 @@ ModuleExtraction.outputPath              path             # the file written; it
 ModuleExtraction.pagesMissing            generated
 ModuleExtraction.signatureOmitted        generated
 ModuleExtraction.source                  generated
+ModuleImageInfo.imageBase                dump-name
+ModuleImageInfo.missing                  generated
+ModuleImageInfo.notes                    generated-text
+ModuleImageInfo.source                   generated
+ModuleImageInfo.sourcePath               path             # the file of the same build read; its name unless --include-paths
 ModuleList.handle                        generated
 ModuleList.modulesWithoutImage           dump-name
 ModuleList.schemaVersion                 generated
@@ -543,11 +686,20 @@ ModuleMetadata.imageBase                 dump-name
 ModuleMetadata.mvid                      dump-name
 ModuleMetadata.name                      dump-name
 ModuleMetadata.version                   dump-name
+NativeAllocationRef.address              dump-name
+NativeAllocationRef.sizeBytes            dump-name
+NativeAllocationRef.start                dump-name
 NativeCodeHeader.gcInfo                  dump-name
 NativeCodeHeader.madeBy                  generated
 NativeCodeHeader.sizeBytes               dump-name
 NativeCodeHeader.start                   dump-name
 NativeCodeHeader.stopPointsNote          generated-text
+NativeCodeLocation.address               dump-name
+NativeCodeLocation.function              dump-name
+NativeCodeLocation.inRuntime             generated
+NativeCodeLocation.module                dump-name        # a module's file name, never its path
+NativeCodeLocation.offset                dump-name
+NativeCodeLocation.symbolFrom            generated
 NativeExceptionClause.catchType          dump-name
 NativeExceptionClause.catchesAll         dump-name
 NativeExceptionClause.duplicate          dump-name
@@ -558,9 +710,24 @@ NativeExceptionClause.ilClause           generated
 NativeExceptionClause.kind               generated
 NativeExceptionClause.tryEnd             dump-name
 NativeExceptionClause.tryStart           dump-name
+NativeFault.contextAddress               dump-name
+NativeFault.explanation                  generated-text
+NativeFault.guardCheckedTarget           dump-name
+NativeFault.limits                       generated-text
+NativeFault.registersFrom                generated
 NativeInstruction.address                dump-name
 NativeInstruction.bytes                  dump-name
 NativeInstruction.text                   dump-name        # the instruction as decoded from the code bytes, with the addresses and constants the code holds
+NativeLibrary.buildId                    dump-name        # the GNU build ID or Mach-O UUID the library's headers in the dump record
+NativeLibrary.format                     generated
+NativeLibrary.imageBase                  dump-name
+NativeLibrary.name                       dump-name
+NativeLibrary.path                       path
+NativeLibrary.sizeBytes                  dump-name
+NativeLibrary.version                    dump-name        # the @(#)Version stamp in the library, from the dump or the same build's file
+NativeShare.nativeBytes                  generated
+NativeShare.percent                      generated
+NativeShare.privateBytes                 generated
 NextCall.arguments                       dump-name        # the agent's own arguments, and names from the dump, such as the root a what_if hint cuts
 NextCall.reason                          generated-text
 NextCall.tool                            generated
@@ -582,16 +749,23 @@ ObjectField.kind                         generated
 ObjectField.name                         dump-name
 ObjectField.objectType                   dump-name
 ObjectField.offset                       dump-name
+ObjectField.storedName                   dump-name
 ObjectField.structNote                   generated
 ObjectField.token                        dump-name
 ObjectField.type                         dump-name
+ObjectField.typeMethodTable              dump-name
 ObjectField.value                        dump-name
+ObjectHeader.address                     dump-name
 ObjectHeader.content                     generated
 ObjectHeader.finalizerSuppressed         dump-name
 ObjectHeader.hashCode                    dump-name
 ObjectHeader.hashCodeKnown               generated
 ObjectHeader.syncBlockIndex              dump-name
 ObjectHeader.value                       dump-name
+ObjectLayout.boxed                       dump-name
+ObjectLayout.bytes                       dump-contents
+ObjectLayout.headerWord                  generated
+ObjectLayout.pointerSize                 dump-name
 ObjectListView.bytes                     generated
 ObjectListView.generation                generated
 ObjectListView.handle                    generated
@@ -659,6 +833,23 @@ PathRoot.name                            dump-name
 PathStep.address                         dump-name
 PathStep.field                           dump-name
 PathStep.type                            dump-name
+PdbReference.age                         dump-name
+PdbReference.path                        path             # where the PDB was when the module was built; its name unless --include-paths
+PdbReference.portable                    generated
+PdbReference.signature                   dump-name
+PeImageHeaders.characteristics           generated
+PeImageHeaders.checkSum                  dump-name
+PeImageHeaders.dllCharacteristics        generated
+PeImageHeaders.entryPoint                dump-name
+PeImageHeaders.format                    generated
+PeImageHeaders.headerImageBase           dump-name
+PeImageHeaders.linkerVersion             dump-name
+PeImageHeaders.machine                   generated
+PeImageHeaders.machineTargetOS           generated
+PeImageHeaders.machineValue              dump-name
+PeImageHeaders.sizeOfImage               dump-name
+PeImageHeaders.subsystem                 generated
+PeImageHeaders.timeStamp                 dump-name
 ProcessMemoryCounters.privateBytes       dump-name        # the operating system's counters, as the dump recorded them
 ProcessMemoryCounters.virtualBytes       dump-name
 ProcessMemoryCounters.workingSetBytes    dump-name
@@ -672,6 +863,13 @@ QueuedWorkItemView.kind                  generated
 QueuedWorkItemView.queue                 generated
 QueuedWorkItemView.queueIndex            dump-name
 QueuedWorkItemView.type                  dump-name
+ReadyToRunImage.compiler                 dump-name
+ReadyToRunImage.componentAssemblies      dump-name
+ReadyToRunImage.composite                generated
+ReadyToRunImage.flags                    generated
+ReadyToRunImage.majorVersion             dump-name
+ReadyToRunImage.minorVersion             dump-name
+ReadyToRunImage.ownerComposite           dump-name
 Redactions.exceptionMessages             generated
 Redactions.frames                        generated
 Redactions.objectContents                generated
@@ -694,6 +892,8 @@ ReferrerView.status                      generated
 ReferrerView.total                       generated
 ReferrerView.type                        dump-name        # the type the caller asked for, as byType names it
 ReferrerView.unscannedThreadStacks       generated
+RegisterValue.name                       generated
+RegisterValue.value                      dump-name        # a pointer-sized register value, never memory contents
 ReproducedArgument.available             generated
 ReproducedArgument.candidates            generated
 ReproducedArgument.guessed               dump-name        # the address of an object of the dump
@@ -751,6 +951,9 @@ RootPathView.schemaVersion               generated
 RootPathView.status                      generated
 RootPathView.unscannedThreadStacks       generated
 RuleCatalog.schemaVersion                generated
+RuleFactHelp.description                generated-text
+RuleFactHelp.whatToDo                   generated-text
+RuleFactHelp.whenItCanBeWrong           generated-text
 RuleInfo.cost                            generated
 RuleInfo.description                     generated-text
 RuleInfo.heapAccess                      generated
@@ -763,6 +966,7 @@ RuleInfo.whatToDo                        generated-text
 RuleInfo.whenItCanBeWrong                generated-text
 RuleRun.cost                             generated
 RuleRun.evidenceIds                      generated
+RuleRun.exactMessage                     generated-text
 RuleRun.findingIds                       generated
 RuleRun.helpUri                          generated
 RuleRun.message                          generated-text   # a failed rule's exception message is withheld like dump-text
@@ -778,6 +982,10 @@ RuntimeDomain.loaderAllocator            dump-name
 RuntimeDomain.modules                    dump-name
 RuntimeDomain.name                       dump-name
 RuntimeDomain.sharesHeaps                generated
+RuntimeModule.address                    dump-name
+RuntimeModule.assemblyAddress            dump-name
+RuntimeModule.layout                     dump-name
+RuntimeModule.sizeBytes                  dump-name
 RuntimeSlot.code                         generated
 RuntimeSlot.entry                        dump-name
 RuntimeSlot.method                       dump-name
@@ -795,6 +1003,7 @@ RuntimeSummary.managedHeapWalkable       generated
 RuntimeSummary.runtimeModulePath         path
 RuntimeSummary.threads                   generated
 RuntimeSummary.version                   dump-name
+RuntimeType.attributeFlags               dump-name
 RuntimeType.attributes                   dump-name
 RuntimeType.baseSize                     dump-name
 RuntimeType.canonicalMethodTable         dump-name
@@ -857,6 +1066,7 @@ SourceLocation.column                    dump-name        # read from the module
 SourceLocation.file                      path             # the path the compiler recorded in the PDB
 SourceLocation.line                      dump-name        # read from the module's PDB
 StackRoot.interior                       dump-name
+StackRoot.interiorAddress                dump-name
 StackRoot.pinned                         dump-name
 StackRoot.register                       dump-name
 StackRoot.slot                           dump-name
@@ -975,8 +1185,9 @@ ThreadFrame.name                         dump-name
 ThreadFrame.rootsNote                    generated
 ThreadFrame.sourceNote                   generated
 ThreadFrame.stackPointer                 dump-name
-ThreadFrame.symbol                       dump-name        # the name a native module exports for the function that holds the instruction
+ThreadFrame.symbol                       dump-name        # the name of the native function that holds the instruction, from the module's exports or own symbols
 ThreadFrame.symbolIsExact                generated
+ThreadFrame.symbolFrom                   generated
 ThreadFrame.symbolOffset                 dump-name
 ThreadFrame.unwindNote                   generated
 ThreadFrame.variablesNote                generated
@@ -1048,6 +1259,12 @@ TypeModule.file                          dump-name
 Verdict.findingIds                       generated
 Verdict.kind                             generated
 Verdict.text                             generated-text
+VersionResource.fileFlags                generated
+VersionResource.fileVersion              dump-name
+VersionResource.language                 dump-name
+VersionResource.productVersion           dump-name
+VersionString.key                        dump-name
+VersionString.value                      dump-name
 WhatIfCut.cut                            dump-name        # the cut as the agent gave it, which names roots, fields and owners of the dump
 WhatIfCut.matchedReferences              generated
 WhatIfView.handle                        generated

@@ -7,8 +7,10 @@ using DumpMiner.Analysis;
 
 namespace DumpMiner.Privacy;
 
-// Free text that the dumped program wrote and a finding quotes: the message given to Environment.FailFast, which a
-// fatal-error finding quotes from its evidence. It is withheld as exception messages are.
+// Free text that the dumped program wrote and a finding quotes: the message given to Environment.FailFast, the message
+// the C library recorded before it aborted, or a C++ exception's message, which a fatal-error finding quotes from its
+// evidence. It is
+// withheld as exception messages are.
 public static partial class Redaction
 {
     /// <summary>What a message that the dumped program wrote is replaced with.</summary>
@@ -59,5 +61,6 @@ public static partial class Redaction
     }
 
     private static bool QuotesProgramText(MessageArgument argument, IReadOnlyDictionary<string, Evidence> evidence) =>
-        argument.EvidenceId is { } id && evidence.TryGetValue(id, out Evidence? cited) && cited is FatalErrorEvidence { Message: { } message } && message == argument.Text;
+        argument.EvidenceId is { } id && evidence.TryGetValue(id, out Evidence? cited) && cited is FatalErrorEvidence fatal
+        && (fatal.Message == argument.Text || fatal.AbortMessage == argument.Text || fatal.Fault?.CxxException?.Message == argument.Text);
 }

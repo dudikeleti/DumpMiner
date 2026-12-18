@@ -358,7 +358,7 @@ public sealed class HostServer : IAsyncDisposable
         };
         RegisteredDump dump = await _dumps.OpenAsync(request, cancellationToken).ConfigureAwait(false);
         _paths[dump.Handle] = dump.Path;
-        return new OpenResult { Handle = dump.Handle, Info = dump.Info };
+        return new OpenResult { Handle = dump.Handle, Info = dump.Info, NotCompared = HeapCensus.Shortfall(dump.Info.Dump) };
     }
 
     private static DumpList DumpsIn(string folder)
@@ -450,12 +450,15 @@ public sealed class HostServer : IAsyncDisposable
             parameters.Handle,
             async (dump, engine, budget) =>
             {
-                TimeSpan limit = parameters.TimeLimitSeconds is { } requested && TimeSpan.FromSeconds(requested) < budget.Remaining ? TimeSpan.FromSeconds(requested) : budget.Remaining;
+                // The analysis stops at the chosen limit or at the call's, whichever comes first; the verdict names that
+                // limit as it was set, not the part of the call's left after opening the dump.
+                TimeSpan? chosen = parameters.TimeLimitSeconds is { } requested ? TimeSpan.FromSeconds(requested) : null;
                 var options = new AnalysisOptions
                 {
                     RuleIds = parameters.Rules?.Select(r => r.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal),
                     MaxCost = parameters.MaxCost ?? RuleCost.Heap,
-                    TimeLimit = limit,
+                    TimeLimit = chosen < budget.Remaining ? chosen : budget.Remaining,
+                    StatedTimeLimit = chosen <= budget.Limit ? chosen : budget.Limit,
                 };
                 AnalysisReport report;
                 try

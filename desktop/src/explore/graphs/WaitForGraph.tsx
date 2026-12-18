@@ -117,7 +117,7 @@ function Graph({ graph, named, os }: { graph: WaitGraph; named: boolean; os: Rea
                         >
                             <span className="waits small">waits for</span>
                             <span className="clamp">
-                                <TypeLink type={edge.lock.lockObject.type} />
+                                <TypeLink type={edge.lock.lockObject.type} clamped />
                             </span>
                             <ObjectLink address={edge.lock.lockObject.address} />
                             <LockName address={edge.lock.lockObject.address} />

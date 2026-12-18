@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json.Serialization;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using DumpMiner.Serialization;
 using Microsoft.Diagnostics.Runtime;
 
@@ -49,13 +50,25 @@ public enum RecursionSource
 /// <param name="Kind">What ended the process.</param>
 /// <param name="OSThreadId">The OS ID of the thread.</param>
 /// <param name="Activity">The managed thread and its innermost frames; null for a thread that runs no managed code.</param>
-/// <param name="Crash">What the dump's crash record says of the thread; null when the record does not name it.</param>
+/// <param name="Crash">
+/// What the crash record says of the thread: the dump's, when it names the thread, or else the one the operating system
+/// saved on the thread's stack; null when neither was found.
+/// </param>
 /// <param name="Exception">The runtime's own exception for the error, which the thread holds; null when it holds none.</param>
 /// <param name="Evidence">What the dump shows of the error.</param>
 internal sealed record FatalError(FatalErrorKind Kind, uint OSThreadId, ThreadActivity? Activity, CrashEvidence? Crash, ExceptionEvidence? Exception, FatalErrorEvidence Evidence)
 {
     /// <summary>Whether the dump's crash record names the thread.</summary>
-    public bool Recorded => Crash is not null;
+    public bool Recorded => Crash is { RecordedIn: CrashRecordSource.DumpFile };
+
+    /// <summary>The record <see cref="Crash"/> was made from.</summary>
+    public CrashRecord? Record { get; init; }
+
+    /// <summary>
+    /// Whether the thread's stack shows that no handler took the exception the record is of: Windows called its
+    /// <c>UnhandledExceptionFilter</c>, which ends the process. Read only for a C++ exception, which code can catch.
+    /// </summary>
+    public bool NoHandler { get; init; }
 
     /// <summary>What ended the process, as a sentence says it after "with": "a stack overflow".</summary>
     public string What => Kind switch
@@ -81,9 +94,13 @@ internal static class FatalErrors
 
     private const string StackOverflowType = "System.StackOverflowException";
     private const string ExecutionEngineType = "System.ExecutionEngineException";
+    private const string SehExceptionType = "System.Runtime.InteropServices.SEHException";
 
     // STATUS_STACK_OVERFLOW.
     private const uint StackOverflowCode = 0xc00000fd;
+
+    // SIGABRT.
+    private const uint SigAbrt = 6;
 
     // Cycles of more methods, and more frames before the cycle starts, are not looked for.
     private const int MaxCycle = 16;
@@ -97,7 +114,12 @@ internal static class FatalErrors
     internal const int MinReadRepeats = 64;
 
     /// <summary>The threads a fatal error ended; at most one when the dump's crash record names a thread.</summary>
-    public static IReadOnlyList<FatalError> Find(CrashRecord crash, ThreadStacks stacks, Func<ClrThread, ExceptionEvidence?> exceptionOf, CancellationToken cancellationToken)
+    /// <param name="crash">What the dump's crash record says.</param>
+    /// <param name="stacks">The threads' stacks.</param>
+    /// <param name="exceptionOf">The exception a thread is throwing.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    /// <param name="site">What the dump's native side shows of a crash in native code; null when it is not read, as in tests.</param>
+    public static IReadOnlyList<FatalError> Find(CrashRecord crash, ThreadStacks stacks, Func<ClrThread, ExceptionEvidence?> exceptionOf, CancellationToken cancellationToken, CrashSite? site = null)
     {
         if (crash.Kind == CrashRecordKind.None)
         {
@@ -109,11 +131,11 @@ internal static class FatalErrors
             ThreadActivity? recorded = stacks.Activities.FirstOrDefault(a => a.Thread.OSThreadId == crash.OSThreadId);
             if (recorded is null)
             {
-                return IsCrash(crash) ? [Create(FatalErrorKind.NativeCrash, crash, activity: null, exception: null, stacks, cancellationToken)] : [];
+                return IsCrash(crash) || IsCxx(crash) ? [Create(FatalErrorKind.NativeCrash, crash, activity: null, exception: null, stacks, site, cancellationToken)] : [];
             }
 
             ExceptionEvidence? thrown = exceptionOf(recorded.Thread);
-            return Classify(recorded, thrown, crash) is { } kind ? [Create(kind, crash, recorded, thrown, stacks, cancellationToken)] : [];
+            return Classify(recorded, thrown, crash) is { } kind ? [Create(kind, crash, recorded, thrown, stacks, site, cancellationToken)] : [];
         }
 
         List<FatalError> found = [];
@@ -123,7 +145,26 @@ internal static class FatalErrors
             ExceptionEvidence? thrown = exceptionOf(activity.Thread);
             if (Classify(activity, thrown, crash: null) is { } kind)
             {
-                found.Add(Create(kind, crash: null, activity, thrown, stacks, cancellationToken));
+                found.Add(Create(kind, crash: null, activity, thrown, stacks, site, cancellationToken));
+            }
+        }
+
+        if (found.Count > 0 || site is null)
+        {
+            return found;
+        }
+
+        // A C++ exception that no handler took ends the process through Windows' unhandled exception filter, which the
+        // runtime's own dump of it is written from, and leaves the runtime no exception of its own; the record is on the
+        // thread's stack. A thread that throws a managed exception other than the SEHException that managed code sees a
+        // C++ exception as is ending the process for that exception.
+        foreach (CrashRecord onStack in site.UnhandledCxxExceptions(cancellationToken))
+        {
+            ThreadActivity? activity = stacks.Activities.FirstOrDefault(a => a.Thread.OSThreadId == onStack.OSThreadId);
+            ExceptionEvidence? thrown = activity is null ? null : exceptionOf(activity.Thread);
+            if (thrown is null || thrown.Exception.Type == SehExceptionType)
+            {
+                found.Add(Create(FatalErrorKind.NativeCrash, crash: null, activity, thrown, stacks, site, cancellationToken, onStack));
             }
         }
 
@@ -138,7 +179,9 @@ internal static class FatalErrors
     private static FatalErrorKind? Classify(ThreadActivity activity, ExceptionEvidence? exception, CrashRecord? crash)
     {
         bool runtimesOwn = IsRuntimesOwn(exception?.Exception);
-        if (exception is not null && !runtimesOwn)
+
+        // Managed code that a C++ exception passes through sees it as an SEHException.
+        if (exception is not null && !runtimesOwn && !(crash is not null && IsCxx(crash) && exception.Exception.Type == SehExceptionType))
         {
             return null;
         }
@@ -153,10 +196,17 @@ internal static class FatalErrors
             return FatalErrorKind.StackOverflow;
         }
 
-        // A fault in managed code becomes a managed exception, such as a NullReferenceException, which code can catch.
+        // A fault in managed code becomes a managed exception, such as a NullReferenceException, which code can catch. Only
+        // native code raises a C++ exception, whatever frames the runtime's walk lists.
         bool inManagedCode = activity.Frames is [{ Kind: ClrStackFrameKind.ManagedMethod }, ..];
-        return runtimesOwn || (crash is not null && IsCrash(crash) && !inManagedCode) ? FatalErrorKind.NativeCrash : null;
+        return runtimesOwn || (crash is not null && (IsCrash(crash) && !inManagedCode || IsCxx(crash))) ? FatalErrorKind.NativeCrash : null;
     }
+
+    /// <summary>
+    /// Whether the record is of a C++ exception that Microsoft's C++ runtime threw: native code threw it, and code can
+    /// catch it, so it is a crash only when the stack shows that nothing did.
+    /// </summary>
+    internal static bool IsCxx(CrashRecord crash) => crash is { Kind: CrashRecordKind.Exception, Code: CxxException.Code };
 
     /// <summary>
     /// Whether the exception is one the runtime made for a fatal error rather than one that code threw: a
@@ -166,13 +216,13 @@ internal static class FatalErrors
         exception is { Type: StackOverflowType or ExecutionEngineType, FrameCount: 0 };
 
     /// <summary>
-    /// Whether the record is of a crash: a Linux signal that a fault or an abort raises, or a Windows exception code of
-    /// an error, such as an access violation. A breakpoint, which tools raise to dump a running process, and the codes of
-    /// managed and C++ exceptions, which code can catch, are not.
+    /// Whether the record is of a crash: a Linux signal that a fault or an abort raises (SIGILL, SIGABRT, SIGBUS, SIGFPE
+    /// or SIGSEGV), or a Windows exception code of an error, such as an access violation. A breakpoint or SIGTRAP, which
+    /// tools raise to dump a running process, and the codes of managed and C++ exceptions, which code can catch, are not.
     /// </summary>
     internal static bool IsCrash(CrashRecord crash) => crash switch
     {
-        { Kind: CrashRecordKind.Signal, Code: 4 or 6 or 8 or 11 } => true,
+        { Kind: CrashRecordKind.Signal, Code: 4 or 6 or 7 or 8 or 11 } => true,
         { Kind: CrashRecordKind.Exception, Code: var code } => (code & 0xf0000000) == 0xc0000000,
         _ => false,
     };
@@ -203,7 +253,16 @@ internal static class FatalErrors
 
     private static bool IsFailFast(ClrMethod method) => method is { Name: "FailFast", Type.Name: "System.Environment" } && ClrMapping.IsCoreLibrary(method);
 
-    private static FatalError Create(FatalErrorKind kind, CrashRecord? crash, ThreadActivity? activity, ExceptionEvidence? exception, ThreadStacks stacks, CancellationToken cancellationToken)
+    /// <summary>The fatal error on the thread, with what the dump shows of it.</summary>
+    /// <param name="kind">What ended the process.</param>
+    /// <param name="crash">What the dump's crash record says of the thread; null when the record does not name it.</param>
+    /// <param name="activity">The managed thread and its frames; null for a thread that runs no managed code.</param>
+    /// <param name="exception">The exception the thread holds; null when none.</param>
+    /// <param name="stacks">The threads' stacks.</param>
+    /// <param name="site">What the dump's native side shows; null when it is not read.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <param name="onStack">For a dump whose file records no crash, the record of the exception found on the thread's stack, which no handler took.</param>
+    private static FatalError Create(FatalErrorKind kind, CrashRecord? crash, ThreadActivity? activity, ExceptionEvidence? exception, ThreadStacks stacks, CrashSite? site, CancellationToken cancellationToken, CrashRecord? onStack = null)
     {
         uint osThreadId = activity?.Thread.OSThreadId ?? crash!.OSThreadId;
         IReadOnlyList<ClrStackFrame> frames = activity?.Frames ?? [];
@@ -215,6 +274,18 @@ internal static class FatalErrors
         string? message = kind == FatalErrorKind.FailFast && activity is not null
             ? FailFastMessage(activity.Thread) ?? exception?.Exception.Message
             : null;
+        // A C++ exception was raised by code, not by a fault: where it was thrown is the frame of the module that threw it.
+        bool cxx = (onStack ?? crash) is { } raisedRecord && IsCxx(raisedRecord);
+        CrashSiteFault? siteFault = kind == FatalErrorKind.NativeCrash && !cxx ? site?.Fault(crash, osThreadId, cancellationToken) : null;
+        CrashRecord? record = onStack ?? Merge(crash, siteFault?.Saved?.Record);
+        bool noHandler = onStack is not null || cxx && site?.InUnhandledExceptionFilter(osThreadId, cancellationToken) == true;
+        (NativeFault Fault, NativeCodeLocation? Location)? raised = kind == FatalErrorKind.NativeCrash && record is not null
+            ? site?.ExplainRaised(record, siteFault?.Saved, noHandler, fromStack: onStack is not null, cancellationToken)
+            : null;
+        NativeCodeLocation? fault = cxx ? raised?.Location : raised?.Location ?? siteFault?.Location;
+        NativeFault? detail = raised?.Fault ?? (siteFault is null ? null : site?.Explain(record, siteFault.Saved, fault, activity?.Thread, cancellationToken));
+        // glibc records why it aborted, as for a double free or a failed assertion; another abort leaves no message.
+        string? abortMessage = kind == FatalErrorKind.NativeCrash && crash is { Kind: CrashRecordKind.Signal, Code: SigAbrt } ? site?.AbortMessage() : null;
         string where = activity is null
             ? string.Create(CultureInfo.InvariantCulture, $"OS thread 0x{osThreadId:x}")
             : string.Create(CultureInfo.InvariantCulture, $"thread {activity.Thread.ManagedThreadId}");
@@ -224,6 +295,8 @@ internal static class FatalErrors
             {
                 FatalErrorKind.StackOverflow => $"Stack overflow on {where}",
                 FatalErrorKind.FailFast => $"Environment.FailFast on {where}",
+                _ when cxx => noHandler ? $"Unhandled C++ exception on {where}" : $"C++ exception on {where}",
+                _ when fault is { InRuntime: true } => $"Crash in the .NET runtime's own code on {where}",
                 _ => $"Crash in native code on {where}",
             },
             Error = kind,
@@ -235,9 +308,30 @@ internal static class FatalErrors
             Message = message,
             NativeMethod = nativeMethod is null ? null : ClrMapping.Method(nativeMethod),
             Caller = caller is null ? null : ClrMapping.Method(caller),
+            FaultLocation = fault,
+            // Without a crash record, the runtime itself raised the error, as when it finds its own data damaged.
+            DuringGarbageCollection = !cxx && (fault is { InRuntime: true } || kind == FatalErrorKind.NativeCrash && crash is null) ? site?.DuringGarbageCollection : null,
+            AbortMessage = abortMessage,
+            Fault = detail,
         };
-        return new FatalError(kind, osThreadId, activity, crash is null ? null : CrashEvidenceOf(crash), exception, evidence);
+        CrashEvidence? recorded = record is null ? null : CrashEvidenceOf(record, detail) with
+        {
+            RecordedIn = crash is null ? CrashRecordSource.ThreadStack : CrashRecordSource.DumpFile,
+        };
+        return new FatalError(kind, osThreadId, activity, recorded, exception, evidence) { Record = record, NoHandler = noHandler };
     }
+
+    /// <summary>
+    /// The record of the fault: the dump's, with how the memory was accessed when only the record saved on the thread's
+    /// stack says it, as a Linux signal frame's page fault error code does; else the saved one, when it is of a crash.
+    /// </summary>
+    private static CrashRecord? Merge(CrashRecord? dump, CrashRecord? saved) => (dump, saved) switch
+    {
+        (null, { } stack) => IsCrash(stack) ? stack : null,
+        ({ Access: null } file, { Kind: CrashRecordKind.Signal, Access: { } access } stack) when file.Kind == stack.Kind && file.Code == stack.Code && file.FaultAddress == stack.FaultAddress && file.FaultAddress is not null
+            => file with { Access = access },
+        _ => dump,
+    };
 
     /// <summary>
     /// The managed method that called <c>Environment.FailFast</c>, or the native code that crashed: the innermost managed
@@ -307,13 +401,17 @@ internal static class FatalErrors
         return (Methods(names.Skip(start).Take(length)), run + length);
     }
 
-    private static CrashEvidence CrashEvidenceOf(CrashRecord crash) => new()
+    private static CrashEvidence CrashEvidenceOf(CrashRecord crash, NativeFault? detail) => new()
     {
-        Title = $"{CrashText.Describe(crash)} on {CrashText.OSThread(crash.OSThreadId)}",
+        Title = $"{CrashText.DescribeFault(crash, detail)} on {CrashText.OSThread(crash.OSThreadId)}",
         OSThreadId = crash.OSThreadId,
         Signal = crash.Kind == CrashRecordKind.Signal ? (int)crash.Code : null,
         ExceptionCode = crash.Kind == CrashRecordKind.Exception ? CrashText.ExceptionCode(crash.Code) : null,
         Unhandled = null,
+        SignalCode = crash.SignalCode,
+        FaultAddress = crash.FaultAddress is { } address ? Hex.Address(address) : null,
+        FaultAccess = crash.Access,
+        InstructionAddress = crash.InstructionAddress is { } instruction ? Hex.Address(instruction) : null,
     };
 
     /// <summary>
