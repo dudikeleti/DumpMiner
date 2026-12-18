@@ -7,7 +7,7 @@ and tested. P5 comes after it.
 |---|---|---|
 | P0 | Repository foundations, CI on Linux, Windows and macOS, labelled dump corpus generator | Done |
 | P1 | Analysis engine, command-line tool, first rules, AI integration interface | Done |
-| P2 | MCP server, retained-size (dominator) analysis, dump comparison; versioning rules for the result format (1.0 comes with the first public release) | Done |
+| P2 | MCP server, retained-size (dominator) analysis, dump comparison; versioning rules for the result format, at 1.0 from 2.0 | Done |
 | P3 | Investigation agent: `dumpminer investigate`, and its accuracy measured on the corpus | Done; experimental |
 | P4 | Desktop app (built alongside P3 on the result format) | Done |
 | P5 | Native frames and disassembly for Arm64, `.gcdump` support, WinDbg and LLDB extensions | Planned |
