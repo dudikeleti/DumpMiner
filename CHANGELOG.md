@@ -75,11 +75,13 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     exception (DM0002), deadlock (DM0003), lock contention (DM0004), blocked
     finalizer (DM0005), sync over async (DM0006), thread-pool starvation
     (DM0007), excessive threads (DM0008), unobserved task exception (DM0009),
-    async hang (DM0010).
+    async hang (DM0010), high CPU (DM0011), exception storm (DM0012).
   - The managed heap: event subscribers kept alive only by the event (DM0100),
     collection that only grows (DM0101), memory held by one root (DM0102),
     finalization queue backlog (DM0103), fragmented large object heap (DM0104),
-    timer leak (DM0105), HttpClient created per use (DM0106).
+    timer leak (DM0105), HttpClient created per use (DM0106), memory cache
+    without a size limit (DM0107), database context that lives as long as the
+    app (DM0108).
   - The process's memory: native memory outside the runtime (DM0200). Where
     the dump tells the allocations apart (glibc's own mappings of large
     `malloc` blocks, Windows allocation bases), it cites the sizes many of
@@ -98,7 +100,18 @@ server for AI agents and a desktop app for Windows, macOS and Linux.
     says when a crash in the runtime's own code happened during a garbage
     collection, which most often means a damaged managed heap, and quotes the
     message glibc recorded when it aborted, such as for a double free.
-    `SIGBUS` counts as a crash.
+    `SIGBUS` counts as a crash. On x64 Windows and Linux it explains the fault
+    from the registers of the code that faulted: the instruction, the address
+    it accessed and what is there (null, a garbage pointer, the stack guard
+    page, memory not mapped, reserved or protected), the managed argument or
+    local that holds the same pointer, and for a jump to an address with no
+    code, the call that went there. On Windows it reads the exception record
+    that the exception dispatch leaves on the thread's stack when the dump
+    file has none, as in the crash dumps the runtime writes. On Windows it
+    also explains an unhandled C++ exception (its type, and the message of a
+    `std::exception`), a fail-fast with its reason code, naming the function
+    whose stack buffer overran, and a damaged heap, from the heap's own report
+    of the failure.
 - Native frames are named as native debuggers name them: by an ELF module's
   full symbol table or its separate debug file (found by build ID, by
   `.gnu_debuglink`, next to the module or in the symbol cache), by a Windows

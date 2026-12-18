@@ -32,6 +32,6 @@
   not open, or the host ends; where the app's log is, and what to put in a report.
 - [Privacy](privacy.md): when DumpMiner uses the network and what it sends, and
   what it keeps on this machine.
-- [Roadmap](roadmap.md): the phases of DumpMiner 2.0 and where each one stands.
+- [Roadmap](roadmap.md): the phases DumpMiner 2.0 was built in, and what comes next.
 - [Architecture decision records](adr/README.md): the significant decisions behind
   DumpMiner 2.0, with their context and consequences.
