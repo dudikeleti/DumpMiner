@@ -65,6 +65,15 @@ internal sealed class FatalErrorRule : IRule
     private static readonly CompositeFormat GcFatalThroughNativeMethod = CompositeFormat.Parse(FatalThroughNativeMethodText + FatalErrorDuringGc);
     private static readonly CompositeFormat GcFatalCalledFrom = CompositeFormat.Parse(FatalCalledFromText + FatalErrorDuringGc);
     private static readonly CompositeFormat GcFatalWithoutFrames = CompositeFormat.Parse(FatalWithoutFramesText + FatalErrorDuringGc);
+    // A C++ exception's message, from the thrown std::exception: text the dump holds, which a redacted report withholds.
+    private static readonly CompositeFormat CxxThroughNativeMethod = WithCxxMessage(ThroughNativeMethodText, 5);
+    private static readonly CompositeFormat CxxCalledFrom = WithCxxMessage(CalledFromText, 4);
+    private static readonly CompositeFormat CxxNoManagedFrame = WithCxxMessage(NoManagedFrameText, 3);
+    private static readonly CompositeFormat CxxNativeThread = WithCxxMessage(NativeThreadText, 3);
+    private static readonly CompositeFormat CxxWrittenThroughNativeMethod = WithCxxMessage(WrittenThroughNativeMethodText, 5);
+    private static readonly CompositeFormat CxxWrittenCalledFrom = WithCxxMessage(WrittenCalledFromText, 4);
+    private static readonly CompositeFormat CxxWrittenWithoutManagedFrame = WithCxxMessage(WrittenWithoutManagedFrameText, 3);
+    private static readonly CompositeFormat CxxWrittenOnNativeThread = WithCxxMessage(WrittenOnNativeThreadText, 3);
     private static readonly CompositeFormat AbortThroughNativeMethod = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code that {3} called through {4}.");
     private static readonly CompositeFormat AbortCalledFrom = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code called from {3}.");
     private static readonly CompositeFormat AbortWithoutManagedFrame = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code; its stack shows no managed frame.");
@@ -99,7 +108,16 @@ internal sealed class FatalErrorRule : IRule
             + "address it accessed and what is there (near 0, an address no process can use, nothing mapped, reserved, "
             + "read-only, data rather than code, or the end of the stack); a managed argument or local that holds the same "
             + "pointer; and for a jump to an address that holds no code, the call that went there. Where it cannot tell, "
-            + "it says why.",
+            + "it says why. Three Windows exceptions that code raises are read too. A C++ exception (0xe06d7363) is named "
+            + "by its type, the types a catch clause could take it as, and the message of a std::exception, read from the "
+            + "throw information in the throwing module and from the thrown object; the .NET runtime's own crash dump of "
+            + "one holds no exception record, so it is found on the thread whose stack shows Windows' "
+            + "UnhandledExceptionFilter, which holds a copy of the record. A C++ exception that a minidump records ended "
+            + "the process only when the thread's stack shows that filter; otherwise the sentence says that the dump was "
+            + "written for it. A fail-fast (0xc0000409) is named by its reason code, such as a stack buffer overrun, "
+            + "with the function whose buffer overran; a damaged heap (0xc0000374), by the failure the heap reported and "
+            + "the heap call that found it. The runtime writes no crash dump for these two, which end the process "
+            + "however they are dispatched, so their findings have high confidence.",
         MessageFormat = CalledItself,
         OtherMessageFormats =
         [
@@ -112,6 +130,8 @@ internal sealed class FatalErrorRule : IRule
             GcWrittenThroughNativeMethod, GcWrittenCalledFrom, GcWrittenWithoutManagedFrame, GcWrittenOnNativeThread,
             GcFatalThroughNativeMethod, GcFatalCalledFrom, GcFatalWithoutFrames,
             AbortThroughNativeMethod, AbortCalledFrom, AbortWithoutManagedFrame, AbortOnNativeThread,
+            CxxThroughNativeMethod, CxxCalledFrom, CxxNoManagedFrame, CxxNativeThread,
+            CxxWrittenThroughNativeMethod, CxxWrittenCalledFrom, CxxWrittenWithoutManagedFrame, CxxWrittenOnNativeThread,
         ],
     };
 
@@ -288,17 +308,47 @@ internal sealed class FatalErrorRule : IRule
 
         CrashRecord record = error.Record ?? context.Crash;
         var code = new MessageArgument { Text = CrashText.DescribeFault(record, evidence.Fault), EvidenceId = crashId };
-        if (error.Recorded && record.Kind == CrashRecordKind.Exception)
+
+        // Text the dump holds, which a redacted report withholds as it does the message given to Environment.FailFast.
+        MessageArgument? cxxMessage = evidence.Fault?.CxxException?.Message is { } what ? new MessageArgument { Text = what, EvidenceId = errorId } : null;
+
+        // A fail-fast and a damaged heap end the process however they are dispatched, and a C++ exception does once no
+        // handler took it.
+        if (error.Recorded && record.Kind == CrashRecordKind.Exception && !RaisedExceptions.EndsProcess(record) && !error.NoHandler)
         {
             // A tool can write the dump at the first chance to handle the exception, so the sentence does not say that the
             // process ended.
-            const string FirstChance = "A tool can write a dump when an exception is raised, before native code that handles it runs, so the process may have gone on.";
+            string firstChance = FatalErrors.IsCxx(record)
+                ? "A tool can write a dump when a C++ exception is thrown, before a catch clause takes it, and the thread's stack does not show that none did, so the process may have gone on."
+                : "A tool can write a dump when an exception is raised, before native code that handles it runs, so the process may have gone on.";
+            if (cxxMessage is not null)
+            {
+                return (error.Activity, callerArgument, nativeArgument) switch
+                {
+                    (null, _, _) => (CxxWrittenOnNativeThread, [thread, code, place, cxxMessage], firstChance),
+                    (_, { } from, { } via) => (CxxWrittenThroughNativeMethod, [thread, code, place, from, via, cxxMessage], firstChance),
+                    (_, { } from, null) => (CxxWrittenCalledFrom, [thread, code, place, from, cxxMessage], firstChance),
+                    _ => (CxxWrittenWithoutManagedFrame, [thread, code, place, cxxMessage], firstChance),
+                };
+            }
+
             return (error.Activity, callerArgument, nativeArgument) switch
             {
-                (null, _, _) => (duringGc ? GcWrittenOnNativeThread : WrittenOnNativeThread, [thread, code, place], FirstChance),
-                (_, { } from, { } via) => (duringGc ? GcWrittenThroughNativeMethod : WrittenThroughNativeMethod, [thread, code, place, from, via], FirstChance),
-                (_, { } from, null) => (duringGc ? GcWrittenCalledFrom : WrittenCalledFrom, [thread, code, place, from], FirstChance),
-                _ => (duringGc ? GcWrittenWithoutManagedFrame : WrittenWithoutManagedFrame, [thread, code, place], FirstChance),
+                (null, _, _) => (duringGc ? GcWrittenOnNativeThread : WrittenOnNativeThread, [thread, code, place], firstChance),
+                (_, { } from, { } via) => (duringGc ? GcWrittenThroughNativeMethod : WrittenThroughNativeMethod, [thread, code, place, from, via], firstChance),
+                (_, { } from, null) => (duringGc ? GcWrittenCalledFrom : WrittenCalledFrom, [thread, code, place, from], firstChance),
+                _ => (duringGc ? GcWrittenWithoutManagedFrame : WrittenWithoutManagedFrame, [thread, code, place], firstChance),
+            };
+        }
+
+        if (cxxMessage is not null)
+        {
+            return (error.Activity, callerArgument, nativeArgument) switch
+            {
+                (null, _, _) => (CxxNativeThread, [thread, code, place, cxxMessage], null),
+                (_, { } from, { } via) => (CxxThroughNativeMethod, [thread, code, place, from, via, cxxMessage], null),
+                (_, { } from, null) => (CxxCalledFrom, [thread, code, place, from, cxxMessage], null),
+                _ => (CxxNoManagedFrame, [thread, code, place, cxxMessage], null),
             };
         }
 
@@ -323,6 +373,10 @@ internal sealed class FatalErrorRule : IRule
             _ => (duringGc ? GcNoManagedFrame : NoManagedFrame, [thread, code, place], null),
         };
     }
+
+    /// <summary>The sentence of a native crash, with the C++ exception's message, which is argument <paramref name="index"/>, said after it.</summary>
+    private static CompositeFormat WithCxxMessage(string text, int index) =>
+        CompositeFormat.Parse(string.Create(CultureInfo.InvariantCulture, $"{text} The exception's message is \"{{{index}}}\"."));
 
     /// <summary>
     /// Where native code crashed, as a sentence says it after "in": "native code at libc.so.6!memset+0x1a", "the .NET

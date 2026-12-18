@@ -1,4 +1,5 @@
 import type { AnalysisReport } from '../host/protocol';
+import { Breakable } from './Breakable';
 import { MethodLink, PlaceLink } from '../explore/links';
 import { codePlace, memoryPlace } from '../explore/places';
 
@@ -26,17 +27,48 @@ const REGISTERS_FROM: Record<string, string> = {
 
 const kindWords = (kind: string): string => ADDRESS_KIND[kind] ?? 'a kind of address this version of DumpMiner does not name';
 
+/** An instruction in native code as a native debugger names it: module!function+0x1c, module+0x4a706d, or its address. */
+export const nativeLocation = (location: { address: string; module: string | null; function: string | null; offset: number | null }): string =>
+    location.module === null || location.offset === null
+        ? (location.module ?? location.address)
+        : `${location.module}${location.function === null ? '' : `!${location.function}`}+0x${location.offset.toString(16)}`;
+
+/** The thrown type, and for a type of the program's own the first standard library type it derives from, as the report's text names them. */
+const thrownType = (types: string[]): string => {
+    const [type = '', ...bases] = types;
+    const standard = type.startsWith('std::') ? undefined : bases.find((name) => name.startsWith('std::'));
+    return standard === undefined ? type : `${type} (a ${standard})`;
+};
+
 /**
- * Why native code faulted, as the registers show it: the sentences, and what could not be read and why. The expert view
- * adds the instruction, the address and what the memory there allows, the managed variable that holds the pointer, the
- * call that went to a bad address and the registers, with what each points to and the debugger commands that show them.
+ * Why native code faulted, as the registers show it, or what happened when code raised an exception that ends the
+ * process (a C++ exception no catch clause took, a fail-fast, a damaged heap): the sentences, the C++ exception's type and
+ * message, and what could not be read and why. The expert view adds the instruction, the address and what the memory
+ * there allows, the managed variable that holds the pointer, the call that went to a bad address, the registers, with what
+ * each points to and the debugger commands that show them, and what the record of a raised exception holds.
  */
 export function NativeFaultFacts({ fault, expert }: { fault: Fault; expert: boolean }) {
+    const { cxxException: cxx } = fault;
+    const raised = cxx !== null || fault.failFast !== null || fault.heapFailure !== null;
     return (
         <>
+            {cxx !== null && cxx.types.length > 0 && (
+                <>
+                    <dt>C++ exception</dt>
+                    <dd className="mono">{thrownType(cxx.types)}</dd>
+                </>
+            )}
+            {cxx?.message != null && (
+                <>
+                    <dt>Its message</dt>
+                    <dd>
+                        <Breakable text={cxx.message} />
+                    </dd>
+                </>
+            )}
             {fault.explanation.length > 0 && (
                 <>
-                    <dt>Why it faulted</dt>
+                    <dt>{raised ? 'What happened' : 'Why it faulted'}</dt>
                     <dd>
                         {fault.explanation.map((sentence) => (
                             <p key={sentence}>{sentence}</p>
@@ -62,9 +94,98 @@ export function NativeFaultFacts({ fault, expert }: { fault: Fault; expert: bool
 }
 
 function ExpertFacts({ fault }: { fault: Fault }) {
-    const { instruction, address, pointerOrigin: origin, call } = fault;
+    const { instruction, address, pointerOrigin: origin, call, cxxException: cxx, failFast, heapFailure: heap } = fault;
     return (
         <>
+            {cxx !== null && (
+                <>
+                    {cxx.types.length > 1 && (
+                        <>
+                            <dt>Types a catch clause can catch it as</dt>
+                            <dd>
+                                <ol className="path-steps">
+                                    {cxx.types.map((type) => (
+                                        <li key={type} className="mono">
+                                            {type}
+                                        </li>
+                                    ))}
+                                </ol>
+                            </dd>
+                        </>
+                    )}
+                    <dt>Thrown object</dt>
+                    <dd>
+                        <PlaceLink to={memoryPlace(cxx.objectAddress, 'pointers')} mono>
+                            {cxx.objectAddress}
+                        </PlaceLink>
+                        <span className="small mute">, thrown by {cxx.module}</span>
+                    </dd>
+                    {cxx.thrownAt !== null && (
+                        <>
+                            <dt>Throw statement</dt>
+                            <dd>
+                                <PlaceLink to={codePlace(cxx.thrownAt.address)} mono>
+                                    {nativeLocation(cxx.thrownAt)}
+                                </PlaceLink>
+                            </dd>
+                        </>
+                    )}
+                </>
+            )}
+            {failFast !== null && (
+                <>
+                    <dt>Fail-fast reason</dt>
+                    <dd>
+                        <span className="mono">{failFast.code}</span>
+                        {failFast.name !== null ? (
+                            <span className="mono"> {failFast.name}</span>
+                        ) : (
+                            <span className="small mute">, a code this version of DumpMiner does not name</span>
+                        )}
+                    </dd>
+                </>
+            )}
+            {heap !== null && (
+                <>
+                    <dt>What the heap reported</dt>
+                    <dd>
+                        <span className="mono">{heap.type}</span>, block{' '}
+                        <PlaceLink to={memoryPlace(heap.block, 'pointers')} mono>
+                            {heap.block}
+                        </PlaceLink>{' '}
+                        of heap <span className="mono">{heap.heap}</span>
+                        {(heap.blockBefore !== null || heap.blockAfter !== null) && (
+                            <p className="small">
+                                Nearest blocks it could still read:
+                                {heap.blockBefore !== null && (
+                                    <>
+                                        {' '}
+                                        before,{' '}
+                                        <PlaceLink to={memoryPlace(heap.blockBefore, 'pointers')} mono>
+                                            {heap.blockBefore}
+                                        </PlaceLink>
+                                        {heap.blockAfter !== null && ';'}
+                                    </>
+                                )}
+                                {heap.blockAfter !== null && (
+                                    <>
+                                        {' '}
+                                        after,{' '}
+                                        <PlaceLink to={memoryPlace(heap.blockAfter, 'pointers')} mono>
+                                            {heap.blockAfter}
+                                        </PlaceLink>
+                                    </>
+                                )}
+                            </p>
+                        )}
+                        <div className="sos small">
+                            <p className="mute">The same in WinDbg:</p>
+                            <code>!heap -s</code>
+                            <code>dt ntdll!_HEAP_FAILURE_INFORMATION ntdll!RtlpHeapFailureInfo</code>
+                        </div>
+                    </dd>
+                </>
+            )}
             {instruction !== null && (
                 <>
                     <dt>Instruction</dt>

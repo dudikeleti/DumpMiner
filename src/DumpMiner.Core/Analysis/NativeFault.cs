@@ -64,6 +64,83 @@ public sealed record NativeFault
 
     /// <summary>What could not be read or decoded, each with why; empty when nothing was left out.</summary>
     public required IReadOnlyList<string> Limits { get; init; }
+
+    /// <summary>
+    /// For a C++ exception that Microsoft's C++ runtime threw (exception 0xe06d7363), what it is, read from the throw
+    /// information the compiler wrote into the throwing module; null for any other record, and in reports of an earlier
+    /// version.
+    /// </summary>
+    public CxxThrow? CxxException { get; init; }
+
+    /// <summary>
+    /// For a fail-fast (exception 0xc0000409), the reason code that the code that ended the process gave Windows; null
+    /// for any other record, when the record holds no code, and in reports of an earlier version.
+    /// </summary>
+    public FailFastReason? FailFast { get; init; }
+
+    /// <summary>
+    /// For a damaged heap (exception 0xc0000374), what Windows' heap reported it found, from its own report of the failure
+    /// that the record points to; null for any other record, when the dump does not hold the report, and in reports of an
+    /// earlier version.
+    /// </summary>
+    public HeapFailure? HeapFailure { get; init; }
+}
+
+/// <summary>What Windows' heap reported when it found its own bookkeeping damaged.</summary>
+public sealed record HeapFailure
+{
+    /// <summary>The failure, as the debugger's <c>!heap</c> names it, such as <c>HEAP_FAILURE_BUFFER_OVERRUN</c>.</summary>
+    public required string Type { get; init; }
+
+    /// <summary>The heap, in hex.</summary>
+    public required string Heap { get; init; }
+
+    /// <summary>The block where the heap found the damage, in hex.</summary>
+    public required string Block { get; init; }
+
+    /// <summary>The nearest block before the damage that the heap could still read, in hex; null when it did not report one.</summary>
+    public required string? BlockBefore { get; init; }
+
+    /// <summary>The nearest block after the damage that the heap could still read, in hex; null when it did not report one.</summary>
+    public required string? BlockAfter { get; init; }
+}
+
+/// <summary>A C++ exception that Microsoft's C++ runtime threw: what was thrown, where, and its message.</summary>
+public sealed record CxxThrow
+{
+    /// <summary>
+    /// The types a <c>catch</c> clause can catch it as, the thrown type first, as the compiler recorded them:
+    /// <c>OrderError</c>, <c>std::runtime_error</c>, <c>std::exception</c>. A type that is not a class, struct, union,
+    /// enum, built-in type or pointer to one, such as a template, keeps its decorated name. Empty when the dump and the
+    /// module's file do not hold the throw information.
+    /// </summary>
+    public required IReadOnlyList<string> Types { get; init; }
+
+    /// <summary>
+    /// The text <c>what()</c> returns, read from the thrown object, for a <c>std::exception</c>; null when it is not one,
+    /// or the dump does not hold the object or its text. Free text that the program wrote, withheld as exception messages
+    /// are.
+    /// </summary>
+    public required string? Message { get; init; }
+
+    /// <summary>The file name of the module that threw it: the one that holds the throw information the record points to.</summary>
+    public required string Module { get; init; }
+
+    /// <summary>Where it was thrown: the innermost frame in <c>module</c>; null when the thread's stack no longer holds it.</summary>
+    public required NativeCodeLocation? ThrownAt { get; init; }
+
+    /// <summary>The thrown object's address, in hex.</summary>
+    public required string ObjectAddress { get; init; }
+}
+
+/// <summary>The reason code of a fail-fast, which says which check failed.</summary>
+public sealed record FailFastReason
+{
+    /// <summary>The code, as the record's first parameter holds it.</summary>
+    public required long Code { get; init; }
+
+    /// <summary>Its name in the Windows SDK, such as <c>FAST_FAIL_STACK_COOKIE_CHECK_FAILURE</c>; null for a code this version does not know.</summary>
+    public required string? Name { get; init; }
 }
 
 /// <summary>Where the registers of code that faulted were saved. New values may be added.</summary>

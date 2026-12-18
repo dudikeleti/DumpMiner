@@ -15,7 +15,7 @@ import { useAnswer, useExplorer } from '../explore/context';
 import { ask } from '../explore/explore-session';
 import { symbolFromWords } from '../explore/native-names';
 import { CountedObjects, counterSos, leadOf } from './counted';
-import { NativeFaultFacts } from './NativeFault';
+import { NativeFaultFacts, nativeLocation } from './NativeFault';
 
 export type Evidence = AnalysisReport['evidence'][string];
 type Of<K extends Evidence['kind']> = Extract<Evidence, { kind: K }>;
@@ -741,8 +741,9 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                 <>
                     {evidence.recordedIn === 'thread-stack' && (
                         <p>
-                            The dump file holds no crash record: this one was read from the thread’s stack, where the operating system saved it when it
-                            dispatched the fault.
+                            {evidence.exceptionCode === CXX_EXCEPTION
+                                ? 'The dump file holds no crash record: this one was read from the thread’s stack, where the code that raised the exception and Windows’ dispatch of it left copies.'
+                                : 'The dump file holds no crash record: this one was read from the thread’s stack, where the operating system saved it when it dispatched the fault.'}
                         </p>
                     )}
                     {(evidence.unhandled !== null || evidence.signal !== null) && (
@@ -779,7 +780,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     <dd>{fatalError(evidence.error)}</dd>
                     {fault !== null && (
                         <>
-                            <dt>Where it faulted</dt>
+                            <dt>{evidence.fault?.cxxException != null ? 'Where it was thrown' : 'Where it faulted'}</dt>
                             <dd>
                                 <span className="mono">{nativeLocation(fault)}</span>
                                 {fault.inRuntime && ", in the .NET runtime's own code"}
@@ -923,17 +924,14 @@ type Awaited = Of<'async-calls'>['calls'][number]['awaits'];
 /** SIGILL, SIGBUS, SIGFPE and SIGSEGV: the signals a faulting instruction raises. */
 const FAULT_SIGNALS: ReadonlySet<number> = new Set([4, 7, 8, 11]);
 
+/** The exception code that Microsoft's C++ compiler raises for a throw statement. */
+const CXX_EXCEPTION = '0xe06d7363';
+
 const FATAL_ERROR: Record<string, string> = {
     'stack-overflow': 'A stack overflow',
     'fail-fast': 'A call to Environment.FailFast',
     'native-crash': 'A crash in native code',
 };
-
-/** An instruction in native code as a native debugger names it: module!function+0x1c, module+0x4a706d, or its address. */
-const nativeLocation = (location: NonNullable<Of<'fatal-error'>['faultLocation']>): string =>
-    location.module === null || location.offset === null
-        ? (location.module ?? location.address)
-        : `${location.module}${location.function === null ? '' : `!${location.function}`}+0x${location.offset.toString(16)}`;
 
 /** What ended the process, in words; an error a later version names is said to be unknown here. */
 const fatalError = (error: string): string => FATAL_ERROR[error] ?? 'A fatal error this version of DumpMiner does not name';

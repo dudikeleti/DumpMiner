@@ -162,6 +162,10 @@ CrashEvidence.recordedIn                 generated
 CrashEvidence.signal                     dump-name
 CrashEvidence.signalCode                 dump-name
 CrashEvidence.unhandled                  generated
+CxxThrow.message                         dump-text        # what() of a thrown std::exception; withheld unless --include-exception-messages
+CxxThrow.module                          dump-name        # a module's file name, never its path
+CxxThrow.objectAddress                   dump-name
+CxxThrow.types                           dump-name        # C++ type names from the module's run-time type information
 DacCandidate.path                        path
 DacCandidate.source                      generated
 DacCandidate.verification                generated
@@ -280,6 +284,8 @@ ExtractedModules.folder                  path             # the new folder insid
 ExtractedModules.handle                  generated
 ExtractedModules.modulesWithoutImage     dump-name
 ExtractedModules.schemaVersion           generated
+FailFastReason.code                      dump-name
+FailFastReason.name                      generated
 FatalErrorEvidence.abortMessage          dump-text        # the message glibc recorded before it aborted; withheld unless --include-exception-messages
 FatalErrorEvidence.duringGarbageCollection generated
 FatalErrorEvidence.error                 generated
@@ -397,6 +403,11 @@ HeapCorruption.segment                   dump-name
 HeapCorruption.tableIndex                dump-name
 HeapCorruption.type                      dump-name
 HeapCorruption.value                     dump-name        # a reference, header or method table: a pointer-sized number, never the contents of a string or array
+HeapFailure.block                        dump-name
+HeapFailure.blockAfter                   dump-name
+HeapFailure.blockBefore                  dump-name
+HeapFailure.heap                         dump-name
+HeapFailure.type                         generated
 HeapObject.address                       dump-name
 HeapObject.generation                    generated
 HeapObject.live                          generated

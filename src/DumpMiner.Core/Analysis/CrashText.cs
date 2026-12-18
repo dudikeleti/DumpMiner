@@ -32,6 +32,24 @@ internal static class CrashText
             return $"{Describe(crash)}, sent by a process rather than raised by a fault";
         }
 
+        if (detail?.CxxException is { } thrown)
+        {
+            return $"{Describe(crash)}{Thrown(thrown)}";
+        }
+
+        if (detail?.FailFast is { } reason)
+        {
+            string name = reason.Name ?? "a code this version does not know";
+            return FailFastCodes.Short(reason.Code) is { } what
+                ? string.Create(CultureInfo.InvariantCulture, $"{Describe(crash)}, reason {reason.Code} ({name}: {what})")
+                : string.Create(CultureInfo.InvariantCulture, $"{Describe(crash)}, reason {reason.Code} ({name})");
+        }
+
+        if (detail?.HeapFailure is { } failure)
+        {
+            return $"{Describe(crash)}, reported by the heap as {failure.Type}";
+        }
+
         // The guard's bitmap is not what the program accessed: the call target it checked is.
         if (detail?.GuardCheckedTarget is { } target)
         {
@@ -80,6 +98,20 @@ internal static class CrashText
         return $"{Describe(crash)}, {verb} address {Hex.Address(address)}{why}";
     }
 
+    // " of type OrderError (a std::runtime_error)": the thrown type, and the first type of the standard library it derives
+    // from; and the module that threw it when the stack no longer shows where.
+    private static string Thrown(CxxThrow thrown)
+    {
+        string? standard = thrown.Types.Skip(1).FirstOrDefault(b => b.StartsWith("std::", StringComparison.Ordinal));
+        string type = thrown.Types switch
+        {
+            [] => string.Empty,
+            [var first, ..] when standard is not null && !first.StartsWith("std::", StringComparison.Ordinal) => $" of type {first} (a {standard})",
+            [var first, ..] => $" of type {first}",
+        };
+        return thrown.ThrownAt is null ? $"{type}, thrown by {thrown.Module}" : type;
+    }
+
     /// <summary>The thread in hex, as the thread views and debuggers show OS thread IDs: "OS thread 0x3b41".</summary>
     public static string OSThread(uint id) => string.Create(CultureInfo.InvariantCulture, $"OS thread 0x{id:x}");
 
@@ -108,6 +140,7 @@ internal static class CrashText
         0xc0000374 => " (a damaged native heap)",
         0xc0000409 => " (a fail-fast, raised to end the process at once)",
         0xe0434352 => " (a managed exception)",
+        0xe06d7363 => " (a C++ exception)",
         _ => string.Empty,
     };
 }
