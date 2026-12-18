@@ -57,7 +57,14 @@
           "state": 0,
           "count": 1
         }
-      ]
+      ],
+      "waits": {
+        "hung": 0,
+        "unheldLock": 0,
+        "onlyStaticFields": 0,
+        "notChecked": 0,
+        "canEnd": 1
+      }
     }
   ],
   "chains": {
@@ -88,6 +95,7 @@
             "awaiter": null,
             "awaits": null,
             "live": true,
+            "wait": null,
             "resumes": null,
             "suspendedMethods": null,
             "waitingThread": null,
@@ -120,6 +128,7 @@
               "type": "System.Threading.Tasks.Task\u003CSystem.Decimal\u003E"
             },
             "live": true,
+            "wait": "can-end",
             "resumes": null,
             "suspendedMethods": null,
             "waitingThread": null,
@@ -141,6 +150,7 @@
             "awaiter": null,
             "awaits": null,
             "live": true,
+            "wait": null,
             "resumes": null,
             "suspendedMethods": null,
             "waitingThread": {
@@ -154,6 +164,15 @@
         "root": {
           "kind": "static-field",
           "name": "Shop.Quotes.QuoteClient.Pending"
+        },
+        "wait": {
+          "kind": "completion-source",
+          "verdict": "can-end",
+          "reachedFrom": {
+            "kind": "static-field",
+            "name": "Shop.Quotes.QuoteClient.Pending"
+          },
+          "field": null
         }
       }
     ]

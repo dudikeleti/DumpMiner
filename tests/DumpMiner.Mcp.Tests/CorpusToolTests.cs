@@ -851,6 +851,41 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         }
     }
 
+    /// <summary>
+    /// list_async offers the chains of the calls that may wait forever, the gravest verdict first, and lists only those;
+    /// it offers none where every call can go on.
+    /// </summary>
+    [Theory]
+    [InlineData("async-hang.net11.0", "hung")]
+    [InlineData("async-lock-leak.net11.0", "hung")]
+    [InlineData("async-static-gate.net11.0", "only-static-fields")]
+    [InlineData("async-waits.net11.0", null)]
+    public async Task List_async_offers_the_calls_that_may_wait_forever(string id, string? gravest)
+    {
+        string dump = CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) ?? throw SkipNoCorpus();
+        McpServerProcess server = fixture.Server;
+        string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
+
+        JsonElement all = await server.CallOkAsync("list_async", new { handle, maxItems = 1, maxFrames = 1 });
+        JsonElement[] offered = [.. all.GetProperty("next").EnumerateArray().Where(n => n.GetProperty("tool").GetString() == "list_async" && n.GetProperty("arguments").TryGetProperty("wait", out _))];
+        if (gravest is null)
+        {
+            Assert.Empty(offered);
+            Assert.All(all.GetProperty("methods").EnumerateArray(), m => Assert.Equal(0, m.GetProperty("waits").GetProperty("hung").GetInt32()));
+        }
+        else
+        {
+            JsonElement hint = Assert.Single(offered);
+            AssertHint(hint, "list_async", new JsonObject { ["handle"] = handle, ["wait"] = gravest });
+            JsonElement stuck = await server.CallOkAsync("list_async", new { handle, wait = gravest, maxItems = 50 });
+            JsonElement[] chains = [.. stuck.GetProperty("chains").EnumerateArray()];
+            Assert.NotEmpty(chains);
+            Assert.All(chains, c => Assert.Contains(c.GetProperty("frames").EnumerateArray(), f => f.GetProperty("wait").GetString() == gravest));
+        }
+
+        await server.CallOkAsync("close_dump", new { handle });
+    }
+
     /// <summary>A minidump has no heap: the heap tools say so, with nothing to page and no call to follow.</summary>
     [Fact]
     public async Task A_minidump_has_no_heap_to_measure()
