@@ -196,6 +196,12 @@ export function stepWords(tool: string, args: Readonly<Record<string, unknown>>,
             return 'Count the duplicate strings';
         case 'list_sync_blocks':
             return 'List the sync block table';
+        case 'list_async':
+            return text(args.method) !== null ? `List the async calls of ${names.member(String(args.method))}` : 'List the chains of async calls';
+        case 'get_threadpool':
+            return 'Read the thread pool and its queued work';
+        case 'list_timers':
+            return 'List the timers';
         case 'verify_heap':
             return 'Check the heap for corruption';
         case 'get_out_of_memory':
