@@ -106,7 +106,25 @@ public sealed partial class SosAgreementTests
             foreach (StructShape s in (StructShape[])[shape, element])
             {
                 Assert.Equal(componentSize, s.Size);
-                Assert.Equal(fields, ShapeFields(s));
+                (string Name, long Offset, ulong MethodTable)[] mine = [.. ShapeFields(s)];
+                Assert.Equal(fields.Select(f => (f.Item1, f.Item2)), mine.Select(f => (f.Name, f.Offset)));
+
+                // dumpvc prints the method table of a field's type as the runtime finds it from the field without
+                // loading a type (GetFieldDescData calls FieldDesc::LookupFieldTypeHandle), and 0 where that finds none,
+                // as for a byte or a short on Windows .NET 10. DumpMiner names the type's method table all the same.
+                foreach (((_, _, ulong sosTable), (string name, _, ulong table)) in fields.Zip(mine))
+                {
+                    if (sosTable != 0)
+                    {
+                        Assert.Equal(sosTable, table);
+                    }
+                    else if (table != 0)
+                    {
+                        string typeName = Assert.Single(s.Fields, f => (f.StoredName ?? f.Name) == name).Type!;
+                        Assert.Equal(table, Address(Read(AnalysisJsonContext.Default.RuntimeReport, "runtime", dump, "--offline", "--type", typeName).Type!.MethodTable));
+                    }
+                }
+
                 AssertCovered(s);
             }
 

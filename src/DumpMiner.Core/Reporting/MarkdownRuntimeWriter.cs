@@ -202,7 +202,9 @@ public static class MarkdownRuntimeWriter
         writer.WriteLine();
         writer.WriteLine(shape.Size is { } size
             ? string.Create(Invariant, $"{size:N0} bytes wherever it is stored, from its first field: a box puts them after its method table pointer, an array one copy after another, a field at the field's offset.")
-            : "Its size is not known: the runtime laid it out otherwise than its fields tell. Offsets from its first field.");
+            : shape.SizeNote == StructSizeNote.NoMetadata
+                ? "Its size is not known: its type is laid out sequentially or explicitly, so its metadata's packing and size decide it, and neither the dump nor a file of the same build of its module holds that metadata (a heap dump of Windows leaves out images). Offsets from its first field."
+                : "Its size is not known: the runtime laid it out otherwise than its fields tell. Offsets from its first field.");
         writer.WriteLine();
         writer.WriteLine("| Offset | Bytes | Field | Type |");
         writer.WriteLine("| --- | --- | --- | --- |");

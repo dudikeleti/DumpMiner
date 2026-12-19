@@ -186,7 +186,7 @@ public sealed record RuntimeReport
             Statics = [.. type.StaticFields.Select(values.Static)],
             ThreadStatics = [.. type.ThreadStaticFields.Select(values.ThreadStatic)],
             Layout = MethodTableLayouts.Read(runtime, type, version),
-            Struct = new StructShapes(runtime, objects).OfType(type),
+            Struct = new StructShapes(session, objects).OfType(type),
         };
         if (runtimeType.ThreadStatics.Any(static f => f.Values.Count >= MaxThreads))
         {

@@ -160,6 +160,7 @@ const structShape = (name: string, size: number | null, parts: StructShape['part
     methodTable: '0x7f0000d05000',
     size,
     sizeFrom: size === null ? null : 'fields',
+    sizeNote: size === null ? 'other-layout' : null,
     parts,
     fields,
 });
@@ -362,6 +363,16 @@ describe('a struct wherever it is stored', () => {
         expect(shown).toContain(
             'dumpvc reads a struct where it is stored, from the address of its first byte: a local’s address, or the holder’s address + the field’s offset.',
         );
+    });
+
+    it('says why a struct has no size: the metadata that sets its packing is in neither the dump nor a file', () => {
+        const unknown: StructShape = { ...nestedShape, size: null, sizeFrom: null, sizeNote: 'no-metadata' };
+        const shown = text(<StructPlacements type={typeOf('Shapes.Nested', nested, 48, 0, unknown)} pointerSize={8} />);
+        expect(shown).toContain(
+            'DumpMiner cannot tell its size: its type is laid out sequentially or explicitly, so the packing and size in its metadata decide it',
+        );
+        expect(shown).not.toContain('aligned for vector instructions');
+        expect(shown).not.toContain('The size comes from');
     });
 
     it("lists an array element's fields from the array's address", () => {

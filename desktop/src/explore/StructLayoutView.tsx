@@ -44,6 +44,16 @@ function fillOf(shape: Shape, part: ShapePart | undefined): Fill {
 const fieldParts = (shape: Shape): { part: ShapePart; field: ShapeField | undefined }[] =>
     shape.parts.filter((p) => p.kind !== 'padding').map((part) => ({ part, field: fieldOf(shape, part) }));
 
+/** Why DumpMiner cannot tell a struct's size, in words. */
+function unknownSizeWords(shape: Shape): string {
+    switch (shape.sizeNote) {
+        case 'no-metadata':
+            return ' DumpMiner cannot tell its size: its type is laid out sequentially or explicitly, so the packing and size in its metadata decide it, and neither the dump nor a file of the same build of its module holds that metadata. A heap dump of Windows leaves out the pages of modules; with the module’s file where the process loaded it, or in the symbol cache, DumpMiner reads it from there.';
+        default:
+            return ' DumpMiner cannot tell its size: its type sets its size or packing in a way the runtime does not record, as for a struct aligned for vector instructions.';
+    }
+}
+
 /** Where a struct's size comes from, in words. */
 function sizeWords(shape: Shape): string {
     switch (shape.sizeFrom) {
@@ -113,9 +123,7 @@ export function StructPlacements({ type, pointerSize }: { type: RuntimeType; poi
                 A struct’s bytes are only its fields: no header word and no method table pointer. Wherever it is stored they are the same
                 {size === null ? ' bytes' : ` ${plural(size, 'byte')}`}, from its first field at offset 0; what is in front of them changes, and with it where
                 offset 0 is from the address a tool prints.
-                {size === null
-                    ? ' DumpMiner cannot tell its size: its type sets its size or packing in a way the runtime does not record, as for a struct aligned for vector instructions.'
-                    : ` The size comes from ${sizeWords(shape)}.`}
+                {size === null ? unknownSizeWords(shape) : ` The size comes from ${sizeWords(shape)}.`}
                 {rules.byRefLike &&
                     ' It is a ref struct: it lives only on the stack, in a local, an argument or a field of another ref struct, never in a box or an array.'}
                 {rules.nullable &&
