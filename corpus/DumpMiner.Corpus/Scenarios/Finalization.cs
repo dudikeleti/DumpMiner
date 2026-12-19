@@ -20,28 +20,18 @@ internal sealed class Gate
     }
 }
 
-/// <summary>Where the finalizers of a round write the order they ran in.</summary>
+/// <summary>
+/// Where the finalizers of a round write the order they ran in, without allocating: a new object with a finalizer, or
+/// a collection, while the round runs would change the order the queue holds.
+/// </summary>
 internal static class Ran
 {
-    private static readonly List<int> Order = [];
+    private static readonly int[] Order = new int[64];
+    private static int count;
 
-    public static void Add(int id)
-    {
-        lock (Order)
-        {
-            Order.Add(id);
-        }
-    }
+    public static void Add(int id) => Order[Interlocked.Increment(ref count) - 1] = id;
 
-    public static int[] TakeAll()
-    {
-        lock (Order)
-        {
-            int[] taken = [.. Order];
-            Order.Clear();
-            return taken;
-        }
-    }
+    public static int[] TakeAll() => Order[..Interlocked.Exchange(ref count, 0)];
 }
 
 /// <summary>An object with an ordinary finalizer, which notes its index when it runs.</summary>

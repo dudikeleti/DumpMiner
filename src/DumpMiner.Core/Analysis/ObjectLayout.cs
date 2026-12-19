@@ -110,12 +110,6 @@ public enum LayoutPartKind
 
     /// <summary>The null character the runtime keeps after a string's characters.</summary>
     Terminator,
-
-    /// <summary>
-    /// A pointer in front of an array's elements that holds the method table of its element type, as .NET Framework
-    /// keeps in an array of references. Only a pointer whose value is that method table is named so.
-    /// </summary>
-    ElementType,
 }
 
 /// <summary>
@@ -161,7 +155,7 @@ internal static class ObjectLayouts
         }
         else if (type.IsArray)
         {
-            Array(parts, memory, obj, type, pointer);
+            Array(parts, obj, type, pointer);
         }
         else if (fields is not null && sizes is not null)
         {
@@ -243,10 +237,10 @@ internal static class ObjectLayouts
     }
 
     /// <summary>
-    /// An array: its length (with 4 bytes of padding on 64-bit), the bounds of a multidimensional array, the element
-    /// type's method table where the runtime keeps one, and its elements where the runtime says they start.
+    /// An array: its length (with 4 bytes of padding on 64-bit), the bounds of a multidimensional array, and its
+    /// elements where the runtime says they start.
     /// </summary>
-    private static void Array(List<LayoutPart> parts, IDataReader memory, ClrObject obj, ClrType type, int pointer)
+    private static void Array(List<LayoutPart> parts, ClrObject obj, ClrType type, int pointer)
     {
         parts.Add(new LayoutPart(pointer, 4, LayoutPartKind.ArrayLength, null, null));
         ClrArray array = obj.AsArray();
@@ -258,14 +252,7 @@ internal static class ObjectLayouts
         }
 
         long start = (long)(first - obj.Address);
-        long next = Bounds(parts, type.ElementType == ClrElementType.Array, array.Rank, pointer, start);
-        if (start - next == pointer && type.ComponentType is { IsObjectReference: true, MethodTable: not 0 } element
-            && memory.ReadPointer(obj.Address + (ulong)next) == element.MethodTable)
-        {
-            Pad(parts, next);
-            parts.Add(new LayoutPart(next, pointer, LayoutPartKind.ElementType, null, null));
-        }
-
+        Bounds(parts, type.ElementType == ClrElementType.Array, array.Rank, pointer, start);
         Pad(parts, start);
         parts.Add(new LayoutPart(start, (long)type.ComponentSize * length, LayoutPartKind.Elements, null, length));
     }

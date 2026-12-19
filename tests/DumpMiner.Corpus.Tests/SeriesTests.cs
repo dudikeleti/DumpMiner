@@ -309,7 +309,7 @@ public sealed class SeriesTests
                 break;
             case "finalizer-order":
                 // Every finalizer of the round ran once, but the one turned off, and no collection moved the queue's
-                // entries between the dump before and the release.
+                // entries from the dump before to the end of the run.
                 string round = series.Facts(step - 1)["pattern"]!.GetValue<string>();
                 Assert.Equal(0, facts["collectionsSinceDump"]!.GetValue<int>());
                 Assert.Equal(

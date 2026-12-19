@@ -10,8 +10,8 @@ namespace DumpMiner.Tests.Corpus;
 
 /// <summary>
 /// The layout of arrays and strings at the byte level, checked against ClrMD and against the heap itself: the bounds a
-/// multidimensional array keeps, the element type .NET Framework keeps in an array of references, a string's length and
-/// terminator, and the room each object takes on the heap.
+/// multidimensional array keeps, where its elements start, a string's length, terminator and end, and the room each
+/// object takes on the heap.
 /// </summary>
 public sealed class ArrayLayoutTests
 {
@@ -42,6 +42,7 @@ public sealed class ArrayLayoutTests
             // A multidimensional array, and a one-dimensional one whose lower bound may be other than 0, keeps a length
             // and a lower bound for each dimension; a vector (T[]) keeps neither.
             LayoutPart[] bounds = [.. layout.Parts.Where(p => p.Kind == LayoutPartKind.ArrayBounds)];
+            long elementsStart = 2L * pointerSize;
             if (obj.Type!.ElementType == ClrElementType.Array)
             {
                 LayoutPart part = Assert.Single(bounds);
@@ -51,24 +52,21 @@ public sealed class ArrayLayoutTests
                     Assert.Equal(array.GetLength(dimension), Int32At(bytes, pointerSize, part.Offset + (4 * dimension)));
                     Assert.Equal(array.GetLowerBound(dimension), Int32At(bytes, pointerSize, part.Offset + (4 * (array.Rank + dimension))));
                 }
+
+                elementsStart = part.Offset + part.Size;
             }
             else
             {
                 Assert.Empty(bounds);
             }
 
-            // .NET Framework keeps the element type's method table in front of the elements of an array of references;
-            // .NET Core dropped it before its first version.
-            LayoutPart[] elementType = [.. layout.Parts.Where(p => p.Kind == LayoutPartKind.ElementType)];
-            if (corpusCase.IsNetFramework && obj.Type.ElementType == ClrElementType.SZArray && obj.Type.ComponentType is { IsObjectReference: true, IsArray: false, MethodTable: not 0 } component)
+            // The elements follow at once, on .NET Framework as on .NET Core: PtrArray keeps no element type in front of
+            // them (object.h). That is where the runtime's data access library says they start.
+            if (array.Length > 0)
             {
-                LayoutPart part = Assert.Single(elementType);
-                Assert.Equal(2L * pointerSize, part.Offset);
-                Assert.Equal(component.MethodTable, PointerAt(bytes, pointerSize, part.Offset));
-            }
-            else if (!corpusCase.IsNetFramework)
-            {
-                Assert.Empty(elementType);
+                LayoutPart elements = Assert.Single(layout.Parts, p => p.Kind == LayoutPartKind.Elements);
+                Assert.Equal(elementsStart, elements.Offset);
+                Assert.Equal(obj.Type.GetArrayElementAddress(obj.Address, 0), obj.Address + (ulong)elements.Offset);
             }
         }
     }
@@ -96,9 +94,16 @@ public sealed class ArrayLayoutTests
                 .. text.Length > 0 ? [(pointerSize + 4L, 2L * text.Length, LayoutPartKind.Characters)] : (ReadOnlySpan<(long, long, LayoutPartKind)>)[],
                 (terminator, 2, LayoutPartKind.Terminator),
             ];
-            // Only a string shorter than the smallest object, such as the empty one, has padding after its terminator.
             Assert.Equal(expected, layout.Parts.Skip(pointerSize == 8 ? 3 : 2).Select(p => (p.Offset, p.Size, p.Kind)).Where(p => p.Kind != LayoutPartKind.Padding));
-            Assert.True(layout.Parts[^1].Kind != LayoutPartKind.Padding || terminator + 2 + pointerSize < 3L * pointerSize, $"The string at 0x{obj.Address:x} is padded.");
+
+            // After the terminator, padding only up to the smallest object (3 pointers, the header slot's included), such
+            // as the empty string's; and on 64-bit .NET Framework, as on .NET Core up to 2.2, the 4 bytes that rounding the
+            // fixed part up to 8 adds to every string (StringObject::GetSize: ObjSizeOf(StringObject) + sizeof(WCHAR) +
+            // length * sizeof(WCHAR)). The object's size counts its header slot, a pointer before its address.
+            long tail = corpusCase.IsNetFramework && pointerSize == 8 ? 4 : 0;
+            long end = Math.Max(terminator + 2 + tail, 2L * pointerSize);
+            Assert.Equal(end, layout.Parts[^1].Offset + layout.Parts[^1].Size);
+            Assert.Equal(end, (long)obj.Size - pointerSize);
             Assert.Equal(text.Length, Int32At(bytes, pointerSize, pointerSize));
             if (terminator + pointerSize + 2 <= bytes.Length)
             {
@@ -141,7 +146,7 @@ public sealed class ArrayLayoutTests
         Assert.True(exact > 0);
 
         // The layout says the same of the objects whose size needs the rounding.
-        foreach (ClrObject obj in session.Runtime.Heap.EnumerateObjects().Where(o => o.IsValid && o.Size % (ulong)pointerSize != 0).Take(50))
+        foreach (ClrObject obj in session.Runtime.Heap.EnumerateObjects().Where(o => o is { IsValid: true, IsFree: false } && o.Size % (ulong)pointerSize != 0).Take(50))
         {
             Assert.Equal(ObjectLayouts.Aligned((long)obj.Size, ObjectLayouts.Alignment(pointerSize, session.Runtime.Heap.GetSegmentByAddress(obj.Address)?.Kind)), Layout(session, obj).AlignedSize);
         }
@@ -152,8 +157,4 @@ public sealed class ArrayLayoutTests
 
     // The layout's bytes start at the header slot, a pointer before the object's address.
     private static int Int32At(byte[] bytes, int pointerSize, long offset) => BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan((int)(offset + pointerSize)));
-
-    private static ulong PointerAt(byte[] bytes, int pointerSize, long offset) => pointerSize == 8
-        ? BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan((int)(offset + pointerSize)))
-        : BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan((int)(offset + pointerSize)));
 }
