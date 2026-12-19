@@ -6,7 +6,7 @@ import { count, plural } from '../report/format';
 import { TypeName } from '../report/names';
 import { offsetText } from './layout';
 import { PlaceLink } from './links';
-import { bitsOf, firstElementOffset, type RuntimeType, type StructShape } from './method-table';
+import { firstElementOffset, typeTests, type RuntimeType, type StructShape } from './method-table';
 import { runtimeTypePlace, typePlace } from './places';
 import './struct-layout.css';
 
@@ -15,24 +15,44 @@ type ShapePart = Shape['parts'][number];
 type ShapeField = Shape['fields'][number];
 
 /** The most of a struct's bytes the placements draw; a larger struct's other bytes are counted, not drawn. */
-const MAX_DRAWN = 32;
+const MAX_DRAWN = 64;
 
 /** What fills a byte of a struct: a value, a reference, or nothing. */
 type Fill = 'value' | 'reference' | 'padding';
 
+const FILL_WORDS: Readonly<Record<Fill, string>> = {
+    value: 'A value: a number, a bool, a char, an enum or a pointer',
+    reference: 'A reference: an object’s address',
+    padding: 'Padding',
+};
+
 const fieldOf = (shape: Shape, part: ShapePart): ShapeField | undefined => shape.fields.find((f) => f.name === part.field);
+
+/** A ref field, as Span's: a managed pointer, which the garbage collector follows as it follows a reference. */
+const isRefField = (field: ShapeField | undefined): boolean => field?.type?.startsWith('ref ') === true;
 
 function fillOf(shape: Shape, part: ShapePart | undefined): Fill {
     if (part === undefined || part.kind === 'padding') {
         return 'padding';
     }
 
-    return fieldOf(shape, part)?.kind === 'reference' ? 'reference' : 'value';
+    const field = fieldOf(shape, part);
+    return field?.kind === 'reference' || isRefField(field) ? 'reference' : 'value';
 }
 
 /** The fields in offset order, each with its part: what the field tables list. */
 const fieldParts = (shape: Shape): { part: ShapePart; field: ShapeField | undefined }[] =>
     shape.parts.filter((p) => p.kind !== 'padding').map((part) => ({ part, field: fieldOf(shape, part) }));
+
+/** Why DumpMiner cannot tell a struct's size, in words. */
+function unknownSizeWords(shape: Shape): string {
+    switch (shape.sizeNote) {
+        case 'no-metadata':
+            return ' DumpMiner cannot tell its size: its type is laid out sequentially or explicitly, so the packing and size in its metadata decide it, and neither the dump nor a file of the same build of its module holds that metadata. A heap dump of Windows leaves out the pages of modules; with the module’s file where the process loaded it, or in the symbol cache, DumpMiner reads it from there.';
+        default:
+            return ' DumpMiner cannot tell its size: its type sets its size or packing in a way the runtime does not record, as for a struct aligned for vector instructions.';
+    }
+}
 
 /** Where a struct's size comes from, in words. */
 function sizeWords(shape: Shape): string {
@@ -40,7 +60,7 @@ function sizeWords(shape: Shape): string {
         case 'array-element':
             return 'the component size of an array of it, which the runtime keeps in the array’s method table';
         case 'fields':
-            return 'its fields, laid out as the runtime lays out a struct, and checked against the size of its box';
+            return 'its fields, laid out as the runtime lays out a struct, and checked against the base size in its method table';
         default:
             return '';
     }
@@ -58,8 +78,8 @@ export interface StructRules {
 export function structRules(type: RuntimeType): StructRules {
     const layout = type.layout;
     return {
-        byRefLike: layout !== null && bitsOf(layout, 'by-ref-like')?.run.value === 1,
-        nullable: layout?.category === 'nullable',
+        byRefLike: layout !== null && typeTests(layout).byRefLike,
+        nullable: layout !== null && typeTests(layout).nullable,
     };
 }
 
@@ -103,9 +123,7 @@ export function StructPlacements({ type, pointerSize }: { type: RuntimeType; poi
                 A struct’s bytes are only its fields: no header word and no method table pointer. Wherever it is stored they are the same
                 {size === null ? ' bytes' : ` ${plural(size, 'byte')}`}, from its first field at offset 0; what is in front of them changes, and with it where
                 offset 0 is from the address a tool prints.
-                {size === null
-                    ? ' DumpMiner cannot tell its size: its type sets its size or packing in a way the runtime does not record, as for a struct aligned for vector instructions.'
-                    : ` The size comes from ${sizeWords(shape)}.`}
+                {size === null ? unknownSizeWords(shape) : ` The size comes from ${sizeWords(shape)}.`}
                 {rules.byRefLike &&
                     ' It is a ref struct: it lives only on the stack, in a local, an argument or a field of another ref struct, never in a box or an array.'}
                 {rules.nullable &&
@@ -126,11 +144,21 @@ export function StructPlacements({ type, pointerSize }: { type: RuntimeType; poi
             {expert && (
                 <Sos
                     commands={[`dumpvc ${shape.methodTable ?? type.methodTable} <address of its first byte>`, ...(boxed ? ['dumpobj <address of a box>'] : [])]}
-                    note={`dumpvc reads a struct where it is stored, from the address of its first byte: ${boxed ? `a box’s address + ${String(pointerSize)}, ` : ''}${rules.byRefLike ? '' : 'an element’s address, '}or the holder’s address + the field’s offset.${boxed ? ' dumpobj reads a box from its own address.' : ''}`}
+                    note={`dumpvc reads a struct where it is stored, from the address of its first byte: ${firstBytes(boxed, rules, pointerSize)}.${boxed ? ' dumpobj reads a box from its own address.' : ''}`}
                 />
             )}
         </section>
     );
+}
+
+/** The addresses of a struct's first byte in the places it can be, as one list in words. */
+function firstBytes(boxed: boolean, rules: StructRules, pointerSize: number): string {
+    const places = [
+        ...(boxed ? [`a box’s address + ${String(pointerSize)}`] : []),
+        rules.byRefLike ? 'a local’s address' : 'an element’s address',
+        'the holder’s address + the field’s offset',
+    ];
+    return `${places.slice(0, -1).join(', ')}, or ${places.at(-1) ?? ''}`;
 }
 
 /** A row of the placements: where the struct is, what is in front of it, and what follows it. */
@@ -162,13 +190,13 @@ function PlacementRows({ shape, pointerSize, box, rules }: { shape: Shape; point
                 { name: 'Header', bytes: pointerSize },
                 { name: 'Method table', bytes: pointerSize },
             ],
-            after: padding > 0 ? `${plural(padding, 'byte')} of padding: a box takes ${String(box)}` : null,
+            after: padding > 0 ? `${plural(padding, 'byte')} of padding: a box of it takes ${String(box)}` : null,
         });
     }
 
     if (!rules.byRefLike) {
         rows.push({
-            where: 'Element [i] of an array, T[]',
+            where: `Element [i] of an array, ${shape.type}[]`,
             first: (
                 <>
                     the array’s address {offsetText(element, expert)} + {sizeText} × <i>i</i>
@@ -177,7 +205,8 @@ function PlacementRows({ shape, pointerSize, box, rules }: { shape: Shape; point
             before: [
                 { name: 'Header', bytes: pointerSize },
                 { name: 'Method table', bytes: pointerSize },
-                { name: 'Length', bytes: element - pointerSize },
+                { name: 'Length', bytes: 4 },
+                ...(element - pointerSize > 4 ? [{ name: 'Padding', bytes: element - pointerSize - 4 }] : []),
                 { name: '[0] … [i − 1]', bytes: null },
             ],
             after: '[i + 1] …',
@@ -186,47 +215,100 @@ function PlacementRows({ shape, pointerSize, box, rules }: { shape: Shape; point
 
     rows.push({
         where: rules.byRefLike ? 'A field of another ref struct, or a local on the stack' : 'A field of an object or of another struct',
-        first: <>the holder’s address + the field’s offset</>,
+        first: rules.byRefLike ? <>the local’s address, or the holder’s address + the field’s offset</> : <>the holder’s address + the field’s offset</>,
         before: [{ name: 'Fields before it', bytes: null }],
         after: 'Fields after it',
     });
     const label = (row: Placement) =>
         `${row.where}: ${row.before.map((b) => (b.bytes === null ? b.name : `${b.name}, ${plural(b.bytes, 'byte')}`)).join(', ')}, then the struct’s bytes`;
+    const used = new Set(
+        Array.from({ length: shown }, (_, offset) =>
+            fillOf(
+                shape,
+                shape.parts.find((p) => offset >= p.offset && offset < p.offset + p.size),
+            ),
+        ),
+    );
     return (
-        <div className="struct-rows">
-            <div className="struct-row struct-ruler" aria-hidden="true">
-                <span className="mute small struct-ruler-label">In front of it</span>
-                <span className="struct-bytes">
-                    {Array.from({ length: shown }, (_, offset) => (
-                        <span key={offset} className={`struct-ruler-at mono${offset > 0 && offset % pointerSize === 0 ? ' word' : ''}`}>
-                            {offset % pointerSize === 0 ? offsetText(offset, expert) : ''}
-                        </span>
+        <>
+            <ul className="layout-legend" aria-label="Colors of the struct’s bytes">
+                {(['value', 'reference', 'padding'] as const)
+                    .filter((fill) => used.has(fill))
+                    .map((fill) => (
+                        <li key={fill}>
+                            <span className={`layout-swatch fill-${fill}`} aria-hidden="true" />
+                            {fill === 'reference' && shape.fields.some(isRefField)
+                                ? 'A reference, or a ref field: an address the garbage collector follows'
+                                : FILL_WORDS[fill]}
+                        </li>
                     ))}
-                </span>
-                <span className="mute small">After it</span>
-            </div>
-            {rows.map((row) => (
-                <div key={row.where} className="struct-row" role="group" aria-label={label(row)}>
-                    <span className="struct-where">
-                        <span>{row.where}</span>
-                        <span className="small mute"> · offset 0 at {row.first}</span>
-                    </span>
-                    <span className="struct-before" aria-hidden="true">
-                        {row.before.map((b) => (
-                            <span key={b.name} className={`struct-block${b.bytes === null ? ' open' : ' fill-runtime'}`}>
-                                {b.name}
-                                {b.bytes !== null && <span className="small mute"> {b.bytes}</span>}
+            </ul>
+            <div className="struct-rows">
+                <div className="struct-row struct-ruler" aria-hidden="true">
+                    <span className="mute small struct-ruler-label">In front of it</span>
+                    <span className="struct-bytes">
+                        {Array.from({ length: shown }, (_, offset) => (
+                            <span key={offset} className={`struct-ruler-at mono${offset > 0 && offset % pointerSize === 0 ? ' word' : ''}`}>
+                                {offset % pointerSize === 0 ? offsetText(offset, expert) : ''}
                             </span>
                         ))}
                     </span>
-                    <StructBytes shape={shape} shown={shown} pointerSize={pointerSize} />
-                    <span className="struct-after" aria-hidden="true">
-                        {end > shown && <span className="struct-block open">{plural(end - shown, 'more byte')}</span>}
-                        {row.after !== null && <span className="struct-block open">{row.after}</span>}
-                    </span>
+                    <span className="mute small">After it</span>
                 </div>
-            ))}
-        </div>
+                <div className="struct-row struct-names" aria-hidden="true">
+                    <span className="mute small struct-ruler-label">Its fields</span>
+                    <StructNames shape={shape} shown={shown} pointerSize={pointerSize} />
+                    <span />
+                </div>
+                {rows.map((row) => (
+                    <div key={row.where} className="struct-row" role="group" aria-label={label(row)}>
+                        <span className="struct-where">
+                            <span>{row.where}</span>
+                            <span className="small mute"> · offset 0 at {row.first}</span>
+                        </span>
+                        <span className="struct-before" aria-hidden="true">
+                            {row.before.map((b) => (
+                                <span key={b.name} className={`struct-block${b.bytes === null ? ' open' : ' fill-runtime'}`}>
+                                    {b.name}
+                                    {b.bytes !== null && <span className="small mute"> {b.bytes}</span>}
+                                </span>
+                            ))}
+                        </span>
+                        <StructBytes shape={shape} shown={shown} pointerSize={pointerSize} />
+                        <span className="struct-after" aria-hidden="true">
+                            {end > shown && <span className="struct-block open">{plural(end - shown, 'more byte')}</span>}
+                            {row.after !== null && <span className="struct-block open">{row.after}</span>}
+                        </span>
+                    </div>
+                ))}
+            </div>
+        </>
+    );
+}
+
+/** Each field's name over its bytes, as wide as they are; a name too long for them is cut, whole in its title. */
+function StructNames({ shape, shown, pointerSize }: { shape: Shape; shown: number; pointerSize: number }) {
+    const expert = useExpert();
+    return (
+        <span className="struct-bytes">
+            {shape.parts
+                .filter((part) => part.offset < shown)
+                .map((part) => {
+                    const size = Math.min(part.offset + part.size, shown) - part.offset;
+                    const words = Array.from({ length: size - 1 }, (_, i) => part.offset + 1 + i).filter((offset) => offset % pointerSize === 0).length;
+                    const name = part.kind === 'padding' ? '' : ((expert ? fieldOf(shape, part)?.storedName : null) ?? part.field ?? '');
+                    return (
+                        <span
+                            key={part.offset}
+                            className={`struct-name mono${part.offset > 0 && part.offset % pointerSize === 0 ? ' word' : ''}`}
+                            style={{ inlineSize: `calc(${String(size)} * 0.9rem + ${String((size - 1) * 2 + 3 * words)}px)` }}
+                            title={name === '' ? undefined : name}
+                        >
+                            {name}
+                        </span>
+                    );
+                })}
+        </span>
     );
 }
 
@@ -266,14 +348,17 @@ interface PlaceColumn {
 function StructFieldTable({ shape, columns }: { shape: Shape; columns: readonly PlaceColumn[] }) {
     const expert = useExpert();
     const parts = fieldParts(shape);
-    const padding = shape.parts.filter((p) => p.kind === 'padding').reduce((sum, p) => sum + p.size, 0);
+    const lastField = Math.max(0, ...shape.parts.filter((p) => p.kind !== 'padding').map((p) => p.offset + p.size));
+    const between = shape.parts.filter((p) => p.kind === 'padding' && p.offset < lastField).reduce((sum, p) => sum + p.size, 0);
+    const tail = shape.parts.filter((p) => p.kind === 'padding' && p.offset >= lastField).reduce((sum, p) => sum + p.size, 0);
     return (
         <>
             <div className="table-wrap">
-                <table className="changes explore-table">
+                <table className="changes explore-table struct-fields">
                     <caption className="small mute">
                         Its fields in offset order
-                        {padding > 0 && `; ${plural(padding, 'byte')} of padding keep${padding === 1 ? 's' : ''} them aligned`}
+                        {between > 0 && `; ${plural(between, 'byte')} of padding between them keep${between === 1 ? 's' : ''} each aligned`}
+                        {tail > 0 && `; ${plural(tail, 'byte')} after the last keep${tail === 1 ? 's' : ''} the next copy’s fields aligned`}
                     </caption>
                     <thead>
                         <tr>
@@ -319,7 +404,14 @@ function FieldType({ field }: { field: ShapeField | undefined }) {
         return <span className="mute">not described</span>;
     }
 
-    const name = <TypeName type={field.type} />;
+    // A ref field's type as C# writes it, the type it points to named as any other.
+    const name = isRefField(field) ? (
+        <>
+            ref <TypeName type={field.type.slice('ref '.length)} />
+        </>
+    ) : (
+        <TypeName type={field.type} />
+    );
     return (
         <>
             {field.typeMethodTable === null ? (
@@ -330,6 +422,12 @@ function FieldType({ field }: { field: ShapeField | undefined }) {
                 </PlaceLink>
             )}
             {field.kind === 'reference' && <span className="small mute"> (a reference: the address of an object)</span>}
+            {isRefField(field) && (
+                <span className="small mute">
+                    {' '}
+                    (a ref field: a managed pointer into an object, the stack or other memory, which the garbage collector updates)
+                </span>
+            )}
             {field.kind === 'struct' && <span className="small mute"> (a struct whose fields are not listed)</span>}
         </>
     );
@@ -365,8 +463,9 @@ export function StructElementFields({
                     <TypeName type={element.type} />
                 </span>
                 {size !== null && ` of ${plural(size, 'byte')}`}: only its fields, no header word and no method table pointer, as in any place a struct is
-                stored but a box. Element <i>i</i> starts at {offsetText(part.offset, expert)} + {size === null ? 'its size' : String(size)} × <i>i</i>; a field
-                at offset <i>f</i> in the struct is at that address + <i>f</i>.
+                stored but a box. Element <i>i</i> starts at {offsetText(part.offset, expert)} +{' '}
+                {size === null ? 'its size' : expert ? `0x${size.toString(16)}` : String(size)} × <i>i</i>; a field at offset <i>f</i> in the struct is at that
+                address + <i>f</i>.
                 {element.methodTable !== null && (
                     <>
                         {' '}

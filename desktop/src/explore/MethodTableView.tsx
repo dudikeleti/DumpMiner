@@ -30,6 +30,7 @@ import {
 } from './method-table';
 import { runtimeTypePlace, typePlace } from './places';
 import './header-word.css';
+import './method-table.css';
 
 type PartKind = MethodTablePart['kind'];
 
@@ -56,8 +57,8 @@ const CATEGORY_WORDS: Readonly<Record<MethodTableLayout['category'], string>> = 
     contextful: 'a class that derives from ContextBoundObject',
     'value-type': 'a struct',
     nullable: 'Nullable<T>, a struct the runtime boxes as its value or as null',
-    'primitive-value-type': 'an enum, or a primitive the runtime treats as one, such as IntPtr',
-    'true-primitive': 'a primitive: a number, a bool or a char',
+    'primitive-value-type': 'an enum',
+    'true-primitive': 'a primitive: bool, char, an integer of 1 to 8 bytes, float, double, nint or nuint',
     array: 'an array with several dimensions, or one whose lower bound is not 0',
     'single-dimension-array': 'an array of one dimension from 0, as T[]',
     interface: 'an interface',
@@ -119,7 +120,7 @@ const BIT_WORDS: Readonly<Record<BitMeaning, string>> = {
     'remoting-data': 'Has optional data for remoting serialization',
     variance: 'A generic instantiation with a covariant or contravariant parameter',
     'default-constructor': 'Has a constructor without parameters',
-    'precise-class-constructor': 'Its static constructor runs when the type is first used (no beforefieldinit)',
+    'precise-class-constructor': 'It or a base type lacks beforefieldinit: their static constructors run exactly when the type is first used',
     'homogeneous-float-aggregate': 'A struct of up to four floating-point fields of one type, passed in floating-point registers (ARM)',
     'register-passed-struct': 'A struct passed in registers (x64 Linux and macOS)',
     'by-ref-like': 'A ref struct, which lives only on the stack',
@@ -141,7 +142,7 @@ const BIT_WORDS: Readonly<Record<BitMeaning, string>> = {
     'equivalent-or-forwarded-structs': 'Its methods’ signatures have type-equivalent or forwarded structs',
     'intrinsic-type': 'A type the JIT compiler knows, such as a vector type',
     'virtual-static-methods': 'Has static virtual methods, or implements an interface that has them',
-    'dynamic-statics': 'Its statics are allocated when it loads, as for a generic instantiation',
+    'dynamic-statics': 'Has static fields: a DynamicStaticsInfo, which leads to them, sits just before its auxiliary data',
     token: 'The row of its definition in its module’s metadata',
     'nullable-value-size': 'The size of its value field',
     'nullable-value-offset': 'The offset of its value field in the struct',
@@ -197,17 +198,73 @@ function fillOf(part: MethodTablePart): Fill {
     return POINTERS.has(part.kind) ? 'reference' : 'value';
 }
 
+/** The optional members a table can have after its fixed part, by the runtime's name. */
+const OPTIONAL_NAMES: Readonly<Record<string, string>> = {
+    m_pDispatchMap: 'Dispatch map',
+    m_pNonVirtualSlots: 'Non-virtual slots',
+    m_pModuleOverride: 'Module override',
+};
+
 /** A part's name: the runtime's member in the expert view, in words in the plain one. */
 function partTitle(part: MethodTablePart, expert: boolean): string {
     if (expert) {
         return part.member;
     }
 
+    if (part.kind === 'optional-member') {
+        return OPTIONAL_NAMES[part.member] ?? PART_NAMES[part.kind];
+    }
+
     return part.kind === 'class-or-canonical' && part.member === 'm_pCanonMT' ? 'Canonical method table' : PART_NAMES[part.kind];
+}
+
+/** Who points to the table: every object of a class, each box of a struct; none for a type that has no objects. */
+function pointedBy(layout: MethodTableLayout): string {
+    const tests = typeTests(layout);
+    if (tests.interface) {
+        return 'which no object points to: an interface has no objects of its own';
+    }
+
+    if (tests.byRefLike) {
+        return 'which no object points to: a ref struct is never boxed';
+    }
+
+    if (tests.nullable) {
+        return 'which no object points to: a boxed Nullable is a box of its value’s type';
+    }
+
+    if (bitsOf(layout, 'contains-generic-variables')?.run.value === 1) {
+        return 'which no object points to: an open generic type has no instances';
+    }
+
+    return tests.valueType ? 'which each box of it points to' : 'which every object of it points to';
 }
 
 /** The parts whose number is a count or a size, which the byte order gives in decimal too. */
 const DECIMAL: ReadonlySet<PartKind> = new Set(['base-size', 'virtual-count', 'interface-count', 'gc-series-count', 'gc-series-size', 'gc-series-offset']);
+
+/** What an optional member after the fixed part holds, by the runtime's name. */
+const OPTIONAL_WORDS: Readonly<Record<string, string>> = {
+    m_pDispatchMap: 'Where its dispatch map is: for each interface method it implements, the slot of the method that implements it',
+    m_pNonVirtualSlots: 'Where the slots of its methods that are not virtual are, apart from the virtual table',
+    m_pModuleOverride: 'The module that defines the type, when another module loaded it',
+};
+
+/** A count that can be negative, with a minus sign rather than a hyphen. */
+const minus = (n: number): string => (n < 0 ? `−${count(-n)}` : count(n));
+
+/** The low bits of the EEClass slot that tell it leads to a method table, which an EEClass's address has clear. */
+function canonicalTag(layout: MethodTableLayout, part: MethodTablePart): { readonly bits: string; readonly cell: boolean } {
+    if (!TWO_TAG_BITS.has(layout.format)) {
+        return { bits: 'Its lowest bit is set', cell: false };
+    }
+
+    const cell = (BigInt(part.value ?? '0') & 3n) === 3n;
+    return { bits: `Its lowest two bits are ${cell ? '11' : '10'}`, cell };
+}
+
+/** The runtimes that tag the EEClass slot with two bits (UNION_MASK 3) rather than one (from .NET 7). */
+const TWO_TAG_BITS: ReadonlySet<MethodTableLayout['format']> = new Set(['framework', 'core1', 'core20', 'core21', 'core3', 'net5', 'net6']);
 
 /**
  * A type's method table as the dump holds it, byte by byte: the garbage collector's descriptor in front of it, the fixed
@@ -239,9 +296,9 @@ export function MethodTableMemory({ type }: { type: RuntimeType }) {
         <section aria-labelledby="method-table-bytes" className="layout">
             <h3 id="method-table-bytes">The method table in memory</h3>
             <p className="layout-intro">
-                The bytes the runtime keeps for the type at <span className="mono">{type.methodTable}</span>, which every object of it points to: the fixed part
-                every method table starts with, read as {FORMAT_WORDS[layout.format]}
-                {layout.format === 'net11' && ' and later'} lays it out
+                The bytes the runtime keeps for the type at <span className="mono">{type.methodTable}</span>, {pointedBy(layout)}. First the fixed part every
+                method table starts with, read as {FORMAT_WORDS[layout.format]} lays it out
+                {layout.format === 'net11' && ', the latest layout DumpMiner knows'}
                 {layout.gcDescriptor !== null && ', and in front of it the garbage collector’s descriptor of where its objects hold references'}. The slots of
                 its methods follow the fixed part; the table of slots below lists them.
                 {!layout.formatKnown && ' The dump does not tell the runtime’s version, so the bytes are read as the latest runtime lays them out.'}
@@ -274,7 +331,7 @@ function TableSos({ type, layout }: { type: RuntimeType; layout: MethodTableLayo
     return (
         <Sos
             commands={[`dumpmt ${type.methodTable}`, `${read} -c ${String(words)} ${addressPlus(type.methodTable, start)}`]}
-            note={`dotnet-dump runs ${read} as written; WinDbg and cdb take ${read} <address> L${words.toString(16)}.`}
+            note={`dotnet-dump runs ${read} as written; in WinDbg and cdb: ${read} ${addressPlus(type.methodTable, start)} L0n${String(words)}.`}
         />
     );
 }
@@ -474,7 +531,7 @@ function PartMeaning({ type, layout, part }: { type: RuntimeType; layout: Method
             const signed = signedOf(part) ?? 0;
             return signed < 0 ? (
                 <p>
-                    {count(signed)}: negative, so the series repeat for each element of the array, {plural(-signed, 'run')} of references in each. The garbage
+                    {minus(signed)}: negative, so the series repeat for each element of the array, {plural(-signed, 'run')} of references in each. The garbage
                     collector reads this number right in front of the method table: the descriptor grows down from here.
                 </p>
             ) : (
@@ -489,14 +546,14 @@ function PartMeaning({ type, layout, part }: { type: RuntimeType; layout: Method
             const base = baseSizeOf(layout);
             return tests.componentSize !== null ? (
                 <p>
-                    {count(stored)}: the garbage collector adds the object’s size to it. An array’s size grows with its length, so the series runs to the end of
+                    {minus(stored)}: the garbage collector adds the object’s size to it. An array’s size grows with its length, so the series runs to the end of
                     its elements, whatever their number.
                 </p>
             ) : (
                 <p>
-                    {count(stored)}: the series’ size less the object’s size, so the garbage collector adds the size back: {count(stored)} + {count(base ?? 0)}{' '}
-                    = {plural(stored + (base ?? 0), 'byte')}, {plural((stored + (base ?? 0)) / ptr, 'reference')}. Storing it this way lets one descriptor serve
-                    objects whose size varies.
+                    {minus(stored)}: the series’ size less the object’s size, so the garbage collector adds the size back: {minus(stored)} + {count(base ?? 0)}{' '}
+                    = {plural(stored + (base ?? 0), 'byte')}, {plural((stored + (base ?? 0)) / ptr, 'reference')}. The same rule makes an array’s series run to
+                    its last element, whatever its length.
                 </p>
             );
         }
@@ -525,7 +582,10 @@ function PartMeaning({ type, layout, part }: { type: RuntimeType; layout: Method
                     The flags the runtime and the garbage collector test on every object of the type: whether it is an array or a string, a struct or an
                     interface, whether its objects hold references or need finalizing.
                     {tests.componentSize !== null &&
-                        ` Its lowest 16 bits are no flags here: they hold the component size, ${plural(tests.componentSize, 'byte')}.`}{' '}
+                        ` Its lowest 16 bits are not flags here: they hold the component size, ${plural(tests.componentSize, 'byte')}.`}
+                    {tests.componentSize !== null &&
+                        expert &&
+                        ' The runtime answers a test of those flags from a constant instead, enum_flag_StringArrayValues.'}{' '}
                     Bit by bit below.
                 </p>
             );
@@ -534,7 +594,7 @@ function PartMeaning({ type, layout, part }: { type: RuntimeType; layout: Method
         case 'flags2':
             return <p>More flags, which the runtime reads less often: among others, which optional members the table has. Bit by bit below.</p>;
         case 'token':
-            return n === null ? null : <TokenWords row={n} />;
+            return n === null ? null : n === 0xffff ? <TokenOverflow /> : <TokenWords row={n} />;
         case 'flags2-and-token':
             return (
                 <p>
@@ -596,8 +656,9 @@ function PartMeaning({ type, layout, part }: { type: RuntimeType; layout: Method
         case 'class-or-canonical':
             return part.member === 'm_pCanonMT' ? (
                 <p>
-                    Its lowest bit is set, so it is not an EEClass: it leads to the canonical method table, the instantiation over __Canon whose EEClass and
-                    code every instantiation over reference types shares: <TypeTarget part={part} />.
+                    {canonicalTag(layout, part).bits}, so it is not an EEClass: it leads to the canonical method table, the instantiation over __Canon whose
+                    EEClass and code every instantiation over reference types shares: <TypeTarget part={part} />.
+                    {canonicalTag(layout, part).cell && ' The slot leads to a cell in another module, an NGen image, that holds that table’s address.'}
                 </p>
             ) : (
                 <p>
@@ -628,11 +689,14 @@ function PartMeaning({ type, layout, part }: { type: RuntimeType; layout: Method
         case 'optional-member':
             return (
                 <p>
-                    An optional member, in this slot because the flags say the type has it: <span className="mono">{part.member}</span>.
+                    {OPTIONAL_WORDS[part.member] ?? <span className="mono">{part.member}</span>}: an optional member, in this slot because the flags say the
+                    type has it.
                 </p>
             );
         case 'unused':
-            return <p>This type does not use the slot: it holds an array’s element type, a generic type’s dictionaries or the interface map only for those.</p>;
+            return (
+                <p>This type does not use the slot. An array keeps its element type here, a generic type its dictionaries, other types their interface map.</p>
+            );
         case 'nullable-value': {
             const size = bitsOf(layout, 'nullable-value-size')?.run.value;
             const offset = bitsOf(layout, 'nullable-value-offset')?.run.value;
@@ -646,6 +710,16 @@ function PartMeaning({ type, layout, part }: { type: RuntimeType; layout: Method
         default:
             return null;
     }
+}
+
+/** m_wToken at its largest: before .NET 9 a row that does not fit in 16 bits is kept elsewhere. */
+function TokenOverflow() {
+    return (
+        <p>
+            0xFFFF, METHODTABLE_TOKEN_OVERFLOW: the row of the type’s definition does not fit in these 16 bits, so the runtime keeps it elsewhere. From .NET 9
+            the row has 24 bits.
+        </p>
+    );
 }
 
 /** The row of a type's definition and the token it makes, TypeDef's table being 0x02. */
@@ -676,6 +750,11 @@ function BaseSizeMeaning({ type, layout, n }: { type: RuntimeType; layout: Metho
         return null;
     }
 
+    if (tests.interface) {
+        return <p>{plural(n, 'byte')}: an interface has no objects of its own, so nothing is allocated by this size.</p>;
+    }
+
+    const pieces = baseSizePieces(type, layout, n);
     return (
         <>
             <p>
@@ -683,17 +762,67 @@ function BaseSizeMeaning({ type, layout, n }: { type: RuntimeType; layout: Metho
                 {tests.componentSize !== null
                     ? `, before its ${tests.string ? 'characters' : 'elements'}. An object takes ${String(n)} + length × ${String(tests.componentSize)} bytes, rounded up to a multiple of ${String(ptr)}.`
                     : tests.valueType
-                      ? `. For a struct this is the size of its box on the heap: a struct stored in a field or an array takes only its own bytes, below.`
+                      ? tests.byRefLike
+                          ? '. For a struct this is the size of a box, which the runtime never makes of a ref struct: in a local or in a field of another ref struct it takes only its own bytes, below.'
+                          : tests.nullable
+                            ? '. For a struct this is the size of a box, which the runtime never makes of a Nullable: stored in a field or an array, it takes only its own bytes, below.'
+                            : '. For a struct this is the size of its box on the heap: stored in a field or an array, it takes only its own bytes, below.'
                       : '. Every object of the type has this size.'}
             </p>
+            {pieces.length > 0 && (
+                <p className="small">
+                    {String(n)} = {pieces.map((piece) => `${piece.name} ${String(piece.bytes)}`).join(' + ')}
+                    {pieces.at(-1)?.name === 'empty' && ': no object takes less than 3 pointers'}.
+                </p>
+            )}
             {n !== type.baseSize && (
                 <p className="small">
-                    SOS’s dumpmt and ClrMD give {count(type.baseSize)}: the runtime’s data access library subtracts the 2 bytes of the null character that ends
-                    a string.
+                    SOS’s dumpmt and ClrMD give {count(type.baseSize)}
+                    {tests.string && ': the runtime’s data access library subtracts the 2 bytes of the null character'}.
                 </p>
             )}
         </>
     );
+}
+
+/** What a base size counts, piece by piece: the header slot and the method table pointer, then what the type adds. */
+export function baseSizePieces(type: RuntimeType, layout: MethodTableLayout, n: number): { readonly name: string; readonly bytes: number }[] {
+    const tests = typeTests(layout);
+    const ptr = layout.pointerSize;
+    const rest = n - 2 * ptr;
+    if (tests.interface || rest < 0) {
+        return [];
+    }
+
+    const pieces = [
+        { name: 'header slot', bytes: ptr },
+        { name: 'method table pointer', bytes: ptr },
+    ];
+    if (tests.string) {
+        return rest === 6 ? [...pieces, { name: 'length', bytes: 4 }, { name: 'null character', bytes: 2 }] : [];
+    }
+
+    if (tests.array) {
+        const padding = ptr - 4;
+        const bounds = rest - 4 - padding;
+        return [
+            ...pieces,
+            { name: 'length', bytes: 4 },
+            ...(padding > 0 ? [{ name: 'padding', bytes: padding }] : []),
+            ...(bounds > 0 ? [{ name: 'lengths and lower bounds of its dimensions', bytes: bounds }] : []),
+        ];
+    }
+
+    const size = type.struct?.size ?? null;
+    if (tests.valueType && size !== null && size <= rest) {
+        return [...pieces, { name: 'the struct', bytes: size }, ...(rest > size ? [{ name: 'padding', bytes: rest - size }] : [])];
+    }
+
+    if (!tests.valueType && type.instanceFields === 0 && rest === ptr) {
+        return [...pieces, { name: 'empty', bytes: rest }];
+    }
+
+    return [...pieces, { name: tests.valueType ? 'the struct, with padding' : 'its fields, with padding', bytes: rest }];
 }
 
 /** A part's bits: a strip of its bits under its bytes for a word of 4 bytes or fewer, and the runs in a table. */
@@ -724,7 +853,10 @@ function PartBits({ layout, part, bit, onBit }: { layout: MethodTableLayout; par
             <div className="table-wrap" role="region" aria-label={`Bits of ${part.member}`} tabIndex={0}>
                 <table className="changes explore-table layout-bits">
                     <caption className="small mute">
-                        {all ? 'Bits from the highest' : 'The bits that are set, from the highest'}, as {FORMAT_WORDS[layout.format]} defines them
+                        {all
+                            ? 'Bits from the highest'
+                            : `The bits that are set, with the category${bits.some((r) => r.meaning === 'component-size') ? ' and the component size' : ''}, from the highest`}
+                        , as {FORMAT_WORDS[layout.format]} defines them
                     </caption>
                     <thead>
                         <tr>
@@ -822,7 +954,7 @@ function RunValue({ layout, run }: { layout: MethodTableLayout; run: MethodTable
         case 'nullable-value-offset':
             return <>: {String(run.value)}.</>;
         default:
-            return run.high === run.low ? <>: {run.value === 1 ? 'yes' : 'no'}.</> : <>: {String(run.value)}.</>;
+            return run.high === run.low ? null : <>: {String(run.value)}.</>;
     }
 }
 
@@ -849,6 +981,12 @@ function FlagStrip({
     const current = bit ?? top;
     const move = (event: KeyboardEvent) => {
         const on = Number((event.target as HTMLElement).dataset.bit ?? current);
+        if (event.key === 'Escape' && bit !== null) {
+            event.preventDefault();
+            onBit(null);
+            return;
+        }
+
         const next =
             event.key === 'ArrowRight'
                 ? Math.max(0, on - 1)
@@ -877,7 +1015,7 @@ function FlagStrip({
     const bytes = Array.from({ length: part.size }, (_, i) => part.size - 1 - i);
     const byteOf = (index: number): string => ((BigInt(value) >> BigInt(index * 8)) & 0xffn).toString(16).padStart(2, '0');
     return (
-        <div className="bit-strip" role="listbox" aria-label={`Bits of ${part.member}, highest first`} ref={strip} onKeyDown={move}>
+        <div className="bit-strip mt-strip" role="listbox" aria-label={`Bits of ${part.member}, highest first`} ref={strip} onKeyDown={move}>
             {bytes.map((index) => (
                 <div key={index} className="bit-strip-byte" role="group" aria-label={`Bits ${String(index * 8 + 7)} to ${String(index * 8)}`}>
                     <span className="bit-strip-label" aria-hidden="true">
@@ -895,7 +1033,9 @@ function FlagStrip({
                                     key={n}
                                     role="option"
                                     aria-selected={n === bit}
-                                    aria-label={`Bit ${String(n)}: ${String(one)}, ${run === undefined ? '' : BIT_WORDS[run.meaning]}`}
+                                    aria-label={
+                                        run === undefined ? `Bit ${String(n)}: ${String(one)}` : `Bit ${String(n)}: ${String(one)}, ${BIT_WORDS[run.meaning]}`
+                                    }
                                     tabIndex={n === current ? 0 : -1}
                                     data-bit={n}
                                     className={[
@@ -964,15 +1104,22 @@ function TypeTestsTable({ type, layout }: { type: RuntimeType; layout: MethodTab
     const expert = useExpert();
     const tests = typeTests(layout);
     const category = tests.category === null ? null : tests.category.toString(2).padStart(4, '0');
+    const categoryName = bitsOf(layout, 'category')?.run.name ?? null;
     const yes = (answer: boolean) => (answer ? 'yes' : 'no');
     const rows: { question: string; test: ReactNode; source: string; answer: ReactNode }[] = [
         {
             question: 'Does its size grow with a length?',
             test: <>bit 31, HasComponentSize, is 1</>,
-            source: '(m_dwFlags & 0x80000000) != 0',
+            source: 'GetFlag(enum_flag_HasComponentSize)\n(m_dwFlags & 0x80000000) != 0',
             answer:
                 tests.componentSize === null ? (
-                    'no: every object of it takes the base size'
+                    tests.interface ? (
+                        'no: an interface has no objects of its own'
+                    ) : tests.valueType ? (
+                        'no'
+                    ) : (
+                        'no: every object of it takes the base size'
+                    )
                 ) : (
                     <>
                         yes: an array or a string. The garbage collector reads its length after the method table pointer, and the component size in bits 15–0:{' '}
@@ -983,43 +1130,61 @@ function TypeTestsTable({ type, layout }: { type: RuntimeType; layout: MethodTab
         {
             question: 'What kind of type is it?',
             test: <>bits 19–16, the category{category !== null && <> = {category}</>}</>,
-            source: 'm_dwFlags & 0x000F0000',
+            source: `GetFlag(enum_flag_Category_Mask)${categoryName === null ? '' : ` == ${categoryName}`}\n(m_dwFlags & 0x000F0000) >> 16`,
             answer: CATEGORY_WORDS[layout.category],
         },
         {
             question: 'Is it an array?',
             test: <>the category’s two high bits are 10</>,
-            source: '(m_dwFlags & 0x000C0000) == 0x00080000',
+            source: 'GetFlag(enum_flag_Category_Array_Mask) == enum_flag_Category_Array\n(m_dwFlags & 0x000C0000) == 0x00080000',
             answer: tests.array
                 ? `yes${tests.singleDimension ? ', of one dimension from 0: bit 17 is 1' : ', with several dimensions or a lower bound: bit 17 is 0'}`
                 : 'no',
         },
         {
             question: 'Is it a string?',
-            test: tests.stringBySize ? <>it has a component size of 2 and is no array</> : <>it has a component size and is no array</>,
+            test: tests.stringBySize ? <>it has a component size of 2 and is not an array</> : <>it has a component size and is not an array</>,
             source: tests.stringBySize ? 'HasComponentSize() && !IsArray() && RawGetComponentSize() == 2' : 'HasComponentSize() && !IsArray()',
             answer: yes(tests.string),
         },
         {
             question: 'Is it a struct?',
             test: <>the category’s two high bits are 01</>,
-            source: '(m_dwFlags & 0x000C0000) == 0x00040000',
-            answer: tests.valueType ? 'yes: its objects on the heap are boxes' : 'no',
+            source: 'GetFlag(enum_flag_Category_ValueType_Mask) == enum_flag_Category_ValueType\n(m_dwFlags & 0x000C0000) == 0x00040000',
+            answer: !tests.valueType
+                ? 'no'
+                : tests.byRefLike
+                  ? 'yes, a ref struct: it lives only on the stack, never on the heap'
+                  : tests.nullable
+                    ? 'yes, Nullable<T>: on the heap only its value is boxed, never the Nullable itself'
+                    : 'yes: its objects on the heap are boxes, copies of a struct behind a header and a method table pointer',
         },
         {
             question: 'Is it an interface?',
             test: <>the category is 1100</>,
-            source: '(m_dwFlags & 0x000F0000) == 0x000C0000',
+            source: 'GetFlag(enum_flag_Category_Mask) == enum_flag_Category_Interface\n(m_dwFlags & 0x000F0000) == 0x000C0000',
             answer: yes(tests.interface),
         },
     ];
     if (tests.containsPointers !== null) {
         const found = bitsOf(layout, 'contains-pointers');
+        const name = found?.run.name ?? 'enum_flag_ContainsPointers';
+        const collectible = bitsOf(layout, 'collectible')?.run.value === 1;
         rows.push({
             question: 'Must the garbage collector look inside its objects?',
-            test: <>bit {found?.run.high ?? 24}, ContainsPointers, is 1</>,
-            source: `(m_dwFlags & ${found === null ? '0x01000000' : runMask(found.run, 4)}) != 0`,
-            answer: tests.containsPointers ? 'yes: the descriptor in front of the method table says where its references are' : 'no: it holds no references',
+            test: (
+                <>
+                    bit {found?.run.high ?? 24}, {name.replace(/^enum_flag_/, '')}, is 1
+                </>
+            ),
+            source: `GetFlag(${name})\n(m_dwFlags & ${found === null ? '0x01000000' : runMask(found.run, 4)}) != 0`,
+            answer: (
+                <>
+                    {tests.containsPointers ? 'yes: the descriptor in front of the method table says where its references are' : 'no: it holds no references'}
+                    {collectible &&
+                        '. The type is collectible, so the garbage collector also keeps its assembly’s LoaderAllocator alive from each object of it, references or not'}
+                </>
+            ),
         });
     }
 
@@ -1028,7 +1193,7 @@ function TypeTestsTable({ type, layout }: { type: RuntimeType; layout: MethodTab
         rows.push({
             question: 'Must its objects be finalized?',
             test: <>bit {found?.run.high ?? 20}, HasFinalizer, is 1</>,
-            source: `(m_dwFlags & ${found === null ? '0x00100000' : runMask(found.run, 4)}) != 0`,
+            source: `GetFlag(enum_flag_HasFinalizer)\n(m_dwFlags & ${found === null ? '0x00100000' : runMask(found.run, 4)}) != 0`,
             answer: tests.finalizer ? 'yes: the runtime registers each new object with the finalization queue' : 'no',
         });
     }
@@ -1056,7 +1221,7 @@ function TypeTestsTable({ type, layout }: { type: RuntimeType; layout: MethodTab
                             <tr key={row.question}>
                                 <th scope="row">{row.question}</th>
                                 <td>{row.test}</td>
-                                {expert && <td className="mono small">{row.source}</td>}
+                                {expert && <td className="mono small mt-source">{row.source}</td>}
                                 <td>{row.answer}</td>
                             </tr>
                         ))}
@@ -1105,7 +1270,7 @@ function GcDescriptorPart({ type, layout }: { type: RuntimeType; layout: MethodT
                                 <>
                                     From {offsetText(series.offset, false)} to {offsetText(end - 1, false)}: {plural((series.size ?? 0) / ptr, 'reference')}
                                     {series.size !== null &&
-                                        ` (stored as ${count(series.stored)}, its size less the object’s ${count(series.size - series.stored)})`}
+                                        ` (stored as ${minus(series.stored)}: its ${plural(series.size, 'byte')} less the base size, ${count(series.size - series.stored)})`}
                                     .
                                 </>
                             )}

@@ -1020,7 +1020,7 @@
             ]
           },
           "typeMethodTable": {
-            "description": "The method table of the field's declared type, as SOS's dumpobj prints it in MT; null when Type is null or the runtime has not loaded the type.",
+            "description": "The method table of the field's declared type, which SOS's dumpobj prints in MT, or prints as 0 where the runtime does not find the type from the field without loading it; null when Type is null or the runtime has not loaded the type.",
             "type": [
               "string",
               "null"
@@ -1485,7 +1485,7 @@
               ]
             },
             "size": {
-              "description": "The bytes the struct takes as an array element or as a field: its fields, and the padding after the last one that keeps the fields of the next copy aligned. Null when DumpMiner cannot tell it, as for a struct whose type sets its size or packing in a way the runtime does not record.",
+              "description": "The bytes the struct takes as an array element or as a field: its fields, and the padding after the last one that keeps the fields of the next copy aligned. Null when DumpMiner cannot tell it, as SizeNote says why.",
               "type": [
                 "integer",
                 "null"
@@ -1501,6 +1501,23 @@
                 {
                   "const": "fields",
                   "description": "Its fields: the end of the last one, rounded up to the largest alignment a field needs, as the runtime lays a struct out, with the size and packing its metadata sets; checked against the size the runtime gives a boxed copy."
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-dumpminer-open": true
+            },
+            "sizeNote": {
+              "description": "Why Size is null; null when it is known.",
+              "oneOf": [
+                {
+                  "const": "no-metadata",
+                  "description": "The type is laid out sequentially or explicitly, so the packing and the size its metadata sets decide where its fields end, and neither the dump nor a file of the same build of its module holds that metadata: a heap dump of Windows leaves out the pages of images."
+                },
+                {
+                  "const": "other-layout",
+                  "description": "Its fields, laid out as the runtime lays out a struct, do not give the size the runtime gave a boxed copy: the runtime lays it out otherwise, as a struct it aligns to 16 bytes for vector instructions, or a field's size is not known."
                 },
                 {
                   "type": "null"
@@ -1542,7 +1559,7 @@
                     ]
                   },
                   "typeMethodTable": {
-                    "description": "The method table of its declared type, as SOS's dumpvc prints it in MT; null when the type is not described or the runtime has not loaded it.",
+                    "description": "The method table of its declared type, which SOS's dumpvc prints in MT, or prints as 0 where the runtime does not find the type from the field without loading it; null when the type is not described or the runtime has not loaded it.",
                     "type": [
                       "string",
                       "null"
@@ -1608,6 +1625,7 @@
             "methodTable",
             "size",
             "sizeFrom",
+            "sizeNote",
             "parts",
             "fields"
           ]

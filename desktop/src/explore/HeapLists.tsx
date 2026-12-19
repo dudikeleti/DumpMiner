@@ -470,6 +470,12 @@ const HANDLE_KIND: Readonly<Record<HandleKind, { name: string; sos: string; does
     'ref-counted': { name: 'reference-counted', sos: 'RefCounted', does: 'strong while its count is above 0, for COM interop' },
     'sized-ref': { name: 'sized', sos: 'SizedRef', does: 'a strong handle that also measures what it keeps alive (.NET Framework)' },
     'weak-win-rt': { name: 'weak Windows Runtime', sos: 'WeakWinRT', does: 'a weak handle to a Windows Runtime object' },
+    'weak-interior-pointer': {
+        name: 'weak interior pointer',
+        sos: 'Weak Interior Pointer',
+        does: 'lets its object go, and updates the pointer its data slot names when the object moves, as for a collectible type’s statics',
+    },
+    'cross-reference': { name: 'cross-reference', sos: 'CrossReference', does: 'tracks an object a Java object references, for Java interop on Android' },
 };
 
 /** A kind of handle in words, with SOS's name for it in the expert view. */

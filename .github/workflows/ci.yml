@@ -360,7 +360,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # macOS runners took 42 minutes to build, generate the corpus and run these tests, and more than 45 once the corpus
+    # grew by four scenarios.
+    timeout-minutes: 60
     strategy: *os-matrix
 
     steps:

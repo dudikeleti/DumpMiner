@@ -135,6 +135,17 @@ public enum GCHandleKind
 
     /// <summary>A weak handle to a Windows Runtime object.</summary>
     WeakWinRT,
+
+    /// <summary>
+    /// Does not keep its object alive, and keeps a pointer to it up to date: its data slot holds the address of a pointer
+    /// to the object, or into it, which the garbage collector updates when it moves the object. The runtime makes one
+    /// for each object its own data of a collectible type points to, such as the type's RuntimeType and the arrays that
+    /// hold its statics (.NET 9 and later).
+    /// </summary>
+    WeakInteriorPointer,
+
+    /// <summary>Tracks an object that an object of the Java heap references, for Java interop on Android (.NET 10 and later).</summary>
+    CrossReference,
 }
 
 /// <summary>Which handles a <see cref="HandleReport"/> lists.</summary>
@@ -246,6 +257,10 @@ public sealed class HandleTable
         };
     }
 
+    // The kinds gcinterface.h adds after HNDTYPE_WEAK_NATIVE_COM (9), which ClrMD 4.2 does not name.
+    internal const ClrHandleKind WeakInteriorPointer = (ClrHandleKind)10;
+    internal const ClrHandleKind CrossReference = (ClrHandleKind)11;
+
     internal static GCHandleKind KindOf(ClrHandleKind kind) => kind switch
     {
         ClrHandleKind.Strong => GCHandleKind.Strong,
@@ -257,6 +272,8 @@ public sealed class HandleTable
         ClrHandleKind.RefCounted => GCHandleKind.RefCounted,
         ClrHandleKind.SizedRef => GCHandleKind.SizedRef,
         ClrHandleKind.WeakWinRT => GCHandleKind.WeakWinRT,
+        WeakInteriorPointer => GCHandleKind.WeakInteriorPointer,
+        CrossReference => GCHandleKind.CrossReference,
         _ => throw new InvalidDataException($"The runtime lists a GC handle of a kind DumpMiner does not know: {kind}."),
     };
 }

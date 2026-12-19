@@ -36,5 +36,10 @@ public sealed class MarkdownRuntimeWriterTests
         Assert.Contains("- +8, 40 bytes", text, StringComparison.Ordinal);
         Assert.Contains("16 bytes wherever it is stored", text, StringComparison.Ordinal);
         Assert.Contains("| +9 | 7 | padding |  |", text, StringComparison.Ordinal);
+
+        // Without the metadata that decides its packing, its size is not known, and the text says why.
+        using var unknown = new StringWriter();
+        MarkdownRuntimeWriter.Write(report with { Type = report.Type! with { Struct = shape with { Size = null, SizeFrom = null, SizeNote = StructSizeNote.NoMetadata } } }, unknown);
+        Assert.Contains("Its size is not known: its type is laid out sequentially or explicitly", unknown.ToString(), StringComparison.Ordinal);
     }
 }

@@ -172,7 +172,7 @@ public sealed record ObjectReport
             Structs = structs,
             Elements = type.IsArray ? reader.Elements(obj, options) : null,
             Text = type.IsString ? reader.Text(obj, options.MaxTextLength) : null,
-            Layout = ObjectLayouts.Read(runtime, obj, type, fields, sizes, type.IsArray ? new StructShapes(runtime, reader).OfElements(type, ObjectReader.FirstElement(obj, type, obj.AsArray().Length)) : null),
+            Layout = ObjectLayouts.Read(runtime, obj, type, fields, sizes, type.IsArray ? new StructShapes(session, reader).OfElements(type, ObjectReader.FirstElement(obj, type, obj.AsArray().Length)) : null),
         };
     }
 
@@ -290,8 +290,9 @@ public sealed record ObjectField
     public required string? Type { get; init; }
 
     /// <summary>
-    /// The method table of the field's declared type, as SOS's <c>dumpobj</c> prints it in <c>MT</c>; null when
-    /// <see cref="Type"/> is null or the runtime has not loaded the type.
+    /// The method table of the field's declared type, which SOS's <c>dumpobj</c> prints in <c>MT</c>, or prints as 0 where
+    /// the runtime does not find the type from the field without loading it; null when <see cref="Type"/> is null or the
+    /// runtime has not loaded the type.
     /// </summary>
     public required string? TypeMethodTable { get; init; }
 

@@ -42,7 +42,10 @@ public sealed record HandleSlot
     /// <summary>The slot of <see cref="DataBlock"/> that belongs to this handle; null when the block keeps no data.</summary>
     public required string? DataSlot { get; init; }
 
-    /// <summary>The pointer <see cref="DataSlot"/> holds: a dependent handle's second object; null when there is no data slot.</summary>
+    /// <summary>
+    /// The pointer <see cref="DataSlot"/> holds: a dependent handle's second object, or the address of the pointer that a
+    /// weak interior pointer handle keeps up to date; null when there is no data slot.
+    /// </summary>
     public required string? DataValue { get; init; }
 }
 
@@ -106,10 +109,12 @@ internal sealed class HandleTableMemory(IDataReader memory)
             return null;
         }
 
-        // Only these kinds keep data for each handle: HNDTYPE_DEPENDENT, HNDTYPE_SIZEDREF and HNDTYPE_WEAK_NATIVE_COM,
-        // among the types objecthandle.cpp flags HNDF_EXTRAINFO. A data block is another block of the same segment; an
-        // index past the segment's blocks is not one.
-        ulong? dataSlot = kind is not (ClrHandleKind.Dependent or ClrHandleKind.SizedRef or ClrHandleKind.WeakWinRT) || data[block] >= types.Length ? null
+        // Only the types objecthandle.cpp flags HNDF_EXTRAINFO keep data for each handle: HNDTYPE_DEPENDENT,
+        // HNDTYPE_SIZEDREF, HNDTYPE_WEAK_NATIVE_COM, HNDTYPE_WEAK_INTERIOR_POINTER, HNDTYPE_CROSSREFERENCE, and
+        // HNDTYPE_VARIABLE, which ClrMD does not list. A data block is another block of the same segment; an index past
+        // the segment's blocks is not one.
+        ulong? dataSlot = kind is not (ClrHandleKind.Dependent or ClrHandleKind.SizedRef or ClrHandleKind.WeakWinRT or HandleTable.WeakInteriorPointer or HandleTable.CrossReference)
+            || data[block] >= types.Length ? null
             : segment + HeaderSize + (ulong)(((data[block] * HandlesPerBlock) + (index % HandlesPerBlock)) * _pointer);
         ulong dataValue = 0;
         if (dataSlot is { } slot && (!memory.ReadPointer(slot, out dataValue) || (kind == ClrHandleKind.Dependent && dataValue != dependent)))

@@ -617,7 +617,8 @@ function Meaning({ report, part, bytes }: { report: Report; part: LayoutPart; by
                             : <MethodTableLink methodTable={report.methodTable} />
                         </>
                     )}
-                    .
+                    . That view shows it byte by byte: the flags from which the runtime tells an array, a string or a struct, and the size it allocates for each
+                    object.
                 </p>
             );
         case 'field':
@@ -1060,6 +1061,14 @@ function FieldMeaning({ report, part }: { report: Report; part: LayoutPart }) {
                         ? `A reference that is null: ${String(part.size)} zero bytes, the address of no object.`
                         : `A reference: these ${String(part.size)} bytes are the address of an object stored elsewhere on the heap, whatever that object’s size.`
                     : 'A value, stored in the object itself.'}
+                {report.layout.boxed && (
+                    <>
+                        {' '}
+                        In the struct itself it is at {offsetText(part.offset - report.layout.pointerSize, false)}: a box puts the struct’s bytes after its
+                        method table pointer, so every field is {plural(report.layout.pointerSize, 'byte')} further from the box’s address than from the
+                        struct’s first byte.
+                    </>
+                )}
                 {holder !== null && (
                     <>
                         {' '}

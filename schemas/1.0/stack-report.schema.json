@@ -892,7 +892,7 @@
                             ]
                           },
                           "typeMethodTable": {
-                            "description": "The method table of the field's declared type, as SOS's dumpobj prints it in MT; null when Type is null or the runtime has not loaded the type.",
+                            "description": "The method table of the field's declared type, which SOS's dumpobj prints in MT, or prints as 0 where the runtime does not find the type from the field without loading it; null when Type is null or the runtime has not loaded the type.",
                             "type": [
                               "string",
                               "null"

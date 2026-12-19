@@ -1174,6 +1174,7 @@ StructField.typeMethodTable              dump-name
 StructShape.methodTable                  dump-name
 StructShape.size                         dump-name
 StructShape.sizeFrom                     generated
+StructShape.sizeNote                     generated
 StructShape.type                         dump-name
 Subject.id                               dump-name
 Subject.kind                             generated
