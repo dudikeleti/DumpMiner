@@ -172,7 +172,7 @@ public sealed record ObjectReport
             Structs = structs,
             Elements = type.IsArray ? reader.Elements(obj, options) : null,
             Text = type.IsString ? reader.Text(obj, options.MaxTextLength) : null,
-            Layout = ObjectLayouts.Read(runtime, obj, type, fields, sizes),
+            Layout = ObjectLayouts.Read(runtime, obj, type, fields, sizes, type.IsArray ? new StructShapes(runtime, reader).OfElements(type, ObjectReader.FirstElement(obj, type, obj.AsArray().Length)) : null),
         };
     }
 

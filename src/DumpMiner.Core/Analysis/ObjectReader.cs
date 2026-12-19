@@ -368,7 +368,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         return hidden;
     }
 
-    private static bool IsReference(ClrElementType kind) => kind is ClrElementType.Class or ClrElementType.String or ClrElementType.Object
+    internal static bool IsReference(ClrElementType kind) => kind is ClrElementType.Class or ClrElementType.String or ClrElementType.Object
         or ClrElementType.Array or ClrElementType.SZArray or ClrElementType.GenericInstantiation;
 
     private static (string? Address, string? ObjectType) Describe(ClrObject target) =>
@@ -402,6 +402,9 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     // ClrMD reports an enum as Int32 whatever its underlying type, which the enum's metadata gives when the dump has it.
     private ClrElementType ValueKind(ClrElementType kind, ClrType? type) =>
         type is { IsEnum: true } && EnumOf(type) is { Kind: not ClrElementType.Unknown } values ? values.Kind : kind;
+
+    /// <summary>The bytes a value field of kind <paramref name="kind"/> and declared type <paramref name="type"/> takes; 0 for a reference or a struct.</summary>
+    internal int ValueSize(ClrElementType kind, ClrType? type) => SizeOf(ValueKind(kind, type));
 
     private int SizeOf(ClrElementType kind) => kind switch
     {

@@ -393,6 +393,11 @@ GCHandleEntry.kind                       generated
 GCHandleEntry.referenceCount             dump-name
 GCHandleEntry.targetSize                 dump-name
 GCStopPoints.safePoints                  dump-name
+GcDescriptor.repeats                     dump-name
+GcSeries.offset                          dump-name
+GcSeries.size                            dump-name
+GcSeries.skip                            dump-name
+GcSeries.stored                          dump-name
 GcStateEvidence.heapCount                dump-name
 GcStateEvidence.isServerGC               dump-name
 GenerationSize.generation                generated
@@ -649,6 +654,23 @@ MethodRef.methodDesc                     dump-name
 MethodRef.module                         dump-name
 MethodRef.name                           dump-name
 MethodRef.signature                      dump-name
+MethodTableBits.high                     generated
+MethodTableBits.low                      generated
+MethodTableBits.meaning                  generated
+MethodTableBits.name                     generated
+MethodTableBits.value                    dump-name
+MethodTableLayout.bytes                  dump-name        # the bytes of a type's method table, the runtime's own data: no object's contents
+MethodTableLayout.category               dump-name
+MethodTableLayout.format                 generated
+MethodTableLayout.formatKnown            generated
+MethodTableLayout.pointerSize            dump-name
+MethodTablePart.kind                     generated
+MethodTablePart.member                   generated
+MethodTablePart.offset                   generated
+MethodTablePart.size                     generated
+MethodTablePart.target                   dump-name
+MethodTablePart.targetName               dump-name
+MethodTablePart.value                    dump-name
 MethodView.address                       generated        # the address the caller gave
 MethodView.codeHeaderNote                generated-text
 MethodView.codeNote                      generated-text
@@ -1127,6 +1149,16 @@ StringValue.hash                         generated        # SHA-256 of the chara
 StringValue.length                       generated
 StringValue.value                        dump-contents
 StringValue.wastedBytes                  generated
+StructField.kind                         generated
+StructField.name                         dump-name
+StructField.storedName                   dump-name
+StructField.structNote                   generated
+StructField.type                         dump-name
+StructField.typeMethodTable              dump-name
+StructShape.methodTable                  dump-name
+StructShape.size                         dump-name
+StructShape.sizeFrom                     generated
+StructShape.type                         dump-name
 Subject.id                               dump-name
 Subject.kind                             generated
 SyncBlockEntry.free                      dump-name

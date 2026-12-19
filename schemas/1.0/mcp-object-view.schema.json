@@ -1240,6 +1240,152 @@
             "string",
             "null"
           ]
+        },
+        "element": {
+          "description": "For an array of structs, how each element's bytes lie, from the element's first byte: as the struct's lie wherever it is stored, with no header and no method table pointer of its own. Null for any other object, and when the elements' fields do not fit the array's component size.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "type": {
+              "description": "The struct's type.",
+              "type": "string"
+            },
+            "methodTable": {
+              "description": "The method table of Type; null when the runtime has not loaded it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "The bytes the struct takes as an array element or as a field: its fields, and the padding after the last one that keeps the fields of the next copy aligned. Null when DumpMiner cannot tell it, as for a struct whose type sets its size or packing in a way the runtime does not record.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "sizeFrom": {
+              "description": "Where Size comes from; null when it is null.",
+              "oneOf": [
+                {
+                  "const": "array-element",
+                  "description": "The component size of an array of the struct, which the runtime keeps in the array type's method table."
+                },
+                {
+                  "const": "fields",
+                  "description": "Its fields: the end of the last one, rounded up to the largest alignment a field needs, as the runtime lays a struct out, with the size and packing its metadata sets; checked against the size the runtime gives a boxed copy."
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-dumpminer-open": true
+            },
+            "parts": {
+              "description": "The parts in offset order, from the struct's first byte: its fields, those of structs it holds flattened as field.inner, and the padding between them, and after the last one up to Size when it is known. Offsets count from the struct's first byte.",
+              "type": "array",
+              "items": {
+                "description": "One part of an object's bytes.",
+                "$ref": "#/properties/layout/properties/parts/items"
+              }
+            },
+            "fields": {
+              "description": "What each field of Parts holds, by its name.",
+              "type": "array",
+              "items": {
+                "description": "A field of a struct, as Parts names it.",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "description": "Its name, as Name.",
+                    "type": "string"
+                  },
+                  "storedName": {
+                    "description": "Its name as its metadata stores it, as StoredName; null when it is .",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "description": "Its declared type, as Type.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "typeMethodTable": {
+                    "description": "The method table of , as TypeMethodTable.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "description": "What it holds: a value, a reference, or a struct whose fields are not listed.",
+                    "oneOf": [
+                      {
+                        "const": "reference",
+                        "description": "A reference to an object, or null."
+                      },
+                      {
+                        "const": "value",
+                        "description": "A number, Boolean, character, enum, pointer or native integer."
+                      },
+                      {
+                        "const": "struct",
+                        "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "structNote": {
+                    "description": "For a struct whose fields are not listed, why; null otherwise.",
+                    "oneOf": [
+                      {
+                        "const": "no-fields",
+                        "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+                      },
+                      {
+                        "const": "too-deep",
+                        "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+                      },
+                      {
+                        "const": "type-not-described",
+                        "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+                      },
+                      {
+                        "const": "not-located",
+                        "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  }
+                },
+                "required": [
+                  "name",
+                  "storedName",
+                  "type",
+                  "typeMethodTable",
+                  "kind",
+                  "structNote"
+                ]
+              }
+            }
+          },
+          "required": [
+            "type",
+            "methodTable",
+            "size",
+            "sizeFrom",
+            "parts",
+            "fields"
+          ]
         }
       },
       "required": [
@@ -1247,7 +1393,8 @@
         "boxed",
         "headerWord",
         "parts",
-        "bytes"
+        "bytes",
+        "element"
       ]
     },
     "redactions": {

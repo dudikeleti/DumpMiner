@@ -153,7 +153,8 @@
         "count": null
       }
     ],
-    "bytes": null
+    "bytes": null,
+    "element": null
   },
   "redactions": {
     "paths": true,

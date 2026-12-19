@@ -150,7 +150,8 @@ public sealed record RuntimeReport
         int? major = Version.TryParse(version?.Split('-', 2)[0], out Version? parsed) ? parsed.Major : null;
         bool net9 = major >= 9;
         bool beforeNet9 = major < 9;
-        var values = new StaticReader(runtime, new ObjectReader(runtime.Heap, cancellationToken), cancellationToken);
+        var objects = new ObjectReader(runtime.Heap, cancellationToken);
+        var values = new StaticReader(runtime, objects, cancellationToken);
         string[]? map = table is null ? null : InterfaceMap(runtime, type.MethodTable, type.Name ?? Hex.Address(type.MethodTable), table);
         string[] interfaces = map ?? InterfacesOf(type);
         if (table is not null && map is null)
@@ -184,6 +185,8 @@ public sealed record RuntimeReport
             Interfaces = interfaces,
             Statics = [.. type.StaticFields.Select(values.Static)],
             ThreadStatics = [.. type.ThreadStaticFields.Select(values.ThreadStatic)],
+            Layout = MethodTableLayouts.Read(runtime, type, version),
+            Struct = new StructShapes(runtime, objects).OfType(type),
         };
         if (runtimeType.ThreadStatics.Any(static f => f.Values.Count >= MaxThreads))
         {
@@ -762,6 +765,19 @@ public sealed record RuntimeType
 
     /// <summary>Its thread-static fields with their values on each thread that has one.</summary>
     public required IReadOnlyList<StaticField> ThreadStatics { get; init; }
+
+    /// <summary>
+    /// Its method table byte by byte: the garbage collector's descriptor in front of it, when its objects hold references,
+    /// and the fixed part, each flag bit named as the dump's runtime defines it. Null when the dump lacks the table's bytes.
+    /// </summary>
+    public required MethodTableLayout? Layout { get; init; }
+
+    /// <summary>
+    /// For a struct, how its bytes lie wherever it is stored, from its first byte: in a box after the method table
+    /// pointer, in an array one copy after another, in a field at the field's offset. Null for a class or an interface,
+    /// and for a struct the runtime did not lay out, such as a generic definition.
+    /// </summary>
+    public required StructShape? Struct { get; init; }
 }
 
 /// <summary>A type's base type.</summary>

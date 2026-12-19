@@ -39,6 +39,13 @@ public sealed record ObjectLayout
     /// or the first <see cref="MaxBytes"/>. Null when the dump lacks them.
     /// </summary>
     public required string? Bytes { get; init; }
+
+    /// <summary>
+    /// For an array of structs, how each element's bytes lie, from the element's first byte: as the struct's lie wherever
+    /// it is stored, with no header and no method table pointer of its own. Null for any other object, and when the
+    /// elements' fields do not fit the array's component size.
+    /// </summary>
+    public required StructShape? Element { get; init; }
 }
 
 /// <summary>One part of an object's bytes.</summary>
@@ -123,9 +130,10 @@ internal static class ObjectLayouts
 {
     /// <summary>
     /// The layout of <paramref name="obj"/>; <paramref name="fields"/> and <paramref name="sizes"/> are its fields as
-    /// <see cref="ObjectReader.Fields"/> lists them and their sizes.
+    /// <see cref="ObjectReader.Fields"/> lists them and their sizes; <paramref name="element"/> the shape of an array's
+    /// struct elements.
     /// </summary>
-    public static ObjectLayout Read(ClrRuntime runtime, ClrObject obj, ClrType type, IReadOnlyList<ObjectField>? fields, IReadOnlyList<int>? sizes)
+    public static ObjectLayout Read(ClrRuntime runtime, ClrObject obj, ClrType type, IReadOnlyList<ObjectField>? fields, IReadOnlyList<int>? sizes, StructShape? element)
     {
         IDataReader memory = runtime.DataTarget.DataReader;
         int pointer = memory.PointerSize;
@@ -154,6 +162,7 @@ internal static class ObjectLayouts
                 : HeaderWordLayout.Narrow,
             Parts = parts,
             Bytes = Bytes(memory, obj.Address - (ulong)pointer, (int)Math.Min(end + pointer, ObjectLayout.MaxBytes)),
+            Element = element,
         };
     }
 

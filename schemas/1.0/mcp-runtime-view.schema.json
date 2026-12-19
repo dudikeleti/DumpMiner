@@ -821,6 +821,833 @@
             "description": "A static or thread-static field of a type, with its values.",
             "$ref": "#/properties/type/properties/statics/items"
           }
+        },
+        "layout": {
+          "description": "Its method table byte by byte: the garbage collector's descriptor in front of it, when its objects hold references, and the fixed part, each flag bit named as the dump's runtime defines it. Null when the dump lacks the table's bytes.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "pointerSize": {
+              "description": "Bytes in a pointer of the dumped process: 8 on 64-bit, 4 on 32-bit.",
+              "type": "integer"
+            },
+            "format": {
+              "description": "Which runtime's definition of the table the bytes are read with: the members and the bits of the flags moved between versions (methodtable.h of each).",
+              "oneOf": [
+                {
+                  "const": "framework",
+                  "description": ".NET Framework 4: as .NET Core 1.0, which took it from .NET Framework 4.6, with remoting and COM interop."
+                },
+                {
+                  "const": "core1",
+                  "description": ".NET Core 1.0 and 1.1."
+                },
+                {
+                  "const": "core20",
+                  "description": ".NET Core 2.0."
+                },
+                {
+                  "const": "core21",
+                  "description": ".NET Core 2.1 and 2.2."
+                },
+                {
+                  "const": "core3",
+                  "description": ".NET Core 3.0 and 3.1."
+                },
+                {
+                  "const": "net5",
+                  "description": ".NET 5."
+                },
+                {
+                  "const": "net6",
+                  "description": ".NET 6."
+                },
+                {
+                  "const": "net7",
+                  "description": ".NET 7."
+                },
+                {
+                  "const": "net8",
+                  "description": ".NET 8."
+                },
+                {
+                  "const": "net9",
+                  "description": ".NET 9: the flags and the token in one word, no optional slots, the statics found from other data."
+                },
+                {
+                  "const": "net10",
+                  "description": ".NET 10."
+                },
+                {
+                  "const": "net11",
+                  "description": ".NET 11 and later: as .NET 10, with the category of enums renamed enum_flag_Category_Primitive."
+                }
+              ],
+              "x-dumpminer-open": true
+            },
+            "formatKnown": {
+              "description": "Whether Format is the runtime's own; false when the dump does not tell the runtime's version, and the latest format was taken.",
+              "type": "boolean"
+            },
+            "category": {
+              "description": "What the flags say the type is: the bits the runtime tests to tell a class from a struct, an array or an interface.",
+              "oneOf": [
+                {
+                  "const": "class",
+                  "description": "0000: a class, a delegate or a string."
+                },
+                {
+                  "const": "marshal-by-ref",
+                  "description": "0010: a class that derives from MarshalByRefObject (.NET Framework)."
+                },
+                {
+                  "const": "contextful",
+                  "description": "0011: a class that derives from ContextBoundObject (.NET Framework)."
+                },
+                {
+                  "const": "value-type",
+                  "description": "0100: a struct."
+                },
+                {
+                  "const": "nullable",
+                  "description": "0101: Nullable<T>, a struct the runtime boxes as its value or as null."
+                },
+                {
+                  "const": "primitive-value-type",
+                  "description": "0110: an enum, or a primitive such as IntPtr the runtime treats as one."
+                },
+                {
+                  "const": "true-primitive",
+                  "description": "0111: a primitive: a number, a bool or a char."
+                },
+                {
+                  "const": "array",
+                  "description": "1000: an array with several dimensions, or one with a lower bound other than 0."
+                },
+                {
+                  "const": "single-dimension-array",
+                  "description": "1010: an array of one dimension from 0, as T[]."
+                },
+                {
+                  "const": "interface",
+                  "description": "1100: an interface."
+                },
+                {
+                  "const": "transparent-proxy",
+                  "description": "1110: the transparent proxy of remoting (.NET Framework)."
+                },
+                {
+                  "const": "async-pin",
+                  "description": "1111: the async pin of overlapped I/O (.NET Framework, .NET Core before 3.0)."
+                },
+                {
+                  "const": "other",
+                  "description": "A value of the category bits the runtime does not use."
+                }
+              ],
+              "x-dumpminer-open": true
+            },
+            "parts": {
+              "description": "The parts in address order, from the first of the garbage collector's descriptor, when the type has one, to the end of the fixed part. The bytes after it, which hold the virtual method slots and optional members, are not parts.",
+              "type": "array",
+              "items": {
+                "description": "One part of a method table's bytes.",
+                "type": "object",
+                "properties": {
+                  "offset": {
+                    "description": "Where it starts, in bytes from the table's address; negative for the garbage collector's descriptor.",
+                    "type": "integer"
+                  },
+                  "size": {
+                    "description": "How many bytes it takes.",
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "description": "What the bytes hold.",
+                    "oneOf": [
+                      {
+                        "const": "gc-series-size",
+                        "description": "The size of a series of the garbage collector's descriptor, less the object's size: negative."
+                      },
+                      {
+                        "const": "gc-series-offset",
+                        "description": "Where a series starts, in bytes from the object's address."
+                      },
+                      {
+                        "const": "gc-repeating-run",
+                        "description": "A run of the repeating series of an array of structs: a half-pointer count of references, then a half-pointer number of bytes to skip."
+                      },
+                      {
+                        "const": "gc-series-count",
+                        "description": "The number of series of the descriptor, right in front of the table; negative when they repeat for each element."
+                      },
+                      {
+                        "const": "flags",
+                        "description": "The flags; their low 16 bits are the component size when the type has one."
+                      },
+                      {
+                        "const": "base-size",
+                        "description": "The size of a new object of the type, header slot included, before any element."
+                      },
+                      {
+                        "const": "flags2",
+                        "description": "More flags, which say among others which optional members the table has."
+                      },
+                      {
+                        "const": "token",
+                        "description": "The row of the type's definition in its module's metadata: its token's low bits."
+                      },
+                      {
+                        "const": "flags2-and-token",
+                        "description": "Before .NET 9, the 16 bits of Flags2 and of Token are apart; from .NET 9, one word holds both: the flags in its low 8 bits, the row above."
+                      },
+                      {
+                        "const": "virtual-count",
+                        "description": "The number of virtual methods, its base types' included: the slots of its virtual method table."
+                      },
+                      {
+                        "const": "interface-count",
+                        "description": "The number of interfaces in its interface map."
+                      },
+                      {
+                        "const": "parent",
+                        "description": "The method table of its base type."
+                      },
+                      {
+                        "const": "module",
+                        "description": "The module that loaded the type."
+                      },
+                      {
+                        "const": "writeable-data",
+                        "description": "Before .NET 9: the data the runtime changes after it loads the type, such as its load state and its RuntimeType object."
+                      },
+                      {
+                        "const": "auxiliary-data",
+                        "description": "From .NET 9: the data the runtime changes after it loads the type, such as whether its class constructor ran."
+                      },
+                      {
+                        "const": "class-or-canonical",
+                        "description": "The type's EEClass, its data the runtime rarely reads, or, with the lowest bit set, the canonical method table that holds it."
+                      },
+                      {
+                        "const": "element-type",
+                        "description": "For an array, the type handle of its elements."
+                      },
+                      {
+                        "const": "per-instance-info",
+                        "description": "For a generic instantiation, the pointer to its dictionaries, which hold its type arguments."
+                      },
+                      {
+                        "const": "interface-map",
+                        "description": "The pointer to the interface map."
+                      },
+                      {
+                        "const": "optional-member",
+                        "description": "Before .NET 9, a slot that holds the first optional member that has none of its own: the dispatch map, the non-virtual slots or a module."
+                      },
+                      {
+                        "const": "unused",
+                        "description": "A slot the type does not use."
+                      },
+                      {
+                        "const": "nullable-value",
+                        "description": "From .NET 10, for Nullable<T>: in the interface map's place, the size and the offset of its value field."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "member": {
+                    "description": "The member's name in the runtime's source, such as m_dwFlags; for a part of the descriptor, the descriptor's own.",
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "The number the bytes hold, read lowest byte first, in hexadecimal; null when the dump lacks them.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "bits": {
+                    "description": "For a word of flags, or of numbers packed in bits, its bits in runs, from the highest; null for other parts.",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "description": "A run of a word's bits, from its highest bit to its lowest, and the number it holds.",
+                      "type": "object",
+                      "properties": {
+                        "high": {
+                          "description": "The highest bit, from 0 for the lowest of the word.",
+                          "type": "integer"
+                        },
+                        "low": {
+                          "description": "The lowest bit.",
+                          "type": "integer"
+                        },
+                        "meaning": {
+                          "description": "What the bits hold.",
+                          "oneOf": [
+                            {
+                              "const": "unused",
+                              "description": "Bits the runtime does not use."
+                            },
+                            {
+                              "const": "component-size",
+                              "description": "The size of each element of an array, or of each character of a string: the low 16 bits when HasComponentSize is set."
+                            },
+                            {
+                              "const": "has-component-size",
+                              "description": "Set for arrays and strings: their size varies, base size plus length times component size."
+                            },
+                            {
+                              "const": "com-object",
+                              "description": "Whether a com object."
+                            },
+                            {
+                              "const": "contains-generic-variables",
+                              "description": "Whether a generic definition, or a type that uses one of its type parameters: it has no instances."
+                            },
+                            {
+                              "const": "collectible",
+                              "description": "Whether its assembly can be unloaded."
+                            },
+                            {
+                              "const": "critical-finalizer",
+                              "description": "Whether a finalizer that must run, as for a CriticalFinalizerObject."
+                            },
+                            {
+                              "const": "com-interop-data",
+                              "description": "Whether the runtime gives it optional data for COM interop (before .NET 5, on Windows)."
+                            },
+                            {
+                              "const": "type-equivalence",
+                              "description": "Whether a type that a COM type can be equivalent to."
+                            },
+                            {
+                              "const": "contains-pointers",
+                              "description": "Whether its objects hold references the garbage collector follows: the descriptor in front of the table says where."
+                            },
+                            {
+                              "const": "indirect-parent",
+                              "description": "Before .NET 7, whether the parent pointer points to a cell that holds the parent's address."
+                            },
+                            {
+                              "const": "castable",
+                              "description": "Whether it implements ICastable (before .NET 10)."
+                            },
+                            {
+                              "const": "dynamic-interface-castable",
+                              "description": "Whether it implements IDynamicInterfaceCastable."
+                            },
+                            {
+                              "const": "tracked-reference-with-finalizer",
+                              "description": "Whether a type that the GC tracks for a tracked reference with a finalizer (COM interop with Objective-C)."
+                            },
+                            {
+                              "const": "marshalable-or-guid-info",
+                              "description": "For a type that is not an interface, whether P/Invoke can marshal it; for an interface, whether it has COM GUID data (before .NET 5)."
+                            },
+                            {
+                              "const": "requires-align8",
+                              "description": "Whether objects of the type need 8-byte alignment (32-bit ARM)."
+                            },
+                            {
+                              "const": "finalizer",
+                              "description": "Whether its objects must be finalized."
+                            },
+                            {
+                              "const": "category",
+                              "description": "The category: class, struct, its kinds, array or interface, as MethodTableCategory names it."
+                            },
+                            {
+                              "const": "generics",
+                              "description": "For a generic type, whether it is the definition, an instantiation over its exact type arguments or one shared by reference types."
+                            },
+                            {
+                              "const": "statics",
+                              "description": "How the runtime stores its statics (before .NET 9)."
+                            },
+                            {
+                              "const": "not-in-preferred-module",
+                              "description": "Whether the type is outside the module NGen preferred for it (before .NET 9)."
+                            },
+                            {
+                              "const": "context-static",
+                              "description": "Whether it has a thread-static field the runtime keeps per context (.NET Framework)."
+                            },
+                            {
+                              "const": "remoting-data",
+                              "description": "Whether it has optional data for remoting serialization (before .NET Core 3.0)."
+                            },
+                            {
+                              "const": "variance",
+                              "description": "Whether a generic instantiation with a covariant or contravariant type parameter."
+                            },
+                            {
+                              "const": "default-constructor",
+                              "description": "Whether it has a constructor without parameters."
+                            },
+                            {
+                              "const": "precise-class-constructor",
+                              "description": "Whether its class constructor runs when the type is first used, not at a time the runtime picks (no beforefieldinit)."
+                            },
+                            {
+                              "const": "homogeneous-float-aggregate",
+                              "description": "On ARM, whether a struct of up to four floating-point fields of one type, passed in floating-point registers."
+                            },
+                            {
+                              "const": "register-passed-struct",
+                              "description": "On x64 Linux and macOS, whether a struct passed in registers."
+                            },
+                            {
+                              "const": "by-ref-like",
+                              "description": "Whether a ref struct, which can live only on the stack."
+                            },
+                            {
+                              "const": "boxed-statics",
+                              "description": "Whether a static field of a struct type, which the runtime keeps in a box."
+                            },
+                            {
+                              "const": "boxed-thread-statics",
+                              "description": "Whether a thread-static field of a struct type, which the runtime keeps in a box."
+                            },
+                            {
+                              "const": "per-instance-info",
+                              "description": "Whether it has dictionaries of generic arguments."
+                            },
+                            {
+                              "const": "interface-map",
+                              "description": "Whether it has an interface map (before .NET 9)."
+                            },
+                            {
+                              "const": "dispatch-map",
+                              "description": "Whether it has a dispatch map, which says which method implements each interface method."
+                            },
+                            {
+                              "const": "non-virtual-slots",
+                              "description": "Whether it has slots for methods that are not virtual (before .NET 9)."
+                            },
+                            {
+                              "const": "module-override",
+                              "description": "Whether another module than the loader module defines it (before .NET 9)."
+                            },
+                            {
+                              "const": "zapped",
+                              "description": "Whether NGen precompiled the table into an image (before .NET 7)."
+                            },
+                            {
+                              "const": "pre-restored",
+                              "description": "Whether a precompiled table needs no restore (before .NET 7)."
+                            },
+                            {
+                              "const": "module-dependencies",
+                              "description": "Whether its module depends on other modules for it."
+                            },
+                            {
+                              "const": "no-security-properties",
+                              "description": "Whether it has no security properties (.NET Framework, .NET Core 1.x and 2.0)."
+                            },
+                            {
+                              "const": "dispatch-token-fat",
+                              "description": "Whether it dispatches interface calls through wide tokens (before .NET 7)."
+                            },
+                            {
+                              "const": "class-constructor",
+                              "description": "Whether it has a class constructor, a static constructor."
+                            },
+                            {
+                              "const": "ccw-template",
+                              "description": "Whether it has a COM callable wrapper template (before .NET 5)."
+                            },
+                            {
+                              "const": "single-non-virtual-slot",
+                              "description": "Whether it has one slot for methods that are not virtual (before .NET 9)."
+                            },
+                            {
+                              "const": "equivalent-or-forwarded-structs",
+                              "description": "Whether its methods' signatures have type-equivalent or forwarded structs (before .NET 8)."
+                            },
+                            {
+                              "const": "intrinsic-type",
+                              "description": "Whether a type the JIT compiler knows, such as a vector type."
+                            },
+                            {
+                              "const": "virtual-static-methods",
+                              "description": "Whether an interface with static virtual methods."
+                            },
+                            {
+                              "const": "dynamic-statics",
+                              "description": "Whether its statics are allocated when it loads, as for a generic instantiation (from .NET 9)."
+                            },
+                            {
+                              "const": "token",
+                              "description": "From .NET 9: the row of the type's definition in its module's metadata."
+                            },
+                            {
+                              "const": "nullable-value-size",
+                              "description": "From .NET 10, for Nullable<T>: the size of its value field."
+                            },
+                            {
+                              "const": "nullable-value-offset",
+                              "description": "From .NET 10, for Nullable<T>: the offset of its value field in the struct, after its hasValue field."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        },
+                        "name": {
+                          "description": "The runtime's name of the flag or field, such as enum_flag_HasFinalizer; null for unused bits.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "value": {
+                          "description": "The number the bits hold.",
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "high",
+                        "low",
+                        "meaning",
+                        "name",
+                        "value"
+                      ]
+                    }
+                  },
+                  "target": {
+                    "description": "For a pointer, the address it leads to: the value with the tag bits the runtime sets cleared, or, for an indirect parent, the address read from the cell it points to. Null when it leads nowhere, or the value is the address.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "targetName": {
+                    "description": "What the pointer leads to: a type's name, a module's file name; null when DumpMiner does not tell.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "offset",
+                  "size",
+                  "kind",
+                  "member",
+                  "value",
+                  "bits",
+                  "target",
+                  "targetName"
+                ]
+              }
+            },
+            "bytes": {
+              "description": "The bytes of the parts as the dump holds them, from the first part's offset, as two hexadecimal digits each; null when the dump lacks them.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "gcDescriptor": {
+              "description": "The garbage collector's descriptor of where the type's objects hold references; null when they hold none.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "repeats": {
+                  "description": "Whether the series repeat for each element of an array of structs: the descriptor then says, for one element, how many references follow each other and how many bytes to skip after them.",
+                  "type": "boolean"
+                },
+                "series": {
+                  "description": "The series, in the order the garbage collector reads them: from the one stored highest.",
+                  "type": "array",
+                  "items": {
+                    "description": "A run of reference slots that the garbage collector reads.",
+                    "type": "object",
+                    "properties": {
+                      "offset": {
+                        "description": "Where the run starts, from the object's address; for repeating series, the offset of the first element's first run.",
+                        "type": "integer"
+                      },
+                      "size": {
+                        "description": "How many bytes the run covers in an object of the base size; for an array, the elements of a length the garbage collector adds by the object's size: null then. For repeating series, the bytes of references in each element.",
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "stored": {
+                        "description": "The number the descriptor stores for the run: the run's size less the object's size, which is negative, or, for repeating series, the count of references.",
+                        "type": "integer"
+                      },
+                      "skip": {
+                        "description": "For repeating series, the bytes after the run to the next run; null otherwise.",
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "offset",
+                      "size",
+                      "stored",
+                      "skip"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "repeats",
+                "series"
+              ]
+            }
+          },
+          "required": [
+            "pointerSize",
+            "format",
+            "formatKnown",
+            "category",
+            "parts",
+            "bytes",
+            "gcDescriptor"
+          ]
+        },
+        "struct": {
+          "description": "For a struct, how its bytes lie wherever it is stored, from its first byte: in a box after the method table pointer, in an array one copy after another, in a field at the field's offset. Null for a class or an interface, and for a struct the runtime did not lay out, such as a generic definition.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "type": {
+              "description": "The struct's type.",
+              "type": "string"
+            },
+            "methodTable": {
+              "description": "The method table of Type; null when the runtime has not loaded it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "The bytes the struct takes as an array element or as a field: its fields, and the padding after the last one that keeps the fields of the next copy aligned. Null when DumpMiner cannot tell it, as for a struct whose type sets its size or packing in a way the runtime does not record.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "sizeFrom": {
+              "description": "Where Size comes from; null when it is null.",
+              "oneOf": [
+                {
+                  "const": "array-element",
+                  "description": "The component size of an array of the struct, which the runtime keeps in the array type's method table."
+                },
+                {
+                  "const": "fields",
+                  "description": "Its fields: the end of the last one, rounded up to the largest alignment a field needs, as the runtime lays a struct out, with the size and packing its metadata sets; checked against the size the runtime gives a boxed copy."
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-dumpminer-open": true
+            },
+            "parts": {
+              "description": "The parts in offset order, from the struct's first byte: its fields, those of structs it holds flattened as field.inner, and the padding between them, and after the last one up to Size when it is known. Offsets count from the struct's first byte.",
+              "type": "array",
+              "items": {
+                "description": "One part of an object's bytes.",
+                "type": "object",
+                "properties": {
+                  "offset": {
+                    "description": "Where it starts, in bytes from the object's address; negative for the header.",
+                    "type": "integer"
+                  },
+                  "size": {
+                    "description": "How many bytes it takes.",
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "description": "What the bytes hold.",
+                    "oneOf": [
+                      {
+                        "const": "header-padding",
+                        "description": "On 64-bit, the lower half of the pointer-sized slot that holds the header word: unused."
+                      },
+                      {
+                        "const": "header-word",
+                        "description": "The 32-bit header word: the object's lock, hash code or sync block index, and flags."
+                      },
+                      {
+                        "const": "method-table",
+                        "description": "The pointer to the type's method table: where the object's address points."
+                      },
+                      {
+                        "const": "field",
+                        "description": "A field: a value, a reference to another object, or a field of a struct held inline."
+                      },
+                      {
+                        "const": "unlisted-struct",
+                        "description": "A field that holds a struct whose fields are not listed: its size is not known, so the part runs to the next part."
+                      },
+                      {
+                        "const": "padding",
+                        "description": "Bytes no field uses: padding that keeps the next field, or the next object, aligned."
+                      },
+                      {
+                        "const": "array-length",
+                        "description": "An array's length, its number of elements."
+                      },
+                      {
+                        "const": "array-bounds",
+                        "description": "A multidimensional array's length and lower bound of each dimension; Count is the number of dimensions."
+                      },
+                      {
+                        "const": "elements",
+                        "description": "An array's elements, one after another; Count is how many."
+                      },
+                      {
+                        "const": "string-length",
+                        "description": "A string's length, its number of UTF-16 characters."
+                      },
+                      {
+                        "const": "characters",
+                        "description": "A string's UTF-16 characters; Count is how many."
+                      },
+                      {
+                        "const": "terminator",
+                        "description": "The null character the runtime keeps after a string's characters."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "field": {
+                    "description": "For a field, its name, as the object's fields name it; null for other parts.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "count": {
+                    "description": "The number of elements, characters or array dimensions the part holds; null for other parts.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "offset",
+                  "size",
+                  "kind",
+                  "field",
+                  "count"
+                ]
+              }
+            },
+            "fields": {
+              "description": "What each field of Parts holds, by its name.",
+              "type": "array",
+              "items": {
+                "description": "A field of a struct, as Parts names it.",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "description": "Its name, as Name.",
+                    "type": "string"
+                  },
+                  "storedName": {
+                    "description": "Its name as its metadata stores it, as StoredName; null when it is .",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "description": "Its declared type, as Type.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "typeMethodTable": {
+                    "description": "The method table of , as TypeMethodTable.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "description": "What it holds: a value, a reference, or a struct whose fields are not listed.",
+                    "oneOf": [
+                      {
+                        "const": "reference",
+                        "description": "A reference to an object, or null."
+                      },
+                      {
+                        "const": "value",
+                        "description": "A number, Boolean, character, enum, pointer or native integer."
+                      },
+                      {
+                        "const": "struct",
+                        "description": "A struct. An array element of this kind has the struct's fields in Fields, unless its StructNote says why not. A field of this kind is a struct whose fields are not listed, and its StructNote says why; the fields of other structs a field holds are listed in its place, as field.inner."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "structNote": {
+                    "description": "For a struct whose fields are not listed, why; null otherwise.",
+                    "oneOf": [
+                      {
+                        "const": "no-fields",
+                        "description": "The struct's type has no instance fields, as the runtime describes it, such as System.Threading.Tasks.VoidTaskResult: there is nothing to list."
+                      },
+                      {
+                        "const": "too-deep",
+                        "description": "The struct is held in structs 3 levels deep, which is as deep as the fields of structs held inline are listed: a.b.c.d, where a, b and c are structs, lists no fields of d."
+                      },
+                      {
+                        "const": "type-not-described",
+                        "description": "The dump does not describe the struct's type, so where its fields are and what they hold is not known."
+                      },
+                      {
+                        "const": "not-located",
+                        "description": "The runtime does not say where the elements of the array start, so the struct, an element, was not read."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  }
+                },
+                "required": [
+                  "name",
+                  "storedName",
+                  "type",
+                  "typeMethodTable",
+                  "kind",
+                  "structNote"
+                ]
+              }
+            }
+          },
+          "required": [
+            "type",
+            "methodTable",
+            "size",
+            "sizeFrom",
+            "parts",
+            "fields"
+          ]
         }
       },
       "required": [
@@ -847,7 +1674,9 @@
         "slots",
         "interfaces",
         "statics",
-        "threadStatics"
+        "threadStatics",
+        "layout",
+        "struct"
       ]
     },
     "page": {
