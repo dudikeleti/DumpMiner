@@ -366,8 +366,8 @@ public sealed class ObjectReportTests
                 Assert.Equal("System.Threading.Lock", heap.GetObject(lockObject).Type?.Name);
             }
 
-            // Before .NET 11 the sync block's hash code is not described, and the report says so.
-            Assert.Equal(net11, header.HashCodeKnown);
+            // .NET 11 describes the sync block's hash code; on 64-bit .NET 8 to 10 it is read from the sync block's memory.
+            Assert.True(header.HashCodeKnown);
         });
 
         // The lock report finds the same owners by its own means.
