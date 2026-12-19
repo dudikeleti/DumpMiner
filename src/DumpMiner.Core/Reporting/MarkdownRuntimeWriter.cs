@@ -128,6 +128,16 @@ public static class MarkdownRuntimeWriter
 
         WriteStatics("Static fields", type.Statics, writer);
         WriteStatics("Thread-static fields", type.ThreadStatics, writer);
+        if (type.Layout is { } layout)
+        {
+            WriteLayout(layout, writer);
+        }
+
+        if (type.Struct is { } shape)
+        {
+            WriteStruct(shape, writer);
+        }
+
         if (type.Slots is { Count: > 0 } slots)
         {
             writer.WriteLine();
@@ -141,6 +151,87 @@ public static class MarkdownRuntimeWriter
             }
         }
     }
+
+    private static void WriteLayout(MethodTableLayout layout, TextWriter writer)
+    {
+        writer.WriteLine();
+        writer.WriteLine("## Method table in memory");
+        writer.WriteLine();
+        writer.WriteLine(string.Create(Invariant, $"Read as {FormatName(layout.Format)} lays it out{(layout.FormatKnown ? string.Empty : ", the latest, since the dump does not tell the runtime's version")}; {layout.PointerSize * 8}-bit. Offsets from the method table's address, where an object's method table pointer points."));
+        writer.WriteLine();
+        writer.WriteLine("| Offset | Bytes | Member | Value | Leads to |");
+        writer.WriteLine("| --- | --- | --- | --- | --- |");
+        foreach (MethodTablePart part in layout.Parts)
+        {
+            string leads = part.TargetName is { } name ? $"{Escape(name)}{(part.Target is { } target ? $" ({target})" : string.Empty)}" : part.Target ?? string.Empty;
+            writer.WriteLine(string.Create(Invariant, $"| {Offset(part.Offset)} | {part.Size} | {part.Member} | {part.Value ?? "not in the dump"} | {leads} |"));
+        }
+
+        foreach (MethodTablePart part in layout.Parts.Where(static p => p.Bits is not null))
+        {
+            writer.WriteLine();
+            writer.WriteLine($"### {part.Member}, bit by bit");
+            writer.WriteLine();
+            writer.WriteLine("| Bits | Value | Name |");
+            writer.WriteLine("| --- | --- | --- |");
+            foreach (MethodTableBits run in part.Bits!)
+            {
+                string bits = run.High == run.Low ? run.High.ToString(Invariant) : string.Create(Invariant, $"{run.High}-{run.Low}");
+                writer.WriteLine(string.Create(Invariant, $"| {bits} | {run.Value} | {run.Name ?? "unused"} |"));
+            }
+        }
+
+        if (layout.GcDescriptor is { } descriptor)
+        {
+            writer.WriteLine();
+            writer.WriteLine(descriptor.Repeats ? "The garbage collector reads, in each element:" : "The garbage collector reads references at:");
+            writer.WriteLine();
+            foreach (GcSeries series in descriptor.Series)
+            {
+                writer.WriteLine(descriptor.Repeats
+                    ? string.Create(Invariant, $"- {series.Stored} at {Offset(series.Offset)}, then {series.Skip} bytes to skip")
+                    : string.Create(Invariant, $"- {Offset(series.Offset)}, {(series.Size is { } size ? $"{size} bytes" : "to the end of the elements")}"));
+            }
+        }
+    }
+
+    private static void WriteStruct(StructShape shape, TextWriter writer)
+    {
+        writer.WriteLine();
+        writer.WriteLine("## As a struct");
+        writer.WriteLine();
+        writer.WriteLine(shape.Size is { } size
+            ? string.Create(Invariant, $"{size:N0} bytes wherever it is stored, from its first field: a box puts them after its method table pointer, an array one copy after another, a field at the field's offset.")
+            : "Its size is not known: the runtime laid it out otherwise than its fields tell. Offsets from its first field.");
+        writer.WriteLine();
+        writer.WriteLine("| Offset | Bytes | Field | Type |");
+        writer.WriteLine("| --- | --- | --- | --- |");
+        foreach (LayoutPart part in shape.Parts)
+        {
+            StructField? field = shape.Fields.FirstOrDefault(f => f.Name == part.Field);
+            string type = part.Kind == LayoutPartKind.Padding ? string.Empty : Escape(field?.Type ?? (field?.Kind == ObjectValueKind.Reference ? "reference" : "unknown"));
+            writer.WriteLine(string.Create(Invariant, $"| {Offset(part.Offset)} | {part.Size} | {(part.Kind == LayoutPartKind.Padding ? "padding" : Escape(part.Field ?? string.Empty))} | {type} |"));
+        }
+    }
+
+    private static string FormatName(MethodTableFormat format) => format switch
+    {
+        MethodTableFormat.Framework => ".NET Framework",
+        MethodTableFormat.Core1 => ".NET Core 1",
+        MethodTableFormat.Core20 => ".NET Core 2.0",
+        MethodTableFormat.Core21 => ".NET Core 2.1",
+        MethodTableFormat.Core3 => ".NET Core 3",
+        MethodTableFormat.Net5 => ".NET 5",
+        MethodTableFormat.Net6 => ".NET 6",
+        MethodTableFormat.Net7 => ".NET 7",
+        MethodTableFormat.Net8 => ".NET 8",
+        MethodTableFormat.Net9 => ".NET 9",
+        MethodTableFormat.Net10 => ".NET 10",
+        MethodTableFormat.Net11 => ".NET 11",
+        _ => "a later runtime",
+    };
+
+    private static string Offset(long offset) => offset < 0 ? string.Create(Invariant, $"-{-offset}") : string.Create(Invariant, $"+{offset}");
 
     private static void WriteStatics(string title, IReadOnlyList<StaticField> fields, TextWriter writer)
     {

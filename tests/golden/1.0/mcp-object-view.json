@@ -156,6 +156,7 @@
       }
     ],
     "bytes": null,
+    "element": null,
     "alignedSize": 48
   },
   "redactions": {

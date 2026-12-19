@@ -7,8 +7,10 @@ import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
 import { useSize } from './HeapParts';
 import { MethodTableLink, ObjectLink, PlaceLink } from './links';
+import { MethodTableMemory } from './MethodTableView';
 import { structWords } from './ObjectView';
 import { codePlace, runtimeTypePlace, threadPlace, typePlace } from './places';
+import { StructPlacements } from './StructLayoutView';
 import { Breakable, Words } from '../report/Breakable';
 
 type RuntimeType = NonNullable<RuntimeReport['type']>;
@@ -206,7 +208,7 @@ export function RuntimeTypeView({ methodTable }: { methodTable: string }) {
                             <p className="mute">Not read: the dump&apos;s runtime could not be opened.</p>
                         </>
                     ) : (
-                        <TypePart type={report.type} notes={report.notes} />
+                        <TypePart type={report.type} notes={report.notes} pointerSize={pointerSizeOf(report)} />
                     )
                 }
             </Answered>
@@ -214,7 +216,10 @@ export function RuntimeTypeView({ methodTable }: { methodTable: string }) {
     );
 }
 
-function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[] }) {
+/** Bytes in a pointer of the dumped process: from the method table's layout, or from the processor's architecture. */
+const pointerSizeOf = (report: RuntimeReport): number => report.type?.layout?.pointerSize ?? (/^(x86|arm)$/i.test(report.dump.architecture) ? 4 : 8);
+
+function TypePart({ type, notes, pointerSize }: { type: RuntimeType; notes: readonly string[]; pointerSize: number }) {
     const expert = useExpert();
     return (
         <>
@@ -329,6 +334,8 @@ function TypePart({ type, notes }: { type: RuntimeType; notes: readonly string[]
                     </>
                 )}
             </dl>
+            <MethodTableMemory key={type.methodTable} type={type} />
+            <StructPlacements type={type} pointerSize={pointerSize} />
             <h3>Interface map</h3>
             {type.interfaces.length === 0 ? (
                 <p className="small mute">It implements no interface.</p>

@@ -41,6 +41,13 @@ public sealed record ObjectLayout
     public required string? Bytes { get; init; }
 
     /// <summary>
+    /// For an array of structs, how each element's bytes lie, from the element's first byte: as the struct's lie wherever
+    /// it is stored, with no header and no method table pointer of its own. Null for any other object, and when the
+    /// elements' fields do not fit the array's component size.
+    /// </summary>
+    public required StructShape? Element { get; init; }
+
+    /// <summary>
     /// Bytes the object takes on the heap: its size rounded up to the heap's alignment, a pointer's size on the small
     /// object heap and 8 bytes on the large and pinned object heaps. The next object, or free space, starts this many
     /// bytes after the header slot; only an array's or a string's size can need the rounding.
@@ -139,9 +146,10 @@ internal static class ObjectLayouts
 {
     /// <summary>
     /// The layout of <paramref name="obj"/>; <paramref name="fields"/> and <paramref name="sizes"/> are its fields as
-    /// <see cref="ObjectReader.Fields"/> lists them and their sizes.
+    /// <see cref="ObjectReader.Fields"/> lists them and their sizes; <paramref name="element"/> the shape of an array's
+    /// struct elements.
     /// </summary>
-    public static ObjectLayout Read(ClrRuntime runtime, ClrObject obj, ClrType type, IReadOnlyList<ObjectField>? fields, IReadOnlyList<int>? sizes)
+    public static ObjectLayout Read(ClrRuntime runtime, ClrObject obj, ClrType type, IReadOnlyList<ObjectField>? fields, IReadOnlyList<int>? sizes, StructShape? element)
     {
         IDataReader memory = runtime.DataTarget.DataReader;
         int pointer = memory.PointerSize;
@@ -168,6 +176,7 @@ internal static class ObjectLayouts
             HeaderWord = ObjectHeaders.HeaderWordLayoutOf(runtime.ClrInfo),
             Parts = parts,
             Bytes = Bytes(memory, obj.Address - (ulong)pointer, (int)Math.Min(end + pointer, ObjectLayout.MaxBytes)),
+            Element = element,
             AlignedSize = Aligned(checked((long)obj.Size), Alignment(pointer, runtime.Heap.GetSegmentByAddress(obj.Address)?.Kind)),
         };
     }

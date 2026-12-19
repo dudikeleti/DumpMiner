@@ -150,7 +150,7 @@ public sealed class ObjectReportTests
 
             List<int> sizes = [];
             List<ObjectField> fields = reader.Fields(type, obj.Address, interior: false, sizes);
-            AssertCovers(ObjectLayouts.Read(session.Runtime, obj, type, fields, sizes), obj, pointerSize);
+            AssertCovers(ObjectLayouts.Read(session.Runtime, obj, type, fields, sizes, element: null), obj, pointerSize);
             foreach (ClrInstanceField field in type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is { IsEnum: false } fieldType && IsGenericDefinition(fieldType)))
             {
                 string name = HeapGraph.FieldName(field.Name);

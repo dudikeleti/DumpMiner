@@ -787,7 +787,9 @@ test.describe('the explorer', () => {
         await expect(bits).toHaveCount(32);
         await bits.and(page.getByRole('option', { name: /^Bit 27: 1,/ })).click();
         const said = detail.locator('.bit-detail');
-        await expect(said).toContainText('Bit 27 is 1; its mask is 0x08000000. It is bit 3 of the byte at −1, 0x08 = 00001000, as 27 = 8 × 3 + 3.');
+        await expect(said).toContainText(
+            'Bit 27 is 1; its mask is 0x08000000. It is bit 3 of byte 3 counted from the number’s lowest, the byte at −1, 0x08 = 00001000, as 27 = 8 × 3 + 3.',
+        );
         await expect(said).toContainText('Holds a hash code or a sync block index: yes.');
         await expect(view.locator('.layout-byte.marked')).toHaveCount(1);
         await expect(view.locator('.layout-byte').nth(7)).toHaveClass(/\bmarked\b/);
@@ -880,6 +882,18 @@ test.describe('the explorer', () => {
         await expect(detail.getByRole('button', { name: 'Next element' })).toBeDisabled();
         await expectReadsWell(page, 'an array of two dimensions in the memory layout');
         await expectKeyboardReachesEverything(page);
+
+        // A Point[] {(1, 2), (3, 4)}: element [1]'s fields, from the array's address.
+        await open(field('Points'));
+        await view
+            .locator('.layout-byte')
+            .nth(8 + 16 + 8 + 5)
+            .click();
+        await expect(detail.getByRole('heading', { level: 5 })).toHaveText('Element [1]');
+        const pointFields = detail.getByRole('table', { name: /^Its fields in offset order/ }).getByRole('row');
+        await expect(pointFields.nth(1)).toContainText('+24');
+        await expect(pointFields.nth(2)).toContainText('+28');
+        await expectReadsWell(page, "a struct array's element in the memory layout", ['light']);
 
         // "a😀b": four code units, the emoji a surrogate pair.
         await open(field('Smile'));

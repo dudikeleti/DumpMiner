@@ -827,7 +827,12 @@ describe('HeapView', () => {
         expect(expert).toContain("Read through the runtime's data access library, as SOS reads it.");
         expect(expert).toContain('In Monitor.WaitHash codeSyncBlock');
         expect(expert).toContain('thread 6482123740x55d0c1a42178');
-        expect(expert).toContain('0x55d0c1a4211810x55d0c19e7a400x189f0x7f3a2c01f3d0none');
+        // The holder's Thread object and OS thread ID under it, as SOS's owning thread info; then SyncBlock and MonitorHeld.
+        expect(expert).toContain('Held by thread (managed ID), its Thread object and OS thread ID');
+        expect(expert).toContain('Times entered (SOS Recursion)');
+        expect(expert).toContain('MonitorHeld as SOS prints it: 1 while a thread holds the lock, plus 2 for each thread waiting to take it.');
+        expect(expert).toContain('OrderBook40x55d0c19e7a40OS 0x189f21none');
+        expect(expert).toContain('0x55d0c1a4211810x7f3a2c01f3d0none');
         expect(expert).toContain('syncblk -all');
     });
 
@@ -1101,12 +1106,15 @@ describe('HeapView', () => {
         expect(text).toContain('Holds a hash code or a sync block index: yes.');
         expect(text).toContain('It is a hash code: no.');
         expect(text).toContain('Sync block index: 3, the object’s entry in the sync block table, below.');
-        expect(text).toContain('Bits from the highest, as .NET 7.0.11, 8.0 and later lays them out');
+        expect(text).toContain('Bits from the highest, laid out as in .NET 7.0.11, 8.0 and later');
         // A run of more than 8 bits is given in hexadecimal: the strip above shows its bits.
         expect(text).toContain('25–00x3Sync block index: 3,');
         expect(markup).toContain('aria-label="binary 0"');
         // The sync block that the index leads to, field by field.
+        // What the word holds, in a sentence; what the entry holds that the header word could not; why objects get one, on request.
+        expect(text).toContain('This one holds the index of the object’s sync block, 3, which keeps its lock, its hash code and any interop data.');
         expect(text).toContain('Sync block 3The header word holds only this index and its flag bits.');
+        expect(text).toContain('Here it holds threads waiting to take its lock.When the runtime gives an object a sync block');
         expect(text).toContain('Lockheld by thread 7Waiting to take it2 threads');
         expect(text).not.toContain('Entry 3 in the sync block table');
         expect(text).not.toContain('BIT_SBLK');
@@ -1173,6 +1181,7 @@ describe('HeapView', () => {
                     '0000000001000000' +
                     '020000000a000000' +
                     '0b0000000c000000',
+                element: null,
                 alignedSize: 64,
             },
         };
@@ -1227,6 +1236,7 @@ describe('HeapView', () => {
                     { offset: 22, size: 2, kind: 'padding', field: null, count: null },
                 ],
                 bytes: '0000000000000000' + '60f46c524b7f0000' + '04000000' + '61003dd800de6200' + '0000' + '0000',
+                element: null,
                 alignedSize: 32,
             },
         };
@@ -1242,6 +1252,134 @@ describe('HeapView', () => {
         );
         expect(strings.text(<HeapView place={{ ...stringPlace, at: 12 }} />)).toContain('Character [0] U+0061 “a”');
         expect(strings.text(<HeapView place={{ ...stringPlace, at: 22 }} />)).toContain('Unused: the smallest object the heap holds is 24 bytes');
+    });
+
+    it("places the fields of a struct array's chosen element, from the array's address", async () => {
+        const field = (name: string, offset: number, value: string) => ({
+            name,
+            storedName: null,
+            declaringType: null,
+            type: 'System.Int32',
+            typeMethodTable: '0x7fad740374e8',
+            offset,
+            token: null,
+            kind: 'value',
+            structNote: null,
+            value,
+            enumMember: null,
+            address: null,
+            objectType: null,
+        });
+        const point = (index: number, x: string, y: string) => ({
+            index,
+            kind: 'struct',
+            value: null,
+            enumMember: null,
+            address: `0x${(0x7fa0d9c19600 + index * 8).toString(16)}`,
+            objectType: null,
+            fields: [field('X', 0, x), field('Y', 4, y)],
+            structNote: null,
+        });
+        // A Point[] {(1, 2), (3, 4)} of a .NET 10 dump: two 8-byte elements, each only X and Y.
+        const points = {
+            ...goldenObject,
+            target: { address: '0x7fa0d9c195f0', type: 'Shapes.Point[]', size: 40, generation: 'gen0' },
+            header: { ...goldenObject.header, value: '0x00000000', content: 'none', syncBlockIndex: null, monitor: null, syncBlock: null },
+            fields: null,
+            structs: null,
+            text: null,
+            elements: {
+                total: 2,
+                skip: 0,
+                elementType: 'Shapes.Point',
+                elementMethodTable: '0x7fad7477dbf0',
+                truncated: false,
+                items: [point(0, '1', '2'), point(1, '3', '4')],
+            },
+            layout: {
+                pointerSize: 8,
+                boxed: false,
+                headerWord: 'wide',
+                parts: [
+                    { offset: -8, size: 4, kind: 'header-padding', field: null, count: null },
+                    { offset: -4, size: 4, kind: 'header-word', field: null, count: null },
+                    { offset: 0, size: 8, kind: 'method-table', field: null, count: null },
+                    { offset: 8, size: 4, kind: 'array-length', field: null, count: null },
+                    { offset: 12, size: 4, kind: 'padding', field: null, count: null },
+                    { offset: 16, size: 16, kind: 'elements', field: null, count: 2 },
+                ],
+                bytes: '0000000000000000a0dc7774ad7f0000020000000000000001000000020000000300000004000000',
+                element: {
+                    type: 'Shapes.Point',
+                    methodTable: '0x7fad7477dbf0',
+                    size: 8,
+                    sizeFrom: 'array-element',
+                    parts: [
+                        { offset: 0, size: 4, kind: 'field', field: 'X', count: null },
+                        { offset: 4, size: 4, kind: 'field', field: 'Y', count: null },
+                    ],
+                    fields: ['X', 'Y'].map((name) => ({
+                        name,
+                        storedName: null,
+                        type: 'System.Int32',
+                        typeMethodTable: '0x7fad740374e8',
+                        kind: 'value',
+                        structNote: null,
+                    })),
+                },
+                alignedSize: 40,
+            },
+        };
+        const { text } = await explorer([ask.object('0x7fa0d9c195f0')], { ...GOLDEN, object: points });
+        const place = { kind: 'object', address: '0x7fa0d9c195f0', elementOffset: 0, layout: true } as const;
+        // The second element, chosen by a byte of its Y: its fields at +24 and +28 from the array's address.
+        const second = text(<HeapView place={{ ...place, at: 29 }} />);
+        expect(second).toContain(
+            '2 elements of 8 bytes, one after another with nothing between them. Press an element in the map, or step through them below.',
+        );
+        expect(second).toContain('Element [1]');
+        expect(second).toContain('Each element is a Point of 8 bytes: only its fields, no header word and no method table pointer');
+        expect(second).toContain('In element [1], from the array’s address');
+        expect(second).toMatch(/X\s*int\s*4\s*\+0\s*\+24/);
+        expect(second).toMatch(/Y\s*int\s*4\s*\+4\s*\+28/);
+        expect(second).not.toContain('Each holds a struct');
+        setExpert(true);
+        expect(text(<HeapView place={{ ...place, at: 29 }} />)).toContain('dumpvc 0x7fad7477dbf0 0x7fa0d9c19608');
+        setExpert(false);
+    });
+
+    it('names a thin lock in a sentence and, in Expert, the SOS commands that read it and what dumpobj misreads', async () => {
+        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, layout: true } as const;
+        const thin = structuredClone(goldenObject) as unknown as ObjectReport;
+        if (thin.header === null || thin.layout === null) {
+            throw new Error('The golden object report changed: it has no header or layout.');
+        }
+        Object.assign(thin.header, {
+            value: '0x00020004',
+            content: 'thin-lock',
+            syncBlock: null,
+            syncBlockIndex: null,
+            hashCode: null,
+            hashCodeKnown: true,
+            monitor: { ownerThreadId: 4, owner: null, acquisitions: 3, lock: null },
+        });
+        thin.layout.bytes = `0000000004000200${thin.layout.bytes?.slice(16) ?? ''}`;
+        const { text } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object: thin });
+        const plain = text(<HeapView place={place} />);
+        expect(plain).toContain(
+            'This one holds a thin lock: managed thread 4 holds the object’s lock, entered 3 times, with no sync block, so SOS syncblk does not list it.',
+        );
+        expect(plain).toContain('Lock recursion level, the entries beyond the first: 2, so the thread entered it 3 times.');
+        expect(plain).not.toContain('dumpobj');
+        setExpert(true);
+        const expert = text(<HeapView place={place} />);
+        expect(expert).toContain('SOS dumpobj reads bits 15–10 here, as runtimes before .NET 7.0.11 lay them out, so its Recursive is wrong for this dump.');
+        expect(expert).toContain('dumpobj 0x7f3a29c0b088');
+        expect(expert).toContain('dumpheap -thinlock');
+        // Bits that hold no number get no shift, and unused ones no name.
+        expect(expert).toContain('Unusedno name0x07C00000');
+        expect(expert).toContain('SBLK_MASK_LOCK_RECLEVEL0x003F0000, >> 16');
+        setExpert(false);
     });
 
     it("reads a field's bytes as a number, a string's note of its characters on .NET Framework, and a header that names another object's sync block", async () => {
@@ -1283,7 +1421,7 @@ describe('HeapView', () => {
         Object.assign(framework.layout, { headerWord: 'narrow-with-app-domain', bytes: `0000000000000080${framework.layout.bytes?.slice(16) ?? ''}` });
         const strings = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object: framework });
         const shown = strings.text(<HeapView place={place} />);
-        expect(shown).toContain('Bits from the highest, as .NET Framework and .NET Core up to 2.2 lays them out for a string');
+        expect(shown).toContain('Bits from the highest, laid out for a string as in .NET Framework and .NET Core up to 2.2');
         expect(shown).toContain(
             'What the runtime found in the string’s characters: only characters below 0x80, none that sorts specially, so a culture-aware comparison may compare it ordinally.',
         );
@@ -1519,7 +1657,7 @@ describe('HeapView', () => {
         expect(expert).toContain(
             'Lockheld by thread 7Waiting to take it2 threadsIn Monitor.Wait, waiting for a PulsenoneHash codenoneSystem.Threading.Lock0x7f3a29c0b0e0, which .NET 11 makes',
         );
-        expect(expert).toContain('COM interopnoneSyncBlock0x5581e2c04a10MonitorHeld1Owner Thread object0x5581e2b9c7b0Entry 3 in the sync block table');
+        expect(expert).toContain('COM interopnoneSyncBlock0x5581e2c04a10MonitorHeld1Owner Thread object0x5581e2b9c7b0Owner OS thread ID0x');
         expect(expert).toContain('dumpmt -md 0x7f3a3a206e18');
         expect(expert).toContain('syncblk 3');
         expect(expert).toContain('_buffer0x8');
