@@ -8,8 +8,35 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- The memory layout teaches the object header word: a number's bytes are shown
+  as memory holds them and turned around as the number reads (little-endian);
+  each of the header word's 32 bits can be chosen, which marks its byte and its
+  row and gives its mask; and a sync block index leads to its entry, as SOS
+  `syncblk` reads it: holder and recursion, the threads waiting to take the lock
+  and those in `Monitor.Wait`, the hash code, the `System.Threading.Lock` and
+  interop data. The expert view gives the names, masks and shifts of
+  `syncblk.h`.
+- `object` reports the sync block entry an object's header names
+  (`header.syncBlock`) and, for a string on .NET Framework or .NET Core up to
+  3.1, what the runtime noted of its characters (`header.stringChars`).
+  `sync-blocks` lists the threads in `Monitor.Wait` on each object and its hash
+  code.
+
 ### Fixed
 
+- The threads in `Monitor.Wait` on an object: the runtime's data access
+  library, which SOS reads, counts 1,000 whenever one waits up to .NET 10 and 0
+  on .NET 11. DumpMiner now reads the sync block's own list, and on 64-bit .NET 8
+  to 10 the hash code an object's sync block holds.
+- A thin lock in a header word of .NET 7.0.0 to 7.0.10 or a .NET 8 preview was
+  read with the layout of .NET 7.0.11 and later, which named the wrong owner
+  thread. The header words of .NET Core 1.0 to 2.2 now show their app domain
+  index, as those of .NET Framework do.
+- A string on .NET Framework or .NET Core up to 3.1 was said to have had
+  `GC.SuppressFinalize` called on it when the runtime had only noted its
+  characters in the same bit.
 - On Windows, package managers such as winget uninstall the app without opening
   the uninstall wizard: the installer now writes the silent uninstall command
   (`QuietUninstallString`) next to the one that opens the wizard.

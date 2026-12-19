@@ -52,6 +52,8 @@ export function PulsedWords({ entry }: { entry: SyncBlock }): ReactNode {
 }
 
 /** Where an entry is in the table's own view, which lists it first. */
+// Only the data access library lists every entry, free ones too, so that entry N is the Nth row; it alone reports a
+// sync block's address.
 const tablePlace = (index: number) => ({ tab: 'heap', heap: { kind: 'sync-blocks', skip: index - 1 } }) as const;
 
 /**
@@ -59,7 +61,19 @@ const tablePlace = (index: number) => ({ tab: 'heap', heap: { kind: 'sync-blocks
  * to take it and who waits in Monitor.Wait, its hash code, its System.Threading.Lock and its interop data. When the
  * entry is free or belongs to another object, the header word is damaged, and the entry says so first.
  */
-export function SyncBlockEntryView({ entry, object, waiters }: { entry: SyncBlock; object: string; waiters?: readonly number[] }) {
+export function SyncBlockEntryView({
+    entry,
+    object,
+    waiters,
+    level = 5,
+}: {
+    entry: SyncBlock;
+    object: string;
+    waiters?: readonly number[];
+    /** The level of its heading, one below the heading of the section it is in. */
+    level?: 4 | 5;
+}) {
+    const Heading = level === 4 ? 'h4' : 'h5';
     const expert = useExpert();
     const own = !entry.free && entry.target?.address === object;
     const pulsed = entry.pulsable !== null && entry.pulsable > 0;
@@ -70,12 +84,14 @@ export function SyncBlockEntryView({ entry, object, waiters }: { entry: SyncBloc
             : '';
     return (
         <section className="sync-block" aria-labelledby={`sync-block-${String(entry.index)}`}>
-            <h5 id={`sync-block-${String(entry.index)}`}>Sync block {entry.index}</h5>
+            <Heading id={`sync-block-${String(entry.index)}`}>Sync block {entry.index}</Heading>
             {own ? (
                 <p className="small">
-                    The header word holds only this index. The runtime keeps the rest in entry {entry.index} of its sync block table: it moves an object’s lock,
-                    hash code and interop data there once the header cannot hold what they need, as when a thread has to wait for the lock, a thread calls
-                    Monitor.Wait, or the object has both a hash code and a lock.
+                    The header word holds only this index and its flag bits. Entry {entry.index} of the runtime’s sync block table points to the object’s sync
+                    block, which holds its lock, its hash code and any interop data. The runtime makes one when the header cannot hold these: a thread had to
+                    wait for the lock or called Monitor.Wait, the object was locked while it had a hash code (or hashed while locked), the owner’s managed
+                    thread ID was above 65,535 (1,023 before .NET 7.0.11), the lock was entered more than 64 times, or native code needs data about the object,
+                    such as a COM wrapper or a delegate passed to it. The object keeps its sync block until it is collected.
                 </p>
             ) : (
                 <p className="sync-block-damaged">
@@ -176,7 +192,7 @@ export function SyncBlockEntryView({ entry, object, waiters }: { entry: SyncBloc
                     </>
                 )}
             </dl>
-            {expert && (
+            {expert && entry.syncBlock !== null && (
                 <p className="small">
                     <PlaceLink to={tablePlace(entry.index)}>Entry {entry.index} in the sync block table</PlaceLink>
                 </p>

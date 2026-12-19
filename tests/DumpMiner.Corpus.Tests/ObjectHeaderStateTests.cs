@@ -73,18 +73,19 @@ public sealed class ObjectHeaderStateTests
         Assert.Equal(hashedThenLocked.HashCodeKnown, entry.HashCodeKnown);
         Assert.Equal(hashedThenLocked.HashCode, entry.HashCode);
 
-        // One thread holds the contended object and one waits to take it.
+        // One thread holds the contended object and one waits to take it. On .NET Framework ClrMD reads the table, and it
+        // does not count the threads waiting to take a lock.
         ObjectHeader contended = Header("Contended");
         Assert.Equal(Thread("holder"), contended.Monitor!.OwnerThreadId);
         entry = OwnEntry(contended, shelf.ReadObjectField("Contended"));
-        Assert.Equal<(bool, int?, int?)>((true, Thread("holder"), 1), (entry.Held, entry.Owner?.Thread?.ManagedThreadId, entry.Waiting));
+        Assert.Equal<(bool, int?, int?)>((true, Thread("holder"), framework ? null : 1), (entry.Held, entry.Owner?.Thread?.ManagedThreadId, entry.Waiting));
 
         // The sleeper let go of the waited object in Monitor.Wait: no thread holds it, and one waits to be pulsed. The
         // sync block names that thread on .NET 8 to 10; .NET 11 counts it in the Lock's condition, which names no thread.
         ObjectHeader waited = Header("Waited");
         Assert.Null(waited.Monitor);
         entry = OwnEntry(waited, shelf.ReadObjectField("Waited"));
-        Assert.Equal<(bool, int?)>((false, 0), (entry.Held, entry.Waiting));
+        Assert.Equal<(bool, int?)>((false, framework ? null : 0), (entry.Held, entry.Waiting));
         if (framework)
         {
             Assert.True(entry.Pulsable is null or 1, $"{entry.Pulsable} threads in Monitor.Wait");

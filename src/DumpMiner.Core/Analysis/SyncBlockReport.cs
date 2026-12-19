@@ -343,10 +343,10 @@ public sealed class SyncBlockTable
             Waiting = block.Free ? 0 : lockObject != 0 ? ThreadingLockState.Read(heap, lockObject)?.Waiters : (int)(block.MonitorHeld >> 1),
             Owner = held ? Owner(threads, block.HoldingThread) : null,
             Pulsable = block.Free ? 0
-                : memory is not null ? memory.WaitingThreads.Count
+                : memory?.WaitingThreads is { } waitingThreads ? waitingThreads.Count
                 : lockObject != 0 ? ThreadingLockState.MonitorWaiters(heap, lockObject)
                 : block.Waiters == 0 ? 0 : null,
-            PulsableThreads = block.Free ? [] : memory?.WaitingThreads.Select(t => Owner(threads, t)).ToArray(),
+            PulsableThreads = block.Free ? [] : memory?.WaitingThreads?.Select(t => Owner(threads, t)).ToArray(),
             HashCode = hashCode is uint hash and not 0 ? (int)hash : null,
             HashCodeKnown = hashCode is not null,
             Lock = lockObject == 0 ? null : Hex.Address(lockObject),
