@@ -99,8 +99,8 @@ internal sealed class EventSubscriberLeakRule : IRule
     {
         HeapRoot root = @event.Root;
         string? field = HolderField(heap, root, @event.Address, @event.Referrer);
-        string eventName = field ?? $"{heap.GetObject(@event.Address).Type?.Name} in {root.Name}";
-        string typeName = type.Name ?? HeapGraph.UnknownType;
+        string eventName = field ?? $"{heap.GetObject(@event.Address).Type?.DisplayName} in {root.Name}";
+        string typeName = type.DisplayName ?? HeapGraph.UnknownType;
         string subscribersName = $"the {Count(subscribers.Count)} {ShortName(typeName)} subscribers of {eventName}";
 
         ObjectPathEvidence? path = PathFromRoot(heap, root, subscribers.Sample, $"How {root.Name} reaches a {ShortName(typeName)}");

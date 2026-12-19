@@ -205,7 +205,7 @@ internal static class Reproduction
         return $"Values of {(types.Count == 1 ? "type" : "types")} {listed} are set to zero: they hold addresses in the dumped process, such as native handles and pointers, which mean nothing in the rerun's process. Code that uses one of them can fail in the rerun where the process did not.";
     }
 
-    private static ExceptionInfo Describe(ClrException exception) => new() { Type = exception.Type?.Name ?? "?", Message = exception.Message };
+    private static ExceptionInfo Describe(ClrException exception) => new() { Type = exception.Type?.DisplayName ?? "?", Message = exception.Message };
 
     // Runs the frame; where the dump does not hold some arguments, runs it with choices of their candidate objects, the
     // nearest to the frame first, until one throws the dump's exception again.

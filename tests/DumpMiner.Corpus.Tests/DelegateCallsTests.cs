@@ -83,7 +83,7 @@ public sealed class DelegateCallsTests
         // Each subscriber handles the event with a method of its own type, and all with the same one.
         MethodRef method = Assert.Single(calls.Items.Select(i => i.Method!).Distinct());
         Assert.StartsWith(leakedType + ".", method.Name, StringComparison.Ordinal);
-        Assert.Equal(leakedType, session.Runtime!.GetMethodByHandle(Convert.ToUInt64(method.MethodDesc, 16))!.Type.Name);
+        Assert.Equal(leakedType, session.Runtime!.GetMethodByHandle(Convert.ToUInt64(method.MethodDesc, 16))!.Type.DisplayName);
     }
 
     [Theory]
@@ -129,7 +129,7 @@ public sealed class DelegateCallsTests
                     // A method emitted at run time is reported by the DynamicMethod the delegate records, on every platform.
                     Assert.Equal((null, DelegateMethodNote.DynamicMethod), (invocation.Method, invocation.MethodNote));
                     Assert.Equal(("System.Reflection.Emit.DynamicMethod", method), (invocation.DynamicMethod!.Type, invocation.DynamicMethod.Name));
-                    Assert.Equal("System.Reflection.Emit.DynamicMethod", session.Runtime!.Heap.GetObject(Convert.ToUInt64(invocation.DynamicMethod.Address, 16)).Type?.Name);
+                    Assert.Equal("System.Reflection.Emit.DynamicMethod", session.Runtime!.Heap.GetObject(Convert.ToUInt64(invocation.DynamicMethod.Address, 16)).Type?.DisplayName);
                 }
                 else
                 {

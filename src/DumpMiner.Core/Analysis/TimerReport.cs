@@ -335,11 +335,11 @@ public sealed class TimerSnapshot
         };
     }
 
-    private static TimerKind KindOf(ClrObject target, ClrObject state) => (target.Type?.Name, state.Type) switch
+    private static TimerKind KindOf(ClrObject target, ClrObject state) => (target.Type?.DisplayName, state.Type) switch
     {
         (ClrTimers.TimersTimer, _) => TimerKind.TimersTimer,
-        (_, { Name: "System.Threading.PeriodicTimer+State" }) => TimerKind.PeriodicTimer,
-        (_, { Name: { } name }) when name.StartsWith("System.Threading.Tasks.Task+DelayPromise", StringComparison.Ordinal) => TimerKind.TaskDelay,
+        (_, { DisplayName: "System.Threading.PeriodicTimer+State" }) => TimerKind.PeriodicTimer,
+        (_, { DisplayName: { } name }) when name.StartsWith("System.Threading.Tasks.Task+DelayPromise", StringComparison.Ordinal) => TimerKind.TaskDelay,
         (_, { } type) when ClrMapping.IsOrDerivesFrom(type, "System.Threading.CancellationTokenSource") => TimerKind.CancelAfter,
         _ => TimerKind.Timer,
     };

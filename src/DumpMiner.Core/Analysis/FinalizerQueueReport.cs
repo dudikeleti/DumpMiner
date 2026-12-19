@@ -288,7 +288,7 @@ public sealed class FinalizationQueues
             if (seen.Add(obj.Address))
             {
                 bool suppressed = memory.Read(obj.Address - sizeof(uint), out uint header) && (header & FinalizerRun) != 0;
-                objects.Add(new Entry(obj.Address, obj.Type?.Name ?? HeapGraph.UnknownType, obj.Size, part, slot, heapIndex, suppressed, order.TryGetValue(slot, out long place) ? place : null));
+                objects.Add(new Entry(obj.Address, obj.Type?.DisplayName ?? HeapGraph.UnknownType, obj.Size, part, slot, heapIndex, suppressed, order.TryGetValue(slot, out long place) ? place : null));
             }
         }
 

@@ -183,7 +183,7 @@ internal sealed class SyncOverAsyncRule : IRule
         // The signature leaves out the thread and the callback's place in a WPF queue, so that the same defect has the
         // same signature in another dump.
         var root = new PathRoot { Kind = RootKind.Handle, Name = "strong handle to System.Threading.Thread" };
-        List<PathStep> steps = [.. chain.Select(link => new PathStep { Address = Hex.Address(link.Object.Address), Type = link.Object.Type?.Name ?? "?", Field = link.Field })];
+        List<PathStep> steps = [.. chain.Select(link => new PathStep { Address = Hex.Address(link.Object.Address), Type = link.Object.Type?.DisplayName ?? "?", Field = link.Field })];
         return new ObjectPathEvidence
         {
             Title = string.Create(CultureInfo.InvariantCulture, $"From thread {RuleSupport.Id(thread)} through a callback queued to its synchronization context to the task it waits for"),

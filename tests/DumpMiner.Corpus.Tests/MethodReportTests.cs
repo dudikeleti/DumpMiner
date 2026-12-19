@@ -378,7 +378,7 @@ public sealed class MethodReportTests
         ClrMethod transfer = runtime.Threads
             .SelectMany(static t => t.EnumerateStackTrace())
             .Select(static f => f.Method)
-            .First(static m => m?.Name == "Transfer" && m.Type.Name?.EndsWith(".Ledger", StringComparison.Ordinal) == true)!;
+            .First(static m => m?.Name == "Transfer" && m.Type.DisplayName?.EndsWith(".Ledger", StringComparison.Ordinal) == true)!;
 
         MethodReport report = MethodReport.Read(session, transfer.MethodDesc);
         // A Windows heap dump holds no executable memory, so it can lack code the JIT compiler wrote.

@@ -41,11 +41,11 @@ public sealed class ObjectHeaderStateTests
         var corpusCase = CorpusCase.Load(id);
         JsonObject facts = corpusCase.Facts;
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-        ClrObject shelf = Assert.Single(session.Runtime!.Heap.EnumerateObjects(), o => o.Type?.Name == facts["shelfType"]!.GetValue<string>());
+        ClrObject shelf = Assert.Single(session.Runtime!.Heap.EnumerateObjects(), o => o.Type?.DisplayName == facts["shelfType"]!.GetValue<string>());
         ObjectHeader Header(string field) =>
             ObjectReport.Read(session, shelf.ReadObjectField(field).Address, new ObjectOptions(), TestContext.Current.CancellationToken).Header!;
         int Thread(string name) => facts[name]!.GetValue<int>();
-        int HashCode(string field) => facts["hashCodes"]![shelf.ReadObjectField(field).Type!.Name!]!.GetValue<int>();
+        int HashCode(string field) => facts["hashCodes"]![shelf.ReadObjectField(field).Type!.DisplayName!]!.GetValue<int>();
         bool framework = corpusCase.IsNetFramework;
 
         ObjectHeader untouched = Header("Untouched");

@@ -130,7 +130,7 @@ internal static class DelegateCallReader
         }
 
         (ClrObject? dynamicObject, string? dynamicName, bool? dynamicStatic) = ClrDelegates.DynamicMethodOf(entry);
-        DynamicMethodRef? dynamic = dynamicObject is { } emitted ? new DynamicMethodRef(Hex.Address(emitted.Address), emitted.Type?.Name ?? HeapGraph.UnknownType, dynamicName) : null;
+        DynamicMethodRef? dynamic = dynamicObject is { } emitted ? new DynamicMethodRef(Hex.Address(emitted.Address), emitted.Type?.DisplayName ?? HeapGraph.UnknownType, dynamicName) : null;
         // Where the code of an emitted method is named at all, it is named as a method of a class the runtime makes up, with
         // no module or token (DynamicClass.lambda_method1). The DynamicMethod the delegate records says more, and the same
         // on every platform.

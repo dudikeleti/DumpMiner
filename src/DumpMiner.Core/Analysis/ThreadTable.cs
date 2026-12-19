@@ -377,7 +377,7 @@ internal sealed class ThreadTable
             Apartment = ApartmentOf(thread.OSThreadId),
             IsBackground = (state & Background) != 0,
             CurrentException = thread.CurrentException is { } exception
-                ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.Name ?? HeapGraph.UnknownType }
+                ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.DisplayName ?? HeapGraph.UnknownType }
                 : null,
             StackBase = thread.StackBase == 0 ? null : Hex.Address(thread.StackBase),
             StackLimit = thread.StackLimit == 0 ? null : Hex.Address(thread.StackLimit),

@@ -67,7 +67,7 @@ public sealed class HeapVerificationTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         int run = corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
         string printerType = corpusCase.Facts["printerType"]!.GetValue<string>();
-        ulong printer = session.Runtime!.Heap.EnumerateObjects().Single(o => o.Type?.Name == printerType).Address;
+        ulong printer = session.Runtime!.Heap.EnumerateObjects().Single(o => o.Type?.DisplayName == printerType).Address;
 
         // The library answers no sync block on macOS from .NET 11, where both reads go through the data descriptor.
         SyncBlockTable[] tables = [SyncBlockTable.Read(session), SyncBlockTable.Read(session, throughLibrary: false)];

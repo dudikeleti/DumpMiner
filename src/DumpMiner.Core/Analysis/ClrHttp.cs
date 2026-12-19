@@ -283,7 +283,7 @@ internal static class ClrHttp
         ClrObject current = handler;
         for (int i = 0; i < MaxHandlerChain && current.IsValid; i++)
         {
-            if (current.Type?.Name == ManagerType)
+            if (current.Type?.DisplayName == ManagerType)
             {
                 return current;
             }
@@ -344,7 +344,7 @@ internal static class ClrHttp
     }
 
     private static bool IsClientHandlerCallback(ClrType? target) =>
-        target is not null && (ClrMapping.IsOrDerivesFrom(target, ClientHandlerType) || target.Name?.StartsWith(ClientHandlerType + "+", StringComparison.Ordinal) == true);
+        target is not null && (ClrMapping.IsOrDerivesFrom(target, ClientHandlerType) || target.DisplayName?.StartsWith(ClientHandlerType + "+", StringComparison.Ordinal) == true);
 
     private static string Text(ClrObject obj, string field) =>
         obj.TryReadObjectField(field, out ClrObject text) && text.IsValid ? text.AsString() ?? string.Empty : string.Empty;

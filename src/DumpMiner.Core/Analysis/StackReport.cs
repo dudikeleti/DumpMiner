@@ -229,7 +229,7 @@ public sealed record StackReport
                 IsGc = thread.IsGc,
                 StackBase = thread.StackBase == 0 ? null : Hex.Address(thread.StackBase),
                 StackLimit = thread.StackLimit == 0 ? null : Hex.Address(thread.StackLimit),
-                CurrentException = thread.CurrentException is { } exception ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.Name ?? HeapGraph.UnknownType } : null,
+                CurrentException = thread.CurrentException is { } exception ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.DisplayName ?? HeapGraph.UnknownType } : null,
             },
             Frames = new StackFrames(page.Total, walk.Cut, page.Skip, page.Truncated, items),
             RootsNote = walk.RootsNote,
@@ -370,7 +370,7 @@ public sealed record StackReport
     // The runtime's name for a method with its parameter types, when it is a dynamic method that ClrMD reads without its
     // class: one whose token has no row, or no name; null for any other method.
     private static string? DynamicMethodSignature(DacProcess dac, ClrMethod method) =>
-        (method.Type.Name is null || (method.Type.MetadataToken & 0x00FFFFFF) == 0)
+        (method.Type.DisplayName is null || (method.Type.MetadataToken & 0x00FFFFFF) == 0)
         && dac.MethodName(method.MethodDesc) is { } name && name.StartsWith("DynamicClass.", StringComparison.Ordinal)
             ? name
             : null;

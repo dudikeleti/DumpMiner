@@ -234,12 +234,12 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     /// async or iterator state machine is named after the method that declares it.
     /// </summary>
     public static string SourceName(ClrMethod method) =>
-        method.Name == "MoveNext" && StateMachine().Match(method.Type.Name ?? string.Empty) is { Success: true } match
+        method.Name == "MoveNext" && StateMachine().Match(method.Type.DisplayName ?? string.Empty) is { Success: true } match
             ? $"{match.Groups["type"].Value}.{match.Groups["method"].Value}"
-            : $"{method.Type.Name}.{method.Name}";
+            : $"{method.Type.DisplayName}.{method.Name}";
 
     public IEnumerable<ClrObject> Objects(string typeName) =>
-        AllObjects().Where(o => o.IsValid && o.Type?.Name == typeName);
+        AllObjects().Where(o => o.IsValid && o.Type?.DisplayName == typeName);
 
     /// <summary>
     /// The boxed state machines on the heap of an async method named <c>Namespace.Type.Method</c>, one per call. The state
@@ -249,7 +249,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     {
         var (type, method) = SplitMember(methodId);
         string stateMachine = $"{type}+<{method}>d__";
-        return AllObjects().Where(o => o.IsValid && o.Type is { Name: { } name } t && name.Contains(stateMachine, StringComparison.Ordinal) &&
+        return AllObjects().Where(o => o.IsValid && o.Type is { DisplayName: { } name } t && name.Contains(stateMachine, StringComparison.Ordinal) &&
             (t.IsValueType || !name.StartsWith(stateMachine, StringComparison.Ordinal)));
     }
 
@@ -271,7 +271,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     public IEnumerable<ClrObject> AllObjects() => Heap.EnumerateObjects(carefully: true);
 
     public static bool IsDelegate(ClrType type) =>
-        type.BaseType is { } baseType && (baseType.Name == "System.MulticastDelegate" || IsDelegate(baseType));
+        type.BaseType is { } baseType && (baseType.DisplayName == "System.MulticastDelegate" || IsDelegate(baseType));
 
     /// <summary>
     /// The number of methods a delegate calls. A multicast delegate keeps its invocation list in <c>_invocationList</c> and
@@ -335,7 +335,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
             {
                 waits.Add(new LockWait(owner, obj.Address, LockMechanism.SyncBlock));
             }
-            else if (obj.Type?.Name == "System.Threading.Lock" && LockOwner(obj) is { } lockOwner && lockOwner != thread.ManagedThreadId)
+            else if (obj.Type?.DisplayName == "System.Threading.Lock" && LockOwner(obj) is { } lockOwner && lockOwner != thread.ManagedThreadId)
             {
                 waits.Add(new LockWait(lockOwner, obj.Address, LockMechanism.Lock));
             }

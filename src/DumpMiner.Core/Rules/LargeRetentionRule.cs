@@ -180,9 +180,9 @@ internal sealed class LargeRetentionRule : IRule
 
     private static Finding Report(RuleContext context, HeapGraph heap, HeapDominators dominators, IReadOnlyList<int> rootNodes, HeapRoot root, long bytes, Holder holder)
     {
-        string through = holder.Field ?? heap.GetObject(root.Object).Type?.Name ?? HeapGraph.UnknownType;
+        string through = holder.Field ?? heap.GetObject(root.Object).Type?.DisplayName ?? HeapGraph.UnknownType;
         string share = string.Create(CultureInfo.InvariantCulture, $"{Percent(bytes, heap.LiveBytes)}%");
-        string? dominant = DominantType(dominators, rootNodes)?.Name;
+        string? dominant = DominantType(dominators, rootNodes)?.DisplayName;
         string threads = rootNodes.Count > 1 ? string.Create(CultureInfo.InvariantCulture, $", on {rootNodes.Count} threads") : string.Empty;
 
         string pathId = context.AddEvidence(heap.DescribePath(root, holder.Path, rootNodes.Count > 1 ? $"Where {root.Name} keeps its memory on the thread that holds the most" : $"Where {root.Name} keeps its memory"));

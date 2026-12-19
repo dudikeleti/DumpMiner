@@ -228,7 +228,7 @@ public sealed class FinalizationQueueTests
     };
 
     private static bool IsCritical(ClrType? type) =>
-        type is not null && (type.Name == "System.Runtime.ConstrainedExecution.CriticalFinalizerObject" || IsCritical(type.BaseType));
+        type is not null && (type.DisplayName == "System.Runtime.ConstrainedExecution.CriticalFinalizerObject" || IsCritical(type.BaseType));
 
     private static ulong Parse(string address) => ulong.Parse(address.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 }

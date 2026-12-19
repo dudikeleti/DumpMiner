@@ -69,6 +69,9 @@ it. The JSON formats are at `schemaVersion` 1.1, which only adds to 1.0.
   number than 0 (`T[*]`, made by `Array.CreateInstance` with lower bounds)
   showed the length and lower bound it keeps after the array's length as
   padding.
+- Such an array was named as ClrMD names it, with angle brackets:
+  `System.Int64<*>` for a `long[*]`. Every report, list and search now names it
+  `System.Int64[*]`, as the runtime and SOS do.
 - The threads in `Monitor.Wait` on an object: the runtime's data access
   library, which SOS reads, counts 1,000 whenever one waits up to .NET 10 and 0
   on .NET 11. DumpMiner now reads the sync block's own list, and on 64-bit .NET 8

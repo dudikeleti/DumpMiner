@@ -179,7 +179,7 @@ internal sealed class InvalidILRule : IRule
         foreach (ClrObject obj in context.Instances.Of(InstanceKind.Exception))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (obj.Type?.Name is { } name && (CompileFailures.Contains(name) || UnsafeSymptoms.Contains(name)) && obj.AsException() is { } exception
+            if (obj.Type?.DisplayName is { } name && (CompileFailures.Contains(name) || UnsafeSymptoms.Contains(name)) && obj.AsException() is { } exception
                 && Of(exception, thread: null, rewritten) is { } thrown && seen.Add((thrown.MethodDesc, thrown.Type)))
             {
                 yield return thrown;
@@ -188,7 +188,7 @@ internal sealed class InvalidILRule : IRule
     }
 
     private static Thrown? Of(ClrException exception, ClrThread? thread, RewrittenMethods rewritten) =>
-        exception.Type?.Name is { } type && (CompileFailures.Contains(type) || UnsafeSymptoms.Contains(type))
+        exception.Type?.DisplayName is { } type && (CompileFailures.Contains(type) || UnsafeSymptoms.Contains(type))
             && exception.StackTrace.FirstOrDefault(static f => f.Method is not null)?.Method is { MethodDesc: not 0 } method
             && (CompileFailures.Contains(type) || rewritten.Has(method))
             ? new Thrown(exception, type, method, thread)

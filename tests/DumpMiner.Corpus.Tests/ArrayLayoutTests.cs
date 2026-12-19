@@ -54,6 +54,13 @@ public sealed class ArrayLayoutTests
                 }
 
                 elementsStart = part.Offset + part.Size;
+
+                // One dimension with bounds: the runtime's T[*], which DumpMiner names so, not T[].
+                if (array.Rank == 1)
+                {
+                    ObjectReport report = ObjectReport.Read(session, obj.Address, new ObjectOptions { MaxElements = 1, MaxTextLength = 0 }, TestContext.Current.CancellationToken);
+                    Assert.EndsWith("[*]", report.Target!.Type, StringComparison.Ordinal);
+                }
             }
             else
             {
@@ -135,7 +142,7 @@ public sealed class ArrayLayoutTests
                     long distance = (long)(obj.Address - previous.Address);
                     Assert.True(
                         distance == aligned || distance >= aligned + smallest,
-                        $"{previous.Type?.Name} at 0x{previous.Address:x} ({previous.Size} bytes, {segment.Kind}): the next object is {distance} bytes on, not {aligned}.");
+                        $"{previous.Type?.DisplayName} at 0x{previous.Address:x} ({previous.Size} bytes, {segment.Kind}): the next object is {distance} bytes on, not {aligned}.");
                     exact += distance == aligned ? 1 : 0;
                 }
 

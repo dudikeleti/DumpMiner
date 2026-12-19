@@ -183,7 +183,7 @@ public sealed class StackScanTests
         Assert.DoesNotContain(heap.RootReferences, r => r.Object == lookalike);
 
         // An object only the stack references is still found.
-        ulong item = Assert.Single(dump.Runtime.Heap.EnumerateObjects(), o => o.Type?.Name == facts["stackOnlyType"]!.GetValue<string>()).Address;
+        ulong item = Assert.Single(dump.Runtime.Heap.EnumerateObjects(), o => o.Type?.DisplayName == facts["stackOnlyType"]!.GetValue<string>()).Address;
         Assert.True(heap.IsLive(item));
         Assert.Contains(heap.Roots, r => r.Object == item && r.Kind == RootKind.Stack && r.Name == $"stack of thread {worker.ManagedThreadId}");
     }

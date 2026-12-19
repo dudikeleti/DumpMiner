@@ -93,7 +93,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
     // Entity Framework Core's change tracker keeps every entity a context tracks in maps that only grow while the context
     // lives: what grows is the context's life, which DM0108 reports, not a collection the program can bound.
     private static bool InChangeTracker(HeapGraph heap, HeapCollection collection) =>
-        collection.Referrer != 0 && heap.GetObject(collection.Referrer).Type?.Name?.StartsWith(ChangeTrackerNamespace, StringComparison.Ordinal) == true;
+        collection.Referrer != 0 && heap.GetObject(collection.Referrer).Type?.DisplayName?.StartsWith(ChangeTrackerNamespace, StringComparison.Ordinal) == true;
 
     // What each collection keeps alive by itself comes from the dominator tree, which DM0102 shares; for one that keeps
     // too little alive alone, what it keeps alive with the other collections that hold its items comes from a walk that
@@ -266,7 +266,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
     // How a finding names a collection: by the field that holds it, else by its type and root.
     private static Held Describe(HeapGraph heap, HeapCollection collection)
     {
-        string typeName = heap.GetObject(collection.Address).Type?.Name ?? HeapGraph.UnknownType;
+        string typeName = heap.GetObject(collection.Address).Type?.DisplayName ?? HeapGraph.UnknownType;
         string? field = HolderField(heap, collection.Root, collection.Address, collection.Referrer);
         return new Held(field ?? $"{typeName} in {collection.Root.Name}", field, typeName);
     }

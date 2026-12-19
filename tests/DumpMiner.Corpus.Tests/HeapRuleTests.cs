@@ -178,7 +178,7 @@ public sealed class HeapRuleTests
                       let slot = field.GetAddress(thread)
                       let value = field.IsObjectReference ? field.ReadObject(thread) : runtime.Heap.GetObject(runtime.DataTarget.DataReader.ReadPointer(slot))
                       where value.IsValid && (field.IsObjectReference || value.Type?.MethodTable == field.Type?.MethodTable)
-                      select (Field: $"{type.Name}.{field.Name}", value.Address, Slot: slot)).ToList();
+                      select (Field: $"{type.DisplayName}.{field.Name}", value.Address, Slot: slot)).ToList();
 
         Assert.All(values, v => Assert.True(heap.IsLive(v.Address), $"{v.Field} holds {v.Address:x} on a thread, but the graph counts it dead"));
 
@@ -215,7 +215,7 @@ public sealed class HeapRuleTests
             string type = value["type"]!.GetValue<string>();
             var roots = heap.RootReferences.Where(r => r.Kind == RootKind.ThreadStatic && r.Name == name).ToList();
             Assert.True(roots.Count == threads, $"{roots.Count} roots named {name}, not one on each of the {threads} threads");
-            Assert.All(roots, root => Assert.Equal(type, heap.GetObject(root.Object).Type?.Name));
+            Assert.All(roots, root => Assert.Equal(type, heap.GetObject(root.Object).Type?.DisplayName));
             Assert.All(roots, root => Assert.True(heap.IsLive(root.Object), $"{name} holds {root.Object:x}, but the graph counts it dead"));
         }
     }
@@ -323,8 +323,8 @@ public sealed class HeapRuleTests
         using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
         ClrHeap heap = session.Runtime!.Heap;
         var pins = session.Runtime.EnumerateHandles()
-            .Where(h => h.IsPinned && heap.GetSegmentByAddress(h.Object.Address) is { Kind: GCSegmentKind.Large } && h.Object.Type?.Name != "System.Byte[]")
-            .Select(h => h.Object.Type?.Name)
+            .Where(h => h.IsPinned && heap.GetSegmentByAddress(h.Object.Address) is { Kind: GCSegmentKind.Large } && h.Object.Type?.DisplayName != "System.Byte[]")
+            .Select(h => h.Object.Type?.DisplayName)
             .ToList();
         Assert.All(pins, type => Assert.Equal("System.Object[]", type));
         return pins.Count;

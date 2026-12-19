@@ -125,7 +125,7 @@ internal static class HeapFindings
 
     /// <summary>The objects at <paramref name="addresses"/> as a counter lists them: the first by address.</summary>
     public static IReadOnlyList<ObjectRef> FirstObjects(ClrHeap heap, IEnumerable<ulong> addresses) =>
-        [.. addresses.Order().Take(CounterEvidence.MaxObjects).Select(a => new ObjectRef { Address = Hex.Address(a), Type = heap.GetObjectType(a)?.Name ?? HeapGraph.UnknownType })];
+        [.. addresses.Order().Take(CounterEvidence.MaxObjects).Select(a => new ObjectRef { Address = Hex.Address(a), Type = heap.GetObjectType(a)?.DisplayName ?? HeapGraph.UnknownType })];
 
     /// <summary>
     /// The lowest addresses of a set too large to keep, as <see cref="CounterEvidence.Objects"/> lists them: at most

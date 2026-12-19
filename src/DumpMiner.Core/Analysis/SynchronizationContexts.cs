@@ -142,7 +142,7 @@ internal sealed class SynchronizationContexts
         }
 
         ClrObject context = toContext[^1].Object;
-        string? contextType = context.Type?.Name;
+        string? contextType = context.Type?.DisplayName;
         if (WaitedTasks(activity) is not { Count: > 0 } waited)
         {
             return new(ContinuationSearch.TaskNotFound, ContextType: contextType);
@@ -298,21 +298,21 @@ internal sealed class SynchronizationContexts
             // The action that resumes an async method: its boxed state machine on .NET, a runner on .NET Framework,
             // wrapped while the task library traces it, as for an event listener or a debugger. On .NET 11 it can also
             // be the task of a runtime-async call that awaits the method, as ASP.NET Core's own code awaits a controller's.
-            if (ClrDelegates.Target(obj) is { Type: { Name: { } name } targetType } target &&
+            if (ClrDelegates.Target(obj) is { Type: { DisplayName: { } name } targetType } target &&
                 (name.Contains("AsyncStateMachineBox<", StringComparison.Ordinal) || name.EndsWith("+MoveNextRunner", StringComparison.Ordinal) ||
                     name == ContinuationWrapper || ClrTasks.IsTask(targetType)))
             {
                 yield return new(target, "_target");
             }
         }
-        else if (type.Name?.EndsWith("+MoveNextRunner", StringComparison.Ordinal) == true)
+        else if (type.DisplayName?.EndsWith("+MoveNextRunner", StringComparison.Ordinal) == true)
         {
             if (Reference(obj, "m_stateMachine") is { } stateMachine)
             {
                 yield return stateMachine;
             }
         }
-        else if (type.Name == ContinuationWrapper)
+        else if (type.DisplayName == ContinuationWrapper)
         {
             if (Reference(obj, "_continuation", "m_continuation") is { } continuation)
             {
@@ -330,14 +330,14 @@ internal sealed class SynchronizationContexts
                 yield return next;
             }
         }
-        else if (type.Name == "System.Collections.Generic.List<System.Object>")
+        else if (type.DisplayName == "System.Collections.Generic.List<System.Object>")
         {
             if (Reference(obj, "_items") is { } items)
             {
                 yield return items;
             }
         }
-        else if (type.Name == "System.Object[]" && ClrCollections.Elements(obj, maxContinuations) is { } elements)
+        else if (type.DisplayName == "System.Object[]" && ClrCollections.Elements(obj, maxContinuations) is { } elements)
         {
             foreach (ClrObject element in elements)
             {
@@ -388,13 +388,13 @@ internal sealed class SynchronizationContexts
             elements.Any(item => IsSynchronousWaiter(item) && stack.Contains(item.Address));
     }
 
-    private bool IsSynchronousWaiter(ClrObject continuation) => continuation.Type?.Name is { } name && _waiters.Contains(name);
+    private bool IsSynchronousWaiter(ClrObject continuation) => continuation.Type?.DisplayName is { } name && _waiters.Contains(name);
 
     /// <summary>
     /// The callbacks queued to a Windows Forms or WPF synchronization context, in the order they were queued; null for
     /// any other context, and when the queue's fields are not the expected ones.
     /// </summary>
-    private static CallbackQueue? Queue(ClrObject context) => context.Type?.Name switch
+    private static CallbackQueue? Queue(ClrObject context) => context.Type?.DisplayName switch
     {
         "System.Windows.Forms.WindowsFormsSynchronizationContext" => WindowsFormsQueue(context),
         "System.Windows.Threading.DispatcherSynchronizationContext" => DispatcherQueue(context),
@@ -548,7 +548,7 @@ internal sealed class SynchronizationContexts
     /// </summary>
     private bool ResumesWork(ClrObject callback) =>
         _postedCallbacks.Contains(callback.Address) ||
-        ClrDelegates.Target(callback)?.Type?.Name is "System.Threading.Tasks.SynchronizationContextAwaitTaskContinuation+<>c"
+        ClrDelegates.Target(callback)?.Type?.DisplayName is "System.Threading.Tasks.SynchronizationContextAwaitTaskContinuation+<>c"
             or "System.Threading.Tasks.SynchronizationContextTaskScheduler+<>c"
             or "System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter+<>c";
 
@@ -559,7 +559,7 @@ internal sealed class SynchronizationContexts
     /// started runs to its end even when its token is canceled.
     /// </summary>
     internal static bool CanCompleteWithoutItsAntecedent(ClrObject task) =>
-        task.Type?.Name is { } name &&
+        task.Type?.DisplayName is { } name &&
         (name.StartsWith("System.Threading.Tasks.Task+TwoTaskWhenAnyPromise<", StringComparison.Ordinal) ||
             name.StartsWith("System.Threading.Tasks.TaskFactory+CompleteOnInvokePromise", StringComparison.Ordinal) ||
             name.StartsWith("System.Threading.Tasks.Task+CancellationPromise<", StringComparison.Ordinal) ||

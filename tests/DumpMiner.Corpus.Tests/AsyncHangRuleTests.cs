@@ -165,7 +165,7 @@ public sealed class AsyncHangRuleTests
         AwaitPoint[] points =
         [
             .. session.Runtime!.Heap.EnumerateObjects()
-                .Where(o => o.Type?.Name?.Contains(machine, StringComparison.Ordinal) == true)
+                .Where(o => o.Type?.DisplayName?.Contains(machine, StringComparison.Ordinal) == true)
                 .Select(awaits.Of)
                 .OfType<AwaitPoint>()
                 .Where(static p => p.State > 0),
@@ -301,7 +301,7 @@ public sealed class AsyncHangRuleTests
         Dictionary<string, (int Count, bool ValueType)> machines = [];
         foreach (ClrObject obj in dump.Runtime.Heap.EnumerateObjects())
         {
-            if (obj.Type is { Name: { } name } type && name.Contains(">d__", StringComparison.Ordinal) && !name.Contains("AsyncStateMachineBox", StringComparison.Ordinal))
+            if (obj.Type is { DisplayName: { } name } type && name.Contains(">d__", StringComparison.Ordinal) && !name.Contains("AsyncStateMachineBox", StringComparison.Ordinal))
             {
                 machines[name] = (machines.GetValueOrDefault(name).Count + 1, type.IsValueType);
             }
@@ -339,7 +339,7 @@ public sealed class AsyncHangRuleTests
         {
             string method = corpusCase.Facts[$"{group}Method"]!.GetValue<string>();
             string prefix = $"{method[..method.LastIndexOf('.')]}+<{method[(method.LastIndexOf('.') + 1)..]}>d__";
-            ClrType machine = Assert.Single(types, t => t.Name?.StartsWith(prefix, StringComparison.Ordinal) == true);
+            ClrType machine = Assert.Single(types, t => t.DisplayName?.StartsWith(prefix, StringComparison.Ordinal) == true);
             MethodIL defined = Assert.IsType<MethodIL>(MethodBodyReader.ReadDefined(session, machine, "MoveNext")?.IL);
             Assert.NotNull(defined.MetadataSource);
             if (machine.Methods.FirstOrDefault(static m => m.Name == "MoveNext") is { } listed)
@@ -437,7 +437,7 @@ public sealed class AsyncHangRuleTests
 
             // Each object that waits takes a place, and each slot of a list of continuations, but not the list itself.
             int taken = int.MaxValue - budget;
-            ClrObject[] lists = [.. chain.Objects.Select(heap.GetObject).Where(static o => o.Type?.Name is "System.Collections.Generic.List<System.Object>" or "System.Object[]")];
+            ClrObject[] lists = [.. chain.Objects.Select(heap.GetObject).Where(static o => o.Type?.DisplayName is "System.Collections.Generic.List<System.Object>" or "System.Object[]")];
             Assert.Equal(chain.Objects.Count - lists.Length + lists.Where(static o => o.IsArray).Sum(static o => o.AsArray().Length), taken);
             foreach (int spare in (int[])[0, 5])
             {

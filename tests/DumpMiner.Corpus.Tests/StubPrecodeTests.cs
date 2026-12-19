@@ -98,7 +98,7 @@ public sealed class StubPrecodeTests
         {
             ulong code = executor.ReadField<ulong>("_methodPtr");
             ClrObject dynamicMethod = executor.ReadObjectField(dump.RuntimeMajorVersion >= 11 ? "_helperObject" : "_methodBase");
-            Assert.Equal("System.Reflection.Emit.DynamicMethod", dynamicMethod.Type?.Name);
+            Assert.Equal("System.Reflection.Emit.DynamicMethod", dynamicMethod.Type?.DisplayName);
             ulong methodDesc = dynamicMethod.ReadObjectField("_methodHandle").ReadField<ulong>("m_value");
 
             // Whatever the dump keeps, the delegate names the dynamic method or none.

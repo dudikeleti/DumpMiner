@@ -35,7 +35,7 @@ public sealed class AppServicesTests
         HashSet<ulong> singletons = ClrServiceScopes.RootServices([], instances.Of(InstanceKind.ServiceCallSite));
 
         var (holderType, _) = OpenDump.SplitMember(corpusCase.Facts["heldBy"]!.GetValue<string>());
-        ClrObject holder = Assert.Single(heap.EnumerateObjects(), o => o.Type?.Name == holderType);
+        ClrObject holder = Assert.Single(heap.EnumerateObjects(), o => o.Type?.DisplayName == holderType);
         Assert.Contains(holder.Address, singletons);
         Assert.Equal(holderType == "DumpMiner.Corpus.Scenarios.Shop.OrderExportWorker", IsDisposable(holder.Type));
     }

@@ -103,7 +103,7 @@ internal sealed class HeapInstances
     /// <summary>The objects of one kind, in heap order.</summary>
     public IReadOnlyList<ClrObject> Of(InstanceKind kind) => _instances.GetValueOrDefault(kind) ?? [];
 
-    private static InstanceKind? KindOf(ClrType type) => type.Name switch
+    private static InstanceKind? KindOf(ClrType type) => type.DisplayName switch
     {
         "System.Threading.Tasks.TaskExceptionHolder" => InstanceKind.TaskExceptionHolder,
         "System.Threading.Timer" => InstanceKind.ThreadingTimer,

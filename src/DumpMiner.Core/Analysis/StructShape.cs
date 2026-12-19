@@ -149,7 +149,7 @@ internal sealed class StructShapes(DumpSession session, ObjectReader reader)
 
         return new StructShape
         {
-            Type = type.Name ?? HeapGraph.UnknownType,
+            Type = type.DisplayName ?? HeapGraph.UnknownType,
             MethodTable = Hex.Address(type.MethodTable),
             Size = size,
             SizeFrom = size is null ? null : from,

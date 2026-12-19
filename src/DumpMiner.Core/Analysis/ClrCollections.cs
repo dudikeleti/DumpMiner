@@ -76,7 +76,7 @@ internal static class ClrCollections
     public static CollectionLayout? Layout(ClrType type)
     {
         // A nested type (Dictionary<K, V>+KeyCollection) or an array of collections is not a collection itself.
-        if (type.Name is not { } name || !name.StartsWith(Generic, StringComparison.Ordinal) || !name.EndsWith('>'))
+        if (type.DisplayName is not { } name || !name.StartsWith(Generic, StringComparison.Ordinal) || !name.EndsWith('>'))
         {
             return null;
         }
@@ -128,7 +128,7 @@ internal static class ClrCollections
         ClrInstanceField? value = layout.Kind is CollectionKind.Dictionary ? component.GetFieldByName("value") : null;
         if (!(value?.IsObjectReference ?? component.IsObjectReference))
         {
-            return (value?.Type ?? component).Name;
+            return (value?.Type ?? component).DisplayName;
         }
 
         return MostCommonType(value is null
@@ -138,7 +138,7 @@ internal static class ClrCollections
 
     private static string? MostCommonType(IEnumerable<ClrObject> items, int sample)
     {
-        KeyValuePair<string, int>[] counts = [.. items.Take(sample).Select(static item => item.Type?.Name).OfType<string>().CountBy(static type => type)];
+        KeyValuePair<string, int>[] counts = [.. items.Take(sample).Select(static item => item.Type?.DisplayName).OfType<string>().CountBy(static type => type)];
         return counts.Length > 0 ? counts.MaxBy(static c => c.Value).Key : null;
     }
 
@@ -152,7 +152,7 @@ internal static class ClrCollections
             return null;
         }
 
-        return item.IsObjectReference ? MostCommonType(NodeItems(head, item, next), sample) : item.Type?.Name;
+        return item.IsObjectReference ? MostCommonType(NodeItems(head, item, next), sample) : item.Type?.DisplayName;
 
         static IEnumerable<ClrObject> NodeItems(ClrObject head, ClrInstanceField item, ClrInstanceField next)
         {

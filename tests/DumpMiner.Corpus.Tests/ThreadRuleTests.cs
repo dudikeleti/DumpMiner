@@ -703,7 +703,7 @@ public sealed class ThreadRuleTests
 
         ClrObject task = dump.Heap.GetObject(Address(chain.Steps[^1]));
         Assert.Equal(0, task.ReadField<int>("m_stateFlags") & 0x1600000);
-        Assert.Equal(corpusCase.Facts["waiterType"]!.GetValue<string>(), task.ReadObjectField("m_continuationObject").Type?.Name);
+        Assert.Equal(corpusCase.Facts["waiterType"]!.GetValue<string>(), task.ReadObjectField("m_continuationObject").Type?.DisplayName);
     }
 
     [Theory]
@@ -931,7 +931,7 @@ public sealed class ThreadRuleTests
 
         IEnumerable<ClrStackRoot> LocklessCallerRoots(ClrThread thread) => thread.EnumerateStackRoots().Where(root =>
             root.StackFrame?.StackPointer == callerStackPointers.GetValueOrDefault(thread.Address) &&
-            root.Object.Type?.Name != "System.Threading.Lock" && !heldMonitors.Contains(root.Object.Address));
+            root.Object.Type?.DisplayName != "System.Threading.Lock" && !heldMonitors.Contains(root.Object.Address));
     }
 
     /// <summary>
@@ -968,7 +968,7 @@ public sealed class ThreadRuleTests
         using OpenDump dump = corpusCase.Open();
         return string.Join(Environment.NewLine, dump.Runtime.Threads
             .Where(t => t.IsAlive && (t.CurrentException is not null || t.IsFinalizer || (t.State & PoolThread) != 0))
-            .Select(t => $"  thread {t.ManagedThreadId} [{t.State}]{(t.CurrentException is { } e ? $" throwing {e.Type?.Name}" : "")}: "
+            .Select(t => $"  thread {t.ManagedThreadId} [{t.State}]{(t.CurrentException is { } e ? $" throwing {e.Type?.DisplayName}" : "")}: "
                 + string.Join(" < ", t.EnumerateStackTrace().Take(10).Select(Describe))));
     }
 
@@ -983,7 +983,7 @@ public sealed class ThreadRuleTests
         foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive))
         {
             var frames = thread.EnumerateStackTrace().Take(40).ToList();
-            if (!frames.Exists(f => f.Method?.Type.Name is "System.Threading.Lock" or "System.Threading.Monitor"))
+            if (!frames.Exists(f => f.Method?.Type.DisplayName is "System.Threading.Lock" or "System.Threading.Monitor"))
             {
                 continue;
             }
@@ -993,10 +993,10 @@ public sealed class ThreadRuleTests
             foreach (ClrStackRoot root in thread.EnumerateStackRoots())
             {
                 ClrObject obj = root.Object;
-                string owner = obj.Type?.Name == "System.Threading.Lock" && obj.Type.GetFieldByName("_owningThreadId") is { } field
+                string owner = obj.Type?.DisplayName == "System.Threading.Lock" && obj.Type.GetFieldByName("_owningThreadId") is { } field
                     ? $" _owningThreadId={(field.ElementType == ClrElementType.UInt64 ? field.Read<ulong>(obj.Address, interior: false) : field.Read<uint>(obj.Address, interior: false))} ({field.ElementType})"
                     : "";
-                lines.Add($"    root sp={root.StackFrame?.StackPointer:x} {root.StackFrame?.Method?.Name} -> {obj.Type?.Name} {obj.Address:x}{owner}");
+                lines.Add($"    root sp={root.StackFrame?.StackPointer:x} {root.StackFrame?.Method?.Name} -> {obj.Type?.DisplayName} {obj.Address:x}{owner}");
             }
         }
 
@@ -1004,7 +1004,7 @@ public sealed class ThreadRuleTests
     }
 
     private static string Describe(ClrStackFrame frame) =>
-        frame.Method is { } method ? $"{method.Type.Name}.{method.Name}" : $"[{frame.FrameName ?? frame.Kind.ToString()}]";
+        frame.Method is { } method ? $"{method.Type.DisplayName}.{method.Name}" : $"[{frame.FrameName ?? frame.Kind.ToString()}]";
 
     /// <summary>
     /// Whether <paramref name="from"/> refers to the object at <paramref name="to"/> through <paramref name="field"/>, a
@@ -1046,7 +1046,7 @@ public sealed class ThreadRuleTests
             for (int offset = 0; offset + size <= stack.Length; offset += size)
             {
                 ulong value = ThreadActivity.Word(stack[offset..], size);
-                if (dump.Heap.GetObject(value) is { IsValid: true, Type.Name: "System.Threading.Lock" })
+                if (dump.Heap.GetObject(value) is { IsValid: true, Type.DisplayName: "System.Threading.Lock" })
                 {
                     found.Add($"{start + (ulong)offset:x}={value:x}");
                 }
