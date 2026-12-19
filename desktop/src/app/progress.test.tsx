@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Finding, RuleCatalog, RuleRun, Verdict } from '../host/protocol';
-import goldenCatalog from '../../../tests/golden/1.0/rule-catalog.json';
+import goldenCatalog from '../../../tests/golden/1.1/rule-catalog.json';
 import type { AnalysisState } from './analysis-session';
 import { DEFAULT_OPTIONS } from './analysis-options';
 import { Checks, Elapsed, runningCheck } from './AnalysisScreen';

@@ -23,7 +23,7 @@ public sealed class HandleTableTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         int pointerSize = session.Runtime!.DataTarget.DataReader.PointerSize;
         HandleReport report = HandleTable.Take(session, TestContext.Current.CancellationToken).Report(new HandleOptions { Top = 0 });
-        Dictionary<string, HandleTableSegment> segments = report.Segments.ToDictionary(s => s.Address, StringComparer.Ordinal);
+        Dictionary<string, HandleTableSegment> segments = report.Segments!.ToDictionary(s => s.Address, StringComparer.Ordinal);
         Assert.NotEmpty(report.Handles!.Items);
         int weakInteriorPointers = 0;
 

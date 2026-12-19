@@ -1,0 +1,196 @@
+{
+  "schemaVersion": "1.1",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "address": "0x7f3a80586868",
+  "foundBy": "instruction-pointer",
+  "method": {
+    "name": "Shop.CacheEntry.Refresh",
+    "signature": "Shop.CacheEntry.Refresh(Int32)",
+    "module": "Shop.dll",
+    "metadataToken": "0x0600002a",
+    "methodDesc": "0x7f3a80a1c3d8"
+  },
+  "compilation": "jit",
+  "code": [
+    {
+      "kind": "hot",
+      "start": "0x7f3a80586820",
+      "sizeBytes": 112
+    }
+  ],
+  "codeNote": null,
+  "page": {
+    "total": 6,
+    "truncated": true,
+    "nextCursor": "c4"
+  },
+  "il": {
+    "source": "dump",
+    "origin": "profiler",
+    "originNote": null,
+    "rejitId": null,
+    "metadataChange": "read",
+    "metadataNote": null,
+    "address": "0x7f3a9c0d2250",
+    "sizeBytes": 21,
+    "maxStack": 2,
+    "initLocals": true,
+    "localSignature": "0x11000007",
+    "localSignatureBytes": "07011208",
+    "header": {
+      "format": "fat",
+      "bytes": "1b3002001500000007000011",
+      "flags": 27
+    },
+    "metadataSource": "dump",
+    "instructions": [
+      {
+        "offset": 0,
+        "opCode": "ldarg.0",
+        "operand": null,
+        "token": null,
+        "bytes": "02"
+      },
+      {
+        "offset": 1,
+        "opCode": "ldstr",
+        "operand": null,
+        "token": "0x70000123",
+        "bytes": "7223010070"
+      },
+      {
+        "offset": 6,
+        "opCode": "call",
+        "operand": "void [System.Console]System.Console::WriteLine(string)",
+        "token": "0x0a000019",
+        "bytes": "281900000a"
+      },
+      {
+        "offset": 11,
+        "opCode": "leave.s",
+        "operand": "IL_0014",
+        "token": null,
+        "bytes": "de07"
+      }
+    ],
+    "exceptionClauses": [
+      {
+        "kind": "catch",
+        "tryOffset": 0,
+        "tryLength": 13,
+        "handlerOffset": 13,
+        "handlerLength": 7,
+        "catchType": "[System.Runtime]System.IO.IOException",
+        "filterOffset": null,
+        "flags": 0,
+        "classToken": "0x01000015",
+        "fat": false,
+        "bytes": "000000000d0d000715000001"
+      }
+    ],
+    "locals": [
+      {
+        "index": 0,
+        "type": "class Shop.CacheEntry",
+        "pinned": false,
+        "byRef": false,
+        "bytes": "1208"
+      }
+    ]
+  },
+  "ilNote": null,
+  "moduleIL": null,
+  "moduleILNote": "Ask with list module-il for the IL the method's module defines.",
+  "ilCheck": {
+    "problems": [],
+    "limits": null
+  },
+  "ilCheckNote": null,
+  "ilToNative": [
+    {
+      "ilOffset": null,
+      "kind": "prolog",
+      "start": "0x7f3a80586820",
+      "end": "0x7f3a80586830"
+    },
+    {
+      "ilOffset": 0,
+      "kind": "il",
+      "start": "0x7f3a80586830",
+      "end": "0x7f3a80586868"
+    },
+    {
+      "ilOffset": null,
+      "kind": "epilog",
+      "start": "0x7f3a80586868",
+      "end": "0x7f3a80586890"
+    }
+  ],
+  "ilToNativeNote": null,
+  "disassembly": null,
+  "disassemblyNote": "Ask with list native for the native instructions.",
+  "codeHeader": {
+    "start": "0x7f3a80586820",
+    "sizeBytes": 112,
+    "madeBy": "jit",
+    "gcInfo": "0x7f3a80a91c40",
+    "stopPoints": {
+      "safePoints": [
+        "0x7f3a80586862"
+      ],
+      "interruptibleRanges": [
+        {
+          "start": "0x7f3a80586830",
+          "end": "0x7f3a80586848"
+        }
+      ]
+    },
+    "stopPointsNote": null
+  },
+  "codeHeaderNote": null,
+  "codeVersions": [
+    {
+      "start": "0x7f3a80586820",
+      "sizeBytes": 112,
+      "tier": "quick-jitted",
+      "current": true,
+      "holdsAddress": true
+    }
+  ],
+  "codeVersionsNote": null,
+  "nativeExceptionClauses": [
+    {
+      "kind": "catch",
+      "tryStart": "0x7f3a80586830",
+      "tryEnd": "0x7f3a80586868",
+      "handlerStart": "0x7f3a80586878",
+      "handlerEnd": "0x7f3a80586890",
+      "filterStart": null,
+      "catchType": "System.IO.IOException",
+      "catchesAll": false,
+      "duplicate": false,
+      "ilClause": 0
+    }
+  ],
+  "nativeExceptionClausesNote": null,
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 1
+  },
+  "next": [
+    {
+      "tool": "get_method",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7f3a80586868",
+        "cursor": "c4",
+        "maxItems": 4
+      },
+      "reason": "More IL instructions follow."
+    }
+  ]
+}

@@ -51,6 +51,12 @@ and this project adheres to
   field's offset from each address. The expert view gives the names of
   `methodtable.h` and the SOS commands that print the same.
 
+### Changed
+
+- The JSON documents are at `schemaVersion` 1.1, which only adds to 1.0; the
+  properties it adds are null when a 1.0 document is read. The schemas of 1.0
+  stay as 2.0.0 released them, in `schemas/1.0/`.
+
 ### Fixed
 
 - The memory layout of a one-dimensional array whose index starts at another

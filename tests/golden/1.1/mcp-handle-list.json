@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "1.1",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "kinds": [
+    {
+      "kind": "weak-short",
+      "count": 14
+    },
+    {
+      "kind": "strong",
+      "count": 13
+    },
+    {
+      "kind": "weak-long",
+      "count": 4
+    },
+    {
+      "kind": "dependent",
+      "count": 4
+    },
+    {
+      "kind": "pinned",
+      "count": 1
+    }
+  ],
+  "page": {
+    "total": 18,
+    "truncated": true,
+    "nextCursor": "c3"
+  },
+  "handles": [
+    {
+      "address": "0x7f74afb41390",
+      "kind": "strong",
+      "target": {
+        "address": "0x7f679d4022e8",
+        "type": "System.Threading.WaitSubsystem+WaitableObject"
+      },
+      "targetSize": 24,
+      "dependent": null,
+      "referenceCount": null,
+      "slot": {
+        "segment": "0x7f74afb40000",
+        "index": 114,
+        "block": 1,
+        "blockType": 2,
+        "blockTypeAddress": "0x7f74afb40619",
+        "value": "0x7f679d4022e8",
+        "dataBlock": null,
+        "dataSlot": null,
+        "dataValue": null
+      }
+    },
+    {
+      "address": "0x7f74afb41bf0",
+      "kind": "dependent",
+      "target": {
+        "address": "0x7f679dc03a10",
+        "type": "Shop.Session"
+      },
+      "targetSize": 48,
+      "dependent": {
+        "address": "0x7f679dc03a48",
+        "type": "Shop.SessionState"
+      },
+      "referenceCount": null,
+      "slot": {
+        "segment": "0x7f74afb40000",
+        "index": 382,
+        "block": 5,
+        "blockType": 6,
+        "blockTypeAddress": "0x7f74afb4061d",
+        "value": "0x7f679dc03a10",
+        "dataBlock": 4,
+        "dataSlot": "0x7f74afb419f0",
+        "dataValue": "0x7f679dc03a48"
+      }
+    },
+    {
+      "address": "0x7f74afb41e00",
+      "kind": "pinned",
+      "target": {
+        "address": "0x7f679b400028",
+        "type": "System.Object[]"
+      },
+      "targetSize": 8184,
+      "dependent": null,
+      "referenceCount": null,
+      "slot": {
+        "segment": "0x7f74afb40000",
+        "index": 448,
+        "block": 7,
+        "blockType": 3,
+        "blockTypeAddress": "0x7f74afb4061f",
+        "value": "0x7f679b400028",
+        "dataBlock": null,
+        "dataSlot": null,
+        "dataValue": null
+      }
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "list_handles",
+      "arguments": {
+        "handle": "abcd-1",
+        "kinds": [
+          "strong",
+          "pinned",
+          "dependent"
+        ],
+        "cursor": "c3",
+        "maxItems": 3
+      },
+      "reason": "More handles follow."
+    },
+    {
+      "tool": "get_object",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7f679d4022e8"
+      },
+      "reason": "See the object of the first handle on this page."
+    }
+  ]
+}
