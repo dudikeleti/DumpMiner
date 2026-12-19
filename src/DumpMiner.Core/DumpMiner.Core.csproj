@@ -15,8 +15,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Every published version, named DumpMiner.{version}/{name}.schema.json. The evaluation report's and MCP results' schemas are embedded in DumpMiner.Evaluation and DumpMiner.Mcp, which write them. -->
-    <EmbeddedResource Include="../../schemas/*/*.schema.json" Exclude="../../schemas/*/evaluation-report.schema.json;../../schemas/*/mcp-*.schema.json" LogicalName="DumpMiner.$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))/%(Filename)%(Extension)" />
+    <!-- The version the library writes, named DumpMiner.{version}/{name}.schema.json. The evaluation report's and MCP results' schemas are embedded in DumpMiner.Evaluation and DumpMiner.Mcp, which write them. -->
+    <EmbeddedResource Include="../../schemas/$(DumpMinerSchemaVersion)/*.schema.json" Exclude="../../schemas/$(DumpMinerSchemaVersion)/mcp-*.schema.json" LogicalName="DumpMiner.$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

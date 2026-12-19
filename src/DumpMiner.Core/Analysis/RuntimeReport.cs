@@ -769,15 +769,17 @@ public sealed record RuntimeType
     /// <summary>
     /// Its method table byte by byte: the garbage collector's descriptor in front of it, when its objects hold references,
     /// and the fixed part, each flag bit named as the dump's runtime defines it. Null when the dump lacks the table's bytes.
+    /// Null also in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required MethodTableLayout? Layout { get; init; }
+    public MethodTableLayout? Layout { get; init; }
 
     /// <summary>
     /// For a struct, how its bytes lie wherever it is stored, from its first byte: in a box after the method table
     /// pointer, in an array one copy after another, in a field at the field's offset. Null for a class or an interface,
     /// and for a struct the runtime did not lay out, such as a generic definition.
+    /// Null also in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required StructShape? Struct { get; init; }
+    public StructShape? Struct { get; init; }
 }
 
 /// <summary>A type's base type.</summary>

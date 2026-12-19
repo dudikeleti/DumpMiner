@@ -56,7 +56,7 @@ public static class MarkdownSyncBlockWriter
             string pulsable = entry.PulsableThreads is { Count: > 0 } named
                 ? string.Join(", ", named.Select(w => w.Thread is { } t ? string.Create(Invariant, $"thread {t.ManagedThreadId}") : $"{w.ThreadObject}, no live thread"))
                 : entry.Pulsable is { } count ? count.ToString(Invariant) : "not known";
-            string hash = entry.HashCode is { } code ? code.ToString(Invariant) : entry.HashCodeKnown ? "none" : "not known";
+            string hash = entry.HashCode is { } code ? code.ToString(Invariant) : entry.HashCodeKnown is true ? "none" : "not known";
             writer.WriteLine(string.Create(Invariant, $"| {entry.Index} | {entry.SyncBlock ?? "not read"} | {(entry.MonitorHeld is { } held ? held.ToString(Invariant) : "not read")} | {entry.Recursion} | {(entry.Waiting is { } waiting ? waiting.ToString(Invariant) : "not known")} | {pulsable} | {owner} | {target} | {hash} | {entry.Lock ?? "none"} | {interop} |"));
         }
     }

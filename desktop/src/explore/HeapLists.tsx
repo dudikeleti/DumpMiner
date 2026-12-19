@@ -251,7 +251,7 @@ export const finalizerVerdict = (ready: number, registered: number): string =>
         : `${plural(ready, 'object')} ${ready === 1 ? 'waits' : 'wait'} for the finalizer thread, with everything ${ready === 1 ? 'it references' : 'they reference'}; ${count(registered)} more ${registered === 1 ? 'is' : 'are'} registered.`;
 
 type QueuedObject = NonNullable<FinalizerQueueReport['objects']>['items'][number];
-type QueueLayout = FinalizerQueueReport['queues'][number];
+type QueueLayout = NonNullable<FinalizerQueueReport['queues']>[number];
 type QueuePart = QueueLayout['parts'][number]['part'];
 
 /** What an object in the queue waits for, and what will happen to it. */
@@ -263,7 +263,7 @@ export function queuedState(item: Pick<QueuedObject, 'ready' | 'part' | 'finaliz
             : `ready${critical}`;
     }
 
-    const part = expert ? `, in the ${PART_WORDS[item.part].toLowerCase()} part` : '';
+    const part = expert && item.part !== null ? `, in the ${PART_WORDS[item.part].toLowerCase()} part` : '';
     return item.finalizerSuppressed ? `registered${part}; finalizer suppressed, so it will be freed without running it` : `registered${part}`;
 }
 
@@ -379,8 +379,8 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                     </table>
                 </div>
             )}
-            {report.queues.map((queue) => (
-                <QueueParts key={queue.heap} queue={queue} heaps={report.queues.length} />
+            {(report.queues ?? []).map((queue, _, queues) => (
+                <QueueParts key={queue.heap} queue={queue} heaps={queues.length} />
             ))}
             {objects !== null && objects.items.length > 0 && (
                 <div className="table-wrap">
@@ -423,10 +423,12 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                                     {report.ready > 0 && <td className="num">{takenText(item)}</td>}
                                     {expert && (
                                         <td className="mono small">
-                                            <PlaceLink to={memoryPlace(item.slot, 'pointers')} mono>
-                                                {item.slot}
-                                            </PlaceLink>
-                                            {report.queues.length > 1 && <span className="mute">, heap {String(item.heap)}</span>}
+                                            {item.slot !== null && (
+                                                <PlaceLink to={memoryPlace(item.slot, 'pointers')} mono>
+                                                    {item.slot}
+                                                </PlaceLink>
+                                            )}
+                                            {(report.queues?.length ?? 0) > 1 && <span className="mute">, heap {String(item.heap)}</span>}
                                         </td>
                                     )}
                                 </tr>
@@ -514,7 +516,7 @@ export function HandlesList({ skip }: { skip: number }) {
 
 type ListedHandle = NonNullable<HandleReport['handles']>['items'][number];
 type HandleSlot = NonNullable<ListedHandle['slot']>;
-type HandleSegment = HandleReport['segments'][number];
+type HandleSegment = NonNullable<HandleReport['segments']>[number];
 
 /** A segment of the handle table: 64 KB, a 4 KB header, then the slots. */
 const SEGMENT_SIZE = 0x10000;
@@ -840,7 +842,7 @@ function HandleTable({ report }: { report: HandleReport }) {
                 <Pager first={handles.skip} shown={handles.items.length} total={handles.total} noun="handles" hasNext={handles.truncated} onTurn={turn} />
             )}
             {shown?.slot != null && (
-                <HandleSlotView handle={shown} slot={shown.slot} segment={report.segments.find((s) => s.address === shown.slot?.segment) ?? null} />
+                <HandleSlotView handle={shown} slot={shown.slot} segment={report.segments?.find((s) => s.address === shown.slot?.segment) ?? null} />
             )}
         </>
     );

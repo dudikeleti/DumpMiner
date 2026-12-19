@@ -13,7 +13,7 @@ public sealed class MarkdownRuntimeWriterTests
     [Fact]
     public void A_types_method_table_is_written_part_by_part_and_its_flags_bit_by_bit()
     {
-        RuntimeReport report = JsonSerializer.Deserialize(File.ReadAllText(RepositoryFiles.PathOf("tests/golden/1.0/runtime-report.json")), AnalysisJsonContext.Default.RuntimeReport)!;
+        RuntimeReport report = JsonSerializer.Deserialize(File.ReadAllText(RepositoryFiles.PathOf("tests/golden/1.1/runtime-report.json")), AnalysisJsonContext.Default.RuntimeReport)!;
         var shape = new StructShape
         {
             Type = "Shop.Money",

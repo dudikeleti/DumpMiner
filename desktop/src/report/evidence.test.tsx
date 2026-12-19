@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AnalysisReport, Finding } from '../host/protocol';
-import golden from '../../../tests/golden/1.0/analysis-report.json';
+import golden from '../../../tests/golden/1.1/analysis-report.json';
 import { setExpert } from '../app/expert';
 import { BrokenIL, EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
 import { textOf } from '../testing/text';

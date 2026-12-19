@@ -629,14 +629,6 @@
                 "description": "A weak handle to a Windows Runtime object."
               },
               {
-                "const": "weak-interior-pointer",
-                "description": "Does not keep its object alive, and keeps a pointer to it up to date: its data slot holds the address of a pointer to the object, or into it, which the garbage collector updates when it moves the object. The runtime makes one for each object its own data of a collectible type points to, such as the type's RuntimeType and the arrays that hold its statics (.NET 9 and later)."
-              },
-              {
-                "const": "cross-reference",
-                "description": "Tracks an object that an object of the Java heap references, for Java interop on Android (.NET 10 and later)."
-              },
-              {
                 "type": "null"
               }
             ],
