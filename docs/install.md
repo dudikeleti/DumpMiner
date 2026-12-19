@@ -3,9 +3,11 @@
 DumpMiner comes three ways. Each one holds the same self-contained `dumpminer`
 command-line tool, so none of them needs .NET on the machine:
 
-- The **desktop app**, for Windows x64, macOS on Apple silicon and Linux x64. It
-  includes `dumpminer`, which it runs as its host, but does not put it on `PATH`;
-  each system's section below gives its full path, which a terminal or an
+- The **desktop app**, for Windows x64, macOS on Apple silicon and Linux x64,
+  from its installer or, on Windows and macOS, from a
+  [package manager](#package-managers). It includes `dumpminer`, which it runs
+  as its host. Homebrew puts it on `PATH`; otherwise each system's section
+  below gives its full path, which a terminal or an
   [MCP client](mcp.md#setting-up) can run.
 - The **command-line archives**: a folder with `dumpminer` in it, for Windows x64,
   Linux x64 and macOS on Apple silicon. Extract it and run it.
@@ -19,11 +21,80 @@ machine works, as long as its Linux uses glibc (see [Downloads](#downloads)).
 
 ## Which to choose
 
-Take the desktop app to read a dump yourself: it shows the verdict, the
-evidence and the views of threads, heap, code and modules. Take a command-line
-archive for scripts, CI jobs, servers and AI agents over [MCP](mcp.md) on a
-machine without the .NET SDK. Take the .NET tool when you already have the .NET
-SDK and want `dotnet tool update` to update it.
+Take the desktop app to read a dump yourself: it shows the verdict, the evidence
+and the views of threads, heap, code and modules. On Windows and macOS, a
+package manager installs it with one command and updates it with another. Take a
+command-line archive for scripts, CI jobs, servers and AI agents over
+[MCP](mcp.md) on a machine without the .NET SDK. Take the .NET tool when you
+already have the .NET SDK and want `dotnet tool update` to update it.
+
+## Package managers
+
+On Windows and macOS, a package manager installs the desktop app from the
+release's own installer, after it checks the download against the SHA-256
+checksum that it holds for that release.
+
+### winget, on Windows
+
+[winget](https://learn.microsoft.com/windows/package-manager/winget/), the
+Windows Package Manager, comes with Windows 11 and current versions of Windows
+10. In a terminal:
+
+```powershell
+winget install DudiKeleti.DumpMiner
+```
+
+It installs DumpMiner for your user account, into `%LOCALAPPDATA%\DumpMiner`,
+without administrator rights, as [the installer](#the-app-on-windows) does, and
+without the "Windows protected your PC" prompt: winget marks the installer it
+downloads from its community repository as coming from a trusted site, which
+Windows runs without asking. Smart App Control still blocks DumpMiner while it
+is on ([Smart App Control](#smart-app-control)).
+
+```powershell
+winget upgrade DudiKeleti.DumpMiner     # to the latest release
+winget uninstall DudiKeleti.DumpMiner
+```
+
+For `winget uninstall`, DumpMiner 2.0.0 opens its uninstaller's window, where
+you select "Uninstall"; later versions uninstall without a window.
+
+### Homebrew, on macOS
+
+[Homebrew](https://brew.sh) installs DumpMiner from its own tap,
+[`dudikeleti/tap`](https://github.com/dudikeleti/homebrew-tap): Homebrew's main
+cask repository does not accept apps that fail macOS's Gatekeeper checks, as an
+app that is not notarized does.
+
+```shell
+brew install --cask dudikeleti/tap/dumpminer
+```
+
+Naming the cask in full, as above, adds the tap and trusts only this cask:
+Homebrew runs nothing else from the tap until you trust it
+([Tap trust](https://docs.brew.sh/Tap-Trust)). The cask:
+
+- installs `DumpMiner.app` into `/Applications`;
+- links its `dumpminer` into Homebrew's `bin` folder (`/opt/homebrew/bin`), so
+  a terminal or an MCP client runs it as `dumpminer`;
+- removes the quarantine attribute that Homebrew puts on what it downloads, so
+  macOS opens DumpMiner without the steps that
+  [the app on macOS](#the-app-on-macos) needs after a download. Homebrew says so
+  as it installs. As with `xattr -dr com.apple.quarantine`, macOS then does not
+  check the app; Homebrew installed it only because its checksum is the one the
+  release lists in `SHA256SUMS`.
+
+```shell
+brew upgrade --cask dumpminer            # to the latest release
+brew uninstall --cask dumpminer          # removes the app and the link
+brew uninstall --cask --zap dumpminer    # also deletes its settings, its log and the symbol cache
+brew untap dudikeleti/tap                # then removes the tap
+```
+
+Homebrew trusts the cask while it is installed; once you uninstall it, Homebrew
+warns that the tap is not trusted until you remove the tap. The symbol cache
+that `--zap` deletes, `~/Library/Application Support/DumpMiner`, is shared with
+a `dumpminer` installed another way, which downloads again what it needs.
 
 ## Downloads
 
@@ -168,10 +239,11 @@ While Smart App Control is in evaluation mode, it blocks nothing.
 
 ### The app on macOS
 
-The app runs on Macs with Apple silicon. It is signed ad hoc and not notarized
-by Apple, so macOS refuses to open it the first time, and you allow it once in
-System Settings. Since macOS Sequoia 15, Control-clicking the app and choosing
-"Open" no longer does this.
+The app runs on Macs with Apple silicon and macOS 14 or later. It is signed ad
+hoc and not notarized by Apple, so macOS refuses to open it the first time, and
+you allow it once in System Settings. Since macOS Sequoia 15, Control-clicking
+the app and choosing "Open" no longer does this. [Homebrew](#homebrew-on-macos)
+installs it without these steps.
 
 1. Download `DumpMiner_2.0.0_aarch64.dmg`.
 2. [Check the download](#checking-a-download).
@@ -249,8 +321,9 @@ sudo dnf remove dump-miner    # Fedora
 
 The app checks for a new version only when you ask: select "Check for updates"
 in its title bar, then "Install and restart". It installs the update and starts
-again. On Linux, installing the update asks for your password, as installing the
-package did. See [Updates](desktop.md#updates).
+again. If you installed it with a [package manager](#package-managers), you can
+also update it there. On Linux, installing the update asks for your password, as
+installing the package did. See [Updates](desktop.md#updates).
 
 ## The command-line archives
 

@@ -13,6 +13,9 @@ and this project adheres to
 - On Windows, package managers such as winget uninstall the app without opening
   the uninstall wizard: the installer now writes the silent uninstall command
   (`QuietUninstallString`) next to the one that opens the wizard.
+- The macOS app declares macOS 14 as the oldest system it runs on, as its .NET
+  host requires. It declared macOS 13, where it opened but could not start its
+  host.
 
 ## [2.0.0] - 2026-12-18
 

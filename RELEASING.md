@@ -89,5 +89,14 @@ which `gh attestation verify <file> --repo dudikeleti/DumpMiner` checks.
    run again from the Actions tab with the release's tag. nuget.org validates
    and indexes each package before `dotnet tool install` sees it, usually within
    minutes; the workflow waits for that.
-8. **Start the next version.** After a final release, raise `VersionPrefix`
+8. **Update the package managers.** For a final release, the
+   [Homebrew tap](https://github.com/dudikeleti/homebrew-tap) moves its cask to
+   the new version by itself within three hours of publishing: its Update
+   workflow checks the `.dmg` against `SHA256SUMS` and its attestation, and
+   installs and runs the cask on macOS before it commits. winget needs a pull
+   request to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)
+   with the new version of the `DudiKeleti.DumpMiner` manifest, which Komac or
+   wingetcreate make from the installer's URL; Microsoft's checks and a
+   moderator then merge it.
+9. **Start the next version.** After a final release, raise `VersionPrefix`
    and add a `## [<next version>] - Unreleased` section to `CHANGELOG.md`.
