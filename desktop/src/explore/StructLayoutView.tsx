@@ -340,9 +340,23 @@ function FieldType({ field }: { field: ShapeField | undefined }) {
  * the struct's bytes, no header and no method table pointer, and element i starts at the first element's offset plus i
  * times the element's size.
  */
-export function StructElementFields({ report, part, element }: { report: ObjectReport; part: LayoutPart; element: NonNullable<ObjectLayout['element']> }) {
+export function StructElementFields({
+    report,
+    part,
+    element,
+    unit = 0,
+    name = '[0]',
+}: {
+    report: ObjectReport;
+    part: LayoutPart;
+    element: NonNullable<ObjectLayout['element']>;
+    /** The element whose fields the table places, by its position in storage, and as its indexes name it. */
+    unit?: number;
+    name?: string;
+}) {
     const expert = useExpert();
     const size = element.size ?? (part.count !== null && part.count > 0 ? part.size / part.count : null);
+    const start = part.offset + unit * (size ?? 0);
     return (
         <div className="struct-elements">
             <p>
@@ -363,12 +377,12 @@ export function StructElementFields({ report, part, element }: { report: ObjectR
             </p>
             <StructFieldTable
                 shape={element}
-                columns={[{ heading: 'In element [0], from the array’s address', at: (offset) => offsetText(part.offset + offset, expert) }]}
+                columns={[{ heading: `In element ${name}, from the array’s address`, at: (offset) => offsetText(start + offset, expert) }]}
             />
             {expert && report.target !== null && element.methodTable !== null && (
                 <Sos
-                    commands={[`dumpvc ${element.methodTable} 0x${(BigInt(report.target.address) + BigInt(part.offset)).toString(16)}`]}
-                    note="dumpvc reads element [0] from the address of its first byte; add the element’s size for each next one."
+                    commands={[`dumpvc ${element.methodTable} 0x${(BigInt(report.target.address) + BigInt(start)).toString(16)}`]}
+                    note={`dumpvc reads element ${name} from the address of its first byte.`}
                 />
             )}
         </div>
