@@ -32,4 +32,10 @@
     <VersionSuffix>dev</VersionSuffix>
   </PropertyGroup>
 
+  <PropertyGroup Label="JSON contract">
+    <!-- The schemaVersion the libraries write, AnalysisReport.CurrentSchemaVersion: only its schemas are embedded, so
+         the apps do not grow with every released version. The schema tests fail when the two differ. -->
+    <DumpMinerSchemaVersion>1.1</DumpMinerSchemaVersion>
+  </PropertyGroup>
+
 </Project>
