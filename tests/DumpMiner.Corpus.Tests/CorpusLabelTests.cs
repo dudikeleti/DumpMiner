@@ -554,6 +554,41 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "object-headers":
+                {
+                    foreach (string thread in (string[])["clerk", "holder", "queued", "sleeper"])
+                    {
+                        _ = dump.Thread(facts[thread]!.GetValue<int>());
+                    }
+
+                    // Each specimen's header word as the runtime left it, read from the four bytes in front of the object.
+                    ClrObject shelf = Assert.Single(dump.Heap.EnumerateObjects(), o => o.Type?.Name == facts["shelfType"]!.GetValue<string>());
+                    ClrObject Specimen(string field) => shelf.ReadObjectField(field);
+                    uint Header(ClrObject specimen) => dump.Runtime.DataTarget.DataReader.Read(specimen.Address - 4, out uint value) ? value : throw new InvalidOperationException($"no header in front of {specimen.Address:x}");
+
+                    const uint IsHashOrSyncBlockIndex = 0x08000000, IsHashCode = 0x04000000, FinalizerRun = 0x40000000;
+                    Assert.Equal(0u, Header(Specimen("Untouched")));
+                    int hash = facts["hashCodes"]![Specimen("Hashed").Type!.Name!]!.GetValue<int>();
+                    Assert.Equal(IsHashOrSyncBlockIndex | IsHashCode | (uint)hash, Header(Specimen("Hashed")));
+
+                    // A thin lock counts the acquisitions after the first from bit 16 from .NET 7, from bit 10 before.
+                    uint thin = Header(Specimen("ThinLocked"));
+                    int recursionShift = corpusCase.IsNetFramework || dump.RuntimeMajorVersion < 7 ? 10 : 16;
+                    Assert.Equal(0u, thin & IsHashOrSyncBlockIndex);
+                    Assert.Equal(facts["thinLockAcquisitions"]!.GetValue<int>() - 1, (int)((thin >> recursionShift) & 0x3F));
+
+                    // A sync block index: the flag, and an index from 1 in the low 26 bits.
+                    foreach (string field in (string[])["HashedThenLocked", "Contended", "Waited"])
+                    {
+                        uint header = Header(Specimen(field));
+                        Assert.Equal(IsHashOrSyncBlockIndex, header & (IsHashOrSyncBlockIndex | IsHashCode));
+                        Assert.NotEqual(0u, header & 0x03FFFFFF);
+                    }
+
+                    Assert.Equal(FinalizerRun, Header(Specimen("Suppressed")) & FinalizerRun);
+                    break;
+                }
+
             case "sync-over-async" or "sync-over-async-result":
                 {
                     string blockingMethod = facts["blockingMethod"]!.GetValue<string>();

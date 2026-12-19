@@ -34,8 +34,9 @@ public sealed record ObjectHeader
     public required int? HashCode { get; init; }
 
     /// <summary>
-    /// False when the object's sync block may hold a hash code that the dump does not describe: sync blocks of .NET 10
-    /// and earlier, whose layout dumps do not publish. True otherwise.
+    /// False when the object's sync block may hold a hash code that DumpMiner cannot read: the runtime publishes the
+    /// layout of a sync block from .NET 11, and DumpMiner knows it for 64-bit .NET 8 to 10, but not for .NET Framework,
+    /// earlier .NET, or 32-bit .NET 8 to 10. True otherwise.
     /// </summary>
     public required bool HashCodeKnown { get; init; }
 
@@ -50,6 +51,51 @@ public sealed record ObjectHeader
 
     /// <summary>The object's monitor (<c>lock</c>, <c>Monitor.Enter</c>) when a thread holds it; null otherwise.</summary>
     public required ObjectMonitor? Monitor { get; init; }
+
+    /// <summary>
+    /// The entry of the runtime's sync block table at <see cref="SyncBlockIndex"/>, as <c>dumpminer sync-blocks</c> and
+    /// SOS's <c>syncblk</c> read it: who holds the monitor and how often, who waits, and the interop data. Its target is
+    /// another object, or it is free, when the header is damaged. Null when the header holds no sync block index or the
+    /// table has no entry there.
+    /// </summary>
+    public required SyncBlockEntry? SyncBlock { get; init; }
+
+    /// <summary>
+    /// For a string on .NET Framework or .NET Core up to 3.1, what the runtime noted of its characters in bits 30 and 31
+    /// of the header word, which those runtimes give a string in place of the finalizer flag (a string has no finalizer);
+    /// null for any other object, and on later runtimes, which dropped the note.
+    /// </summary>
+    public required StringCharsState? StringChars { get; init; }
+}
+
+/// <summary>
+/// What .NET Framework and .NET Core up to 3.1 noted of a string's characters in its header word
+/// (<c>STRING_STATE_*</c> in the runtime's object.h), to take faster paths in comparisons and case changes. New states
+/// may be added; treat an unknown state as opaque.
+/// </summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<StringCharsState>))]
+public enum StringCharsState
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>Not examined: the runtime has not checked its characters (<c>STRING_STATE_UNDETERMINED</c>, bits 31-30 = 00).</summary>
+    Undetermined,
+
+    /// <summary>It holds a character from 0x80 up (<c>STRING_STATE_HIGH_CHARS</c>, bits 31-30 = 01).</summary>
+    HighChars,
+
+    /// <summary>
+    /// No character from 0x80 up and none that sorts specially, so comparisons and case changes can work on it as ASCII
+    /// (<c>STRING_STATE_FAST_OPS</c>, bits 31-30 = 10).
+    /// </summary>
+    FastOps,
+
+    /// <summary>
+    /// No character from 0x80 up, but one that culture-aware sorting treats specially, such as an apostrophe or a hyphen
+    /// (<c>STRING_STATE_SPECIAL_SORT</c>, bits 31-30 = 11).
+    /// </summary>
+    SpecialSort,
 }
 
 /// <summary>What an object's header word holds. New kinds may be added; treat an unknown kind as opaque.</summary>
@@ -102,20 +148,27 @@ internal static class ObjectHeaders
     // changed: .NET 7 widened the thread ID from bits 0-9 to bits 0-15 and moved the recursion level from bits 10-15 to
     // bits 16-21. .NET Framework and .NET Core up to 6 keep the narrow layout.
     private const uint FinalizerRun = 0x40000000;
+    private const uint StringCharsMask = 0xC0000000;
     private const uint IsHashOrSyncBlockIndex = 0x08000000;
     private const uint IsHashCode = 0x04000000;
     private const uint IndexMask = 0x03FFFFFF;
     private const int FirstWideThinLockMajorVersion = 7;
+    private const int FirstMajorVersionWithoutStringChars = 5;
 
     /// <summary>The header of <paramref name="obj"/>; null when the dump lacks the memory in front of it.</summary>
-    public static ObjectHeader? Read(ClrRuntime runtime, ClrObject obj)
+    /// <param name="session">The open dump, whose heap is in the dump.</param>
+    /// <param name="obj">The object.</param>
+    /// <param name="type">The object's type.</param>
+    public static ObjectHeader? Read(DumpSession session, ClrObject obj, ClrType type)
     {
         // The header is the 32 bits just before the object: on 64-bit, the upper half of a pointer-sized slot.
+        ClrRuntime runtime = session.Runtime!;
         if (!runtime.DataTarget.DataReader.Read(obj.Address - sizeof(uint), out uint value))
         {
             return null;
         }
 
+        bool stringChars = type.IsString && KeepsStringChars(runtime.ClrInfo);
         ThinLockLayout layout = ThinLockLayoutOf(runtime.ClrInfo);
         (HeaderContent content, uint payload) = Decode(value, layout);
         uint? syncBlockHash = null;
@@ -126,6 +179,9 @@ internal static class ObjectHeaders
             _ => null,
         };
 
+        // The entry tells the hash code where the data descriptor does not (.NET 8 to 10), if it is this object's.
+        SyncBlockEntry? entry = content == HeaderContent.SyncBlock ? SyncBlockTable.EntryAt(session, payload) : null;
+        SyncBlockEntry? own = entry?.Target?.Address == Hex.Address(obj.Address) ? entry : null;
         return new ObjectHeader
         {
             Address = Hex.Address(obj.Address - (ulong)runtime.DataTarget.DataReader.PointerSize),
@@ -135,14 +191,38 @@ internal static class ObjectHeaders
             {
                 HeaderContent.HashCode => (int)payload,
                 HeaderContent.SyncBlock when syncBlockHash is uint hash and not 0 => (int)hash,
+                HeaderContent.SyncBlock when syncBlockHash is null => own?.HashCode,
                 _ => null,
             },
-            HashCodeKnown = content != HeaderContent.SyncBlock || syncBlockHash is not null,
+            HashCodeKnown = content != HeaderContent.SyncBlock || syncBlockHash is not null || own is { HashCodeKnown: true },
             SyncBlockIndex = content == HeaderContent.SyncBlock ? (int)payload : null,
-            FinalizerSuppressed = (value & FinalizerRun) != 0,
+            FinalizerSuppressed = !stringChars && (value & FinalizerRun) != 0,
             Monitor = monitor,
+            SyncBlock = entry,
+            StringChars = stringChars ? StringCharsOf(value) : null,
         };
     }
+
+    /// <summary>What a string's header word notes of its characters, on a runtime that keeps the note (bits 30 and 31).</summary>
+    internal static StringCharsState StringCharsOf(uint value) => (value & StringCharsMask) switch
+    {
+        0x40000000 => StringCharsState.HighChars,
+        0x80000000 => StringCharsState.FastOps,
+        0xC0000000 => StringCharsState.SpecialSort,
+        _ => StringCharsState.Undetermined,
+    };
+
+    /// <summary>Whether the runtime <paramref name="clr"/> describes notes a string's characters in its header word.</summary>
+    internal static bool KeepsStringChars(ClrInfo clr) =>
+        KeepsStringChars(clr.Flavor == ClrFlavor.Desktop, DumpSession.ProductVersion(clr.ModuleInfo.FileName), clr.Version);
+
+    /// <summary>
+    /// Whether a runtime notes a string's characters in bits 30 and 31 of its header word: .NET Framework and .NET Core up
+    /// to 3.1 (file versions 4.x), whose syncblk.h defines <c>BIT_SBLK_STRING_HIGH_CHAR_MASK</c>; .NET 5 dropped it. A
+    /// runtime of unknown version is taken to be a later one.
+    /// </summary>
+    internal static bool KeepsStringChars(bool framework, string? productVersion, Version? fileVersion) =>
+        framework || MajorVersion(productVersion, fileVersion) < FirstMajorVersionWithoutStringChars;
 
     /// <summary>What a header word holds, and the hash code or sync block index when it holds one.</summary>
     internal static (HeaderContent Content, uint Payload) Decode(uint value, ThinLockLayout layout) =>
@@ -169,16 +249,17 @@ internal static class ObjectHeaders
     /// </summary>
     internal static ThinLockLayout ThinLockLayoutOf(bool framework, string? productVersion, Version? fileVersion)
     {
-        if (framework)
-        {
-            return ThinLockLayout.Narrow;
-        }
-
-        int major = Version.TryParse(productVersion?.Split('-', 2)[0], out Version? product) ? product.Major
-            : fileVersion is { Major: > 0 } file ? file.Major
-            : FirstWideThinLockMajorVersion;
-        return major >= FirstWideThinLockMajorVersion ? ThinLockLayout.Wide : ThinLockLayout.Narrow;
+        return !framework && MajorVersion(productVersion, fileVersion) >= FirstWideThinLockMajorVersion ? ThinLockLayout.Wide : ThinLockLayout.Narrow;
     }
+
+    /// <summary>
+    /// The major version of a .NET runtime, by its product version or else its file version (4 for .NET Core 1 to 3.1);
+    /// <see cref="int.MaxValue"/> when neither is known.
+    /// </summary>
+    internal static int MajorVersion(string? productVersion, Version? fileVersion) =>
+        Version.TryParse(productVersion?.Split('-', 2)[0], out Version? product) ? product.Major
+        : fileVersion is { Major: > 0 } file ? file.Major
+        : int.MaxValue;
 
     private static uint ThreadIdMask(ThinLockLayout layout) => layout == ThinLockLayout.Wide ? 0x0000FFFFu : 0x000003FFu;
 

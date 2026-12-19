@@ -59,4 +59,32 @@ public sealed class ObjectHeaderTests
         Assert.Equal(
             wide ? ThinLockLayout.Wide : ThinLockLayout.Narrow,
             ObjectHeaders.ThinLockLayoutOf(framework, productVersion, fileVersion is null ? null : Version.Parse(fileVersion)));
+
+    // .NET Framework and .NET Core up to 3.1, object.h: a string's bits 31-30 are STRING_STATE_UNDETERMINED (00),
+    // STRING_STATE_HIGH_CHARS (01, 0x40000000), STRING_STATE_FAST_OPS (10, 0x80000000) or STRING_STATE_SPECIAL_SORT (11,
+    // 0xC0000000), whatever the rest of the word holds.
+    [Theory]
+    [InlineData(0x00000000u, StringCharsState.Undetermined)]
+    [InlineData(0x0d1c7a8cu, StringCharsState.Undetermined)]
+    [InlineData(0x40000000u, StringCharsState.HighChars)]
+    [InlineData(0x80000000u, StringCharsState.FastOps)]
+    [InlineData(0x8c1c7a8cu, StringCharsState.FastOps)]
+    [InlineData(0xC0000005u, StringCharsState.SpecialSort)]
+    public void A_string_header_notes_its_characters_in_its_two_highest_bits(uint value, StringCharsState state) =>
+        Assert.Equal(state, ObjectHeaders.StringCharsOf(value));
+
+    // syncblk.h defines BIT_SBLK_STRING_HIGH_CHAR_MASK in .NET Framework and dotnet/coreclr up to 3.1 (file versions
+    // 4.x); dotnet/runtime 5.0 makes bit 31 BIT_SBLK_UNUSED.
+    [Theory]
+    [InlineData(true, null, "4.8.9300.0", true)]
+    [InlineData(false, "2.1.30", null, true)]
+    [InlineData(false, "3.1.32", null, true)]
+    [InlineData(false, null, "4.700.22.55902", true)]
+    [InlineData(false, "5.0.17", null, false)]
+    [InlineData(false, null, "6.0.3624.51421", false)]
+    [InlineData(false, "10.0.16", "0.0", false)]
+    [InlineData(false, null, "0.0", false)]
+    [InlineData(false, null, null, false)]
+    public void Only_runtimes_up_to_Core_3_1_note_a_string_s_characters(bool framework, string? productVersion, string? fileVersion, bool keeps) =>
+        Assert.Equal(keeps, ObjectHeaders.KeepsStringChars(framework, productVersion, fileVersion is null ? null : Version.Parse(fileVersion)));
 }

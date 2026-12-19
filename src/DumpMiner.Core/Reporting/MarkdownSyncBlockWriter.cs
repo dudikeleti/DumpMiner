@@ -43,8 +43,8 @@ public static class MarkdownSyncBlockWriter
         }
 
         writer.WriteLine();
-        writer.WriteLine("| Index | SyncBlock | MonitorHeld | Recursion | Waiting | Owning thread | Object | Lock | Interop |");
-        writer.WriteLine("| ---: | --- | ---: | ---: | ---: | --- | --- | --- | --- |");
+        writer.WriteLine("| Index | SyncBlock | MonitorHeld | Recursion | Waiting | In Monitor.Wait | Owning thread | Object | Hash code | Lock | Interop |");
+        writer.WriteLine("| ---: | --- | ---: | ---: | ---: | --- | --- | --- | ---: | --- | --- |");
         foreach (SyncBlockEntry entry in entries.Items)
         {
             string owner = entry.Owner is { } o
@@ -53,7 +53,11 @@ public static class MarkdownSyncBlockWriter
             string target = entry.Free ? "free" : entry.Target is { } obj ? $"{obj.Address} {Escape(obj.Type)}" : "not known";
             string interop = entry.Interop is not { } i ? "not known"
                 : string.Join(", ", (string[])[.. i.ComCallableWrapper ? ["COM callable wrapper"] : Array.Empty<string>(), .. i.RuntimeCallableWrapper ? ["runtime callable wrapper"] : Array.Empty<string>(), .. i.ClassFactory ? ["class factory"] : Array.Empty<string>()]) is { Length: > 0 } flags ? flags : "none";
-            writer.WriteLine(string.Create(Invariant, $"| {entry.Index} | {entry.SyncBlock ?? "not read"} | {(entry.MonitorHeld is { } held ? held.ToString(Invariant) : "not read")} | {entry.Recursion} | {(entry.Waiting is { } waiting ? waiting.ToString(Invariant) : "not known")} | {owner} | {target} | {entry.Lock ?? "none"} | {interop} |"));
+            string pulsable = entry.PulsableThreads is { Count: > 0 } named
+                ? string.Join(", ", named.Select(w => w.Thread is { } t ? string.Create(Invariant, $"thread {t.ManagedThreadId}") : $"{w.ThreadObject}, no live thread"))
+                : entry.Pulsable is { } count ? count.ToString(Invariant) : "not known";
+            string hash = entry.HashCode is { } code ? code.ToString(Invariant) : entry.HashCodeKnown ? "none" : "not known";
+            writer.WriteLine(string.Create(Invariant, $"| {entry.Index} | {entry.SyncBlock ?? "not read"} | {(entry.MonitorHeld is { } held ? held.ToString(Invariant) : "not read")} | {entry.Recursion} | {(entry.Waiting is { } waiting ? waiting.ToString(Invariant) : "not known")} | {pulsable} | {owner} | {target} | {hash} | {entry.Lock ?? "none"} | {interop} |"));
         }
     }
 }
