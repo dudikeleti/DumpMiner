@@ -232,7 +232,16 @@ mouse or the arrow keys: the bit's mask, its place in its byte, the byte marked
 in the map and in both rows of bytes, and its run's row in the table. A sync
 block index leads to its entry, as SOS `syncblk` reads it: who holds the lock and
 how many times, who waits to take it and who is in `Monitor.Wait`, the hash code
-and the `System.Threading.Lock` or interop data. The
+and the `System.Threading.Lock` or interop data. An
+array shows its length, the 4 bytes after it that 64-bit leaves unused, and for
+an array of several dimensions or one whose index starts at another number
+(`T[*]`) a table of each dimension's length, lower bound and indexes, with the
+formula that finds element `[a][b]` in storage. A byte of an element chooses
+it, and the buttons below step through them: its indexes, its bytes, its value,
+and for a struct its fields, placed from the array's address. A string's
+characters step the same way, one UTF-16 code unit at a time; a surrogate pair
+is explained with the character it makes. Where the heap rounds an object's size
+up, the view says by how many bytes. The
 expert view writes offsets in hexadecimal, as SOS does, the address of each
 part, each field by the name metadata stores (`<Name>k__BackingField`), and the
 names, masks and shifts `syncblk.h` gives the bits. The view opens on the details,
@@ -263,7 +272,10 @@ out of view on each side, with a button that shows them. Two objects compare sid
 their types and sizes, whether they are equal, and the fields, elements or
 characters that differ; an object offers it, and Ctrl K takes two addresses.
 Heap also lists the exceptions on the heap, live or garbage, with
-where each was thrown; the finalizer queue; the GC handles; and the heap's
+where each was thrown; the finalizer queue, drawn as its parts lie in memory,
+with why a ready object is f-reachable and the place in which the finalizer
+thread takes each one; the GC handles, each of which shows its slot in the
+handle table and the blocks of its segment by type; and the heap's
 segments. An object saves to a file in a folder the user chooses: a string's
 text, the elements of an array of numbers, or the object as the heap stores
 it. Code shows a method, from any managed frame of a stack, a call in another
