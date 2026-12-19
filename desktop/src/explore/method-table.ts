@@ -108,6 +108,10 @@ export interface TypeTests {
     readonly stringBySize: boolean;
     readonly containsPointers: boolean | null;
     readonly finalizer: boolean | null;
+    /** A ref struct (IsByRefLike), which lives only on the stack: it has no box. */
+    readonly byRefLike: boolean;
+    /** Nullable<T>, whose box is its value's box, or null. */
+    readonly nullable: boolean;
 }
 
 /**
@@ -138,6 +142,8 @@ export function typeTests(layout: MethodTableLayout): TypeTests {
         stringBySize,
         containsPointers: flag('contains-pointers'),
         finalizer: flag('finalizer'),
+        byRefLike: flag('by-ref-like') === true,
+        nullable: layout.category === 'nullable',
     };
 }
 

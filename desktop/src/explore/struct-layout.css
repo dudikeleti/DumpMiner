@@ -109,3 +109,8 @@
         justify-content: start;
     }
 }
+
+/* The field table as wide as what it holds. */
+table.changes.struct-fields {
+    inline-size: auto;
+}

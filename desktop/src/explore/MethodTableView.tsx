@@ -683,7 +683,9 @@ function BaseSizeMeaning({ type, layout, n }: { type: RuntimeType; layout: Metho
                 {tests.componentSize !== null
                     ? `, before its ${tests.string ? 'characters' : 'elements'}. An object takes ${String(n)} + length × ${String(tests.componentSize)} bytes, rounded up to a multiple of ${String(ptr)}.`
                     : tests.valueType
-                      ? `. For a struct this is the size of its box on the heap: a struct stored in a field or an array takes only its own bytes, below.`
+                      ? tests.byRefLike || tests.nullable
+                          ? `. For a struct this is the size of a box, which the runtime never makes of ${tests.byRefLike ? 'a ref struct' : 'a Nullable'}: stored in a field or an array, it takes only its own bytes, below.`
+                          : '. For a struct this is the size of its box on the heap: stored in a field or an array, it takes only its own bytes, below.'
                       : '. Every object of the type has this size.'}
             </p>
             {n !== type.baseSize && (
@@ -972,7 +974,11 @@ function TypeTestsTable({ type, layout }: { type: RuntimeType; layout: MethodTab
             source: '(m_dwFlags & 0x80000000) != 0',
             answer:
                 tests.componentSize === null ? (
-                    'no: every object of it takes the base size'
+                    tests.valueType ? (
+                        'no'
+                    ) : (
+                        'no: every object of it takes the base size'
+                    )
                 ) : (
                     <>
                         yes: an array or a string. The garbage collector reads its length after the method table pointer, and the component size in bits 15–0:{' '}
@@ -1004,7 +1010,13 @@ function TypeTestsTable({ type, layout }: { type: RuntimeType; layout: MethodTab
             question: 'Is it a struct?',
             test: <>the category’s two high bits are 01</>,
             source: '(m_dwFlags & 0x000C0000) == 0x00040000',
-            answer: tests.valueType ? 'yes: its objects on the heap are boxes' : 'no',
+            answer: !tests.valueType
+                ? 'no'
+                : tests.byRefLike
+                  ? 'yes, a ref struct: it lives only on the stack, never on the heap'
+                  : tests.nullable
+                    ? 'yes, Nullable<T>: on the heap only its value is boxed, never the Nullable itself'
+                    : 'yes: its objects on the heap are boxes, copies of a struct behind a header and a method table pointer',
         },
         {
             question: 'Is it an interface?',

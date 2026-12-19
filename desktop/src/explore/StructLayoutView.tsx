@@ -6,7 +6,7 @@ import { count, plural } from '../report/format';
 import { TypeName } from '../report/names';
 import { offsetText } from './layout';
 import { PlaceLink } from './links';
-import { bitsOf, firstElementOffset, type RuntimeType, type StructShape } from './method-table';
+import { firstElementOffset, typeTests, type RuntimeType, type StructShape } from './method-table';
 import { runtimeTypePlace, typePlace } from './places';
 import './struct-layout.css';
 
@@ -40,7 +40,7 @@ function sizeWords(shape: Shape): string {
         case 'array-element':
             return 'the component size of an array of it, which the runtime keeps in the array’s method table';
         case 'fields':
-            return 'its fields, laid out as the runtime lays out a struct, and checked against the size of its box';
+            return 'its fields, laid out as the runtime lays out a struct, and checked against the base size in its method table';
         default:
             return '';
     }
@@ -58,8 +58,8 @@ export interface StructRules {
 export function structRules(type: RuntimeType): StructRules {
     const layout = type.layout;
     return {
-        byRefLike: layout !== null && bitsOf(layout, 'by-ref-like')?.run.value === 1,
-        nullable: layout?.category === 'nullable',
+        byRefLike: layout !== null && typeTests(layout).byRefLike,
+        nullable: layout !== null && typeTests(layout).nullable,
     };
 }
 
@@ -270,7 +270,7 @@ function StructFieldTable({ shape, columns }: { shape: Shape; columns: readonly 
     return (
         <>
             <div className="table-wrap">
-                <table className="changes explore-table">
+                <table className="changes explore-table struct-fields">
                     <caption className="small mute">
                         Its fields in offset order
                         {padding > 0 && `; ${plural(padding, 'byte')} of padding keep${padding === 1 ? 's' : ''} them aligned`}
@@ -351,8 +351,9 @@ export function StructElementFields({ report, part, element }: { report: ObjectR
                     <TypeName type={element.type} />
                 </span>
                 {size !== null && ` of ${plural(size, 'byte')}`}: only its fields, no header word and no method table pointer, as in any place a struct is
-                stored but a box. Element <i>i</i> starts at {offsetText(part.offset, expert)} + {size === null ? 'its size' : String(size)} × <i>i</i>; a field
-                at offset <i>f</i> in the struct is at that address + <i>f</i>.
+                stored but a box. Element <i>i</i> starts at {offsetText(part.offset, expert)} +{' '}
+                {size === null ? 'its size' : expert ? `0x${size.toString(16)}` : String(size)} × <i>i</i>; a field at offset <i>f</i> in the struct is at that
+                address + <i>f</i>.
                 {element.methodTable !== null && (
                     <>
                         {' '}
