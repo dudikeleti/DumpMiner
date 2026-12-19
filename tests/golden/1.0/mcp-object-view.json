@@ -21,7 +21,9 @@
     "hashCodeKnown": true,
     "syncBlockIndex": null,
     "finalizerSuppressed": false,
-    "monitor": null
+    "monitor": null,
+    "syncBlock": null,
+    "stringChars": null
   },
   "exception": null,
   "delegate": null,

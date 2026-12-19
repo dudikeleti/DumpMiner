@@ -27,6 +27,7 @@ import { Segmented } from './graphs/ViewSwitch';
 import { LayoutView } from './LayoutView';
 import { codePlace, memoryPlace, type Place, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
+import { PulsedWords, SyncBlockEntryView } from './SyncBlockView';
 import { Breakable } from '../report/Breakable';
 import { methodTitle, rootsNoteWords } from './threads';
 import { fieldRows, holders, knownElement, tokenHolder, tokenModule, type FieldRow, type Holders, type KnownStruct } from './known-structs';
@@ -1224,7 +1225,12 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
     const waiters = locks?.status === 'done' ? (locks.result.locks.items.find((l) => l.lockObject.address === address)?.waiters ?? []) : [];
     // A Lock an object's own field refers to reads as its lock; the monitor's is another one when no field refers to it.
     const otherLocks = fields.filter((f) => f.objectType === 'System.Threading.Lock' && f.address !== null && f.address !== monitor?.lock).map((f) => f.name);
-    const says = monitor !== null || header.hashCode !== null || !header.hashCodeKnown || header.finalizerSuppressed;
+    const { syncBlock } = header;
+    // A sync block that is free or another object's: the header word is damaged.
+    const damaged = syncBlock !== null && (syncBlock.free || (syncBlock.target !== null && syncBlock.target.address !== address));
+    const waiting = !damaged && waiters.length === 0 ? (syncBlock?.waiting ?? 0) : 0;
+    const pulsed = !damaged && syncBlock !== null && ((syncBlock.pulsable ?? 0) > 0 || (syncBlock.pulsableThreads?.length ?? 0) > 0);
+    const says = monitor !== null || header.hashCode !== null || !header.hashCodeKnown || header.finalizerSuppressed || pulsed || damaged;
     if (!says && !expert) {
         return null;
     }
@@ -1259,7 +1265,7 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
                                 {waiters.length === 1 ? 'waits' : 'wait'} for it
                             </>
                         )}
-                        .
+                        {waiting > 0 && `; ${plural(waiting, 'thread')} ${waiting === 1 ? 'waits' : 'wait'} for it`}.
                         {otherLocks.length > 0 &&
                             (otherLocks.length === 1
                                 ? ` The System.Threading.Lock in its ${otherLocks.join('')} field is a different lock.`
@@ -1272,8 +1278,28 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
                         )}
                     </li>
                 )}
+                {pulsed && (
+                    <li>
+                        In Monitor.Wait on it, waiting for a Pulse: <PulsedWords entry={syncBlock} />. Monitor.Wait lets go of the lock while it waits.
+                    </li>
+                )}
+                {damaged && (
+                    <li>
+                        Its header word is damaged: it names sync block {syncBlock.index}, which{' '}
+                        {syncBlock.free ? (
+                            'is free'
+                        ) : (
+                            <>
+                                belongs to another object, <ObjectLink address={syncBlock.target?.address ?? ''} />
+                            </>
+                        )}
+                        .
+                    </li>
+                )}
                 {header.hashCode !== null && <li>Its hash code, as RuntimeHelpers.GetHashCode returns it, is {header.hashCode}.</li>}
-                {!header.hashCodeKnown && <li>If it has a hash code, the code is in its sync block, which a dump of .NET 10 or earlier does not describe.</li>}
+                {!header.hashCodeKnown && (
+                    <li>If it has a hash code, the code is in its sync block, which DumpMiner reads only on .NET 11 and on 64-bit .NET 8 to 10.</li>
+                )}
                 {header.finalizerSuppressed && <li>GC.SuppressFinalize was called on it: its finalizer will not run.</li>}
                 {!says && <li>No thread holds its lock, and it has no hash code.</li>}
             </ul>
@@ -1283,7 +1309,8 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
                     {header.syncBlockIndex !== null && `, sync block ${String(header.syncBlockIndex)}`}.
                 </p>
             )}
-            {expert && header.syncBlockIndex !== null && <Sos commands={[`syncblk ${String(header.syncBlockIndex)}`]} />}
+            {expert && syncBlock !== null && <SyncBlockEntryView entry={syncBlock} object={address} waiters={waiters.map((w) => w.managedThreadId)} />}
+            {expert && syncBlock === null && header.syncBlockIndex !== null && <Sos commands={[`syncblk ${String(header.syncBlockIndex)}`]} />}
         </section>
     );
 }

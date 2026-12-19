@@ -18,7 +18,7 @@ internal static class ScenarioCatalog
             DeadlockScenario.TwoThreads, DeadlockScenario.ThreeThreads, LohFragmentationScenario.Fragmented, LohFragmentationScenario.Compacted,
             UiSyncOverAsyncScenario.WindowsForms, UiSyncOverAsyncScenario.Wpf, UiSyncOverAsyncScenario.WindowsFormsHang,
             UiSyncOverAsyncScenario.ApplicationContext, UiSyncOverAsyncScenario.FloodedQueue, UiSyncOverAsyncScenario.WaitAll,
-            UiSyncOverAsyncScenario.WaitWithTimeout, UiSyncOverAsyncScenario.NoContext,
+            UiSyncOverAsyncScenario.WaitWithTimeout, UiSyncOverAsyncScenario.NoContext, new ObjectHeadersScenario(),
         ];
 #else
     [
@@ -45,6 +45,7 @@ internal static class ScenarioCatalog
         new LargeObjectCacheScenario(),
         new DictionaryCacheScenario(),
         new BusyLockScenario(),
+        new ObjectHeadersScenario(),
         new BoundedCacheScenario(),
         new SlowFinalizerScenario(),
         new HandledExceptionScenario(),

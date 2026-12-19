@@ -83,6 +83,25 @@ public sealed class MarkdownObjectWriterTests
             SyncBlockIndex = 2,
             FinalizerSuppressed = true,
             Monitor = new ObjectMonitor(7, new ThreadRef { ManagedThreadId = 7, OSThreadId = 0x505 }, 2, "0x40"),
+            SyncBlock = new SyncBlockEntry
+            {
+                Index = 2,
+                SyncBlock = "0x5600",
+                Free = false,
+                Target = new ObjectRef { Address = "0x20", Type = "Shop.Account" },
+                MonitorHeld = 1,
+                Held = true,
+                Recursion = 2,
+                Waiting = 1,
+                Owner = new SyncBlockOwner("0x9000", new ThreadRef { ManagedThreadId = 7, OSThreadId = 0x505 }),
+                Pulsable = 0,
+                PulsableThreads = [],
+                HashCode = null,
+                HashCodeKnown = true,
+                Lock = "0x40",
+                Interop = new SyncBlockInterop(ComCallableWrapper: false, RuntimeCallableWrapper: false, ClassFactory: false),
+            },
+            StringChars = null,
         };
 
         string markdown = Write(Report(new HeapObject("0x20", "Shop.Account", 48, ObjectGeneration.Gen2)) with
@@ -97,6 +116,10 @@ public sealed class MarkdownObjectWriterTests
         Assert.Contains("- Type: method table 0x7f10, defined in Shop.dll, token 0x020000d5", markdown, StringComparison.Ordinal);
         Assert.Contains("- Header: 0x08000002, sync block 2, hash code unknown (dumps of .NET 10 and earlier do not describe sync blocks), finalizer suppressed", markdown, StringComparison.Ordinal);
         Assert.Contains("- Monitor: held by thread 7 (OS 0x505), entered 2 times, through System.Threading.Lock 0x40", markdown, StringComparison.Ordinal);
+        Assert.Contains(
+            "- Sync block 2: SyncBlock 0x5600, monitor held by thread 7 (OS 0x505), recursion 2, 1 thread waiting, 0 in Monitor.Wait, System.Threading.Lock 0x40, COM none",
+            markdown,
+            StringComparison.Ordinal);
         Assert.Contains("| 0x18 | \\_balance | ? | 5 |", markdown, StringComparison.Ordinal);
     }
 

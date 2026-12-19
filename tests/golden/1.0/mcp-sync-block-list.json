@@ -34,6 +34,9 @@
         }
       },
       "pulsable": 0,
+      "pulsableThreads": [],
+      "hashCode": null,
+      "hashCodeKnown": true,
       "lock": "0x7f3a2c01f3d0",
       "interop": {
         "comCallableWrapper": false,
@@ -52,6 +55,9 @@
       "waiting": 0,
       "owner": null,
       "pulsable": 0,
+      "pulsableThreads": [],
+      "hashCode": null,
+      "hashCodeKnown": true,
       "lock": null,
       "interop": {
         "comCallableWrapper": false,

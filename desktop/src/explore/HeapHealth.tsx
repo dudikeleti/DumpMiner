@@ -21,6 +21,7 @@ import { Segmented } from './graphs/ViewSwitch';
 import { generationText, LIVENESS, LIVENESS_WORDS, Pager, SosHeap, sosFilter, useBytes, useSize } from './HeapParts';
 import { HeapNav, useTurn } from './HeapLists';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
+import { interopWords, PulsedWords } from './SyncBlockView';
 import { objectPlace } from './places';
 
 // The heap's health: duplicate strings, the sync block table, corruption, and allocations that failed for lack of memory.
@@ -185,14 +186,6 @@ function Holder({ entry }: { entry: SyncBlockEntry }) {
     return entry.owner.thread === null ? <span className="mute">a thread that has ended</span> : <ThreadLink id={entry.owner.thread.managedThreadId} />;
 }
 
-/** The interop data of an entry, as SOS's COM Flags column names it. */
-const interopWords = (interop: SyncBlockEntry['interop']): string =>
-    interop === null
-        ? 'not known'
-        : [interop.comCallableWrapper && 'CCW', interop.runtimeCallableWrapper && 'RCW', interop.classFactory && 'CF']
-              .filter((flag) => flag !== false)
-              .join(' ') || 'none';
-
 function SyncBlockTable({ report }: { report: SyncBlockReport }) {
     const expert = useExpert();
     const turn = useTurn((skip) => ({ kind: 'sync-blocks', skip, ...(report.heldOnly ? { heldOnly: true } : {}) }));
@@ -223,6 +216,8 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
                                 <th scope="col" className="num">
                                     Recursion
                                 </th>
+                                <th scope="col">In Monitor.Wait</th>
+                                {expert && <th scope="col">Hash code</th>}
                                 {expert && <th scope="col">SyncBlock</th>}
                                 {expert && (
                                     <th scope="col" className="num">
@@ -257,6 +252,16 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
                                     </td>
                                     <td className="num">{entry.waiting === null ? 'not known' : count(entry.waiting)}</td>
                                     <td className="num">{count(entry.recursion)}</td>
+                                    <td>{entry.free ? <span className="mute">none</span> : <PulsedWords entry={entry} />}</td>
+                                    {expert && (
+                                        <td className="num">
+                                            {entry.hashCode !== null ? (
+                                                String(entry.hashCode)
+                                            ) : (
+                                                <span className="mute">{entry.hashCodeKnown ? 'none' : 'not known'}</span>
+                                            )}
+                                        </td>
+                                    )}
                                     {expert && <td className="mono">{entry.syncBlock ?? 'not read'}</td>}
                                     {expert && <td className="num">{entry.monitorHeld === null ? 'not read' : count(entry.monitorHeld)}</td>}
                                     {expert && <td className="mono">{entry.owner?.threadObject ?? 'none'}</td>}

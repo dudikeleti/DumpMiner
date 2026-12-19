@@ -1,0 +1,187 @@
+import type { ReactNode } from 'react';
+import { useExpert } from '../app/expert';
+import type { ObjectHeader } from '../host/protocol';
+import { Sos } from '../report/Evidence';
+import { count, plural } from '../report/format';
+import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
+
+/** An entry of the sync block table, as an object's header names it or the table lists it. */
+export type SyncBlock = NonNullable<ObjectHeader['syncBlock']>;
+
+/** A thread a sync block names: the runtime's Thread object, and the thread when the dump has it. */
+type Named = NonNullable<SyncBlock['owner']>;
+
+/** The interop data of an entry, as SOS's COM Flags column names it. */
+export const interopWords = (interop: SyncBlock['interop']): string =>
+    interop === null
+        ? 'not known'
+        : [interop.comCallableWrapper && 'CCW', interop.runtimeCallableWrapper && 'RCW', interop.classFactory && 'CF']
+              .filter((flag) => flag !== false)
+              .join(' ') || 'none';
+
+/** A thread a sync block names, as a link to its stack; a thread that has ended by its runtime object. */
+export function NamedThread({ named }: { named: Named }) {
+    return named.thread === null ? (
+        <span className="mute">a thread that has ended ({named.threadObject})</span>
+    ) : (
+        <ThreadLink id={named.thread.managedThreadId} />
+    );
+}
+
+/** Threads named in a sentence: "7", "7 and 9", "7, 9 and 12". */
+function threadList(threads: readonly Named[]): ReactNode {
+    return threads.map((named, i) => (
+        <span key={named.threadObject}>
+            {i > 0 && (i === threads.length - 1 ? ' and ' : ', ')}
+            <NamedThread named={named} />
+        </span>
+    ));
+}
+
+/** The threads in Monitor.Wait on an entry's object, by name where the sync block lists them, else by count. */
+export function PulsedWords({ entry }: { entry: SyncBlock }): ReactNode {
+    if (entry.pulsableThreads !== null && entry.pulsableThreads.length > 0) {
+        return (
+            <>
+                {entry.pulsableThreads.length === 1 ? 'thread' : 'threads'} {threadList(entry.pulsableThreads)}
+            </>
+        );
+    }
+
+    return entry.pulsable === null ? 'not known on this runtime' : entry.pulsable === 0 ? 'none' : plural(entry.pulsable, 'thread');
+}
+
+/** Where an entry is in the table's own view, which lists it first. */
+const tablePlace = (index: number) => ({ tab: 'heap', heap: { kind: 'sync-blocks', skip: index - 1 } }) as const;
+
+/**
+ * The entry of the sync block table an object's header names: who holds the object's monitor and how often, who waits
+ * to take it and who waits in Monitor.Wait, its hash code, its System.Threading.Lock and its interop data. When the
+ * entry is free or belongs to another object, the header word is damaged, and the entry says so first.
+ */
+export function SyncBlockEntryView({ entry, object, waiters }: { entry: SyncBlock; object: string; waiters?: readonly number[] }) {
+    const expert = useExpert();
+    const own = !entry.free && entry.target?.address === object;
+    const pulsed = entry.pulsable !== null && entry.pulsable > 0;
+    // MonitorHeld as the runtime counts it up to .NET 10: 1 while held, and 2 for each waiting thread.
+    const formula =
+        entry.monitorHeld !== null && entry.waiting !== null && entry.monitorHeld === (entry.held ? 1 : 0) + 2 * entry.waiting && entry.monitorHeld > 1
+            ? ` = ${entry.held ? '1 for the holder + ' : ''}2 × ${plural(entry.waiting, 'waiting thread')}`
+            : '';
+    return (
+        <section className="sync-block" aria-labelledby={`sync-block-${String(entry.index)}`}>
+            <h5 id={`sync-block-${String(entry.index)}`}>Sync block {entry.index}</h5>
+            {own ? (
+                <p className="small">
+                    The header word holds only this index. The runtime keeps the rest in entry {entry.index} of its sync block table: it moves an object’s lock,
+                    hash code and interop data there once the header cannot hold what they need, as when a thread has to wait for the lock, a thread calls
+                    Monitor.Wait, or the object has both a hash code and a lock.
+                </p>
+            ) : (
+                <p className="sync-block-damaged">
+                    {entry.free ? (
+                        <>Entry {entry.index} of the sync block table is free: no object uses it. </>
+                    ) : entry.target === null ? (
+                        <>The table does not say which object entry {entry.index} belongs to. </>
+                    ) : (
+                        <>
+                            Entry {entry.index} of the sync block table belongs to another object, <ObjectLink address={entry.target.address} />{' '}
+                            <TypeLink type={entry.target.type} />.{' '}
+                        </>
+                    )}
+                    {entry.target !== null || entry.free ? 'This header word is damaged: something overwrote it.' : ''}
+                </p>
+            )}
+            <dl className="sync-block-fields">
+                <dt>Lock</dt>
+                <dd>
+                    {entry.held ? (
+                        <>
+                            held by{' '}
+                            {entry.owner === null ? (
+                                'a thread the dump does not name'
+                            ) : entry.owner.thread === null ? (
+                                <NamedThread named={entry.owner} />
+                            ) : (
+                                <>
+                                    thread <NamedThread named={entry.owner} />
+                                </>
+                            )}
+                            {entry.recursion > 1 && `, entered ${count(entry.recursion)} times without leaving`}
+                        </>
+                    ) : (
+                        'not held'
+                    )}
+                </dd>
+                <dt>Waiting to take it</dt>
+                <dd>
+                    {entry.waiting === null ? 'not known' : entry.waiting === 0 ? 'none' : plural(entry.waiting, 'thread')}
+                    {waiters !== undefined && waiters.length > 0 && (
+                        <>
+                            : {waiters.length === 1 ? 'thread' : 'threads'}{' '}
+                            {waiters.map((id, i) => (
+                                <span key={id}>
+                                    {i > 0 && (i === waiters.length - 1 ? ' and ' : ', ')}
+                                    <ThreadLink id={id} />
+                                </span>
+                            ))}
+                        </>
+                    )}
+                </dd>
+                <dt>In Monitor.Wait, waiting for a Pulse</dt>
+                <dd>
+                    <PulsedWords entry={entry} />
+                    {pulsed && '. Monitor.Wait lets go of the lock while it waits, and takes it again once pulsed.'}
+                </dd>
+                <dt>Hash code</dt>
+                <dd>
+                    {entry.hashCode !== null
+                        ? `${String(entry.hashCode)}, as RuntimeHelpers.GetHashCode returns it`
+                        : entry.hashCodeKnown
+                          ? 'none'
+                          : 'not known: DumpMiner reads a sync block’s hash code on .NET 11, and on 64-bit .NET 8 to 10'}
+                </dd>
+                {entry.lock !== null && (
+                    <>
+                        <dt>System.Threading.Lock</dt>
+                        <dd>
+                            <ObjectLink address={entry.lock} />, which .NET 11 makes for a monitor that needs more than the header: it keeps the lock’s state
+                            and its waiting threads
+                        </dd>
+                    </>
+                )}
+                {(expert || (entry.interop !== null && interopWords(entry.interop) !== 'none')) && (
+                    <>
+                        <dt>COM interop</dt>
+                        <dd>{interopWords(entry.interop)}</dd>
+                    </>
+                )}
+                {expert && (
+                    <>
+                        <dt>SyncBlock</dt>
+                        <dd className="mono">{entry.syncBlock ?? 'not read'}</dd>
+                        <dt>MonitorHeld</dt>
+                        <dd>
+                            {entry.monitorHeld === null ? (
+                                'not read'
+                            ) : (
+                                <>
+                                    <span className="mono">{count(entry.monitorHeld)}</span>
+                                    {formula}
+                                </>
+                            )}
+                        </dd>
+                        <dt>Owner Thread object</dt>
+                        <dd className="mono">{entry.owner?.threadObject ?? 'none'}</dd>
+                    </>
+                )}
+            </dl>
+            {expert && (
+                <p className="small">
+                    <PlaceLink to={tablePlace(entry.index)}>Entry {entry.index} in the sync block table</PlaceLink>
+                </p>
+            )}
+            {expert && <Sos commands={[`syncblk ${String(entry.index)}`]} />}
+        </section>
+    );
+}

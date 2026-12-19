@@ -67,6 +67,9 @@
           }
         },
         "pulsable": 0,
+        "pulsableThreads": [],
+        "hashCode": null,
+        "hashCodeKnown": true,
         "lock": "0x7f3a2c01f3d0",
         "interop": {
           "comCallableWrapper": false,
@@ -85,6 +88,9 @@
         "waiting": 0,
         "owner": null,
         "pulsable": 0,
+        "pulsableThreads": [],
+        "hashCode": null,
+        "hashCodeKnown": true,
         "lock": null,
         "interop": {
           "comCallableWrapper": false,
@@ -105,7 +111,18 @@
         "recursion": 0,
         "waiting": 0,
         "owner": null,
-        "pulsable": 0,
+        "pulsable": 1,
+        "pulsableThreads": [
+          {
+            "threadObject": "0x55d0c19f1b80",
+            "thread": {
+              "managedThreadId": 6,
+              "osThreadId": 6305
+            }
+          }
+        ],
+        "hashCode": 48212374,
+        "hashCodeKnown": true,
         "lock": null,
         "interop": {
           "comCallableWrapper": false,

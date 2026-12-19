@@ -44,6 +44,11 @@ public static class MarkdownObjectWriter
             {
                 writer.WriteLine($"- Monitor: {MonitorText(monitor)}");
             }
+
+            if (objectHeader.SyncBlock is { } syncBlock)
+            {
+                writer.WriteLine(string.Create(Invariant, $"- Sync block {syncBlock.Index}: {SyncBlockText(syncBlock, report.Target?.Address)}"));
+            }
         }
 
         if (report.Retained is { } retained)
@@ -198,6 +203,70 @@ public static class MarkdownObjectWriter
         if (header.FinalizerSuppressed)
         {
             parts.Add("finalizer suppressed");
+        }
+
+        if (header.StringChars is { } chars)
+        {
+            parts.Add(chars switch
+            {
+                StringCharsState.Undetermined => "characters not yet examined (bits 31-30)",
+                StringCharsState.HighChars => "has a character from 0x80 up (bits 31-30)",
+                StringCharsState.FastOps => "no character from 0x80 up (bits 31-30)",
+                StringCharsState.SpecialSort => "no character from 0x80 up, one that sorts specially (bits 31-30)",
+                _ => Words(chars),
+            });
+        }
+
+        return string.Join(", ", parts);
+    }
+
+    // "SyncBlock 0x5600, monitor held by thread 6 (OS 0x5f5), recursion 1, 1 thread waiting, 0 in Monitor.Wait, COM none".
+    private static string SyncBlockText(SyncBlockEntry entry, string? self)
+    {
+        List<string> parts = [];
+        if (entry.SyncBlock is { } address)
+        {
+            parts.Add($"SyncBlock {address}");
+        }
+
+        if (entry.Free)
+        {
+            parts.Add("free: it belongs to no object, so the header is damaged");
+            return string.Join(", ", parts);
+        }
+
+        if (entry.Target is { } target && target.Address != self)
+        {
+            parts.Add($"belongs to {target.Address} ({Escape(target.Type)}), so the header is damaged");
+        }
+
+        string owner = entry.Owner?.Thread is { } thread ? $"thread {MarkdownReportWriter.Thread(thread)}"
+            : entry.Owner is { } gone ? $"the ended thread {gone.ThreadObject}"
+            : "a thread the dump does not name";
+        parts.Add(entry.Held ? string.Create(Invariant, $"monitor held by {owner}, recursion {entry.Recursion}") : "monitor not held");
+        if (entry.Waiting is { } waiting)
+        {
+            parts.Add(string.Create(Invariant, $"{waiting:N0} {(waiting == 1 ? "thread" : "threads")} waiting"));
+        }
+
+        if (entry.PulsableThreads is { Count: > 0 } named)
+        {
+            parts.Add($"in Monitor.Wait: {string.Join(", ", named.Select(w => w.Thread is { } t ? $"thread {MarkdownReportWriter.Thread(t)}" : $"the ended thread {w.ThreadObject}"))}");
+        }
+        else if (entry.Pulsable is { } pulsable)
+        {
+            parts.Add(string.Create(Invariant, $"{pulsable:N0} in Monitor.Wait"));
+        }
+
+        if (entry.Lock is { } lockObject)
+        {
+            parts.Add($"System.Threading.Lock {lockObject}");
+        }
+
+        if (entry.Interop is { } interop)
+        {
+            string flags = string.Join(" ", new[] { (interop.ComCallableWrapper, "CCW"), (interop.RuntimeCallableWrapper, "RCW"), (interop.ClassFactory, "CF") }.Where(static f => f.Item1).Select(static f => f.Item2));
+            parts.Add($"COM {(flags.Length == 0 ? "none" : flags)}");
         }
 
         return string.Join(", ", parts);
