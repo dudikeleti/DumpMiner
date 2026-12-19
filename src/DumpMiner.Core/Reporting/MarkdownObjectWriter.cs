@@ -197,7 +197,7 @@ public static class MarkdownObjectWriter
         {
             parts.Add(header.HashCode is { } hash ? string.Create(Invariant, $"hash code {hash}")
                 : header.HashCodeKnown ? "no hash code"
-                : "hash code unknown (dumps of .NET 10 and earlier do not describe sync blocks)");
+                : "hash code unknown (not read on .NET Framework, .NET before 8 or 32-bit .NET 8 to 10)");
         }
 
         if (header.FinalizerSuppressed)

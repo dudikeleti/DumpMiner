@@ -1252,7 +1252,7 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
                         ) : (
                             'A thread holds its lock, but the dump names it only by an address that none of its threads has'
                         )}
-                        , taken on this object itself by a lock statement or Monitor.Enter
+                        , taken on this object itself by a lock statement, Monitor.Enter or TryEnter, or a [MethodImpl(Synchronized)] method
                         {monitor.acquisitions > 1 && `, entered ${count(monitor.acquisitions)} times without leaving`}
                         {waiters.length > 0 && (
                             <>
@@ -1310,7 +1310,9 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
                     {header.syncBlockIndex !== null && `, sync block ${String(header.syncBlockIndex)}`}.
                 </p>
             )}
-            {expert && syncBlock !== null && <SyncBlockEntryView entry={syncBlock} object={address} waiters={waiters.map((w) => w.managedThreadId)} />}
+            {expert && syncBlock !== null && (
+                <SyncBlockEntryView entry={syncBlock} object={address} waiters={waiters.map((w) => w.managedThreadId)} level={4} />
+            )}
             {expert && syncBlock === null && header.syncBlockIndex !== null && <Sos commands={[`syncblk ${String(header.syncBlockIndex)}`]} />}
         </section>
     );

@@ -108,7 +108,7 @@ describe("the header word's bits, as each runtime lays them out (syncblk.h)", ()
     const keys = (word: number, layout: ObjectLayout['headerWord']) =>
         headerBits(word, layout).map((b) => `${String(b.high)}-${String(b.low)} ${b.key}=${String(b.value)}`);
 
-    it('reads a thin lock of .NET 7 and later: the thread ID in bits 0-15, the recursion in 16-21', () => {
+    it('reads a thin lock of .NET 7.0.11, 8.0 and later: the thread ID in bits 0-15, the recursion in 16-21', () => {
         expect(keys(0x00020004, 'wide')).toEqual([
             '31-31 unused=0',
             '30-30 finalizer-run=0',
@@ -122,7 +122,7 @@ describe("the header word's bits, as each runtime lays them out (syncblk.h)", ()
         expect(keys(0x0000ffff, 'wide').at(-1)).toBe('15-0 thread-id=65535');
     });
 
-    it('reads a thin lock of .NET Core up to 6 and of .NET Framework: the thread ID in bits 0-9, the recursion in 10-15', () => {
+    it('reads a thin lock of .NET up to 7.0.10 and of .NET Framework: the thread ID in bits 0-9, the recursion in 10-15', () => {
         // Thread 4 entered 3 times, as .NET 6 writes it: (2 << 10) | 4.
         expect(keys(0x00000804, 'narrow').slice(-3)).toEqual(['26-16 former-app-domain=0', '15-10 recursion=2', '9-0 thread-id=4']);
         expect(keys(0x00050804, 'narrow-with-app-domain').slice(-3)).toEqual(['26-16 app-domain=5', '15-10 recursion=2', '9-0 thread-id=4']);

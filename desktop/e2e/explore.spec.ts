@@ -796,6 +796,12 @@ test.describe('the explorer', () => {
         await expect(said).toContainText(`It is one of bits 25–0`);
         await expect(said).toContainText(`Sync block index: ${String(hashed?.index ?? '')}, the object’s entry in the sync block table, below.`);
         await expect(view.locator('.layout-byte').nth(4)).toHaveClass(/\bmarked\b/);
+        // Up and down move a byte: from bit 0 to bit 8, in the byte at −3.
+        await page.keyboard.press('ArrowUp');
+        await expect(chosen).toHaveAccessibleName(/^Bit 8: [01], Sync block index$/);
+        await expect(view.locator('.layout-byte').nth(5)).toHaveClass(/\bmarked\b/);
+        await page.keyboard.press('ArrowDown');
+        await expect(chosen).toHaveAccessibleName(/^Bit 0: [01], Sync block index$/);
 
         // The entry holds the lock its holder entered twice and the hash code the header had no room for.
         const block = detail.getByRole('region', { name: `Sync block ${String(hashed?.index ?? '')}` });
@@ -1079,10 +1085,10 @@ test.describe('the explorer', () => {
         await lists.getByRole('link', { name: 'Sync blocks' }).click();
         heap = await answered(page, 'Heap', 'sync-blocks');
         await expect(heap.locator('p.verdict-line')).toContainText(
-            `${plural(syncBlocks.total, 'entry', 'entries')}, ${count(syncBlocks.free)} of them free; threads hold ${plural(syncBlocks.held, 'monitor')} of them.`,
+            `${plural(syncBlocks.total, 'entry', 'entries')}, ${count(syncBlocks.free)} of them free and ${count(syncBlocks.held)} held by a thread.`,
         );
         await expect(heap.locator('table.sync-blocks tbody th')).toHaveText((syncBlocks.entries?.items ?? []).map((e) => String(e.index)));
-        await expect(heap.locator('table.sync-blocks tbody td:nth-child(7)')).toHaveText(
+        await expect(heap.locator('table.sync-blocks tbody td:nth-child(9)')).toHaveText(
             (syncBlocks.entries?.items ?? []).map((e) => (e.monitorHeld === null ? 'not read' : count(e.monitorHeld))),
         );
         await expect(heap.locator('.sos code')).toHaveText(['syncblk -all']);

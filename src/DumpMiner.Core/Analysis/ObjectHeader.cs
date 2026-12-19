@@ -134,10 +134,13 @@ public sealed record ObjectMonitor(int? OwnerThreadId, ThreadRef? Owner, int Acq
 /// <summary>Where a header word's thin lock keeps the owner's managed thread ID and the recursion level.</summary>
 internal enum ThinLockLayout
 {
-    /// <summary>.NET 7 and later: the thread ID in bits 0-15, the recursion level in bits 16-21.</summary>
+    /// <summary>.NET 7.0.11, 8.0 and later: the thread ID in bits 0-15, the recursion level in bits 16-21.</summary>
     Wide,
 
-    /// <summary>.NET Framework and .NET Core up to 6: the thread ID in bits 0-9, the recursion level in bits 10-15.</summary>
+    /// <summary>
+    /// .NET Framework, .NET Core and .NET up to 7.0.10, and the .NET 8 previews: the thread ID in bits 0-9, the recursion
+    /// level in bits 10-15.
+    /// </summary>
     Narrow,
 }
 
@@ -145,14 +148,14 @@ internal enum ThinLockLayout
 internal static class ObjectHeaders
 {
     // The layout the runtime's syncblk.h defines (and the cDAC's SyncBlock* globals of .NET 11). Only the thin lock's part
-    // changed: .NET 7 widened the thread ID from bits 0-9 to bits 0-15 and moved the recursion level from bits 10-15 to
-    // bits 16-21. .NET Framework and .NET Core up to 6 keep the narrow layout.
+    // changed: .NET 7.0.11 and 8.0 rc.1 widened the thread ID from bits 0-9 to bits 0-15 and moved the recursion level
+    // from bits 10-15 to bits 16-21. Every earlier runtime keeps the narrow layout.
     private const uint FinalizerRun = 0x40000000;
     private const uint StringCharsMask = 0xC0000000;
     private const uint IsHashOrSyncBlockIndex = 0x08000000;
     private const uint IsHashCode = 0x04000000;
     private const uint IndexMask = 0x03FFFFFF;
-    private const int FirstWideThinLockMajorVersion = 7;
+    private const int FirstWideThinLockPatchOf7 = 11;
     private const int FirstMajorVersionWithoutStringChars = 5;
 
     /// <summary>The header of <paramref name="obj"/>; null when the dump lacks the memory in front of it.</summary>
@@ -242,15 +245,54 @@ internal static class ObjectHeaders
         ThinLockLayoutOf(clr.Flavor == ClrFlavor.Desktop, DumpSession.ProductVersion(clr.ModuleInfo.FileName), clr.Version);
 
     /// <summary>
-    /// The thin-lock layout of a runtime, by its product version (known for a runtime loaded from a shared framework
-    /// folder) or else its file version, which ClrMD reads as 0.0 on Linux and macOS: .NET Core 1 to 3.1 have file
-    /// versions 4.x, .NET 5 and later the product's major version. A runtime of unknown version is taken to be .NET 7 or
-    /// later.
+    /// The thin-lock layout of a runtime: syncblk.h widened it in .NET 7.0.11 and 8.0 rc.1, so .NET 7.0.0 to 7.0.10, the
+    /// .NET 8 previews and every earlier runtime keep the narrow one. The version is the product version, known for a
+    /// runtime loaded from a shared framework folder, or else the file version, which ClrMD reads as 0.0 on Linux and
+    /// macOS: .NET Core 1 to 3.1 have file versions 4.x; .NET 5 and later the product's major version, and as the build
+    /// the patch times 100 plus the year (7.0.1123 is 7.0.11), which cannot tell a .NET 8 preview from 8.0.0. A runtime
+    /// of unknown version is taken to be a later one.
     /// </summary>
     internal static ThinLockLayout ThinLockLayoutOf(bool framework, string? productVersion, Version? fileVersion)
     {
-        return !framework && MajorVersion(productVersion, fileVersion) >= FirstWideThinLockMajorVersion ? ThinLockLayout.Wide : ThinLockLayout.Narrow;
+        if (framework)
+        {
+            return ThinLockLayout.Narrow;
+        }
+
+        if (Version.TryParse(productVersion?.Split('-', 2)[0], out Version? product))
+        {
+            bool release = !productVersion!.Contains('-', StringComparison.Ordinal);
+            return product.Major > 8
+                || (product.Major == 8 && (release || productVersion.Contains("-rc.", StringComparison.Ordinal)))
+                || (product.Major == 7 && product.Build >= FirstWideThinLockPatchOf7)
+                ? ThinLockLayout.Wide
+                : ThinLockLayout.Narrow;
+        }
+
+        return fileVersion is { Major: > 0 } file && (file.Major < 7 || (file.Major == 7 && file.Build / 100 < FirstWideThinLockPatchOf7))
+            ? ThinLockLayout.Narrow
+            : ThinLockLayout.Wide;
     }
+
+    /// <summary>The bits the header word of the runtime <paramref name="clr"/> describes gives a thin lock.</summary>
+    internal static HeaderWordLayout HeaderWordLayoutOf(ClrInfo clr)
+    {
+        bool framework = clr.Flavor == ClrFlavor.Desktop;
+        string? product = DumpSession.ProductVersion(clr.ModuleInfo.FileName);
+        return ThinLockLayoutOf(framework, product, clr.Version) == ThinLockLayout.Wide ? HeaderWordLayout.Wide
+            : KeepsAppDomainIndex(framework, product, clr.Version) ? HeaderWordLayout.NarrowWithAppDomain
+            : HeaderWordLayout.Narrow;
+    }
+
+    /// <summary>
+    /// Whether a runtime keeps an app domain index in bits 16-26 of a header word (syncblk.h's
+    /// <c>SBLK_MASK_APPDOMAININDEX</c>): .NET Framework and .NET Core up to 2.2, whose file versions are 4.6.x; .NET Core
+    /// 3.0 (file version 4.700.x) dropped it.
+    /// </summary>
+    internal static bool KeepsAppDomainIndex(bool framework, string? productVersion, Version? fileVersion) =>
+        framework
+        || (Version.TryParse(productVersion?.Split('-', 2)[0], out Version? product) ? product.Major < 3
+            : fileVersion is { Major: 4, Minor: < 700 });
 
     /// <summary>
     /// The major version of a .NET runtime, by its product version or else its file version (4 for .NET Core 1 to 3.1);

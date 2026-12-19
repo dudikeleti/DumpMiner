@@ -153,9 +153,11 @@ export function SyncBlocksList({ skip, heldOnly }: { skip: number; heldOnly: boo
                 The sync block table
             </h2>
             <p>
-                The runtime gives an object a sync block when its header cannot hold what it needs: a monitor that a thread waited for or waits on, a hash code
-                together with a monitor, or COM interop data. The sync block keeps the monitor&apos;s holder and how many threads wait. A lock taken without
-                waiting stays in the object&apos;s header, a thin lock, and has no entry here.
+                The runtime gives an object a sync block when its header cannot hold what it needs: a thread had to wait for the object&apos;s lock or called
+                Monitor.Wait on it, the object was locked while it had a hash code (or hashed while locked), the lock&apos;s owner had a managed thread ID too
+                high for the header or entered the lock more than 64 times, or native code needs data about the object (a COM wrapper, a delegate passed to
+                native code). The object keeps its sync block until it is collected, so an entry can show nothing held. A lock taken without contention, on an
+                object with no hash code, stays in the object&apos;s header, a thin lock, and has no entry here.
             </p>
             <CheckboxField className="check" isSelected={heldOnly} onChange={choose}>
                 <CheckboxButton>
@@ -174,7 +176,7 @@ export function SyncBlocksList({ skip, heldOnly }: { skip: number; heldOnly: boo
 const SOURCE: Readonly<Record<NonNullable<SyncBlockReport['source']>, string>> = {
     'data-access-library': "the runtime's data access library, as SOS reads it",
     'data-descriptor': "the runtime's data descriptor",
-    'clr-md': 'ClrMD, which reads no holder or waiters',
+    'clr-md': 'ClrMD, which does not count the threads waiting for a lock',
 };
 
 /** Who holds an entry's monitor, in words. */
@@ -195,7 +197,7 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {entries !== null && (
                 <p className="verdict-line">
-                    {plural(report.total, 'entry', 'entries')}, {count(report.free)} of them free; threads hold {plural(report.held, 'monitor')} of them.
+                    {plural(report.total, 'entry', 'entries')}, {count(report.free)} of them free and {count(report.held)} held by a thread.
                     {expert && report.source !== null && ` Read through ${SOURCE[report.source]}.`}
                 </p>
             )}

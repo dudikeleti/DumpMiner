@@ -848,12 +848,21 @@ Shows every entry of the runtime's sync block table, as SOS `syncblk -all`: its
 index, the runtime's `SyncBlock` address, the object it belongs to, `monitorHeld`
 as SOS prints it, the recursion count, how many threads wait, the thread that
 holds the monitor (its managed and OS thread IDs and its runtime `Thread`
-object), the `System.Threading.Lock` behind the monitor on .NET 11, and its COM
-interop data; and the entries that are free. An object gets an entry when its
-header cannot hold what it needs: a monitor that a thread waited for or waits
-on, a hash code together with a monitor, or interop data. A monitor taken
-without contention stays in the object's header and has no entry; `locks` shows
-the locks threads wait for. On .NET 11 a monitor in an entry gets its
+object), the threads in `Monitor.Wait` on the object (`pulsable`, and on 64-bit
+.NET 8 to 10 which threads in `pulsableThreads`), the object's hash code, the
+`System.Threading.Lock` behind the monitor on .NET 11, and its COM interop data;
+and the entries that are free. SOS reads the number of threads in `Monitor.Wait`
+wrong (1,000 whenever one waits up to .NET 10, 0 on .NET 11), so DumpMiner reads
+the sync block's own list instead: its memory up to .NET 10, the `Lock`'s
+condition on .NET 11. The hash code is known on .NET 11 and on 64-bit .NET 8 to
+10 (`hashCodeKnown`). An object gets an entry when its header cannot hold what
+it needs: a thread had to wait for its monitor or called `Monitor.Wait` on it,
+it was locked while it had a hash code (or hashed while locked), the owner's
+thread ID or the recursion outgrew the header, or native code needs data about
+it (a COM wrapper, a delegate passed to native code). It keeps the entry until
+it is collected. A monitor taken without contention, on an object with no hash
+code, stays in the object's header and has no entry; `locks` shows the locks
+threads wait for. On .NET 11 a monitor in an entry gets its
 `System.Threading.Lock` only when a thread waits for it or its holder leaves it:
 until then the entry has no `lock`, but still names the thread that holds it. `source` says how the table was read: through the
 runtime's data access library, as SOS reads it, or its data descriptor.
@@ -1417,9 +1426,11 @@ The header is the 32-bit word the runtime keeps in front of the object, as
 |---|---|
 | `content` | `empty`, `thin-lock` (a monitor held without a sync block), `hash-code`, or `sync-block` (an index into the runtime's sync block table, whose entry holds the monitor, the hash code or interop data). |
 | `hashCode` | The value `RuntimeHelpers.GetHashCode` returns, when the header or the sync block holds one. |
-| `hashCodeKnown` | `false` when the object has a sync block in a dump of .NET 10 or earlier: such dumps do not describe sync blocks, so a hash code in one cannot be read. |
+| `hashCodeKnown` | `false` when the object has a sync block whose hash code DumpMiner cannot read: on .NET Framework, .NET before 8 and 32-bit .NET 8 to 10. |
 | `syncBlockIndex` | The sync block's index, as SOS `syncblk` prints it. |
-| `finalizerSuppressed` | `GC.SuppressFinalize` was called on the object (and not undone by `GC.ReRegisterForFinalize`): its finalizer will not run. |
+| `syncBlock` | The entry of the sync block table at that index, as `sync-blocks` lists it: holder, recursion, the threads waiting to take the monitor and in `Monitor.Wait`, hash code, `Lock` and interop data. An entry that is free or another object's means the header word is damaged. |
+| `finalizerSuppressed` | `GC.SuppressFinalize` was called on the object (and not undone by `GC.ReRegisterForFinalize`): its finalizer will not run. Always `false` for a string whose header keeps `stringChars`, which reuses that bit. |
+| `stringChars` | For a string on .NET Framework or .NET Core up to 3.1, what the runtime noted of its characters in bits 31-30: `undetermined`, `high-chars` (a character from 0x80 up), `fast-ops` (only characters below 0x80, none that sorts specially) or `special-sort`. Null otherwise. |
 | `monitor` | The thread that holds the object's monitor (`lock`, `Monitor.Enter`): its managed thread ID, the thread, how many times it entered without leaving (`acquisitions`, 1 for once), and on .NET 11 the `System.Threading.Lock` that implements a monitor that outgrew the header. Null when no thread holds it. |
 
 `layout` says where each part of the object lies in memory, from the header
@@ -1435,10 +1446,11 @@ lower bounds; `count` is its rank) and `elements` (`count` of them), and for a
 string `string-length`, `characters` (`count` of them, UTF-16) and `terminator`.
 `pointerSize` is 4 or 8, `boxed` says that the object is a boxed struct, and
 `headerWord` says where the runtime keeps a thin lock in the header word:
-`wide` for .NET 7 and later (the owner's managed thread ID in bits 0-15, the
-recursion level in bits 16-21), `narrow` for .NET Core up to 6 (bits 0-9 and
-10-15; .NET Core 1.0 to 2.2 also kept an app domain index in bits 16-26), and
-`narrow-with-app-domain` for .NET Framework. `bytes` are the object's bytes
+`wide` for .NET 7.0.11, 8.0 and later (the owner's managed thread ID in bits
+0-15, the recursion level in bits 16-21), `narrow` for .NET Core 3.0 to .NET
+7.0.10 and the .NET 8 previews (bits 0-9 and 10-15), and
+`narrow-with-app-domain` for .NET Framework and .NET Core up to 2.2, which also
+keep an app domain index in bits 16-26. `bytes` are the object's bytes
 from the header slot, as hexadecimal, at most 512 of them; null when the dump
 lacks them. The corpus tests check on every dump that the parts cover each
 object's bytes once, in order, that the fields are where `fields` puts them,

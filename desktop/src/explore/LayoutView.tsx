@@ -452,8 +452,14 @@ function addressAt(report: Report, offset: number): string | null {
 /** The parts whose bytes hold one number, which the byte order reads; with a count of something, in decimal too. */
 const NUMBERS: ReadonlySet<LayoutPart['kind']> = new Set(['header-word', 'method-table', 'field', 'array-length', 'string-length']);
 
-/** A field's types whose number is a count, read in decimal. */
-const INTEGERS = /^System\.(S?Byte|U?Int(16|32|64)|Char|U?IntPtr)$/;
+/** A field's types whose bytes are a whole number, read in decimal too; not IntPtr, which mostly holds an address or a handle. */
+const INTEGERS = /^System\.(S?Byte|U?Int(16|32|64)|Char)$/;
+
+/** The whole numbers among them that are signed. */
+const SIGNED = /^System\.(SByte|Int16|Int32|Int64)$/;
+
+/** A field's types whose bytes are a floating-point value. */
+const FLOATS = /^System\.(Half|Single|Double)$/;
 
 /** What the part chosen holds, in words, with its bytes read as a number; the header word bit by bit. */
 function PartDetail({ report, part, bit, onBit }: { report: Report; part: LayoutPart; bit: number | null; onBit: (bit: number) => void }) {
@@ -462,7 +468,8 @@ function PartDetail({ report, part, bit, onBit }: { report: Report; part: Layout
     const field = fieldOf(report, part);
     // A number of 2, 4 or 8 bytes: not a struct's bytes, which hold several values, nor a byte alone.
     const number = bytes !== null && [2, 4, 8].includes(part.size) && NUMBERS.has(part.kind) && field?.kind !== 'struct';
-    const decimal = part.kind === 'array-length' || part.kind === 'string-length' || (field?.kind === 'value' && INTEGERS.test(field.type ?? ''));
+    const valueType = field?.kind === 'value' ? (field.type ?? '') : '';
+    const decimal = part.kind === 'array-length' || part.kind === 'string-length' || INTEGERS.test(valueType);
     const address = addressAt(report, part.offset);
     const named = part.kind === 'field' || part.kind === 'unlisted-struct';
     const title = partTitle(report, part, expert);
@@ -503,6 +510,8 @@ function PartDetail({ report, part, bit, onBit }: { report: Report; part: Layout
                     hex={expert}
                     explain
                     decimal={decimal}
+                    signed={SIGNED.test(valueType)}
+                    float={FLOATS.test(valueType)}
                     marked={part.kind === 'header-word' && bit !== null ? Math.floor(bit / 8) : null}
                     label={`The bytes of ${title}, in memory and as a number`}
                 />
@@ -518,7 +527,13 @@ function Meaning({ report, part, bytes }: { report: Report; part: LayoutPart; by
     const number = bytes === null ? null : littleEndian(bytes);
     switch (part.kind) {
         case 'header-padding':
-            return <p>Unused. On 64-bit the header word sits in a slot the size of a pointer, and takes only the 4 bytes nearest the object.</p>;
+            return (
+                <p>
+                    Unused. On 64-bit the header word sits in a slot the size of a pointer, and takes only the 4 bytes nearest the object; the runtime zeroes
+                    these 4 when it allocates the object and never writes them again
+                    {bytes?.some((b) => b !== '00') ? <>. They are not all zero, so something overwrote them.</> : '.'}
+                </p>
+            );
         case 'header-word':
             return (
                 <p>
@@ -652,35 +667,55 @@ const BIT_WORDS: Readonly<Record<HeaderBitKey, readonly [plain: string, runtime:
     'string-chars': ['What the runtime found in the string’s characters', 'BIT_SBLK_STRING_HIGH_CHAR_MASK'],
     'finalizer-run': ['Finalizer suppressed', 'BIT_SBLK_FINALIZER_RUN'],
     'gc-reserve': ['Reserved for the garbage collector, which marks an object it pins while it collects', 'BIT_SBLK_GC_RESERVE'],
-    'spin-lock': ['Spin lock, taken while the runtime changes the word', 'BIT_SBLK_SPIN_LOCK'],
+    'spin-lock': ['Spin lock, held while the runtime puts a sync block index in the word', 'BIT_SBLK_SPIN_LOCK'],
     'hash-or-index': ['Holds a hash code or a sync block index', 'BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX'],
     'is-hash-code': ['It is a hash code', 'BIT_SBLK_IS_HASHCODE'],
     'hash-code': ['Hash code', 'MASK_HASHCODE'],
     'sync-block-index': ['Sync block index', 'MASK_SYNCBLOCKINDEX'],
     'app-domain': ['App domain index', 'SBLK_MASK_APPDOMAININDEX'],
-    'former-app-domain': ['Unused since .NET Core 3.0, which dropped the app domain index they held', 'SBLK_MASK_APPDOMAININDEX'],
+    'former-app-domain': ['Unused since .NET Core 3.0, which dropped the app domain index they held', ''],
     recursion: ['Lock recursion', 'SBLK_MASK_LOCK_RECLEVEL'],
     'thread-id': ['Lock owner’s managed thread ID', 'SBLK_MASK_LOCK_THREADID'],
 };
 
 /**
  * What .NET Framework and .NET Core up to 3.1 note in a string's bits 31 and 30, by their value, and the name object.h
- * gives it. String.IsFastSort and IsAscii write the note the first time they look at the characters.
+ * gives it. The runtime writes the note the first time it looks at the characters for String.IsFastSort, which .NET
+ * Core 3.x calls only on Linux and macOS, or IsAscii (.NET Framework).
  */
 const STRING_CHARS: readonly (readonly [words: string, runtime: string])[] = [
     ['its characters not examined yet', 'STRING_STATE_UNDETERMINED'],
     ['a character from 0x80 up', 'STRING_STATE_HIGH_CHARS'],
-    ['no character from 0x80 up and none that sorts specially, so comparisons and case changes treat it as ASCII', 'STRING_STATE_FAST_OPS'],
-    ['no character from 0x80 up, but one that sorts specially, such as an apostrophe or a hyphen', 'STRING_STATE_SPECIAL_SORT'],
+    ['only characters below 0x80, none that sorts specially, so a culture-aware comparison may compare it ordinally', 'STRING_STATE_FAST_OPS'],
+    [
+        'only characters below 0x80, but one that culture-aware sorting weighs specially (an apostrophe, a hyphen, a control character)',
+        'STRING_STATE_SPECIAL_SORT',
+    ],
 ];
 
-/** The name syncblk.h gives a run of bits; none for the unused bits under the flags. */
-const runtimeName = (run: HeaderBits): string => (run.key === 'unused' && run.high === 31 ? 'BIT_SBLK_UNUSED' : BIT_WORDS[run.key][1]);
+/**
+ * The name syncblk.h gives a run of bits in the runtimes of a layout: bit 31 is BIT_SBLK_AGILE_IN_PROGRESS up to .NET
+ * Core 2.2, nameless in .NET Core 3.x and BIT_SBLK_UNUSED from .NET 5; the unused bits under the flags have no name.
+ */
+function runtimeName(run: HeaderBits, layout: ObjectLayout['headerWord']): string {
+    if (run.key !== 'unused' || run.high !== 31) {
+        return BIT_WORDS[run.key][1];
+    }
+
+    return layout === 'narrow-with-app-domain' ? 'BIT_SBLK_AGILE_IN_PROGRESS' : layout === 'narrow' ? 'BIT_SBLK_UNUSED from .NET 5' : 'BIT_SBLK_UNUSED';
+}
+
+/** A run's mask in the word, and the shift that brings its number down to bit 0. */
+function maskOf(run: HeaderBits): string {
+    const width = run.high - run.low + 1;
+    const mask = (width === 32 ? 0xffffffff : ((1 << width) - 1) << run.low) >>> 0;
+    return `0x${mask.toString(16).toUpperCase().padStart(8, '0')}${width > 1 && run.low > 0 ? `, >> ${String(run.low)}` : ''}`;
+}
 
 const LAYOUT_WORDS: Readonly<Record<ObjectLayout['headerWord'], string>> = {
-    wide: '.NET 7 and later',
-    narrow: '.NET Core up to 6',
-    'narrow-with-app-domain': '.NET Framework',
+    wide: '.NET 7.0.11, 8.0 and later',
+    narrow: '.NET Core 3.0 to .NET 7.0.10 and the .NET 8 previews',
+    'narrow-with-app-domain': '.NET Framework and .NET Core up to 2.2',
 };
 
 /**
@@ -708,9 +743,14 @@ function HeaderWordBits({
     const syncBlock = report.header?.syncBlock ?? null;
     return (
         <>
-            <p>The number’s 32 bits, highest first, under the byte each one is in. Choose a bit to see its mask, its byte and what it does.</p>
+            <p>
+                The number’s 32 bits, highest first, under the byte each one is in; the shading changes where one run of bits ends and the next begins. Choose a
+                bit to see its mask, its byte and what its run does.
+            </p>
             <BitStrip part={part} bytes={bytes} word={word} runs={runs} bit={bit} onBit={onBit} />
-            {bit !== null && run !== undefined && <BitDetail report={report} part={part} bytes={bytes} word={word} run={run} bit={bit} />}
+            <div aria-live="polite">
+                {bit !== null && run !== undefined && <BitDetail report={report} part={part} bytes={bytes} word={word} run={run} bit={bit} />}
+            </div>
             <div className="table-wrap" role="region" aria-label="Bits of the header word" tabIndex={0}>
                 <table className="changes explore-table layout-bits">
                     <caption className="small mute">
@@ -721,6 +761,7 @@ function HeaderWordBits({
                             <th scope="col">Bits</th>
                             <th scope="col">Value</th>
                             <th scope="col">Holds</th>
+                            {expert && <th scope="col">In syncblk.h</th>}
                         </tr>
                     </thead>
                     <tbody>
@@ -734,14 +775,22 @@ function HeaderWordBits({
                                 <th scope="row" className="mono num">
                                     {r.high === r.low ? String(r.high) : `${String(r.high)}–${String(r.low)}`}
                                 </th>
-                                <td className="mono">
-                                    <BinaryDigits run={r} />
-                                </td>
+                                <td className="mono">{r.high - r.low < 8 ? <BinaryDigits run={r} /> : `0x${r.value.toString(16)}`}</td>
                                 <td>
                                     {BIT_WORDS[r.key][0]}
-                                    {expert && runtimeName(r) !== '' && <span className="small mute mono"> {runtimeName(r)}</span>}
                                     <BitValue report={report} run={r} />
                                 </td>
+                                {expert && (
+                                    <td className="mono small">
+                                        {runtimeName(r, report.layout.headerWord) !== '' && (
+                                            <>
+                                                {runtimeName(r, report.layout.headerWord)}
+                                                <br />
+                                            </>
+                                        )}
+                                        {maskOf(r)}
+                                    </td>
+                                )}
                             </tr>
                         ))}
                     </tbody>
@@ -778,17 +827,26 @@ function BitStrip({
     const expert = useExpert();
     const strip = useRef<HTMLDivElement>(null);
     const current = bit ?? 31;
+    // The arrows move along the bits and choose the one reached, up and down a byte; Enter and Space choose the bit the
+    // keyboard is on, which Tab alone does not.
     const move = (event: KeyboardEvent) => {
+        const on = Number((event.target as HTMLElement).dataset.bit ?? current);
         const next =
             event.key === 'ArrowRight'
-                ? Math.max(0, current - 1)
+                ? Math.max(0, on - 1)
                 : event.key === 'ArrowLeft'
-                  ? Math.min(31, current + 1)
-                  : event.key === 'Home'
-                    ? 31
-                    : event.key === 'End'
-                      ? 0
-                      : null;
+                  ? Math.min(31, on + 1)
+                  : event.key === 'ArrowDown'
+                    ? Math.max(0, on - 8)
+                    : event.key === 'ArrowUp'
+                      ? Math.min(31, on + 8)
+                      : event.key === 'Home'
+                        ? 31
+                        : event.key === 'End'
+                          ? 0
+                          : event.key === 'Enter' || event.key === ' '
+                            ? on
+                            : null;
         if (next === null) {
             return;
         }
@@ -799,14 +857,7 @@ function BitStrip({
     };
 
     return (
-        <div
-            className="bit-strip"
-            role="listbox"
-            aria-label="Bits of the header word, highest first"
-            aria-orientation="horizontal"
-            ref={strip}
-            onKeyDown={move}
-        >
+        <div className="bit-strip" role="listbox" aria-label="Bits of the header word, highest first" ref={strip} onKeyDown={move}>
             {[3, 2, 1, 0].map((index) => (
                 <div key={index} className="bit-strip-byte" role="group" aria-label={`Bits ${String(index * 8 + 7)} to ${String(index * 8)}`}>
                     <span className="bit-strip-label" aria-hidden="true">
@@ -839,11 +890,6 @@ function BitStrip({
                                         .filter((c) => c !== '')
                                         .join(' ')}
                                     onClick={() => onBit(n)}
-                                    onFocus={() => {
-                                        if (n !== bit) {
-                                            onBit(n);
-                                        }
-                                    }}
                                     data-value={value}
                                 />
                             );
@@ -878,7 +924,7 @@ function BitDetail({
     const digits = Number.parseInt(byte, 16).toString(2).padStart(8, '0');
     const width = run.high - run.low + 1;
     return (
-        <div className="bit-detail" aria-live="polite">
+        <div className="bit-detail">
             <p>
                 <strong>Bit {bit}</strong> is {bitOf(word, bit)}; its mask is <span className="mono">{maskText(bit)}</span>. It is bit {within} of the byte at{' '}
                 {offsetText(part.offset + index, expert)}, <span className="mono">0x{byte}</span> ={' '}
@@ -898,8 +944,10 @@ function BitDetail({
                     </>
                 )}
                 {BIT_WORDS[run.key][0]}
-                {expert && runtimeName(run) !== '' && <span className="small mute mono"> {runtimeName(run)}</span>}
                 <BitValue report={report} run={run} />
+                {expert && (
+                    <span className="small mute mono"> {[runtimeName(run, report.layout.headerWord), maskOf(run)].filter((t) => t !== '').join(' ')}</span>
+                )}
             </p>
         </div>
     );
@@ -938,16 +986,19 @@ function BitValue({ report, run }: { report: Report; run: HeaderBits }): ReactNo
             return (
                 <>
                     : {words}
-                    {expert && <span className="small mute mono"> {state}</span>}. A string has no finalizer, so these runtimes keep this note there.
+                    {expert && <span className="small mute mono"> {state}</span>}. These runtimes keep this note in bits 31–30, reusing the finalizer bit, which
+                    a string never needs.
                 </>
             );
         }
         case 'finalizer-run':
             return run.value === 1 ? ': GC.SuppressFinalize was called, so the finalizer will not run.' : ': no.';
         case 'gc-reserve':
-            return run.value === 1 ? ': yes, so a garbage collection was running when the dump was written.' : ': no.';
+            return run.value === 1
+                ? ': yes. The garbage collector sets it only while it collects, so a collection was most likely under way when the dump was written; on an object in a frozen segment (the non-GC heap) the runtime never clears it.'
+                : ': no.';
         case 'spin-lock':
-            return run.value === 1 ? ': yes, so a thread was changing the header word when the dump was written.' : ': no.';
+            return run.value === 1 ? ': yes, so a thread was giving the object a sync block when the dump was written.' : ': no.';
         case 'hash-or-index':
         case 'is-hash-code':
             return run.value === 1 ? ': yes.' : ': no.';

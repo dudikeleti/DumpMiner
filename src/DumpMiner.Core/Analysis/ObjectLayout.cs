@@ -121,16 +121,16 @@ public enum HeaderWordLayout
     /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
     Unknown = -1,
 
-    /// <summary>.NET 7 and later: the owner's managed thread ID in bits 0-15, the recursion level in bits 16-21.</summary>
+    /// <summary>.NET 7.0.11, 8.0 and later: the owner's managed thread ID in bits 0-15, the recursion level in bits 16-21.</summary>
     Wide,
 
     /// <summary>
-    /// .NET Core up to 6: the thread ID in bits 0-9, the recursion level in bits 10-15. .NET Core 1.0 to 2.2 also kept
-    /// an app domain index in bits 16-26, which 3.0 dropped.
+    /// .NET Core 3.0 to .NET 7.0.10, and the .NET 8 previews: the thread ID in bits 0-9, the recursion level in bits
+    /// 10-15.
     /// </summary>
     Narrow,
 
-    /// <summary>.NET Framework: as <see cref="Narrow"/>, with an app domain index in bits 16-26.</summary>
+    /// <summary>.NET Framework and .NET Core up to 2.2: as <see cref="Narrow"/>, with an app domain index in bits 16-26.</summary>
     NarrowWithAppDomain,
 }
 
@@ -165,9 +165,7 @@ internal static class ObjectLayouts
         {
             PointerSize = pointer,
             Boxed = type.IsValueType,
-            HeaderWord = ObjectHeaders.ThinLockLayoutOf(runtime.ClrInfo) == ThinLockLayout.Wide ? HeaderWordLayout.Wide
-                : runtime.ClrInfo.Flavor == ClrFlavor.Desktop ? HeaderWordLayout.NarrowWithAppDomain
-                : HeaderWordLayout.Narrow,
+            HeaderWord = ObjectHeaders.HeaderWordLayoutOf(runtime.ClrInfo),
             Parts = parts,
             Bytes = Bytes(memory, obj.Address - (ulong)pointer, (int)Math.Min(end + pointer, ObjectLayout.MaxBytes)),
             AlignedSize = Aligned(checked((long)obj.Size), Alignment(pointer, runtime.Heap.GetSegmentByAddress(obj.Address)?.Kind)),

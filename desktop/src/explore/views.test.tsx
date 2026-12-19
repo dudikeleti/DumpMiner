@@ -816,7 +816,7 @@ describe('HeapView', () => {
     it('lists the sync block table with each monitor’s holder, and in Expert view its raw fields', async () => {
         const { render, text } = await explorer([ask.syncBlocks(false, 0)]);
         const plain = text(<HeapView place={{ kind: 'sync-blocks', skip: 0 }} />);
-        expect(plain).toContain('3 entries, 1 of them free; threads hold 1 monitor of them.');
+        expect(plain).toContain('3 entries, 1 of them free and 1 held by a thread.');
         expect(plain).toContain('10x7f3a2c01c5f0 OrderBook421none');
         expect(plain).toContain('2free: no object uses itnone00none');
         // A thread in Monitor.Wait on an object does not hold its monitor: the sync block lists it apart.
@@ -1092,7 +1092,7 @@ describe('HeapView', () => {
         );
         expect(markup).toContain('aria-label="The bytes of Header word, in memory and as a number"');
         // The bits under their bytes, the highest byte first, each a choice of the keyboard's list.
-        expect(markup).toContain('role="listbox" aria-label="Bits of the header word, highest first" aria-orientation="horizontal"');
+        expect(markup).toContain('role="listbox" aria-label="Bits of the header word, highest first"');
         expect(markup).toContain('role="group" aria-label="Bits 31 to 24"');
         expect(markup).toContain('aria-label="Bit 27: 1, Holds a hash code or a sync block index"');
         expect(markup).toContain('aria-label="Bit 0: 1, Sync block index"');
@@ -1101,18 +1101,23 @@ describe('HeapView', () => {
         expect(text).toContain('Holds a hash code or a sync block index: yes.');
         expect(text).toContain('It is a hash code: no.');
         expect(text).toContain('Sync block index: 3, the object’s entry in the sync block table, below.');
-        expect(text).toContain('Bits from the highest, as .NET 7 and later lays them out');
-        expect(markup).toContain('aria-label="binary 00000000000000000000000011"');
+        expect(text).toContain('Bits from the highest, as .NET 7.0.11, 8.0 and later lays them out');
+        // A run of more than 8 bits is given in hexadecimal: the strip above shows its bits.
+        expect(text).toContain('25–00x3Sync block index: 3,');
+        expect(markup).toContain('aria-label="binary 0"');
         // The sync block that the index leads to, field by field.
-        expect(text).toContain('Sync block 3The header word holds only this index.');
+        expect(text).toContain('Sync block 3The header word holds only this index and its flag bits.');
         expect(text).toContain('Lockheld by thread 7Waiting to take it2 threads');
         expect(text).not.toContain('Entry 3 in the sync block table');
         expect(text).not.toContain('BIT_SBLK');
         setExpert(true);
         const expert = textOf(render(<HeapView place={{ ...place, layout: true }} />));
         expect(expert).toContain('bytes −0x4 to −0x1 from the object’s address, 4 bytes, at 0x7f3a29c0b084: 03 00 00 08');
-        expect(expert).toContain('Holds a hash code or a sync block index BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX: yes.');
-        expect(expert).toContain('Sync block index MASK_SYNCBLOCKINDEX: 3, the object’s entry in the sync block table, below.');
+        // The names, masks and shifts of syncblk.h, in a column of their own.
+        expect(expert).toContain('In syncblk.h');
+        expect(expert).toContain('Holds a hash code or a sync block index: yes.BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX0x08000000');
+        expect(expert).toContain('Sync block index: 3, the object’s entry in the sync block table, below.MASK_SYNCBLOCKINDEX0x03FFFFFF');
+        expect(expert).toContain('UnusedBIT_SBLK_UNUSED0x80000000');
         expect(expert).toContain('As a number, highest byte first−0x108−0x200−0x300−0x403= 0x08000003');
         expect(expert).toContain('Entry 3 in the sync block table');
         expect(expert).not.toContain('How the object lies in memory');
@@ -1125,6 +1130,21 @@ describe('HeapView', () => {
         const { text } = await explorer([ask.object('0x7f3a29c0b088')]);
         expect(text(<HeapView place={{ ...place, at: 16 }} />)).toContain('As a number, highest byte first+1900+1800+1700+1600= 0x00000000 = 0');
         expect(text(<HeapView place={{ ...place, at: 0 }} />)).toContain('= 0x00007f3a3a206e18');
+        // Int32 reads signed, a Double as the bits of its value; the unused half of the header slot is always zero.
+        const values = structuredClone(goldenObject) as unknown as ObjectReport;
+        const bytes = values.layout?.bytes;
+        const lo64 = values.fields?.find((f) => f.name === 'LastPrice._lo64');
+        if (values.layout == null || bytes == null || lo64 === undefined) {
+            throw new Error('The golden object report changed: it has no layout bytes or LastPrice._lo64.');
+        }
+        values.layout.bytes = `0000000103000008${bytes.slice(16, 48)}ffffffff00000000000000000000f83f`;
+        lo64.type = 'System.Double';
+        const read = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object: values });
+        expect(read.text(<HeapView place={{ ...place, at: 16 }} />)).toContain('= 0xffffffff = -1');
+        expect(read.text(<HeapView place={{ ...place, at: 24 }} />)).toContain(
+            'Its bits, highest byte first+313f+30f8+2900+2800+2700+2600+2500+2400= 0x3ff8000000000000, the bits of 1.5',
+        );
+        expect(read.text(<HeapView place={{ ...place, at: -8 }} />)).toContain('They are not all zero, so something overwrote them.');
 
         // .NET Framework noted in bits 31 and 30 that the string sorts fast: no finalizer flag, a note of its characters.
         const framework = structuredClone(goldenObject) as unknown as ObjectReport;
@@ -1142,13 +1162,14 @@ describe('HeapView', () => {
         Object.assign(framework.layout, { headerWord: 'narrow-with-app-domain', bytes: `0000000000000080${framework.layout.bytes?.slice(16) ?? ''}` });
         const strings = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object: framework });
         const shown = strings.text(<HeapView place={place} />);
-        expect(shown).toContain('Bits from the highest, as .NET Framework lays them out for a string');
+        expect(shown).toContain('Bits from the highest, as .NET Framework and .NET Core up to 2.2 lays them out for a string');
         expect(shown).toContain(
-            'What the runtime found in the string’s characters: no character from 0x80 up and none that sorts specially, so comparisons and case changes treat it as ASCII.',
+            'What the runtime found in the string’s characters: only characters below 0x80, none that sorts specially, so a culture-aware comparison may compare it ordinally.',
         );
         expect(shown).not.toContain('Finalizer suppressed');
         setExpert(true);
-        expect(strings.text(<HeapView place={place} />)).toContain('BIT_SBLK_STRING_HIGH_CHAR_MASK');
+        expect(strings.text(<HeapView place={place} />)).toContain('BIT_SBLK_STRING_HIGH_CHAR_MASK0xC0000000, >> 30');
+        expect(strings.text(<HeapView place={place} />)).toContain('App domain index: 0.SBLK_MASK_APPDOMAININDEX0x07FF0000, >> 16');
         expect(strings.text(<HeapView place={place} />)).toContain('STRING_STATE_FAST_OPS');
         setExpert(false);
 
@@ -1360,7 +1381,7 @@ describe('HeapView', () => {
         expect(shown).toContain('Shop.Pricing.PriceWidget · Read its C# · What the runtime keeps of itModuleShop.Pricing.dll');
         // The sync block counts the threads that wait for the lock before the Threads view names them.
         expect(shown).toContain(
-            'Lock and hash codeThread 7 holds its lock, taken on this object itself by a lock statement or Monitor.Enter; 2 threads wait for it.',
+            'Lock and hash codeThread 7 holds its lock, taken on this object itself by a lock statement, Monitor.Enter or TryEnter, or a [MethodImpl(Synchronized)] method; 2 threads wait for it.',
         );
         expect(shown).not.toContain('Sync block 3');
         expect(shown).not.toContain('Method table');
@@ -1373,7 +1394,7 @@ describe('HeapView', () => {
         expect(expert).toContain('Method table0x7f3a3a206e18Type token0x02000014');
         expect(expert).toContain('Header word 0x08000003: the index of its sync block, sync block 3.');
         // The entry the header names, field by field, as syncblk prints it.
-        expect(expert).toContain('Sync block 3The header word holds only this index.');
+        expect(expert).toContain('Sync block 3The header word holds only this index and its flag bits.');
         expect(expert).toContain(
             'Lockheld by thread 7Waiting to take it2 threadsIn Monitor.Wait, waiting for a PulsenoneHash codenoneSystem.Threading.Lock0x7f3a29c0b0e0, which .NET 11 makes',
         );
@@ -1702,7 +1723,7 @@ describe('HeapView', () => {
         Object.assign(field, { name: 'Guard', objectType: 'System.Threading.Lock', address: '0x7f3a29c0dead' });
         const { text } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
         expect(text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />)).toContain(
-            'Monitor.Enter; 2 threads wait for it. The System.Threading.Lock in its Guard field is a different lock.',
+            '[MethodImpl(Synchronized)] method; 2 threads wait for it. The System.Threading.Lock in its Guard field is a different lock.',
         );
     });
 
@@ -1719,7 +1740,7 @@ describe('HeapView', () => {
         ];
         const { text } = await explorer([ask.object('0x7f3a29c0b088'), ask.locks()], { ...GOLDEN, locks });
         expect(text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />)).toContain(
-            'Thread 7 holds its lock, taken on this object itself by a lock statement or Monitor.Enter; threads 4 and 9 wait for it.',
+            'Thread 7 holds its lock, taken on this object itself by a lock statement, Monitor.Enter or TryEnter, or a [MethodImpl(Synchronized)] method; threads 4 and 9 wait for it.',
         );
     });
 
