@@ -226,7 +226,7 @@
           ]
         },
         "hashCodeKnown": {
-          "description": "False when the object's sync block may hold a hash code that the dump does not describe: sync blocks of .NET 10 and earlier, whose layout dumps do not publish. True otherwise.",
+          "description": "False when the object's sync block may hold a hash code that DumpMiner cannot read: the runtime publishes the layout of a sync block from .NET 11, and DumpMiner knows it for 64-bit .NET 8 to 10, but not for .NET Framework, earlier .NET, or 32-bit .NET 8 to 10. True otherwise.",
           "type": "boolean"
         },
         "syncBlockIndex": {
@@ -293,6 +293,229 @@
             "acquisitions",
             "lock"
           ]
+        },
+        "syncBlock": {
+          "description": "The entry of the runtime's sync block table at SyncBlockIndex, as dumpminer sync-blocks and SOS's syncblk read it: who holds the monitor and how often, who waits, and the interop data. Its target is another object, or it is free, when the header is damaged. Null when the header holds no sync block index or the table has no entry there.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "index": {
+              "description": "Its index in the table, from 1, as the header of its object holds it.",
+              "type": "integer"
+            },
+            "syncBlock": {
+              "description": "The address of the runtime's SyncBlock; null when the table was not read through the data access library.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "free": {
+              "description": "Whether the entry is free: its object was collected, and the index waits to be reused.",
+              "type": "boolean"
+            },
+            "target": {
+              "description": "The object it belongs to; null when it is free.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "address": {
+                  "description": "The object's address.",
+                  "type": "string"
+                },
+                "type": {
+                  "description": "Full name of the object's type.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "address",
+                "type"
+              ]
+            },
+            "monitorHeld": {
+              "description": "The monitor's state as SOS prints it in MonitorHeld: 1 while a thread holds it, plus 2 for each thread waiting to take it up to .NET 10; from .NET 11, where a Lock keeps the waiters, 1 or 0. Null when the table was not read through the data access library.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "held": {
+              "description": "Whether a thread holds the monitor.",
+              "type": "boolean"
+            },
+            "recursion": {
+              "description": "How many times the holder entered the monitor without leaving it, as SOS prints it; 0 when no thread holds it.",
+              "type": "integer"
+            },
+            "waiting": {
+              "description": "Number of threads waiting to take the monitor: from MonitorHeld up to .NET 10; from .NET 11, where a waiting thread waits on Lock, from its state, and 0 when the sync block has none. Null when neither says.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "owner": {
+              "description": "The thread that holds the monitor; null when none does.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "threadObject": {
+                  "description": "The runtime's native Thread object, as SOS prints it in Owning Thread Info.",
+                  "type": "string"
+                },
+                "thread": {
+                  "description": "The thread, with its managed and OS thread IDs; null when no live thread of the dump is at that address.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "managedThreadId": {
+                      "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                      "type": "integer"
+                    },
+                    "osThreadId": {
+                      "description": "The operating system thread ID; 0 when the thread has none.",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "managedThreadId",
+                    "osThreadId"
+                  ]
+                }
+              },
+              "required": [
+                "threadObject",
+                "thread"
+              ]
+            },
+            "pulsable": {
+              "description": "Number of threads in Monitor.Wait on the object, waiting to be pulsed: read from the sync block on .NET 8 to 10, from the condition of Lock on .NET 11, and from ClrMD where neither applies. Null when the dump does not say: the data access library's own count reads 1,000 whenever a thread waits.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "pulsableThreads": {
+              "description": "The threads in Monitor.Wait on the object, as the sync block lists them (.NET 8 to 10); null when the dump names no such threads: on other runtimes, a waiting thread is counted in Pulsable only.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "description": "The thread that holds a monitor.",
+                "type": "object",
+                "properties": {
+                  "threadObject": {
+                    "description": "The runtime's native Thread object, as SOS prints it in Owning Thread Info.",
+                    "type": "string"
+                  },
+                  "thread": {
+                    "description": "The thread, with its managed and OS thread IDs; null when no live thread of the dump is at that address.",
+                    "$ref": "#/properties/header/properties/syncBlock/properties/owner/properties/thread"
+                  }
+                },
+                "required": [
+                  "threadObject",
+                  "thread"
+                ]
+              }
+            },
+            "hashCode": {
+              "description": "The object's hash code, as RuntimeHelpers.GetHashCode returns it, when the sync block holds one; null when it holds none or HashCodeKnown is false.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "hashCodeKnown": {
+              "description": "Whether DumpMiner can tell if the sync block holds a hash code: on .NET 11 and later, whose runtime publishes the layout of a sync block, and on 64-bit .NET 8 to 10; not on .NET Framework, earlier .NET, or 32-bit .NET 8 to 10.",
+              "type": "boolean"
+            },
+            "lock": {
+              "description": "The System.Threading.Lock that implements the monitor, from .NET 11 once the monitor needed more than the header; null when there is none or the runtime does not describe it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "interop": {
+              "description": "The interop data it holds; null when the table does not say.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "comCallableWrapper": {
+                  "description": "A COM callable wrapper: COM code holds the object.",
+                  "type": "boolean"
+                },
+                "runtimeCallableWrapper": {
+                  "description": "A runtime callable wrapper: the object stands for a COM object.",
+                  "type": "boolean"
+                },
+                "classFactory": {
+                  "description": "A COM class factory.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "comCallableWrapper",
+                "runtimeCallableWrapper",
+                "classFactory"
+              ]
+            }
+          },
+          "required": [
+            "index",
+            "syncBlock",
+            "free",
+            "target",
+            "monitorHeld",
+            "held",
+            "recursion",
+            "waiting",
+            "owner",
+            "pulsable",
+            "pulsableThreads",
+            "hashCode",
+            "hashCodeKnown",
+            "lock",
+            "interop"
+          ]
+        },
+        "stringChars": {
+          "description": "For a string on .NET Framework or .NET Core up to 3.1, what the runtime noted of its characters in bits 30 and 31 of the header word, which those runtimes give a string in place of the finalizer flag (a string has no finalizer); null for any other object, and on later runtimes, which dropped the note.",
+          "oneOf": [
+            {
+              "const": "undetermined",
+              "description": "Not examined: the runtime has not checked its characters (STRING_STATE_UNDETERMINED, bits 31-30 = 00)."
+            },
+            {
+              "const": "high-chars",
+              "description": "It holds a character from 0x80 up (STRING_STATE_HIGH_CHARS, bits 31-30 = 01)."
+            },
+            {
+              "const": "fast-ops",
+              "description": "No character from 0x80 up and none that sorts specially, so comparisons and case changes can work on it as ASCII (STRING_STATE_FAST_OPS, bits 31-30 = 10)."
+            },
+            {
+              "const": "special-sort",
+              "description": "No character from 0x80 up, but one that culture-aware sorting treats specially, such as an apostrophe or a hyphen (STRING_STATE_SPECIAL_SORT, bits 31-30 = 11)."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
         }
       },
       "required": [
@@ -303,7 +526,9 @@
         "hashCodeKnown",
         "syncBlockIndex",
         "finalizerSuppressed",
-        "monitor"
+        "monitor",
+        "syncBlock",
+        "stringChars"
       ]
     },
     "exception": {
@@ -1128,15 +1353,15 @@
           "oneOf": [
             {
               "const": "wide",
-              "description": ".NET 7 and later: the owner's managed thread ID in bits 0-15, the recursion level in bits 16-21."
+              "description": ".NET 7.0.11, 8.0 and later: the owner's managed thread ID in bits 0-15, the recursion level in bits 16-21."
             },
             {
               "const": "narrow",
-              "description": ".NET Core up to 6: the thread ID in bits 0-9, the recursion level in bits 10-15. .NET Core 1.0 to 2.2 also kept an app domain index in bits 16-26, which 3.0 dropped."
+              "description": ".NET Core 3.0 to .NET 7.0.10, and the .NET 8 previews: the thread ID in bits 0-9, the recursion level in bits 10-15."
             },
             {
               "const": "narrow-with-app-domain",
-              "description": ".NET Framework: as Narrow, with an app domain index in bits 16-26."
+              "description": ".NET Framework and .NET Core up to 2.2: as Narrow, with an app domain index in bits 16-26."
             }
           ],
           "x-dumpminer-open": true

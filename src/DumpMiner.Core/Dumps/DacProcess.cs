@@ -1038,6 +1038,34 @@ internal sealed unsafe class DacProcess : IDisposable
     }
 
     /// <summary>
+    /// The entry at <paramref name="index"/> of the runtime's sync block table as SOS's <c>syncblk &lt;index&gt;</c> reads it;
+    /// null when the library cannot read it or the table has no such entry.
+    /// </summary>
+    public DacSyncBlock? SyncBlock(uint index)
+    {
+        lock (_lock)
+        {
+            if (index == 0 || _process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                SyncBlockData data;
+                return ((delegate* unmanaged<nint, uint, SyncBlockData*, int>)(*(nint**)sos)[GetSyncBlockData])(sos, index, &data) == S_OK && index <= data.SyncBlockCount
+                    ? new DacSyncBlock(
+                        index, data.Object, data.IsFree != 0, data.SyncBlockPointer, data.ComFlags, data.MonitorHeld, data.Recursion, data.HoldingThread, data.AdditionalThreadCount)
+                    : null;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
     /// What the runtime keeps of the type whose method table is at <paramref name="methodTable"/>
     /// (<c>DacpMethodTableData</c> and <c>DacpMethodTableFieldData</c>); null when the library finds no method table there.
     /// </summary>

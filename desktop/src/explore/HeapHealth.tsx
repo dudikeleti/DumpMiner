@@ -21,7 +21,9 @@ import { Segmented } from './graphs/ViewSwitch';
 import { generationText, LIVENESS, LIVENESS_WORDS, Pager, SosHeap, sosFilter, useBytes, useSize } from './HeapParts';
 import { HeapNav, useTurn } from './HeapLists';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
+import { interopWords, PulsedWords } from './SyncBlockView';
 import { objectPlace } from './places';
+import './header-word.css';
 
 // The heap's health: duplicate strings, the sync block table, corruption, and allocations that failed for lack of memory.
 
@@ -152,9 +154,11 @@ export function SyncBlocksList({ skip, heldOnly }: { skip: number; heldOnly: boo
                 The sync block table
             </h2>
             <p>
-                The runtime gives an object a sync block when its header cannot hold what it needs: a monitor that a thread waited for or waits on, a hash code
-                together with a monitor, or COM interop data. The sync block keeps the monitor&apos;s holder and how many threads wait. A lock taken without
-                waiting stays in the object&apos;s header, a thin lock, and has no entry here.
+                The runtime gives an object a sync block when its header cannot hold what it needs: a thread had to wait for the object&apos;s lock or called
+                Monitor.Wait on it, the object was locked while it had a hash code (or hashed while locked), the lock&apos;s owner had a managed thread ID too
+                high for the header or entered the lock more than 64 times, or native code needs data about the object (a COM wrapper, a delegate passed to
+                native code). The object keeps its sync block until it is collected, so an entry can show nothing held. A lock taken without contention, on an
+                object with no hash code, stays in the object&apos;s header, a thin lock, and has no entry here.
             </p>
             <CheckboxField className="check" isSelected={heldOnly} onChange={choose}>
                 <CheckboxButton>
@@ -173,7 +177,7 @@ export function SyncBlocksList({ skip, heldOnly }: { skip: number; heldOnly: boo
 const SOURCE: Readonly<Record<NonNullable<SyncBlockReport['source']>, string>> = {
     'data-access-library': "the runtime's data access library, as SOS reads it",
     'data-descriptor': "the runtime's data descriptor",
-    'clr-md': 'ClrMD, which reads no holder or waiters',
+    'clr-md': 'ClrMD, which does not count the threads waiting for a lock',
 };
 
 /** Who holds an entry's monitor, in words. */
@@ -185,14 +189,6 @@ function Holder({ entry }: { entry: SyncBlockEntry }) {
     return entry.owner.thread === null ? <span className="mute">a thread that has ended</span> : <ThreadLink id={entry.owner.thread.managedThreadId} />;
 }
 
-/** The interop data of an entry, as SOS's COM Flags column names it. */
-const interopWords = (interop: SyncBlockEntry['interop']): string =>
-    interop === null
-        ? 'not known'
-        : [interop.comCallableWrapper && 'CCW', interop.runtimeCallableWrapper && 'RCW', interop.classFactory && 'CF']
-              .filter((flag) => flag !== false)
-              .join(' ') || 'none';
-
 function SyncBlockTable({ report }: { report: SyncBlockReport }) {
     const expert = useExpert();
     const turn = useTurn((skip) => ({ kind: 'sync-blocks', skip, ...(report.heldOnly ? { heldOnly: true } : {}) }));
@@ -202,7 +198,7 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {entries !== null && (
                 <p className="verdict-line">
-                    {plural(report.total, 'entry', 'entries')}, {count(report.free)} of them free; threads hold {plural(report.held, 'monitor')} of them.
+                    {plural(report.total, 'entry', 'entries')}, {count(report.free)} of them free and {count(report.held)} held by a thread.
                     {expert && report.source !== null && ` Read through ${SOURCE[report.source]}.`}
                 </p>
             )}
@@ -216,21 +212,21 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
                                     Index
                                 </th>
                                 <th scope="col">Object</th>
-                                <th scope="col">Held by thread</th>
+                                <th scope="col">{expert ? 'Held by thread (managed ID), its Thread object and OS thread ID' : 'Held by thread'}</th>
                                 <th scope="col" className="num">
                                     Waiting
                                 </th>
                                 <th scope="col" className="num">
-                                    Recursion
+                                    {expert ? 'Times entered (SOS Recursion)' : 'Times entered'}
                                 </th>
+                                <th scope="col">In Monitor.Wait</th>
+                                {expert && <th scope="col">Hash code</th>}
                                 {expert && <th scope="col">SyncBlock</th>}
                                 {expert && (
                                     <th scope="col" className="num">
                                         MonitorHeld
                                     </th>
                                 )}
-                                {expert && <th scope="col">Owner Thread object</th>}
-                                {expert && <th scope="col">OS thread ID</th>}
                                 {expert && <th scope="col">System.Threading.Lock</th>}
                                 {expert && <th scope="col">COM flags</th>}
                             </tr>
@@ -254,15 +250,27 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
                                     </td>
                                     <td>
                                         <Holder entry={entry} />
+                                        {expert && entry.owner !== null && (
+                                            <span className="owner-ids mono small">
+                                                <span>{entry.owner.threadObject}</span>
+                                                {entry.owner.thread !== null && <span>OS 0x{entry.owner.thread.osThreadId.toString(16)}</span>}
+                                            </span>
+                                        )}
                                     </td>
                                     <td className="num">{entry.waiting === null ? 'not known' : count(entry.waiting)}</td>
                                     <td className="num">{count(entry.recursion)}</td>
+                                    <td>{entry.free ? <span className="mute">none</span> : <PulsedWords entry={entry} />}</td>
+                                    {expert && (
+                                        <td className="num">
+                                            {entry.hashCode !== null ? (
+                                                String(entry.hashCode)
+                                            ) : (
+                                                <span className="mute">{entry.hashCodeKnown ? 'none' : 'not known'}</span>
+                                            )}
+                                        </td>
+                                    )}
                                     {expert && <td className="mono">{entry.syncBlock ?? 'not read'}</td>}
                                     {expert && <td className="num">{entry.monitorHeld === null ? 'not read' : count(entry.monitorHeld)}</td>}
-                                    {expert && <td className="mono">{entry.owner?.threadObject ?? 'none'}</td>}
-                                    {expert && (
-                                        <td className="mono">{entry.owner?.thread == null ? 'none' : `0x${entry.owner.thread.osThreadId.toString(16)}`}</td>
-                                    )}
                                     {expert && <td>{entry.lock === null ? <span className="mute">none</span> : <ObjectLink address={entry.lock} />}</td>}
                                     {expert && <td>{interopWords(entry.interop)}</td>}
                                 </tr>
@@ -270,6 +278,12 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
                         </tbody>
                     </table>
                 </div>
+            )}
+            {expert && entries !== null && entries.items.length > 0 && (
+                <p className="small mute">
+                    MonitorHeld as SOS prints it: 1 while a thread holds the lock, plus 2 for each thread waiting to take it. Times entered counts each entry of
+                    the holder, 1 for once; a thin lock’s recursion level counts only the entries beyond the first.
+                </p>
             )}
             {entries !== null && entries.total > entries.items.length && (
                 <Pager first={entries.skip} shown={entries.items.length} total={entries.total} noun="entries" hasNext={entries.truncated} onTurn={turn} />

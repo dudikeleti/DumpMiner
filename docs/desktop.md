@@ -219,14 +219,23 @@ part named beside its first byte; the fields of a struct held inline are
 underlined, to show that a struct lives inside what holds it, and an array or a
 string shows its length, its elements or characters and what lies between. The
 arrow keys walk the parts in address order, and the part reached is described
-below the map: its bytes and offsets, its value and what it means. The header
+below the map: its bytes and offsets, its value and what it means. A number's
+bytes are shown twice, as memory holds them and turned around as the number
+reads, little-endian, each byte under its offset in both rows. The header
 word is described bit by bit, each run of bits named as the runtime that wrote
-the dump lays it out (.NET 7 and later, .NET Core up to 6, or .NET Framework),
-with its value: the thread that holds a thin lock and how many times it entered,
-the hash code, the sync block index, whether the finalizer was suppressed. The
+the dump lays it out (.NET 7.0.11 and later, .NET Core 3.0 to 7.0.10, or .NET
+Framework and .NET Core up to 2.2), with its value: the thread that holds a thin
+lock and how many times it entered, the hash code, the sync block index, whether
+the finalizer was suppressed, and for a string on .NET Framework what the
+runtime noted of its characters. Each of its 32 bits can be chosen, with the
+mouse or the arrow keys: the bit's mask, its place in its byte, the byte marked
+in the map and in both rows of bytes, and its run's row in the table. A sync
+block index leads to its entry, as SOS `syncblk` reads it: who holds the lock and
+how many times, who waits to take it and who is in `Monitor.Wait`, the hash code
+and the `System.Threading.Lock` or interop data. The
 expert view writes offsets in hexadecimal, as SOS does, the address of each
 part, each field by the name metadata stores (`<Name>k__BackingField`), and the
-names `syncblk.h` gives the bits. The view opens on the details,
+names, masks and shifts `syncblk.h` gives the bits. The view opens on the details,
 as before; the layout is there for whoever asks for it.
 A reference that points inside an object, as a `ref` local, an `in`, `out` or
 `ref` argument or a `Span<T>` does, says on the thread's stack which byte it
