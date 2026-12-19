@@ -754,7 +754,7 @@ function HeaderWordBits({
             <div className="table-wrap" role="region" aria-label="Bits of the header word" tabIndex={0}>
                 <table className="changes explore-table layout-bits">
                     <caption className="small mute">
-                        Bits from the highest, as {LAYOUT_WORDS[report.layout.headerWord]} lays them out{strings && ' for a string'}
+                        Bits from the highest, laid out{strings && ' for a string'} as in {LAYOUT_WORDS[report.layout.headerWord]}
                     </caption>
                     <thead>
                         <tr>

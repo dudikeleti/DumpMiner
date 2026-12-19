@@ -238,3 +238,13 @@ table.layout-bits tbody tr.chosen td {
         margin-block-end: 0.35rem;
     }
 }
+
+/* The sync block table: a type name wraps at its dots, not every few letters; the expert's thread IDs go under the thread. */
+table.sync-blocks td:nth-child(2) {
+    min-inline-size: 14rem;
+}
+
+table.sync-blocks .owner-ids {
+    display: flex;
+    flex-direction: column;
+}

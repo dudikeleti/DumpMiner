@@ -23,6 +23,7 @@ import { HeapNav, useTurn } from './HeapLists';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { interopWords, PulsedWords } from './SyncBlockView';
 import { objectPlace } from './places';
+import './header-word.css';
 
 // The heap's health: duplicate strings, the sync block table, corruption, and allocations that failed for lack of memory.
 
@@ -211,7 +212,7 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
                                     Index
                                 </th>
                                 <th scope="col">Object</th>
-                                <th scope="col">Held by thread</th>
+                                <th scope="col">{expert ? 'Held by thread: its Thread object and OS thread ID' : 'Held by thread'}</th>
                                 <th scope="col" className="num">
                                     Waiting
                                 </th>
@@ -226,8 +227,6 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
                                         MonitorHeld
                                     </th>
                                 )}
-                                {expert && <th scope="col">Owner Thread object</th>}
-                                {expert && <th scope="col">OS thread ID</th>}
                                 {expert && <th scope="col">System.Threading.Lock</th>}
                                 {expert && <th scope="col">COM flags</th>}
                             </tr>
@@ -251,6 +250,12 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
                                     </td>
                                     <td>
                                         <Holder entry={entry} />
+                                        {expert && entry.owner !== null && (
+                                            <span className="owner-ids mono small">
+                                                <span>{entry.owner.threadObject}</span>
+                                                {entry.owner.thread !== null && <span>OS 0x{entry.owner.thread.osThreadId.toString(16)}</span>}
+                                            </span>
+                                        )}
                                     </td>
                                     <td className="num">{entry.waiting === null ? 'not known' : count(entry.waiting)}</td>
                                     <td className="num">{count(entry.recursion)}</td>
@@ -266,10 +271,6 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
                                     )}
                                     {expert && <td className="mono">{entry.syncBlock ?? 'not read'}</td>}
                                     {expert && <td className="num">{entry.monitorHeld === null ? 'not read' : count(entry.monitorHeld)}</td>}
-                                    {expert && <td className="mono">{entry.owner?.threadObject ?? 'none'}</td>}
-                                    {expert && (
-                                        <td className="mono">{entry.owner?.thread == null ? 'none' : `0x${entry.owner.thread.osThreadId.toString(16)}`}</td>
-                                    )}
                                     {expert && <td>{entry.lock === null ? <span className="mute">none</span> : <ObjectLink address={entry.lock} />}</td>}
                                     {expert && <td>{interopWords(entry.interop)}</td>}
                                 </tr>

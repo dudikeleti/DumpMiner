@@ -827,7 +827,10 @@ describe('HeapView', () => {
         expect(expert).toContain("Read through the runtime's data access library, as SOS reads it.");
         expect(expert).toContain('In Monitor.WaitHash codeSyncBlock');
         expect(expert).toContain('thread 6482123740x55d0c1a42178');
-        expect(expert).toContain('0x55d0c1a4211810x55d0c19e7a400x189f0x7f3a2c01f3d0none');
+        // The holder's Thread object and OS thread ID under it, as SOS's owning thread info; then SyncBlock and MonitorHeld.
+        expect(expert).toContain('Held by thread: its Thread object and OS thread ID');
+        expect(expert).toContain('OrderBook40x55d0c19e7a40OS 0x189f21none');
+        expect(expert).toContain('0x55d0c1a4211810x7f3a2c01f3d0none');
         expect(expert).toContain('syncblk -all');
     });
 
@@ -1101,7 +1104,7 @@ describe('HeapView', () => {
         expect(text).toContain('Holds a hash code or a sync block index: yes.');
         expect(text).toContain('It is a hash code: no.');
         expect(text).toContain('Sync block index: 3, the object’s entry in the sync block table, below.');
-        expect(text).toContain('Bits from the highest, as .NET 7.0.11, 8.0 and later lays them out');
+        expect(text).toContain('Bits from the highest, laid out as in .NET 7.0.11, 8.0 and later');
         // A run of more than 8 bits is given in hexadecimal: the strip above shows its bits.
         expect(text).toContain('25–00x3Sync block index: 3,');
         expect(markup).toContain('aria-label="binary 0"');
@@ -1162,7 +1165,7 @@ describe('HeapView', () => {
         Object.assign(framework.layout, { headerWord: 'narrow-with-app-domain', bytes: `0000000000000080${framework.layout.bytes?.slice(16) ?? ''}` });
         const strings = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object: framework });
         const shown = strings.text(<HeapView place={place} />);
-        expect(shown).toContain('Bits from the highest, as .NET Framework and .NET Core up to 2.2 lays them out for a string');
+        expect(shown).toContain('Bits from the highest, laid out for a string as in .NET Framework and .NET Core up to 2.2');
         expect(shown).toContain(
             'What the runtime found in the string’s characters: only characters below 0x80, none that sorts specially, so a culture-aware comparison may compare it ordinally.',
         );
