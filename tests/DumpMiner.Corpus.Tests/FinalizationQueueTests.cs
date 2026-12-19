@@ -143,6 +143,25 @@ public sealed class FinalizationQueueTests
         }
     }
 
+    // The rule the check above rests on, on the orders the corpus met: the parts as they lie in memory, the thread's
+    // next entry last, an unseen entry (another object, or one whose finalizer is off) null.
+    [Fact]
+    public void The_order_read_gives_the_order_run_with_the_moves_registrations_make()
+    {
+        // With none: the queue's order, also when the last ready entry left is one the thread skips.
+        Assert.Equal(0, Moves([null, 6, 7, 9, 11, 0, 1, 3], [8, 10, 5, 2], [3, 1, 0, 11, 9, 7, 6, 2, 5, 10, 8], limit: 0));
+
+        // One registration before the first entry is taken and one before the second: the first two come first.
+        Assert.Equal(2, Moves([0, 1, 3, null, 6, 7, 9, 11], [], [0, 1, 11, 9, 7, 6, 3], limit: 4));
+        Assert.Null(Moves([0, 1, 3, null, 6, 7, 9, 11], [], [0, 1, 11, 9, 7, 6, 3], limit: 1));
+
+        // A registration moves the first entry of the critical part too.
+        Assert.Equal(1, Moves([], [5, 8, 2], [5, 2, 8], limit: 1));
+
+        // The reverse of the queue's order takes a move before every entry but the last: 3 here, more than the limit.
+        Assert.Null(Moves([0, 1, 3, 6], [], [0, 1, 3, 6], limit: 2));
+    }
+
     private static FinalizableObject[] Queue(DumpSession session) =>
         [.. FinalizationQueues.Take(session, TestContext.Current.CancellationToken).Report(new FinalizerQueueOptions { Top = 0 }).Objects!.Items];
 
@@ -170,7 +189,8 @@ public sealed class FinalizationQueueTests
                 return done == ran.Length;
             }
 
-            if (!seen.Add($"{string.Join(',', readyLeft)}|{string.Join(',', criticalLeft)}|{done}|{movesLeft}"))
+            // An unseen entry is written "?", so that a part holding only one is not taken for an empty part.
+            if (!seen.Add($"{Key(readyLeft)}|{Key(criticalLeft)}|{done}|{movesLeft}"))
             {
                 return false;
             }
@@ -185,6 +205,8 @@ public sealed class FinalizationQueueTests
 
             return movesLeft > 0 && Runs([.. readyLeft.Skip(1), .. readyLeft.Take(1)], [.. criticalLeft.Skip(1), .. criticalLeft.Take(1)], done, movesLeft - 1);
         }
+
+        static string Key(int?[] part) => string.Join(',', part.Select(static i => i?.ToString(CultureInfo.InvariantCulture) ?? "?"));
     }
 
     private static int Age(ObjectGeneration? generation) => generation switch
