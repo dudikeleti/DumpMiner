@@ -787,7 +787,9 @@ public sealed partial class SosAgreementTests
         }
     }
 
-    // gchandles: Handle Type Object Size [Data] Type, where Data is a dependent handle's dependent object or 0.
+    // gchandles: Handle Type Object Size [Data] Type, where Data is a dependent handle's dependent object or 0, and a
+    // weak interior pointer handle's data: the address of the pointer it keeps up to date. The Type column holds 11
+    // characters ("WeakInterio").
     private static void AssertSameHandles(HandleReport report, string output)
     {
         var printed = new List<(ulong Handle, string Kind, ulong Object, long Size, ulong? Data)>();
@@ -803,7 +805,12 @@ public sealed partial class SosAgreementTests
 
         Assert.NotEmpty(printed);
         var listed = report.Handles!.Items
-            .Select(h => (Address(h.Address), h.Kind.ToString(), Address(h.Target?.Address ?? "0x0"), h.TargetSize ?? 0, h.Kind == GCHandleKind.Dependent ? Address(h.Dependent?.Address ?? "0x0") : (ulong?)null))
+            .Select(h => (Address(h.Address), h.Kind.ToString() is { Length: > 11 } kind ? kind[..11] : h.Kind.ToString(), Address(h.Target?.Address ?? "0x0"), h.TargetSize ?? 0, h.Kind switch
+            {
+                GCHandleKind.Dependent => Address(h.Dependent?.Address ?? "0x0"),
+                GCHandleKind.WeakInteriorPointer => Address(h.Slot?.DataValue ?? "0x0"),
+                _ => (ulong?)null,
+            }))
             .ToList();
         Assert.Equal(printed.Order(), listed.Order());
     }
