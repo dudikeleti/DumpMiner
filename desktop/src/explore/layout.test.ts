@@ -29,6 +29,7 @@ const thinLocked: ObjectLayout = {
         { offset: 12, size: 4, kind: 'padding', field: null, count: null },
     ],
     bytes: '00000000040002006881fca81b7f00000200000000000000',
+    element: null,
 };
 
 /** An int[3] {1, 22, 3}: its length, 4 unused bytes, then its elements; 36 bytes, which no padding rounds up. */
@@ -45,6 +46,7 @@ const ints: ObjectLayout = {
         { offset: 16, size: 12, kind: 'elements', field: null, count: 3 },
     ],
     bytes: '0000000000000000a00afca81b7f00000300000000000000010000001600000003000000',
+    element: null,
 };
 
 /** A layout's part by its index, which the test knows it has. */

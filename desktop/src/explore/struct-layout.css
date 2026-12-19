@@ -1,0 +1,111 @@
+/*
+ * A struct wherever it is stored: one row per place, what is in front of the struct right-aligned so that the struct's
+ * first byte is in one column in every row, its bytes drawn as in an object's layout.
+ */
+.struct-rows {
+    display: grid;
+    grid-template-columns: max-content max-content minmax(6rem, 1fr);
+    gap: 0.2rem 0.6rem;
+    align-items: center;
+    margin-block: 0.75rem 1rem;
+    overflow-x: auto;
+}
+
+.struct-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+}
+
+/* Where the struct is: a line of its own above its bytes. */
+.struct-where {
+    grid-column: 1 / -1;
+    margin-block-start: 0.5rem;
+    font-size: 0.875rem;
+}
+
+.struct-ruler-label {
+    text-align: end;
+}
+
+.struct-before,
+.struct-after {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+}
+
+.struct-before {
+    justify-content: end;
+}
+
+.struct-block {
+    padding: 0.2rem 0.45rem;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+}
+
+/* A part of unknown or varying size: the page, dashed. */
+.struct-block.open {
+    border-style: dashed;
+    color: var(--text-quiet);
+}
+
+.struct-bytes {
+    display: flex;
+    gap: 2px;
+}
+
+.struct-byte {
+    flex: none;
+    inline-size: 0.9rem;
+    block-size: 1.6rem;
+    border: 1px solid var(--rule);
+    border-radius: 2px;
+}
+
+/* An edge where a field starts, as in an object's layout. */
+.struct-byte.starts {
+    box-shadow: inset 2px 0 0 0 var(--edge);
+}
+
+.struct-ruler-at {
+    flex: none;
+    inline-size: 0.9rem;
+    font-size: 0.6875rem;
+    color: var(--text-quiet);
+    white-space: nowrap;
+    overflow: visible;
+}
+
+/* A gap at each pointer's boundary, where the ruler counts. */
+.struct-byte.word,
+.struct-ruler-at.word {
+    margin-inline-start: 3px;
+}
+
+.struct-elements {
+    margin-block-start: 0.5rem;
+}
+
+/* On a narrow window each place takes its own lines, its bytes under its name. */
+@media (max-width: 40rem) {
+    .struct-rows {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .struct-bytes {
+        flex-wrap: wrap;
+    }
+
+    .struct-ruler {
+        display: none;
+    }
+
+    .struct-before {
+        justify-content: start;
+    }
+}
