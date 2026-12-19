@@ -4,7 +4,7 @@
  */
 .struct-rows {
     display: grid;
-    grid-template-columns: max-content max-content minmax(6rem, 1fr);
+    grid-template-columns: fit-content(19rem) max-content minmax(6rem, 1fr);
     gap: 0.2rem 0.6rem;
     align-items: center;
     margin-block: 0.75rem 1rem;
@@ -92,7 +92,7 @@
 }
 
 /* On a narrow window each place takes its own lines, its bytes under its name. */
-@media (max-width: 40rem) {
+@media (max-width: 60rem) {
     .struct-rows {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -101,7 +101,8 @@
         flex-wrap: wrap;
     }
 
-    .struct-ruler {
+    .struct-ruler,
+    .struct-names {
         display: none;
     }
 
@@ -113,4 +114,23 @@
 /* The field table as wide as what it holds. */
 table.changes.struct-fields {
     inline-size: auto;
+}
+
+/* A field's name over its bytes, cut where they end. */
+.struct-name {
+    flex: none;
+    overflow: hidden;
+    padding-inline-start: 2px;
+    border-inline-start: 2px solid var(--edge);
+    font-size: 0.6875rem;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.struct-name:empty {
+    border-color: transparent;
+}
+
+.struct-name.word {
+    margin-inline-start: 3px;
 }

@@ -19,7 +19,7 @@ import {
     type RuntimeType,
     type StructShape,
 } from './method-table';
-import { MethodTableMemory } from './MethodTableView';
+import { baseSizePieces, MethodTableMemory } from './MethodTableView';
 import { StructElementFields, StructPlacements } from './StructLayoutView';
 
 afterEach(() => setExpert(false));
@@ -245,16 +245,20 @@ describe('method table bytes', () => {
 
     it('says how the runtime tells an array of structs, and where its elements hold references', () => {
         const shown = text(<MethodTableMemory type={typeOf('Shapes.Nested[]', nestedArray, 24, 32)} />);
-        expect(shown).toContain('read as .NET 11 and later lays it out');
+        expect(shown).toContain('which every object of it points to');
+        expect(shown).toContain('read as .NET 11 lays it out, the latest layout DumpMiner knows');
         // The flags are described first, with the component size their low bits hold.
         expect(shown).toContain('Flags m_dwFlagsbytes +0 to +3 from the method table’s address, 4 bytes: 20 00 0a 81');
-        expect(shown).toContain('Its lowest 16 bits are no flags here: they hold the component size, 32 bytes.');
+        expect(shown).toContain('Its lowest 16 bits are not flags here: they hold the component size, 32 bytes.');
         expect(shown).toContain('= 0x810a0020');
         // The plain view lists the bits that are set; the others are a button away.
-        expect(shown).toContain('The bits that are set, from the highest');
+        expect(shown).toContain('The bits that are set, with the category and the component size, from the highest');
+        // A single bit's row says nothing after its meaning: the bit's value is in its own column.
+        expect(shown).toContain('241Its objects hold references: the garbage collector’s descriptor is in front of the table19–16');
         expect(shown).toContain('Show the 3 runs of bits that are 0 too');
         expect(shown).toContain('Is it an array?the category’s two high bits are 10yes, of one dimension from 0: bit 17 is 1');
-        expect(shown).toContain('Is it a string?it has a component size of 2 and is no arrayno');
+        expect(shown).toContain('Is it a string?it has a component size of 2 and is not an arrayno');
+        expect(shown).toContain('bit 24, ContainsGCPointers, is 1yes');
         expect(shown).toContain(
             'In each element, from +24 for the first element: 1 reference, then 24 bytes skipped, so the pattern repeats every 32 bytes, an element’s size.',
         );
@@ -263,7 +267,9 @@ describe('method table bytes', () => {
         setExpert(true);
         const expert = text(<MethodTableMemory type={typeOf('Shapes.Nested[]', nestedArray, 24, 32)} />);
         expect(expert).toContain('enum_flag_HasComponentSize0x80000000');
-        expect(expert).toContain('(m_dwFlags & 0x000C0000) == 0x00080000');
+        expect(expert).toContain('GetFlag(enum_flag_Category_Array_Mask) == enum_flag_Category_Array\n(m_dwFlags & 0x000C0000) == 0x00080000');
+        expect(expert).toContain('The runtime answers a test of those flags from a constant instead, enum_flag_StringArrayValues.');
+        expect(expert).toContain('in WinDbg and cdb: dq 0x7f0000d04fe8 L0n11.');
         expect(expert).toContain('dumpmt 0x7f0000d05000');
         expect(expert).toContain('dq -c 11 0x7f0000d04fe8');
         expect(expert).toContain('Bits from the highest');
@@ -271,12 +277,36 @@ describe('method table bytes', () => {
 
     it("explains a struct's base size as its box's, and a string's as SOS gives it", () => {
         const struct = text(<MethodTableMemory type={typeOf('Shapes.Nested', nested, 48, 0)} />);
-        expect(struct).toContain('From +16 to +23: 1 reference (stored as -40, its size less the object’s 48).');
+        expect(struct).toContain('which each box of it points to');
+        expect(struct).toContain('From +16 to +23: 1 reference (stored as −40: its 8 bytes less the base size, 48).');
         expect(struct).toContain('Is it a struct?the category’s two high bits are 01yes: its objects on the heap are boxes');
 
         const ref = text(<MethodTableMemory type={typeOf('System.Span<System.Int32>', span, 32, 0)} />);
         expect(ref).toContain('yes, a ref struct: it lives only on the stack, never on the heap');
-        expect(ref).toContain('A ref struct, which lives only on the stack: yes.');
+        expect(ref).toContain('which no object points to: a ref struct is never boxed');
+        expect(ref).toContain('A ref struct, which lives only on the stack');
+        expect(ref).not.toContain('lives only on the stack: yes');
+    });
+
+    it('adds a base size up from its pieces', () => {
+        const pieces = (type: RuntimeType, layout: MethodTableLayout, n: number) => baseSizePieces(type, layout, n).map((p) => `${p.name} ${String(p.bytes)}`);
+        expect(pieces(typeOf('Shapes.Nested[]', nestedArray, 24, 32), nestedArray, 24)).toEqual([
+            'header slot 8',
+            'method table pointer 8',
+            'length 4',
+            'padding 4',
+        ]);
+        expect(pieces(typeOf('System.String', string, 20, 2), string, 22)).toEqual(['header slot 8', 'method table pointer 8', 'length 4', 'null character 2']);
+        expect(pieces(typeOf('Shapes.Nested', nested, 48, 0, nestedShape), nested, 48)).toEqual(['header slot 8', 'method table pointer 8', 'the struct 32']);
+        const object = layoutOf(
+            [flagsOf(0, false), part(4, 4, 'base-size', 'm_BaseSize', 24n), ...fixed(part(48, 8, 'unused', 'm_pPerInstInfo', 0n))],
+            'class',
+        );
+        expect(pieces({ ...typeOf('System.Object', object, 24, 0), instanceFields: 0 }, object, 24)).toEqual([
+            'header slot 8',
+            'method table pointer 8',
+            'empty 8',
+        ]);
     });
 });
 
@@ -285,11 +315,15 @@ describe('a struct wherever it is stored', () => {
         const shown = text(<StructPlacements type={typeOf('Shapes.Nested', nested, 48, 0, nestedShape)} pointerSize={8} />);
         expect(shown).toContain('they are the same 32 bytes, from its first field at offset 0');
         expect(shown).toContain('Boxed: an object on the heap · offset 0 at the box’s address +8');
-        expect(shown).toContain('Element [i] of an array, T[] · offset 0 at the array’s address +16 + 32 × i');
+        expect(shown).toContain('Element [i] of an array, Shapes.Nested[] · offset 0 at the array’s address +16 + 32 × i');
+        expect(shown).toContain('Header 8Method table 8Length 4Padding 4');
+        // The legend names the fills, and each field's name is over its bytes.
+        expect(shown).toContain('A value: a number, a bool, a char, an enum or a pointerA reference: an object’s addressPadding');
+        expect(shown).toContain('Its fieldsTS.BM.CM.BM.AM.D');
         // Field, type, bytes, in the struct, in a box, in element i.
         expect(shown).toContain('M.Cobject (a reference: the address of an object)8+8+16+24 + 32 × i');
         expect(shown).toContain('M.Dbyte1+28+36+44 + 32 × i');
-        expect(shown).toContain('8 bytes of padding keep them aligned');
+        expect(shown).toContain('5 bytes of padding between them keep each aligned; 3 bytes after the last keep the next copy’s fields aligned');
         expect(shown).toContain('Its boxes on the heap');
     });
 
@@ -300,7 +334,7 @@ describe('a struct wherever it is stored', () => {
         expect(ref).toContain('It is a ref struct');
         expect(ref).not.toContain('Boxed');
         expect(ref).not.toContain('Element [i]');
-        expect(ref).toContain('A field of another ref struct, or a local on the stack');
+        expect(ref).toContain('A field of another ref struct, or a local on the stack · offset 0 at the local’s address, or the holder’s address');
 
         const nullable = layoutOf(nested.parts, 'nullable');
         const shown = text(<StructPlacements type={typeOf('System.Nullable<Shapes.Nested>', nullable, 48, 0, nestedShape)} pointerSize={8} />);
@@ -308,6 +342,26 @@ describe('a struct wherever it is stored', () => {
         expect(shown).not.toContain('Boxed');
         expect(shown).toContain('Element [i] of an array');
         expect(shown).not.toContain('Its boxes on the heap');
+    });
+
+    it('names a ref field as C# does, and fills it as an address the garbage collector follows', () => {
+        const spanShape = structShape(
+            'System.Span<System.Int32>',
+            16,
+            [
+                { offset: 0, size: 8, kind: 'field', field: '_reference', count: null },
+                { offset: 8, size: 4, kind: 'field', field: '_length', count: null },
+                { offset: 12, size: 4, kind: 'padding', field: null, count: null },
+            ],
+            [field('_reference', 'ref System.Int32', 'value'), field('_length', 'System.Int32', 'value')],
+        );
+        setExpert(true);
+        const shown = text(<StructPlacements type={typeOf('System.Span<System.Int32>', span, 32, 0, spanShape)} pointerSize={8} />);
+        expect(shown).toContain('A reference, or a ref field: an address the garbage collector follows');
+        expect(shown).toContain('ref System.Int32 (a ref field: a managed pointer');
+        expect(shown).toContain(
+            'dumpvc reads a struct where it is stored, from the address of its first byte: a local’s address, or the holder’s address + the field’s offset.',
+        );
     });
 
     it("lists an array element's fields from the array's address", () => {

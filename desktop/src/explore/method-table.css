@@ -1,0 +1,21 @@
+/* The flags' 32 bits in two rows of two bytes at most, never three bytes and one: each bit a little narrower than in the header word's strip. */
+.mt-strip {
+    display: grid;
+    grid-template-columns: repeat(4, max-content);
+    justify-content: start;
+}
+
+.mt-strip .bit-cell {
+    inline-size: 1.4rem;
+}
+
+@media (max-width: 75rem) {
+    .mt-strip {
+        grid-template-columns: repeat(2, max-content);
+    }
+}
+
+/* A test as methodtable.h writes it, then its mask, a line each. */
+.mt-source {
+    white-space: pre-line;
+}

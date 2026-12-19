@@ -998,6 +998,19 @@ read from the method table where every runtime since .NET Framework 4 keeps it,
 once the fields before it match what the runtime's data access library gives;
 otherwise the report lists the interfaces the metadata names and says so.
 
+The report also lays the method table out byte by byte (`layout`), as the
+runtime that wrote the dump defines it, from .NET Framework 4 and .NET Core 1.0
+to .NET 11: the garbage collector's descriptor in front of it, which says where
+the type's objects hold references; the fixed part, each member at its offset
+with its bytes and value; the flags bit by bit, each run of bits with its
+meaning and its name in `methodtable.h`; and the optional members the flags
+add. For a struct, `struct` gives its bytes as they lie wherever it is stored,
+with no header and no method table pointer: its fields from offset 0, the
+padding between and after them, and its size, from its fields as the runtime
+lays a struct out, checked against the size of a boxed copy. A test checks
+both against SOS `dumpmt`, `dumpvc` and `dumpobj` on the corpus's
+`type-layouts` dumps.
+
 | Option | Meaning |
 |---|---|
 | `--type <type>` | A type's method table, or the full name of a loaded type, such as `System.String`. Instantiations of a generic type share its name: give their method tables. |

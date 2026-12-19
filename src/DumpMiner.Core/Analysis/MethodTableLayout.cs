@@ -271,7 +271,7 @@ public enum MethodTableBit
     /// <summary>Whether it has a constructor without parameters.</summary>
     DefaultConstructor,
 
-    /// <summary>Whether its class constructor runs when the type is first used, not at a time the runtime picks (no beforefieldinit).</summary>
+    /// <summary>Whether it or a base type lacks beforefieldinit, so that their class constructors run exactly when the type is first used, not at a time the runtime picks.</summary>
     PreciseClassConstructor,
 
     /// <summary>On ARM, whether a struct of up to four floating-point fields of one type, passed in floating-point registers.</summary>
@@ -337,7 +337,7 @@ public enum MethodTableBit
     /// <summary>Whether an interface with static virtual methods.</summary>
     VirtualStaticMethods,
 
-    /// <summary>Whether its statics are allocated when it loads, as for a generic instantiation (from .NET 9).</summary>
+    /// <summary>Whether it has static fields (from .NET 9): a DynamicStaticsInfo, which leads to them, sits just before its auxiliary data.</summary>
     DynamicStatics,
 
     /// <summary>From .NET 9: the row of the type's definition in its module's metadata.</summary>
@@ -416,10 +416,10 @@ public enum MethodTableCategory
     /// <summary>0101: Nullable&lt;T&gt;, a struct the runtime boxes as its value or as null.</summary>
     Nullable,
 
-    /// <summary>0110: an enum, or a primitive such as IntPtr the runtime treats as one.</summary>
+    /// <summary>0110: an enum; .NET 11 names it enum_flag_Category_Primitive.</summary>
     PrimitiveValueType,
 
-    /// <summary>0111: a primitive: a number, a bool or a char.</summary>
+    /// <summary>0111: a primitive: bool, char, an integer of 1 to 8 bytes, float, double, nint or nuint.</summary>
     TruePrimitive,
 
     /// <summary>1000: an array with several dimensions, or one with a lower bound other than 0.</summary>
@@ -890,7 +890,7 @@ internal static class MethodTableLayouts
         List<Bit> defined = [.. HighBits(format, category, platform)];
         if ((flags & HasComponentSize) != 0)
         {
-            defined.Add(new Bit(15, 0, MethodTableBit.ComponentSize, "component size"));
+            defined.Add(new Bit(15, 0, MethodTableBit.ComponentSize, "RawGetComponentSize()"));
         }
         else
         {

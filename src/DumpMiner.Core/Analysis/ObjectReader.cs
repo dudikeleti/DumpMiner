@@ -260,11 +260,21 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             else
             {
                 (string? value, string? member) = Value(field.ElementType, fieldType, at);
-                fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = fieldType?.Name, TypeMethodTable = MethodTableOf(fieldType), Offset = offset, Token = token, Kind = ObjectValueKind.Value, StructNote = null, Value = value, EnumMember = member, Address = null, ObjectType = null });
+                string? typeName = field.ElementType == ClrElementType.ByRef ? ByRefName(fieldType) : fieldType?.Name;
+                fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = typeName, TypeMethodTable = MethodTableOf(fieldType), Offset = offset, Token = token, Kind = ObjectValueKind.Value, StructNote = null, Value = value, EnumMember = member, Address = null, ObjectType = null });
                 sizes?.Add(SizeOf(ValueKind(field.ElementType, fieldType)));
             }
         }
     }
+
+    /// <summary>
+    /// The type of a ref field, as C# writes it: <c>ref int</c> for Span&lt;int&gt;'s <c>_reference</c>, which ClrMD names
+    /// as a pointer to its target, <c>System.Int32*</c>. A ref field is a managed pointer, which only a ref struct holds.
+    /// </summary>
+    private static string? ByRefName(ClrType? type) =>
+        type?.ComponentType?.Name is { } target ? $"ref {target}"
+        : type?.Name is { } name ? $"ref {name.TrimEnd('*', '&')}"
+        : null;
 
     /// <summary>Where the field at <paramref name="at"/> ends by: the next field's start, or the limit after the last one.</summary>
     private static ulong RoomOf(ulong at, ulong[] starts, ulong limit)

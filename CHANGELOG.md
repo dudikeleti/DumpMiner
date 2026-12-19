@@ -39,6 +39,17 @@ and this project adheres to
   them (`order`), and each heap's queue as its parts lie in memory (`queues`).
   The desktop app draws the parts, says why a ready object is f-reachable and
   gives each its place in that order.
+- `runtime --type` lays a type's method table out byte by byte (`layout`) as
+  each runtime from .NET Framework 4 and .NET Core 1.0 to .NET 11 defines it:
+  the garbage collector's descriptor in front of it, the fixed part's members,
+  the flags bit by bit and the optional members; and gives a struct's bytes as
+  they lie in a box, an array and a field (`struct`). `object` gives the fields
+  of an array's struct elements (`layout.element`). The desktop app shows the
+  method table byte by byte, each bit of its flags with its mask, the tests by
+  which the runtime tells an array, a string, a struct and an interface, and a
+  struct's first byte lined up in a box, an array element and a field, with each
+  field's offset from each address. The expert view gives the names of
+  `methodtable.h` and the SOS commands that print the same.
 
 ### Fixed
 

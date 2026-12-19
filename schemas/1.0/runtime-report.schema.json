@@ -1221,11 +1221,11 @@
                 },
                 {
                   "const": "primitive-value-type",
-                  "description": "0110: an enum, or a primitive such as IntPtr the runtime treats as one."
+                  "description": "0110: an enum; .NET 11 names it enum_flag_Category_Primitive."
                 },
                 {
                   "const": "true-primitive",
-                  "description": "0111: a primitive: a number, a bool or a char."
+                  "description": "0111: a primitive: bool, char, an integer of 1 to 8 bytes, float, double, nint or nuint."
                 },
                 {
                   "const": "array",
@@ -1497,7 +1497,7 @@
                             },
                             {
                               "const": "precise-class-constructor",
-                              "description": "Whether its class constructor runs when the type is first used, not at a time the runtime picks (no beforefieldinit)."
+                              "description": "Whether it or a base type lacks beforefieldinit, so that their class constructors run exactly when the type is first used, not at a time the runtime picks."
                             },
                             {
                               "const": "homogeneous-float-aggregate",
@@ -1585,7 +1585,7 @@
                             },
                             {
                               "const": "dynamic-statics",
-                              "description": "Whether its statics are allocated when it loads, as for a generic instantiation (from .NET 9)."
+                              "description": "Whether it has static fields (from .NET 9): a DynamicStaticsInfo, which leads to them, sits just before its auxiliary data."
                             },
                             {
                               "const": "token",
