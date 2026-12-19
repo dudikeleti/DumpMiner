@@ -782,6 +782,7 @@ ObjectHeader.content                     generated
 ObjectHeader.finalizerSuppressed         dump-name
 ObjectHeader.hashCode                    dump-name
 ObjectHeader.hashCodeKnown               generated
+ObjectHeader.stringChars                 generated
 ObjectHeader.syncBlockIndex              dump-name
 ObjectHeader.value                       dump-name
 ObjectLayout.boxed                       dump-name
@@ -1162,6 +1163,8 @@ StructShape.type                         dump-name
 Subject.id                               dump-name
 Subject.kind                             generated
 SyncBlockEntry.free                      dump-name
+SyncBlockEntry.hashCode                  dump-name
+SyncBlockEntry.hashCodeKnown             generated
 SyncBlockEntry.held                      dump-name
 SyncBlockEntry.index                     dump-name
 SyncBlockEntry.lock                      dump-name

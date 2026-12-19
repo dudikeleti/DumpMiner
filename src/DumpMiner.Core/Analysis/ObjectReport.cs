@@ -163,7 +163,7 @@ public sealed record ObjectReport
             MethodTable = Hex.Address(type.MethodTable),
             TypeModule = ClrMapping.FileName(type.Module?.Name),
             TypeToken = Hex.Token(type.MetadataToken),
-            Header = ObjectHeaders.Read(runtime, obj),
+            Header = ObjectHeaders.Read(session, obj, type),
             Exception = type.IsException && obj.AsException() is { } exception ? ClrMapping.Exception(exception) : null,
             Delegate = DelegateCallReader.Read(obj, type, options),
             Retained = options.Retained ? Retention(session, address, dominators, cancellationToken) : null,

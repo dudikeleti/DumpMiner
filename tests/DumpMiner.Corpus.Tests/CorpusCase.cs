@@ -92,6 +92,10 @@ public sealed class CorpusCase
         return data;
     }
 
+    /// <summary>The IDs of one scenario's cases, one for each framework it ran on; none without a corpus.</summary>
+    public static IEnumerable<string> IdsOf(string scenario) =>
+        CorpusDirectory is { } root ? CaseIds(root).Where(id => id.StartsWith(scenario + ".", StringComparison.Ordinal)) : [];
+
     /// <summary>IDs of the form <c>case/file</c> for every dump variant; a single placeholder when there are none.</summary>
     public static TheoryData<string> VariantIds()
     {

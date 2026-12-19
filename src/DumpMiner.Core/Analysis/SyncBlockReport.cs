@@ -108,10 +108,29 @@ public sealed record SyncBlockEntry
     public required SyncBlockOwner? Owner { get; init; }
 
     /// <summary>
-    /// Number of threads in <c>Monitor.Wait</c> on the object, waiting to be pulsed; null when the table was not read
-    /// through the data access library.
+    /// Number of threads in <c>Monitor.Wait</c> on the object, waiting to be pulsed: read from the sync block on .NET 8
+    /// to 10, from the condition of <see cref="Lock"/> on .NET 11, and from ClrMD where neither applies. Null when the
+    /// dump does not say: the data access library's own count reads 1,000 whenever a thread waits.
     /// </summary>
     public required int? Pulsable { get; init; }
+
+    /// <summary>
+    /// The threads in <c>Monitor.Wait</c> on the object, as the sync block lists them (.NET 8 to 10); null when the dump
+    /// names no such threads: on other runtimes, a waiting thread is counted in <see cref="Pulsable"/> only.
+    /// </summary>
+    public required IReadOnlyList<SyncBlockOwner>? PulsableThreads { get; init; }
+
+    /// <summary>
+    /// The object's hash code, as <c>RuntimeHelpers.GetHashCode</c> returns it, when the sync block holds one; null when it
+    /// holds none or <see cref="HashCodeKnown"/> is false.
+    /// </summary>
+    public required int? HashCode { get; init; }
+
+    /// <summary>
+    /// Whether DumpMiner can tell if the sync block holds a hash code: on .NET 11 and later, whose runtime publishes the
+    /// layout of a sync block, and on 64-bit .NET 8 to 10; not on .NET Framework, earlier .NET, or 32-bit .NET 8 to 10.
+    /// </summary>
+    public required bool HashCodeKnown { get; init; }
 
     /// <summary>
     /// The <c>System.Threading.Lock</c> that implements the monitor, from .NET 11 once the monitor needed more than the
@@ -237,16 +256,11 @@ public sealed class SyncBlockTable
         }
 
         ClrRuntime runtime = session.Runtime!;
-        Dictionary<ulong, ClrThread> threads = [];
-        foreach (ClrThread thread in runtime.Threads.Where(static t => t.IsAlive))
-        {
-            threads.TryAdd(thread.Address, thread);
-        }
-
-        Dictionary<uint, ulong> locks = (SyncTable.TryRead(runtime) ?? []).Where(static e => e.LockObject != 0).ToDictionary(static e => e.Index, static e => e.LockObject);
+        Dictionary<ulong, ClrThread> threads = LiveThreads(runtime);
+        Dictionary<uint, SyncTableEntry> described = (SyncTable.TryRead(runtime) ?? []).ToDictionary(static e => e.Index);
         if (throughLibrary && session.Dac?.SyncBlocks() is { } read)
         {
-            return new(dump, null, SyncBlockSource.DataAccessLibrary, read.Select(b => (FromLibrary(runtime.Heap, threads, b, locks.GetValueOrDefault(b.Index)), b.Free ? 0 : b.Object)));
+            return new(dump, null, SyncBlockSource.DataAccessLibrary, read.Select(b => (FromLibrary(runtime, threads, b, described.GetValueOrDefault(b.Index)), b.Free ? 0 : b.Object)));
         }
 
         if (SyncTable.TryRead(runtime) is { } descriptor)
@@ -255,6 +269,30 @@ public sealed class SyncBlockTable
         }
 
         return new(dump, null, SyncBlockSource.ClrMD, runtime.Heap.EnumerateSyncBlocks().OrderBy(static b => b.Index).Select(b => (FromClrMD(runtime.Heap, threads, b), b.Object)));
+    }
+
+    /// <summary>
+    /// The entry at <paramref name="index"/>, read as <see cref="Read(DumpSession)"/> reads every entry, without reading
+    /// the others; null when the table has no entry there or cannot be read.
+    /// </summary>
+    /// <param name="session">The open dump, whose heap is in the dump; it stays open.</param>
+    /// <param name="index">The index, as an object's header holds it.</param>
+    internal static SyncBlockEntry? EntryAt(DumpSession session, uint index)
+    {
+        ClrRuntime runtime = session.Runtime!;
+        SyncBlockState? described = SyncTable.TryReadEntry(runtime, index);
+        SyncTableEntry? entry = described is { } state ? new SyncTableEntry(state.Object, state.LockObject, index, state.ThinLock, state.HashCode) : null;
+        if (session.Dac?.SyncBlock(index) is { } block)
+        {
+            return FromLibrary(runtime, LiveThreads(runtime), block, entry ?? default);
+        }
+
+        if (entry is { } fromDescriptor)
+        {
+            return FromDescriptor(runtime, fromDescriptor);
+        }
+
+        return runtime.Heap.EnumerateSyncBlocks().FirstOrDefault(b => b.Index == index) is { } found ? FromClrMD(runtime.Heap, LiveThreads(runtime), found) : null;
     }
 
     /// <summary>The report of this table with <paramref name="options"/>.</summary>
@@ -281,9 +319,18 @@ public sealed class SyncBlockTable
         };
     }
 
-    private static SyncBlockEntry FromLibrary(ClrHeap heap, Dictionary<ulong, ClrThread> threads, DacSyncBlock block, ulong lockObject)
+    /// <summary>
+    /// An entry as the data access library reads it, with what it leaves out: the hash code and the threads in
+    /// <c>Monitor.Wait</c>, from the sync block's memory up to .NET 10 and from the data descriptor and the monitor's
+    /// <c>System.Threading.Lock</c> from .NET 11 (<paramref name="described"/>, default when the runtime has no descriptor).
+    /// </summary>
+    private static SyncBlockEntry FromLibrary(ClrRuntime runtime, Dictionary<ulong, ClrThread> threads, DacSyncBlock block, SyncTableEntry described)
     {
+        ClrHeap heap = runtime.Heap;
+        ulong lockObject = described.LockObject;
         bool held = !block.Free && block.MonitorHeld != 0 && block.HoldingThread != 0;
+        SyncBlockMemory? memory = block.Free ? null : SyncBlockMemory.Read(runtime, block.Address, block.Index);
+        uint? hashCode = block.Free ? 0 : memory?.HashCode ?? described.HashCode;
         return new SyncBlockEntry
         {
             Index = (int)block.Index,
@@ -295,7 +342,13 @@ public sealed class SyncBlockTable
             Recursion = held ? (int)Math.Min(block.Recursion, int.MaxValue) : 0,
             Waiting = block.Free ? 0 : lockObject != 0 ? ThreadingLockState.Read(heap, lockObject)?.Waiters : (int)(block.MonitorHeld >> 1),
             Owner = held ? Owner(threads, block.HoldingThread) : null,
-            Pulsable = block.Free ? 0 : (int)Math.Min(block.Waiters, int.MaxValue),
+            Pulsable = block.Free ? 0
+                : memory?.WaitingThreads is { } waitingThreads ? waitingThreads.Count
+                : lockObject != 0 ? ThreadingLockState.MonitorWaiters(heap, lockObject)
+                : block.Waiters == 0 ? 0 : null,
+            PulsableThreads = block.Free ? [] : memory?.WaitingThreads?.Select(t => Owner(threads, t)).ToArray(),
+            HashCode = hashCode is uint hash and not 0 ? (int)hash : null,
+            HashCodeKnown = hashCode is not null,
             Lock = lockObject == 0 ? null : Hex.Address(lockObject),
             Interop = new SyncBlockInterop((block.ComFlags & 1) != 0, (block.ComFlags & 2) != 0, (block.ComFlags & 4) != 0),
         };
@@ -332,7 +385,10 @@ public sealed class SyncBlockTable
             Recursion = recursion,
             Waiting = waiting,
             Owner = thread is null ? null : new SyncBlockOwner(Hex.Address(thread.Address), ClrMapping.Thread(thread)),
-            Pulsable = null,
+            Pulsable = entry.LockObject == 0 ? 0 : ThreadingLockState.MonitorWaiters(runtime.Heap, entry.LockObject),
+            PulsableThreads = null,
+            HashCode = entry.HashCode is uint hash and not 0 ? (int)hash : null,
+            HashCodeKnown = entry.HashCode is not null,
             Lock = entry.LockObject == 0 ? null : Hex.Address(entry.LockObject),
             Interop = null,
         };
@@ -352,10 +408,25 @@ public sealed class SyncBlockTable
             Recursion = held ? block.RecursionCount : 0,
             Waiting = null,
             Owner = held ? Owner(threads, block.HoldingThreadAddress) : null,
-            Pulsable = block.WaitingThreadCount,
+            Pulsable = block.WaitingThreadCount == 0 ? 0 : null,
+            PulsableThreads = null,
+            HashCode = null,
+            HashCodeKnown = false,
             Lock = null,
             Interop = new SyncBlockInterop(block.IsComCallWrapper, block.IsRuntimeCallWrapper, block.IsComClassFactory),
         };
+    }
+
+    /// <summary>The live threads of the runtime by the address of their runtime <c>Thread</c> object, the first of any two at one address.</summary>
+    private static Dictionary<ulong, ClrThread> LiveThreads(ClrRuntime runtime)
+    {
+        Dictionary<ulong, ClrThread> threads = [];
+        foreach (ClrThread thread in runtime.Threads.Where(static t => t.IsAlive))
+        {
+            threads.TryAdd(thread.Address, thread);
+        }
+
+        return threads;
     }
 
     private static ObjectRef Reference(ClrHeap heap, ulong address) =>
@@ -387,6 +458,9 @@ internal readonly record struct ThreadingLockState(bool Held, ulong OwnerId, boo
     // it: two threads deadlocked on two locks leave 129 (held, one waiter) in each, on .NET 10 and .NET 11 alike.
     private const int WaiterShift = 7;
 
+    // Bounds the walk of a condition's waiters on a damaged dump.
+    private const int MaxMonitorWaiters = 100_000;
+
     /// <summary>The state of the lock at <paramref name="address"/>; null when no <c>System.Threading.Lock</c> is there.</summary>
     public static ThreadingLockState? Read(ClrHeap heap, ulong address)
     {
@@ -406,6 +480,40 @@ internal readonly record struct ThreadingLockState(bool Held, ulong OwnerId, boo
         };
         uint recursion = type.GetFieldByName("_recursionCount") is { } recursionField ? recursionField.Read<uint>(address, interior: false) : 0;
         return new(held, owner, managed, held ? (int)Math.Min(recursion + 1L, int.MaxValue) : 0, (int)(state >> WaiterShift));
+    }
+
+    /// <summary>
+    /// Number of threads in <c>Monitor.Wait</c> on the object whose monitor the lock at <paramref name="address"/>
+    /// implements (.NET 11): the waiters of the <c>Condition</c> the lock keeps in <c>_waitEventOrCondition</c> once a thread
+    /// waits, 0 when it keeps none. Null when no <c>System.Threading.Lock</c> is there or the list cannot be read.
+    /// </summary>
+    public static int? MonitorWaiters(ClrHeap heap, ulong address)
+    {
+        if (heap.GetObjectType(address) is not { Name: TypeName } type || type.GetFieldByName("_waitEventOrCondition") is not { } field)
+        {
+            return null;
+        }
+
+        ulong condition = field.ReadObject(address, interior: false).Address;
+        if (condition == 0 || heap.GetObjectType(condition) is not { Name: "System.Threading.Condition" } conditionType)
+        {
+            return 0;
+        }
+
+        if (conditionType.GetFieldByName("_waitersHead") is not { } head)
+        {
+            return null;
+        }
+
+        int count = 0;
+        ClrObject waiter = head.ReadObject(condition, interior: false);
+        while (waiter.IsValid && count < MaxMonitorWaiters)
+        {
+            count++;
+            waiter = waiter.Type?.GetFieldByName("next")?.ReadObject(waiter.Address, interior: false) ?? default;
+        }
+
+        return count < MaxMonitorWaiters ? count : null;
     }
 
     /// <summary>The live thread that holds the lock; null when none does or no live thread has its ID.</summary>

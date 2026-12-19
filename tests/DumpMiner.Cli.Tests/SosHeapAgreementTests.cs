@@ -27,13 +27,19 @@ public sealed partial class SosAgreementTests
     // The method tables of this many types, those with the most objects, are listed with dumpheap -mt.
     private const int MaxMethodTables = 4;
 
-    public static TheoryData<string> HeapCases()
+    public static TheoryData<string> HeapCases() => Cases(HeapScenarios);
+
+    // The heap scenarios, and object-headers: an object in each state a sync block can be in (held, waited for, waited on
+    // in Monitor.Wait, holding a hash code).
+    public static TheoryData<string> SyncBlockCases() => Cases([.. HeapScenarios, "object-headers"]);
+
+    private static TheoryData<string> Cases(string[] scenarios)
     {
         var data = new TheoryData<string>();
         if (Environment.GetEnvironmentVariable("DUMPMINER_CORPUS") is { Length: > 0 } root && Directory.Exists(root))
         {
             IEnumerable<string> cases =
-                from scenario in HeapScenarios
+                from scenario in scenarios
                 from runtime in (string[])["net10.0", "net11.0"]
                 where File.Exists(Path.Combine(root, $"{scenario}.{runtime}", "dump.dmp"))
                 select $"{scenario}.{runtime}";
@@ -169,7 +175,7 @@ public sealed partial class SosAgreementTests
     }
 
     [Theory]
-    [MemberData(nameof(HeapCases))]
+    [MemberData(nameof(SyncBlockCases))]
     public void Sync_blocks_are_those_syncblk_all_prints(string id)
     {
         (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
@@ -187,7 +193,19 @@ public sealed partial class SosAgreementTests
             SyncBlockEntry entry = Assert.Single(report.Entries.Items, e => e.Index == int.Parse(row.Groups["index"].Value, CultureInfo.InvariantCulture));
             Assert.Equal(Parse(row.Groups["block"].Value), Address(entry.SyncBlock!));
             Assert.Equal(int.Parse(row.Groups["held"].Value, CultureInfo.InvariantCulture), entry.MonitorHeld);
-            Assert.Equal(int.Parse(row.Groups["recursion"].Value, CultureInfo.InvariantCulture), entry.Recursion);
+            // The .NET 11 DAC reports a free monitor's recursion as 1 (it adds one to the count even when no thread holds
+            // it); DumpMiner says 0 for a monitor no thread holds.
+            int recursion = int.Parse(row.Groups["recursion"].Value, CultureInfo.InvariantCulture);
+            if (entry.Held)
+            {
+                Assert.Equal(recursion, entry.Recursion);
+            }
+            else
+            {
+                Assert.InRange(recursion, 0, 1);
+                Assert.Equal(0, entry.Recursion);
+            }
+
             Assert.Equal(Parse(row.Groups["object"].Value), Address(entry.Target!.Address));
             if (row.Groups["thread"].Success)
             {

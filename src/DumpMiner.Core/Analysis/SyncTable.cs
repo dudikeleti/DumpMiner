@@ -8,9 +8,10 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// An object with a sync block, the index of its entry in the table, the <c>System.Threading.Lock</c> behind its
-/// monitor (0 when it has none), and the thin lock the sync block keeps until it has one (see <see cref="SyncBlockState"/>).
+/// monitor (0 when it has none), the thin lock the sync block keeps until it has one, and the object's hash code (see
+/// <see cref="SyncBlockState"/>).
 /// </summary>
-internal readonly record struct SyncTableEntry(ulong Object, ulong LockObject, uint Index = 0, uint? ThinLock = null);
+internal readonly record struct SyncTableEntry(ulong Object, ulong LockObject, uint Index = 0, uint? ThinLock = null, uint? HashCode = null);
 
 /// <summary>
 /// What one sync block holds. <see cref="ThinLock"/> is a monitor held without a <c>System.Threading.Lock</c>, in the
@@ -47,7 +48,7 @@ internal static class SyncTable
         {
             if (layout.Entry(index) is { } entry)
             {
-                entries.Add(new SyncTableEntry(entry.Object, entry.LockObject, index, entry.ThinLock));
+                entries.Add(new SyncTableEntry(entry.Object, entry.LockObject, index, entry.ThinLock, entry.HashCode));
             }
         }
 

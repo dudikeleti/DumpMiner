@@ -77,6 +77,7 @@ export function littleEndian(bytes: readonly string[]): bigint {
 /** What a run of the header word's bits holds. */
 export type HeaderBitKey =
     | 'unused'
+    | 'string-chars'
     | 'finalizer-run'
     | 'gc-reserve'
     | 'spin-lock'
@@ -97,10 +98,14 @@ export interface HeaderBits {
     readonly value: number;
 }
 
-/** The header word's bit fields, highest first, as the runtime that wrote it lays them out. */
-export function headerBits(word: number, layout: ObjectLayout['headerWord']): HeaderBits[] {
+/**
+ * The header word's bit fields, highest first, as the runtime that wrote it lays them out. A string's bits 31 and 30 are
+ * one field on .NET Framework and .NET Core up to 3.1 (`strings`), which note there what they found in its characters.
+ */
+export function headerBits(word: number, layout: ObjectLayout['headerWord'], strings = false): HeaderBits[] {
     const bits = (high: number, low: number, key: HeaderBitKey): HeaderBits => ({ high, low, key, value: (word >>> low) & (2 ** (high - low + 1) - 1) });
-    const flags = [bits(31, 31, 'unused'), bits(30, 30, 'finalizer-run'), bits(29, 29, 'gc-reserve'), bits(28, 28, 'spin-lock'), bits(27, 27, 'hash-or-index')];
+    const top = strings ? [bits(31, 30, 'string-chars')] : [bits(31, 31, 'unused'), bits(30, 30, 'finalizer-run')];
+    const flags = [...top, bits(29, 29, 'gc-reserve'), bits(28, 28, 'spin-lock'), bits(27, 27, 'hash-or-index')];
     if ((word & 0x08000000) !== 0) {
         const hash = (word & 0x04000000) !== 0;
         return [...flags, bits(26, 26, 'is-hash-code'), bits(25, 0, hash ? 'hash-code' : 'sync-block-index')];
@@ -125,3 +130,15 @@ export function offsetText(offset: number, hex: boolean): string {
     const size = Math.abs(offset);
     return `${sign}${hex ? `0x${size.toString(16)}` : String(size)}`;
 }
+
+/** The run of bits a bit belongs to. */
+export const runOf = (runs: readonly HeaderBits[], bit: number): HeaderBits | undefined => runs.find((run) => bit <= run.high && bit >= run.low);
+
+/** A bit's own value, 0 or 1, in a 32-bit word. */
+export const bitOf = (word: number, bit: number): number => (word >>> bit) & 1;
+
+/** A 32-bit mask with only this bit set, as 0x and 8 hexadecimal digits. */
+export const maskText = (bit: number): string => `0x${(2 ** bit).toString(16).padStart(8, '0')}`;
+
+/** A number as 0x and two hexadecimal digits for each of its bytes. */
+export const hexBytes = (value: bigint, bytes: number): string => `0x${value.toString(16).padStart(bytes * 2, '0')}`;

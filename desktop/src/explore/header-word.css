@@ -1,0 +1,240 @@
+/*
+ * A number's bytes as memory holds them, lowest address first, over the same bytes as the number reads, highest first:
+ * each byte keeps its offset in both rows.
+ */
+.byte-order {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0.5rem 0 0.75rem;
+}
+
+.byte-order-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.25rem 0.75rem;
+}
+
+.byte-order-label {
+    inline-size: 15rem;
+    font-size: 0.8125rem;
+    color: var(--text-quiet);
+}
+
+.byte-order-cells {
+    display: flex;
+    gap: 3px;
+}
+
+.byte-order-cell {
+    display: grid;
+    justify-items: center;
+    min-inline-size: 2.75rem;
+    padding: 0.1rem 0.25rem 0.15rem;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    background: var(--surface-page);
+}
+
+.byte-order-cell.marked {
+    outline: 2px solid var(--text);
+    outline-offset: 1px;
+    font-weight: var(--weight-strong);
+}
+
+.byte-order-at {
+    font-size: 0.6875rem;
+    color: var(--text-quiet);
+}
+
+.byte-order-byte {
+    font-size: 0.9375rem;
+}
+
+.byte-order-value {
+    font-size: 0.9375rem;
+    font-weight: var(--weight-strong);
+}
+
+.byte-order figcaption {
+    max-inline-size: 72ch;
+    font-size: 0.875rem;
+}
+
+/* The header word's bits under their bytes: each byte apart from the next, each run of bits shaded apart from the next. */
+.bit-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    margin-block: 0.5rem;
+}
+
+.bit-strip-byte {
+    display: grid;
+    gap: 0.2rem;
+}
+
+.bit-strip-label {
+    display: flex;
+    gap: 0.5rem;
+    font-size: 0.75rem;
+    color: var(--text-quiet);
+}
+
+.bit-strip-bits {
+    display: flex;
+    gap: 2px;
+}
+
+.bit-cell {
+    display: grid;
+    justify-items: center;
+    inline-size: 1.6rem;
+    padding-block: 0.1rem 0.15rem;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    background: var(--surface-page);
+    cursor: pointer;
+}
+
+.bit-cell.alt {
+    background: var(--layout-runtime);
+}
+
+/* Where a run of bits starts inside a byte, a gap. */
+.bit-cell.run-start {
+    margin-inline-start: 5px;
+}
+
+.bit-cell::before {
+    content: attr(data-bit);
+    font-size: 0.625rem;
+    line-height: 1.2;
+}
+
+.bit-cell::after {
+    content: attr(data-value);
+    font-family: var(--font-mono);
+    font-size: 0.9375rem;
+    line-height: 1.2;
+}
+
+/* A set bit is ink with the page's color in it, as in the table below. */
+.bit-cell.one {
+    color: var(--layout-bit-set-text);
+    background: var(--layout-bit-set);
+    font-weight: var(--weight-strong);
+}
+
+/* The run of the bit chosen: a bar under its bits; the bit chosen: a ring in ink. */
+.bit-cell.in-run {
+    box-shadow: inset 0 -3px 0 0 var(--text);
+}
+
+.bit-cell.one.in-run {
+    box-shadow: inset 0 -3px 0 0 var(--layout-bit-set-text);
+}
+
+.bit-cell.chosen {
+    outline: 2px solid var(--text);
+    outline-offset: 1px;
+}
+
+.bit-cell:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+}
+
+@media (forced-colors: active) {
+    .bit-cell.one {
+        outline: 1px solid CanvasText;
+        outline-offset: -1px;
+    }
+
+    .bit-cell.chosen {
+        outline: 2px solid Highlight;
+    }
+}
+
+.bit-detail {
+    max-inline-size: 72ch;
+    margin-block: 0.25rem 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-inline-start: 3px solid var(--edge);
+}
+
+.bit-detail p {
+    margin-block: 0.25rem;
+}
+
+.bit-detail-byte .here {
+    border-radius: 2px;
+    color: var(--layout-bit-set-text);
+    background: var(--layout-bit-set);
+    font-weight: var(--weight-strong);
+}
+
+.bit-detail-byte .nibble {
+    margin-inline-start: 0.35em;
+}
+
+/* The bit table's row of the chosen bit, and a pointer over every row, which chooses its highest bit. */
+table.layout-bits tbody tr {
+    cursor: pointer;
+}
+
+table.layout-bits tbody tr.chosen th {
+    box-shadow: inset 3px 0 0 0 var(--text);
+}
+
+table.layout-bits tbody tr.chosen th,
+table.layout-bits tbody tr.chosen td {
+    font-weight: var(--weight-strong);
+}
+
+/* The byte of the chosen bit in the map: a ring, as in the byte order. */
+.layout-byte.marked {
+    outline: 2px dashed var(--text);
+    outline-offset: 1px;
+}
+
+/* A sync block entry, field by field. */
+.sync-block {
+    margin-block-start: 1rem;
+}
+
+.sync-block :is(h4, h5) {
+    margin-block: 0 0.25rem;
+    font-size: 1rem;
+}
+
+.sync-block-fields {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.25rem 1rem;
+    margin: 0.5rem 0;
+}
+
+.sync-block-fields dt {
+    color: var(--text-quiet);
+}
+
+.sync-block-fields dd {
+    margin: 0;
+}
+
+.sync-block-damaged {
+    padding: 0.5rem 0.75rem;
+    border-inline-start: 3px solid var(--text);
+    font-weight: var(--weight-strong);
+}
+
+@media (max-width: 40rem) {
+    .sync-block-fields {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .sync-block-fields dd {
+        margin-block-end: 0.35rem;
+    }
+}
