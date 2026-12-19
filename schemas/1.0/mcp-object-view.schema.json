@@ -226,7 +226,7 @@
           ]
         },
         "hashCodeKnown": {
-          "description": "False when the object's sync block may hold a hash code that the dump does not describe: sync blocks of .NET 10 and earlier, whose layout dumps do not publish. True otherwise.",
+          "description": "False when the object's sync block may hold a hash code that DumpMiner cannot read: the runtime publishes the layout of a sync block from .NET 11, and DumpMiner knows it for 64-bit .NET 8 to 10, but not for .NET Framework, earlier .NET, or 32-bit .NET 8 to 10. True otherwise.",
           "type": "boolean"
         },
         "syncBlockIndex": {
@@ -437,7 +437,7 @@
               ]
             },
             "hashCodeKnown": {
-              "description": "Whether the dump says if the sync block holds a hash code: from .NET 8 on 64-bit; not for .NET Framework, earlier .NET, or 32-bit processes.",
+              "description": "Whether DumpMiner can tell if the sync block holds a hash code: on .NET 11 and later, whose runtime publishes the layout of a sync block, and on 64-bit .NET 8 to 10; not on .NET Framework, earlier .NET, or 32-bit .NET 8 to 10.",
               "type": "boolean"
             },
             "lock": {

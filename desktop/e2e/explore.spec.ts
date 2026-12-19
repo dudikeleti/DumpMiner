@@ -20,7 +20,7 @@ import {
 } from './explorer';
 import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
 import { methodTitle } from '../src/explore/threads';
-import type { AnalysisReport, ModuleReport, ObjectReport, ReproduceReport } from '../src/host/protocol';
+import type { AnalysisReport, ModuleReport, ObjectReport, ReproduceReport, SyncBlockReport } from '../src/host/protocol';
 import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
 interface CliReferenceField {
@@ -689,10 +689,13 @@ test.describe('the explorer', () => {
         // The header word is described first, bit by bit: this lock went to a sync block.
         const detail = view.locator('section.layout-detail');
         await expect(detail.getByRole('heading', { level: 4 })).toHaveText('Header word');
-        await expect(detail).toContainText(`Read lowest byte first, they are ${cli.header?.value ?? ''}:`);
+        // Its bytes as memory holds them, turned around into the number the header word is.
+        await expect(detail.getByRole('figure', { name: 'The bytes of Header word, in memory and as a number' })).toContainText(`= ${cli.header?.value ?? ''}`);
         const bits = detail.getByRole('table');
         await expect(bits.getByRole('row', { name: /^27 / })).toContainText('Holds a hash code or a sync block index: yes.');
-        await expect(bits.getByRole('row', { name: /^25–0 / })).toContainText(`Sync block index: ${String(cli.header?.syncBlockIndex ?? '')}.`);
+        await expect(bits.getByRole('row', { name: /^25–0 / })).toContainText(
+            `Sync block index: ${String(cli.header?.syncBlockIndex ?? '')}, the object’s entry in the sync block table, below.`,
+        );
 
         // The arrows walk the parts in address order; the part reached is the one described.
         const chosen = parts.and(page.locator('[aria-selected="true"]'));
@@ -742,6 +745,86 @@ test.describe('the explorer', () => {
         await expect(chosen).toHaveAccessibleName(`${field}: bytes +8 to +15, 8 bytes`);
         await expect(detail.getByRole('heading', { level: 4 })).toHaveText(field);
         await expectReadsWell(page, "an object's memory layout at the byte a reference points to", ['light']);
+    });
+
+    test('object-headers.net10.0: each bit of a header word leads to its byte, its row and what it does, and a sync block index to the entry syncblk reads', async ({
+        page,
+    }) => {
+        const dump = corpusDump('object-headers.net10.0');
+        const table = await cliJson<SyncBlockReport>('sync-blocks', dump, '--top', '0');
+        const entryOf = (type: string) => table.entries?.items.find((e) => e.target?.type === `DumpMiner.Corpus.Scenarios.Specimens.${type}`);
+        const hashed = entryOf('HashedThenLocked');
+        const waited = entryOf('Waited');
+        const address = hashed?.target?.address ?? '';
+        const [cli] = await Promise.all([cliJson<ObjectReport>('object', dump, address), analyze(page, dump)]);
+        expect(cli.header?.syncBlock?.index).toBe(hashed?.index);
+        expect(cli.header?.hashCode).not.toBeNull();
+
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(address);
+        await page.getByRole('menuitem', { name: `Open the object at ${address}` }).click();
+        const heap = await answered(page, 'Heap', 'object');
+        await choose(heap, 'Memory layout');
+        const view = heap.locator('section.layout');
+        const detail = view.locator('section.layout-detail');
+        await expect(detail.getByRole('heading', { level: 4 })).toHaveText('Header word');
+
+        // The header word's bytes, lowest address first, then turned around into its value.
+        const order = detail.getByRole('figure', { name: 'The bytes of Header word, in memory and as a number' });
+        await expect(order).toContainText(`= ${cli.header?.value ?? ''}`);
+        await expect(order).toContainText('the byte at −4 is the number’s lowest, the byte at −1 its highest');
+
+        // Bit 27 says the word holds a sync block index; choosing it marks its byte, at −1, in the map and the byte order.
+        const bits = detail.getByRole('listbox', { name: 'Bits of the header word, highest first' }).getByRole('option');
+        await expect(bits).toHaveCount(32);
+        await bits.and(page.getByRole('option', { name: /^Bit 27: 1,/ })).click();
+        const said = detail.locator('.bit-detail');
+        await expect(said).toContainText('Bit 27 is 1; its mask is 0x08000000. It is bit 3 of the byte at −1, 0x08 = 00001000, as 27 = 8 × 3 + 3.');
+        await expect(said).toContainText('Holds a hash code or a sync block index: yes.');
+        await expect(view.locator('.layout-byte.marked')).toHaveCount(1);
+        await expect(view.locator('.layout-byte').nth(7)).toHaveClass(/\bmarked\b/);
+        await expect(order.locator('.byte-order-cell.marked')).toHaveCount(2);
+        await expect(detail.getByRole('table').locator('tr.chosen')).toHaveText(/^27/);
+
+        // The arrows walk the bits; the lowest is part of the index, which leads to the sync block below.
+        const chosen = bits.and(page.locator('[aria-selected="true"]'));
+        await page.keyboard.press('ArrowRight');
+        await expect(chosen).toHaveAccessibleName(/^Bit 26: 0, It is a hash code$/);
+        await expect(chosen).toBeFocused();
+        await page.keyboard.press('End');
+        await expect(chosen).toHaveAccessibleName(/^Bit 0: [01], Sync block index$/);
+        await expect(said).toContainText(`It is one of bits 25–0`);
+        await expect(said).toContainText(`Sync block index: ${String(hashed?.index ?? '')}, the object’s entry in the sync block table, below.`);
+        await expect(view.locator('.layout-byte').nth(4)).toHaveClass(/\bmarked\b/);
+
+        // The entry holds the lock its holder entered twice and the hash code the header had no room for.
+        const block = detail.getByRole('region', { name: `Sync block ${String(hashed?.index ?? '')}` });
+        await expect(block).toContainText(`held by thread ${String(hashed?.owner?.thread?.managedThreadId ?? '')}, entered 2 times without leaving`);
+        await expect(block).toContainText(`Hash code${String(cli.header?.hashCode ?? '')}, as RuntimeHelpers.GetHashCode returns it`);
+        await expectReadsWell(page, "a header word's bits and its sync block");
+        await expectReadsWellInChosenThemes(page, "a header word's bits and its sync block");
+        await expectKeyboardReachesEverything(page);
+
+        // In Expert, the entry's own fields and the way to the table, whose row names the thread in Monitor.Wait.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await expect(block).toContainText(`SyncBlock${hashed?.syncBlock ?? ''}`);
+        await block.getByRole('link', { name: `Entry ${String(hashed?.index ?? '')} in the sync block table` }).click();
+        await answered(page, 'Heap', 'sync-blocks');
+        const sleeper = waited?.pulsableThreads?.[0]?.thread?.managedThreadId;
+        expect(sleeper).toBeDefined();
+        await expect(heap.getByRole('row').filter({ hasText: /Waited/ })).toContainText(`thread ${String(sleeper)}`);
+        await expectReadsWell(page, 'the sync block table in the expert view', ['light']);
+        await page.getByRole('button', { name: 'Expert view' }).click();
+
+        // The object a thread waits on in Monitor.Wait: no thread holds it, and its details name the waiting thread.
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(waited?.target?.address ?? '');
+        await page.getByRole('menuitem', { name: `Open the object at ${waited?.target?.address ?? ''}` }).click();
+        await answered(page, 'Heap', 'object');
+        await choose(heap, 'Details');
+        await expect(heap.locator('section[aria-labelledby="header"]')).toContainText(
+            `In Monitor.Wait on it, waiting for a Pulse: thread ${String(sleeper)}. Monitor.Wait lets go of the lock while it waits.`,
+        );
     });
 
     test("deadlock.net11.0: an object's raw bytes, as bytes and as named pointers, are the bytes the command-line tool reads and saves", async ({ page }) => {
