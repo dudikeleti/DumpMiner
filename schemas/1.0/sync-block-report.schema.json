@@ -589,7 +589,7 @@
                 ]
               },
               "hashCodeKnown": {
-                "description": "Whether the dump says if the sync block holds a hash code: from .NET 8 on 64-bit; not for .NET Framework, earlier .NET, or 32-bit processes.",
+                "description": "Whether DumpMiner can tell if the sync block holds a hash code: on .NET 11 and later, whose runtime publishes the layout of a sync block, and on 64-bit .NET 8 to 10; not on .NET Framework, earlier .NET, or 32-bit .NET 8 to 10.",
                 "type": "boolean"
               },
               "lock": {

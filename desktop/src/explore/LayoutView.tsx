@@ -810,7 +810,8 @@ function BitStrip({
             {[3, 2, 1, 0].map((index) => (
                 <div key={index} className="bit-strip-byte" role="group" aria-label={`Bits ${String(index * 8 + 7)} to ${String(index * 8)}`}>
                     <span className="bit-strip-label" aria-hidden="true">
-                        {offsetText(part.offset + index, expert)} <span className="mono">{bytes[index]}</span>
+                        <span>byte {offsetText(part.offset + index, expert)}</span>
+                        <span className="mono">0x{bytes[index]}</span>
                     </span>
                     <span className="bit-strip-bits">
                         {[7, 6, 5, 4, 3, 2, 1, 0].map((within) => {
@@ -818,6 +819,7 @@ function BitStrip({
                             const run = runOf(runs, n);
                             const order = run === undefined ? 0 : runs.indexOf(run);
                             const value = bitOf(word, n);
+                            // The style draws the bit's number and value from data-bit and data-value: its name says them whole.
                             return (
                                 <span
                                     key={n}
@@ -842,14 +844,8 @@ function BitStrip({
                                             onBit(n);
                                         }
                                     }}
-                                >
-                                    <span className="bit-number" aria-hidden="true">
-                                        {n}
-                                    </span>
-                                    <span className="bit-digit" aria-hidden="true">
-                                        {value}
-                                    </span>
-                                </span>
+                                    data-value={value}
+                                />
                             );
                         })}
                     </span>

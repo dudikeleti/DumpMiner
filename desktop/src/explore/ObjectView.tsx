@@ -104,7 +104,8 @@ export function ObjectView({
                         <Incomplete status={report.status} reasonCode={report.reasonCode} />
                         {report.target !== null && graph && <ReferenceGraph target={{ ...report, target: report.target }} />}
                         {report.target !== null && !graph && layout && report.layout !== null && (
-                            <LayoutView key={at ?? 'none'} report={{ ...report, layout: report.layout }} at={at} />
+                            // Another object, or another byte of this one, starts with its own part and no bit chosen.
+                            <LayoutView key={`${report.target.address} ${String(at ?? 'none')}`} report={{ ...report, layout: report.layout }} at={at} />
                         )}
                         {report.target !== null && !graph && !layout && (
                             <>

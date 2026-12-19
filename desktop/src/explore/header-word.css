@@ -75,6 +75,8 @@
 }
 
 .bit-strip-label {
+    display: flex;
+    gap: 0.5rem;
     font-size: 0.75rem;
     color: var(--text-quiet);
 }
@@ -104,13 +106,14 @@
     margin-inline-start: 5px;
 }
 
-.bit-number {
+.bit-cell::before {
+    content: attr(data-bit);
     font-size: 0.625rem;
     line-height: 1.2;
-    color: var(--text-quiet);
 }
 
-.bit-digit {
+.bit-cell::after {
+    content: attr(data-value);
     font-family: var(--font-mono);
     font-size: 0.9375rem;
     line-height: 1.2;
@@ -121,10 +124,6 @@
     color: var(--layout-bit-set-text);
     background: var(--layout-bit-set);
     font-weight: var(--weight-strong);
-}
-
-.bit-cell.one .bit-number {
-    color: inherit;
 }
 
 /* The run of the bit chosen: a bar under its bits; the bit chosen: a ring in ink. */
@@ -184,9 +183,13 @@ table.layout-bits tbody tr {
     cursor: pointer;
 }
 
+table.layout-bits tbody tr.chosen th {
+    box-shadow: inset 3px 0 0 0 var(--text);
+}
+
 table.layout-bits tbody tr.chosen th,
 table.layout-bits tbody tr.chosen td {
-    box-shadow: inset 0 -2px 0 0 var(--text);
+    font-weight: var(--weight-strong);
 }
 
 /* The byte of the chosen bit in the map: a ring, as in the byte order. */
