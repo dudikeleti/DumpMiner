@@ -61,8 +61,9 @@ public sealed record FinalizerQueueReport
     /// <summary>
     /// Each GC heap's finalization queue as it lies in memory: one array of pointer-sized slots, one for each object,
     /// split into parts that follow one another; empty when the queues were not read. A workstation GC has one heap.
+    /// Null only in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required IReadOnlyList<FinalizationQueueLayout> Queues { get; init; }
+    public IReadOnlyList<FinalizationQueueLayout>? Queues { get; init; }
 
     /// <summary>Reads the finalization queues of an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
@@ -109,21 +110,29 @@ public sealed record FinalizableObject
     /// <summary>
     /// The part of the finalization queue that holds it: the generation the next collection of which checks it, or
     /// ready, with or without a critical finalizer.
+    /// Null only in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required FinalizationQueuePart Part { get; init; }
+    public FinalizationQueuePart? Part { get; init; }
 
-    /// <summary>The slot of the queue that holds the object's address.</summary>
-    public required string Slot { get; init; }
+    /// <summary>
+    /// The slot of the queue that holds the object's address.
+    /// Null only in a document older than version 1.1, which lacks it.
+    /// </summary>
+    public string? Slot { get; init; }
 
-    /// <summary>The GC heap whose queue holds it: 0 under the workstation GC, which has one.</summary>
-    public required int Heap { get; init; }
+    /// <summary>
+    /// The GC heap whose queue holds it: 0 under the workstation GC, which has one.
+    /// Null only in a document older than version 1.1, which lacks it.
+    /// </summary>
+    public int? Heap { get; init; }
 
     /// <summary>
     /// Whether <c>GC.SuppressFinalize</c> turned its finalizer off: the finalizer-run bit of its header word is set. A
     /// registered object whose finalizer is off is dropped from the queue, without running it, by the collection that
     /// finds it is garbage; a ready one is skipped by the finalizer thread.
+    /// Null only in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required bool FinalizerSuppressed { get; init; }
+    public bool? FinalizerSuppressed { get; init; }
 
     /// <summary>
     /// For a ready object, its place in the order the finalizer thread takes ready objects, 1 for the next one: from the
@@ -132,8 +141,9 @@ public sealed record FinalizableObject
     /// as it is: each object with a finalizer made after the dump, by any thread, moves the first object of each ready
     /// part to its end, where the thread takes it next, and a collection that finds more of them garbage moves those in
     /// at the start of the ready part. Null for a registered object.
+    /// Null also in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required long? Order { get; init; }
+    public long? Order { get; init; }
 }
 
 /// <summary>A GC heap's finalization queue as it lies in memory.</summary>

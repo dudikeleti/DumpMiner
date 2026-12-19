@@ -6,7 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.1.0] - Unreleased
+
+DumpMiner 2.1 shows, byte by byte, how the runtime lays out what it keeps in
+memory: an object's header word and its sync block, arrays and strings, GC
+handles and the finalization queue, a type's method table, and a struct in a
+box, an array and a field, each read as the dump's own runtime version defines
+it. The JSON formats are at `schemaVersion` 1.1, which only adds to 1.0.
 
 ### Added
 
@@ -50,6 +56,12 @@ and this project adheres to
   struct's first byte lined up in a box, an array element and a field, with each
   field's offset from each address. The expert view gives the names of
   `methodtable.h` and the SOS commands that print the same.
+
+### Changed
+
+- The JSON documents are at `schemaVersion` 1.1, which only adds to 1.0; the
+  properties it adds are null when a 1.0 document is read. The schemas of 1.0
+  stay as 2.0.0 released them, in `schemas/1.0/`.
 
 ### Fixed
 
