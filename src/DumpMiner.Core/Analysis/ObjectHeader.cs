@@ -57,15 +57,17 @@ public sealed record ObjectHeader
     /// SOS's <c>syncblk</c> read it: who holds the monitor and how often, who waits, and the interop data. Its target is
     /// another object, or it is free, when the header is damaged. Null when the header holds no sync block index or the
     /// table has no entry there.
+    /// Null also in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required SyncBlockEntry? SyncBlock { get; init; }
+    public SyncBlockEntry? SyncBlock { get; init; }
 
     /// <summary>
     /// For a string on .NET Framework or .NET Core up to 3.1, what the runtime noted of its characters in bits 30 and 31
     /// of the header word, which those runtimes give a string in place of the finalizer flag (a string has no finalizer);
     /// null for any other object, and on later runtimes, which dropped the note.
+    /// Null also in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required StringCharsState? StringChars { get; init; }
+    public StringCharsState? StringChars { get; init; }
 }
 
 /// <summary>

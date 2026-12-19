@@ -295,8 +295,8 @@ DumpMiner treats agents as first-class users:
   writes files, other than downloads into the symbol cache, or runs code from a
   dump unless that person starts the server with the option that allows it.
 - **Contracts.** Every result is JSON with a `schemaVersion` and a published
-  [JSON Schema](schemas); errors carry a stable code. The formats are at version
-  1.0, and a later minor version only adds to them
+  [JSON Schema](schemas); errors carry a stable code. The formats start at
+  version 1.0 with DumpMiner 2.0, and each minor version only adds to them
   ([ADR 0015](docs/adr/0015-contract-1-0.md)). Paged results give their
   total and a cursor for the next page, and most results suggest the calls that
   usually come next. Without MCP, every reporting command of the command-line

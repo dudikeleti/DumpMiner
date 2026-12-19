@@ -148,7 +148,7 @@ function Intro({ report }: { report: Report }) {
 function Rounded({ report }: { report: Report }) {
     const size = report.target?.size ?? null;
     const aligned = report.layout.alignedSize;
-    if (size === null || aligned <= size) {
+    if (size === null || aligned === null || aligned <= size) {
         return null;
     }
 

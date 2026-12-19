@@ -1,0 +1,203 @@
+{
+  "schemaVersion": "1.1",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 3,
+        "managedHeapBytes": 86373280,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "left": {
+    "address": "0x7f3a29c0b088",
+    "type": "Shop.Pricing.PriceWidget",
+    "methodTable": "0x7f3a3a206e18",
+    "size": 40,
+    "generation": "gen2"
+  },
+  "right": {
+    "address": "0x7f3a29c0c100",
+    "type": "Shop.Pricing.PriceWidget",
+    "methodTable": "0x7f3a3a206e18",
+    "size": 40,
+    "generation": "gen2"
+  },
+  "sameType": true,
+  "compared": "fields",
+  "equal": false,
+  "differences": 1,
+  "notCompared": 0,
+  "fields": [
+    {
+      "name": "_buffer",
+      "declaringType": null,
+      "left": {
+        "name": "_buffer",
+        "storedName": null,
+        "declaringType": null,
+        "type": null,
+        "typeMethodTable": null,
+        "offset": 8,
+        "token": "0x04000031",
+        "kind": "reference",
+        "structNote": null,
+        "value": null,
+        "enumMember": null,
+        "address": "0x7f3a29c0b0b0",
+        "objectType": "System.Byte[]"
+      },
+      "right": {
+        "name": "_buffer",
+        "storedName": null,
+        "declaringType": null,
+        "type": null,
+        "typeMethodTable": null,
+        "offset": 8,
+        "token": "0x04000031",
+        "kind": "reference",
+        "structNote": null,
+        "value": null,
+        "enumMember": null,
+        "address": "0x7f3a29c0c140",
+        "objectType": "System.Byte[]"
+      },
+      "equal": false
+    },
+    {
+      "name": "LastPrice._flags",
+      "declaringType": null,
+      "left": {
+        "name": "LastPrice._flags",
+        "storedName": null,
+        "declaringType": null,
+        "type": "System.Int32",
+        "typeMethodTable": null,
+        "offset": 16,
+        "token": "0x04000a1c",
+        "kind": "value",
+        "structNote": null,
+        "value": "0",
+        "enumMember": null,
+        "address": null,
+        "objectType": null
+      },
+      "right": {
+        "name": "LastPrice._flags",
+        "storedName": null,
+        "declaringType": null,
+        "type": "System.Int32",
+        "typeMethodTable": null,
+        "offset": 16,
+        "token": "0x04000a1c",
+        "kind": "value",
+        "structNote": null,
+        "value": "0",
+        "enumMember": null,
+        "address": null,
+        "objectType": null
+      },
+      "equal": true
+    },
+    {
+      "name": "LastPrice._hi32",
+      "declaringType": null,
+      "left": {
+        "name": "LastPrice._hi32",
+        "storedName": null,
+        "declaringType": null,
+        "type": "System.UInt32",
+        "typeMethodTable": null,
+        "offset": 20,
+        "token": "0x04000a1d",
+        "kind": "value",
+        "structNote": null,
+        "value": "0",
+        "enumMember": null,
+        "address": null,
+        "objectType": null
+      },
+      "right": {
+        "name": "LastPrice._hi32",
+        "storedName": null,
+        "declaringType": null,
+        "type": "System.UInt32",
+        "typeMethodTable": null,
+        "offset": 20,
+        "token": "0x04000a1d",
+        "kind": "value",
+        "structNote": null,
+        "value": "0",
+        "enumMember": null,
+        "address": null,
+        "objectType": null
+      },
+      "equal": true
+    },
+    {
+      "name": "LastPrice._lo64",
+      "declaringType": null,
+      "left": {
+        "name": "LastPrice._lo64",
+        "storedName": null,
+        "declaringType": null,
+        "type": "System.UInt64",
+        "typeMethodTable": null,
+        "offset": 24,
+        "token": "0x04000a1e",
+        "kind": "value",
+        "structNote": null,
+        "value": "1999",
+        "enumMember": null,
+        "address": null,
+        "objectType": null
+      },
+      "right": {
+        "name": "LastPrice._lo64",
+        "storedName": null,
+        "declaringType": null,
+        "type": "System.UInt64",
+        "typeMethodTable": null,
+        "offset": 24,
+        "token": "0x04000a1e",
+        "kind": "value",
+        "structNote": null,
+        "value": "1999",
+        "enumMember": null,
+        "address": null,
+        "objectType": null
+      },
+      "equal": true
+    }
+  ],
+  "elements": null,
+  "text": null
+}

@@ -21,9 +21,7 @@
     "hashCodeKnown": true,
     "syncBlockIndex": null,
     "finalizerSuppressed": false,
-    "monitor": null,
-    "syncBlock": null,
-    "stringChars": null
+    "monitor": null
   },
   "exception": null,
   "delegate": null,
@@ -155,9 +153,7 @@
         "count": null
       }
     ],
-    "bytes": null,
-    "element": null,
-    "alignedSize": 48
+    "bytes": null
   },
   "redactions": {
     "paths": true,

@@ -1,0 +1,166 @@
+{
+  "schemaVersion": "1.1",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 3,
+        "managedHeapBytes": 86373280,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "target": "DumpMiner.Corpus.dll",
+  "item": {
+    "kind": "module",
+    "name": "DumpMiner.Corpus",
+    "module": "DumpMiner.Corpus.dll",
+    "metadataToken": null,
+    "method": null
+  },
+  "source": "local-file",
+  "module": {
+    "name": "DumpMiner.Corpus.dll",
+    "assemblyName": "DumpMiner.Corpus, Version=2.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "version": "2.0.0.0",
+    "mvid": "a191b416-0a19-4e3a-919d-d1410ac6c6c2",
+    "imageBase": "0x7f49a8c91000",
+    "attributes": [
+      {
+        "type": "System.Runtime.CompilerServices.CompilationRelaxationsAttribute",
+        "arguments": "8"
+      },
+      {
+        "type": "System.Runtime.CompilerServices.RuntimeCompatibilityAttribute",
+        "arguments": "WrapNonExceptionThrows = true"
+      },
+      {
+        "type": "System.Diagnostics.DebuggableAttribute",
+        "arguments": "DebuggingModes.IgnoreSymbolStoreSequencePoints"
+      },
+      {
+        "type": "System.Runtime.Versioning.TargetFrameworkAttribute",
+        "arguments": "\u0022.NETCoreApp,Version=v11.0\u0022, FrameworkDisplayName = \u0022.NET 11.0\u0022"
+      },
+      {
+        "type": "System.Reflection.AssemblyCompanyAttribute",
+        "arguments": "\u0022Dudi Keleti and DumpMiner contributors\u0022"
+      }
+    ]
+  },
+  "references": [
+    {
+      "token": "0x23000001",
+      "name": "System.Runtime",
+      "version": "11.0.0.0",
+      "culture": null,
+      "publicKeyToken": "b03f5f7f11d50a3a",
+      "loaded": true
+    },
+    {
+      "token": "0x23000002",
+      "name": "System.Collections",
+      "version": "11.0.0.0",
+      "culture": null,
+      "publicKeyToken": "b03f5f7f11d50a3a",
+      "loaded": true
+    },
+    {
+      "token": "0x23000003",
+      "name": "System.CommandLine",
+      "version": "3.0.0.0",
+      "culture": null,
+      "publicKeyToken": "31bf3856ad364e35",
+      "loaded": true
+    },
+    {
+      "token": "0x23000004",
+      "name": "System.Text.Json",
+      "version": "11.0.0.0",
+      "culture": null,
+      "publicKeyToken": "cc7b13ffcd2ddd51",
+      "loaded": true
+    },
+    {
+      "token": "0x23000005",
+      "name": "System.Diagnostics.Process",
+      "version": "11.0.0.0",
+      "culture": null,
+      "publicKeyToken": "b03f5f7f11d50a3a",
+      "loaded": false
+    },
+    {
+      "token": "0x23000006",
+      "name": "Microsoft.Diagnostics.NETCore.Client",
+      "version": "0.2.15.501",
+      "culture": null,
+      "publicKeyToken": "31bf3856ad364e35",
+      "loaded": false
+    }
+  ],
+  "types": {
+    "total": 392,
+    "skip": 0,
+    "truncated": true,
+    "items": [
+      {
+        "token": "0x02000001",
+        "name": "\u003CModule\u003E",
+        "kind": "class",
+        "declaration": "internal class \u003CModule\u003E",
+        "baseType": null,
+        "methodTable": null,
+        "fields": 0,
+        "methods": 0,
+        "properties": 0,
+        "events": 0,
+        "nestedTypes": 0
+      },
+      {
+        "token": "0x02000002",
+        "name": "\u003C\u003Ez__ReadOnlyArray\u00601",
+        "kind": "class",
+        "declaration": "internal sealed class \u003C\u003Ez__ReadOnlyArray\u003CT\u003E",
+        "baseType": "System.Object",
+        "methodTable": "0x7f49ac7f54a8",
+        "fields": 1,
+        "methods": 32,
+        "properties": 11,
+        "events": 0,
+        "nestedTypes": 0
+      }
+    ]
+  },
+  "type": null,
+  "withheldStrings": 0,
+  "notes": [
+    "The process had not loaded 69 assemblies the module\u0027s code names, directly or through the assemblies it references, so they were read on this machine: the runtime loads an assembly only when code first uses it, while the decompiler reads every assembly the module\u0027s names lead to."
+  ]
+}

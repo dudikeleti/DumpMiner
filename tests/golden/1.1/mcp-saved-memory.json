@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "1.1",
+  "handle": "abcd-1",
+  "address": "0x7ffd5e3a1f80",
+  "length": 32,
+  "unreadable": [
+    {
+      "start": "0x7ffd5e3a1f98",
+      "length": 8,
+      "reason": "not-described",
+      "description": "The dump holds no bytes here and describes no memory of the process here: the process may have had none, or the dump left it out."
+    }
+  ],
+  "saved": {
+    "path": "0x7ffd5e3a1f80-32-bytes.bin",
+    "bytes": 32,
+    "filledBytes": 8
+  },
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": []
+}

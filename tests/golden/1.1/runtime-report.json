@@ -1,0 +1,583 @@
+{
+  "schemaVersion": "1.1",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "target": "System.Threading.Thread",
+  "domains": null,
+  "codeManagers": null,
+  "type": {
+    "methodTable": "0x7f29a5ed3650",
+    "name": "System.Threading.Thread",
+    "canonicalMethodTable": null,
+    "eeClass": null,
+    "parent": {
+      "methodTable": "0x7f29a5ed2028",
+      "name": "System.Runtime.ConstrainedExecution.CriticalFinalizerObject"
+    },
+    "module": {
+      "address": "0x7f29a4c64000",
+      "file": "System.Private.CoreLib.dll"
+    },
+    "token": "0x02000328",
+    "attributes": [
+      "sealed"
+    ],
+    "attributeFlags": "0x00100101",
+    "baseSize": 88,
+    "componentSize": 0,
+    "containsPointers": true,
+    "collectible": false,
+    "methods": 148,
+    "vtableSlots": null,
+    "virtuals": null,
+    "interfaceCount": 0,
+    "instanceFields": 12,
+    "staticFields": 3,
+    "threadStaticFields": 1,
+    "slots": [
+      {
+        "slot": 0,
+        "entry": "0x7f29a5e81548",
+        "methodDesc": "0x7f29a5ed2490",
+        "method": "System.Threading.Thread.Finalize()",
+        "code": "none"
+      },
+      {
+        "slot": 1,
+        "entry": "0x7f29a5e800a8",
+        "methodDesc": "0x7f29a4c647a0",
+        "method": "System.Object.ToString()",
+        "code": "none"
+      },
+      {
+        "slot": 2,
+        "entry": "0x7f29a5e80df8",
+        "methodDesc": "0x7f29a4c647b8",
+        "method": "System.Object.Equals(System.Object)",
+        "code": "ready-to-run"
+      },
+      {
+        "slot": 3,
+        "entry": "0x7f29a5e81560",
+        "methodDesc": "0x7f29a5ed3110",
+        "method": "System.Threading.Thread.GetHashCode()",
+        "code": "none"
+      },
+      {
+        "slot": 4,
+        "entry": null,
+        "methodDesc": "0x7f29a5ed21d8",
+        "method": "System.Threading.Thread..ctor()",
+        "code": "none"
+      }
+    ],
+    "interfaces": [],
+    "statics": [
+      {
+        "name": "OptimalMaxSpinWaitsPerSpinIteration",
+        "type": "System.Int32",
+        "token": "0x04000b62",
+        "values": [
+          {
+            "domain": "0x555bf7a2c4a0",
+            "managedThreadId": null,
+            "osThreadId": null,
+            "initialized": true,
+            "location": "0x7f29a4c6b090",
+            "kind": "value",
+            "value": "0",
+            "enumMember": null,
+            "address": null,
+            "objectType": null,
+            "fields": null
+          }
+        ]
+      },
+      {
+        "name": "s_asyncLocalPrincipal",
+        "type": null,
+        "token": "0x04000b63",
+        "values": [
+          {
+            "domain": "0x555bf7a2c4a0",
+            "managedThreadId": null,
+            "osThreadId": null,
+            "initialized": true,
+            "location": "0x7f1d0b400628",
+            "kind": "reference",
+            "value": null,
+            "enumMember": null,
+            "address": null,
+            "objectType": null,
+            "fields": null
+          }
+        ]
+      }
+    ],
+    "threadStatics": [
+      {
+        "name": "t_currentThread",
+        "type": null,
+        "token": "0x04000b64",
+        "values": [
+          {
+            "domain": null,
+            "managedThreadId": 1,
+            "osThreadId": 1729,
+            "initialized": null,
+            "location": "0x7f1d0dc0c6e0",
+            "kind": "reference",
+            "value": null,
+            "enumMember": null,
+            "address": "0x7f1d0dc0c6f0",
+            "objectType": "System.Threading.Thread",
+            "fields": null
+          },
+          {
+            "domain": null,
+            "managedThreadId": 2,
+            "osThreadId": 1733,
+            "initialized": null,
+            "location": "0x7f1d0dc11070",
+            "kind": "reference",
+            "value": null,
+            "enumMember": null,
+            "address": "0x7f1d0dc11080",
+            "objectType": "System.Threading.Thread",
+            "fields": null
+          }
+        ]
+      }
+    ],
+    "layout": {
+      "pointerSize": 8,
+      "format": "net11",
+      "formatKnown": true,
+      "category": "class",
+      "parts": [
+        {
+          "offset": -24,
+          "size": 8,
+          "kind": "gc-series-size",
+          "member": "series[0].seriessize",
+          "value": "0xffffffffffffffd0",
+          "bits": null,
+          "target": null,
+          "targetName": null
+        },
+        {
+          "offset": -16,
+          "size": 8,
+          "kind": "gc-series-offset",
+          "member": "series[0].startoffset",
+          "value": "0x0000000000000008",
+          "bits": null,
+          "target": null,
+          "targetName": null
+        },
+        {
+          "offset": -8,
+          "size": 8,
+          "kind": "gc-series-count",
+          "member": "NumSeries",
+          "value": "0x0000000000000001",
+          "bits": null,
+          "target": null,
+          "targetName": null
+        },
+        {
+          "offset": 0,
+          "size": 4,
+          "kind": "flags",
+          "member": "m_dwFlags",
+          "value": "0x01100002",
+          "bits": [
+            {
+              "high": 31,
+              "low": 31,
+              "meaning": "has-component-size",
+              "name": "enum_flag_HasComponentSize",
+              "value": 0
+            },
+            {
+              "high": 30,
+              "low": 30,
+              "meaning": "com-object",
+              "name": "enum_flag_ComObject",
+              "value": 0
+            },
+            {
+              "high": 29,
+              "low": 29,
+              "meaning": "contains-generic-variables",
+              "name": "enum_flag_ContainsGenericVariables",
+              "value": 0
+            },
+            {
+              "high": 28,
+              "low": 28,
+              "meaning": "dynamic-interface-castable",
+              "name": "enum_flag_IDynamicInterfaceCastable",
+              "value": 0
+            },
+            {
+              "high": 27,
+              "low": 27,
+              "meaning": "unused",
+              "name": null,
+              "value": 0
+            },
+            {
+              "high": 26,
+              "low": 26,
+              "meaning": "tracked-reference-with-finalizer",
+              "name": "enum_flag_IsTrackedReferenceWithFinalizer",
+              "value": 0
+            },
+            {
+              "high": 25,
+              "low": 25,
+              "meaning": "type-equivalence",
+              "name": "enum_flag_HasTypeEquivalence",
+              "value": 0
+            },
+            {
+              "high": 24,
+              "low": 24,
+              "meaning": "contains-pointers",
+              "name": "enum_flag_ContainsGCPointers",
+              "value": 1
+            },
+            {
+              "high": 23,
+              "low": 22,
+              "meaning": "unused",
+              "name": null,
+              "value": 0
+            },
+            {
+              "high": 21,
+              "low": 21,
+              "meaning": "collectible",
+              "name": "enum_flag_Collectible",
+              "value": 0
+            },
+            {
+              "high": 20,
+              "low": 20,
+              "meaning": "finalizer",
+              "name": "enum_flag_HasFinalizer",
+              "value": 1
+            },
+            {
+              "high": 19,
+              "low": 16,
+              "meaning": "category",
+              "name": "enum_flag_Category_Class",
+              "value": 0
+            },
+            {
+              "high": 15,
+              "low": 15,
+              "meaning": "unused",
+              "name": null,
+              "value": 0
+            },
+            {
+              "high": 14,
+              "low": 14,
+              "meaning": "boxed-thread-statics",
+              "name": "enum_flag_HasBoxedThreadStatics",
+              "value": 0
+            },
+            {
+              "high": 13,
+              "low": 13,
+              "meaning": "boxed-statics",
+              "name": "enum_flag_HasBoxedRegularStatics",
+              "value": 0
+            },
+            {
+              "high": 12,
+              "low": 12,
+              "meaning": "by-ref-like",
+              "name": "enum_flag_IsByRefLike",
+              "value": 0
+            },
+            {
+              "high": 11,
+              "low": 11,
+              "meaning": "register-passed-struct",
+              "name": "enum_flag_IsRegStructPassed",
+              "value": 0
+            },
+            {
+              "high": 10,
+              "low": 10,
+              "meaning": "precise-class-constructor",
+              "name": "enum_flag_HasPreciseInitCctors",
+              "value": 0
+            },
+            {
+              "high": 9,
+              "low": 9,
+              "meaning": "default-constructor",
+              "name": "enum_flag_HasDefaultCtor",
+              "value": 0
+            },
+            {
+              "high": 8,
+              "low": 8,
+              "meaning": "variance",
+              "name": "enum_flag_HasVariance",
+              "value": 0
+            },
+            {
+              "high": 7,
+              "low": 6,
+              "meaning": "unused",
+              "name": null,
+              "value": 0
+            },
+            {
+              "high": 5,
+              "low": 4,
+              "meaning": "generics",
+              "name": "enum_flag_GenericsMask",
+              "value": 0
+            },
+            {
+              "high": 3,
+              "low": 2,
+              "meaning": "unused",
+              "name": null,
+              "value": 0
+            },
+            {
+              "high": 1,
+              "low": 1,
+              "meaning": "critical-finalizer",
+              "name": "enum_flag_HasCriticalFinalizer",
+              "value": 1
+            },
+            {
+              "high": 0,
+              "low": 0,
+              "meaning": "unused",
+              "name": null,
+              "value": 0
+            }
+          ],
+          "target": null,
+          "targetName": null
+        },
+        {
+          "offset": 4,
+          "size": 4,
+          "kind": "base-size",
+          "member": "m_BaseSize",
+          "value": "0x00000058",
+          "bits": null,
+          "target": null,
+          "targetName": null
+        },
+        {
+          "offset": 8,
+          "size": 4,
+          "kind": "flags2-and-token",
+          "member": "m_dwFlags2",
+          "value": "0x00032800",
+          "bits": [
+            {
+              "high": 31,
+              "low": 8,
+              "meaning": "token",
+              "name": "enum_flag_TokenMask",
+              "value": 808
+            },
+            {
+              "high": 7,
+              "low": 7,
+              "meaning": "virtual-static-methods",
+              "name": "enum_flag_HasVirtualStaticMethods",
+              "value": 0
+            },
+            {
+              "high": 6,
+              "low": 6,
+              "meaning": "class-constructor",
+              "name": "enum_flag_HasCctor",
+              "value": 0
+            },
+            {
+              "high": 5,
+              "low": 5,
+              "meaning": "intrinsic-type",
+              "name": "enum_flag_IsIntrinsicType",
+              "value": 0
+            },
+            {
+              "high": 4,
+              "low": 3,
+              "meaning": "unused",
+              "name": null,
+              "value": 0
+            },
+            {
+              "high": 2,
+              "low": 2,
+              "meaning": "dispatch-map",
+              "name": "enum_flag_HasDispatchMapSlot",
+              "value": 0
+            },
+            {
+              "high": 1,
+              "low": 1,
+              "meaning": "dynamic-statics",
+              "name": "enum_flag_DynamicStatics",
+              "value": 0
+            },
+            {
+              "high": 0,
+              "low": 0,
+              "meaning": "per-instance-info",
+              "name": "enum_flag_HasPerInstInfo",
+              "value": 0
+            }
+          ],
+          "target": null,
+          "targetName": null
+        },
+        {
+          "offset": 12,
+          "size": 2,
+          "kind": "virtual-count",
+          "member": "m_wNumVirtuals",
+          "value": "0x0004",
+          "bits": null,
+          "target": null,
+          "targetName": null
+        },
+        {
+          "offset": 14,
+          "size": 2,
+          "kind": "interface-count",
+          "member": "m_wNumInterfaces",
+          "value": "0x0000",
+          "bits": null,
+          "target": null,
+          "targetName": null
+        },
+        {
+          "offset": 16,
+          "size": 8,
+          "kind": "parent",
+          "member": "m_pParentMethodTable",
+          "value": "0x7f29a5ed2028",
+          "bits": null,
+          "target": null,
+          "targetName": "System.Runtime.ConstrainedExecution.CriticalFinalizerObject"
+        },
+        {
+          "offset": 24,
+          "size": 8,
+          "kind": "module",
+          "member": "m_pModule",
+          "value": "0x7f29a4c64000",
+          "bits": null,
+          "target": null,
+          "targetName": "System.Private.CoreLib.dll"
+        },
+        {
+          "offset": 32,
+          "size": 8,
+          "kind": "auxiliary-data",
+          "member": "m_pAuxiliaryData",
+          "value": "0x7f29a5ed36f8",
+          "bits": null,
+          "target": null,
+          "targetName": null
+        },
+        {
+          "offset": 40,
+          "size": 8,
+          "kind": "class-or-canonical",
+          "member": "m_pEEClass",
+          "value": "0x7f29a5ec9a80",
+          "bits": null,
+          "target": null,
+          "targetName": null
+        },
+        {
+          "offset": 48,
+          "size": 8,
+          "kind": "unused",
+          "member": "m_pPerInstInfo",
+          "value": "0x0",
+          "bits": null,
+          "target": null,
+          "targetName": null
+        },
+        {
+          "offset": 56,
+          "size": 8,
+          "kind": "interface-map",
+          "member": "m_pInterfaceMap",
+          "value": "0x7f29a5ed36b0",
+          "bits": null,
+          "target": null,
+          "targetName": null
+        }
+      ],
+      "bytes": "d0ffffffffffffff08000000000000000100000000000000020010015800000000280300040000002820eda5297f00000040c6a4297f0000f836eda5297f0000809aeca5297f00000000000000000000b036eda5297f0000",
+      "gcDescriptor": {
+        "repeats": false,
+        "series": [
+          {
+            "offset": 8,
+            "size": 40,
+            "stored": -48,
+            "skip": null
+          }
+        ]
+      }
+    },
+    "struct": null
+  },
+  "notes": []
+}

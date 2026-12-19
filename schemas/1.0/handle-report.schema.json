@@ -435,14 +435,6 @@
               {
                 "const": "weak-win-rt",
                 "description": "A weak handle to a Windows Runtime object."
-              },
-              {
-                "const": "weak-interior-pointer",
-                "description": "Does not keep its object alive, and keeps a pointer to it up to date: its data slot holds the address of a pointer to the object, or into it, which the garbage collector updates when it moves the object. The runtime makes one for each object its own data of a collectible type points to, such as the type's RuntimeType and the arrays that hold its statics (.NET 9 and later)."
-              },
-              {
-                "const": "cross-reference",
-                "description": "Tracks an object that an object of the Java heap references, for Java interop on Android (.NET 10 and later)."
               }
             ],
             "x-dumpminer-open": true
@@ -526,14 +518,6 @@
                   {
                     "const": "weak-win-rt",
                     "description": "A weak handle to a Windows Runtime object."
-                  },
-                  {
-                    "const": "weak-interior-pointer",
-                    "description": "Does not keep its object alive, and keeps a pointer to it up to date: its data slot holds the address of a pointer to the object, or into it, which the garbage collector updates when it moves the object. The runtime makes one for each object its own data of a collectible type points to, such as the type's RuntimeType and the arrays that hold its statics (.NET 9 and later)."
-                  },
-                  {
-                    "const": "cross-reference",
-                    "description": "Tracks an object that an object of the Java heap references, for Java interop on Android (.NET 10 and later)."
                   }
                 ],
                 "x-dumpminer-open": true
@@ -593,71 +577,6 @@
                   "integer",
                   "null"
                 ]
-              },
-              "slot": {
-                "description": "Where the handle lies in the runtime's handle table, read from the table's memory; null when the dump lacks that memory or it does not agree with what the runtime reports of the handle.",
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "properties": {
-                  "segment": {
-                    "description": "The first byte of the handle table segment that holds the handle: 64 KB, starting with a 4 KB header.",
-                    "type": "string"
-                  },
-                  "index": {
-                    "description": "The handle's number in its segment, counted from the first slot after the header.",
-                    "type": "integer"
-                  },
-                  "block": {
-                    "description": "The block of 64 handles the handle is in, counted from the segment's first: one type for all of them.",
-                    "type": "integer"
-                  },
-                  "blockType": {
-                    "description": "The type the segment's header gives the handle's block, as the runtime numbers handle types (HNDTYPE_ values: 0 weak short, 1 weak long, 2 strong, 3 pinned, 5 reference-counted, 6 dependent, 7 async pinned, 8 sized, 9 weak WinRT).",
-                    "type": "integer"
-                  },
-                  "blockTypeAddress": {
-                    "description": "Where the segment's header stores the block's type: one byte of its array of block types.",
-                    "type": "string"
-                  },
-                  "value": {
-                    "description": "The pointer the handle's slot holds: its object's address, or 0 when it refers to none.",
-                    "type": "string"
-                  },
-                  "dataBlock": {
-                    "description": "For a handle whose block keeps data of its own, such as a dependent handle's second object: the block that holds that data, a slot for each of the block's handles; null when the block keeps none.",
-                    "type": [
-                      "integer",
-                      "null"
-                    ]
-                  },
-                  "dataSlot": {
-                    "description": "The slot of DataBlock that belongs to this handle; null when the block keeps no data.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "dataValue": {
-                    "description": "The pointer DataSlot holds: a dependent handle's second object, or the address of the pointer that a weak interior pointer handle keeps up to date; null when there is no data slot.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "segment",
-                  "index",
-                  "block",
-                  "blockType",
-                  "blockTypeAddress",
-                  "value",
-                  "dataBlock",
-                  "dataSlot",
-                  "dataValue"
-                ]
               }
             },
             "required": [
@@ -666,8 +585,7 @@
               "target",
               "targetSize",
               "dependent",
-              "referenceCount",
-              "slot"
+              "referenceCount"
             ]
           }
         }
@@ -678,39 +596,6 @@
         "truncated",
         "items"
       ]
-    },
-    "segments": {
-      "description": "The handle table segments that hold the handles of Handles, in address order, with the type of each block as their headers store them; empty when the handles were not read or none was found in the table's memory.",
-      "type": "array",
-      "items": {
-        "description": "A segment of the runtime's handle table: the type and data block of each of its blocks, as its header stores them.",
-        "type": "object",
-        "properties": {
-          "address": {
-            "description": "Its first byte, a multiple of 64 KB.",
-            "type": "string"
-          },
-          "blockTypes": {
-            "description": "The type of each block, as the runtime numbers handle types; 255 for a block no handle uses yet. A block that holds another block's data has the runtime's own type for data blocks.",
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
-          },
-          "dataBlocks": {
-            "description": "For each block, the block that holds its handles' data; 255 when it has none.",
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
-          }
-        },
-        "required": [
-          "address",
-          "blockTypes",
-          "dataBlocks"
-        ]
-      }
     }
   },
   "required": [
@@ -720,7 +605,6 @@
     "status",
     "reasonCode",
     "kinds",
-    "handles",
-    "segments"
+    "handles"
   ]
 }

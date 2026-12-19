@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "1.1",
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "modules": [
+    {
+      "name": "System.Private.CoreLib.dll",
+      "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/System.Private.CoreLib.dll",
+      "imageBase": "0x7f3a80260000",
+      "sizeBytes": 18175488,
+      "inLoaderList": true,
+      "inRuntimeList": true,
+      "runtime": {
+        "address": "0x7f3a80244000",
+        "assemblyAddress": "0x55d0c1ec3540",
+        "layout": "Mapped",
+        "sizeBytes": 18175488
+      }
+    },
+    {
+      "name": "Shop.dll",
+      "path": "/app/Shop.dll",
+      "imageBase": "0x7f3aff784000",
+      "sizeBytes": 327680,
+      "inLoaderList": true,
+      "inRuntimeList": true,
+      "runtime": {
+        "address": "0x7f3a8059be30",
+        "assemblyAddress": "0x55d0c1e981c0",
+        "layout": "Flat",
+        "sizeBytes": 316240
+      }
+    }
+  ],
+  "modulesWithoutImage": [],
+  "extractions": [],
+  "images": [],
+  "nativeLibraries": [
+    {
+      "name": "libcoreclr.so",
+      "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+      "imageBase": "0x7f3a81400000",
+      "sizeBytes": 5630216,
+      "format": "elf",
+      "buildId": "2e5299ab22fd653a381ea8fe12c9b89646056681",
+      "version": "11.0.26.53018"
+    },
+    {
+      "name": "libc.so.6",
+      "path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+      "imageBase": "0x7f3a81a00000",
+      "sizeBytes": 2174352,
+      "format": "elf",
+      "buildId": "8cebda42d140fc2b09639f8b13a5d5f2e617ef09",
+      "version": null
+    }
+  ]
+}

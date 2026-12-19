@@ -42,8 +42,9 @@ public sealed record HandleReport
     /// <summary>
     /// The handle table segments that hold the handles of <see cref="Handles"/>, in address order, with the type of each
     /// block as their headers store them; empty when the handles were not read or none was found in the table's memory.
+    /// Null only in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required IReadOnlyList<HandleTableSegment> Segments { get; init; }
+    public IReadOnlyList<HandleTableSegment>? Segments { get; init; }
 
     /// <summary>Reads the GC handles of an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
@@ -96,8 +97,9 @@ public sealed record GCHandleEntry
     /// <summary>
     /// Where the handle lies in the runtime's handle table, read from the table's memory; null when the dump lacks that
     /// memory or it does not agree with what the runtime reports of the handle.
+    /// Null also in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required HandleSlot? Slot { get; init; }
+    public HandleSlot? Slot { get; init; }
 }
 
 /// <summary>Kinds of GC handle. New kinds may be added; treat an unknown kind as opaque.</summary>

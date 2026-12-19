@@ -44,15 +44,17 @@ public sealed record ObjectLayout
     /// For an array of structs, how each element's bytes lie, from the element's first byte: as the struct's lie wherever
     /// it is stored, with no header and no method table pointer of its own. Null for any other object, and when the
     /// elements' fields do not fit the array's component size.
+    /// Null also in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required StructShape? Element { get; init; }
+    public StructShape? Element { get; init; }
 
     /// <summary>
     /// Bytes the object takes on the heap: its size rounded up to the heap's alignment, a pointer's size on the small
     /// object heap and 8 bytes on the large and pinned object heaps. The next object, or free space, starts this many
     /// bytes after the header slot; only an array's or a string's size can need the rounding.
+    /// Null only in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required long AlignedSize { get; init; }
+    public long? AlignedSize { get; init; }
 }
 
 /// <summary>One part of an object's bytes.</summary>

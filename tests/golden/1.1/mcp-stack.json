@@ -1,0 +1,181 @@
+{
+  "schemaVersion": "1.1",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "thread": {
+    "managedThreadId": 7,
+    "osThreadId": 1526,
+    "address": "0x55c41f503050",
+    "isAlive": true,
+    "isFinalizer": false,
+    "isGc": false,
+    "stackBase": null,
+    "stackLimit": null,
+    "currentException": null
+  },
+  "threadDetails": {
+    "managedThreadId": 7,
+    "osThreadId": 1526,
+    "debuggerIndex": 9,
+    "address": "0x55c41f503050",
+    "name": null,
+    "roles": [
+      "thread-pool-worker"
+    ],
+    "isAlive": true,
+    "state": "0x3021220",
+    "stateFlags": [
+      "legal-to-join",
+      "background",
+      "clr-owns",
+      "fully-initialized",
+      "thread-pool-worker",
+      "interruptible"
+    ],
+    "gcMode": "preemptive",
+    "lockCount": -1,
+    "apartment": "none",
+    "isBackground": true,
+    "currentException": null,
+    "stackBase": null,
+    "stackLimit": null,
+    "allocationContext": {
+      "start": "0x7f16a9c174f0",
+      "end": "0x7f16a9c19050"
+    },
+    "domain": "0x55dd81f5a5b0",
+    "stackSignature": "0f1e2d3c4b5a6978"
+  },
+  "threadNote": null,
+  "page": {
+    "total": 14,
+    "truncated": true,
+    "nextCursor": "c1"
+  },
+  "totalIsLowerBound": false,
+  "frames": [
+    {
+      "index": 0,
+      "kind": "managed",
+      "name": "Shop.Banking.Account.Transfer",
+      "module": "Shop.dll",
+      "instructionPointer": "0x7f3a39b3d4f2",
+      "stackPointer": "0x7f3a24ffdbd0",
+      "method": {
+        "name": "Shop.Banking.Account.Transfer",
+        "signature": "Shop.Banking.Account.Transfer(Shop.Banking.Account, Int32)",
+        "module": "Shop.dll",
+        "metadataToken": "0x06000012",
+        "methodDesc": "0x7f3a3a2071c8"
+      },
+      "ilOffset": 42,
+      "ilOffsetNote": null,
+      "source": {
+        "file": "Account.cs",
+        "line": 28,
+        "column": 13
+      },
+      "sourceNote": null,
+      "roots": [
+        {
+          "slot": "0x7f3a24ffdc00",
+          "register": "rbp-0x30",
+          "target": {
+            "address": "0x7f3a29c0b088",
+            "type": "Shop.Banking.Account"
+          },
+          "interior": false,
+          "pinned": false,
+          "interiorAddress": null
+        }
+      ],
+      "rootsNote": null,
+      "arguments": [
+        {
+          "index": 0,
+          "name": "this",
+          "type": "Shop.Banking.Account",
+          "kind": "reference",
+          "available": true,
+          "home": "0x7f3a24ffdc08",
+          "inRegister": false,
+          "value": null,
+          "enumMember": null,
+          "address": "0x7f3a29c0b088",
+          "objectType": "Shop.Banking.Account",
+          "fields": null
+        },
+        {
+          "index": 2,
+          "name": "amount",
+          "type": "System.Int32",
+          "kind": "value",
+          "available": true,
+          "home": null,
+          "inRegister": true,
+          "value": "25",
+          "enumMember": null,
+          "address": null,
+          "objectType": null,
+          "fields": null
+        }
+      ],
+      "locals": [],
+      "variablesNote": null,
+      "moduleOffset": null,
+      "symbol": null,
+      "symbolOffset": null,
+      "symbolIsExact": null,
+      "symbolFrom": null,
+      "foundBy": null,
+      "unwindNote": null
+    },
+    {
+      "index": 1,
+      "kind": "native",
+      "name": "libcoreclr.so+0x3b1e69",
+      "module": "libcoreclr.so",
+      "instructionPointer": "0x7f4a11db1e69",
+      "stackPointer": "0x7f3a24ffdd10",
+      "method": null,
+      "ilOffset": null,
+      "ilOffsetNote": null,
+      "source": null,
+      "sourceNote": null,
+      "roots": [],
+      "rootsNote": null,
+      "arguments": null,
+      "locals": null,
+      "variablesNote": null,
+      "moduleOffset": "0x3b1e69",
+      "symbol": null,
+      "symbolOffset": null,
+      "symbolIsExact": null,
+      "symbolFrom": null,
+      "foundBy": "runtime-frame",
+      "unwindNote": null
+    }
+  ],
+  "rootsNote": null,
+  "variablesNote": null,
+  "nativeFramesNote": null,
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 1
+  },
+  "next": [
+    {
+      "tool": "get_stack",
+      "arguments": {
+        "handle": "abcd-1",
+        "thread": 7,
+        "cursor": "c1",
+        "maxItems": 1
+      },
+      "reason": "More frames follow, toward the thread's start."
+    }
+  ]
+}

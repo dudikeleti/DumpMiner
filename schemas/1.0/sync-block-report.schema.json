@@ -550,47 +550,11 @@
                 ]
               },
               "pulsable": {
-                "description": "Number of threads in Monitor.Wait on the object, waiting to be pulsed: read from the sync block on .NET 8 to 10, from the condition of Lock on .NET 11, and from ClrMD where neither applies. Null when the dump does not say: the data access library's own count reads 1,000 whenever a thread waits.",
+                "description": "Number of threads in Monitor.Wait on the object, waiting to be pulsed; null when the table was not read through the data access library.",
                 "type": [
                   "integer",
                   "null"
                 ]
-              },
-              "pulsableThreads": {
-                "description": "The threads in Monitor.Wait on the object, as the sync block lists them (.NET 8 to 10); null when the dump names no such threads: on other runtimes, a waiting thread is counted in Pulsable only.",
-                "type": [
-                  "array",
-                  "null"
-                ],
-                "items": {
-                  "description": "The thread that holds a monitor.",
-                  "type": "object",
-                  "properties": {
-                    "threadObject": {
-                      "description": "The runtime's native Thread object, as SOS prints it in Owning Thread Info.",
-                      "type": "string"
-                    },
-                    "thread": {
-                      "description": "The thread, with its managed and OS thread IDs; null when no live thread of the dump is at that address.",
-                      "$ref": "#/properties/entries/properties/items/items/properties/owner/properties/thread"
-                    }
-                  },
-                  "required": [
-                    "threadObject",
-                    "thread"
-                  ]
-                }
-              },
-              "hashCode": {
-                "description": "The object's hash code, as RuntimeHelpers.GetHashCode returns it, when the sync block holds one; null when it holds none or HashCodeKnown is false.",
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "hashCodeKnown": {
-                "description": "Whether DumpMiner can tell if the sync block holds a hash code: on .NET 11 and later, whose runtime publishes the layout of a sync block, and on 64-bit .NET 8 to 10; not on .NET Framework, earlier .NET, or 32-bit .NET 8 to 10.",
-                "type": "boolean"
               },
               "lock": {
                 "description": "The System.Threading.Lock that implements the monitor, from .NET 11 once the monitor needed more than the header; null when there is none or the runtime does not describe it.",
@@ -637,9 +601,6 @@
               "waiting",
               "owner",
               "pulsable",
-              "pulsableThreads",
-              "hashCode",
-              "hashCodeKnown",
               "lock",
               "interop"
             ]

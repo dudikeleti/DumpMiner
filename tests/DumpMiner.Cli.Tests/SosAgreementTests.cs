@@ -840,7 +840,7 @@ public sealed partial class SosAgreementTests
         MatchCollection headers = HeapHeader().Matches(output[..start]);
         (string Text, int Heap)[] heaps = headers.Count == 0 ? [(output[..start], 0)]
             : [.. headers.Select((h, i) => (output[h.Index..(i + 1 < headers.Count ? headers[i + 1].Index : start)], int.Parse(h.Groups["heap"].Value, CultureInfo.InvariantCulture)))];
-        Assert.Equal(report.Queues.Count, heaps.Length);
+        Assert.Equal(report.Queues!.Count, heaps.Length);
         foreach ((string text, int heap) in heaps)
         {
             FinalizationQueueRange[] parts = [.. report.Queues.Single(q => q.Heap == heap).Parts];
