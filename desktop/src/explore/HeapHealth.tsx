@@ -212,12 +212,12 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
                                     Index
                                 </th>
                                 <th scope="col">Object</th>
-                                <th scope="col">{expert ? 'Held by thread: its Thread object and OS thread ID' : 'Held by thread'}</th>
+                                <th scope="col">{expert ? 'Held by thread (managed ID), its Thread object and OS thread ID' : 'Held by thread'}</th>
                                 <th scope="col" className="num">
                                     Waiting
                                 </th>
                                 <th scope="col" className="num">
-                                    Recursion
+                                    {expert ? 'Times entered (SOS Recursion)' : 'Times entered'}
                                 </th>
                                 <th scope="col">In Monitor.Wait</th>
                                 {expert && <th scope="col">Hash code</th>}
@@ -278,6 +278,12 @@ function SyncBlockTable({ report }: { report: SyncBlockReport }) {
                         </tbody>
                     </table>
                 </div>
+            )}
+            {expert && entries !== null && entries.items.length > 0 && (
+                <p className="small mute">
+                    MonitorHeld as SOS prints it: 1 while a thread holds the lock, plus 2 for each thread waiting to take it. Times entered counts each entry of
+                    the holder, 1 for once; a thin lock’s recursion level counts only the entries beyond the first.
+                </p>
             )}
             {entries !== null && entries.total > entries.items.length && (
                 <Pager first={entries.skip} shown={entries.items.length} total={entries.total} noun="entries" hasNext={entries.truncated} onTurn={turn} />

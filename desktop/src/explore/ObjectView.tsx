@@ -1279,9 +1279,13 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
                         )}
                     </li>
                 )}
+                {monitor === null && !damaged && (
+                    <li>No thread holds its lock{header.hashCodeKnown && header.hashCode === null && ', and it has no hash code'}.</li>
+                )}
                 {pulsed && (
                     <li>
-                        In Monitor.Wait on it, waiting for a Pulse: <PulsedWords entry={syncBlock} />. Monitor.Wait lets go of the lock while it waits.
+                        In Monitor.Wait on it, waiting for a Pulse: <PulsedWords entry={syncBlock} />.
+                        {!expert && ' Monitor.Wait lets go of the lock while it waits.'}
                     </li>
                 )}
                 {damaged && (
@@ -1302,7 +1306,6 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
                     <li>If it has a hash code, the code is in its sync block, which DumpMiner reads only on .NET 11 and on 64-bit .NET 8 to 10.</li>
                 )}
                 {header.finalizerSuppressed && <li>GC.SuppressFinalize was called on it: its finalizer will not run.</li>}
-                {!says && <li>No thread holds its lock, and it has no hash code.</li>}
             </ul>
             {expert && (
                 <p className="small mute">

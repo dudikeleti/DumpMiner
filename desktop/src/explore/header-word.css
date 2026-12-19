@@ -167,10 +167,11 @@
     margin-block: 0.25rem;
 }
 
+/* The bit chosen among its byte's digits: a ring, as in the strip; a fill would read as a set bit. */
 .bit-detail-byte .here {
     border-radius: 2px;
-    color: var(--layout-bit-set-text);
-    background: var(--layout-bit-set);
+    outline: 2px solid var(--text);
+    outline-offset: 1px;
     font-weight: var(--weight-strong);
 }
 
@@ -247,4 +248,20 @@ table.sync-blocks td:nth-child(2) {
 table.sync-blocks .owner-ids {
     display: flex;
     flex-direction: column;
+}
+
+@media (forced-colors: active) {
+    .bit-detail-byte .here {
+        outline-color: Highlight;
+    }
+}
+
+/* Why objects get a sync block: told once, on request. */
+.sync-block-why {
+    max-inline-size: 72ch;
+    margin-block-end: 0.5rem;
+}
+
+.sync-block-why p {
+    margin-block: 0.25rem 0;
 }
