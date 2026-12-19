@@ -589,6 +589,36 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "memory-shapes":
+                {
+                    ClrObject cabinet = Assert.Single(dump.Heap.EnumerateObjects(), o => o.Type?.Name == facts["cabinetType"]!.GetValue<string>());
+
+                    // The lower bounds the program chose, and the one-dimensional array that keeps its lower bound: a T[*].
+                    ClrArray grid = cabinet.ReadObjectField("Grid").AsArray();
+                    Assert.Equal((5, 10), (grid.GetLowerBound(0), grid.GetLowerBound(1)));
+                    Assert.Equal(12, grid.GetValue<int>(6, 12));
+                    ClrObject shifted = cabinet.ReadObjectField("Shifted");
+                    Assert.Equal(ClrElementType.Array, shifted.Type!.ElementType);
+                    Assert.Equal((1, 7), (shifted.AsArray().Rank, shifted.AsArray().GetLowerBound(0)));
+
+                    // GCHandle.ToIntPtr gives the address of the handle's slot, with bit 0 set for a pinned handle.
+                    ClrHandle[] handles = [.. dump.Runtime.EnumerateHandles()];
+                    foreach ((string fact, ClrHandleKind kind, string field) in ((string, ClrHandleKind, string)[])
+                        [("strong", ClrHandleKind.Strong, "Strong"), ("pinned", ClrHandleKind.Pinned, "Buffer"), ("weak", ClrHandleKind.WeakShort, "Weak"), ("weakTrackResurrection", ClrHandleKind.WeakLong, "Tracked")])
+                    {
+                        ulong value = ulong.Parse(facts["handles"]![fact]!.GetValue<string>().AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                        Assert.Equal(kind == ClrHandleKind.Pinned, (value & 1) != 0);
+                        ClrHandle handle = Assert.Single(handles, h => h.Address == (value & ~1UL));
+                        Assert.Equal(kind, handle.HandleKind);
+                        Assert.Equal(cabinet.ReadObjectField(field).Address, handle.Object.Address);
+                    }
+
+                    // A ConditionalWeakTable entry is a dependent handle from the key to the value.
+                    ClrObject key = cabinet.ReadObjectField("Key");
+                    Assert.Contains(handles, h => h.HandleKind == ClrHandleKind.Dependent && h.Object.Address == key.Address && h.Dependent.Type?.Name == "DumpMiner.Corpus.Scenarios.Shapes.Attached");
+                    break;
+                }
+
             case "sync-over-async" or "sync-over-async-result":
                 {
                     string blockingMethod = facts["blockingMethod"]!.GetValue<string>();

@@ -286,6 +286,71 @@
               "integer",
               "null"
             ]
+          },
+          "slot": {
+            "description": "Where the handle lies in the runtime's handle table, read from the table's memory; null when the dump lacks that memory or it does not agree with what the runtime reports of the handle.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "segment": {
+                "description": "The first byte of the handle table segment that holds the handle: 64 KB, starting with a 4 KB header.",
+                "type": "string"
+              },
+              "index": {
+                "description": "The handle's number in its segment, counted from the first slot after the header.",
+                "type": "integer"
+              },
+              "block": {
+                "description": "The block of 64 handles the handle is in, counted from the segment's first: one type for all of them.",
+                "type": "integer"
+              },
+              "blockType": {
+                "description": "The type the segment's header gives the handle's block, as the runtime numbers handle types (HNDTYPE_ values: 0 weak short, 1 weak long, 2 strong, 3 pinned, 5 reference-counted, 6 dependent, 7 async pinned, 8 sized, 9 weak WinRT).",
+                "type": "integer"
+              },
+              "blockTypeAddress": {
+                "description": "Where the segment's header stores the block's type: one byte of its array of block types.",
+                "type": "string"
+              },
+              "value": {
+                "description": "The pointer the handle's slot holds: its object's address, or 0 when it refers to none.",
+                "type": "string"
+              },
+              "dataBlock": {
+                "description": "For a handle whose block keeps data of its own, such as a dependent handle's second object: the block that holds that data, a slot for each of the block's handles; null when the block keeps none.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "dataSlot": {
+                "description": "The slot of DataBlock that belongs to this handle; null when the block keeps no data.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "dataValue": {
+                "description": "The pointer DataSlot holds: a dependent handle's second object; null when there is no data slot.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "segment",
+              "index",
+              "block",
+              "blockType",
+              "blockTypeAddress",
+              "value",
+              "dataBlock",
+              "dataSlot",
+              "dataValue"
+            ]
           }
         },
         "required": [
@@ -294,7 +359,8 @@
           "target",
           "targetSize",
           "dependent",
-          "referenceCount"
+          "referenceCount",
+          "slot"
         ]
       }
     },

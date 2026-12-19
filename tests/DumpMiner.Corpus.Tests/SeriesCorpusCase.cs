@@ -48,17 +48,19 @@ public sealed class SeriesCorpusCase
     public int RuntimeMajorVersion => Version.Parse(Labels["runtime"]!["version"]!.GetValue<string>()).Major;
 
     /// <summary>
-    /// Series case IDs for xUnit theories, only those with a fix when <paramref name="withFix"/>; a single placeholder
-    /// when there are none, so the theory is skipped rather than empty.
+    /// Series case IDs for xUnit theories, only those with a fix when <paramref name="withFix"/> and only those of the
+    /// series named <paramref name="series"/> when given; a single placeholder when there are none, so the theory is
+    /// skipped rather than empty.
     /// </summary>
-    public static TheoryData<string> Ids(bool withFix = false)
+    public static TheoryData<string> Ids(bool withFix = false, string? series = null)
     {
         var data = new TheoryData<string>();
         if (CorpusCase.CorpusDirectory is { } root)
         {
             foreach (string labels in System.IO.Directory.EnumerateFiles(root, LabelledCorpus.SeriesLabelsFileName, SearchOption.AllDirectories).Order(StringComparer.Ordinal))
             {
-                if (!withFix || JsonNode.Parse(File.ReadAllText(labels))?["afterFix"] is not null)
+                JsonNode? node = JsonNode.Parse(File.ReadAllText(labels));
+                if ((!withFix || node?["afterFix"] is not null) && (series is null || node?["series"]?["name"]?.GetValue<string>() == series))
                 {
                     data.Add(Path.GetFileName(Path.GetDirectoryName(labels)!));
                 }

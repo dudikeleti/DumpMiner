@@ -743,6 +743,15 @@ which handles keep an object alive. The kinds are `strong`, `pinned`,
 `async-pinned`, `weak-short`, `weak-long`, `dependent`, `ref-counted`,
 `sized-ref` and `weak-win-rt`.
 
+A handle is the address of one pointer-sized slot in the runtime's handle
+table, and the slot holds the address of the object, which the garbage
+collector rewrites when it moves the object. Each handle says where its slot
+lies (`slot`): its 64 KB segment, its number in the segment and its block of 64
+slots, the type byte the segment's header keeps for that block and where, the
+value the slot holds, and for a dependent handle the slot of the data block that
+holds the object it keeps alive. `segments` gives each segment's blocks by type.
+`GCHandle.ToIntPtr` of a pinned handle is its slot's address + 1.
+
 | Option | Meaning |
 |---|---|
 | `--kind <kind>` | List only handles of this kind; repeat it for several kinds. |
@@ -771,6 +780,20 @@ finalizer (`CriticalFinalizerObject`) after all others. Many queued objects mean
 finalizer thread falls behind or is blocked: `threads` shows what it is doing,
 and rules DM0005 (a blocked finalizer thread) and DM0103 (a finalizer backlog)
 report it.
+
+Each object says where the queue holds it: its part (`large-object-heap`,
+`generation2`, `generation1`, `generation0`, `ready-critical` or `ready`), its
+slot and, with server GC, its heap; and a queued one its place in the order the
+finalizer thread takes them (`order`, 1 for the next one). An object whose
+finalizer was suppressed after it was queued is taken in its turn and skipped.
+The order holds while the queue stays as it is: each object with a finalizer
+made after the dump, by any thread, moves the first object of each ready part to
+its end, where the thread takes it next, and a collection that finds more of
+them garbage moves those in at the start of the ready part. `queues` gives each
+heap's parts as they lie in memory, from one address to the next, with how
+many objects each holds. On .NET 5 and later, the lines generation 0, 1 and 2
+of SOS `finalizequeue` show the generation 1, generation 2 and large object
+heap parts, and leave the generation 0 part out; its ready line is right.
 
 | Option | Meaning |
 |---|---|

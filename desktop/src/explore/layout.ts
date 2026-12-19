@@ -142,3 +142,112 @@ export const maskText = (bit: number): string => `0x${(2 ** bit).toString(16).pa
 
 /** A number as 0x and two hexadecimal digits for each of its bytes. */
 export const hexBytes = (value: bigint, bytes: number): string => `0x${value.toString(16).padStart(bytes * 2, '0')}`;
+
+/** An array's dimensions as its bounds part holds them: the length of each, then the lower bound, its first index, of each. */
+export interface ArrayBounds {
+    readonly lengths: readonly number[];
+    readonly lowerBounds: readonly number[];
+}
+
+/** A 4-byte signed number from little-endian bytes. */
+const int32 = (bytes: readonly string[]): number => Number(BigInt.asIntN(32, littleEndian(bytes)));
+
+/**
+ * The lengths and lower bounds of an array's dimensions: from its bounds part, 4 bytes each (object.h, GetBoundsPtr and
+ * GetLowerBoundsPtr); one dimension from 0 for an array without one (T[]). Null when the map lacks the bounds' bytes.
+ */
+export function arrayBounds(layout: ObjectLayout): ArrayBounds | null {
+    const bounds = layout.parts.find((p) => p.kind === 'array-bounds');
+    if (bounds === undefined) {
+        const elements = layout.parts.find((p) => p.kind === 'elements');
+        return { lengths: [elements?.count ?? 0], lowerBounds: [0] };
+    }
+
+    const bytes = partBytes(layout, bounds);
+    const rank = bounds.count ?? 0;
+    if (bytes?.length !== rank * 8) {
+        return null;
+    }
+
+    const at = (i: number) => int32(bytes.slice(i * 4, i * 4 + 4));
+    return { lengths: Array.from({ length: rank }, (_, d) => at(d)), lowerBounds: Array.from({ length: rank }, (_, d) => at(rank + d)) };
+}
+
+/** The indexes of the element at a position in storage, as C# writes them: the last index changes fastest. */
+export function elementIndexes(position: number, bounds: ArrayBounds): number[] {
+    const indexes: number[] = [];
+    let rest = position;
+    for (let d = bounds.lengths.length - 1; d >= 0; d--) {
+        const length = Math.max(1, bounds.lengths[d] ?? 1);
+        indexes.unshift((bounds.lowerBounds[d] ?? 0) + (rest % length));
+        rest = Math.floor(rest / length);
+    }
+
+    return indexes;
+}
+
+/** An element's indexes in brackets, as dumparray prints them: [5][11]. */
+export const indexText = (indexes: readonly number[]): string => indexes.map((i) => `[${String(i)}]`).join('');
+
+/** The element, or the character, of a part a byte is in; 0 for any other part. */
+export function unitAt(part: LayoutPart, offset: number): number {
+    const size = part.kind === 'elements' ? elementSize(part) : part.kind === 'characters' ? 2 : 0;
+    return size === 0 ? 0 : Math.max(0, Math.min((part.count ?? 1) - 1, Math.floor((offset - part.offset) / size)));
+}
+
+/** The bytes of an element or a character of a part: from its offset, this many. */
+export function unitRange(part: LayoutPart, unit: number): { readonly start: number; readonly size: number } | null {
+    const size = part.kind === 'elements' ? elementSize(part) : part.kind === 'characters' ? 2 : 0;
+    return size === 0 ? null : { start: part.offset + unit * size, size };
+}
+
+/** What a UTF-16 code unit is to the code units around it. */
+export type CodeUnit =
+    | { readonly kind: 'single'; readonly codePoint: number }
+    | { readonly kind: 'high' | 'low'; readonly codePoint: number; readonly high: number; readonly low: number }
+    | { readonly kind: 'lone' };
+
+const isHigh = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdbff;
+const isLow = (unit: number): boolean => unit >= 0xdc00 && unit <= 0xdfff;
+
+/**
+ * The character a code unit is, or is half of: a code point from U+10000 up takes two, a high surrogate (D800–DBFF)
+ * then a low one (DC00–DFFF), and is 0x10000 + (high − 0xD800) × 0x400 + (low − 0xDC00). A surrogate without its other
+ * half is lone: a string can hold one, though it is not valid UTF-16. Undefined where a code unit is not known.
+ */
+export function codeUnit(units: readonly (number | undefined)[], index: number): CodeUnit {
+    const unit = units[index];
+    const before = units[index - 1];
+    const after = units[index + 1];
+    const pair = (high: number, low: number) => 0x10000 + (high - 0xd800) * 0x400 + (low - 0xdc00);
+    if (unit === undefined) {
+        return { kind: 'lone' };
+    }
+
+    if (isHigh(unit)) {
+        return after !== undefined && isLow(after) ? { kind: 'high', codePoint: pair(unit, after), high: unit, low: after } : { kind: 'lone' };
+    }
+
+    if (isLow(unit)) {
+        return before !== undefined && isHigh(before) ? { kind: 'low', codePoint: pair(before, unit), high: before, low: unit } : { kind: 'lone' };
+    }
+
+    return { kind: 'single', codePoint: unit };
+}
+
+/** A code point as Unicode writes it: U+ and at least four hexadecimal digits. */
+export const codePointText = (codePoint: number): string => `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
+
+/** How many code points a string's code units make: a surrogate pair is one. */
+export function codePoints(units: readonly number[]): number {
+    let points = 0;
+    for (let i = 0; i < units.length; i++) {
+        points++;
+        const next = units[i + 1];
+        if (isHigh(units[i] ?? 0) && next !== undefined && isLow(next)) {
+            i++;
+        }
+    }
+
+    return points;
+}

@@ -39,6 +39,12 @@ public sealed record HandleReport
     /// <summary>The handles that pass the filters, in the runtime's order; null when they were not read.</summary>
     public required HandleList? Handles { get; init; }
 
+    /// <summary>
+    /// The handle table segments that hold the handles of <see cref="Handles"/>, in address order, with the type of each
+    /// block as their headers store them; empty when the handles were not read or none was found in the table's memory.
+    /// </summary>
+    public required IReadOnlyList<HandleTableSegment> Segments { get; init; }
+
     /// <summary>Reads the GC handles of an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="options">Which handles to list.</param>
@@ -86,6 +92,12 @@ public sealed record GCHandleEntry
     /// For a reference-counted handle, which is strong while its count is above 0, the count; null for other handles.
     /// </summary>
     public required long? ReferenceCount { get; init; }
+
+    /// <summary>
+    /// Where the handle lies in the runtime's handle table, read from the table's memory; null when the dump lacks that
+    /// memory or it does not agree with what the runtime reports of the handle.
+    /// </summary>
+    public required HandleSlot? Slot { get; init; }
 }
 
 /// <summary>Kinds of GC handle. New kinds may be added; treat an unknown kind as opaque.</summary>
@@ -165,8 +177,10 @@ public sealed class HandleTable
     private readonly DumpSummary _dump;
     private readonly OutcomeReason? _reason;
     private readonly List<GCHandleEntry> _handles;
+    private readonly HandleTableMemory? _table;
 
-    private HandleTable(DumpSummary dump, OutcomeReason? reason, List<GCHandleEntry> handles) => (_dump, _reason, _handles) = (dump, reason, handles);
+    private HandleTable(DumpSummary dump, OutcomeReason? reason, List<GCHandleEntry> handles, HandleTableMemory? table) =>
+        (_dump, _reason, _handles, _table) = (dump, reason, handles, table);
 
     /// <summary>Reads the GC handles of an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
@@ -180,11 +194,12 @@ public sealed class HandleTable
         // A handle names its object by address only; without the heap the type of that address cannot be read.
         if (RetainedAnalysis.Shortfall(session) is { } shortfall)
         {
-            return new HandleTable(dump, shortfall, []);
+            return new HandleTable(dump, shortfall, [], null);
         }
 
         List<GCHandleEntry> handles = [];
-        foreach (ClrHandle handle in session.Runtime!.EnumerateHandles())
+        HandleTableMemory table = new(session.Runtime!.DataTarget.DataReader);
+        foreach (ClrHandle handle in session.Runtime.EnumerateHandles())
         {
             cancellationToken.ThrowIfCancellationRequested();
             GCHandleKind kind = KindOf(handle.HandleKind);
@@ -197,10 +212,11 @@ public sealed class HandleTable
                 TargetSize = target is null ? null : (long)handle.Object.Size,
                 Dependent = kind == GCHandleKind.Dependent ? ClrMapping.Reference(handle.Dependent) : null,
                 ReferenceCount = kind == GCHandleKind.RefCounted ? handle.ReferenceCount : null,
+                Slot = table.Slot(handle.Address, handle.HandleKind, handle.Object.Address, handle.Dependent.Address),
             });
         }
 
-        return new HandleTable(dump, null, handles);
+        return new HandleTable(dump, null, handles, table);
     }
 
     /// <summary>The report of these handles with <paramref name="options"/>.</summary>
@@ -213,6 +229,7 @@ public sealed class HandleTable
             (options.Kinds.Count == 0 || options.Kinds.Contains(h.Kind)) &&
             (options.Type is null || string.Equals(h.Target?.Type, options.Type, StringComparison.Ordinal)))];
         ListPage page = ListPage.Of(kept.Count, options.Skip, options.Top);
+        List<GCHandleEntry> listed = kept.GetRange(page.Skip, page.Count);
         return new HandleReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -221,7 +238,11 @@ public sealed class HandleTable
             Status = RetainedAnalysis.StatusOf(_dump, measured: read),
             ReasonCode = _reason,
             Kinds = [.. _handles.GroupBy(h => h.Kind).Select(g => new HandleKindCount(g.Key, g.Count())).OrderByDescending(k => k.Count).ThenBy(k => k.Kind)],
-            Handles = read ? new HandleList(page.Total, page.Skip, page.Truncated, kept.GetRange(page.Skip, page.Count)) : null,
+            Handles = read ? new HandleList(page.Total, page.Skip, page.Truncated, listed) : null,
+            Segments = _table is null ? [] : [.. listed
+                .Select(static h => h.Slot?.Segment).OfType<string>().Distinct(StringComparer.Ordinal)
+                .Select(static s => Hex.ParseAddress(s)).Order()
+                .Select(_table.Describe).OfType<HandleTableSegment>()],
         };
     }
 

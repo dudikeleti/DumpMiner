@@ -1,15 +1,16 @@
+import { useState } from 'react';
 import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { ExceptionListReport, FinalizerQueueReport, HandleReport, SegmentReport } from '../host/protocol';
 import { Sos } from '../report/Evidence';
-import { count, csharpNames, plural, type Names } from '../report/format';
+import { count, csharpNames, ordinal, plural, type Names } from '../report/format';
 import { MemberName, TypeName, useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { generationText, Pager, useSize } from './HeapParts';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
-import { codePlace, heapListPlace, type HeapList, type HeapPlace } from './places';
+import { codePlace, heapListPlace, memoryPlace, type HeapList, type HeapPlace } from './places';
 
 /** The heap's lists; `expert` ones, of the runtime's own structures, only in Expert view. */
 const LISTS: readonly { list: HeapList; name: string; expert?: true }[] = [
@@ -230,6 +231,11 @@ export function FinalizerList({ skip }: { skip: number }) {
                 it frees the object. An object with one is registered when it is made. Once the garbage collector finds it is garbage, it is ready: it stays in
                 memory, with everything it references, until the finalizer thread runs its finalizer.
             </p>
+            <p>
+                A ready object is f-reachable: nothing of the program references it any more, only the queue&apos;s slot, which the garbage collector counts as
+                a root. A collection after its finalizer has run frees it, unless the finalizer stored a reference to it somewhere, which brings it back to
+                life.
+            </p>
             <Answered answer={answer} query={query} doing="Reading the finalizer queue">
                 {(report) => <FinalizerTable report={report} />}
             </Answered>
@@ -244,6 +250,80 @@ export const finalizerVerdict = (ready: number, registered: number): string =>
         ? `Nothing waits for the finalizer thread: no object is ready. ${plural(registered, 'object')} ${registered === 1 ? 'is' : 'are'} registered, which is normal, not a backlog.`
         : `${plural(ready, 'object')} ${ready === 1 ? 'waits' : 'wait'} for the finalizer thread, with everything ${ready === 1 ? 'it references' : 'they reference'}; ${count(registered)} more ${registered === 1 ? 'is' : 'are'} registered.`;
 
+type QueuedObject = NonNullable<FinalizerQueueReport['objects']>['items'][number];
+type QueueLayout = FinalizerQueueReport['queues'][number];
+type QueuePart = QueueLayout['parts'][number]['part'];
+
+/** What an object in the queue waits for, and what will happen to it. */
+export function queuedState(item: Pick<QueuedObject, 'ready' | 'part' | 'finalizerSuppressed'>, expert: boolean): string {
+    if (item.ready) {
+        const critical = item.part === 'ready-critical' ? ', critical finalizer' : '';
+        return item.finalizerSuppressed
+            ? `ready${critical}; finalizer suppressed after it was queued, so the finalizer thread will skip it`
+            : `ready${critical}`;
+    }
+
+    const part = expert ? `, in the ${PART_WORDS[item.part].toLowerCase()} part` : '';
+    return item.finalizerSuppressed ? `registered${part}; finalizer suppressed, so it will be freed without running it` : `registered${part}`;
+}
+
+/** A ready object's place in the order the finalizer thread takes ready objects in, and whether it then skips it. */
+function takenText(item: Pick<QueuedObject, 'order' | 'finalizerSuppressed'>): string {
+    if (item.order === null) {
+        return '';
+    }
+
+    return item.finalizerSuppressed ? `${ordinal(item.order)}, skipped` : ordinal(item.order);
+}
+
+/** Each part of a finalization queue, as the diagram names it. */
+const PART_WORDS: Readonly<Record<QueuePart, string>> = {
+    'large-object-heap': 'Large object heap',
+    generation2: 'Generation 2',
+    generation1: 'Generation 1',
+    generation0: 'Generation 0',
+    'ready-critical': 'Ready, critical',
+    ready: 'Ready',
+};
+
+/**
+ * A heap's finalization queue as it lies in memory: one array of slots, a part for each generation's registered objects,
+ * then the ready ones, those with a critical finalizer first. A collection moves a slot from part to part; the finalizer
+ * thread takes from the end.
+ */
+function QueueParts({ queue, heaps }: { queue: QueueLayout; heaps: number }) {
+    const expert = useExpert();
+    const registered = queue.parts.filter((p) => !p.part.startsWith('ready'));
+    const ready = queue.parts.filter((p) => p.part.startsWith('ready'));
+    return (
+        <figure className="queue-parts" aria-labelledby={`queue-${String(queue.heap)}`}>
+            <figcaption id={`queue-${String(queue.heap)}`}>
+                {heaps > 1 ? `Heap ${String(queue.heap)}’s queue` : 'The queue'}, as it lies in memory: one array of slots, each holding an object’s address, in
+                parts. A collection that finds a registered object garbage moves its slot into a ready part; the finalizer thread takes ready slots from the
+                end.
+            </figcaption>
+            <ol className="queue-strip">
+                {[...registered, ...ready].map((part) => (
+                    <li key={part.part} className={`queue-part ${part.part.startsWith('ready') ? 'ready' : 'registered'}${part.count === 0 ? ' empty' : ''}`}>
+                        <span className="queue-part-name">{PART_WORDS[part.part]}</span>
+                        <span className="queue-part-count">{plural(part.count, 'object')}</span>
+                        {expert && (
+                            <span className="queue-part-range mono small">{part.count === 0 ? `at ${part.start}` : `[${part.start}, ${part.end})`}</span>
+                        )}
+                    </li>
+                ))}
+            </ol>
+            {expert && (
+                <p className="small mute">
+                    On .NET 5 and later, the lines generation 0, 1 and 2 of SOS finalizequeue show the generation 1, generation 2 and large object heap parts
+                    and leave out the generation 0 part: it reads the queue as it was before the pinned object heap added a part. Its Ready for finalization
+                    line is right.
+                </p>
+            )}
+        </figure>
+    );
+}
+
 function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
     const expert = useExpert();
     const turn = useTurn((skip) => ({ kind: 'finalizer', skip }));
@@ -251,6 +331,7 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
     const { objects } = report;
     // The page asks for every object, ready ones first; on one page of several, "the last ready one" must say which.
     const lastReady = objects !== null && objects.total > objects.items.length ? `, object ${count(report.ready)} of this list,` : '';
+    const skips = objects?.items.some((item) => item.ready && item.finalizerSuppressed) === true;
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -298,6 +379,9 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                     </table>
                 </div>
             )}
+            {report.queues.map((queue) => (
+                <QueueParts key={queue.heap} queue={queue} heaps={report.queues.length} />
+            ))}
             {objects !== null && objects.items.length > 0 && (
                 <div className="table-wrap">
                     <table className="changes explore-table finalizer-objects">
@@ -316,6 +400,12 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                                 </th>
                                 <th scope="col">Where on the heap</th>
                                 <th scope="col">State</th>
+                                {report.ready > 0 && (
+                                    <th scope="col" className="num">
+                                        Taken
+                                    </th>
+                                )}
+                                {expert && <th scope="col">Slot</th>}
                             </tr>
                         </thead>
                         <tbody>
@@ -329,7 +419,16 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                                     </th>
                                     <td className="num">{size(item.size)}</td>
                                     <td>{generationText(item.generation)}</td>
-                                    <td>{item.ready ? 'ready' : 'registered'}</td>
+                                    <td>{queuedState(item, expert)}</td>
+                                    {report.ready > 0 && <td className="num">{takenText(item)}</td>}
+                                    {expert && (
+                                        <td className="mono small">
+                                            <PlaceLink to={memoryPlace(item.slot, 'pointers')} mono>
+                                                {item.slot}
+                                            </PlaceLink>
+                                            {report.queues.length > 1 && <span className="mute">, heap {String(item.heap)}</span>}
+                                        </td>
+                                    )}
                                 </tr>
                             ))}
                         </tbody>
@@ -340,8 +439,15 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
             {objects !== null && objects.items.length > 0 && report.ready > 0 && (
                 <p className="small mute">
                     {expert
-                        ? 'The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others.'
-                        : `The finalizer thread works backwards from the last ready one${lastReady} and leaves objects with a critical finalizer, such as SafeHandles, for last.`}
+                        ? 'The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others: Taken is the place each has in that order (CFinalize::GetNextFinalizableObject).'
+                        : `The finalizer thread works backwards from the last ready one${lastReady} and leaves objects with a critical finalizer, such as SafeHandles, for last: Taken is the place each has in that order.`}{' '}
+                    {skips &&
+                        (expert
+                            ? 'One whose header has BIT_SBLK_FINALIZER_RUN set, by GC.SuppressFinalize, is taken, the bit cleared, and skipped. '
+                            : 'One whose finalizer was suppressed is taken and skipped, not run. ')}
+                    {expert
+                        ? 'The order holds while the queue stays as dumped: registering an object for finalization, as every allocation of one with a finalizer and GC.ReRegisterForFinalize do, moves the first entry of each ready part to its end, where the thread takes it next (CFinalize::RegisterForFinalization); a collection that finds more of them garbage moves those in at the start of the ready part.'
+                        : 'The order holds only while the queue stays as it is: each new object with a finalizer, made by any thread, moves the first ready object to the end, so the thread takes it next; and a collection that finds more such garbage moves it in at the start, which shifts the others.'}
                 </p>
             )}
             {objects !== null && objects.total > objects.items.length && (
@@ -400,10 +506,235 @@ export function HandlesList({ skip }: { skip: number }) {
     );
 }
 
+type ListedHandle = NonNullable<HandleReport['handles']>['items'][number];
+type HandleSlot = NonNullable<ListedHandle['slot']>;
+type HandleSegment = HandleReport['segments'][number];
+
+/** A segment of the handle table: 64 KB, a 4 KB header, then the slots. */
+const SEGMENT_SIZE = 0x10000;
+const SEGMENT_HEADER = 0x1000;
+const HANDLES_PER_BLOCK = 64;
+
+/** What the header of a segment calls each type of block (HNDTYPE_ in gcinterface.h): a letter for the strip, words, the runtime's name. */
+const BLOCK_TYPES: Readonly<Record<number, { letter: string; words: string; runtime: string }>> = {
+    0: { letter: 'W', words: 'weak', runtime: 'HNDTYPE_WEAK_SHORT' },
+    1: { letter: 'L', words: 'weak, tracking resurrection', runtime: 'HNDTYPE_WEAK_LONG' },
+    2: { letter: 'S', words: 'strong', runtime: 'HNDTYPE_STRONG' },
+    3: { letter: 'P', words: 'pinned', runtime: 'HNDTYPE_PINNED' },
+    4: { letter: 'V', words: 'variable', runtime: 'HNDTYPE_VARIABLE' },
+    5: { letter: 'C', words: 'reference-counted', runtime: 'HNDTYPE_REFCOUNTED' },
+    6: { letter: 'D', words: 'dependent', runtime: 'HNDTYPE_DEPENDENT' },
+    7: { letter: 'A', words: 'async pinned', runtime: 'HNDTYPE_ASYNCPINNED' },
+    8: { letter: 'Z', words: 'sized', runtime: 'HNDTYPE_SIZEDREF' },
+    9: { letter: 'N', words: 'weak native COM or WinRT', runtime: 'HNDTYPE_WEAK_NATIVE_COM' },
+    10: { letter: 'I', words: 'weak interior pointer', runtime: 'HNDTYPE_WEAK_INTERIOR_POINTER' },
+};
+
+/** A block no handle uses yet (TYPE_INVALID in handletablepriv.h). */
+const UNUSED_BLOCK = 255;
+
+/** What a block of a segment is: a type of handle, a data block for another block's handles, or unused. */
+function blockKind(segment: HandleSegment, block: number): { letter: string; words: string; runtime: string } {
+    const type = segment.blockTypes[block] ?? UNUSED_BLOCK;
+    if (type === UNUSED_BLOCK) {
+        return { letter: '·', words: 'unused', runtime: 'TYPE_INVALID' };
+    }
+
+    if (segment.dataBlocks.includes(block)) {
+        return { letter: 'd', words: 'data of another block', runtime: 'HNDTYPE_INTERNAL_DATABLOCK' };
+    }
+
+    return BLOCK_TYPES[type] ?? { letter: '?', words: `type ${String(type)}`, runtime: '' };
+}
+
+/** An address plus an offset, as 0x and hexadecimal digits. */
+const plus = (address: string, offset: number): string => `0x${(BigInt(address) + BigInt(offset)).toString(16)}`;
+
+/**
+ * Where a handle lies in the runtime's handle table: a slot, a pointer's size, in a 64 KB segment whose 4 KB header keeps
+ * a byte for each block of 64 slots saying which type of handle the block holds (handletablepriv.h). The address a
+ * GCHandle holds is the slot's address; the slot holds the object's address.
+ */
+function HandleSlotView({ handle, slot, segment }: { handle: ListedHandle; slot: HandleSlot; segment: HandleSegment | null }) {
+    const expert = useExpert();
+    const pointer = segment === null ? 8 : (SEGMENT_SIZE - SEGMENT_HEADER) / (segment.blockTypes.length * HANDLES_PER_BLOCK);
+    const slots = (SEGMENT_SIZE - SEGMENT_HEADER) / pointer;
+    const offset = Number(BigInt(handle.address) - BigInt(slot.segment));
+    const kind = BLOCK_TYPES[slot.blockType];
+    const empty = BigInt(slot.value) === 0n;
+    return (
+        <section className="handle-slot" aria-labelledby="handle-slot">
+            <h3 id="handle-slot">
+                Handle <span className="mono">{handle.address}</span> in the handle table
+            </h3>
+            <p>
+                A GC handle is one slot, {plural(pointer, 'byte')}, in the runtime’s handle table: the address a <span className="mono">GCHandle</span> holds is
+                the slot’s address, and the slot holds the address of the object. The garbage collector reads every slot as it marks, and writes the new address
+                into the slot when it moves the object, so the handle stays where it is.
+                {handle.kind === 'pinned' && (
+                    <>
+                        {' '}
+                        <span className="mono">GCHandle.ToIntPtr</span> of a pinned handle gives this address + 1: .NET sets its lowest bit to note that the
+                        handle is pinned.
+                    </>
+                )}
+            </p>
+            <dl className="facts">
+                <dt>Segment</dt>
+                <dd>
+                    <span className="mono">{slot.segment}</span>, 64 KB: a 4 KB header, then {count(slots)} slots in{' '}
+                    {plural(slots / HANDLES_PER_BLOCK, 'block')} of {HANDLES_PER_BLOCK}
+                </dd>
+                <dt>Slot</dt>
+                <dd>
+                    number {count(slot.index)} of the segment, in block {count(slot.block)}
+                    {expert && (
+                        <span className="small mute">
+                            {' '}
+                            ({offsetText(offset)} − 0x1000) / {pointer} = {count(slot.index)}; {count(slot.index)} / {HANDLES_PER_BLOCK} = {count(slot.block)}
+                        </span>
+                    )}
+                </dd>
+                <dt>The slot holds</dt>
+                <dd>
+                    {expert ? (
+                        <PlaceLink to={memoryPlace(handle.address, 'pointers')} mono>
+                            {slot.value}
+                        </PlaceLink>
+                    ) : (
+                        <span className="mono">{slot.value}</span>
+                    )}
+                    {empty ? (
+                        <>: no object. The garbage collector wrote 0 when it collected the object; the handle stays until the program frees it.</>
+                    ) : (
+                        handle.target !== null && (
+                            <>
+                                , the address of{' '}
+                                <ObjectLink address={handle.target.address}>
+                                    <TypeName type={handle.target.type} />
+                                </ObjectLink>
+                            </>
+                        )
+                    )}
+                </dd>
+                <dt>Its block holds</dt>
+                <dd>
+                    {kind === undefined ? `handles of type ${String(slot.blockType)}` : `${kind.words} handles`}: the header keeps one byte for each block, its
+                    type, and every slot of a block is of that type
+                    {expert && (
+                        <span className="small mute">
+                            {' '}
+                            (byte {String(slot.blockType)}
+                            {kind !== undefined && (
+                                <>
+                                    , <span className="mono">{kind.runtime}</span>
+                                </>
+                            )}
+                            , at{' '}
+                            <PlaceLink to={memoryPlace(slot.blockTypeAddress, 'bytes')} mono>
+                                {slot.blockTypeAddress}
+                            </PlaceLink>
+                            )
+                        </span>
+                    )}
+                </dd>
+                {slot.dataBlock !== null && slot.dataSlot !== null && (
+                    <>
+                        <dt>Its data</dt>
+                        <dd>
+                            block {count(slot.dataBlock)}, slot{' '}
+                            {expert ? (
+                                <PlaceLink to={memoryPlace(slot.dataSlot, 'pointers')} mono>
+                                    {slot.dataSlot}
+                                </PlaceLink>
+                            ) : (
+                                <span className="mono">{slot.dataSlot}</span>
+                            )}
+                            : the handles of a block that keep data of their own keep it in a block the header names, each at its own number there
+                            {handle.kind === 'dependent' && handle.dependent !== null && (
+                                <>
+                                    : it holds the second object,{' '}
+                                    <ObjectLink address={handle.dependent.address}>
+                                        <TypeName type={handle.dependent.type} />
+                                    </ObjectLink>
+                                    , which the handle keeps alive while its first one lives
+                                </>
+                            )}
+                            .
+                        </dd>
+                    </>
+                )}
+            </dl>
+            {segment !== null && <SegmentBlocks segment={segment} slot={slot} />}
+        </section>
+    );
+}
+
+/** An offset in a segment, as 0x and hexadecimal digits. */
+const offsetText = (offset: number): string => `0x${offset.toString(16)}`;
+
+/** The blocks of a segment as its header types them, a letter each, the chosen handle's block outlined. */
+function SegmentBlocks({ segment, slot }: { segment: HandleSegment; slot: HandleSlot }) {
+    const expert = useExpert();
+    const kinds = segment.blockTypes.map((_, block) => blockKind(segment, block));
+    const first = new Map<string, number>();
+    kinds.forEach((kind, block) => {
+        if (!first.has(kind.letter)) {
+            first.set(kind.letter, block);
+        }
+    });
+    // In the expert view each block shows its byte as the header stores it, in hexadecimal.
+    const mark = (block: number): string =>
+        expert ? (segment.blockTypes[block] ?? UNUSED_BLOCK).toString(16).padStart(2, '0') : (kinds[block]?.letter ?? '?');
+    const tally = [...first.keys()]
+        .map((letter) => `${plural(kinds.filter((k) => k.letter === letter).length, 'block')} ${kinds[first.get(letter) ?? 0]?.words ?? ''}`)
+        .join(', ');
+    return (
+        <figure className="handle-blocks">
+            <figcaption>
+                The segment’s {count(kinds.length)} blocks, as its header types them: {tally}. The handle’s block, {count(slot.block)}, is outlined.
+                {expert && (
+                    <>
+                        {' '}
+                        The type bytes start at <span className="mono">{plus(slot.blockTypeAddress, -slot.block)}</span>, after the header’s arrays of
+                        generations, allocations and free masks (handletablepriv.h).
+                    </>
+                )}
+            </figcaption>
+            <div className="handle-block-grid" aria-hidden="true">
+                {kinds.map((kind, block) => (
+                    <span
+                        key={block}
+                        className={`handle-block${block === slot.block ? ' chosen' : ''}${kind.letter === '·' ? ' unused' : ''}`}
+                        title={`Block ${String(block)}: ${kind.words}`}
+                    >
+                        {mark(block)}
+                    </span>
+                ))}
+            </div>
+            <ul className="handle-block-legend plain small">
+                {[...first.entries()].map(([letter, block]) => (
+                    <li key={letter}>
+                        <span className={`handle-block${letter === '·' ? ' unused' : ''}`} aria-hidden="true">
+                            {mark(block)}
+                        </span>{' '}
+                        {kinds[block]?.words}
+                        {expert && kinds[block]?.runtime !== '' && <span className="mute mono"> {kinds[block]?.runtime}</span>}
+                    </li>
+                ))}
+            </ul>
+        </figure>
+    );
+}
+
 function HandleTable({ report }: { report: HandleReport }) {
     const expert = useExpert();
     const turn = useTurn((skip) => ({ kind: 'handles', skip }));
     const { handles } = report;
+    // The handle whose slot the table below shows: the first one read from the table's memory until another is chosen.
+    const [chosen, setChosen] = useState<string | null>(null);
+    const placed = handles?.items.filter((h) => h.slot !== null) ?? [];
+    const shown = placed.find((h) => h.address === chosen) ?? placed[0] ?? null;
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -453,9 +784,20 @@ function HandleTable({ report }: { report: HandleReport }) {
                         </thead>
                         <tbody>
                             {handles.items.map((item) => (
-                                <tr key={item.address}>
+                                <tr key={item.address} className={item === shown ? 'chosen' : undefined}>
                                     <th scope="row" className="mono">
-                                        {item.address}
+                                        {item.slot === null ? (
+                                            item.address
+                                        ) : (
+                                            <Button
+                                                className="react-aria-Button link mono"
+                                                aria-pressed={item === shown}
+                                                aria-label={`${item.address}: show where it lies in the handle table`}
+                                                onPress={() => setChosen(item.address)}
+                                            >
+                                                {item.address}
+                                            </Button>
+                                        )}
                                     </th>
                                     <td>
                                         <KindName kind={item.kind} expert={expert} />
@@ -490,6 +832,9 @@ function HandleTable({ report }: { report: HandleReport }) {
             )}
             {handles !== null && handles.total > handles.items.length && (
                 <Pager first={handles.skip} shown={handles.items.length} total={handles.total} noun="handles" hasNext={handles.truncated} onTurn={turn} />
+            )}
+            {shown?.slot != null && (
+                <HandleSlotView handle={shown} slot={shown.slot} segment={report.segments.find((s) => s.address === shown.slot?.segment) ?? null} />
             )}
         </>
     );

@@ -23,9 +23,29 @@ and this project adheres to
   3.1, what the runtime noted of its characters (`header.stringChars`).
   `sync-blocks` lists the threads in `Monitor.Wait` on each object and its hash
   code.
+- The memory layout explains arrays and strings byte by byte: an array's length
+  and the 4 bytes after it, and for an array of several dimensions or a `T[*]`
+  each dimension's length, lower bound and indexes, with the formula that puts
+  an element in storage; each element or UTF-16 code unit can be chosen or
+  stepped through, with its indexes, bytes and value, a struct element's fields
+  and a surrogate pair's character. `object` reports the size the heap rounds an
+  object up to (`layout.alignedSize`).
+- `handles` reports where each handle's slot lies in the handle table
+  (`slot`: segment, slot number, block, the block's type byte, and the data
+  block of a dependent handle) and each segment's blocks by type (`segments`).
+  The desktop app shows a handle's slot and its segment's blocks.
+- `finalizer` reports where the queue holds each object (`part`, `slot`,
+  `heap`), each queued object's place in the order the finalizer thread takes
+  them (`order`), and each heap's queue as its parts lie in memory (`queues`).
+  The desktop app draws the parts, says why a ready object is f-reachable and
+  gives each its place in that order.
 
 ### Fixed
 
+- The memory layout of a one-dimensional array whose index starts at another
+  number than 0 (`T[*]`, made by `Array.CreateInstance` with lower bounds)
+  showed the length and lower bound it keeps after the array's length as
+  padding.
 - The threads in `Monitor.Wait` on an object: the runtime's data access
   library, which SOS reads, counts 1,000 whenever one waits up to .NET 10 and 0
   on .NET 11. DumpMiner now reads the sync block's own list, and on 64-bit .NET 8

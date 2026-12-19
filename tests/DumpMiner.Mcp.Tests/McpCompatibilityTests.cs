@@ -545,6 +545,7 @@ public sealed class McpCompatibilityTests
                     Layout = redactor.Layout(new ObjectLayout
                     {
                         PointerSize = 8,
+                        AlignedSize = 48,
                         Boxed = false,
                         HeaderWord = HeaderWordLayout.Wide,
                         Parts =
@@ -559,6 +560,7 @@ public sealed class McpCompatibilityTests
                             new LayoutPart(32, 8, LayoutPartKind.Field, "Created._dateData", null),
                         ],
                         Bytes = "000000008c7a1c0da071203a3a7f000018d3012c3a7f00000000000000000000020000000000000000d0b988693dda48",
+                        Element = null,
                     }),
                     Redactions = redactor.Redactions,
                     Next = [],

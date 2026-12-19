@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Analysis;
 
@@ -59,6 +60,47 @@ public sealed class ObjectLayoutTests
             [(8L, 16L, LayoutPartKind.UnlistedStruct), (24, 8, LayoutPartKind.Field), (32, 8, LayoutPartKind.UnlistedStruct)],
             parts.Skip(3).Select(p => (p.Offset, p.Size, p.Kind)));
     }
+
+    // ArrayBase in object.h: the length takes a pointer-sized slot; a multidimensional array, and a one-dimensional one
+    // whose lower bound may be other than 0 (T[*]), then keeps a 32-bit length per dimension and a 32-bit lower bound
+    // per dimension. A .NET 11 probe's Int64[*] has its elements at +24 and its int[2,3] at +32.
+    [Theory]
+    [InlineData(true, 1, 8, 24, 24L)]
+    [InlineData(true, 2, 8, 32, 32L)]
+    [InlineData(true, 3, 8, 40, 40L)]
+    [InlineData(true, 2, 4, 24, 24L)]
+    [InlineData(false, 1, 8, 16, 16L)]
+    public void An_array_with_bounds_keeps_a_length_and_a_lower_bound_per_dimension(bool hasBounds, int rank, int pointerSize, long start, long next)
+    {
+        List<LayoutPart> parts = [];
+
+        Assert.Equal(next, ObjectLayouts.Bounds(parts, hasBounds, rank, pointerSize, start));
+        Assert.Equal(
+            hasBounds ? [(2L * pointerSize, 8L * rank, LayoutPartKind.ArrayBounds, (int?)rank)] : [],
+            parts.Select(p => (p.Offset, p.Size, p.Kind, p.Count)));
+    }
+
+    // Bounds that would run past where the runtime says the elements start are not shown as bounds.
+    [Fact]
+    public void Bounds_that_overrun_the_elements_are_left_out()
+    {
+        List<LayoutPart> parts = [];
+
+        Assert.Equal(16, ObjectLayouts.Bounds(parts, hasBounds: true, rank: 2, pointer: 8, start: 24));
+        Assert.Empty(parts);
+    }
+
+    // gcpriv.h: Align rounds a small object to DATA_ALIGNMENT, a pointer's size, and a large or pinned one to 8 bytes
+    // (ALIGNCONST_LARGE), on 32-bit too. byte[5] is 29 bytes on 64-bit and takes 32.
+    [Theory]
+    [InlineData(8, GCSegmentKind.Generation0, 29, 32)]
+    [InlineData(8, GCSegmentKind.Generation2, 24, 24)]
+    [InlineData(4, GCSegmentKind.Ephemeral, 26, 28)]
+    [InlineData(4, GCSegmentKind.Large, 26, 32)]
+    [InlineData(4, GCSegmentKind.Pinned, 85_013, 85_016)]
+    [InlineData(4, null, 13, 16)]
+    public void The_heap_rounds_an_objects_size_to_its_alignment(int pointerSize, GCSegmentKind? kind, long size, long aligned) =>
+        Assert.Equal(aligned, ObjectLayouts.Aligned(size, ObjectLayouts.Alignment(pointerSize, kind)));
 
     private static ObjectField Field(string name, int offset) => new()
     {

@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { ObjectLayout } from '../host/protocol';
 import {
+    arrayBounds,
     binary,
     bitOf,
+    codePoints,
+    codePointText,
+    codeUnit,
+    elementIndexes,
+    indexText,
+    unitAt,
+    unitRange,
     elementSize,
     headerBits,
     hexBytes,
@@ -29,6 +37,8 @@ const thinLocked: ObjectLayout = {
         { offset: 12, size: 4, kind: 'padding', field: null, count: null },
     ],
     bytes: '00000000040002006881fca81b7f00000200000000000000',
+    element: null,
+    alignedSize: 24,
 };
 
 /** An int[3] {1, 22, 3}: its length, 4 unused bytes, then its elements; 36 bytes, which no padding rounds up. */
@@ -45,6 +55,8 @@ const ints: ObjectLayout = {
         { offset: 16, size: 12, kind: 'elements', field: null, count: 3 },
     ],
     bytes: '0000000000000000a00afca81b7f00000300000000000000010000001600000003000000',
+    element: null,
+    alignedSize: 40,
 };
 
 /** A layout's part by its index, which the test knows it has. */
@@ -173,5 +185,77 @@ describe("the header word's bits, as each runtime lays them out (syncblk.h)", ()
                 }
             }
         }
+    });
+});
+
+/** An int[2, 3] whose indexes start at 5 and 10, as a .NET 11 dump holds it: lengths then lower bounds, then 0, 1, 2, 10, 11, 12. */
+const grid: ObjectLayout = {
+    pointerSize: 8,
+    boxed: false,
+    headerWord: 'wide',
+    parts: [
+        { offset: -8, size: 4, kind: 'header-padding', field: null, count: null },
+        { offset: -4, size: 4, kind: 'header-word', field: null, count: null },
+        { offset: 0, size: 8, kind: 'method-table', field: null, count: null },
+        { offset: 8, size: 4, kind: 'array-length', field: null, count: null },
+        { offset: 12, size: 4, kind: 'padding', field: null, count: null },
+        { offset: 16, size: 16, kind: 'array-bounds', field: null, count: 2 },
+        { offset: 32, size: 24, kind: 'elements', field: null, count: 6 },
+    ],
+    bytes:
+        '0000000000000000' +
+        '606eec524b7f0000' +
+        '0600000000000000' +
+        '02000000030000000500000' +
+        '00a000000' +
+        '00000000010000000200000' +
+        '00a0000000b0000000c000000',
+    element: null,
+    alignedSize: 64,
+};
+
+describe("an array's dimensions and elements", () => {
+    it('reads the lengths, then the lower bounds, of each dimension', () => {
+        expect(arrayBounds(grid)).toEqual({ lengths: [2, 3], lowerBounds: [5, 10] });
+    });
+
+    it('gives an array without bounds one dimension from 0', () => {
+        expect(arrayBounds(ints)).toEqual({ lengths: [3], lowerBounds: [0] });
+    });
+
+    it('finds the indexes of an element in storage, the last changing fastest', () => {
+        const bounds = { lengths: [2, 3], lowerBounds: [5, 10] };
+        expect([0, 1, 2, 3, 4, 5].map((i) => indexText(elementIndexes(i, bounds)))).toEqual(['[5][10]', '[5][11]', '[5][12]', '[6][10]', '[6][11]', '[6][12]']);
+        expect(indexText(elementIndexes(3, { lengths: [2, 2, 2], lowerBounds: [0, 0, 0] }))).toEqual('[0][1][1]');
+        expect(indexText(elementIndexes(2, { lengths: [4], lowerBounds: [7] }))).toEqual('[9]');
+    });
+
+    it('finds the element a byte is in, and the bytes of an element', () => {
+        const elements = partOf(grid, 6);
+        expect([32, 35, 36, 55].map((offset) => unitAt(elements, offset))).toEqual([0, 0, 1, 5]);
+        expect(unitRange(elements, 4)).toEqual({ start: 48, size: 4 });
+        expect(unitRange(partOf(grid, 3), 0)).toBeNull();
+    });
+});
+
+describe("a string's code units", () => {
+    // "a😀b": U+1F600 takes a surrogate pair.
+    const units = [0x61, 0xd83d, 0xde00, 0x62];
+
+    it('pairs a high surrogate with the low one after it', () => {
+        expect(codeUnit(units, 1)).toEqual({ kind: 'high', codePoint: 0x1f600, high: 0xd83d, low: 0xde00 });
+        expect(codeUnit(units, 2)).toEqual({ kind: 'low', codePoint: 0x1f600, high: 0xd83d, low: 0xde00 });
+        expect(codeUnit(units, 0)).toEqual({ kind: 'single', codePoint: 0x61 });
+    });
+
+    it('calls a surrogate without its other half lone', () => {
+        expect(codeUnit([0xd83d, 0x62], 0)).toEqual({ kind: 'lone' });
+        expect(codeUnit([0x61, 0xde00], 1)).toEqual({ kind: 'lone' });
+    });
+
+    it('counts a surrogate pair as one character', () => {
+        expect(codePoints(units)).toBe(3);
+        expect(codePointText(0x61)).toBe('U+0061');
+        expect(codePointText(0x1f600)).toBe('U+1F600');
     });
 });

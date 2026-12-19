@@ -59,6 +59,7 @@ internal static class SeriesCatalog
         new SingletonCacheGrowthSeries(),
         new BoundedCacheWarmupSeries(),
         new SteadyStateSeries(),
+        new FinalizerOrderSeries(),
         new AllocationChurnSeries(),
     ];
 

@@ -826,6 +826,30 @@ table.changes.layout-bits {
     margin-block: 0 0.25rem;
 }
 
+/* One element or character of the part described, with the previous and the next a press away. */
+.layout-unit {
+    margin-block-start: 0.75rem;
+    padding-block-start: 0.5rem;
+    border-block-start: 1px solid var(--rule);
+}
+
+.layout-stepper {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+}
+
+.layout-stepper h5 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+/* The dimensions of an array as wide as what they hold. */
+table.changes.layout-dimensions {
+    inline-size: auto;
+}
+
 /*
  * The header word's 32 bits on one line, highest first: each run of bits apart from the next, its bits in fours as the
  * table groups them, closer than the table's.
@@ -888,4 +912,112 @@ table.changes.layout-bits {
         outline: 1px solid CanvasText;
         outline-offset: -1px;
     }
+}
+
+/* A heap's finalization queue: its parts in address order, the ready ones last, where the finalizer thread takes from. */
+.queue-parts {
+    margin: 0.75rem 0 1rem;
+}
+
+.queue-parts figcaption {
+    max-inline-size: 72ch;
+}
+
+.queue-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    margin-block: 0.5rem 0.25rem;
+    padding: 0;
+    list-style: none;
+}
+
+.queue-part {
+    display: grid;
+    gap: 0.1rem;
+    min-inline-size: 7.5rem;
+    padding: 0.35rem 0.6rem;
+    border: 1px solid var(--edge);
+    background: var(--layout-value);
+}
+
+.queue-part.ready {
+    background: var(--layout-runtime);
+}
+
+.queue-part.empty {
+    background: var(--surface-page);
+    color: var(--text-quiet);
+}
+
+/* The end the finalizer thread takes from: the last part's far edge, in ink. */
+.queue-part:last-child {
+    box-shadow: inset -3px 0 0 0 var(--text);
+}
+
+.queue-part-name {
+    font-weight: var(--weight-strong);
+}
+
+/* Ink, not quiet: the quiet tone is too light on the ready parts' fill. A range stays on one line. */
+.queue-part-range {
+    color: var(--text);
+    white-space: nowrap;
+}
+
+/* A handle's slot in the handle table, and the blocks of its segment. */
+.handle-slot {
+    margin-block-start: 1rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--surface-raised);
+}
+
+.handle-slot h3 {
+    margin-block: 0 0.5rem;
+}
+
+.handle-blocks figcaption {
+    max-inline-size: 72ch;
+}
+
+.handle-block-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(1.75rem, 1fr));
+    gap: 2px;
+    max-inline-size: 48rem;
+    margin-block: 0.5rem;
+}
+
+.handle-block {
+    display: inline-block;
+    min-inline-size: 1.75rem;
+    padding-block: 0.15rem;
+    border: 1px solid var(--edge);
+    background: var(--layout-value);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    text-align: center;
+}
+
+.handle-block.unused {
+    background: var(--surface-page);
+    color: var(--text-quiet);
+}
+
+.handle-block.chosen {
+    outline: 2px solid var(--text);
+    outline-offset: 1px;
+    font-weight: var(--weight-strong);
+}
+
+.handle-block-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+}
+
+table.explore-table.handles tr.chosen > th {
+    box-shadow: inset 3px 0 0 0 var(--text);
 }

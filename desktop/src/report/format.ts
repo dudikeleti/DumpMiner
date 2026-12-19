@@ -6,6 +6,13 @@ export const count = (value: number): string => integer.format(value);
 
 export const plural = (value: number, one: string, many = `${one}s`): string => `${count(value)} ${value === 1 ? one : many}`;
 
+/** A place in an order: 1st, 2nd, 3rd, 4th, 11th, 21st. */
+export function ordinal(n: number): string {
+    const tens = n % 100;
+    const suffix = tens >= 11 && tens <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+    return `${count(n)}${suffix}`;
+}
+
 // Joins a number and its unit, so that a line never ends with a number whose unit starts the next: 91.0 MiB, 45 s.
 export const NBSP = '\u00a0';
 
