@@ -948,6 +948,7 @@ test.describe('the explorer', () => {
 
         await expect(heap.getByRole('row').filter({ hasText: 'finalizer suppressed after it was queued' })).toHaveCount(1);
         await expect(heap).toContainText('One whose finalizer was suppressed is taken and skipped, not run.');
+        await expect(heap).toContainText('each new object with a finalizer, made by any thread, moves the first ready object to the end');
         await expectReadsWell(page, 'the parts of the finalization queue and the order of its ready objects');
         await page.getByRole('button', { name: 'Expert view' }).click();
         await expect(heap).toContainText(

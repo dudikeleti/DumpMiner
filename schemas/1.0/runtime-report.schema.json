@@ -1847,10 +1847,6 @@
                       {
                         "const": "terminator",
                         "description": "The null character the runtime keeps after a string's characters."
-                      },
-                      {
-                        "const": "element-type",
-                        "description": "A pointer in front of an array's elements that holds the method table of its element type, as .NET Framework keeps in an array of references. Only a pointer whose value is that method table is named so."
                       }
                     ],
                     "x-dumpminer-open": true

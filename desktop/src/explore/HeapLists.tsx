@@ -445,8 +445,9 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
                         (expert
                             ? 'One whose header has BIT_SBLK_FINALIZER_RUN set, by GC.SuppressFinalize, is taken, the bit cleared, and skipped. '
                             : 'One whose finalizer was suppressed is taken and skipped, not run. ')}
-                    The order holds until a collection changes the queue: one that finds more of its objects garbage moves them in at the start of the ready
-                    part, which shifts the others.
+                    {expert
+                        ? 'The order holds while the queue stays as dumped: registering an object for finalization, as every allocation of one with a finalizer and GC.ReRegisterForFinalize do, moves the first entry of each ready part to its end, where the thread takes it next (CFinalize::RegisterForFinalization); a collection that finds more of them garbage moves those in at the start of the ready part.'
+                        : 'The order holds only while the queue stays as it is: each new object with a finalizer, made by any thread, moves the first ready object to the end, so the thread takes it next; and a collection that finds more such garbage moves it in at the start, which shifts the others.'}
                 </p>
             )}
             {objects !== null && objects.total > objects.items.length && (

@@ -93,8 +93,12 @@ public sealed class FinalizationQueueTests
     public static TheoryData<string> FinalizerOrderSeries => SeriesCorpusCase.Ids(series: "finalizer-order");
 
     // The finalizer-order series dumps a round of objects waiting behind a held finalizer thread, then releases the
-    // thread and notes the order their finalizers ran in, with no collection in between: the order read from the dump
-    // is the order they ran in.
+    // thread and notes the order their finalizers ran in, with no collection in between. The order read from the dump
+    // is the order they ran in, but for one thing a dump cannot hold: each object with a finalizer registered after it,
+    // by any thread, moves the first entry of the ready part and of the critical part to its end, where the thread
+    // takes it next (CFinalize::RegisterForFinalization). The next dump holds those objects, registered, so the order
+    // read must give the order run with no more such moves than objects were registered in between, and with none
+    // registered, exactly.
     [Theory]
     [MemberData(nameof(FinalizerOrderSeries))]
     public void The_finalizers_run_in_the_order_read_from_the_queue(string id)
@@ -107,8 +111,8 @@ public sealed class FinalizationQueueTests
             string pattern = facts["pattern"]!.GetValue<string>();
             string[] types = [facts["queuedType"]!.GetValue<string>(), facts["criticalType"]!.GetValue<string>()];
             using var session = DumpSession.Open(series.StepPaths[step - 1], new DumpOpenOptions(), TestContext.Current.CancellationToken);
-            FinalizerQueueReport report = FinalizationQueues.Take(session, TestContext.Current.CancellationToken).Report(new FinalizerQueueOptions { Top = 0 });
-            FinalizableObject[] round = [.. report.Objects!.Items.Where(o => types.Contains(o.Type))];
+            FinalizableObject[] queue = Queue(session);
+            FinalizableObject[] round = [.. queue.Where(o => types.Contains(o.Type))];
             int Index(FinalizableObject o) => session.Runtime!.Heap.GetObject(Parse(o.Address)).ReadField<int>("Index");
 
             Assert.Equal(pattern.Length, round.Length);
@@ -117,9 +121,69 @@ public sealed class FinalizationQueueTests
             Assert.Equal(
                 Enumerable.Range(0, pattern.Length).Where(i => pattern[i] == 'S'),
                 round.Where(o => o.FinalizerSuppressed).Select(Index).Order());
-            Assert.Equal(
-                series.Facts(step + 1)["ran"]!.AsArray().Select(i => i!.GetValue<int>()),
-                round.Where(o => !o.FinalizerSuppressed).OrderBy(o => o.Order).Select(Index));
+
+            // Each part as it lies in memory, the thread's next one last; the round's objects that run by their index,
+            // the others, and the one whose finalizer is off, unseen.
+            int?[] Part(FinalizationQueuePart part) => [.. queue
+                .Where(o => o.Part == part)
+                .OrderByDescending(o => o.Order)
+                .Select(o => types.Contains(o.Type) && !o.FinalizerSuppressed ? Index(o) : (int?)null)];
+            int[] ran = [.. series.Facts(step + 1)["ran"]!.AsArray().Select(i => i!.GetValue<int>())];
+
+            using var next = DumpSession.Open(series.StepPaths[step], new DumpOpenOptions(), TestContext.Current.CancellationToken);
+            HashSet<string> before = [.. queue.Where(o => !o.Ready).Select(o => o.Address)];
+            string[] registered = [.. Queue(next).Where(o => !o.Ready && !before.Contains(o.Address)).Select(o => o.Type)];
+
+            int? moves = Moves(Part(FinalizationQueuePart.Ready), Part(FinalizationQueuePart.ReadyCritical), ran, registered.Length);
+            Assert.True(
+                moves is not null,
+                $"Step {step}: the finalizers ran in the order {string.Join(", ", ran)}, which the order read, " +
+                $"{string.Join(", ", round.Where(o => !o.FinalizerSuppressed).OrderBy(o => o.Order).Select(Index))}, does not give with up to " +
+                $"{registered.Length} objects registered before the next dump ({string.Join(", ", registered)}).");
+        }
+    }
+
+    private static FinalizableObject[] Queue(DumpSession session) =>
+        [.. FinalizationQueues.Take(session, TestContext.Current.CancellationToken).Report(new FinalizerQueueOptions { Top = 0 }).Objects!.Items];
+
+    // The fewest registrations, up to the limit, after which the finalizer thread, taking the last entry of the ready
+    // part each time and of the critical part once the ready one is empty, runs the objects given by index in the order
+    // given; null when none does. A registration moves the first entry of each part to its end.
+    private static int? Moves(int?[] ready, int?[] critical, int[] ran, int limit)
+    {
+        HashSet<string> seen = [];
+        for (int moves = 0; moves <= limit; moves++)
+        {
+            seen.Clear();
+            if (Runs(ready, critical, 0, moves))
+            {
+                return moves;
+            }
+        }
+
+        return null;
+
+        bool Runs(int?[] readyLeft, int?[] criticalLeft, int done, int movesLeft)
+        {
+            if (readyLeft.Length == 0 && criticalLeft.Length == 0)
+            {
+                return done == ran.Length;
+            }
+
+            if (!seen.Add($"{string.Join(',', readyLeft)}|{string.Join(',', criticalLeft)}|{done}|{movesLeft}"))
+            {
+                return false;
+            }
+
+            bool fromReady = readyLeft.Length > 0;
+            int? taken = fromReady ? readyLeft[^1] : criticalLeft[^1];
+            if ((taken is null || (done < ran.Length && ran[done] == taken))
+                && Runs(fromReady ? readyLeft[..^1] : readyLeft, fromReady ? criticalLeft : criticalLeft[..^1], done + (taken is null ? 0 : 1), movesLeft))
+            {
+                return true;
+            }
+
+            return movesLeft > 0 && Runs([.. readyLeft.Skip(1), .. readyLeft.Take(1)], [.. criticalLeft.Skip(1), .. criticalLeft.Take(1)], done, movesLeft - 1);
         }
     }
 

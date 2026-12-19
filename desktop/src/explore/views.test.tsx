@@ -1213,10 +1213,10 @@ describe('HeapView', () => {
         expect(arrays.text(<HeapView place={{ ...place, at: 16 }} />)).toContain('Stored at0255 to 6+0x10, +0x18131010 to 12+0x14, +0x1c');
         setExpert(false);
 
-        // "a😀b": four code units for three characters, the emoji a surrogate pair; 2 bytes of padding fill nothing.
+        // "a😀b" as the memory-shapes dump on .NET 10 holds it: four code units for three characters, the emoji a surrogate pair.
         const smile = {
             ...goldenObject,
-            target: { address: '0x7f4b49a14a40', type: 'System.String', size: 32, generation: 'frozen' },
+            target: { address: '0x7f4b49a14a40', type: 'System.String', size: 30, generation: 'frozen' },
             header: headerless,
             fields: null,
             structs: null,
@@ -1233,9 +1233,8 @@ describe('HeapView', () => {
                     { offset: 8, size: 4, kind: 'string-length', field: null, count: null },
                     { offset: 12, size: 8, kind: 'characters', field: null, count: 4 },
                     { offset: 20, size: 2, kind: 'terminator', field: null, count: null },
-                    { offset: 22, size: 2, kind: 'padding', field: null, count: null },
                 ],
-                bytes: '0000000000000000' + '60f46c524b7f0000' + '04000000' + '61003dd800de6200' + '0000' + '0000',
+                bytes: '0000000000000000' + '60f46c524b7f0000' + '04000000' + '61003dd800de6200' + '0000',
                 element: null,
                 alignedSize: 32,
             },
@@ -1251,7 +1250,40 @@ describe('HeapView', () => {
             'The first half of a surrogate pair, a high surrogate (D800 to DBFF). With the code unit after it, they are one character, U+1F600 “😀”: 0x10000 + (0xD83D − 0xD800) × 0x400 + (0xDE00 − 0xDC00).',
         );
         expect(strings.text(<HeapView place={{ ...stringPlace, at: 12 }} />)).toContain('Character [0] U+0061 “a”');
-        expect(strings.text(<HeapView place={{ ...stringPlace, at: 22 }} />)).toContain('Unused: the smallest object the heap holds is 24 bytes');
+
+        // After the terminator: up to the smallest object, as the empty string has on .NET Core 3.0 and later; and on 64-bit
+        // .NET Framework the 4 bytes every string ends with.
+        const stringOf = (address: string, size: number, length: number, end: typeof smile.layout.parts) => ({
+            ...smile,
+            target: { ...smile.target, address, size },
+            text: { length, value: 'ab'.slice(0, length), truncated: false },
+            layout: {
+                ...smile.layout,
+                parts: [
+                    ...smile.layout.parts.slice(0, 4),
+                    ...(length > 0 ? [{ offset: 12, size: 2 * length, kind: 'characters' as const, field: null, count: length }] : []),
+                    ...end,
+                ],
+                bytes: '00'.repeat(size),
+                alignedSize: size + ((8 - (size % 8)) % 8),
+            },
+        });
+        const empty = stringOf('0x7f4b49a14b00', 24, 0, [
+            { offset: 12, size: 2, kind: 'terminator', field: null, count: null },
+            { offset: 14, size: 2, kind: 'padding', field: null, count: null },
+        ]);
+        const emptyView = await explorer([ask.object('0x7f4b49a14b00')], { ...GOLDEN, object: empty });
+        expect(emptyView.text(<HeapView place={{ ...stringPlace, address: '0x7f4b49a14b00', at: 14 }} />)).toContain(
+            'Unused: the smallest object the heap holds is 24 bytes, header slot included, so these bytes fill the string up to it.',
+        );
+        const framework = stringOf('0x7f4b49a14c00', 30, 2, [
+            { offset: 16, size: 2, kind: 'terminator', field: null, count: null },
+            { offset: 18, size: 4, kind: 'padding', field: null, count: null },
+        ]);
+        const frameworkView = await explorer([ask.object('0x7f4b49a14c00')], { ...GOLDEN, object: framework });
+        expect(frameworkView.text(<HeapView place={{ ...stringPlace, address: '0x7f4b49a14c00', at: 18 }} />)).toContain(
+            'Unused: .NET Framework and .NET Core up to 2.2 count a string',
+        );
     });
 
     it("places the fields of a struct array's chosen element, from the array's address", async () => {
@@ -2071,6 +2103,10 @@ describe('HeapView', () => {
         expect(queue).toContain(
             'The finalizer thread works backwards from the last ready one, object 10,001 of this list, and leaves objects with a critical finalizer, such as SafeHandles, for last: Taken is the place each has in that order.',
         );
+        // The order is the queue's as dumped: a new object with a finalizer, or a collection, changes it.
+        expect(queue).toContain(
+            'The order holds only while the queue stays as it is: each new object with a finalizer, made by any thread, moves the first ready object to the end, so the thread takes it next;',
+        );
         // Why a ready object stays: the queue's slot is its root.
         expect(queue).toContain('A ready object is f-reachable: nothing of the program references it any more, only the queue');
         // The queue's parts in address order, with how many slots each holds, and each ready object's place in the order.
@@ -2120,6 +2156,9 @@ describe('HeapView', () => {
         expect(expertQueue).toContain('Ready ones first, as the queue stores them and finalizequeue lists them');
         expect(expertQueue).toContain(
             'The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others: Taken is the place each has in that order (CFinalize::GetNextFinalizableObject).',
+        );
+        expect(expertQueue).toContain(
+            'moves the first entry of each ready part to its end, where the thread takes it next (CFinalize::RegisterForFinalization)',
         );
         // Where each part and each object's slot is, and what SOS's finalizequeue gets wrong about the parts.
         expect(expertQueue).toMatch(/Ready10,000 objects\[0x[0-9a-f]+, 0x[0-9a-f]+\)/);

@@ -470,8 +470,6 @@ function partTitle(report: Report, part: LayoutPart, expert: boolean): string {
             return 'Length';
         case 'array-bounds':
             return (report.layout.parts.find((p) => p.kind === 'array-bounds')?.count ?? 0) === 1 ? 'Length and lower bound' : 'Dimensions';
-        case 'element-type':
-            return 'Element type';
         case 'elements':
             return part.count === 1 ? 'Element' : `Elements (${count(part.count ?? 0)})`;
         case 'string-length':
@@ -638,19 +636,6 @@ function Meaning({ report, part, bytes }: { report: Report; part: LayoutPart; by
             return <ArrayLengthMeaning report={report} number={number} />;
         case 'array-bounds':
             return <BoundsMeaning report={report} part={part} />;
-        case 'element-type':
-            return (
-                <p>
-                    The method table of the type of its elements
-                    {number !== null && (
-                        <>
-                            , <MethodTableLink methodTable={`0x${number.toString(16)}`} />
-                        </>
-                    )}
-                    . .NET Framework keeps it in an array of references, between the length and the elements; .NET Core reads it from the array’s own method
-                    table instead.
-                </p>
-            );
         case 'elements':
             return <ElementsMeaning report={report} part={part} />;
         case 'string-length':
@@ -721,7 +706,9 @@ function paddingWords(report: Report, part: LayoutPart): string {
     }
 
     if (part.offset + part.size === end && report.text !== null) {
-        return `Unused: the smallest object the heap holds is ${String(3 * ptr)} bytes, header slot included, so these bytes fill the string up to it.`;
+        return end + ptr > 3 * ptr
+            ? `Unused: .NET Framework and .NET Core up to 2.2 count a string's size from its fixed part, the method table pointer and the length, rounded up to ${String(ptr)} bytes, so each string ends with ${plural(part.size, 'byte')} that nothing uses. .NET Core 3.0 dropped them.`
+            : `Unused: the smallest object the heap holds is ${String(3 * ptr)} bytes, header slot included, so these bytes fill the string up to it.`;
     }
 
     if (part.offset + part.size === end && report.fields !== null) {

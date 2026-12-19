@@ -786,7 +786,10 @@ Each object says where the queue holds it: its part (`large-object-heap`,
 slot and, with server GC, its heap; and a queued one its place in the order the
 finalizer thread takes them (`order`, 1 for the next one). An object whose
 finalizer was suppressed after it was queued is taken in its turn and skipped.
-The order holds until a collection changes the queue. `queues` gives each
+The order holds while the queue stays as it is: each object with a finalizer
+made after the dump, by any thread, moves the first object of each ready part to
+its end, where the thread takes it next, and a collection that finds more of
+them garbage moves those in at the start of the ready part. `queues` gives each
 heap's parts as they lie in memory, from one address to the next, with how
 many objects each holds. On .NET 5 and later, the lines generation 0, 1 and 2
 of SOS `finalizequeue` show the generation 1, generation 2 and large object

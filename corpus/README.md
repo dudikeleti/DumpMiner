@@ -169,11 +169,13 @@ two dumps only, which a comparison of two dumps cannot tell from a leak, and
 check liveness counts. A series runs on every .NET build, like the other cases,
 and never on .NET Framework or the Windows UI builds.
 
-`finalizer-order` also measures what a dump cannot show directly: no collection
-runs between the dump after step 1 (or 3) and the release in step 2 (or 4), so
-the order its finalizers ran in, which the next step records, is the order the
-queue in the dump holds. The corpus tests check the order DumpMiner reads from
-the queue against it.
+`finalizer-order` also measures what a dump cannot show directly: the order the
+finalizers ran in, which step 2 (or 4) records, with no collection from the dump
+after step 1 (or 3) to the end of the run. Each object with a finalizer made in
+between, by any thread, moves the first ready object to the end of the queue, so
+step 1 first runs one round unrecorded, and the corpus tests check the order
+DumpMiner reads from the queue against the order run, allowing no more such
+moves than the next dump shows objects registered since.
 
 ## Generating
 
