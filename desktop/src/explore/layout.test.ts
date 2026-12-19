@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import type { ObjectLayout } from '../host/protocol';
-import { binary, elementSize, headerBits, layoutEnd, layoutRows, littleEndian, offsetText, partBytes, shownBytes } from './layout';
+import {
+    binary,
+    bitOf,
+    elementSize,
+    headerBits,
+    hexBytes,
+    layoutEnd,
+    layoutRows,
+    littleEndian,
+    maskText,
+    offsetText,
+    partBytes,
+    runOf,
+    shownBytes,
+} from './layout';
 
 /** A one-field object on 64-bit as a .NET 11 dump holds it: header word 0x00020004, an int field 2, then padding. */
 const thinLocked: ObjectLayout = {
@@ -122,14 +136,41 @@ describe("the header word's bits, as each runtime lays them out (syncblk.h)", ()
         }
     });
 
+    it("reads a string's bits 31 and 30 as one note of its characters on .NET Framework and .NET Core up to 3.1", () => {
+        // STRING_STATE_FAST_OPS (0x80000000) on a string a thread holds, as .NET Framework lays out a thin lock.
+        expect(headerBits(0x80000804, 'narrow-with-app-domain', true).map((b) => `${String(b.high)}-${String(b.low)} ${b.key}=${String(b.value)}`)).toEqual([
+            '31-30 string-chars=2',
+            '29-29 gc-reserve=0',
+            '28-28 spin-lock=0',
+            '27-27 hash-or-index=0',
+            '26-16 app-domain=0',
+            '15-10 recursion=2',
+            '9-0 thread-id=4',
+        ]);
+        expect(headerBits(0xc0000000, 'narrow', true)[0]?.value).toBe(3);
+        expect(headerBits(0x40000000, 'wide')[1]?.key).toBe('finalizer-run');
+    });
+
+    it('finds the run a bit is in, its value and its mask', () => {
+        const runs = headerBits(0x0f78734a, 'wide');
+        expect(runOf(runs, 27)?.key).toBe('hash-or-index');
+        expect(runOf(runs, 0)?.key).toBe('hash-code');
+        expect(runOf(runs, 25)).toBe(runOf(runs, 0));
+        expect([bitOf(0x0f78734a, 27), bitOf(0x0f78734a, 31), bitOf(0x80000000, 31)]).toEqual([1, 0, 1]);
+        expect([maskText(27), maskText(0), maskText(31)]).toEqual(['0x08000000', '0x00000001', '0x80000000']);
+        expect([hexBytes(0x08000003n, 4), hexBytes(0x7f3a3a206e18n, 8), hexBytes(5n, 2)]).toEqual(['0x08000003', '0x00007f3a3a206e18', '0x0005']);
+    });
+
     it('reads the flags above, and gives every bit to one run', () => {
         expect(keys(0x40000000, 'wide').slice(0, 2)).toEqual(['31-31 unused=0', '30-30 finalizer-run=1']);
         expect(keys(0x80000000, 'wide')[0]).toBe('31-31 unused=1');
         for (const word of [0, 0x00020004, 0x0f78734a, 0x08000001, 0xffffffff]) {
             for (const layout of ['wide', 'narrow', 'narrow-with-app-domain'] as const) {
-                const runs = headerBits(word, layout);
-                expect(runs.reduce((sum, run) => sum + run.high - run.low + 1, 0)).toBe(32);
-                expect(runs.map(binary).join('')).toBe((word >>> 0).toString(2).padStart(32, '0'));
+                for (const strings of [false, true]) {
+                    const runs = headerBits(word, layout, strings);
+                    expect(runs.reduce((sum, run) => sum + run.high - run.low + 1, 0)).toBe(32);
+                    expect(runs.map(binary).join('')).toBe((word >>> 0).toString(2).padStart(32, '0'));
+                }
             }
         }
     });

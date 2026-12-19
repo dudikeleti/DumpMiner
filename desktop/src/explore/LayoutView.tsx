@@ -3,18 +3,24 @@ import { useExpert } from '../app/expert';
 import type { LayoutPart, ObjectField, ObjectLayout, ObjectReport } from '../host/protocol';
 import { count, plural } from '../report/format';
 import { TypeName } from '../report/names';
+import { Sos } from '../report/Evidence';
+import { ByteOrder } from './ByteOrder';
 import { MethodTableLink, ThreadLink } from './links';
 import { Value } from './ObjectView';
+import { SyncBlockEntryView } from './SyncBlockView';
 import {
     binary,
+    bitOf,
     elementSize,
     headerBits,
     layoutEnd,
     layoutRows,
     littleEndian,
+    maskText,
     offsetText,
     partAt,
     partBytes,
+    runOf,
     shownBytes,
     type HeaderBits,
     type HeaderBitKey,
@@ -46,6 +52,9 @@ export function LayoutView({ report, at }: { report: Report; at?: number | undef
     // The map's first byte is the header slot's, a pointer in front of the object's address.
     const mapped = at !== undefined && at + layout.pointerSize >= 0 && at + layout.pointerSize < shown;
     const part = layout.parts[chosen];
+    // The bit of the header word chosen, whose byte the map and the byte order mark while the header word is described.
+    const [bit, setBit] = useState<number | null>(null);
+    const marked = part?.kind === 'header-word' && bit !== null ? part.offset + Math.floor(bit / 8) : null;
     const total = layoutEnd(layout) + layout.pointerSize;
     return (
         <section aria-labelledby="layout" className="layout">
@@ -61,14 +70,14 @@ export function LayoutView({ report, at }: { report: Report; at?: number | undef
             </p>
             {at !== undefined && <Pointed report={report} at={at} mapped={mapped} />}
             <Legend layout={layout} report={report} pointed={mapped} />
-            <ByteMap report={report} rows={rows} chosen={chosen} onChoose={setChosen} hex={expert} at={at} />
+            <ByteMap report={report} rows={rows} chosen={chosen} onChoose={setChosen} hex={expert} at={at} marked={marked} />
             {shown < total && (
                 <p className="small mute">
                     The map shows the first {count(shown)} of its {count(total)} bytes.
                 </p>
             )}
             {layout.bytes === null && <p className="small mute">The dump lacks these bytes, so the map shows where each part is, not what it holds.</p>}
-            {part !== undefined && <PartDetail report={report} part={part} />}
+            {part !== undefined && <PartDetail report={report} part={part} bit={bit} onBit={setBit} />}
         </section>
     );
 }
@@ -237,6 +246,7 @@ function ByteMap({
     onChoose,
     hex,
     at,
+    marked,
 }: {
     report: Report;
     rows: readonly LayoutRow[];
@@ -244,6 +254,8 @@ function ByteMap({
     onChoose: (part: number) => void;
     hex: boolean;
     at: number | undefined;
+    /** The byte of the header word's chosen bit. */
+    marked: number | null;
 }) {
     const { layout } = report;
     const list = useRef<HTMLDivElement>(null);
@@ -297,6 +309,7 @@ function ByteMap({
                                         part !== undefined && inStruct(part) ? 'in-struct' : '',
                                         cell.part === chosen ? 'chosen' : '',
                                         cell.offset === at ? 'pointed' : '',
+                                        cell.offset === marked ? 'marked' : '',
                                     ]
                                         .filter((c) => c !== '')
                                         .join(' ')}
@@ -436,18 +449,28 @@ function addressAt(report: Report, offset: number): string | null {
     return `0x${value.toString(16)}`;
 }
 
-/** What the part chosen holds, in words, with its bytes; the header word bit by bit. */
-function PartDetail({ report, part }: { report: Report; part: LayoutPart }) {
+/** The parts whose bytes hold one number, which the byte order reads; with a count of something, in decimal too. */
+const NUMBERS: ReadonlySet<LayoutPart['kind']> = new Set(['header-word', 'method-table', 'field', 'array-length', 'string-length']);
+
+/** A field's types whose number is a count, read in decimal. */
+const INTEGERS = /^System\.(S?Byte|U?Int(16|32|64)|Char|U?IntPtr)$/;
+
+/** What the part chosen holds, in words, with its bytes read as a number; the header word bit by bit. */
+function PartDetail({ report, part, bit, onBit }: { report: Report; part: LayoutPart; bit: number | null; onBit: (bit: number) => void }) {
     const expert = useExpert();
     const bytes = partBytes(report.layout, part);
+    const field = fieldOf(report, part);
+    // A number of 2, 4 or 8 bytes: not a struct's bytes, which hold several values, nor a byte alone.
+    const number = bytes !== null && [2, 4, 8].includes(part.size) && NUMBERS.has(part.kind) && field?.kind !== 'struct';
+    const decimal = part.kind === 'array-length' || part.kind === 'string-length' || (field?.kind === 'value' && INTEGERS.test(field.type ?? ''));
     const address = addressAt(report, part.offset);
-    const field = part.kind === 'field' || part.kind === 'unlisted-struct';
+    const named = part.kind === 'field' || part.kind === 'unlisted-struct';
     const title = partTitle(report, part, expert);
     return (
         <section className="layout-detail" aria-labelledby="layout-part">
             <h4 id="layout-part">
-                <span className={field ? 'mono' : undefined}>{title}</span>
-                {field && part.field !== null && title !== part.field && <span className="small mute"> (shown as {part.field})</span>}
+                <span className={named ? 'mono' : undefined}>{title}</span>
+                {named && part.field !== null && title !== part.field && <span className="small mute"> (shown as {part.field})</span>}
             </h4>
             <p className="small mute">
                 {rangeText(part, expert)} from the object’s address, {plural(part.size, 'byte')}
@@ -473,7 +496,18 @@ function PartDetail({ report, part }: { report: Report; part: LayoutPart }) {
                 )}
             </p>
             <Meaning report={report} part={part} bytes={bytes} />
-            {part.kind === 'header-word' && bytes !== null && <HeaderWordBits report={report} bytes={bytes} />}
+            {number && (
+                <ByteOrder
+                    bytes={bytes}
+                    offset={part.offset}
+                    hex={expert}
+                    explain
+                    decimal={decimal}
+                    marked={part.kind === 'header-word' && bit !== null ? Math.floor(bit / 8) : null}
+                    label={`The bytes of ${title}, in memory and as a number`}
+                />
+            )}
+            {part.kind === 'header-word' && bytes !== null && <HeaderWordBits report={report} part={part} bytes={bytes} bit={bit} onBit={onBit} />}
         </section>
     );
 }
@@ -490,7 +524,6 @@ function Meaning({ report, part, bytes }: { report: Report; part: LayoutPart; by
                 <p>
                     The runtime keeps the object’s lock, its hash code and a few flags in these 4 bytes, in front of the object. A reference to the object
                     points past them, at the method table pointer.
-                    {number !== null && <> Read lowest byte first, they are {hex32(number)}:</>}
                 </p>
             );
         case 'method-table':
@@ -613,13 +646,12 @@ function FieldMeaning({ report, part }: { report: Report; part: LayoutPart }) {
     );
 }
 
-const hex32 = (value: bigint): string => `0x${value.toString(16).padStart(8, '0')}`;
-
 /** What each run of the header word's bits is called, plainly and as syncblk.h names it. */
 const BIT_WORDS: Readonly<Record<HeaderBitKey, readonly [plain: string, runtime: string]>> = {
     unused: ['Unused', ''],
+    'string-chars': ['What the runtime found in the string’s characters', 'BIT_SBLK_STRING_HIGH_CHAR_MASK'],
     'finalizer-run': ['Finalizer suppressed', 'BIT_SBLK_FINALIZER_RUN'],
-    'gc-reserve': ['Reserved for the garbage collector', 'BIT_SBLK_GC_RESERVE'],
+    'gc-reserve': ['Reserved for the garbage collector, which marks an object it pins while it collects', 'BIT_SBLK_GC_RESERVE'],
     'spin-lock': ['Spin lock, taken while the runtime changes the word', 'BIT_SBLK_SPIN_LOCK'],
     'hash-or-index': ['Holds a hash code or a sync block index', 'BIT_SBLK_IS_HASH_OR_SYNCBLKINDEX'],
     'is-hash-code': ['It is a hash code', 'BIT_SBLK_IS_HASHCODE'],
@@ -631,6 +663,17 @@ const BIT_WORDS: Readonly<Record<HeaderBitKey, readonly [plain: string, runtime:
     'thread-id': ['Lock owner’s managed thread ID', 'SBLK_MASK_LOCK_THREADID'],
 };
 
+/**
+ * What .NET Framework and .NET Core up to 3.1 note in a string's bits 31 and 30, by their value, and the name object.h
+ * gives it. String.IsFastSort and IsAscii write the note the first time they look at the characters.
+ */
+const STRING_CHARS: readonly (readonly [words: string, runtime: string])[] = [
+    ['its characters not examined yet', 'STRING_STATE_UNDETERMINED'],
+    ['a character from 0x80 up', 'STRING_STATE_HIGH_CHARS'],
+    ['no character from 0x80 up and none that sorts specially, so comparisons and case changes treat it as ASCII', 'STRING_STATE_FAST_OPS'],
+    ['no character from 0x80 up, but one that sorts specially, such as an apostrophe or a hyphen', 'STRING_STATE_SPECIAL_SORT'],
+];
+
 /** The name syncblk.h gives a run of bits; none for the unused bits under the flags. */
 const runtimeName = (run: HeaderBits): string => (run.key === 'unused' && run.high === 31 ? 'BIT_SBLK_UNUSED' : BIT_WORDS[run.key][1]);
 
@@ -640,23 +683,39 @@ const LAYOUT_WORDS: Readonly<Record<ObjectLayout['headerWord'], string>> = {
     'narrow-with-app-domain': '.NET Framework',
 };
 
-/** The header word bit by bit, highest bit first, each run of bits named with what it holds. */
-function HeaderWordBits({ report, bytes }: { report: Report; bytes: readonly string[] }) {
+/**
+ * The header word bit by bit: its 32 bits under the byte each lies in, each one a choice that says its mask, its byte and
+ * what it does; each run of bits named with what it holds; and the sync block that an index leads to.
+ */
+function HeaderWordBits({
+    report,
+    part,
+    bytes,
+    bit,
+    onBit,
+}: {
+    report: Report;
+    part: LayoutPart;
+    bytes: readonly string[];
+    bit: number | null;
+    onBit: (bit: number) => void;
+}) {
     const expert = useExpert();
     const word = Number(littleEndian(bytes));
-    const runs = headerBits(word, report.layout.headerWord);
+    const strings = report.header?.stringChars != null;
+    const runs = headerBits(word, report.layout.headerWord, strings);
+    const run = bit === null ? undefined : runOf(runs, bit);
+    const syncBlock = report.header?.syncBlock ?? null;
     return (
         <>
-            <p className="layout-binary mono" aria-hidden="true">
-                {runs.map((run, i) => (
-                    <span key={run.high} className={`layout-run${i % 2 === 1 ? ' alt' : ''}`}>
-                        <BinaryDigits run={run} />
-                    </span>
-                ))}
-            </p>
+            <p>The number’s 32 bits, highest first, under the byte each one is in. Choose a bit to see its mask, its byte and what it does.</p>
+            <BitStrip part={part} bytes={bytes} word={word} runs={runs} bit={bit} onBit={onBit} />
+            {bit !== null && run !== undefined && <BitDetail report={report} part={part} bytes={bytes} word={word} run={run} bit={bit} />}
             <div className="table-wrap" role="region" aria-label="Bits of the header word" tabIndex={0}>
                 <table className="changes explore-table layout-bits">
-                    <caption className="small mute">Bits from the highest, as {LAYOUT_WORDS[report.layout.headerWord]} lays them out</caption>
+                    <caption className="small mute">
+                        Bits from the highest, as {LAYOUT_WORDS[report.layout.headerWord]} lays them out{strings && ' for a string'}
+                    </caption>
                     <thead>
                         <tr>
                             <th scope="col">Bits</th>
@@ -665,25 +724,188 @@ function HeaderWordBits({ report, bytes }: { report: Report; bytes: readonly str
                         </tr>
                     </thead>
                     <tbody>
-                        {runs.map((run) => (
-                            <tr key={run.high} className={run.value !== 0 ? 'set' : undefined}>
+                        {runs.map((r) => (
+                            // A row pressed chooses its highest bit; the keyboard chooses bits in the strip above.
+                            <tr
+                                key={r.high}
+                                className={[r.value !== 0 ? 'set' : '', r === run ? 'chosen' : ''].filter((c) => c !== '').join(' ') || undefined}
+                                onClick={() => onBit(r.high)}
+                            >
                                 <th scope="row" className="mono num">
-                                    {run.high === run.low ? String(run.high) : `${String(run.high)}–${String(run.low)}`}
+                                    {r.high === r.low ? String(r.high) : `${String(r.high)}–${String(r.low)}`}
                                 </th>
                                 <td className="mono">
-                                    <BinaryDigits run={run} />
+                                    <BinaryDigits run={r} />
                                 </td>
                                 <td>
-                                    {BIT_WORDS[run.key][0]}
-                                    {expert && runtimeName(run) !== '' && <span className="small mute mono"> {runtimeName(run)}</span>}
-                                    <BitValue report={report} run={run} />
+                                    {BIT_WORDS[r.key][0]}
+                                    {expert && runtimeName(r) !== '' && <span className="small mute mono"> {runtimeName(r)}</span>}
+                                    <BitValue report={report} run={r} />
                                 </td>
                             </tr>
                         ))}
                     </tbody>
                 </table>
             </div>
+            {syncBlock !== null && report.target !== null ? (
+                <SyncBlockEntryView entry={syncBlock} object={report.target.address} />
+            ) : (
+                expert && report.header?.syncBlockIndex != null && <Sos commands={[`syncblk ${String(report.header.syncBlockIndex)}`]} />
+            )}
         </>
+    );
+}
+
+/**
+ * The header word's 32 bits, highest first, under the four bytes they are in: the byte at the highest address holds the
+ * highest bits. The bits are one list to the keyboard: the arrows move from bit to bit, and the bit reached is chosen.
+ */
+function BitStrip({
+    part,
+    bytes,
+    word,
+    runs,
+    bit,
+    onBit,
+}: {
+    part: LayoutPart;
+    bytes: readonly string[];
+    word: number;
+    runs: readonly HeaderBits[];
+    bit: number | null;
+    onBit: (bit: number) => void;
+}) {
+    const expert = useExpert();
+    const strip = useRef<HTMLDivElement>(null);
+    const current = bit ?? 31;
+    const move = (event: KeyboardEvent) => {
+        const next =
+            event.key === 'ArrowRight'
+                ? Math.max(0, current - 1)
+                : event.key === 'ArrowLeft'
+                  ? Math.min(31, current + 1)
+                  : event.key === 'Home'
+                    ? 31
+                    : event.key === 'End'
+                      ? 0
+                      : null;
+        if (next === null) {
+            return;
+        }
+
+        event.preventDefault();
+        onBit(next);
+        strip.current?.querySelector<HTMLElement>(`[data-bit="${String(next)}"]`)?.focus();
+    };
+
+    return (
+        <div
+            className="bit-strip"
+            role="listbox"
+            aria-label="Bits of the header word, highest first"
+            aria-orientation="horizontal"
+            ref={strip}
+            onKeyDown={move}
+        >
+            {[3, 2, 1, 0].map((index) => (
+                <div key={index} className="bit-strip-byte" role="group" aria-label={`Bits ${String(index * 8 + 7)} to ${String(index * 8)}`}>
+                    <span className="bit-strip-label" aria-hidden="true">
+                        {offsetText(part.offset + index, expert)} <span className="mono">{bytes[index]}</span>
+                    </span>
+                    <span className="bit-strip-bits">
+                        {[7, 6, 5, 4, 3, 2, 1, 0].map((within) => {
+                            const n = index * 8 + within;
+                            const run = runOf(runs, n);
+                            const order = run === undefined ? 0 : runs.indexOf(run);
+                            const value = bitOf(word, n);
+                            return (
+                                <span
+                                    key={n}
+                                    role="option"
+                                    aria-selected={n === bit}
+                                    aria-label={`Bit ${String(n)}: ${String(value)}, ${run === undefined ? '' : BIT_WORDS[run.key][0]}`}
+                                    tabIndex={n === current ? 0 : -1}
+                                    data-bit={n}
+                                    className={[
+                                        'bit-cell',
+                                        value === 1 ? 'one' : '',
+                                        order % 2 === 1 ? 'alt' : '',
+                                        n === run?.high && within !== 7 ? 'run-start' : '',
+                                        bit !== null && run !== undefined && bit <= run.high && bit >= run.low ? 'in-run' : '',
+                                        n === bit ? 'chosen' : '',
+                                    ]
+                                        .filter((c) => c !== '')
+                                        .join(' ')}
+                                    onClick={() => onBit(n)}
+                                    onFocus={() => {
+                                        if (n !== bit) {
+                                            onBit(n);
+                                        }
+                                    }}
+                                >
+                                    <span className="bit-number" aria-hidden="true">
+                                        {n}
+                                    </span>
+                                    <span className="bit-digit" aria-hidden="true">
+                                        {value}
+                                    </span>
+                                </span>
+                            );
+                        })}
+                    </span>
+                </div>
+            ))}
+        </div>
+    );
+}
+
+/** The bit chosen: its value and mask, the byte it lies in and its place there, and what its run of bits says. */
+function BitDetail({
+    report,
+    part,
+    bytes,
+    word,
+    run,
+    bit,
+}: {
+    report: Report;
+    part: LayoutPart;
+    bytes: readonly string[];
+    word: number;
+    run: HeaderBits;
+    bit: number;
+}) {
+    const expert = useExpert();
+    const index = Math.floor(bit / 8);
+    const within = bit % 8;
+    const byte = bytes[index] ?? '00';
+    const digits = Number.parseInt(byte, 16).toString(2).padStart(8, '0');
+    const width = run.high - run.low + 1;
+    return (
+        <div className="bit-detail" aria-live="polite">
+            <p>
+                <strong>Bit {bit}</strong> is {bitOf(word, bit)}; its mask is <span className="mono">{maskText(bit)}</span>. It is bit {within} of the byte at{' '}
+                {offsetText(part.offset + index, expert)}, <span className="mono">0x{byte}</span> ={' '}
+                <span className="mono bit-detail-byte">
+                    {digits.split('').map((digit, i) => (
+                        <span key={i} className={[7 - i === within ? 'here' : '', i === 4 ? 'nibble' : ''].filter((c) => c !== '').join(' ') || undefined}>
+                            {digit}
+                        </span>
+                    ))}
+                </span>
+                , as {bit} = 8 × {index} + {within}.
+            </p>
+            <p>
+                {width > 1 && (
+                    <>
+                        It is one of bits {run.high}–{run.low}, <span className="mono">{binary(run)}</span>.{' '}
+                    </>
+                )}
+                {BIT_WORDS[run.key][0]}
+                {expert && runtimeName(run) !== '' && <span className="small mute mono"> {runtimeName(run)}</span>}
+                <BitValue report={report} run={run} />
+            </p>
+        </div>
     );
 }
 
@@ -712,17 +934,35 @@ function BinaryDigits({ run }: { run: HeaderBits }) {
 
 /** What a run's number says, where it says more than its bits. */
 function BitValue({ report, run }: { report: Report; run: HeaderBits }): ReactNode {
+    const expert = useExpert();
     const monitor = report.header?.monitor ?? null;
     switch (run.key) {
+        case 'string-chars': {
+            const [words, state] = STRING_CHARS[run.value] ?? STRING_CHARS[0] ?? ['', ''];
+            return (
+                <>
+                    : {words}
+                    {expert && <span className="small mute mono"> {state}</span>}. A string has no finalizer, so these runtimes keep this note there.
+                </>
+            );
+        }
         case 'finalizer-run':
             return run.value === 1 ? ': GC.SuppressFinalize was called, so the finalizer will not run.' : ': no.';
+        case 'gc-reserve':
+            return run.value === 1 ? ': yes, so a garbage collection was running when the dump was written.' : ': no.';
+        case 'spin-lock':
+            return run.value === 1 ? ': yes, so a thread was changing the header word when the dump was written.' : ': no.';
         case 'hash-or-index':
         case 'is-hash-code':
             return run.value === 1 ? ': yes.' : ': no.';
         case 'hash-code':
             return `: ${String(run.value)}, as RuntimeHelpers.GetHashCode returns it.`;
         case 'sync-block-index':
-            return run.value === 0 ? ': 0.' : `: ${String(run.value)}. The object’s lock, hash code or interop data are in that sync block.`;
+            return run.value === 0
+                ? ': 0.'
+                : report.header?.syncBlock != null
+                  ? `: ${String(run.value)}, the object’s entry in the sync block table, below.`
+                  : `: ${String(run.value)}. The object’s lock, hash code or interop data are in that sync block.`;
         case 'recursion':
             return run.value === 0 ? ': 0.' : `: ${String(run.value)}, so the thread entered it ${String(run.value + 1)} times.`;
         case 'thread-id':
