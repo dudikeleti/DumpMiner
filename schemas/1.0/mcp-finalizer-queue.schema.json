@@ -240,55 +240,6 @@
           "ready": {
             "description": "Whether it is queued for the finalizer thread rather than only registered.",
             "type": "boolean"
-          },
-          "part": {
-            "description": "The part of the finalization queue that holds it: the generation the next collection of which checks it, or ready, with or without a critical finalizer.",
-            "oneOf": [
-              {
-                "const": "large-object-heap",
-                "description": "Registered objects of the large object heap, which a collection of generation 2 checks."
-              },
-              {
-                "const": "generation2",
-                "description": "Registered objects of generation 2."
-              },
-              {
-                "const": "generation1",
-                "description": "Registered objects of generation 1."
-              },
-              {
-                "const": "generation0",
-                "description": "Registered objects of generation 0, where a new object with a finalizer is registered."
-              },
-              {
-                "const": "ready-critical",
-                "description": "Ready objects whose type derives from CriticalFinalizerObject: they run after all other ready objects."
-              },
-              {
-                "const": "ready",
-                "description": "Ready objects, found to be garbage, whose finalizers have not run: the finalizer thread takes the last first."
-              }
-            ],
-            "x-dumpminer-open": true
-          },
-          "slot": {
-            "description": "The slot of the queue that holds the object's address.",
-            "type": "string"
-          },
-          "heap": {
-            "description": "The GC heap whose queue holds it: 0 under the workstation GC, which has one.",
-            "type": "integer"
-          },
-          "finalizerSuppressed": {
-            "description": "Whether GC.SuppressFinalize turned its finalizer off: the finalizer-run bit of its header word is set. A registered object whose finalizer is off is dropped from the queue, without running it, by the collection that finds it is garbage; a ready one is skipped by the finalizer thread.",
-            "type": "boolean"
-          },
-          "order": {
-            "description": "For a ready object, its place in the order the finalizer thread takes ready objects, 1 for the next one: from the last slot of each heap's ready part back to the first, heap after heap, then the critical parts the same way. One whose finalizer was suppressed is taken in its turn and skipped, not run. The order holds while the queue stays as it is: each object with a finalizer made after the dump, by any thread, moves the first object of each ready part to its end, where the thread takes it next, and a collection that finds more of them garbage moves those in at the start of the ready part. Null for a registered object.",
-            "type": [
-              "integer",
-              "null"
-            ]
           }
         },
         "required": [
@@ -296,12 +247,7 @@
           "type",
           "size",
           "generation",
-          "ready",
-          "part",
-          "slot",
-          "heap",
-          "finalizerSuppressed",
-          "order"
+          "ready"
         ]
       }
     },

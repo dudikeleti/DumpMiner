@@ -50,7 +50,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
 
     /// <summary>The object's address, type, size and generation, as reports show them.</summary>
     public static HeapObject Describe(ClrObject obj, ClrType type, ClrSegment segment) =>
-        new(Hex.Address(obj.Address), type.Name ?? HeapGraph.UnknownType, checked((long)obj.Size), Generation(segment, obj.Address));
+        new(Hex.Address(obj.Address), type.DisplayName ?? HeapGraph.UnknownType, checked((long)obj.Size), Generation(segment, obj.Address));
 
     /// <summary>The part of the heap the object at <paramref name="address"/> is in; null when the segment does not say.</summary>
     public static ObjectGeneration? Generation(ClrSegment segment, ulong address) => segment.GetGeneration(address) switch
@@ -151,7 +151,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             items.Add(Element(kind, elementType, index, address, checkTarget: elementType is null));
         }
 
-        return new ArrayElements(elementType?.Name, length, page.Skip, page.Truncated, items) { ElementMethodTable = MethodTableOf(elementType) };
+        return new ArrayElements(elementType?.DisplayName, length, page.Skip, page.Truncated, items) { ElementMethodTable = MethodTableOf(elementType) };
     }
 
     /// <summary>
@@ -215,7 +215,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             string name = prefix + fieldName;
             string storedName = storedPrefix + (field.Name ?? fieldName);
             string? stored = storedName == name ? null : storedName;
-            string? declaringType = hidden?.Contains(fieldName) == true ? field.ContainingType?.Name : declaredBy;
+            string? declaringType = hidden?.Contains(fieldName) == true ? field.ContainingType?.DisplayName : declaredBy;
             ClrType? fieldType = field.Type;
             ulong at = field.GetAddress(address, interior);
             int offset = (int)(at - start);
@@ -228,7 +228,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 // type is exact.
                 ClrType? declared = field.ElementType == ClrElementType.GenericInstantiation || IsGeneric(field.ContainingType) || IsGeneric(fieldType) ? null : fieldType;
                 (string? targetAddress, string? objectType) = Describe(field.ReadObject(address, interior));
-                fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.Name, TypeMethodTable = MethodTableOf(declared), Offset = offset, Token = token, Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
+                fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.DisplayName, TypeMethodTable = MethodTableOf(declared), Offset = offset, Token = token, Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
                 sizes?.Add(_memory.PointerSize);
             }
             else if (field.ElementType == ClrElementType.Struct && !(fieldType?.IsEnum ?? false))
@@ -246,21 +246,21 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 if (note is null)
                 {
                     ClrType? declared = IsGeneric(field.ContainingType) || IsGeneric(fieldType) ? null : fieldType;
-                    structs?.Add(new InlineStruct { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.Name, TypeMethodTable = MethodTableOf(declared), TypeModule = ClrMapping.FileName(fieldType!.Module?.Name), Offset = offset, Token = token, Address = Hex.Address(at) });
+                    structs?.Add(new InlineStruct { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.DisplayName, TypeMethodTable = MethodTableOf(declared), TypeModule = ClrMapping.FileName(fieldType!.Module?.Name), Offset = offset, Token = token, Address = Hex.Address(at) });
                     AddFields(fields, sizes, structs, fieldType!, at, interior: true, start, room, name + ".", depth + 1, declaringType, storedName + ".");
                 }
                 else
                 {
                     // A type that does not describe the field is not given.
                     ClrType? declared = described ? fieldType : null;
-                    fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.Name, TypeMethodTable = MethodTableOf(declared), Offset = offset, Token = token, Kind = ObjectValueKind.Struct, StructNote = note, Value = null, EnumMember = null, Address = null, ObjectType = null });
+                    fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.DisplayName, TypeMethodTable = MethodTableOf(declared), Offset = offset, Token = token, Kind = ObjectValueKind.Struct, StructNote = note, Value = null, EnumMember = null, Address = null, ObjectType = null });
                     sizes?.Add(note == StructNote.NoFields ? EmptyStruct : 0);
                 }
             }
             else
             {
                 (string? value, string? member) = Value(field.ElementType, fieldType, at);
-                string? typeName = field.ElementType == ClrElementType.ByRef ? ByRefName(fieldType) : fieldType?.Name;
+                string? typeName = field.ElementType == ClrElementType.ByRef ? ByRefName(fieldType) : fieldType?.DisplayName;
                 fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = typeName, TypeMethodTable = MethodTableOf(fieldType), Offset = offset, Token = token, Kind = ObjectValueKind.Value, StructNote = null, Value = value, EnumMember = member, Address = null, ObjectType = null });
                 sizes?.Add(SizeOf(ValueKind(field.ElementType, fieldType)));
             }
@@ -272,8 +272,8 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     /// as a pointer to its target, <c>System.Int32*</c>. A ref field is a managed pointer, which only a ref struct holds.
     /// </summary>
     private static string? ByRefName(ClrType? type) =>
-        type?.ComponentType?.Name is { } target ? $"ref {target}"
-        : type?.Name is { } name ? $"ref {name.TrimEnd('*', '&')}"
+        type?.ComponentType?.DisplayName is { } target ? $"ref {target}"
+        : type?.DisplayName is { } name ? $"ref {name.TrimEnd('*', '&')}"
         : null;
 
     /// <summary>Where the field at <paramref name="at"/> ends by: the next field's start, or the limit after the last one.</summary>
@@ -355,7 +355,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     /// described it, as for a type ClrMD knows only from metadata.
     /// </summary>
     // A type the dump does not describe counts as generic: nothing says it is not.
-    private static bool IsGeneric(ClrType? type) => type?.Name?.Contains('<', StringComparison.Ordinal) != false;
+    private static bool IsGeneric(ClrType? type) => type?.DisplayName?.Contains('<', StringComparison.Ordinal) != false;
 
     private static string? MethodTableOf(ClrType? type) => type is { MethodTable: not 0 and var methodTable } ? Hex.Address(methodTable) : null;
 
@@ -382,7 +382,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         or ClrElementType.Array or ClrElementType.SZArray or ClrElementType.GenericInstantiation;
 
     private static (string? Address, string? ObjectType) Describe(ClrObject target) =>
-        target.Address == 0 ? (null, null) : (Hex.Address(target.Address), target.Type?.Name ?? HeapGraph.UnknownType);
+        target.Address == 0 ? (null, null) : (Hex.Address(target.Address), target.Type?.DisplayName ?? HeapGraph.UnknownType);
 
     private (string? Value, string? EnumMember) Value(ClrElementType kind, ClrType? type, ulong address)
     {

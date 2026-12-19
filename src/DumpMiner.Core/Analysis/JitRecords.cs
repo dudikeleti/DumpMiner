@@ -106,7 +106,7 @@ internal sealed record JitRecords(
     {
         if (clause.CatchMethodTable != 0)
         {
-            return runtime.Heap.GetTypeByMethodTable(clause.CatchMethodTable)?.Name ?? Hex.Address(clause.CatchMethodTable);
+            return runtime.Heap.GetTypeByMethodTable(clause.CatchMethodTable)?.DisplayName ?? Hex.Address(clause.CatchMethodTable);
         }
 
         if (!tokens.TryGetValue(clause.Module, out Dictionary<int, ulong>? loaded))
@@ -123,7 +123,7 @@ internal sealed record JitRecords(
             tokens.Add(clause.Module, loaded);
         }
 
-        return loaded.TryGetValue(clause.CatchToken, out ulong found) && runtime.Heap.GetTypeByMethodTable(found)?.Name is { } name ? name : ILNames.Token(clause.CatchToken);
+        return loaded.TryGetValue(clause.CatchToken, out ulong found) && runtime.Heap.GetTypeByMethodTable(found)?.DisplayName is { } name ? name : ILNames.Token(clause.CatchToken);
     }
 
     // Where the code's GC information lets the runtime stop it, at addresses of the code: offsets count through it as if

@@ -32,7 +32,7 @@ public sealed class ObjectReportTests
             ObjectReport report = ObjectReport.Read(session, obj.Address, new ObjectOptions { MaxElements = maxElements, MaxTextLength = 0 }, TestContext.Current.CancellationToken);
 
             Assert.Equal(AnalysisStatus.Complete, report.Status);
-            Assert.Equal((Address(obj.Address), obj.Type!.Name, (long)obj.Size), (report.Target!.Address, report.Target.Type, report.Target.Size));
+            Assert.Equal((Address(obj.Address), obj.Type!.DisplayName, (long)obj.Size), (report.Target!.Address, report.Target.Type, report.Target.Size));
             Assert.NotNull(report.Target.Generation);
             Assert.Equal(1, new object?[] { report.Fields, report.Elements, report.Text }.Count(part => part is not null));
 
@@ -55,7 +55,7 @@ public sealed class ObjectReportTests
                 string name = HeapGraph.FieldName(field.Name);
                 long offset = (long)(field.GetAddress(obj.Address, interior: false) - obj.Address);
                 ObjectField[] read = [.. report.Fields!.Where(f => (f.Name == name || f.Name.StartsWith(name + ".", StringComparison.Ordinal))
-                    && (f.DeclaringType ?? field.ContainingType?.Name) == field.ContainingType?.Name)];
+                    && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName)];
                 if (read is [{ } whole] && whole.Name == name)
                 {
                     Assert.Equal((offset, (field.Token & 0xFFFFFF) == 0 ? null : $"0x{field.Token:x8}"), ((long)whole.Offset, whole.Token));
@@ -81,7 +81,7 @@ public sealed class ObjectReportTests
                 StructNote? expected = field.Type is null or { MethodTable: 0 } || IsOtherLayout(field.Type) || !Fits(obj, field, pointerSize) ? StructNote.TypeNotDescribed
                     : field.Type.Fields.Length == 0 ? StructNote.NoFields
                     : null;
-                ObjectField[] whole = [.. report.Fields!.Where(f => f.Name == name && (f.DeclaringType ?? field.ContainingType?.Name) == field.ContainingType?.Name)];
+                ObjectField[] whole = [.. report.Fields!.Where(f => f.Name == name && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName)];
                 Assert.Equal(expected, whole is [{ } one] ? one.StructNote : null);
             }
 
@@ -95,7 +95,7 @@ public sealed class ObjectReportTests
             foreach (ClrInstanceField field in obj.Type.Fields.Where(f => f.IsObjectReference))
             {
                 ClrObject target = field.ReadObject(obj.Address, interior: false);
-                ObjectField read = Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field.Name) && (f.DeclaringType ?? field.ContainingType?.Name) == field.ContainingType?.Name);
+                ObjectField read = Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field.Name) && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName);
                 Assert.Equal((ObjectValueKind.Reference, target.Address == 0 ? null : Address(target.Address)), (read.Kind, read.Address));
             }
 
@@ -104,7 +104,7 @@ public sealed class ObjectReportTests
             {
                 if (ValueOf(field, obj.Address) is { } value)
                 {
-                    Assert.Equal(value, Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field.Name) && (f.DeclaringType ?? field.ContainingType?.Name) == field.ContainingType?.Name).Value);
+                    Assert.Equal(value, Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field.Name) && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName).Value);
                 }
             }
 
@@ -246,12 +246,12 @@ public sealed class ObjectReportTests
         long end = -pointerSize;
         foreach (LayoutPart part in layout.Parts)
         {
-            Assert.True(part.Offset == end || (part.Offset < end && part.Kind == LayoutPartKind.Field), $"{obj.Type?.Name}: {part} after {end}");
-            Assert.True(part.Size > 0, $"{obj.Type?.Name}: {part} is empty");
+            Assert.True(part.Offset == end || (part.Offset < end && part.Kind == LayoutPartKind.Field), $"{obj.Type?.DisplayName}: {part} after {end}");
+            Assert.True(part.Size > 0, $"{obj.Type?.DisplayName}: {part} is empty");
             end = Math.Max(end, part.Offset + part.Size);
         }
 
-        Assert.True((long)obj.Size - pointerSize == end, $"{obj.Type?.Name} at 0x{obj.Address:x}, of {obj.Size} bytes: its parts end {end} bytes from its address.");
+        Assert.True((long)obj.Size - pointerSize == end, $"{obj.Type?.DisplayName} at 0x{obj.Address:x}, of {obj.Size} bytes: its parts end {end} bytes from its address.");
     }
 
     [Fact]
@@ -292,7 +292,7 @@ public sealed class ObjectReportTests
     {
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-        ClrObject client = session.Runtime!.Heap.EnumerateObjects().First(o => o.Type?.Name == "System.Net.Http.HttpClient");
+        ClrObject client = session.Runtime!.Heap.EnumerateObjects().First(o => o.Type?.DisplayName == "System.Net.Http.HttpClient");
 
         ObjectReport report = ObjectReport.Read(session, client.Address, new ObjectOptions(), TestContext.Current.CancellationToken);
         IReadOnlyList<ObjectField> fields = report.Fields!;
@@ -321,13 +321,13 @@ public sealed class ObjectReportTests
         ClrHeap heap = session.Runtime!.Heap;
 
         // The result a Task that returns nothing keeps is a struct with no fields.
-        ClrObject task = heap.EnumerateObjects().First(o => o.Type?.Name == "System.Threading.Tasks.Task<System.Threading.Tasks.VoidTaskResult>");
+        ClrObject task = heap.EnumerateObjects().First(o => o.Type?.DisplayName == "System.Threading.Tasks.Task<System.Threading.Tasks.VoidTaskResult>");
         ObjectField result = Assert.Single(Read(session, task).Fields!, f => f.Name == "m_result");
         Assert.Equal(("System.Threading.Tasks.VoidTaskResult", ObjectValueKind.Struct, StructNote.NoFields), (result.Type, result.Kind, result.StructNote));
 
         // The bitmap of a SearchValues holds vectors of vectors: the innermost lie deeper than structs are listed. ClrMD
         // types them as Vector64's generic definition, whose one ulong every instantiation lays out alike.
-        ClrObject search = heap.EnumerateObjects().First(o => o.Type?.Name?.StartsWith("System.Buffers.ProbabilisticWithAsciiCharSearchValues<", StringComparison.Ordinal) == true);
+        ClrObject search = heap.EnumerateObjects().First(o => o.Type?.DisplayName?.StartsWith("System.Buffers.ProbabilisticWithAsciiCharSearchValues<", StringComparison.Ordinal) == true);
         ObjectField[] deep = [.. Read(session, search).Fields!.Where(f => f.Name.StartsWith("_asciiState.Bitmap.", StringComparison.Ordinal))];
         Assert.Equal(["_asciiState.Bitmap._lower._lower", "_asciiState.Bitmap._lower._upper", "_asciiState.Bitmap._upper._lower", "_asciiState.Bitmap._upper._upper"], deep.Select(f => f.Name).Order(StringComparer.Ordinal));
         Assert.All(deep, f => Assert.Equal((ObjectValueKind.Struct, StructNote.TooDeep), (f.Kind, f.StructNote)));
@@ -365,7 +365,7 @@ public sealed class ObjectReportTests
             Assert.Equal(net11, header.Monitor.Lock is not null);
             if (header.Monitor.Lock is { } lockAddress && ObjectReport.TryParseAddress(lockAddress, out ulong lockObject))
             {
-                Assert.Equal("System.Threading.Lock", heap.GetObject(lockObject).Type?.Name);
+                Assert.Equal("System.Threading.Lock", heap.GetObject(lockObject).Type?.DisplayName);
             }
 
             // .NET 11 describes the sync block's hash code; on 64-bit .NET 8 to 10 it is read from the sync block's memory.
@@ -391,7 +391,7 @@ public sealed class ObjectReportTests
 
         ExceptionDetail[] read = [.. exceptions.Select(o => ObjectReport.Read(session, o.Address, new ObjectOptions(), TestContext.Current.CancellationToken).Exception!)];
 
-        Assert.Equal(exceptions.Select(o => (Address(o.Address), o.Type!.Name)), read.Select(e => (e.Address, (string?)e.Type)));
+        Assert.Equal(exceptions.Select(o => (Address(o.Address), o.Type!.DisplayName)), read.Select(e => (e.Address, (string?)e.Type)));
         Assert.Contains(read, e => e.FrameCount > 0);
         Assert.Contains(read, e => e is { Type: "System.OutOfMemoryException", FrameCount: 0 });
     }

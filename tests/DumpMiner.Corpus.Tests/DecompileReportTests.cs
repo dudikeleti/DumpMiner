@@ -284,7 +284,7 @@ public sealed class DecompileReportTests
         Assert.IsType<ClrRuntime>(session.Runtime).Threads
             .SelectMany(static t => t.EnumerateStackTrace())
             .Select(static f => f.Method)
-            .First(static m => m?.Name == "Transfer" && m.Type.Name?.EndsWith(".Ledger", StringComparison.Ordinal) == true)!;
+            .First(static m => m?.Name == "Transfer" && m.Type.DisplayName?.EndsWith(".Ledger", StringComparison.Ordinal) == true)!;
 
     private static string AppModuleFile(DumpSession session)
     {

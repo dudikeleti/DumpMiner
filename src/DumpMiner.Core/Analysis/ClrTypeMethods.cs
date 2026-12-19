@@ -10,6 +10,17 @@ internal static class ClrTypeMethods
     extension(ClrType type)
     {
         /// <summary>
+        /// The type's name as the runtime gives it. Read it, not <see cref="ClrType.Name"/>, for any name DumpMiner shows or
+        /// matches: ClrMD takes the <c>[*]</c> of a one-dimensional array whose index can start at other than 0 for generic
+        /// arguments and names a <c>long[*]</c> <c>System.Int64&lt;*&gt;</c>, which the runtime, SOS and C# write
+        /// <c>System.Int64[*]</c>. No other name holds <c>&lt;*&gt;</c>, since no generic argument is named <c>*</c>.
+        /// </summary>
+        public string? DisplayName =>
+            type.Name is { } name && name.Contains("<*>", StringComparison.Ordinal) && type.IsArray
+                ? name.Replace("<*>", "[*]", StringComparison.Ordinal)
+                : type.Name;
+
+        /// <summary>
         /// The method that the type's own definition gives the metadata token <paramref name="token"/>, or null. ClrMD lists
         /// the methods a type inherits as the type's own, each with the token its defining module gives it, so a token alone
         /// can name an inherited method, such as <c>Object.Finalize</c>, whose token in the runtime's library is the same

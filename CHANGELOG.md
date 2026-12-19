@@ -6,7 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.1.0] - Unreleased
+
+DumpMiner 2.1 shows, byte by byte, how the runtime lays out what it keeps in
+memory: an object's header word and its sync block, arrays and strings, GC
+handles and the finalization queue, a type's method table, and a struct in a
+box, an array and a field, each read as the dump's own runtime version defines
+it. The JSON formats are at `schemaVersion` 1.1, which only adds to 1.0.
 
 ### Added
 
@@ -51,12 +57,21 @@ and this project adheres to
   field's offset from each address. The expert view gives the names of
   `methodtable.h` and the SOS commands that print the same.
 
+### Changed
+
+- The JSON documents are at `schemaVersion` 1.1, which only adds to 1.0; the
+  properties it adds are null when a 1.0 document is read. The schemas of 1.0
+  stay as 2.0.0 released them, in `schemas/1.0/`.
+
 ### Fixed
 
 - The memory layout of a one-dimensional array whose index starts at another
   number than 0 (`T[*]`, made by `Array.CreateInstance` with lower bounds)
   showed the length and lower bound it keeps after the array's length as
   padding.
+- Such an array was named as ClrMD names it, with angle brackets:
+  `System.Int64<*>` for a `long[*]`. Every report, list and search now names it
+  `System.Int64[*]`, as the runtime and SOS do.
 - The threads in `Monitor.Wait` on an object: the runtime's data access
   library, which SOS reads, counts 1,000 whenever one waits up to .NET 10 and 0
   on .NET 11. DumpMiner now reads the sync block's own list, and on 64-bit .NET 8

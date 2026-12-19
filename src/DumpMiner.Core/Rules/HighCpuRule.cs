@@ -337,7 +337,7 @@ internal sealed class HighCpuRule : IRule
         foreach (ThreadActivity activity in threads)
         {
             int programFrame = HotFrame(activity)!.Value.Index;
-            if (!activity.Frames.Take(programFrame).Any(static f => f.Method?.Type.Name?.StartsWith(RegexNamespace, StringComparison.Ordinal) == true))
+            if (!activity.Frames.Take(programFrame).Any(static f => f.Method?.Type.DisplayName?.StartsWith(RegexNamespace, StringComparison.Ordinal) == true))
             {
                 return null;
             }

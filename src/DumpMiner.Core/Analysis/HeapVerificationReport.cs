@@ -356,7 +356,7 @@ public sealed class HeapVerification
         {
             Kind = kind,
             Address = Hex.Address(obj.Address),
-            Type = runtime.Heap.GetObjectType(obj.Address)?.Name,
+            Type = runtime.Heap.GetObjectType(obj.Address)?.DisplayName,
             Offset = offset,
             Value = offset == HeaderOffset
                 ? runtime.DataTarget.DataReader.Read(obj.Address - sizeof(uint), out uint header) ? string.Create(CultureInfo.InvariantCulture, $"0x{header:x8}") : null

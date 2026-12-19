@@ -23,11 +23,11 @@ internal static class ClrMapping
 
     public static ThreadRef Thread(ClrThread thread) => new() { ManagedThreadId = thread.ManagedThreadId, OSThreadId = thread.OSThreadId };
 
-    public static string MethodName(ClrMethod method) => $"{method.Type.Name ?? "?"}.{method.Name ?? "?"}";
+    public static string MethodName(ClrMethod method) => $"{method.Type.DisplayName ?? "?"}.{method.Name ?? "?"}";
 
     /// <summary>The object, when it is one; null for a stale address, such as a handle's object once it was collected.</summary>
     public static ObjectRef? Reference(ClrObject obj) =>
-        obj is { IsValid: true, IsFree: false } ? new ObjectRef { Address = Hex.Address(obj.Address), Type = obj.Type?.Name ?? HeapGraph.UnknownType } : null;
+        obj is { IsValid: true, IsFree: false } ? new ObjectRef { Address = Hex.Address(obj.Address), Type = obj.Type?.DisplayName ?? HeapGraph.UnknownType } : null;
 
     public static MethodRef Method(ClrMethod method) => new()
     {
@@ -66,7 +66,7 @@ internal static class ClrMapping
         return new ExceptionDetail
         {
             Address = Hex.Address(exception.Address),
-            Type = exception.Type.Name ?? "?",
+            Type = exception.Type.DisplayName ?? "?",
             Message = exception.Message,
             HResult = exception.HResult,
             Frames = stack.Frames,
@@ -146,14 +146,14 @@ internal static class ClrMapping
     public static bool IsCoreLibrary(ClrMethod method) => IsCoreLibrary(FileName(method.Type.Module.Name));
 
     /// <summary>Whether <paramref name="type"/> is the type named <paramref name="name"/>, or derives from it.</summary>
-    public static bool IsOrDerivesFrom(ClrType type, string name) => type.Name == name || DerivesFrom(type, name);
+    public static bool IsOrDerivesFrom(ClrType type, string name) => type.DisplayName == name || DerivesFrom(type, name);
 
     /// <summary>Whether <paramref name="type"/> derives from the type named <paramref name="baseType"/>, not counting itself.</summary>
     public static bool DerivesFrom(ClrType type, string baseType)
     {
         for (ClrType? current = type.BaseType; current is not null; current = current.BaseType)
         {
-            if (current.Name == baseType)
+            if (current.DisplayName == baseType)
             {
                 return true;
             }
@@ -176,7 +176,7 @@ internal static class ClrMapping
         }
 
         // ClrMD types a reference field whose type the runtime never loaded as System.Void, which no field can be.
-        if (obj.Type?.GetFieldByName(name) is not { Type.Name: "System.Void" } field ||
+        if (obj.Type?.GetFieldByName(name) is not { Type.DisplayName: "System.Void" } field ||
             !obj.Type.Heap.Runtime.DataTarget.DataReader.ReadPointer(field.GetAddress(obj.Address), out ulong pointer))
         {
             return false;

@@ -22,7 +22,7 @@ internal static class ThreadObjects
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (handle.HandleKind == ClrHandleKind.Strong &&
-                handle.Object is { IsValid: true, Type: { Name: "System.Threading.Thread" } type } thread &&
+                handle.Object is { IsValid: true, Type: { DisplayName: "System.Threading.Thread" } type } thread &&
                 (type.GetFieldByName("_DONT_USE_InternalThread") ?? type.GetFieldByName("DONT_USE_InternalThread")) is { } native)
             {
                 threads.TryAdd(memory.ReadPointer(native.GetAddress(thread.Address)), thread);

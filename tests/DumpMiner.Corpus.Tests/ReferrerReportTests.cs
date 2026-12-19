@@ -76,7 +76,7 @@ public sealed class ReferrerReportTests
             Assert.Equal((expected.Length, expected.Length, false), (list.Total, list.Matching, list.Truncated));
             Assert.Equal(expected, list.Items.Select(r => Parse(r.Address)).Order());
             Assert.Equal(
-                [.. expected.CountBy(a => heap.GetObjectType(a)?.Name ?? HeapGraph.UnknownType).OrderByDescending(c => c.Value).ThenBy(c => c.Key, StringComparer.Ordinal).Select(c => new ReferrerTypeCount(c.Key, c.Value))],
+                [.. expected.CountBy(a => heap.GetObjectType(a)?.DisplayName ?? HeapGraph.UnknownType).OrderByDescending(c => c.Value).ThenBy(c => c.Key, StringComparer.Ordinal).Select(c => new ReferrerTypeCount(c.Key, c.Value))],
                 list.ByType);
             Assert.Equal([.. list.Items.OrderBy(r => list.ByType.ToList().FindIndex(c => c.Type == r.Type)).ThenBy(r => Parse(r.Address))], list.Items);
             foreach (Referrer referrer in list.Items)

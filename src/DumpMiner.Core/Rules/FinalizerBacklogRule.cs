@@ -59,7 +59,7 @@ internal sealed class FinalizerBacklogRule : IRule
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
-            Queued type = CollectionsMarshal.GetValueRefOrAddDefault(byType, root.Object.Type?.Name ?? HeapGraph.UnknownType, out _) ??= new();
+            Queued type = CollectionsMarshal.GetValueRefOrAddDefault(byType, root.Object.Type?.DisplayName ?? HeapGraph.UnknownType, out _) ??= new();
             type.Count++;
             type.First.Add(root.Object.Address);
         }

@@ -117,20 +117,23 @@ public sealed record SyncBlockEntry
     /// <summary>
     /// The threads in <c>Monitor.Wait</c> on the object, as the sync block lists them (.NET 8 to 10); null when the dump
     /// names no such threads: on other runtimes, a waiting thread is counted in <see cref="Pulsable"/> only.
+    /// Null also in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required IReadOnlyList<SyncBlockOwner>? PulsableThreads { get; init; }
+    public IReadOnlyList<SyncBlockOwner>? PulsableThreads { get; init; }
 
     /// <summary>
     /// The object's hash code, as <c>RuntimeHelpers.GetHashCode</c> returns it, when the sync block holds one; null when it
     /// holds none or <see cref="HashCodeKnown"/> is false.
+    /// Null also in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required int? HashCode { get; init; }
+    public int? HashCode { get; init; }
 
     /// <summary>
     /// Whether DumpMiner can tell if the sync block holds a hash code: on .NET 11 and later, whose runtime publishes the
     /// layout of a sync block, and on 64-bit .NET 8 to 10; not on .NET Framework, earlier .NET, or 32-bit .NET 8 to 10.
+    /// Null only in a document older than version 1.1, which lacks it.
     /// </summary>
-    public required bool HashCodeKnown { get; init; }
+    public bool? HashCodeKnown { get; init; }
 
     /// <summary>
     /// The <c>System.Threading.Lock</c> that implements the monitor, from .NET 11 once the monitor needed more than the
@@ -430,7 +433,7 @@ public sealed class SyncBlockTable
     }
 
     private static ObjectRef Reference(ClrHeap heap, ulong address) =>
-        new() { Address = Hex.Address(address), Type = heap.GetObjectType(address)?.Name ?? HeapGraph.UnknownType };
+        new() { Address = Hex.Address(address), Type = heap.GetObjectType(address)?.DisplayName ?? HeapGraph.UnknownType };
 
     private static SyncBlockOwner Owner(Dictionary<ulong, ClrThread> threads, ulong threadObject) =>
         new(Hex.Address(threadObject), threads.TryGetValue(threadObject, out ClrThread? thread) ? ClrMapping.Thread(thread) : null);
@@ -464,7 +467,7 @@ internal readonly record struct ThreadingLockState(bool Held, ulong OwnerId, boo
     /// <summary>The state of the lock at <paramref name="address"/>; null when no <c>System.Threading.Lock</c> is there.</summary>
     public static ThreadingLockState? Read(ClrHeap heap, ulong address)
     {
-        if (heap.GetObjectType(address) is not { Name: TypeName } type || type.GetFieldByName("_state") is not { } stateField)
+        if (heap.GetObjectType(address) is not { DisplayName: TypeName } type || type.GetFieldByName("_state") is not { } stateField)
         {
             return null;
         }
@@ -489,13 +492,13 @@ internal readonly record struct ThreadingLockState(bool Held, ulong OwnerId, boo
     /// </summary>
     public static int? MonitorWaiters(ClrHeap heap, ulong address)
     {
-        if (heap.GetObjectType(address) is not { Name: TypeName } type || type.GetFieldByName("_waitEventOrCondition") is not { } field)
+        if (heap.GetObjectType(address) is not { DisplayName: TypeName } type || type.GetFieldByName("_waitEventOrCondition") is not { } field)
         {
             return null;
         }
 
         ulong condition = field.ReadObject(address, interior: false).Address;
-        if (condition == 0 || heap.GetObjectType(condition) is not { Name: "System.Threading.Condition" } conditionType)
+        if (condition == 0 || heap.GetObjectType(condition) is not { DisplayName: "System.Threading.Condition" } conditionType)
         {
             return 0;
         }

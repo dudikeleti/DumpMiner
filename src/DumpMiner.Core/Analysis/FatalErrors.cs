@@ -251,7 +251,7 @@ internal static class FatalErrors
         return false;
     }
 
-    private static bool IsFailFast(ClrMethod method) => method is { Name: "FailFast", Type.Name: "System.Environment" } && ClrMapping.IsCoreLibrary(method);
+    private static bool IsFailFast(ClrMethod method) => method is { Name: "FailFast", Type.DisplayName: "System.Environment" } && ClrMapping.IsCoreLibrary(method);
 
     /// <summary>The fatal error on the thread, with what the dump shows of it.</summary>
     /// <param name="kind">What ended the process.</param>
@@ -349,7 +349,7 @@ internal static class FatalErrors
         .TakeWhile(f => f.Kind != ClrStackFrameKind.ManagedMethod || f.Method is { } m && IsStub(m))
         .FirstOrDefault(f => f is { FrameName: "InlinedCallFrame", Method: { } m } && !IsStub(m))?.Method;
 
-    private static bool IsStub(ClrMethod method) => IsStub(method.Type.Name, method.Name);
+    private static bool IsStub(ClrMethod method) => IsStub(method.Type.DisplayName, method.Name);
 
     /// <summary>
     /// Whether a method is a stub the runtime makes, such as <c>IL_STUB_PInvoke</c>, which marshals the arguments of a

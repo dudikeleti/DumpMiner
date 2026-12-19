@@ -135,7 +135,7 @@ internal sealed class TimerLeakRule : IRule
     /// </summary>
     private static (ClrObject Owner, string Method)? Starter(HeapGraph heap, ClrObject obj, ClrObject state, ulong handle, bool unheld, string? method, int depth)
     {
-        if (depth == MaxDepth || obj.Type is not { Name: { } typeName } type)
+        if (depth == MaxDepth || obj.Type is not { DisplayName: { } typeName } type)
         {
             return null;
         }
@@ -143,7 +143,7 @@ internal sealed class TimerLeakRule : IRule
         if (obj.IsDelegate)
         {
             ClrObject? target = ClrDelegates.Target(obj);
-            bool forState = target is not { Type.Name: { } targetType } || targetType.EndsWith("+<>c", StringComparison.Ordinal);
+            bool forState = target is not { Type.DisplayName: { } targetType } || targetType.EndsWith("+<>c", StringComparison.Ordinal);
 
             // The compiler caches the delegate of a static method or of a lambda that captures nothing in a static field,
             // so such a delegate is shared; only a delegate that leads to its target must have one referrer.
@@ -174,7 +174,7 @@ internal sealed class TimerLeakRule : IRule
             }
 
             // A captured variable is the object a lambda runs for only when it holds the timer.
-            bool runsFor = field.Name == CapturedThis || captured.IsDelegate || captured.Type?.Name?.Contains(Closure, StringComparison.Ordinal) == true;
+            bool runsFor = field.Name == CapturedThis || captured.IsDelegate || captured.Type?.DisplayName?.Contains(Closure, StringComparison.Ordinal) == true;
             if (Starter(heap, captured, state: default, handle, unheld && runsFor, method, depth + 1) is { } starter)
             {
                 return starter;
@@ -189,7 +189,7 @@ internal sealed class TimerLeakRule : IRule
 
     private static Finding Report(RuleContext context, HeapGraph heap, string method, Dictionary<ulong, ClrObject>.ValueCollection owners, bool complete, string[] gapIds, Confidence confidence)
     {
-        string ownerType = owners.CountBy(static o => o.Type?.Name ?? HeapGraph.UnknownType).MaxBy(static c => c.Value).Key;
+        string ownerType = owners.CountBy(static o => o.Type?.DisplayName ?? HeapGraph.UnknownType).MaxBy(static c => c.Value).Key;
         long bytes = owners.Sum(o => heap.RetainedBytes(o.Address));
         string count = Count(owners.Count);
         string countId = context.AddEvidence(new CounterEvidence

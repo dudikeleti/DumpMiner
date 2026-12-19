@@ -31,8 +31,8 @@ public sealed class FinalizationQueueTests
         Assert.NotEmpty(objects);
 
         // Each heap's parts follow one another, a slot for each object.
-        Assert.Equal(runtime.Heap.SubHeaps.Select(h => h.Index), report.Queues.Select(q => q.Heap));
-        foreach (FinalizationQueueLayout queue in report.Queues)
+        Assert.Equal(runtime.Heap.SubHeaps.Select(h => h.Index), report.Queues!.Select(q => q.Heap));
+        foreach (FinalizationQueueLayout queue in report.Queues!)
         {
             Assert.Equal(
                 [FinalizationQueuePart.Generation2, FinalizationQueuePart.Generation1, FinalizationQueuePart.Generation0, FinalizationQueuePart.ReadyCritical, FinalizationQueuePart.Ready],
@@ -52,9 +52,9 @@ public sealed class FinalizationQueueTests
             objects.Where(o => o.Ready).Select(o => Parse(o.Address)).Order());
         foreach (FinalizableObject obj in objects)
         {
-            FinalizationQueueRange part = Assert.Single(report.Queues.Single(q => q.Heap == obj.Heap).Parts, p => Parse(p.Start) <= Parse(obj.Slot) && Parse(obj.Slot) < Parse(p.End) && p.Count > 0);
+            FinalizationQueueRange part = Assert.Single(report.Queues!.Single(q => q.Heap == obj.Heap).Parts, p => Parse(p.Start) <= Parse(obj.Slot!) && Parse(obj.Slot!) < Parse(p.End) && p.Count > 0);
             Assert.True(obj.Part == part.Part, $"{obj.Type} at {obj.Address}: slot {obj.Slot} is in the {part.Part} part, not {obj.Part}.");
-            Assert.Equal(Parse(obj.Address), memory.ReadPointer(Parse(obj.Slot)));
+            Assert.Equal(Parse(obj.Address), memory.ReadPointer(Parse(obj.Slot!)));
             Assert.Equal(obj.Part is FinalizationQueuePart.Ready or FinalizationQueuePart.ReadyCritical, obj.Ready);
             ClrType type = runtime.Heap.GetObject(Parse(obj.Address)).Type!;
             if (obj.Ready)
@@ -85,9 +85,9 @@ public sealed class FinalizationQueueTests
         FinalizableObject[] registered = [.. report.Objects!.Items.Where(o => !o.Ready)];
 
         Assert.All(registered, o => Assert.True(
-            Age(o.Generation) >= Age(o.Part) && (o.Part != FinalizationQueuePart.LargeObjectHeap || o.Generation == ObjectGeneration.Large),
+            Age(o.Generation) >= Age(o.Part!.Value) && (o.Part != FinalizationQueuePart.LargeObjectHeap || o.Generation == ObjectGeneration.Large),
             $"{o.Type} at {o.Address}, in {o.Generation}, is in the {o.Part} part."));
-        Assert.Contains(registered, o => Age(o.Generation) == Age(o.Part));
+        Assert.Contains(registered, o => Age(o.Generation) == Age(o.Part!.Value));
     }
 
     public static TheoryData<string> FinalizerOrderSeries => SeriesCorpusCase.Ids(series: "finalizer-order");
@@ -120,14 +120,14 @@ public sealed class FinalizationQueueTests
             Assert.All(round, o => Assert.Equal(pattern[Index(o)] == 'C', o.Part == FinalizationQueuePart.ReadyCritical));
             Assert.Equal(
                 Enumerable.Range(0, pattern.Length).Where(i => pattern[i] == 'S'),
-                round.Where(o => o.FinalizerSuppressed).Select(Index).Order());
+                round.Where(o => o.FinalizerSuppressed is true).Select(Index).Order());
 
             // Each part as it lies in memory, the thread's next one last; the round's objects that run by their index,
             // the others, and the one whose finalizer is off, unseen.
             int?[] Part(FinalizationQueuePart part) => [.. queue
                 .Where(o => o.Part == part)
                 .OrderByDescending(o => o.Order)
-                .Select(o => types.Contains(o.Type) && !o.FinalizerSuppressed ? Index(o) : (int?)null)];
+                .Select(o => types.Contains(o.Type) && o.FinalizerSuppressed is false ? Index(o) : (int?)null)];
             int[] ran = [.. series.Facts(step + 1)["ran"]!.AsArray().Select(i => i!.GetValue<int>())];
 
             using var next = DumpSession.Open(series.StepPaths[step], new DumpOpenOptions(), TestContext.Current.CancellationToken);
@@ -138,7 +138,7 @@ public sealed class FinalizationQueueTests
             Assert.True(
                 moves is not null,
                 $"Step {step}: the finalizers ran in the order {string.Join(", ", ran)}, which the order read, " +
-                $"{string.Join(", ", round.Where(o => !o.FinalizerSuppressed).OrderBy(o => o.Order).Select(Index))}, does not give with up to " +
+                $"{string.Join(", ", round.Where(o => o.FinalizerSuppressed is false).OrderBy(o => o.Order).Select(Index))}, does not give with up to " +
                 $"{registered.Length} objects registered before the next dump ({string.Join(", ", registered)}).");
         }
     }
@@ -228,7 +228,7 @@ public sealed class FinalizationQueueTests
     };
 
     private static bool IsCritical(ClrType? type) =>
-        type is not null && (type.Name == "System.Runtime.ConstrainedExecution.CriticalFinalizerObject" || IsCritical(type.BaseType));
+        type is not null && (type.DisplayName == "System.Runtime.ConstrainedExecution.CriticalFinalizerObject" || IsCritical(type.BaseType));
 
     private static ulong Parse(string address) => ulong.Parse(address.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 }

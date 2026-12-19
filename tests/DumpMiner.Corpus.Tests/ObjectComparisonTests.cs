@@ -24,7 +24,7 @@ public sealed class ObjectComparisonTests
         // The type with the most instances that have fields, its first two instances, and the same for byte arrays and strings.
         ClrObject[] plain = [.. objects.Where(o => !o.Type!.IsString && !o.Type.IsArray && o.Type.Fields.Length > 1)
             .GroupBy(o => o.Type!.MethodTable).MaxBy(g => g.Count())!.Take(2)];
-        ClrObject[] bytes = [.. objects.Where(o => o.Type!.Name == "System.Byte[]").OrderByDescending(o => o.Size).Take(2)];
+        ClrObject[] bytes = [.. objects.Where(o => o.Type!.DisplayName == "System.Byte[]").OrderByDescending(o => o.Size).Take(2)];
         long comparedElements = 0;
         long differingInBoth = 0;
         ClrObject[] strings = [.. objects.Where(o => o.Type!.IsString).OrderByDescending(o => o.Size).Take(2)];
@@ -62,7 +62,7 @@ public sealed class ObjectComparisonTests
         const int Listed = 1 << 16;
         foreach (string arrayType in (string[])["System.Byte[]", "System.Object[]"])
         {
-            ClrObject[] arrays = [.. objects.Where(o => o.Type!.Name == arrayType).OrderByDescending(o => o.Size).Take(3)];
+            ClrObject[] arrays = [.. objects.Where(o => o.Type!.DisplayName == arrayType).OrderByDescending(o => o.Size).Take(3)];
             Dictionary<ulong, string?[]> values = arrays.ToDictionary(o => o.Address, Values);
             foreach ((ClrObject a, ClrObject b) in (ValueTuple<ClrObject, ClrObject>[])[.. arrays.SelectMany((a, i) => arrays.Skip(i + 1).Select(b => (a, b)))])
             {
@@ -124,7 +124,7 @@ public sealed class ObjectComparisonTests
     private static string?[] Values(ClrObject array)
     {
         ClrArray elements = array.AsArray();
-        return array.Type!.Name == "System.Byte[]"
+        return array.Type!.DisplayName == "System.Byte[]"
             ? Read<byte>(elements, b => b.ToString(System.Globalization.CultureInfo.InvariantCulture))
             : Read<nuint>(elements, p => p == 0 ? "null" : $"0x{p:x}");
     }

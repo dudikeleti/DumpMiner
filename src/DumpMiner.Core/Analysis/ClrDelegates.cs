@@ -56,7 +56,7 @@ internal static class ClrDelegates
         }
 
         ClrArray array = list.Array.AsArray();
-        bool wrapped = list.Array.Type?.Name == WrapperArray;
+        bool wrapped = list.Array.Type?.DisplayName == WrapperArray;
         for (int i = offset; i < list.Count; i++)
         {
             yield return (i, wrapped ? array.GetStructValue(i).ReadObjectField("Value") : array.GetObjectValue(i));
@@ -132,7 +132,7 @@ internal static class ClrDelegates
     public static (ClrObject? Method, string? Name, bool? IsStatic) DynamicMethodOf(ClrObject @delegate)
     {
         if ((@delegate.TryReadObjectField("_methodBase", out ClrObject recorded) || @delegate.TryReadObjectField("_helperObject", out recorded))
-            && recorded is { IsValid: true, Type.Name: DynamicMethodType })
+            && recorded is { IsValid: true, Type.DisplayName: DynamicMethodType })
         {
             bool? isStatic = recorded.TryReadField("_attributes", out int attributes) ? ((MethodAttributes)attributes & MethodAttributes.Static) != 0 : null;
             // Read as an object: ClrMD can describe the field without its type, as from a Windows dump of .NET 10, and
@@ -150,7 +150,7 @@ internal static class ClrDelegates
     private static (ClrObject Array, int Count)? List(ClrObject @delegate, DelegateLayout layout)
     {
         if (layout.List.ReadObject(@delegate.Address, interior: false) is not { IsValid: true, IsArray: true } list
-            || list.Type?.Name is not ("System.Object[]" or WrapperArray))
+            || list.Type?.DisplayName is not ("System.Object[]" or WrapperArray))
         {
             return null;
         }

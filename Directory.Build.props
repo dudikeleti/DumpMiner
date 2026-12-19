@@ -28,8 +28,14 @@
     <RepositoryType>git</RepositoryType>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
-    <VersionPrefix>2.0.0</VersionPrefix>
+    <VersionPrefix>2.1.0</VersionPrefix>
     <VersionSuffix>dev</VersionSuffix>
+  </PropertyGroup>
+
+  <PropertyGroup Label="JSON contract">
+    <!-- The schemaVersion the libraries write, AnalysisReport.CurrentSchemaVersion: only its schemas are embedded, so
+         the apps do not grow with every released version. The schema tests fail when the two differ. -->
+    <DumpMinerSchemaVersion>1.1</DumpMinerSchemaVersion>
   </PropertyGroup>
 
 </Project>

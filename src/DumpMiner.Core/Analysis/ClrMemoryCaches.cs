@@ -55,7 +55,7 @@ internal static class ClrMemoryCaches
             foreach (ClrObject entry in ConcurrentValues(dictionary, sample - read))
             {
                 read++;
-                if (entry.TryReadObjectField("_value", out ClrObject value) && value is { IsValid: true, Type.Name: { } type })
+                if (entry.TryReadObjectField("_value", out ClrObject value) && value is { IsValid: true, Type.DisplayName: { } type })
                 {
                     types[type] = types.GetValueOrDefault(type) + 1;
                 }

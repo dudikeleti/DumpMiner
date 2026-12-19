@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
 using DumpMiner.Symbols;
@@ -35,7 +36,7 @@ public sealed class HeapCoverageTests : IDisposable
         (ulong Start, ulong End)[] objects = HeapCoverage.ObjectRanges(dump.Heap);
         var missing = HeapCoverage.MissingByProbing(dump.Runtime.DataTarget.DataReader.Read, objects, TestContext.Current.CancellationToken);
         ulong total = HeapCoverage.Length(objects);
-        string holes = $"{HeapCoverage.Length(missing)} of {total} bytes missing: {string.Join(", ", missing.Select(m => $"{m.Start:x}-{m.End:x} in {dump.Heap.GetObjectType(dump.Heap.FindPreviousObjectOnSegment(m.Start).Address)?.Name}"))}";
+        string holes = $"{HeapCoverage.Length(missing)} of {total} bytes missing: {string.Join(", ", missing.Select(m => $"{m.Start:x}-{m.End:x} in {dump.Heap.GetObjectType(dump.Heap.FindPreviousObjectOnSegment(m.Start).Address)?.DisplayName}"))}";
 
         Assert.True(total > 0);
         Assert.True(runtime.ManagedHeapWalkable == true, holes);

@@ -346,7 +346,7 @@ internal sealed class HttpClientMisuseRule : IRule
             ref TypeKind kind = ref CollectionsMarshal.GetValueRefOrAddDefault(kinds, type, out bool known);
             if (!known)
             {
-                kind = new TypeKind(type.Name is { } name ? ClrTasks.AsyncMethod(name) : null, ClrHttp.IsInvokerOrHandler(type), ClrTasks.IsRuntimeAsync(type));
+                kind = new TypeKind(type.DisplayName is { } name ? ClrTasks.AsyncMethod(name) : null, ClrHttp.IsInvokerOrHandler(type), ClrTasks.IsRuntimeAsync(type));
             }
 
             return kind;

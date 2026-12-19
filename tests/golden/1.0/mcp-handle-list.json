@@ -40,21 +40,10 @@
       },
       "targetSize": 24,
       "dependent": null,
-      "referenceCount": null,
-      "slot": {
-        "segment": "0x7f74afb40000",
-        "index": 114,
-        "block": 1,
-        "blockType": 2,
-        "blockTypeAddress": "0x7f74afb40619",
-        "value": "0x7f679d4022e8",
-        "dataBlock": null,
-        "dataSlot": null,
-        "dataValue": null
-      }
+      "referenceCount": null
     },
     {
-      "address": "0x7f74afb41bf0",
+      "address": "0x7f74afb413c8",
       "kind": "dependent",
       "target": {
         "address": "0x7f679dc03a10",
@@ -65,18 +54,7 @@
         "address": "0x7f679dc03a48",
         "type": "Shop.SessionState"
       },
-      "referenceCount": null,
-      "slot": {
-        "segment": "0x7f74afb40000",
-        "index": 382,
-        "block": 5,
-        "blockType": 6,
-        "blockTypeAddress": "0x7f74afb4061d",
-        "value": "0x7f679dc03a10",
-        "dataBlock": 4,
-        "dataSlot": "0x7f74afb419f0",
-        "dataValue": "0x7f679dc03a48"
-      }
+      "referenceCount": null
     },
     {
       "address": "0x7f74afb41e00",
@@ -87,18 +65,7 @@
       },
       "targetSize": 8184,
       "dependent": null,
-      "referenceCount": null,
-      "slot": {
-        "segment": "0x7f74afb40000",
-        "index": 448,
-        "block": 7,
-        "blockType": 3,
-        "blockTypeAddress": "0x7f74afb4061f",
-        "value": "0x7f679b400028",
-        "dataBlock": null,
-        "dataSlot": null,
-        "dataValue": null
-      }
+      "referenceCount": null
     }
   ],
   "redactions": {

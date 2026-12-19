@@ -39,7 +39,7 @@ public sealed class ThreadPoolStateTests
             // module's metadata name it then.
             Assert.True(
                 callback.Called is not null,
-                $"{item.Item.Type?.Name} ({callback.Kind}): no method named. The runtime's slots of the type: {string.Join(", ", session.Dac?.SlotsOf(item.Item.Type!.MethodTable, item.Item.Type.Methods.Length)?.Select(s => $"{s.Name} 0x{s.MethodDesc:x} token {s.Token:x8}") ?? [])}");
+                $"{item.Item.Type?.DisplayName} ({callback.Kind}): no method named. The runtime's slots of the type: {string.Join(", ", session.Dac?.SlotsOf(item.Item.Type!.MethodTable, item.Item.Type.Methods.Length)?.Select(s => $"{s.Name} 0x{s.MethodDesc:x} token {s.Token:x8}") ?? [])}");
             Assert.Equal(callback.Method is null, callback.Unread is not null);
             Assert.Equal(callback.Kind is WorkItemKind.Callback or WorkItemKind.Task or WorkItemKind.Continuation, callback.Delegate.IsValid);
         });
@@ -117,14 +117,14 @@ public sealed class ThreadPoolStateTests
             DacSlot[] without = [.. slots.Where(s => s.MethodDesc != method.MethodDesc && !(s.Token == (uint)method.MetadataToken && s.Module == type.Module.Address))];
             TypeMethod named = Assert.Single(WorkItemCallback.Listed(session, runtime, type, without), m => m.Unread?.MetadataToken == token);
             // ClrMD names an explicit implementation without the interface; the metadata with it.
-            Assert.True(named.Name == method.Name || named.Name!.EndsWith($".{method.Name}", StringComparison.Ordinal), $"{token} of {type.Name}: the metadata names {named.Name}, ClrMD {method.Name}.");
+            Assert.True(named.Name == method.Name || named.Name!.EndsWith($".{method.Name}", StringComparison.Ordinal), $"{token} of {type.DisplayName}: the metadata names {named.Name}, ClrMD {method.Name}.");
             // The module's map holds the method descriptor of a method the runtime loaded, of the type itself, not of a
             // generic definition. A value type's virtual slot holds the descriptor of its unboxing stub, the map that of
             // the method: two descriptors of the one method.
             Assert.True(
                 named.Unread!.MethodDesc is not { } mapped || mapped == Hex.Address(method.MethodDesc)
                     || (type.IsValueType && session.Dac.MethodName(Convert.ToUInt64(mapped, 16)) is { } name && name == session.Dac.MethodName(method.MethodDesc)),
-                $"{token} of {type.Name}: the map gives {named.Unread.MethodDesc}, the slot {Hex.Address(method.MethodDesc)}.");
+                $"{token} of {type.DisplayName}: the map gives {named.Unread.MethodDesc}, the slot {Hex.Address(method.MethodDesc)}.");
             compared++;
         }
 
@@ -185,7 +185,7 @@ public sealed class ThreadPoolStateTests
         int compared = 0;
         foreach (ClrType type in runtime.Heap.EnumerateObjects().Select(o => o.Type).OfType<ClrType>().DistinctBy(t => t.MethodTable))
         {
-            if (type.Name is not { } name || session.Dac.SlotsOf(type.MethodTable, type.Methods.Length) is not { } slots)
+            if (type.DisplayName is not { } name || session.Dac.SlotsOf(type.MethodTable, type.Methods.Length) is not { } slots)
             {
                 continue;
             }
@@ -277,7 +277,7 @@ public sealed class ThreadPoolStateTests
     private static Dictionary<ulong, int> QueueMakers(ClrRuntime runtime)
     {
         Dictionary<ulong, int> makers = [];
-        foreach (ClrObject state in runtime.Heap.EnumerateObjects().Where(o => o.Type?.Name == "System.Threading.ThreadPoolWorkQueueThreadLocals"))
+        foreach (ClrObject state in runtime.Heap.EnumerateObjects().Where(o => o.Type?.DisplayName == "System.Threading.ThreadPoolWorkQueueThreadLocals"))
         {
             ClrObject queue = state.ReadObjectField("workStealingQueue");
             ClrObject thread = state.ReadObjectField("currentThread");
@@ -318,13 +318,13 @@ public sealed class ThreadPoolStateTests
         Assert.All(items, item => Assert.Equal(WorkQueueKind.Global, item.Queue.Kind));
         WorkItemCallback[] callbacks = [.. items.Select(i => i.Callback)];
         Assert.All(callbacks, c => Assert.Equal(WorkItemKind.Callback, c.Kind));
-        Assert.All(items, i => Assert.Equal("System.Threading.QueueUserWorkItemCallbackDefaultContext", i.Item.Type?.Name));
+        Assert.All(items, i => Assert.Equal("System.Threading.QueueUserWorkItemCallbackDefaultContext", i.Item.Type?.DisplayName));
 
         // One lambda, queued in a loop over one closure.
         ClrMethod method = Assert.Single(callbacks.Select(c => c.Method!).DistinctBy(m => m.MethodDesc));
-        Assert.StartsWith("DumpMiner.Corpus.Scenarios.SyncOverAsyncScenario+", method.Type.Name, StringComparison.Ordinal);
+        Assert.StartsWith("DumpMiner.Corpus.Scenarios.SyncOverAsyncScenario+", method.Type.DisplayName, StringComparison.Ordinal);
         ClrObject target = Assert.Single(callbacks.Select(c => c.Target).DistinctBy(t => t.Address));
-        Assert.Equal(method.Type.Name, target.Type?.Name);
+        Assert.Equal(method.Type.DisplayName, target.Type?.DisplayName);
         Assert.All(callbacks, c => Assert.False(c.State.IsValid));
     }
 }

@@ -11,7 +11,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="../../schemas/*/mcp-*.schema.json" LogicalName="DumpMiner.$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../schemas/$(DumpMinerSchemaVersion)/mcp-*.schema.json" LogicalName="DumpMiner.$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

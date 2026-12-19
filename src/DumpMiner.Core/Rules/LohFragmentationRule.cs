@@ -232,7 +232,7 @@ internal sealed class LohFragmentationRule : IRule
             }
 
             total++;
-            var key = (heap.GetObject(address).Type?.Name ?? HeapGraph.UnknownType, root);
+            var key = (heap.GetObject(address).Type?.DisplayName ?? HeapGraph.UnknownType, root);
             groups[key] = groups.TryGetValue(key, out var group) ? (group.Count + 1, group.Example) : (1, address);
         }
 

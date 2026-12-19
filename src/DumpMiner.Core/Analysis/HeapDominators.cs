@@ -46,7 +46,7 @@ internal sealed class HeapDominators : IDisposable
         Index.VisitDominated(node, _ => objects++);
         int dominator = Index.Dominator(node);
         ObjectRef? holder = Graph.IsObject(dominator)
-            ? new ObjectRef { Address = Hex.Address(Graph.Address(dominator)), Type = Graph.Type(dominator)?.Name ?? HeapGraph.UnknownType }
+            ? new ObjectRef { Address = Hex.Address(Graph.Address(dominator)), Type = Graph.Type(dominator)?.DisplayName ?? HeapGraph.UnknownType }
             : null;
         OwnerRoot? root = dominator == ReferenceGraph.VirtualRoot ? new OwnerRoot(RootKind.Multiple, null)
             : Graph.Root(dominator) is { } single ? new OwnerRoot(single.Kind, single.Name)

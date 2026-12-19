@@ -191,7 +191,7 @@ internal sealed class UnhandledExceptionRule : IRule
                         return Prepared(frame, activity.Thread.CurrentException) && RaisedBy(frames.ElementAtOrDefault(i + 1), activity.Thread.CurrentException);
                 }
             }
-            else if (frame.Method is { Type.Name: "System.Runtime.EH" } method && ClrMapping.IsCoreLibrary(method))
+            else if (frame.Method is { Type.DisplayName: "System.Runtime.EH" } method && ClrMapping.IsCoreLibrary(method))
             {
                 dispatching = true;
             }

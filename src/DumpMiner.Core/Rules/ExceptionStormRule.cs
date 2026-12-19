@@ -118,7 +118,7 @@ internal sealed class ExceptionStormRule : IRule
         foreach (ClrException exception in live)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!inner.Contains(exception.Address) && types.Contains(exception.Type.Name ?? HeapGraph.UnknownType) && SiteOf(exception) is { } site)
+            if (!inner.Contains(exception.Address) && types.Contains(exception.Type.DisplayName ?? HeapGraph.UnknownType) && SiteOf(exception) is { } site)
             {
                 (CollectionsMarshal.GetValueRefOrAddDefault(referenced, site, out _) ??= []).Add(Hex.Address(exception.Address));
             }
@@ -230,7 +230,7 @@ internal sealed class ExceptionStormRule : IRule
 
     /// <summary>The type of an exception and the method that threw it; null for one that was never thrown.</summary>
     private static Site? SiteOf(ClrException exception) =>
-        RuleSupport.ThrowingMethod(exception) is { } method ? new Site(exception.Type.Name ?? HeapGraph.UnknownType, method) : null;
+        RuleSupport.ThrowingMethod(exception) is { } method ? new Site(exception.Type.DisplayName ?? HeapGraph.UnknownType, method) : null;
 
     private readonly record struct Site(string Type, string Method);
 }

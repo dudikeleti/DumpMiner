@@ -140,7 +140,7 @@ internal sealed class LongLivedDbContextRule : IRule
 
     private static Finding Report(RuleContext context, HeapGraph heap, HeapHolders holders, ChangeTracker tracker, long bytes, Lifetime lifetime, HeapHolder? holder)
     {
-        string contextType = tracker.Context.Type?.Name ?? HeapGraph.UnknownType;
+        string contextType = tracker.Context.Type?.DisplayName ?? HeapGraph.UnknownType;
         string shortName = ShortName(contextType);
         string? entityType = tracker.EntityTypes is [var (mostCommon, _), ..] ? mostCommon : null;
         ObjectPathEvidence? path = holders.PathTo(tracker.Context.Address, holder?.Referrer ?? 0, "");

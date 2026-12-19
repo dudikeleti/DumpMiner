@@ -245,7 +245,7 @@ public sealed class HeapExceptions
         return new ExceptionEntry
         {
             Address = Hex.Address(exception.Address),
-            Type = exception.Type.Name ?? HeapGraph.UnknownType,
+            Type = exception.Type.DisplayName ?? HeapGraph.UnknownType,
             Message = exception.Message,
             HResult = exception.HResult,
             Live = live,

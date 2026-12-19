@@ -63,7 +63,7 @@ internal sealed class HeapOwners
     }
 
     /// <summary>The type of the first object of an owner, as the dump names it.</summary>
-    public string TypeName(HeapOwner owner) => _dominators.Graph.Type(owner.FirstObject)?.Name ?? HeapGraph.UnknownType;
+    public string TypeName(HeapOwner owner) => _dominators.Graph.Type(owner.FirstObject)?.DisplayName ?? HeapGraph.UnknownType;
 
     /// <summary>
     /// The field of the object that dominates an owner's first object that references it; null for a top-level owner, an
@@ -131,7 +131,7 @@ internal sealed class HeapOwners
         {
             // An owner is keyed by the normalized name of its type, the name its signature hashes, objects without a type
             // included: so no two owners have one signature.
-            _normalizedTypes = [.. _graph.Types.Select(type => TypeNumber(OwnerSignature.NormalizeType(type.Name ?? HeapGraph.UnknownType)))];
+            _normalizedTypes = [.. _graph.Types.Select(type => TypeNumber(OwnerSignature.NormalizeType(type.DisplayName ?? HeapGraph.UnknownType)))];
             _unknownType = TypeNumber(OwnerSignature.NormalizeType(HeapGraph.UnknownType));
             _rootGroups = [.. _graph.Roots.Select(root => GroupNumber(root.Kind, root.Name))];
             _multipleGroup = GroupNumber(RootKind.Multiple, string.Empty);

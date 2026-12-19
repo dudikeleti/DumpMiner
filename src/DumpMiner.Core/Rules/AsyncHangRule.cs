@@ -625,7 +625,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
     /// <summary>Whether the thread blocks in <c>SemaphoreSlim.Wait</c>.</summary>
     private static bool WaitsInSemaphore(ThreadActivity activity) =>
-        activity.IsBlocked && activity.Frames.Take(activity.CallerIndex).Any(static f => f.Method?.Type.Name == SemaphoreWaiters.SemaphoreType);
+        activity.IsBlocked && activity.Frames.Take(activity.CallerIndex).Any(static f => f.Method?.Type.DisplayName == SemaphoreWaiters.SemaphoreType);
 
     /// <summary>
     /// The field that holds the lock in an object that the code of a call that waits for it uses
@@ -689,7 +689,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// async method's state machine of its own, or a box made for a state machine that is not a task, such as that of a
     /// pooled <c>ValueTask</c> builder.
     /// </summary>
-    private static bool IsCode(ClrObject obj, ClrType type) => obj.IsDelegate || type.Name?.Contains("+<", StringComparison.Ordinal) == true;
+    private static bool IsCode(ClrObject obj, ClrType type) => obj.IsDelegate || type.DisplayName?.Contains("+<", StringComparison.Ordinal) == true;
 
     /// <summary>
     /// Whether the code of the async method that <paramref name="call"/> runs releases the lock through the field that
@@ -709,7 +709,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             ? MethodBodyReader.Read(session, moveNext).IL
             : MethodBodyReader.ReadDefined(session, machine, "MoveNext")?.IL;
         return il is { MetadataSource: not null }
-            ? new LockCheck(call.Method, machine.Module, SemaphoreWaiters.ReleasesField(il.Instructions, field.ContainingType.Name ?? "", field.Name ?? ""), MethodBodyReader.ReadOutsideTheDump(il))
+            ? new LockCheck(call.Method, machine.Module, SemaphoreWaiters.ReleasesField(il.Instructions, field.ContainingType.DisplayName ?? "", field.Name ?? ""), MethodBodyReader.ReadOutsideTheDump(il))
             : new LockCheck(call.Method, machine.Module, Releases: null, FileSource: null);
     }
 
@@ -817,7 +817,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// </summary>
     private static WaitKind? LeafKind(ClrObject task)
     {
-        if (task.Type?.Name is not { } name || ClrTasks.State(task) is not { } state || (state & ClrTasks.Completed) != 0)
+        if (task.Type?.DisplayName is not { } name || ClrTasks.State(task) is not { } state || (state & ClrTasks.Completed) != 0)
         {
             return null;
         }
@@ -875,7 +875,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
                 }
 
                 ClrObject waiter = next.Object;
-                if (waiter.Type is not { Name: { } name } type || (ClrTasks.IsTask(type) && SynchronizationContexts.CanCompleteWithoutItsAntecedent(waiter)) ||
+                if (waiter.Type is not { DisplayName: { } name } type || (ClrTasks.IsTask(type) && SynchronizationContexts.CanCompleteWithoutItsAntecedent(waiter)) ||
                     !objects.Add(waiter.Address))
                 {
                     continue;
@@ -1218,7 +1218,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
                     .Select(c => new AsyncCall
                     {
                         Call = new ObjectRef { Address = Hex.Address(c.Call.Address), Type = heap.TypeOf(c.Call.Address) },
-                        Awaits = new ObjectRef { Address = Hex.Address(c.Wait.Task.Address), Type = c.Wait.Task.Type?.Name ?? HeapGraph.UnknownType },
+                        Awaits = new ObjectRef { Address = Hex.Address(c.Wait.Task.Address), Type = c.Wait.Task.Type?.DisplayName ?? HeapGraph.UnknownType },
                         WaitsAt = awaits?.Of(context.Runtime.Heap.GetObject(c.Call.Address)),
                     }),
             ],
@@ -1399,7 +1399,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     private sealed record LockCandidate(ClrObject Lock, ClrInstanceField OwnerField, HashSet<ulong> Nodes, List<PendingWait> Waits)
     {
         /// <summary>The field that holds the lock, as a field subject names it.</summary>
-        public string Field { get; } = $"{OwnerField.ContainingType.Name}.{HeapGraph.FieldName(OwnerField.Name)}";
+        public string Field { get; } = $"{OwnerField.ContainingType.DisplayName}.{HeapGraph.FieldName(OwnerField.Name)}";
     }
 
     /// <summary>A lock that no call or thread that can still run holds, the threads that wait for it in <c>SemaphoreSlim.Wait</c>, and what the code of its waiters shows.</summary>

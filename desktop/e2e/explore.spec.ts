@@ -931,7 +931,7 @@ test.describe('the explorer', () => {
         await page.getByRole('navigation', { name: "The heap's lists" }).getByRole('link', { name: 'Finalizer queue' }).click();
         const heap = await answered(page, 'Heap', 'finalizer');
         const parts = heap.getByRole('figure', { name: /^The queue, as it lies in memory/ }).getByRole('listitem');
-        const layout = queue.queues[0]?.parts ?? [];
+        const layout = queue.queues?.[0]?.parts ?? [];
         await expect(parts).toHaveCount(layout.length);
         for (const [i, part] of layout.entries()) {
             await expect(parts.nth(i)).toContainText(plural(part.count, 'object'));

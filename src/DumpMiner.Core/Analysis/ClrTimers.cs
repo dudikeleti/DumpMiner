@@ -155,7 +155,7 @@ internal static class ClrTimers
     }
 
     /// <summary>The <c>System.Timers.Timer</c> a queued timer runs for; null for any other timer.</summary>
-    public static ClrObject? TimersTimerOf(ActiveTimer timer) => ClrDelegates.Target(timer.Callback) is { Type.Name: TimersTimer } target ? target : null;
+    public static ClrObject? TimersTimerOf(ActiveTimer timer) => ClrDelegates.Target(timer.Callback) is { Type.DisplayName: TimersTimer } target ? target : null;
 
     /// <summary>The handlers of a <c>System.Timers.Timer</c>'s <c>Elapsed</c> event.</summary>
     public static IEnumerable<ClrObject> ElapsedHandlers(ClrObject timersTimer) =>
@@ -198,7 +198,7 @@ internal static class ClrTimers
         {
             while (timer.Address != 0)
             {
-                if (timer.Type?.Name != TimerType || !_visited.Add(timer.Address) || _visited.Count > MaxTimers)
+                if (timer.Type?.DisplayName != TimerType || !_visited.Add(timer.Address) || _visited.Count > MaxTimers)
                 {
                     Complete = false;
                     return true;

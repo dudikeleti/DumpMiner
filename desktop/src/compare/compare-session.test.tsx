@@ -17,7 +17,7 @@ const opened = (
     capturedAt: string | null = null,
     entryAssembly: string | null = null,
     notCompared: CompareShortfall | null = null,
-): OpenResult => ({ handle, info: { schemaVersion: '1.0', dump: { capturedAt, entryAssembly } }, notCompared }) as unknown as OpenResult;
+): OpenResult => ({ handle, info: { schemaVersion: '1.1', dump: { capturedAt, entryAssembly } }, notCompared }) as unknown as OpenResult;
 
 /** What the host says of a minidump, as the engine's census says it. */
 const heapNotInDump: CompareShortfall = {

@@ -107,7 +107,7 @@ internal sealed class ThreadTraces
     /// </summary>
     private static ClrObject? Lookup(ClrObject map, HashSet<ulong> keys, CancellationToken cancellationToken)
     {
-        switch (map.Type?.Name)
+        switch (map.Type?.DisplayName)
         {
             case "System.Threading.AsyncLocalValueMap+MultiElementAsyncLocalValueMap":
                 return Reference(map, "_keyValues") is { IsArray: true } pairs ? LookupIn(pairs.AsArray(), keys, cancellationToken) : null;
@@ -185,7 +185,7 @@ internal sealed class ThreadTraces
     {
         for (ClrType? current = type; current is not null; current = current.BaseType)
         {
-            if (current.Name == ActivityType)
+            if (current.DisplayName == ActivityType)
             {
                 return true;
             }

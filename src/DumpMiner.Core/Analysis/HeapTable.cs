@@ -95,7 +95,7 @@ internal sealed class HeapTable
 
             if (!types.ContainsKey(type.MethodTable))
             {
-                types.Add(type.MethodTable, (type.Name ?? HeapGraph.UnknownType, ClrMapping.FileName(type.Module?.Name)));
+                types.Add(type.MethodTable, (type.DisplayName ?? HeapGraph.UnknownType, ClrMapping.FileName(type.Module?.Name)));
             }
 
             CollectionsMarshal.GetValueRefOrAddDefault(counts, (type.MethodTable, part), out _).Add(graph.IsLive(obj.Address), size);
