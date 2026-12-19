@@ -42,7 +42,9 @@ public sealed class ObjectReportTests
             Assert.Equal(Path.GetFileName(obj.Type.Module?.Name), report.TypeModule);
             Assert.True(session.Runtime.DataTarget.DataReader.Read(obj.Address - 4, out uint header));
             Assert.Equal($"0x{header:x8}", report.Header!.Value);
-            Assert.Equal((header & 0x40000000) != 0, report.Header.FinalizerSuppressed);
+            // A string on .NET Framework keeps the state of its characters in bits 31-30, not the finalizer bit.
+            bool stringChars = obj.Type.IsString && session.Runtime.ClrInfo.Flavor == ClrFlavor.Desktop;
+            Assert.Equal((header & 0x40000000) != 0 && !stringChars, report.Header.FinalizerSuppressed);
             Assert.Equal(obj.Type.IsException, report.Exception is not null);
             Assert.Null(report.Retained);
             AssertLayout(session.Runtime.DataTarget.DataReader, obj, report);
