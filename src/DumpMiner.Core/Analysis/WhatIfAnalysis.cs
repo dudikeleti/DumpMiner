@@ -226,7 +226,7 @@ public static class WhatIfAnalysis
         List<CutField>? found = null;
         for (ClrType? candidate = type; candidate is not null; candidate = candidate.BaseType)
         {
-            string name = OwnerSignature.NormalizeType(candidate.Name ?? HeapGraph.UnknownType);
+            string name = OwnerSignature.NormalizeType(candidate.DisplayName ?? HeapGraph.UnknownType);
             foreach ((int cut, string cutType, string cutField) in fieldCuts)
             {
                 if (cutType != name || candidate.Fields.LastOrDefault(f => f.IsObjectReference && (f.Name == cutField || HeapGraph.FieldName(f.Name) == cutField)) is not { } field)
@@ -356,7 +356,7 @@ public static class WhatIfAnalysis
 
         List<FreedType> types = [.. Enumerable.Range(0, objects.Length)
             .Where(type => objects[type] > 0)
-            .GroupBy(type => type < graph.Types.Count ? graph.Types[type].Name ?? HeapGraph.UnknownType : HeapGraph.UnknownType, StringComparer.Ordinal)
+            .GroupBy(type => type < graph.Types.Count ? graph.Types[type].DisplayName ?? HeapGraph.UnknownType : HeapGraph.UnknownType, StringComparer.Ordinal)
             .Select(group => new FreedType(group.Key, group.Sum(type => objects[type]), group.Sum(type => bytes[type])))
             .Where(type => type.Bytes >= options.MinBytes)
             .OrderByDescending(type => type.Bytes)

@@ -147,7 +147,7 @@ internal sealed class FrameStateReader
 
             frames.Add(new StateFrame
             {
-                Type = method.Type?.Name ?? "?",
+                Type = method.Type?.DisplayName ?? "?",
                 Method = method.Name ?? "?",
                 Module = method.Type?.Module?.Name is { } module ? Path.GetFileName(module) : null,
                 Token = (int)method.MetadataToken,
@@ -185,7 +185,7 @@ internal sealed class FrameStateReader
         (List<StateAssembly> assemblies, List<ProgramAssembly> sources, List<string> missing) = Assemblies(programFolder, imageFolder);
         var state = new FrameState
         {
-            ExceptionType = exception.Type?.Name ?? "?",
+            ExceptionType = exception.Type?.DisplayName ?? "?",
             ExceptionMessage = exception.Message,
             DumpRuntime = _session.Summary.Runtimes.FirstOrDefault(r => r.RuntimeModulePath == _runtime.ClrInfo.ModuleInfo.FileName)?.Version,
             Frames = frames,
@@ -278,7 +278,7 @@ internal sealed class FrameStateReader
         {
             DacVariable argument = frame.Arguments[i];
             int parameter = isStatic ? i : i - 1;
-            string? declared = parameter < 0 ? method.Type?.Name : parameter < parameterTypes.Length ? parameterTypes[parameter] : null;
+            string? declared = parameter < 0 ? method.Type?.DisplayName : parameter < parameterTypes.Length ? parameterTypes[parameter] : null;
             if (argument.Bytes is { } bytes)
             {
                 arguments.Add(new StateArgument(argument.Name, Available: true, Value(argument, bytes, declared, isThisOfStruct: parameter < 0 && method.Type is { IsValueType: true })));
@@ -378,7 +378,7 @@ internal sealed class FrameStateReader
     {
         for (ClrType? t = type; t is not null; t = t.BaseType)
         {
-            if (t.Name == declared)
+            if (t.DisplayName == declared)
             {
                 return true;
             }
@@ -468,7 +468,7 @@ internal sealed class FrameStateReader
             foreach ((ulong methodTable, int _) in module.EnumerateTypeDefToMethodTableMap())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (_runtime.GetTypeByMethodTable(methodTable) is not { Name: { } typeName } type)
+                if (_runtime.GetTypeByMethodTable(methodTable) is not { DisplayName: { } typeName } type)
                 {
                     continue;
                 }
@@ -526,7 +526,7 @@ internal sealed class FrameStateReader
     private StateObject? Capture(ulong address)
     {
         ClrObject obj = _heap.GetObject(address);
-        if (!obj.IsValid || obj.Type is not { Name: { } typeName } type)
+        if (!obj.IsValid || obj.Type is not { DisplayName: { } typeName } type)
         {
             return null;
         }
@@ -538,7 +538,7 @@ internal sealed class FrameStateReader
 
         if (typeName == "System.RuntimeType")
         {
-            return new StateObject { Type = typeName, TypeOf = _runtime.GetTypeByMethodTable(obj.ReadField<ulong>("m_handle"))?.Name };
+            return new StateObject { Type = typeName, TypeOf = _runtime.GetTypeByMethodTable(obj.ReadField<ulong>("m_handle"))?.DisplayName };
         }
 
         if (Derives(type, "System.Runtime.InteropServices.SafeHandle"))
@@ -556,7 +556,7 @@ internal sealed class FrameStateReader
         if (Derives(type, "System.MulticastDelegate"))
         {
             ClrMethod? method = ClrDelegates.Method(obj);
-            calls = method is { Type.Name: { } owner, Name: { } name }
+            calls = method is { Type.DisplayName: { } owner, Name: { } name }
                 ? new StateMethod(owner, name, (int)method.MetadataToken, (method.Attributes & MethodAttributes.Static) != 0)
                 : null;
             if (calls is null)
@@ -599,7 +599,7 @@ internal sealed class FrameStateReader
 
     private StateValue? Struct(ClrValueType value)
     {
-        if (!value.IsValid || value.Type is not { Name: { } typeName } type)
+        if (!value.IsValid || value.Type is not { DisplayName: { } typeName } type)
         {
             return new StateValue { Unreadable = "the struct could not be read" };
         }
@@ -624,7 +624,7 @@ internal sealed class FrameStateReader
                 continue;
             }
 
-            string key = fields.ContainsKey(name) ? $"{field.ContainingType?.Name}::{name}" : name;
+            string key = fields.ContainsKey(name) ? $"{field.ContainingType?.DisplayName}::{name}" : name;
             try
             {
                 fields[key] = read(field);
@@ -656,7 +656,7 @@ internal sealed class FrameStateReader
     {
         for (ClrType? t = type.BaseType; t is not null; t = t.BaseType)
         {
-            if (t.Name == baseName)
+            if (t.DisplayName == baseName)
             {
                 return true;
             }

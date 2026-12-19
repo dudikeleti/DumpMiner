@@ -102,7 +102,7 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
         {
             int parameter = isStatic ? i : i - 1;
             DeclaredType? declared = parameter < 0 ? null : parameter < parameters.Length ? parameters[parameter] : null;
-            string? type = parameter < 0 ? method?.Type.Name : declared?.Name;
+            string? type = parameter < 0 ? method?.Type.DisplayName : declared?.Name;
             string? name = arguments[i].Name is { Length: > 0 } known ? known : null;
             args.Add(Variable(i, name, type, declared, arguments[i], thisOfStruct: parameter < 0 && ofStruct ? method!.Type : null));
         }
@@ -170,7 +170,7 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
                 ulong reference = Bits(bytes);
                 return reference == 0
                     ? available
-                    : available with { Address = Hex.Address(reference), ObjectType = ObjectReader.At(runtime.Heap, reference)?.Type.Name };
+                    : available with { Address = Hex.Address(reference), ObjectType = ObjectReader.At(runtime.Heap, reference)?.Type.DisplayName };
             case ObjectValueKind.Struct:
                 // The library reads the first bytes of a struct only; the whole struct lives at its home on the stack.
                 return variable.Home is { } start && TypeOf(declared) is { } structType

@@ -105,7 +105,7 @@ public sealed class MetadataReportTests
         // The stack's method is compiled, and its descriptor is the one frames name.
         MetadataType ledger = MetadataReport.Read(session, $"{FileName(module)}!{Ledger}", cancellationToken: TestContext.Current.CancellationToken).Type!;
         ClrMethod transfer = runtime.Threads.SelectMany(static t => t.EnumerateStackTrace()).Select(static f => f.Method)
-            .First(static m => m?.Name == "Transfer" && m.Type.Name == Ledger)!;
+            .First(static m => m?.Name == "Transfer" && m.Type.DisplayName == Ledger)!;
         MetadataMethod reported = Assert.Single(ledger.Members.Methods, static m => m.Name == "Transfer");
         Assert.Equal(Hex.Address(transfer.MethodDesc), reported.MethodDesc);
         Assert.True(reported.Compiled);
@@ -120,20 +120,20 @@ public sealed class MetadataReportTests
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         ClrType ledger = ProgramModule(runtime).EnumerateTypeDefToMethodTableMap()
-            .Select(entry => runtime.GetTypeByMethodTable(entry.MethodTable)).First(static t => t?.Name == Ledger)!;
+            .Select(entry => runtime.GetTypeByMethodTable(entry.MethodTable)).First(static t => t?.DisplayName == Ledger)!;
 
         // ClrMD lists Object's virtual methods among the ledger's, under the ledger, with the tokens of the runtime's
         // library. On Windows .NET 10 the library's Object.Finalize has the token the corpus gives Ledger.Transfer.
-        ClrMethod[] inherited = [.. ledger.Methods.Where(m => runtime.GetMethodByHandle(m.MethodDesc)?.Type.Name != Ledger)];
+        ClrMethod[] inherited = [.. ledger.Methods.Where(m => runtime.GetMethodByHandle(m.MethodDesc)?.Type.DisplayName != Ledger)];
         Assert.Contains(inherited, static m => m.Name == "Finalize");
         Assert.All(inherited, method =>
         {
             if (ledger.DefinedMethod(method.MetadataToken) is { } named)
             {
-                Assert.Equal(Ledger, runtime.GetMethodByHandle(named.MethodDesc)!.Type.Name);
+                Assert.Equal(Ledger, runtime.GetMethodByHandle(named.MethodDesc)!.Type.DisplayName);
             }
         });
-        Assert.All(ledger.Methods.Where(m => runtime.GetMethodByHandle(m.MethodDesc)?.Type.Name == Ledger), method =>
+        Assert.All(ledger.Methods.Where(m => runtime.GetMethodByHandle(m.MethodDesc)?.Type.DisplayName == Ledger), method =>
             Assert.Equal(method.MethodDesc, ledger.DefinedMethod(method.MetadataToken)?.MethodDesc));
     }
 

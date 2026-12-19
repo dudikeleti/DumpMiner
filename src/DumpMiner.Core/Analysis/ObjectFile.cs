@@ -110,7 +110,7 @@ public static class ObjectFile
     {
         ArgumentNullException.ThrowIfNull(save);
         ArgumentException.ThrowIfNullOrEmpty(save.Path);
-        SavedContent content = ContentOf(type.Name ?? string.Empty, type.IsArray ? type.ComponentType?.Name : null, save.Raw);
+        SavedContent content = ContentOf(type.DisplayName ?? string.Empty, type.IsArray ? type.ComponentType?.DisplayName : null, save.Raw);
         (ulong start, ulong length) = content switch
         {
             SavedContent.Text => Text(memory, obj),

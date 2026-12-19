@@ -92,7 +92,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
         HeapGraph heap = context.Heap;
         HashSet<ulong> finalizable = [.. context.Runtime.Heap.EnumerateFinalizerRoots().Select(static r => r.Object.Address)];
         return new Detected([.. unobserved.Values
-            .GroupBy(f => new Fault(ClrTasks.Origin(f.Task), f.Exception.Type?.Name ?? HeapGraph.UnknownType, RuleSupport.ThrowingMethod(f.Exception)))
+            .GroupBy(f => new Fault(ClrTasks.Origin(f.Task), f.Exception.Type?.DisplayName ?? HeapGraph.UnknownType, RuleSupport.ThrowingMethod(f.Exception)))
             .OrderByDescending(static g => g.Count())
             .ThenBy(static g => g.Key.Origin, StringComparer.Ordinal)
             .Take(MaxFindings)

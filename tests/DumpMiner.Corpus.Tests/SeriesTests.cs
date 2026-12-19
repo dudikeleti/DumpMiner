@@ -289,7 +289,7 @@ public sealed class SeriesTests
                 int kept = facts["kept"]!.GetValue<int>();
                 Assert.Equal(kept, ring.Length);
                 ClrObject[] summaries = [.. Enumerable.Range(0, ring.Length).Select(ring.GetObjectValue)];
-                Assert.All(summaries, o => Assert.Equal(facts["summaryType"]!.GetValue<string>(), o.Type?.Name));
+                Assert.All(summaries, o => Assert.Equal(facts["summaryType"]!.GetValue<string>(), o.Type?.DisplayName));
 
                 // The ring holds the last requests handled, so its newest has the last ID.
                 Assert.Equal(facts["handled"]!.GetValue<long>() - 1, summaries.Max(o => o.ReadField<long>("<Id>k__BackingField")));

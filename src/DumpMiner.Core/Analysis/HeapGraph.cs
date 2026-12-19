@@ -163,7 +163,7 @@ internal sealed class HeapGraph
         Dictionary<string, TypeTotal> types = new(StringComparer.Ordinal);
         foreach (TypeTally tally in Census ?? throw new InvalidOperationException("The graph was not built to take a census."))
         {
-            ref TypeTotal total = ref CollectionsMarshal.GetValueRefOrAddDefault(types, tally.Type.Name ?? UnknownType, out _);
+            ref TypeTotal total = ref CollectionsMarshal.GetValueRefOrAddDefault(types, tally.Type.DisplayName ?? UnknownType, out _);
             total = new(total.Count + tally.Count, total.Bytes + tally.Bytes);
         }
 
@@ -217,7 +217,7 @@ internal sealed class HeapGraph
     internal bool IsLive(ulong address) => _marks.IsReached(address);
 
     /// <summary>The name of the type of the object at <paramref name="address"/>, or <see cref="UnknownType"/>.</summary>
-    internal string TypeOf(ulong address) => _heap.GetObjectType(address)?.Name ?? UnknownType;
+    internal string TypeOf(ulong address) => _heap.GetObjectType(address)?.DisplayName ?? UnknownType;
 
     /// <summary>The root through which the marking first reached a live object of the large object heap; null for any other object.</summary>
     internal HeapRoot? LargeObjectOwner(ulong address) => _largeObjectOwners.GetValueOrDefault(address);
@@ -440,7 +440,7 @@ internal sealed class HeapGraph
     /// (<c>Namespace.Type.Field</c>); null for an array element or when it cannot be found.
     /// </summary>
     internal string? FieldId(ulong referrer, ulong target) =>
-        FieldTo(referrer, target) is { ContainingType.Name: { } type } field ? $"{type}.{FieldName(field.Name)}" : null;
+        FieldTo(referrer, target) is { ContainingType.DisplayName: { } type } field ? $"{type}.{FieldName(field.Name)}" : null;
 
     /// <summary>Describes a chain of references from a root, naming the field behind each step.</summary>
     internal ObjectPathEvidence DescribePath(HeapRoot root, IReadOnlyList<ulong> path, string title)
@@ -451,7 +451,7 @@ internal sealed class HeapGraph
             steps.Add(new PathStep
             {
                 Address = Hex.Address(path[i]),
-                Type = _heap.GetObjectType(path[i])?.Name ?? UnknownType,
+                Type = _heap.GetObjectType(path[i])?.DisplayName ?? UnknownType,
                 Field = i == 0 ? null : FieldTo(path[i - 1], path[i]) is { } field ? FieldName(field.Name) : null,
             });
         }
@@ -728,7 +728,7 @@ internal sealed class HeapGraph
 
     // The object at the address when it is an array of objects.
     private ClrArray? ObjectArray(ulong address) =>
-        address != 0 && _heap.GetObject(address) is { IsValid: true, Type.Name: "System.Object[]" } array ? array.AsArray() : null;
+        address != 0 && _heap.GetObject(address) is { IsValid: true, Type.DisplayName: "System.Object[]" } array ? array.AsArray() : null;
 
     private bool InReachedObject(ulong address) =>
         _heap.GetSegmentByAddress(address) is not null &&
@@ -739,7 +739,7 @@ internal sealed class HeapGraph
     private static IEnumerable<HeapRoot> HandleRoots(ClrRuntime runtime) =>
         runtime.EnumerateHandles()
             .Where(static h => h.IsStrong && h.Object.IsValid)
-            .Select(static h => new HeapRoot(RootKind.Handle, $"{HandleName(h.HandleKind)} to {h.Object.Type?.Name ?? UnknownType}", h.Object.Address));
+            .Select(static h => new HeapRoot(RootKind.Handle, $"{HandleName(h.HandleKind)} to {h.Object.Type?.DisplayName ?? UnknownType}", h.Object.Address));
 
     private static IEnumerable<HeapRoot> FinalizerRoots(ClrHeap heap) =>
         heap.EnumerateFinalizerRoots()
@@ -1347,7 +1347,7 @@ internal sealed class HeapGraph
     private static IEnumerable<(string Name, ClrThreadStaticField Field)> StructFields(ClrType type) =>
         type.ThreadStaticFields.Where(static f => f.ElementType == ClrElementType.Struct).Select(f => (QualifiedName(type, f), f));
 
-    private static string QualifiedName(ClrType type, ClrField field) => $"{type.Name}.{FieldName(field.Name)}";
+    private static string QualifiedName(ClrType type, ClrField field) => $"{type.DisplayName}.{FieldName(field.Name)}";
 
     private bool HoldsStaticSlot(ClrObject array)
     {

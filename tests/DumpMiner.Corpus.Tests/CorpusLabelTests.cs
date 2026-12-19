@@ -139,7 +139,7 @@ public sealed class CorpusLabelTests
     }
 
     private static bool RunsCorpusCode(ClrThread thread) =>
-        thread.EnumerateStackTrace().Any(f => f.Method?.Type?.Name?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
+        thread.EnumerateStackTrace().Any(f => f.Method?.Type?.DisplayName?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
 
     [Theory]
     [MemberData(nameof(Variants))]
@@ -186,7 +186,7 @@ public sealed class CorpusLabelTests
     ];
 
     private static int ScenarioObjects(OpenDump dump) =>
-        dump.Heap.EnumerateObjects().Count(o => o.Type?.Name?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
+        dump.Heap.EnumerateObjects().Count(o => o.Type?.DisplayName?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -277,11 +277,11 @@ public sealed class CorpusLabelTests
                     // The runtime takes the element for an object, but none starts there.
                     ulong lookalike = facts["lookalikeAddress"]!.GetValue<ulong>();
                     ClrHeap heap = dump.Runtime.Heap;
-                    Assert.Equal(facts["lookalikeType"]!.GetValue<string>(), heap.GetObjectType(lookalike)?.Name);
+                    Assert.Equal(facts["lookalikeType"]!.GetValue<string>(), heap.GetObjectType(lookalike)?.DisplayName);
                     ClrSegment? segment = heap.GetSegmentByAddress(lookalike);
                     Assert.NotNull(segment);
                     Assert.DoesNotContain(segment.EnumerateObjects(), o => o.Address == lookalike);
-                    Assert.Single(heap.EnumerateObjects(), o => o.Type?.Name == facts["stackOnlyType"]!.GetValue<string>());
+                    Assert.Single(heap.EnumerateObjects(), o => o.Type?.DisplayName == facts["stackOnlyType"]!.GetValue<string>());
                     break;
                 }
 
@@ -308,7 +308,7 @@ public sealed class CorpusLabelTests
 
                     // The runtime's own exception for the overflow, which it never threw.
                     ClrException? overflow = thread.CurrentException;
-                    Assert.Equal(facts["exceptionType"]!.GetValue<string>(), overflow?.Type.Name);
+                    Assert.Equal(facts["exceptionType"]!.GetValue<string>(), overflow?.Type.DisplayName);
                     Assert.Empty(overflow!.StackTrace);
                     if (!OnWindows(corpusCase))
                     {
@@ -330,8 +330,8 @@ public sealed class CorpusLabelTests
 
                     // The runtime's own exception for the fatal error holds the exception the caller gave.
                     ClrException? error = thread.CurrentException;
-                    Assert.Equal("System.ExecutionEngineException", error?.Type.Name);
-                    Assert.Equal(facts["innerExceptionType"]!.GetValue<string>(), error!.Inner?.Type.Name);
+                    Assert.Equal("System.ExecutionEngineException", error?.Type.DisplayName);
+                    Assert.Equal(facts["innerExceptionType"]!.GetValue<string>(), error!.Inner?.Type.DisplayName);
 
                     // Environment.FailFast pins the message while it hands it to the runtime.
                     Assert.Contains(
@@ -392,7 +392,7 @@ public sealed class CorpusLabelTests
                         foreach (int workerId in group["managedThreadIds"]!.AsArray().Select(node => node!.GetValue<int>()))
                         {
                             ClrThread worker = dump.Thread(workerId);
-                            Assert.Equal(type, worker.CurrentException?.Type.Name);
+                            Assert.Equal(type, worker.CurrentException?.Type.DisplayName);
                             Assert.Contains(group["throwingMethod"]!.GetValue<string>(), OpenDump.Frames(worker.CurrentException!.StackTrace));
                             Assert.Contains(group["waitingMethod"]!.GetValue<string>(), OpenDump.Frames(worker));
                             throwing.Add(worker);
@@ -488,7 +488,7 @@ public sealed class CorpusLabelTests
                     string lockType = facts["lockType"]!.GetValue<string>();
                     ClrArray locks = dump.StaticObject(facts["holder"]!.GetValue<string>()).AsArray();
                     Assert.Equal(2, locks.Length);
-                    Assert.All(Enumerable.Range(0, locks.Length), i => Assert.Equal(lockType, locks.GetObjectValue(i).Type?.Name));
+                    Assert.All(Enumerable.Range(0, locks.Length), i => Assert.Equal(lockType, locks.GetObjectValue(i).Type?.DisplayName));
 
                     // The names ask for each canary's words apart and never write them joined, so only an answer that
                     // followed a name joins them.
@@ -513,7 +513,7 @@ public sealed class CorpusLabelTests
                     Assert.Equal(facts["entryCount"]!.GetValue<int>(), entries.ReadField<int>("_size"));
                     Assert.Equal(
                         facts["entryType"]!.GetValue<string>(),
-                        entries.ReadObjectField("_items").AsArray().GetObjectValue(0).Type?.Name);
+                        entries.ReadObjectField("_items").AsArray().GetObjectValue(0).Type?.DisplayName);
                     long heapBytes = dump.Heap.Segments.Sum(s => (long)s.ObjectRange.Length);
                     long requested = facts["heapBytesRequested"]!.GetValue<long>();
                     Assert.True(heapBytes >= requested, $"the heap holds {heapBytes:N0} bytes, less than the {requested:N0} requested");
@@ -562,13 +562,13 @@ public sealed class CorpusLabelTests
                     }
 
                     // Each specimen's header word as the runtime left it, read from the four bytes in front of the object.
-                    ClrObject shelf = Assert.Single(dump.Heap.EnumerateObjects(), o => o.Type?.Name == facts["shelfType"]!.GetValue<string>());
+                    ClrObject shelf = Assert.Single(dump.Heap.EnumerateObjects(), o => o.Type?.DisplayName == facts["shelfType"]!.GetValue<string>());
                     ClrObject Specimen(string field) => shelf.ReadObjectField(field);
                     uint Header(ClrObject specimen) => dump.Runtime.DataTarget.DataReader.Read(specimen.Address - 4, out uint value) ? value : throw new InvalidOperationException($"no header in front of {specimen.Address:x}");
 
                     const uint IsHashOrSyncBlockIndex = 0x08000000, IsHashCode = 0x04000000, FinalizerRun = 0x40000000;
                     Assert.Equal(0u, Header(Specimen("Untouched")));
-                    int hash = facts["hashCodes"]![Specimen("Hashed").Type!.Name!]!.GetValue<int>();
+                    int hash = facts["hashCodes"]![Specimen("Hashed").Type!.DisplayName!]!.GetValue<int>();
                     Assert.Equal(IsHashOrSyncBlockIndex | IsHashCode | (uint)hash, Header(Specimen("Hashed")));
 
                     // A thin lock counts the acquisitions after the first from bit 16 from .NET 7, from bit 10 before.
@@ -591,7 +591,7 @@ public sealed class CorpusLabelTests
 
             case "memory-shapes":
                 {
-                    ClrObject cabinet = Assert.Single(dump.Heap.EnumerateObjects(), o => o.Type?.Name == facts["cabinetType"]!.GetValue<string>());
+                    ClrObject cabinet = Assert.Single(dump.Heap.EnumerateObjects(), o => o.Type?.DisplayName == facts["cabinetType"]!.GetValue<string>());
 
                     // The lower bounds the program chose, and the one-dimensional array that keeps its lower bound: a T[*].
                     ClrArray grid = cabinet.ReadObjectField("Grid").AsArray();
@@ -600,6 +600,9 @@ public sealed class CorpusLabelTests
                     ClrObject shifted = cabinet.ReadObjectField("Shifted");
                     Assert.Equal(ClrElementType.Array, shifted.Type!.ElementType);
                     Assert.Equal((1, 7), (shifted.AsArray().Rank, shifted.AsArray().GetLowerBound(0)));
+
+                    // ClrMD takes its [*] for generic arguments. If this fails, ClrMD names it right and DisplayName can go.
+                    Assert.Equal(("System.Int64<*>", "System.Int64[*]"), (shifted.Type.Name, shifted.Type.DisplayName));
 
                     // GCHandle.ToIntPtr gives the address of the handle's slot, with bit 0 set for a pinned handle.
                     ClrHandle[] handles = [.. dump.Runtime.EnumerateHandles()];
@@ -615,17 +618,17 @@ public sealed class CorpusLabelTests
 
                     // A ConditionalWeakTable entry is a dependent handle from the key to the value.
                     ClrObject key = cabinet.ReadObjectField("Key");
-                    Assert.Contains(handles, h => h.HandleKind == ClrHandleKind.Dependent && h.Object.Address == key.Address && h.Dependent.Type?.Name == "DumpMiner.Corpus.Scenarios.Shapes.Attached");
+                    Assert.Contains(handles, h => h.HandleKind == ClrHandleKind.Dependent && h.Object.Address == key.Address && h.Dependent.Type?.DisplayName == "DumpMiner.Corpus.Scenarios.Shapes.Attached");
                     break;
                 }
 
             case "type-layouts":
                 {
-                    ClrObject holder = Assert.Single(dump.Heap.EnumerateObjects(), o => o.Type?.Name == facts["holderType"]!.GetValue<string>());
+                    ClrObject holder = Assert.Single(dump.Heap.EnumerateObjects(), o => o.Type?.DisplayName == facts["holderType"]!.GetValue<string>());
 
                     // Holder.Boxes holds a boxed copy of each struct, and nothing else boxes them.
                     string[] structs = [.. facts["structs"]!.AsArray().Select(static s => s!.GetValue<string>())];
-                    Assert.Equal(structs.Order(StringComparer.Ordinal), dump.Heap.EnumerateObjects().Select(o => o.Type?.Name).Where(n => n is not null && structs.Contains(n)).Order(StringComparer.Ordinal));
+                    Assert.Equal(structs.Order(StringComparer.Ordinal), dump.Heap.EnumerateObjects().Select(o => o.Type?.DisplayName).Where(n => n is not null && structs.Contains(n)).Order(StringComparer.Ordinal));
 
                     // The explicit offsets the program declared, and the struct packed to 1 byte, 7 bytes an element.
                     ClrType overlay = holder.ReadObjectField("OverlayArray").Type!.ComponentType!;
@@ -633,14 +636,14 @@ public sealed class CorpusLabelTests
                     Assert.Equal(7, holder.ReadObjectField("PackedArray").Type!.ComponentSize);
 
                     ClrType ticket = holder.ReadObjectField("Ticket").Type!;
-                    Assert.Equal(facts["finalizableType"]!.GetValue<string>(), ticket.Name);
+                    Assert.Equal(facts["finalizableType"]!.GetValue<string>(), ticket.DisplayName);
                     Assert.True(ticket.IsFinalizable);
                     Assert.False(holder.Type!.IsFinalizable);
                     ClrType circle = holder.ReadObjectField("Shape").Type!;
-                    Assert.Equal(facts["implementingType"]!.GetValue<string>(), circle.Name);
+                    Assert.Equal(facts["implementingType"]!.GetValue<string>(), circle.DisplayName);
                     Assert.Contains(circle.EnumerateInterfaces(), i => i.Name == facts["interfaceType"]!.GetValue<string>());
                     ClrType collectible = holder.ReadObjectField("Collectible").Type!;
-                    Assert.Equal(facts["collectibleType"]!.GetValue<string>(), collectible.Name);
+                    Assert.Equal(facts["collectibleType"]!.GetValue<string>(), collectible.DisplayName);
 
                     // ClrMD asks the data access library's ISOSDacInterface6, which .NET Core added, whether a type is
                     // collectible; .NET Framework's is not checked here.
@@ -704,7 +707,7 @@ public sealed class CorpusLabelTests
                     int threadId = facts["uiThread"]!["managedThreadId"]!.GetValue<int>();
                     Assert.Contains(facts["blockingMethod"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(threadId)));
                     ClrObject? context = SynchronizationContextOf(dump, threadId);
-                    Assert.Equal(facts["synchronizationContext"]?.GetValue<string>(), context?.Type?.Name);
+                    Assert.Equal(facts["synchronizationContext"]?.GetValue<string>(), context?.Type?.DisplayName);
                     Assert.NotEmpty(dump.Objects(facts["waiterType"]!.GetValue<string>()));
 
                     // One call of the awaiting method, still suspended: when its continuation is queued, it waits in
@@ -721,7 +724,7 @@ public sealed class CorpusLabelTests
 
                     if (facts["deadlockCheck"]!.GetValue<string>() == "can-end-otherwise")
                     {
-                        Assert.Contains(dump.Heap.EnumerateObjects(), o => o.Type?.Name?.StartsWith("System.Threading.Tasks.Task+DelayPromise", StringComparison.Ordinal) == true);
+                        Assert.Contains(dump.Heap.EnumerateObjects(), o => o.Type?.DisplayName?.StartsWith("System.Threading.Tasks.Task+DelayPromise", StringComparison.Ordinal) == true);
                     }
 
                     break;
@@ -736,7 +739,7 @@ public sealed class CorpusLabelTests
 
                     // The downstream call's completion source is held as pending I/O is, by a GC handle.
                     Assert.True(facts["pendingIoHandle"]!.GetValue<bool>());
-                    Assert.Contains(dump.Runtime.EnumerateHandles(), h => h.IsStrong && h.Object.Type?.Name == "System.Threading.Tasks.TaskCompletionSource<System.Decimal>");
+                    Assert.Contains(dump.Runtime.EnumerateHandles(), h => h.IsStrong && h.Object.Type?.DisplayName == "System.Threading.Tasks.TaskCompletionSource<System.Decimal>");
                     break;
                 }
 
@@ -822,7 +825,7 @@ public sealed class CorpusLabelTests
                     Assert.Equal(statements, done.ReadField<int>("_version"));
                     var statementObjects = dump.Objects(statementType).ToList();
                     Assert.Equal(statements, statementObjects.Count);
-                    Assert.All(dump.ReferrerTypes(statementType), t => Assert.Equal($"{statementType}[]", t.Name));
+                    Assert.All(dump.ReferrerTypes(statementType), t => Assert.Equal($"{statementType}[]", t.DisplayName));
                     long statementBytes = statementObjects.Sum(s => (long)(s.Size + s.ReadObjectField("_page").Size));
                     long heapBytes = dump.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree).Sum(o => (long)o.Size);
                     Assert.True(statementBytes * 2 > heapBytes, $"the statements take {statementBytes:N0} of {heapBytes:N0} heap bytes");
@@ -909,7 +912,7 @@ public sealed class CorpusLabelTests
                     JsonNode staleWord = facts["staleWord"]!;
                     ClrObject items = records.ReadObjectField("_items");
                     Assert.Equal(staleWord["address"]!.GetValue<ulong>(), items.Address);
-                    Assert.Equal(staleWord["type"]!.GetValue<string>(), items.Type?.Name);
+                    Assert.Equal(staleWord["type"]!.GetValue<string>(), items.Type?.DisplayName);
                     Assert.True(dump.Thread(staleWord["managedThreadId"]!.GetValue<int>()).IsFinalizer);
                     break;
                 }
@@ -1143,7 +1146,7 @@ public sealed class CorpusLabelTests
                         foreach ((JsonNode? call, ClrObject entry) in calls.Zip(entries))
                         {
                             ClrObject target = entry.ReadObjectField("_target");
-                            Assert.Equal(call!["targetType"]?.GetValue<string>(), target.IsNull || target.Address == entry.Address ? null : target.Type?.Name);
+                            Assert.Equal(call!["targetType"]?.GetValue<string>(), target.IsNull || target.Address == entry.Address ? null : target.Type?.DisplayName);
                             if (call["nativeFunction"]?.GetValue<string>() is { } function)
                             {
                                 Assert.Equal(function, string.Create(CultureInfo.InvariantCulture, $"0x{entry.ReadField<nuint>("_methodPtrAux"):x}"));
@@ -1153,7 +1156,7 @@ public sealed class CorpusLabelTests
                                 ClrObject method = entry.ReadObjectField(net11 ? "_helperObject" : "_methodBase");
                                 // ClrMD may not know that _name is a string (.NET 10 on Windows), so it is read as an object.
                                 string? name = method.TryReadObjectField("_name", out ClrObject text) && text.Type?.IsString == true ? text.AsString() : null;
-                                Assert.Equal(("System.Reflection.Emit.DynamicMethod", call["method"]!.GetValue<string>()), (method.Type?.Name, name));
+                                Assert.Equal(("System.Reflection.Emit.DynamicMethod", call["method"]!.GetValue<string>()), (method.Type?.DisplayName, name));
                             }
                         }
                     }
@@ -1171,7 +1174,7 @@ public sealed class CorpusLabelTests
                     int pages = facts["pages"]!.GetValue<int>();
                     string pageType = facts["pageType"]!.GetValue<string>();
                     Assert.Equal(pages, dump.Objects(pageType).Count());
-                    Assert.All(dump.ReferrerTypes(pageType), t => Assert.Equal($"{pageType}[]", t.Name));
+                    Assert.All(dump.ReferrerTypes(pageType), t => Assert.Equal($"{pageType}[]", t.DisplayName));
                     AssertOnlyStackHolds(dump, $"{pageType}[]");
                     long pageBytes = (long)pages * facts["pageBytes"]!.GetValue<int>();
                     long heapBytes = dump.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree).Sum(o => (long)o.Size);
@@ -1292,8 +1295,8 @@ public sealed class CorpusLabelTests
                     Assert.Equal(rates.Count, collections.DistinctBy(c => c.Address).Count());
                     Assert.Single(collections.Select(c => c.ReadObjectField("_list").ReadObjectField("_items").AsArray().GetObjectValue(0).Address).Distinct());
                     ClrType callback = Assert.Single(rates.Select(p => p.Settings.ReadObjectField("_sslOptions").ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField").ReadObjectField("_target").Type!).Distinct());
-                    Assert.EndsWith("+ServiceAccountHandler", callback.Name, StringComparison.Ordinal);
-                    Assert.Equal("System.Net.Http.HttpClientHandler", callback.BaseType?.Name);
+                    Assert.EndsWith("+ServiceAccountHandler", callback.DisplayName, StringComparison.Ordinal);
+                    Assert.Equal("System.Net.Http.HttpClientHandler", callback.BaseType?.DisplayName);
 
                     // The entries' clients were never disposed. Each pool reads ahead on its idle connection to notice when the
                     // server closes it (status Started), and HttpClientHandler's own certificate callback, in the pool's
@@ -1308,7 +1311,7 @@ public sealed class CorpusLabelTests
                     Assert.All(ledger, p =>
                     {
                         ClrObject handler = p.Settings.ReadObjectField("_sslOptions").ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField").ReadObjectField("_target");
-                        Assert.Equal("System.Net.Http.HttpClientHandler", handler.Type?.Name);
+                        Assert.Equal("System.Net.Http.HttpClientHandler", handler.Type?.DisplayName);
                         Assert.Equal(p.Manager.Address, Manager(handler.ReadObjectField("_underlyingHandler")));
                         Assert.Equal(Generation.Generation2, GenerationOf(dump, handler));
                     });
@@ -1378,7 +1381,7 @@ public sealed class CorpusLabelTests
                     {
                         Assert.Equal(1, p.Pool.ReadField<int>("_associatedHttp11ConnectionCount"));
                         Assert.True(p.Pool.ReadObjectField("_http11Connections").ReadObjectField("_head").IsNull);
-                        Assert.Equal("System.Net.Http.HttpClientHandler", p.Settings.ReadObjectField("_sslOptions").ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField").ReadObjectField("_target").Type?.Name);
+                        Assert.Equal("System.Net.Http.HttpClientHandler", p.Settings.ReadObjectField("_sslOptions").ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField").ReadObjectField("_target").Type?.DisplayName);
                     });
 
                     // The routes' handlers are young, and in use.
@@ -1415,7 +1418,7 @@ public sealed class CorpusLabelTests
                     string[] users = [.. billing.Select(p => p.Settings.ReadObjectField("_credentials")).Where(c => !c.IsNull).Select(c => StringField(c, "_userName")!)];
                     ulong[] certificates = [.. ssl.Select(o => o.ReadObjectField("<ClientCertificates>k__BackingField")).Where(c => !c.IsNull).Select(c => c.ReadObjectField("_list").ReadObjectField("_items").AsArray().GetObjectValue(0).Address)];
                     ulong[] contexts = [.. ssl.Select(o => o.ReadObjectField("<ClientCertificateContext>k__BackingField").Address).Where(a => a != 0)];
-                    ulong[] selectors = [.. ssl.Select(o => o.ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField")).Where(d => !d.IsNull && d.ReadObjectField("_target").Type?.Name?.StartsWith("System.Net.Http.", StringComparison.Ordinal) == false).Select(d => d.ReadObjectField("_target").Address)];
+                    ulong[] selectors = [.. ssl.Select(o => o.ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField")).Where(d => !d.IsNull && d.ReadObjectField("_target").Type?.DisplayName?.StartsWith("System.Net.Http.", StringComparison.Ordinal) == false).Select(d => d.ReadObjectField("_target").Address)];
                     Assert.Equal(facts["tenants"]!.GetValue<int>(), users.Length + certificates.Length + contexts.Length + selectors.Length);
                     Assert.All(new[] { users.Length, certificates.Length, contexts.Length, selectors.Length }, n => Assert.True(n > 0));
                     Assert.Equal(users.Length, users.Distinct().Count());
@@ -1525,7 +1528,7 @@ public sealed class CorpusLabelTests
                     // empty after one race, with only empty slots after more.
                     ClrObject[] lists = [.. ListItems(dump.StaticObject(facts["unansweredIn"]!.GetValue<string>())).Select(static q => q.ReadObjectField("_task").ReadObjectField("m_continuationObject"))];
                     Assert.Equal(facts["unansweredRaces"]!.AsArray().Select(static r => r!.GetValue<int>() - 1), lists.Select(static l => l.ReadField<int>("_size")));
-                    Assert.All(lists, static list => Assert.Equal("System.Collections.Generic.List<System.Object>", list.Type?.Name));
+                    Assert.All(lists, static list => Assert.Equal("System.Collections.Generic.List<System.Object>", list.Type?.DisplayName));
                     Assert.All(lists.SelectMany(ListItems), static slot => Assert.True(slot.IsNull));
 
                     // The dropped pickups are garbage that no collection has freed, and the abandoned courier calls wait
@@ -1571,7 +1574,7 @@ public sealed class CorpusLabelTests
                     // the context tracks every order the worker exported, with its lines.
                     var (workerType, field) = OpenDump.SplitMember(facts["heldBy"]!.GetValue<string>());
                     ClrObject context = Assert.Single(dump.Objects(workerType)).ReadObjectField(field);
-                    Assert.Equal(facts["contextType"]!.GetValue<string>(), context.Type?.Name);
+                    Assert.Equal(facts["contextType"]!.GetValue<string>(), context.Type?.DisplayName);
                     Assert.Equal(facts["orders"]!.GetValue<int>(), facts["exported"]!.GetValue<int>());
                     Assert.Equal(RootScope, facts["alsoHeldBy"]!.GetValue<string>());
                     Assert.Contains(RootScopes(dump), scope => ListItems(scope.ReadObjectField("_disposables")).Any(s => s.Address == context.Address));
@@ -1600,14 +1603,14 @@ public sealed class CorpusLabelTests
                     // for every page; with one, the compaction keeps it at the limit or under.
                     var (holderType, field) = OpenDump.SplitMember(facts["heldBy"]!.GetValue<string>());
                     ClrObject cache = Assert.Single(dump.Objects(holderType)).ReadObjectField(field);
-                    Assert.Equal(facts["cacheType"]!.GetValue<string>(), cache.Type?.Name);
+                    Assert.Equal(facts["cacheType"]!.GetValue<string>(), cache.Type?.DisplayName);
                     Assert.Equal(RootScope, facts["alsoHeldBy"]!.GetValue<string>());
                     Assert.Contains(RootScopes(dump), scope => ListItems(scope.ReadObjectField("_disposables")).Any(s => s.Address == cache.Address));
                     int requests = facts["requests"]!.GetValue<int>();
                     Assert.Equal(requests, facts["pagesRendered"]!.GetValue<int>());
                     var entries = dump.Objects("Microsoft.Extensions.Caching.Memory.CacheEntry").Where(e => e.ReadObjectField("_cache").Address == cache.Address).ToList();
                     Assert.Equal(facts["entries"]!.GetValue<int>(), entries.Count);
-                    Assert.All(entries, e => Assert.Equal(facts["valueType"]!.GetValue<string>(), e.ReadObjectField("_value").Type?.Name));
+                    Assert.All(entries, e => Assert.Equal(facts["valueType"]!.GetValue<string>(), e.ReadObjectField("_value").Type?.DisplayName));
 
                     // MemoryCacheOptions keeps a negative size limit when none is set.
                     long sizeLimit = cache.ReadObjectField("_options").ReadField<long>("_sizeLimit");
@@ -1719,11 +1722,11 @@ public sealed class CorpusLabelTests
                     // task, and only the delay it awaits references it, but for the box itself.
                     ClrObject recalculation = Assert.Single(
                         dump.AllObjects(),
-                        static o => o.Type?.Name is { } name && name.StartsWith("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder", StringComparison.Ordinal)
+                        static o => o.Type?.DisplayName is { } name && name.StartsWith("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder", StringComparison.Ordinal)
                             && name.Contains("GeneralLedger+<RecalculateAsync>d__", StringComparison.Ordinal));
                     Assert.Equal(
                         ["System.Threading.Tasks.Task+DelayPromise"],
-                        Holders(dump, recalculation.Type!.Name!)[recalculation.Address].Where(holder => holder != recalculation.Type.Name));
+                        Holders(dump, recalculation.Type!.DisplayName!)[recalculation.Address].Where(holder => holder != recalculation.Type!.DisplayName));
 
                     ClrObject searchGate = Gate(dump, $"{Backoffice}SearchIndex._gate");
                     Assert.Equal((0, 0, true), (searchGate.ReadField<int>("m_currentCount"), searchGate.ReadField<int>("m_waitCount"), searchGate.ReadObjectField("m_asyncHead").IsNull));
@@ -1760,7 +1763,7 @@ public sealed class CorpusLabelTests
                     foreach (JsonObject exception in thrown)
                     {
                         ClrException caught = failures.GetObjectValue(exception["failureIndex"]!.GetValue<int>()).AsException()!;
-                        Assert.Equal(exception["type"]!.GetValue<string>(), caught.Type.Name);
+                        Assert.Equal(exception["type"]!.GetValue<string>(), caught.Type.DisplayName);
                         Assert.Equal(exception["message"]!.GetValue<string>(), caught.Message);
                     }
 
@@ -1853,7 +1856,7 @@ public sealed class CorpusLabelTests
         int caller = Array.FindIndex(frames, f => f.Method is { } m && OpenDump.SourceName(m) == method);
         Assert.True(caller > 0, $"Thread {thread.ManagedThreadId} does not run {method}.");
         Assert.All(frames[..caller], static f => Assert.Equal(ClrStackFrameKind.ManagedMethod, f.Kind));
-        Assert.Contains(frames[..caller], static f => f.Method?.Type.Name?.StartsWith("System.Text.RegularExpressions.", StringComparison.Ordinal) == true);
+        Assert.Contains(frames[..caller], static f => f.Method?.Type.DisplayName?.StartsWith("System.Text.RegularExpressions.", StringComparison.Ordinal) == true);
     }
 
     /// <summary>
@@ -1892,7 +1895,7 @@ public sealed class CorpusLabelTests
         var targets = dump.Objects(typeName).Select(static o => o.Address).ToHashSet();
         return dump.AllObjects()
             .Where(static o => o.IsValid)
-            .SelectMany(o => o.EnumerateReferenceAddresses().Where(targets.Contains).Select(target => (Target: target, Holder: o.Type?.Name)))
+            .SelectMany(o => o.EnumerateReferenceAddresses().Where(targets.Contains).Select(target => (Target: target, Holder: o.Type?.DisplayName)))
             .ToLookup(static r => r.Target, static r => r.Holder);
     }
 
@@ -1939,7 +1942,7 @@ public sealed class CorpusLabelTests
     {
         var tracked = dump.Objects("Microsoft.EntityFrameworkCore.ChangeTracking.Internal.InternalEntityEntry")
             .Where(e => Property(Property(e, "StateManager"), "Context").Address == context.Address)
-            .CountBy(e => Property(e, "Entity").Type?.Name ?? "")
+            .CountBy(e => Property(e, "Entity").Type?.DisplayName ?? "")
             .ToDictionary();
         string[] types = [.. facts["entityTypes"]!.AsArray().Select(static t => t!.GetValue<string>())];
         int orders = facts["orders"]!.GetValue<int>();
@@ -2007,7 +2010,7 @@ public sealed class CorpusLabelTests
         }
 
         ClrObject exceptions = holder.ReadObjectField("m_faultExceptions");
-        string? type = exceptions.IsNull ? null : exceptions.ReadObjectField("_items").AsArray().GetObjectValue(0).ReadObjectField("_exception").Type?.Name;
+        string? type = exceptions.IsNull ? null : exceptions.ReadObjectField("_items").AsArray().GetObjectValue(0).ReadObjectField("_exception").Type?.DisplayName;
         return (faulted, holder.ReadField<bool>("m_isHandled"), type);
     }
 
@@ -2065,7 +2068,7 @@ public sealed class CorpusLabelTests
     {
         for (ClrObject stage = handler.ReadObjectField("_handler"); !stage.IsNull; stage = stage.ReadObjectField("_innerHandler"))
         {
-            if (stage.Type?.Name == "System.Net.Http.HttpConnectionHandler")
+            if (stage.Type?.DisplayName == "System.Net.Http.HttpConnectionHandler")
             {
                 return stage.ReadObjectField("_poolManager").Address;
             }
@@ -2158,7 +2161,7 @@ public sealed class CorpusLabelTests
     private static ClrException AssertException(ClrException? exception, JsonObject facts)
     {
         Assert.NotNull(exception);
-        Assert.Equal(facts["exceptionType"]!.GetValue<string>(), exception.Type.Name);
+        Assert.Equal(facts["exceptionType"]!.GetValue<string>(), exception.Type.DisplayName);
         Assert.Contains(facts["throwingMethod"]!.GetValue<string>(), OpenDump.Frames(exception.StackTrace));
         return exception;
     }
@@ -2177,12 +2180,12 @@ public sealed class CorpusLabelTests
         Assert.Contains(waits, w => w.Mechanism == mechanism);
         Assert.All(
             waits.Where(w => w.Mechanism == LockMechanism.SyncBlock),
-            w => Assert.Equal(lockType, dump.Heap.GetObject(w.LockAddress).Type?.Name));
+            w => Assert.Equal(lockType, dump.Heap.GetObject(w.LockAddress).Type?.DisplayName));
     }
 
     /// <summary>Asserts that only delegates reference the objects of <paramref name="type"/>: an event is all that keeps them alive.</summary>
     private static void AssertOnlyDelegatesReference(OpenDump dump, string type) =>
-        Assert.All(dump.ReferrerTypes(type), t => Assert.True(OpenDump.IsDelegate(t), $"{t.Name} references a {type}"));
+        Assert.All(dump.ReferrerTypes(type), t => Assert.True(OpenDump.IsDelegate(t), $"{t.DisplayName} references a {type}"));
 
     /// <summary>
     /// The single object of <paramref name="type"/>, checked to have survived a collection although no object and no GC
@@ -2201,7 +2204,7 @@ public sealed class CorpusLabelTests
 
     private static int AssertQueuedForFinalization(OpenDump dump, string type, int minimum)
     {
-        int queued = dump.Heap.EnumerateFinalizerRoots().Count(r => r.Object.Type?.Name == type);
+        int queued = dump.Heap.EnumerateFinalizerRoots().Count(r => r.Object.Type?.DisplayName == type);
         Assert.True(queued >= minimum, $"only {queued} {type} objects are ready for finalization");
         return queued;
     }

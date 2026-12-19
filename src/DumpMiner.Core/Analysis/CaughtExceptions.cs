@@ -39,7 +39,7 @@ internal static class CaughtExceptions
         HashSet<string> catches = [];
         for (ClrType? at = type; at is not null; at = at.BaseType)
         {
-            if (at.Name is { } name)
+            if (at.DisplayName is { } name)
             {
                 catches.Add(name);
             }

@@ -189,7 +189,7 @@ public sealed class WhatIfTests
         bool[] kept = Reach(graph, node => !detached[ownerOf[node]]);
         return [.. Enumerable.Range(graph.FirstObject, graph.ObjectCount)
             .Where(node => live[node] && !kept[node])
-            .GroupBy(node => graph.Type(node)?.Name ?? HeapGraph.UnknownType, StringComparer.Ordinal)
+            .GroupBy(node => graph.Type(node)?.DisplayName ?? HeapGraph.UnknownType, StringComparer.Ordinal)
             .Select(type => new FreedType(type.Key, type.Count(), type.Sum(graph.Size)))
             .OrderBy(type => type.Type, StringComparer.Ordinal)];
     }

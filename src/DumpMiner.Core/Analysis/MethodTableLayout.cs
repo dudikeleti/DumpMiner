@@ -454,7 +454,7 @@ internal static class MethodTableLayouts
     /// version where the dump tells it. Null when the dump lacks the table's fixed part.
     /// </summary>
     public static MethodTableLayout? Read(ClrRuntime runtime, ClrType type, string? productVersion) =>
-        Read(new ClrSource(runtime), type.MethodTable, FormatOf(runtime.ClrInfo.Flavor == ClrFlavor.Desktop, productVersion, runtime.ClrInfo.Version), type.ComponentType?.Name);
+        Read(new ClrSource(runtime), type.MethodTable, FormatOf(runtime.ClrInfo.Flavor == ClrFlavor.Desktop, productVersion, runtime.ClrInfo.Version), type.ComponentType?.DisplayName);
 
     /// <summary>
     /// The layout of the method table at <paramref name="methodTable"/>, read from <paramref name="source"/> as the runtime
@@ -869,7 +869,7 @@ internal static class MethodTableLayouts
 
         public override bool Read(ulong address, Span<byte> buffer) => _memory.Read(address, buffer) == buffer.Length;
 
-        public override string? TypeName(ulong methodTable) => runtime.GetTypeByMethodTable(methodTable)?.Name;
+        public override string? TypeName(ulong methodTable) => runtime.GetTypeByMethodTable(methodTable)?.DisplayName;
 
         public override string? ModuleName(ulong module) =>
             runtime.EnumerateModules().FirstOrDefault(m => m.Address == module) is { Name: { Length: > 0 } name } ? Path.GetFileName(name.Replace('\\', '/')) : null;

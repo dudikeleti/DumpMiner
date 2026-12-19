@@ -239,7 +239,7 @@ public sealed class RootIndex : IDisposable
             }
 
             ulong referrerAddress = ReferenceGraph.AddressOf(index.Heap.Marks, index.FirstObject, referrer);
-            referrers.Add((referrerAddress, index.ClrHeap.GetObjectType(referrerAddress)?.Name ?? HeapGraph.UnknownType));
+            referrers.Add((referrerAddress, index.ClrHeap.GetObjectType(referrerAddress)?.DisplayName ?? HeapGraph.UnknownType));
         }
 
         ReferrerTypeCount[] byType = [.. referrers
@@ -408,7 +408,7 @@ public sealed class RootIndex : IDisposable
 
             ulong address = ReferenceGraph.AddressOf(index.Heap.Marks, index.FirstObject, node);
             chain[step] = address;
-            types[step++] = index.ClrHeap.GetObjectType(address)?.Name ?? HeapGraph.UnknownType;
+            types[step++] = index.ClrHeap.GetObjectType(address)?.DisplayName ?? HeapGraph.UnknownType;
             if (node == target)
             {
                 break;

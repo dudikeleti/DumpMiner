@@ -30,7 +30,7 @@ public sealed class ObjectFileTests : IDisposable
 
         // The longest string, the largest array of bytes or characters, and an object with fields.
         ClrObject text = objects.Where(o => o.Type!.IsString).MaxBy(o => o.Size);
-        ClrObject buffer = objects.Where(o => o.Type!.Name is "System.Byte[]" or "System.Char[]" && o.AsArray().Length > 0).MaxBy(o => o.Size);
+        ClrObject buffer = objects.Where(o => o.Type!.DisplayName is "System.Byte[]" or "System.Char[]" && o.AsArray().Length > 0).MaxBy(o => o.Size);
         ClrObject plain = objects.First(o => !o.Type!.IsString && !o.Type.IsArray && o.Type.Fields.Length > 1);
 
         SavedObject savedText = Save(session, text, raw: false);
@@ -41,7 +41,7 @@ public sealed class ObjectFileTests : IDisposable
 
         SavedObject savedBuffer = Save(session, buffer, raw: false);
         ClrArray array = buffer.AsArray();
-        byte[] elements = buffer.Type!.Name == "System.Byte[]"
+        byte[] elements = buffer.Type!.DisplayName == "System.Byte[]"
             ? array.ReadValues<byte>(0, array.Length)!
             : MemoryMarshal.AsBytes(array.ReadValues<char>(0, array.Length)!.AsSpan()).ToArray();
         Assert.Equal(SavedContent.Elements, savedBuffer.Content);
@@ -66,7 +66,8 @@ public sealed class ObjectFileTests : IDisposable
 
     private SavedObject Save(DumpSession session, ClrObject obj, bool raw)
     {
-        string path = ObjectFile.NewPath(_folder.FullName, $"0x{obj.Address:x}", obj.Type!.Name!, ObjectFile.ContentOf(obj.Type.Name!, obj.Type.ComponentType?.Name, raw));
+        ClrType type = obj.Type!;
+        string path = ObjectFile.NewPath(_folder.FullName, $"0x{obj.Address:x}", type.DisplayName!, ObjectFile.ContentOf(type.DisplayName!, type.ComponentType?.DisplayName, raw));
         ObjectReport report = ObjectReport.Read(session, obj.Address, new ObjectOptions { Save = new ObjectSave { Path = path, Raw = raw } }, TestContext.Current.CancellationToken);
         Assert.Equal(path, report.Saved!.Path);
         return report.Saved;

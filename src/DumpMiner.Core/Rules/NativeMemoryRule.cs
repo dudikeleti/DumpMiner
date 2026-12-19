@@ -238,7 +238,7 @@ internal sealed class NativeMemoryRule : IRule
                     Name = "native-memory-held-by-type",
                     Value = objects.Count,
                     Unit = CounterUnit.Count,
-                    Objects = [.. objects.OrderBy(static o => o.Address).Take(CounterEvidence.MaxObjects).Select(static o => new ObjectRef { Address = Hex.Address(o.Address), Type = o.Type?.Name ?? HeapGraph.UnknownType })],
+                    Objects = [.. objects.OrderBy(static o => o.Address).Take(CounterEvidence.MaxObjects).Select(static o => new ObjectRef { Address = Hex.Address(o.Address), Type = o.Type?.DisplayName ?? HeapGraph.UnknownType })],
                 });
                 evidenceIds.Add(heldId);
                 subjects.Add(Subject.Type(type));
@@ -333,7 +333,7 @@ internal sealed class NativeMemoryRule : IRule
         var types = new Dictionary<string, (ulong Bytes, List<ClrObject> Objects)>(StringComparer.Ordinal);
         for (int i = 0; i < scan.Allocations.Count; i++)
         {
-            foreach (var group in scan.References[i].Holders.GroupBy(static o => o.Type?.Name ?? HeapGraph.UnknownType))
+            foreach (var group in scan.References[i].Holders.GroupBy(static o => o.Type?.DisplayName ?? HeapGraph.UnknownType))
             {
                 (ulong bytes, List<ClrObject> objects) = types.GetValueOrDefault(group.Key, (0, []));
                 objects.AddRange(group.Where(o => !objects.Contains(o)));

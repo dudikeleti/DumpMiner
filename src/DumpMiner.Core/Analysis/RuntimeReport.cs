@@ -152,7 +152,7 @@ public sealed record RuntimeReport
         bool beforeNet9 = major < 9;
         var objects = new ObjectReader(runtime.Heap, cancellationToken);
         var values = new StaticReader(runtime, objects, cancellationToken);
-        string[]? map = table is null ? null : InterfaceMap(runtime, type.MethodTable, type.Name ?? Hex.Address(type.MethodTable), table);
+        string[]? map = table is null ? null : InterfaceMap(runtime, type.MethodTable, type.DisplayName ?? Hex.Address(type.MethodTable), table);
         string[] interfaces = map ?? InterfacesOf(type);
         if (table is not null && map is null)
         {
@@ -162,10 +162,10 @@ public sealed record RuntimeReport
         var runtimeType = new RuntimeType
         {
             MethodTable = Hex.Address(type.MethodTable),
-            Name = type.Name ?? HeapGraph.UnknownType,
+            Name = type.DisplayName ?? HeapGraph.UnknownType,
             CanonicalMethodTable = net9 && table is not null && table.Class != type.MethodTable ? Hex.Address(table.Class) : null,
             EEClass = beforeNet9 && table is not null && table.Class != 0 ? Hex.Address(table.Class) : null,
-            Parent = type.BaseType is { } parent ? new ParentType(Hex.Address(parent.MethodTable), parent.Name ?? HeapGraph.UnknownType) : null,
+            Parent = type.BaseType is { } parent ? new ParentType(Hex.Address(parent.MethodTable), parent.DisplayName ?? HeapGraph.UnknownType) : null,
             Module = type.Module is { } module ? new TypeModule(Hex.Address(module.Address), FileName(module)) : null,
             Token = Hex.Token(type.MetadataToken),
             Attributes = AttributesOf(type.TypeAttributes),
@@ -303,7 +303,7 @@ public sealed record RuntimeReport
         for (int i = 0; i < names.Length; i++)
         {
             ulong entry = BinaryPrimitives.ReadUInt64LittleEndian(entries.AsSpan(i * sizeof(ulong)));
-            if (runtime.GetTypeByMethodTable(entry) is not { Name: { } name } entryType || (entryType.TypeAttributes & TypeAttributes.Interface) == 0)
+            if (runtime.GetTypeByMethodTable(entry) is not { DisplayName: { } name } entryType || (entryType.TypeAttributes & TypeAttributes.Interface) == 0)
             {
                 return null;
             }
@@ -501,7 +501,7 @@ public sealed record RuntimeReport
         // A reference has no declared type, as an object's fields have none: ClrMD names some, such as an interface's,
         // as Object. The referenced object's own type is exact.
         private static StaticField Field(ClrField field, List<StaticValue> values) =>
-            new(HeapGraph.FieldName(field.Name ?? string.Empty), Kind(field) == ObjectValueKind.Reference ? null : field.Type?.Name, Hex.Token(field.Token), values);
+            new(HeapGraph.FieldName(field.Name ?? string.Empty), Kind(field) == ObjectValueKind.Reference ? null : field.Type?.DisplayName, Hex.Token(field.Token), values);
 
         private StaticValue Read(ClrField field, ulong at, ulong structAt)
         {
@@ -532,7 +532,7 @@ public sealed record RuntimeReport
                     {
                         Kind = ObjectValueKind.Reference,
                         Address = target.Address == 0 ? null : Hex.Address(target.Address),
-                        ObjectType = target.Address == 0 ? null : target.Type?.Name ?? HeapGraph.UnknownType,
+                        ObjectType = target.Address == 0 ? null : target.Type?.DisplayName ?? HeapGraph.UnknownType,
                     };
                 case ObjectValueKind.Struct:
                     return value with

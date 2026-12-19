@@ -60,7 +60,7 @@ internal static class ClrChangeTrackers
                 ClrArray entries = storage.AsArray();
                 for (int i = 0; i < entries.Length && read < sample; i++)
                 {
-                    if (entries.GetStructValue(i).ReadObjectField("key") is { IsValid: true, Type.Name: { } entityType })
+                    if (entries.GetStructValue(i).ReadObjectField("key") is { IsValid: true, Type.DisplayName: { } entityType })
                     {
                         types[entityType] = types.GetValueOrDefault(entityType) + 1;
                         read++;

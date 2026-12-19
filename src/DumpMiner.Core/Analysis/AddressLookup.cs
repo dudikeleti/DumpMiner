@@ -54,8 +54,8 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
             yield return new WhatIsMeaning
             {
                 Kind = WhatIsKind.MethodTable,
-                Description = $"The method table of {type.Name ?? "a type without a name"}: what the runtime keeps of the type.",
-                Type = type.Name,
+                Description = $"The method table of {type.DisplayName ?? "a type without a name"}: what the runtime keeps of the type.",
+                Type = type.DisplayName,
                 MethodTable = Hex.Address(address),
                 Module = type.Module is { } module ? CodeTarget.FileName(module) : null,
             };
@@ -164,7 +164,7 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
         _handles ??= runtime.EnumerateHandles().GroupBy(static h => h.Address).ToDictionary(static g => g.Key, static g => g.ToList());
         foreach (ClrHandle handle in _handles.GetValueOrDefault(address) ?? [])
         {
-            string? target = handle.Object.IsValid ? handle.Object.Type?.Name : null;
+            string? target = handle.Object.IsValid ? handle.Object.Type?.DisplayName : null;
             yield return new WhatIsMeaning
             {
                 Kind = WhatIsKind.Handle,
@@ -253,9 +253,9 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
             yield return new WhatIsMeaning
             {
                 Kind = WhatIsKind.ObjectStart,
-                Description = $"An object of the type {type.Name ?? "without a name"}, {start.Size:N0} bytes.",
+                Description = $"An object of the type {type.DisplayName ?? "without a name"}, {start.Size:N0} bytes.",
                 ObjectAddress = Hex.Address(start.Address),
-                Type = type.Name,
+                Type = type.DisplayName,
                 MethodTable = Hex.Address(type.MethodTable),
             };
             yield break;
@@ -276,9 +276,9 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
         yield return new WhatIsMeaning
         {
             Kind = WhatIsKind.InsideObject,
-            Description = $"+0x{offset:x} into the {type.Name ?? "object"} at {Hex.Address(start.Address)}{what}.",
+            Description = $"+0x{offset:x} into the {type.DisplayName ?? "object"} at {Hex.Address(start.Address)}{what}.",
             ObjectAddress = Hex.Address(start.Address),
-            Type = type.Name,
+            Type = type.DisplayName,
             MethodTable = Hex.Address(type.MethodTable),
             Offset = offset,
             Field = field,
@@ -298,9 +298,9 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
         return new WhatIsMeaning
         {
             Kind = WhatIsKind.InsideObject,
-            Description = string.Create(CultureInfo.InvariantCulture, $"In the header word of the {type.Name ?? "object"} at {Hex.Address(next)}: the {pointer} bytes in front of it, which its size counts."),
+            Description = string.Create(CultureInfo.InvariantCulture, $"In the header word of the {type.DisplayName ?? "object"} at {Hex.Address(next)}: the {pointer} bytes in front of it, which its size counts."),
             ObjectAddress = Hex.Address(next),
-            Type = type.Name,
+            Type = type.DisplayName,
             MethodTable = Hex.Address(type.MethodTable),
             Offset = -(long)(next - address),
         };

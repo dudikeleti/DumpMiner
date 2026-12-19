@@ -720,7 +720,7 @@ public sealed class AsyncSnapshot
                 "but not the methods inside the call, which keep their locals in continuation objects.");
         }
 
-        AsyncFrame[] machines = [.. pending.Values.Where(static t => t.Type?.Name is { } name && ClrTasks.AsyncMethod(name) is not null).Select(t => FrameOf(t.Address, 0))];
+        AsyncFrame[] machines = [.. pending.Values.Where(static t => t.Type?.DisplayName is { } name && ClrTasks.AsyncMethod(name) is not null).Select(t => FrameOf(t.Address, 0))];
         AsyncMethodGroup[] methods =
         [
             .. machines.GroupBy(static f => (f.Method!, f.StateMachineType!))
@@ -857,12 +857,12 @@ public sealed class AsyncSnapshot
     // object itself; a list of continuations that holds none ends nowhere.
     private static ClrObject? EndOf(ClrObject obj) => obj.Type switch
     {
-        null or { Name: "System.Collections.Generic.List<System.Object>" or "System.Object[]" } => null,
+        null or { DisplayName: "System.Collections.Generic.List<System.Object>" or "System.Object[]" } => null,
         { } type when ClrDelegates.IsDelegate(type) => ClrDelegates.Target(obj) is { IsNull: false, IsValid: true } target ? target : obj,
         _ => obj,
     };
 
-    private static AsyncFrameKind? LeafKind(ClrObject obj) => obj.Type?.Name switch
+    private static AsyncFrameKind? LeafKind(ClrObject obj) => obj.Type?.DisplayName switch
     {
         "System.Threading.Tasks.Task+SetOnInvokeMres" or "System.Threading.Tasks.Task+SetOnCountdownMres" => AsyncFrameKind.BlockingWait,
         ClrTasks.RuntimeAsyncTaskContinuation => AsyncFrameKind.RuntimeAsyncContinuation,
@@ -901,7 +901,7 @@ public sealed class AsyncSnapshot
     {
         Depth = 0,
         Address = Hex.Address(leaf.Address),
-        Type = leaf.Type?.Name ?? HeapGraph.UnknownType,
+        Type = leaf.Type?.DisplayName ?? HeapGraph.UnknownType,
         MethodTable = Hex.Address(leaf.Type?.MethodTable ?? 0),
         Kind = LeafKind(leaf) ?? AsyncFrameKind.Other,
         Method = null,
@@ -936,7 +936,7 @@ public sealed class AsyncSnapshot
 
     private static AsyncFrame Frame(ClrObject task, bool live)
     {
-        string name = task.Type?.Name ?? HeapGraph.UnknownType;
+        string name = task.Type?.DisplayName ?? HeapGraph.UnknownType;
         int flags = ClrTasks.State(task) ?? 0;
         ClrTasks.Awaiter? awaiter = ClrTasks.CurrentAwaiter(task, flags);
         string? stateMachineType = ClrTasks.StateMachineType(name);
@@ -955,7 +955,7 @@ public sealed class AsyncSnapshot
             Status = ClrTasks.Status(flags),
             Flags = ClrTasks.Flags(flags, out int other),
             OtherFlags = other == 0 ? null : Hex.Address((uint)other),
-            Awaiter = awaiter is { } a ? new AsyncAwaiter(a.Field, Hex.Address(a.Address), Hex.Address(a.Type.MethodTable), a.Type.Name ?? HeapGraph.UnknownType) : null,
+            Awaiter = awaiter is { } a ? new AsyncAwaiter(a.Field, Hex.Address(a.Address), Hex.Address(a.Type.MethodTable), a.Type.DisplayName ?? HeapGraph.UnknownType) : null,
             Awaits = awaiter is { Awaited: { IsNull: false } awaited } ? ClrMapping.Reference(awaited) : null,
             Resumes = null,
             SuspendedMethods = null,

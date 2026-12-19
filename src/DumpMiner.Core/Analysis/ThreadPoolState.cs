@@ -193,11 +193,11 @@ internal sealed record ThreadPoolThread(ClrThread Thread, ThreadPoolThreadRole R
         {
             switch (frame.Method)
             {
-                case { Name: "GateThreadStart", Type.Name: "System.Threading.PortableThreadPool+GateThread" }:
+                case { Name: "GateThreadStart", Type.DisplayName: "System.Threading.PortableThreadPool+GateThread" }:
                     return ThreadPoolThreadRole.Gate;
-                case { Name: "WaitThreadStart", Type.Name: "System.Threading.PortableThreadPool+WaitThread" }:
+                case { Name: "WaitThreadStart", Type.DisplayName: "System.Threading.PortableThreadPool+WaitThread" }:
                     return ThreadPoolThreadRole.Wait;
-                case { Name: "Poll", Type.Name: "System.Threading.PortableThreadPool+IOCompletionPoller" }:
+                case { Name: "Poll", Type.DisplayName: "System.Threading.PortableThreadPool+IOCompletionPoller" }:
                     return ThreadPoolThreadRole.IOPoller;
             }
         }
@@ -612,7 +612,7 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
     public static WorkItemCallback Of(ClrObject item, Func<ClrType, IEnumerable<TypeMethod>>? methods = null)
     {
         methods ??= ClrMDMethods;
-        if (item.Type is not { Name: { } name } type)
+        if (item.Type is not { DisplayName: { } name } type)
         {
             return new WorkItemCallback(WorkItemKind.WorkItem, null, default, default, default);
         }
@@ -643,7 +643,7 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
         // the task library, such as the promise of Task.WhenAll.
         if (name == CompletionActionInvoker && Reference(item, "_action") is { IsValid: true } completion)
         {
-            return completion.Type?.Name is { } actionName && IsStateMachineBox(actionName)
+            return completion.Type?.DisplayName is { } actionName && IsStateMachineBox(actionName)
                 ? MoveNext(WorkItemKind.AsyncMethod, completion, default, default, methods)
                 : Found(WorkItemKind.Continuation, FindMethod(completion.Type, "Invoke", "System.Threading.Tasks.ITaskCompletionAction.Invoke", methods), default, completion, default);
         }
@@ -718,11 +718,11 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
         slot.Module == type.Module.Address
         || (slot.Module == 0 && session.Dac is { } dac
             && (dac.MappedMethodDesc(type.Module.Address, token) == slot.MethodDesc
-                || (type.Name is { } typeName && slot.Name?.StartsWith($"{typeName}.{name}(", StringComparison.Ordinal) == true)));
+                || (type.DisplayName is { } typeName && slot.Name?.StartsWith($"{typeName}.{name}(", StringComparison.Ordinal) == true)));
 
     private static MethodRef UnreadMethod(ClrType type, string name, string? signature, uint token, ulong methodDesc) => new()
     {
-        Name = $"{type.Name ?? "?"}.{name}",
+        Name = $"{type.DisplayName ?? "?"}.{name}",
         Signature = signature,
         Module = ClrMapping.FileName(type.Module.Name),
         MetadataToken = $"0x{token:x8}",
@@ -768,7 +768,7 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
             ? ClrDelegates.Invocations(@delegate, layout).FirstOrDefault()
             : @delegate;
         ClrObject target = first.IsValid && ClrDelegates.Target(first) is { } held ? held : default;
-        if (target.Type?.Name is { } targetName && IsStateMachineBox(targetName))
+        if (target.Type?.DisplayName is { } targetName && IsStateMachineBox(targetName))
         {
             return MoveNext(WorkItemKind.AsyncMethod, target, @delegate, state, methods);
         }

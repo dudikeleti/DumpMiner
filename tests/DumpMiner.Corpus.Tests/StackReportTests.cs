@@ -297,7 +297,7 @@ public sealed class StackReportTests
                 Assert.True(declared == frame.Arguments!.Count, $"{where}: {signature} declares {declared} arguments, the library read {frame.Arguments.Count}.");
                 if (!isStatic)
                 {
-                    Assert.Equal(("this", method!.Type.Name), (frame.Arguments[0].Name, frame.Arguments[0].Type));
+                    Assert.Equal(("this", method!.Type.DisplayName), (frame.Arguments[0].Name, frame.Arguments[0].Type));
                 }
 
                 foreach (FrameVariable variable in frame.Arguments.Concat(frame.Locals ?? []))
@@ -314,7 +314,7 @@ public sealed class StackReportTests
                     {
                         ulong held = memory.ReadPointer(Address(home));
                         Assert.True(held == (variable.Kind == ObjectValueKind.Reference ? (variable.Address is { } a ? Address(a) : 0) : Address(variable.Value!)), $"{where}: {variable} holds 0x{held:x}.");
-                        Assert.Equal(variable.Address is { } at ? dump.Heap.GetObject(Address(at)).Type?.Name : null, variable.ObjectType);
+                        Assert.Equal(variable.Address is { } at ? dump.Heap.GetObject(Address(at)).Type?.DisplayName : null, variable.ObjectType);
                         homes++;
                     }
                 }
@@ -332,7 +332,7 @@ public sealed class StackReportTests
 
                     FrameVariable scenario = Assert.Single(locals, l => l.Name == "scenario");
                     Assert.Equal(("DumpMiner.Corpus.Scenario", ObjectValueKind.Reference), (scenario.Type, scenario.Kind));
-                    Assert.Equal("DumpMiner.Corpus.Scenario", dump.Heap.GetObject(Address(scenario.Address!)).Type!.BaseType!.Name);
+                    Assert.Equal("DumpMiner.Corpus.Scenario", dump.Heap.GetObject(Address(scenario.Address!)).Type!.BaseType!.DisplayName);
                     Assert.Equal("DumpMiner.Corpus.ScenarioContext", Assert.Single(locals, l => l.Name == "context").Type);
                     named++;
                 }

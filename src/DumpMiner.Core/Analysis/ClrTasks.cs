@@ -37,7 +37,7 @@ internal static partial class ClrTasks
     // Set on the tasks that Task.Start never runs: promises, and continuations, which their antecedent starts.
     public const int WaitingForActivation = 0x2000000;
 
-    public static bool IsTask(ClrType type) => type.Name == TaskType || ClrMapping.DerivesFrom(type, TaskType);
+    public static bool IsTask(ClrType type) => type.DisplayName == TaskType || ClrMapping.DerivesFrom(type, TaskType);
 
     /// <summary>
     /// Whether a method, as a method subject names it, is the program's rather than .NET's own. A method that no module
@@ -53,12 +53,12 @@ internal static partial class ClrTasks
     /// continuation, which keeps the locals of one of its frames until it resumes. Such a call has no state machine box.
     /// </summary>
     public static bool IsRuntimeAsync(ClrType type) =>
-        type.Name?.StartsWith(RuntimeAsyncTask, StringComparison.Ordinal) == true || type.Name == RuntimeAsyncValueTaskContinuation ||
+        type.DisplayName?.StartsWith(RuntimeAsyncTask, StringComparison.Ordinal) == true || type.DisplayName == RuntimeAsyncValueTaskContinuation ||
         ClrMapping.DerivesFrom(type, RuntimeAsyncContinuation);
 
     /// <summary>Whether a type is a continuation of a runtime-async call, which keeps the locals of one of its methods.</summary>
     public static bool IsRuntimeAsyncContinuation(ClrType type) =>
-        type.Name is RuntimeAsyncContinuation or RuntimeAsyncValueTaskContinuation || ClrMapping.DerivesFrom(type, RuntimeAsyncContinuation);
+        type.DisplayName is RuntimeAsyncContinuation or RuntimeAsyncValueTaskContinuation || ClrMapping.DerivesFrom(type, RuntimeAsyncContinuation);
 
     /// <summary>
     /// The tasks <paramref name="obj"/> stands for: itself when it is a task, else the tasks in it when it is an array of
@@ -78,7 +78,7 @@ internal static partial class ClrTasks
         }
 
         ClrObject items = obj;
-        if (!type.IsArray && !(type.Name?.StartsWith("System.Collections.Generic.List<", StringComparison.Ordinal) == true &&
+        if (!type.IsArray && !(type.DisplayName?.StartsWith("System.Collections.Generic.List<", StringComparison.Ordinal) == true &&
             obj.TryReadObjectField("_items", out items)))
         {
             return [];
@@ -123,7 +123,7 @@ internal static partial class ClrTasks
     /// </summary>
     public static string? Origin(ClrObject task)
     {
-        if (task.Type?.Name is { } name && AsyncMethod(name) is { } asyncMethod)
+        if (task.Type?.DisplayName is { } name && AsyncMethod(name) is { } asyncMethod)
         {
             return asyncMethod;
         }

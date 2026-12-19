@@ -266,7 +266,7 @@ public sealed class ObjectList : IDisposable
         // The same walk as the type report's census, so that the type's objects add up to its count and bytes there.
         string? type = options.Type;
         ulong? methodTable = options.MethodTableAddress;
-        Func<ClrType, bool> collect = type is not null ? t => string.Equals(t.Name ?? HeapGraph.UnknownType, type, StringComparison.Ordinal)
+        Func<ClrType, bool> collect = type is not null ? t => string.Equals(t.DisplayName ?? HeapGraph.UnknownType, type, StringComparison.Ordinal)
             : methodTable is { } wanted ? t => t.MethodTable == wanted
             : static _ => true;
         ulong maxSize = options.MaxBytes is { } max ? (ulong)max : ulong.MaxValue;
@@ -388,7 +388,7 @@ public sealed class ObjectList : IDisposable
             ListedObject listed = objects[i];
             ulong address = listed.Address;
             ObjectGeneration? generation = heap.GetSegmentByAddress(address) is { } segment ? ObjectReader.Generation(segment, address) : null;
-            described[i] = new HeapObject(Hex.Address(address), Type ?? heap.GetObjectType(address)?.Name ?? HeapGraph.UnknownType, checked((long)listed.Size), generation)
+            described[i] = new HeapObject(Hex.Address(address), Type ?? heap.GetObjectType(address)?.DisplayName ?? HeapGraph.UnknownType, checked((long)listed.Size), generation)
             {
                 Live = listed.Live,
             };

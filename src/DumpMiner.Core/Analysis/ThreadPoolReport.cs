@@ -410,7 +410,7 @@ public sealed class ThreadPoolSnapshot
         Owner = item.Queue.Owner is { } owner ? ClrMapping.Thread(owner) : null,
         ExitedOwner = item.Queue.ExitedOwner,
         Address = item.Item.IsValid ? Hex.Address(item.Item.Address) : null,
-        Type = item.Item.IsValid ? item.Item.Type?.Name ?? HeapGraph.UnknownType : null,
+        Type = item.Item.IsValid ? item.Item.Type?.DisplayName ?? HeapGraph.UnknownType : null,
         Kind = callback.Kind,
         Callback = callback.Called,
         Delegate = callback.Delegate.IsValid ? Hex.Address(callback.Delegate.Address) : null,
