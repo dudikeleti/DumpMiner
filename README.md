@@ -146,12 +146,25 @@ The command-line tool can also use any other OpenAI-compatible service
 
 ### Desktop app
 
-Download DumpMiner 2.0.0 for your system:
+With a package manager:
+
+| System | Command |
+|---|---|
+| Windows x64 | `winget install DudiKeleti.DumpMiner` |
+| macOS 14 or later, Apple silicon | `brew install --cask dudikeleti/tap/dumpminer` |
+
+winget installs DumpMiner for your user account, without the SmartScreen prompt
+that a downloaded installer gets. Homebrew installs it from DumpMiner's own tap,
+puts `dumpminer` on your `PATH`, and removes the quarantine attribute so that
+macOS opens the app without asking, which it tells you as it installs
+([Package managers](docs/install.md#package-managers)).
+
+Or download DumpMiner 2.0.0 for your system:
 
 | System | Download | Before the first start |
 |---|---|---|
 | Windows x64 | [Installer (`.exe`)](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner_2.0.0_x64-setup.exe), installs for the current user without administrator rights | Not code-signed yet: SmartScreen asks you to confirm. |
-| macOS, Apple silicon | [Disk image (`.dmg`)](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner_2.0.0_aarch64.dmg) | Not notarized: allow the app once in System Settings > Privacy & Security. |
+| macOS 14 or later, Apple silicon | [Disk image (`.dmg`)](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner_2.0.0_aarch64.dmg) | Not notarized: allow the app once in System Settings > Privacy & Security. |
 | Linux x64 | [`.deb`](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner_2.0.0_amd64.deb) for Debian and Ubuntu, or [`.rpm`](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner-2.0.0-1.x86_64.rpm) for Fedora | None. |
 
 Every file of each release, with its notes, is on the
@@ -165,15 +178,20 @@ checks by itself.
 
 ### Command-line tool and MCP server
 
-The command-line tool, `dumpminer`, which is also the MCP server, comes three
-ways ([Installing DumpMiner](docs/install.md)):
+The command-line tool, `dumpminer`, which is also the MCP server, comes four
+ways ([Installing DumpMiner](docs/install.md)), each self-contained, so none
+needs .NET to run it:
 
-- **In each release**, as an archive for each system, self-contained: extract it
-  and run `dumpminer`.
-- **As a .NET tool**, with the .NET 10 SDK or later:
-  `dotnet tool install --global dumpminer`, with `--prerelease` for a release
-  candidate.
-- **With the desktop app**, which does not add it to your `PATH`; it is at:
+- **With Homebrew on macOS**: the cask above links it into Homebrew's `bin`
+  folder, on your `PATH`.
+- **In each release**, as an archive for each system: extract it and run
+  `dumpminer`.
+- **As a .NET tool**: `dotnet tool install --global dumpminer`, with
+  `--prerelease` for a release candidate. Installing it needs the .NET 10 SDK or
+  later; it runs on Windows x64, Linux x64 with glibc and macOS on Apple
+  silicon. Open a new terminal afterwards, so that `PATH` has it.
+- **With the desktop app** from winget or a download, which does not add it to
+  your `PATH`; it is at:
 
 | System | Path |
 |---|---|
