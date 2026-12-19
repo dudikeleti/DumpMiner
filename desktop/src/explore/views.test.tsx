@@ -827,7 +827,12 @@ describe('HeapView', () => {
         expect(expert).toContain("Read through the runtime's data access library, as SOS reads it.");
         expect(expert).toContain('In Monitor.WaitHash codeSyncBlock');
         expect(expert).toContain('thread 6482123740x55d0c1a42178');
-        expect(expert).toContain('0x55d0c1a4211810x55d0c19e7a400x189f0x7f3a2c01f3d0none');
+        // The holder's Thread object and OS thread ID under it, as SOS's owning thread info; then SyncBlock and MonitorHeld.
+        expect(expert).toContain('Held by thread (managed ID), its Thread object and OS thread ID');
+        expect(expert).toContain('Times entered (SOS Recursion)');
+        expect(expert).toContain('MonitorHeld as SOS prints it: 1 while a thread holds the lock, plus 2 for each thread waiting to take it.');
+        expect(expert).toContain('OrderBook40x55d0c19e7a40OS 0x189f21none');
+        expect(expert).toContain('0x55d0c1a4211810x7f3a2c01f3d0none');
         expect(expert).toContain('syncblk -all');
     });
 
@@ -1101,12 +1106,15 @@ describe('HeapView', () => {
         expect(text).toContain('Holds a hash code or a sync block index: yes.');
         expect(text).toContain('It is a hash code: no.');
         expect(text).toContain('Sync block index: 3, the object’s entry in the sync block table, below.');
-        expect(text).toContain('Bits from the highest, as .NET 7.0.11, 8.0 and later lays them out');
+        expect(text).toContain('Bits from the highest, laid out as in .NET 7.0.11, 8.0 and later');
         // A run of more than 8 bits is given in hexadecimal: the strip above shows its bits.
         expect(text).toContain('25–00x3Sync block index: 3,');
         expect(markup).toContain('aria-label="binary 0"');
         // The sync block that the index leads to, field by field.
+        // What the word holds, in a sentence; what the entry holds that the header word could not; why objects get one, on request.
+        expect(text).toContain('This one holds the index of the object’s sync block, 3, which keeps its lock, its hash code and any interop data.');
         expect(text).toContain('Sync block 3The header word holds only this index and its flag bits.');
+        expect(text).toContain('Here it holds threads waiting to take its lock.When the runtime gives an object a sync block');
         expect(text).toContain('Lockheld by thread 7Waiting to take it2 threads');
         expect(text).not.toContain('Entry 3 in the sync block table');
         expect(text).not.toContain('BIT_SBLK');
@@ -1121,6 +1129,40 @@ describe('HeapView', () => {
         expect(expert).toContain('As a number, highest byte first−0x108−0x200−0x300−0x403= 0x08000003');
         expect(expert).toContain('Entry 3 in the sync block table');
         expect(expert).not.toContain('How the object lies in memory');
+    });
+
+    it('names a thin lock in a sentence and, in Expert, the SOS commands that read it and what dumpobj misreads', async () => {
+        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, layout: true } as const;
+        const thin = structuredClone(goldenObject) as unknown as ObjectReport;
+        if (thin.header === null || thin.layout === null) {
+            throw new Error('The golden object report changed: it has no header or layout.');
+        }
+        Object.assign(thin.header, {
+            value: '0x00020004',
+            content: 'thin-lock',
+            syncBlock: null,
+            syncBlockIndex: null,
+            hashCode: null,
+            hashCodeKnown: true,
+            monitor: { ownerThreadId: 4, owner: null, acquisitions: 3, lock: null },
+        });
+        thin.layout.bytes = `0000000004000200${thin.layout.bytes?.slice(16) ?? ''}`;
+        const { text } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object: thin });
+        const plain = text(<HeapView place={place} />);
+        expect(plain).toContain(
+            'This one holds a thin lock: managed thread 4 holds the object’s lock, entered 3 times, with no sync block, so SOS syncblk does not list it.',
+        );
+        expect(plain).toContain('Lock recursion level, the entries beyond the first: 2, so the thread entered it 3 times.');
+        expect(plain).not.toContain('dumpobj');
+        setExpert(true);
+        const expert = text(<HeapView place={place} />);
+        expect(expert).toContain('SOS dumpobj reads bits 15–10 here, as runtimes before .NET 7.0.11 lay them out, so its Recursive is wrong for this dump.');
+        expect(expert).toContain('dumpobj 0x7f3a29c0b088');
+        expect(expert).toContain('dumpheap -thinlock');
+        // Bits that hold no number get no shift, and unused ones no name.
+        expect(expert).toContain('Unusedno name0x07C00000');
+        expect(expert).toContain('SBLK_MASK_LOCK_RECLEVEL0x003F0000, >> 16');
+        setExpert(false);
     });
 
     it("reads a field's bytes as a number, a string's note of its characters on .NET Framework, and a header that names another object's sync block", async () => {
@@ -1162,7 +1204,7 @@ describe('HeapView', () => {
         Object.assign(framework.layout, { headerWord: 'narrow-with-app-domain', bytes: `0000000000000080${framework.layout.bytes?.slice(16) ?? ''}` });
         const strings = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object: framework });
         const shown = strings.text(<HeapView place={place} />);
-        expect(shown).toContain('Bits from the highest, as .NET Framework and .NET Core up to 2.2 lays them out for a string');
+        expect(shown).toContain('Bits from the highest, laid out for a string as in .NET Framework and .NET Core up to 2.2');
         expect(shown).toContain(
             'What the runtime found in the string’s characters: only characters below 0x80, none that sorts specially, so a culture-aware comparison may compare it ordinally.',
         );
@@ -1398,7 +1440,7 @@ describe('HeapView', () => {
         expect(expert).toContain(
             'Lockheld by thread 7Waiting to take it2 threadsIn Monitor.Wait, waiting for a PulsenoneHash codenoneSystem.Threading.Lock0x7f3a29c0b0e0, which .NET 11 makes',
         );
-        expect(expert).toContain('COM interopnoneSyncBlock0x5581e2c04a10MonitorHeld1Owner Thread object0x5581e2b9c7b0Entry 3 in the sync block table');
+        expect(expert).toContain('COM interopnoneSyncBlock0x5581e2c04a10MonitorHeld1Owner Thread object0x5581e2b9c7b0Owner OS thread ID0x');
         expect(expert).toContain('dumpmt -md 0x7f3a3a206e18');
         expect(expert).toContain('syncblk 3');
         expect(expert).toContain('_buffer0x8');

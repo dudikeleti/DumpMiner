@@ -538,7 +538,7 @@ function Meaning({ report, part, bytes }: { report: Report; part: LayoutPart; by
             return (
                 <p>
                     The runtime keeps the object’s lock, its hash code and a few flags in these 4 bytes, in front of the object. A reference to the object
-                    points past them, at the method table pointer.
+                    points past them, at the method table pointer. <HeaderState report={report} />
                 </p>
             );
         case 'method-table':
@@ -588,6 +588,42 @@ function Meaning({ report, part, bytes }: { report: Report; part: LayoutPart; by
             return <p>A null character after the characters, which the runtime keeps so that native code can read the string where it is.</p>;
         default:
             return layout.bytes === null ? null : <p>Bytes this version of DumpMiner does not name.</p>;
+    }
+}
+
+/** What this header word holds, in a sentence: the state the bits below spell out. */
+function HeaderState({ report }: { report: Report }): ReactNode {
+    const header = report.header;
+    if (header === null) {
+        return null;
+    }
+
+    const monitor = header.monitor;
+    switch (header.content) {
+        case 'empty':
+            return 'This one holds no lock, no hash code and no sync block index.';
+        case 'thin-lock':
+            return monitor === null ? (
+                'This one holds a thin lock.'
+            ) : (
+                <>
+                    This one holds a thin lock:{' '}
+                    {monitor.owner !== null ? (
+                        <>
+                            thread <ThreadLink id={monitor.owner.managedThreadId} />
+                        </>
+                    ) : (
+                        `managed thread ${String(monitor.ownerThreadId ?? '?')}`
+                    )}{' '}
+                    holds the object’s lock, entered {plural(monitor.acquisitions, 'time')}, with no sync block, so SOS syncblk does not list it.
+                </>
+            );
+        case 'hash-code':
+            return `This one holds the object’s hash code, ${String(header.hashCode ?? '')}.`;
+        case 'sync-block':
+            return `This one holds the index of the object’s sync block, ${String(header.syncBlockIndex ?? '')}, which keeps its lock, its hash code and any interop data.`;
+        default:
+            return null;
     }
 }
 
@@ -674,7 +710,7 @@ const BIT_WORDS: Readonly<Record<HeaderBitKey, readonly [plain: string, runtime:
     'sync-block-index': ['Sync block index', 'MASK_SYNCBLOCKINDEX'],
     'app-domain': ['App domain index', 'SBLK_MASK_APPDOMAININDEX'],
     'former-app-domain': ['Unused since .NET Core 3.0, which dropped the app domain index they held', ''],
-    recursion: ['Lock recursion', 'SBLK_MASK_LOCK_RECLEVEL'],
+    recursion: ['Lock recursion level, the entries beyond the first', 'SBLK_MASK_LOCK_RECLEVEL'],
     'thread-id': ['Lock owner’s managed thread ID', 'SBLK_MASK_LOCK_THREADID'],
 };
 
@@ -705,11 +741,14 @@ function runtimeName(run: HeaderBits, layout: ObjectLayout['headerWord']): strin
     return layout === 'narrow-with-app-domain' ? 'BIT_SBLK_AGILE_IN_PROGRESS' : layout === 'narrow' ? 'BIT_SBLK_UNUSED from .NET 5' : 'BIT_SBLK_UNUSED';
 }
 
-/** A run's mask in the word, and the shift that brings its number down to bit 0. */
+/** The runs that hold a number, which a shift brings down to bit 0. */
+const NUMBERED: ReadonlySet<HeaderBitKey> = new Set(['string-chars', 'hash-code', 'sync-block-index', 'app-domain', 'recursion', 'thread-id']);
+
+/** A run's mask in the word, and for a number the shift that brings it down to bit 0. */
 function maskOf(run: HeaderBits): string {
     const width = run.high - run.low + 1;
     const mask = (width === 32 ? 0xffffffff : ((1 << width) - 1) << run.low) >>> 0;
-    return `0x${mask.toString(16).toUpperCase().padStart(8, '0')}${width > 1 && run.low > 0 ? `, >> ${String(run.low)}` : ''}`;
+    return `0x${mask.toString(16).toUpperCase().padStart(8, '0')}${NUMBERED.has(run.key) && run.low > 0 ? `, >> ${String(run.low)}` : ''}`;
 }
 
 const LAYOUT_WORDS: Readonly<Record<ObjectLayout['headerWord'], string>> = {
@@ -754,7 +793,7 @@ function HeaderWordBits({
             <div className="table-wrap" role="region" aria-label="Bits of the header word" tabIndex={0}>
                 <table className="changes explore-table layout-bits">
                     <caption className="small mute">
-                        Bits from the highest, as {LAYOUT_WORDS[report.layout.headerWord]} lays them out{strings && ' for a string'}
+                        Bits from the highest, laid out{strings && ' for a string'} as in {LAYOUT_WORDS[report.layout.headerWord]}
                     </caption>
                     <thead>
                         <tr>
@@ -782,12 +821,12 @@ function HeaderWordBits({
                                 </td>
                                 {expert && (
                                     <td className="mono small">
-                                        {runtimeName(r, report.layout.headerWord) !== '' && (
-                                            <>
-                                                {runtimeName(r, report.layout.headerWord)}
-                                                <br />
-                                            </>
+                                        {runtimeName(r, report.layout.headerWord) === '' ? (
+                                            <span className="mute">no name</span>
+                                        ) : (
+                                            runtimeName(r, report.layout.headerWord)
                                         )}
+                                        <br />
                                         {maskOf(r)}
                                     </td>
                                 )}
@@ -800,6 +839,9 @@ function HeaderWordBits({
                 <SyncBlockEntryView entry={syncBlock} object={report.target.address} />
             ) : (
                 expert && report.header?.syncBlockIndex != null && <Sos commands={[`syncblk ${String(report.header.syncBlockIndex)}`]} />
+            )}
+            {expert && report.header?.content === 'thin-lock' && report.target !== null && (
+                <Sos commands={[`dumpobj ${report.target.address}`, 'dumpheap -thinlock']} />
             )}
         </>
     );
@@ -926,8 +968,8 @@ function BitDetail({
     return (
         <div className="bit-detail">
             <p>
-                <strong>Bit {bit}</strong> is {bitOf(word, bit)}; its mask is <span className="mono">{maskText(bit)}</span>. It is bit {within} of the byte at{' '}
-                {offsetText(part.offset + index, expert)}, <span className="mono">0x{byte}</span> ={' '}
+                <strong>Bit {bit}</strong> is {bitOf(word, bit)}; its mask is <span className="mono">{maskText(bit)}</span>. It is bit {within} of byte {index}{' '}
+                counted from the number’s lowest, the byte at {offsetText(part.offset + index, expert)}, <span className="mono">0x{byte}</span> ={' '}
                 <span className="mono bit-detail-byte">
                     {digits.split('').map((digit, i) => (
                         <span key={i} className={[7 - i === within ? 'here' : '', i === 4 ? 'nibble' : ''].filter((c) => c !== '').join(' ') || undefined}>
@@ -980,6 +1022,7 @@ function BinaryDigits({ run }: { run: HeaderBits }) {
 function BitValue({ report, run }: { report: Report; run: HeaderBits }): ReactNode {
     const expert = useExpert();
     const monitor = report.header?.monitor ?? null;
+    const wide = report.layout.headerWord === 'wide';
     switch (run.key) {
         case 'string-chars': {
             const [words, state] = STRING_CHARS[run.value] ?? STRING_CHARS[0] ?? ['', ''];
@@ -1003,7 +1046,9 @@ function BitValue({ report, run }: { report: Report; run: HeaderBits }): ReactNo
         case 'is-hash-code':
             return run.value === 1 ? ': yes.' : ': no.';
         case 'hash-code':
-            return `: ${String(run.value)}, as RuntimeHelpers.GetHashCode returns it.`;
+            return expert
+                ? `: ${String(run.value)} (0x${run.value.toString(16)}), as RuntimeHelpers.GetHashCode returns it: 26 bits at most.`
+                : `: ${String(run.value)}, as RuntimeHelpers.GetHashCode returns it.`;
         case 'sync-block-index':
             return run.value === 0
                 ? ': 0.'
@@ -1011,17 +1056,32 @@ function BitValue({ report, run }: { report: Report; run: HeaderBits }): ReactNo
                   ? `: ${String(run.value)}, the object’s entry in the sync block table, below.`
                   : `: ${String(run.value)}. The object’s lock, hash code or interop data are in that sync block.`;
         case 'recursion':
-            return run.value === 0 ? ': 0.' : `: ${String(run.value)}, so the thread entered it ${String(run.value + 1)} times.`;
-        case 'thread-id':
+            return run.value === 0 ? (
+                ': 0.'
+            ) : (
+                <>
+                    : {run.value}, so the thread entered it {run.value + 1} times.
+                    {expert &&
+                        wide &&
+                        ' SOS dumpobj reads bits 15–10 here, as runtimes before .NET 7.0.11 lay them out, so its Recursive is wrong for this dump.'}
+                </>
+            );
+        case 'thread-id': {
+            // SOS dumpobj masks the thread ID with bits 9-0 whatever the runtime: past 1,023 it names another thread.
+            const sos =
+                expert && wide && run.value > 0x3ff
+                    ? ' SOS dumpobj reads only bits 9–0 here, as runtimes before .NET 7.0.11 lay them out, so it names another thread.'
+                    : '';
             return run.value === 0 ? (
                 ': 0, no thread holds the lock.'
             ) : monitor?.owner?.managedThreadId === run.value ? (
                 <>
-                    : thread <ThreadLink id={run.value} />, which holds the lock.
+                    : thread <ThreadLink id={run.value} />, which holds the lock.{sos}
                 </>
             ) : (
-                `: ${String(run.value)}, a thread the dump does not have.`
+                `: ${String(run.value)}, a thread the dump does not have.${sos}`
             );
+        }
         case 'app-domain':
             return `: ${String(run.value)}.`;
         case 'former-app-domain':
