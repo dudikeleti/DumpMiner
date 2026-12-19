@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -87,6 +88,39 @@ public sealed class FinalizationQueueTests
             Age(o.Generation) >= Age(o.Part) && (o.Part != FinalizationQueuePart.LargeObjectHeap || o.Generation == ObjectGeneration.Large),
             $"{o.Type} at {o.Address}, in {o.Generation}, is in the {o.Part} part."));
         Assert.Contains(registered, o => Age(o.Generation) == Age(o.Part));
+    }
+
+    public static TheoryData<string> FinalizerOrderSeries => SeriesCorpusCase.Ids(series: "finalizer-order");
+
+    // The finalizer-order series dumps a round of objects waiting behind a held finalizer thread, then releases the
+    // thread and notes the order their finalizers ran in, with no collection in between: the order read from the dump
+    // is the order they ran in.
+    [Theory]
+    [MemberData(nameof(FinalizerOrderSeries))]
+    public void The_finalizers_run_in_the_order_read_from_the_queue(string id)
+    {
+        var series = SeriesCorpusCase.Load(id);
+        Assert.True(series.StepPaths.Count >= 2);
+        for (int step = 1; step < series.StepPaths.Count; step += 2)
+        {
+            JsonObject facts = series.Facts(step);
+            string pattern = facts["pattern"]!.GetValue<string>();
+            string[] types = [facts["queuedType"]!.GetValue<string>(), facts["criticalType"]!.GetValue<string>()];
+            using var session = DumpSession.Open(series.StepPaths[step - 1], new DumpOpenOptions(), TestContext.Current.CancellationToken);
+            FinalizerQueueReport report = FinalizationQueues.Take(session, TestContext.Current.CancellationToken).Report(new FinalizerQueueOptions { Top = 0 });
+            FinalizableObject[] round = [.. report.Objects!.Items.Where(o => types.Contains(o.Type))];
+            int Index(FinalizableObject o) => session.Runtime!.Heap.GetObject(Parse(o.Address)).ReadField<int>("Index");
+
+            Assert.Equal(pattern.Length, round.Length);
+            Assert.All(round, o => Assert.True(o.Ready, $"{Index(o)} is in the {o.Part} part."));
+            Assert.All(round, o => Assert.Equal(pattern[Index(o)] == 'C', o.Part == FinalizationQueuePart.ReadyCritical));
+            Assert.Equal(
+                Enumerable.Range(0, pattern.Length).Where(i => pattern[i] == 'S'),
+                round.Where(o => o.FinalizerSuppressed).Select(Index).Order());
+            Assert.Equal(
+                series.Facts(step + 1)["ran"]!.AsArray().Select(i => i!.GetValue<int>()),
+                round.Where(o => !o.FinalizerSuppressed).OrderBy(o => o.Order).Select(Index));
+        }
     }
 
     private static int Age(ObjectGeneration? generation) => generation switch

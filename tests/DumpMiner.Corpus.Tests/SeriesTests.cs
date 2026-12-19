@@ -301,6 +301,21 @@ public sealed class SeriesTests
                 long garbage = dump.Objects(facts["arrayType"]!.GetValue<string>()).Sum(o => (long)o.Size);
                 Assert.True(garbage >= facts["batches"]!.GetValue<long>() * facts["garbageBytesPerBatchAtLeast"]!.GetValue<long>(), $"only {garbage} bytes of arrays");
                 break;
+            case "finalizer-order" when step % 2 == 1:
+                // The round waits in the queue, dead, behind the gate whose finalizer holds the finalizer thread.
+                string pattern = facts["pattern"]!.GetValue<string>();
+                Assert.Equal(pattern.Count(c => c != 'C'), dump.Objects(facts["queuedType"]!.GetValue<string>()).Count());
+                Assert.Equal(pattern.Count(c => c == 'C'), dump.Objects(facts["criticalType"]!.GetValue<string>()).Count());
+                break;
+            case "finalizer-order":
+                // Every finalizer of the round ran once, but the one turned off, and no collection moved the queue's
+                // entries between the dump before and the release.
+                string round = series.Facts(step - 1)["pattern"]!.GetValue<string>();
+                Assert.Equal(0, facts["collectionsSinceDump"]!.GetValue<int>());
+                Assert.Equal(
+                    Enumerable.Range(0, round.Length).Where(i => round[i] != 'S'),
+                    facts["ran"]!.AsArray().Select(i => i!.GetValue<int>()).Order());
+                break;
             default:
                 Assert.Fail($"No check for the facts of {series.Name}; add one.");
                 break;

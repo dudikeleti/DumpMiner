@@ -47,6 +47,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too; each thread also keeps values only its thread-static storage holds: a reused generic job held by its type's own `[ThreadStatic]` field, the glyphs of a static generic class, and a `[ThreadStatic]` tuple | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `object-headers` | none (control case): one object in each state of its header: untouched; a thin lock that thread `Clerk` entered three times; a hash code; a hash code and a lock that `Clerk` entered twice, which share a sync block; a lock that `Holder` holds and `Queued` waits for; a `Monitor.Wait` by `Sleeper`; and `GC.SuppressFinalize`. On .NET Framework, strings whose characters the runtime has noted in their header | live |
+| `memory-shapes` | none (control case): arrays and strings of each shape the runtime lays out differently (a 2 by 3 `int[,]` whose indexes start at 5 and 10, a `long[*]` whose index starts at 7, a 3-dimensional array, jagged, struct and reference arrays, a 5-byte array, a string with a surrogate pair, an empty string), a strong, a pinned, a weak and a resurrection-tracking weak GC handle, and a `ConditionalWeakTable` entry, which is a dependent handle | live |
 | `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
 | `slow-finalizer` | trap: the finalizer sleeps 20 ms for each object and 5,000 objects are queued, but it makes progress | live |
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
@@ -157,6 +158,7 @@ tells growth from warm-up.
 | `bounded-cache-warmup` | trap: a cache of 40 thumbnails of 256 KiB is half full after the first step and full after the second; the third replaces entries | 3 |
 | `steady-state` | trap: every step handles 20,000 requests that leave a summary in a ring of 1,000 and garbage behind | 3 |
 | `allocation-churn` | trap: in a no-GC region, every step allocates about 9 MiB of arrays and keeps none, so the dead arrays pile up | 3 |
+| `finalizer-order` | trap: steps 1 and 3 queue 12 finalizable objects, ordinary and critical, one with its finalizer turned off, behind a finalizer thread held in a finalizer; steps 2 and 4 release the thread and note the order the finalizers ran in | 4 |
 
 A diff of a growth series must report each labelled type as growing, and the
 owner chain that holds the labelled field as the first growing chain; a diff of
@@ -165,6 +167,12 @@ two dumps only, which a comparison of two dumps cannot tell from a leak, and
 `allocation-churn` grows only in dead objects, which a heap walk that does not
 check liveness counts. A series runs on every .NET build, like the other cases,
 and never on .NET Framework or the Windows UI builds.
+
+`finalizer-order` also measures what a dump cannot show directly: no collection
+runs between the dump after step 1 (or 3) and the release in step 2 (or 4), so
+the order its finalizers ran in, which the next step records, is the order the
+queue in the dump holds. The corpus tests check the order DumpMiner reads from
+the queue against it.
 
 ## Generating
 
