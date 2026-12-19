@@ -826,6 +826,26 @@ public sealed partial class SosAgreementTests
 
         Assert.Equal(ready, report.Ready);
         Assert.Equal(printed.Order(), report.Objects!.Items.Select(o => (Address(o.Address), o.Size)).Order());
+
+        // Each heap's ranges: "Ready for finalization" spans the critical and the other ready objects. SOS reads the
+        // generations' ranges from the fill pointers as if there were no pinned object heap part, so on .NET 5 and later
+        // its "generation N" is another part than DumpMiner's of that name: only the ranges are compared.
+        MatchCollection headers = HeapHeader().Matches(output[..start]);
+        (string Text, int Heap)[] heaps = headers.Count == 0 ? [(output[..start], 0)]
+            : [.. headers.Select((h, i) => (output[h.Index..(i + 1 < headers.Count ? headers[i + 1].Index : start)], int.Parse(h.Groups["heap"].Value, CultureInfo.InvariantCulture)))];
+        Assert.Equal(report.Queues.Count, heaps.Length);
+        foreach ((string text, int heap) in heaps)
+        {
+            FinalizationQueueRange[] parts = [.. report.Queues.Single(q => q.Heap == heap).Parts];
+            Match range = ReadyRange().Match(text);
+            Assert.True(range.Success, text);
+            Assert.Equal(
+                (Parse(range.Groups["start"].Value), Parse(range.Groups["end"].Value)),
+                (Address(parts.Single(p => p.Part == FinalizationQueuePart.ReadyCritical).Start), Address(parts.Single(p => p.Part == FinalizationQueuePart.Ready).End)));
+            Assert.All(GenerationRange().Matches(text), m => Assert.Contains(
+                (Parse(m.Groups["start"].Value), Parse(m.Groups["end"].Value)),
+                parts.Select(p => (Address(p.Start), Address(p.End)))));
+        }
     }
 
     // eeheap -gc: under each heap's header, one row per segment: segment begin allocated committed and their sizes.
@@ -1071,6 +1091,15 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex(@"Ready for finalization ([\d,]+) objects")]
     private static partial Regex ReadyLine();
+
+    [GeneratedRegex(@"Ready for finalization [\d,]+ objects \((?<start>[0-9a-fA-F]+)->(?<end>[0-9a-fA-F]+)\)")]
+    private static partial Regex ReadyRange();
+
+    [GeneratedRegex(@"generation \d+ has [\d,]+ objects \((?<start>[0-9a-fA-F]+)->(?<end>[0-9a-fA-F]+)\)")]
+    private static partial Regex GenerationRange();
+
+    [GeneratedRegex(@"^Heap (?<heap>\d+)\s*$", RegexOptions.Multiline)]
+    private static partial Regex HeapHeader();
 
     [GeneratedRegex(@"^\s*(?<index>\d+)\s+[0-9A-Fa-f]{16}\s+(?<held>\d+)\s+(?<recursion>\d+)\s+[0-9A-Fa-f]{16}\s+(?<os>[0-9a-fA-F]+)\s+\d+\s+(?<object>[0-9a-fA-F]{16})\s", RegexOptions.Multiline)]
     private static partial Regex SyncBlockRow();

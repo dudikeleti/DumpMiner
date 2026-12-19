@@ -73,22 +73,80 @@
         "type": "System.Gen2GcCallback",
         "size": 40,
         "generation": "gen2",
-        "ready": true
+        "ready": true,
+        "part": "ready-critical",
+        "slot": "0x55d0c8a3f120",
+        "heap": 0,
+        "finalizerSuppressed": false,
+        "order": 10001
       },
       {
         "address": "0x7f679d400290",
         "type": "Shop.NativeBuffer",
         "size": 24,
         "generation": "gen2",
-        "ready": true
+        "ready": true,
+        "part": "ready",
+        "slot": "0x55d0c8a3f128",
+        "heap": 0,
+        "finalizerSuppressed": false,
+        "order": 10000
       },
       {
         "address": "0x7f679d4002a8",
         "type": "Shop.NativeBuffer",
         "size": 24,
         "generation": "gen2",
-        "ready": true
+        "ready": true,
+        "part": "ready",
+        "slot": "0x55d0c8a3f130",
+        "heap": 0,
+        "finalizerSuppressed": false,
+        "order": 9999
       }
     ]
-  }
+  },
+  "queues": [
+    {
+      "heap": 0,
+      "parts": [
+        {
+          "part": "large-object-heap",
+          "start": "0x55d0c8a3f000",
+          "end": "0x55d0c8a3f000",
+          "count": 0
+        },
+        {
+          "part": "generation2",
+          "start": "0x55d0c8a3f000",
+          "end": "0x55d0c8a3f0f0",
+          "count": 30
+        },
+        {
+          "part": "generation1",
+          "start": "0x55d0c8a3f0f0",
+          "end": "0x55d0c8a3f0f0",
+          "count": 0
+        },
+        {
+          "part": "generation0",
+          "start": "0x55d0c8a3f0f0",
+          "end": "0x55d0c8a3f120",
+          "count": 6
+        },
+        {
+          "part": "ready-critical",
+          "start": "0x55d0c8a3f120",
+          "end": "0x55d0c8a3f128",
+          "count": 1
+        },
+        {
+          "part": "ready",
+          "start": "0x55d0c8a3f128",
+          "end": "0x55d0c8a529a8",
+          "count": 10000
+        }
+      ]
+    }
+  ]
 }

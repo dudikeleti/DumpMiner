@@ -79,6 +79,7 @@ public sealed class McpRedactorTests
         var layout = new ObjectLayout
         {
             PointerSize = 8,
+            AlignedSize = 32,
             Boxed = false,
             HeaderWord = HeaderWordLayout.Wide,
             Parts = [new LayoutPart(-8, 4, LayoutPartKind.HeaderPadding, null, null), new LayoutPart(-4, 4, LayoutPartKind.HeaderWord, null, null), new LayoutPart(0, 8, LayoutPartKind.MethodTable, null, null), new LayoutPart(8, 4, LayoutPartKind.StringLength, null, null), new LayoutPart(12, 4, LayoutPartKind.Characters, null, 2), new LayoutPart(16, 2, LayoutPartKind.Terminator, null, null)],

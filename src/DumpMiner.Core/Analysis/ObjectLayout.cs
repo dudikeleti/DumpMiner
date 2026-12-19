@@ -39,6 +39,13 @@ public sealed record ObjectLayout
     /// or the first <see cref="MaxBytes"/>. Null when the dump lacks them.
     /// </summary>
     public required string? Bytes { get; init; }
+
+    /// <summary>
+    /// Bytes the object takes on the heap: its size rounded up to the heap's alignment, a pointer's size on the small
+    /// object heap and 8 bytes on the large and pinned object heaps. The next object, or free space, starts this many
+    /// bytes after the header slot; only an array's or a string's size can need the rounding.
+    /// </summary>
+    public required long AlignedSize { get; init; }
 }
 
 /// <summary>One part of an object's bytes.</summary>
@@ -79,7 +86,10 @@ public enum LayoutPartKind
     /// <summary>An array's length, its number of elements.</summary>
     ArrayLength,
 
-    /// <summary>A multidimensional array's length and lower bound of each dimension; Count is the number of dimensions.</summary>
+    /// <summary>
+    /// A multidimensional array's length of each dimension, then the lower bound of each, as 32-bit numbers; Count is
+    /// the number of dimensions. A one-dimensional array whose lower bound may be other than 0 has them too.
+    /// </summary>
     ArrayBounds,
 
     /// <summary>An array's elements, one after another; Count is how many.</summary>
@@ -93,6 +103,12 @@ public enum LayoutPartKind
 
     /// <summary>The null character the runtime keeps after a string's characters.</summary>
     Terminator,
+
+    /// <summary>
+    /// A pointer in front of an array's elements that holds the method table of its element type, as .NET Framework
+    /// keeps in an array of references. Only a pointer whose value is that method table is named so.
+    /// </summary>
+    ElementType,
 }
 
 /// <summary>
@@ -137,7 +153,7 @@ internal static class ObjectLayouts
         }
         else if (type.IsArray)
         {
-            Array(parts, obj, type, pointer);
+            Array(parts, memory, obj, type, pointer);
         }
         else if (fields is not null && sizes is not null)
         {
@@ -154,8 +170,18 @@ internal static class ObjectLayouts
                 : HeaderWordLayout.Narrow,
             Parts = parts,
             Bytes = Bytes(memory, obj.Address - (ulong)pointer, (int)Math.Min(end + pointer, ObjectLayout.MaxBytes)),
+            AlignedSize = Aligned(checked((long)obj.Size), Alignment(pointer, runtime.Heap.GetSegmentByAddress(obj.Address)?.Kind)),
         };
     }
+
+    /// <summary>
+    /// The heap's alignment for an object in a segment of <paramref name="kind"/>: the GC rounds a small object's size to
+    /// a pointer's size (DATA_ALIGNMENT) and a large or pinned one's to 8 bytes (ALIGNCONST_LARGE), in gcpriv.h.
+    /// </summary>
+    internal static int Alignment(int pointer, GCSegmentKind? kind) => kind is GCSegmentKind.Large or GCSegmentKind.Pinned ? 8 : pointer;
+
+    /// <summary><paramref name="size"/> rounded up to a multiple of <paramref name="alignment"/>, a power of 2.</summary>
+    internal static long Aligned(long size, int alignment) => (size + alignment - 1) & ~(long)(alignment - 1);
 
     /// <summary>The header slot and the method table pointer, which every object starts with.</summary>
     internal static IEnumerable<LayoutPart> Head(int pointer)
@@ -210,10 +236,10 @@ internal static class ObjectLayouts
     }
 
     /// <summary>
-    /// An array: its length (with 4 bytes of padding on 64-bit), the bounds of a multidimensional array, and its elements
-    /// where the runtime says they start.
+    /// An array: its length (with 4 bytes of padding on 64-bit), the bounds of a multidimensional array, the element
+    /// type's method table where the runtime keeps one, and its elements where the runtime says they start.
     /// </summary>
-    private static void Array(List<LayoutPart> parts, ClrObject obj, ClrType type, int pointer)
+    private static void Array(List<LayoutPart> parts, IDataReader memory, ClrObject obj, ClrType type, int pointer)
     {
         parts.Add(new LayoutPart(pointer, 4, LayoutPartKind.ArrayLength, null, null));
         ClrArray array = obj.AsArray();
@@ -225,16 +251,36 @@ internal static class ObjectLayouts
         }
 
         long start = (long)(first - obj.Address);
-        int rank = array.Rank;
-        long bounds = 2L * pointer;
-        if (rank > 1 && start > bounds)
+        long next = Bounds(parts, type.ElementType == ClrElementType.Array, array.Rank, pointer, start);
+        if (start - next == pointer && type.ComponentType is { IsObjectReference: true, MethodTable: not 0 } element
+            && memory.ReadPointer(obj.Address + (ulong)next) == element.MethodTable)
         {
-            Pad(parts, bounds);
-            parts.Add(new LayoutPart(bounds, start - bounds, LayoutPartKind.ArrayBounds, null, rank));
+            Pad(parts, next);
+            parts.Add(new LayoutPart(next, pointer, LayoutPartKind.ElementType, null, null));
         }
 
         Pad(parts, start);
         parts.Add(new LayoutPart(start, (long)type.ComponentSize * length, LayoutPartKind.Elements, null, length));
+    }
+
+    /// <summary>
+    /// Adds the bounds of an array that has them, after the length's pointer-sized slot: a length and a lower bound for
+    /// each dimension, 4 bytes each. A multidimensional array has them, and so has a one-dimensional array whose lower
+    /// bound may be other than 0 (<c>T[*]</c>), which the runtime tells from <c>T[]</c> by its element type ARRAY, not
+    /// SZARRAY (<paramref name="hasBounds"/>). Returns where the part after them starts.
+    /// </summary>
+    internal static long Bounds(List<LayoutPart> parts, bool hasBounds, int rank, int pointer, long start)
+    {
+        long bounds = 2L * pointer;
+        long size = 8L * rank;
+        if (!hasBounds || rank < 1 || bounds + size > start)
+        {
+            return bounds;
+        }
+
+        Pad(parts, bounds);
+        parts.Add(new LayoutPart(bounds, size, LayoutPartKind.ArrayBounds, null, rank));
+        return bounds + size;
     }
 
     /// <summary>Padding from the end of the last part to <paramref name="offset"/>, when there is a gap.</summary>
