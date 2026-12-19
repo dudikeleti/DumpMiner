@@ -1,16 +1,22 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { LayoutPart, ObjectField, ObjectLayout, ObjectReport } from '../host/protocol';
 import { count, plural } from '../report/format';
 import { TypeName } from '../report/names';
 import { Sos } from '../report/Evidence';
 import { ByteOrder } from './ByteOrder';
-import { MethodTableLink, ThreadLink } from './links';
+import { MethodTableLink, ObjectLink, ThreadLink } from './links';
 import { Value } from './ObjectView';
 import { SyncBlockEntryView } from './SyncBlockView';
 import {
+    arrayBounds,
     binary,
     bitOf,
+    codePoints,
+    codePointText,
+    codeUnit,
+    elementIndexes,
     elementSize,
     headerBits,
     layoutEnd,
@@ -22,6 +28,10 @@ import {
     partBytes,
     runOf,
     shownBytes,
+    indexText,
+    unitAt,
+    unitRange,
+    type ArrayBounds,
     type HeaderBits,
     type HeaderBitKey,
     type LayoutRow,
@@ -52,6 +62,14 @@ export function LayoutView({ report, at }: { report: Report; at?: number | undef
     // The map's first byte is the header slot's, a pointer in front of the object's address.
     const mapped = at !== undefined && at + layout.pointerSize >= 0 && at + layout.pointerSize < shown;
     const part = layout.parts[chosen];
+    // The element or character of the part chosen that the description shows: the one a byte pressed is in, else the first.
+    const [unit, setUnit] = useState(() => (at === undefined || part === undefined ? 0 : unitAt(part, at)));
+    const choose = (index: number, offset?: number) => {
+        const next = layout.parts[index];
+        setChosen(index);
+        setUnit(next === undefined || offset === undefined ? 0 : unitAt(next, offset));
+    };
+    const range = part === undefined ? null : unitRange(part, unit);
     // The bit of the header word chosen, whose byte the map and the byte order mark while the header word is described.
     const [bit, setBit] = useState<number | null>(null);
     const marked = part?.kind === 'header-word' && bit !== null ? part.offset + Math.floor(bit / 8) : null;
@@ -70,14 +88,15 @@ export function LayoutView({ report, at }: { report: Report; at?: number | undef
             </p>
             {at !== undefined && <Pointed report={report} at={at} mapped={mapped} />}
             <Legend layout={layout} report={report} pointed={mapped} />
-            <ByteMap report={report} rows={rows} chosen={chosen} onChoose={setChosen} hex={expert} at={at} marked={marked} />
+            <ByteMap report={report} rows={rows} chosen={chosen} onChoose={choose} hex={expert} at={at} marked={marked} unit={range} />
             {shown < total && (
                 <p className="small mute">
                     The map shows the first {count(shown)} of its {count(total)} bytes.
                 </p>
             )}
+            <Rounded report={report} />
             {layout.bytes === null && <p className="small mute">The dump lacks these bytes, so the map shows where each part is, not what it holds.</p>}
-            {part !== undefined && <PartDetail report={report} part={part} bit={bit} onBit={setBit} />}
+            {part !== undefined && <PartDetail report={report} part={part} bit={bit} onBit={setBit} unit={unit} onUnit={setUnit} />}
         </section>
     );
 }
@@ -102,7 +121,9 @@ function Intro({ report }: { report: Report }) {
     if (report.elements !== null) {
         return (
             <>
-                {lead}. An array keeps its length, then its elements one after another.{unused}
+                {lead}. An array keeps its length,{' '}
+                {layout.parts.some((p) => p.kind === 'array-bounds') ? 'then the length and the lower bound of each dimension, ' : ''}then its elements one
+                after another.{unused}
             </>
         );
     }
@@ -115,6 +136,26 @@ function Intro({ report }: { report: Report }) {
         <>
             {lead}. The runtime’s own bytes come first, then the fields, in the order the runtime chose.{unused}
         </>
+    );
+}
+
+/**
+ * The bytes the heap gives the object beyond its size: it rounds every object's size up, to a multiple of a pointer's
+ * size on the small object heap and of 8 bytes on the large and pinned object heaps (Align in gcpriv.h), so the next
+ * object starts there. Only an array's or a string's size can need it.
+ */
+function Rounded({ report }: { report: Report }) {
+    const size = report.target?.size ?? null;
+    const aligned = report.layout.alignedSize;
+    if (size === null || aligned <= size) {
+        return null;
+    }
+
+    return (
+        <p className="small">
+            The object is {plural(size, 'byte')}, header slot included. The heap rounds an object’s size up, here to {count(aligned)}: the next object, or free
+            space, starts {plural(aligned - size, 'byte')} after this one’s last byte, and nothing uses {aligned - size === 1 ? 'that byte' : 'those bytes'}.
+        </p>
     );
 }
 
@@ -172,7 +213,7 @@ function pointedWords(report: Report, part: LayoutPart, at: number): ReactNode {
                 </>
             );
         case 'elements':
-            return `its element [${String(Math.floor((at - part.offset) / elementSize(part)))}]`;
+            return `its element ${elementText(report, unitAt(part, at))}`;
         case 'characters':
             return `its character [${String(Math.floor((at - part.offset) / 2))}]`;
         case 'padding':
@@ -247,15 +288,19 @@ function ByteMap({
     hex,
     at,
     marked,
+    unit,
 }: {
     report: Report;
     rows: readonly LayoutRow[];
+    /** Chooses a part, and the element or character a byte pressed is in. */
     chosen: number;
-    onChoose: (part: number) => void;
+    onChoose: (part: number, offset?: number) => void;
     hex: boolean;
     at: number | undefined;
     /** The byte of the header word's chosen bit. */
     marked: number | null;
+    /** The bytes of the element or character chosen. */
+    unit: { readonly start: number; readonly size: number } | null;
 }) {
     const { layout } = report;
     const list = useRef<HTMLDivElement>(null);
@@ -309,11 +354,13 @@ function ByteMap({
                                         part !== undefined && inStruct(part) ? 'in-struct' : '',
                                         cell.part === chosen ? 'chosen' : '',
                                         cell.offset === at ? 'pointed' : '',
-                                        cell.offset === marked ? 'marked' : '',
+                                        cell.offset === marked || (unit !== null && cell.offset >= unit.start && cell.offset < unit.start + unit.size)
+                                            ? 'marked'
+                                            : '',
                                     ]
                                         .filter((c) => c !== '')
                                         .join(' ')}
-                                    onClick={() => onChoose(cell.part)}
+                                    onClick={() => onChoose(cell.part, cell.offset)}
                                 >
                                     {cell.byte ?? '··'}
                                 </span>
@@ -383,7 +430,7 @@ function RowNote({ report, row }: { report: Report; row: LayoutRow }) {
         const last = elements[elements.length - 1] ?? first;
         return (
             <span className="layout-note mute" aria-hidden="true">
-                {first === last ? `[${String(first)}]` : `[${String(first)}]–[${String(last)}]`}
+                {first === last ? elementText(report, first) : `${elementText(report, first)}–${elementText(report, last)}`}
             </span>
         );
     }
@@ -421,7 +468,9 @@ function partTitle(report: Report, part: LayoutPart, expert: boolean): string {
         case 'array-length':
             return 'Length';
         case 'array-bounds':
-            return 'Dimensions';
+            return (report.layout.parts.find((p) => p.kind === 'array-bounds')?.count ?? 0) === 1 ? 'Length and lower bound' : 'Dimensions';
+        case 'element-type':
+            return 'Element type';
         case 'elements':
             return part.count === 1 ? 'Element' : `Elements (${count(part.count ?? 0)})`;
         case 'string-length':
@@ -462,7 +511,22 @@ const SIGNED = /^System\.(SByte|Int16|Int32|Int64)$/;
 const FLOATS = /^System\.(Half|Single|Double)$/;
 
 /** What the part chosen holds, in words, with its bytes read as a number; the header word bit by bit. */
-function PartDetail({ report, part, bit, onBit }: { report: Report; part: LayoutPart; bit: number | null; onBit: (bit: number) => void }) {
+function PartDetail({
+    report,
+    part,
+    bit,
+    onBit,
+    unit,
+    onUnit,
+}: {
+    report: Report;
+    part: LayoutPart;
+    bit: number | null;
+    onBit: (bit: number) => void;
+    /** The element or character of the part described. */
+    unit: number;
+    onUnit: (unit: number) => void;
+}) {
     const expert = useExpert();
     const bytes = partBytes(report.layout, part);
     const field = fieldOf(report, part);
@@ -517,6 +581,8 @@ function PartDetail({ report, part, bit, onBit }: { report: Report; part: Layout
                 />
             )}
             {part.kind === 'header-word' && bytes !== null && <HeaderWordBits report={report} part={part} bytes={bytes} bit={bit} onBit={onBit} />}
+            {part.kind === 'elements' && <ElementDetail report={report} part={part} unit={unit} onUnit={onUnit} />}
+            {part.kind === 'characters' && <CharacterDetail report={report} part={part} unit={unit} onUnit={onUnit} />}
         </section>
     );
 }
@@ -524,6 +590,7 @@ function PartDetail({ report, part, bit, onBit }: { report: Report; part: Layout
 /** What a part's bytes mean. */
 function Meaning({ report, part, bytes }: { report: Report; part: LayoutPart; bytes: readonly string[] | null }) {
     const { layout } = report;
+    const expert = useExpert();
     const number = bytes === null ? null : littleEndian(bytes);
     switch (part.kind) {
         case 'header-padding':
@@ -566,26 +633,41 @@ function Meaning({ report, part, bytes }: { report: Report; part: LayoutPart; by
         case 'padding':
             return <p>{paddingWords(report, part)}</p>;
         case 'array-length':
-            return <p>{number === null ? 'The number of elements.' : `The number of elements: ${count(Number(number))}.`}</p>;
+            return <ArrayLengthMeaning report={report} number={number} />;
         case 'array-bounds':
-            return <p>{boundsWords(part, bytes)}</p>;
-        case 'elements':
+            return <BoundsMeaning report={report} part={part} />;
+        case 'element-type':
             return (
                 <p>
-                    {plural(part.count ?? 0, 'element')} of {plural(elementSize(part), 'byte')}, one after another: element <i>i</i> starts at{' '}
-                    {offsetText(part.offset, false)} + {String(elementSize(part))} × <i>i</i>.{' '}
-                    {fillOf(part, report) === 'reference'
-                        ? 'Each holds the address of an object stored elsewhere on the heap.'
-                        : 'Each holds its value in the array itself.'}{' '}
-                    The Details view lists them.
+                    The method table of the type of its elements
+                    {number !== null && (
+                        <>
+                            , <MethodTableLink methodTable={`0x${number.toString(16)}`} />
+                        </>
+                    )}
+                    . .NET Framework keeps it in an array of references, between the length and the elements; .NET Core reads it from the array’s own method
+                    table instead.
                 </p>
             );
+        case 'elements':
+            return <ElementsMeaning report={report} part={part} />;
         case 'string-length':
-            return <p>{number === null ? 'The number of characters.' : `The number of characters: ${count(Number(number))}.`}</p>;
+            return <StringLengthMeaning report={report} number={number} />;
         case 'characters':
-            return <p>The characters in UTF-16, 2 bytes each, lowest byte first.</p>;
+            return (
+                <p>
+                    The characters in UTF-16: code units of 2 bytes, each stored lowest byte first; a character from U+10000 up takes two. Press a character in
+                    the map, or step through them below.
+                    {expert && <span className="small mute mono"> StringObject::m_FirstChar</span>}
+                </p>
+            );
         case 'terminator':
-            return <p>A null character after the characters, which the runtime keeps so that native code can read the string where it is.</p>;
+            return (
+                <p>
+                    A null character, 2 bytes of zero, after the last character: the runtime keeps it so that native code can read the string where it is, as a
+                    C string. The length does not count it.
+                </p>
+            );
         default:
             return layout.bytes === null ? null : <p>Bytes this version of DumpMiner does not name.</p>;
     }
@@ -600,6 +682,10 @@ function paddingWords(report: Report, part: LayoutPart): string {
         return `Unused: on ${String(ptr * 8)}-bit the length, 4 bytes, sits in a slot of ${String(ptr)}.`;
     }
 
+    if (part.offset + part.size === end && report.text !== null) {
+        return `Unused: the smallest object the heap holds is ${String(3 * ptr)} bytes, header slot included, so these bytes fill the string up to it.`;
+    }
+
     if (part.offset + part.size === end && report.fields !== null) {
         return `No field uses these bytes. The runtime gives an object a size that is a multiple of ${String(ptr)} bytes, and at least ${String(3 * ptr)}.`;
     }
@@ -607,15 +693,309 @@ function paddingWords(report: Report, part: LayoutPart): string {
     return 'No field uses these bytes. The runtime puts each field at an offset its size divides, a long at a multiple of 8, so a gap is left after a smaller field.';
 }
 
-/** A multidimensional array's lengths and lower bounds. */
-function boundsWords(part: LayoutPart, bytes: readonly string[] | null): string {
-    const rank = part.count ?? 0;
-    if (bytes?.length !== rank * 8) {
-        return `The length and the lower bound of each of its ${String(rank)} dimensions.`;
-    }
+/** An element's indexes, as C# writes them: [5][11] in an array of two dimensions, [3] in one of one. */
+function elementText(report: Report, position: number): string {
+    const bounds = arrayBounds(report.layout);
+    return bounds === null ? `[${String(position)}]` : indexText(elementIndexes(position, bounds));
+}
 
-    const ints = Array.from({ length: rank * 2 }, (_, i) => String(Number(littleEndian(bytes.slice(i * 4, i * 4 + 4)))));
-    return `The length of each of its ${String(rank)} dimensions, ${ints.slice(0, rank).join(' × ')}, then the lower bound of each, ${ints.slice(rank).join(', ')}.`;
+/** Whether an array keeps bounds though it has one dimension: a T[*], whose index can start at other than 0. */
+const isShifted = (layout: ObjectLayout): boolean => layout.parts.find((p) => p.kind === 'array-bounds')?.count === 1;
+
+/** An array's length: of all its dimensions together. */
+function ArrayLengthMeaning({ report, number }: { report: Report; number: bigint | null }) {
+    const expert = useExpert();
+    const bounds = arrayBounds(report.layout);
+    const dimensions = bounds !== null && bounds.lengths.length > 1 ? bounds.lengths : null;
+    return (
+        <p>
+            {number === null ? 'The number of elements' : `The number of elements: ${count(Number(number))}`}
+            {dimensions !== null && `, of all ${String(dimensions.length)} dimensions together, ${dimensions.map(String).join(' × ')}`}. It takes 4 bytes
+            {report.layout.pointerSize === 8 && ', and the 4 after it are unused, so that what follows starts 8 bytes in'}.
+            {expert && <span className="small mute mono"> ArrayBase::m_NumComponents</span>}
+        </p>
+    );
+}
+
+/** The lengths and lower bounds of an array's dimensions, as a table, and how an element's indexes find it in storage. */
+function BoundsMeaning({ report, part }: { report: Report; part: LayoutPart }) {
+    const expert = useExpert();
+    const bounds = arrayBounds(report.layout);
+    const rank = part.count ?? 0;
+    const elements = report.layout.parts.find((p) => p.kind === 'elements');
+    return (
+        <>
+            {isShifted(report.layout) ? (
+                <p>
+                    A one-dimensional array whose index can start at a number other than 0: the runtime’s <span className="mono">T[*]</span>, a type of its own
+                    beside <span className="mono">T[]</span>. C# cannot declare one; <span className="mono">Array.CreateInstance</span> with lower bounds makes
+                    it. It keeps its length and its lower bound, 4 bytes each, as an array of several dimensions does.
+                </p>
+            ) : (
+                <p>
+                    The length of each of its {rank} dimensions, then the lower bound of each, the first index of that dimension: 4 bytes each. C# arrays start
+                    each dimension at 0; <span className="mono">Array.CreateInstance</span> can give another lower bound.
+                </p>
+            )}
+            {bounds !== null && (
+                <div className="table-wrap" role="region" aria-label="Dimensions of the array" tabIndex={0}>
+                    <table className="changes explore-table layout-dimensions">
+                        <thead>
+                            <tr>
+                                <th scope="col">Dimension</th>
+                                <th scope="col" className="num">
+                                    Length
+                                </th>
+                                <th scope="col" className="num">
+                                    Lower bound
+                                </th>
+                                <th scope="col">Indexes</th>
+                                {expert && <th scope="col">Stored at</th>}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {bounds.lengths.map((length, d) => {
+                                const lower = bounds.lowerBounds[d] ?? 0;
+                                return (
+                                    <tr key={d}>
+                                        <th scope="row" className="num">
+                                            {d}
+                                        </th>
+                                        <td className="num">{count(length)}</td>
+                                        <td className="num">{count(lower)}</td>
+                                        <td className="mono">
+                                            {length === 0 ? 'none' : length === 1 ? String(lower) : `${String(lower)} to ${String(lower + length - 1)}`}
+                                        </td>
+                                        {expert && (
+                                            <td className="mono">
+                                                {offsetText(part.offset + 4 * d, true)}, {offsetText(part.offset + 4 * (rank + d), true)}
+                                            </td>
+                                        )}
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+            {bounds !== null && elements !== undefined && <StorageOrder bounds={bounds} elements={elements} />}
+            {expert && (
+                <p className="small mute">
+                    The lengths follow the array’s base, at <span className="mono">GetBoundsPtr()</span>; the lower bounds right after them, at{' '}
+                    <span className="mono">GetLowerBoundsPtr()</span> (object.h).
+                    {isShifted(report.layout) &&
+                        ' SOS dumparray reads a T[*] as a T[]: it prints a wrong number of elements, at wrong addresses. The map and the Details view read the bounds.'}
+                </p>
+            )}
+        </>
+    );
+}
+
+/** Where an element's indexes put it: row by row, the last index changing fastest. */
+function StorageOrder({ bounds, elements }: { bounds: ArrayBounds; elements: LayoutPart }) {
+    const expert = useExpert();
+    const size = elementSize(elements);
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    const rank = bounds.lengths.length;
+    const name = (d: number) => names[d] ?? `i${String(d)}`;
+    // The position in storage of element [a][b]...: (a − lb0) × len1 × len2... + (b − lb1) × len2... + ...
+    const terms = bounds.lengths.map((_, d) => {
+        const index = (bounds.lowerBounds[d] ?? 0) === 0 ? name(d) : `(${name(d)} − ${String(bounds.lowerBounds[d] ?? 0)})`;
+        const stride = bounds.lengths.slice(d + 1).reduce((product, length) => product * length, 1);
+        return stride === 1 ? index : `${index} × ${count(stride)}`;
+    });
+    return (
+        <p>
+            {rank > 1 ? 'Its elements are stored row by row, the last index changing fastest: element ' : 'Element '}
+            <span className="mono">{bounds.lengths.map((_, d) => `[${name(d)}]`).join('')}</span> is number <span className="mono">{terms.join(' + ')}</span> in
+            storage, from 0, and starts at{' '}
+            <span className="mono">
+                {offsetText(elements.offset, expert)} + {String(size)} ×
+            </span>{' '}
+            that number.
+        </p>
+    );
+}
+
+/** The elements: how many, how big, where each one is, and what each holds. */
+function ElementsMeaning({ report, part }: { report: Report; part: LayoutPart }) {
+    const reference = fillOf(part, report) === 'reference';
+    const bounds = arrayBounds(report.layout);
+    const multi = bounds !== null && (bounds.lengths.length > 1 || isShifted(report.layout));
+    return (
+        <p>
+            {plural(part.count ?? 0, 'element')} of {plural(elementSize(part), 'byte')}, one after another with nothing between them
+            {multi ? (
+                ', in the order the dimensions say'
+            ) : (
+                <>
+                    : element [<i>i</i>] starts at {offsetText(part.offset, false)} + {String(elementSize(part))} × <i>i</i>
+                </>
+            )}
+            .{' '}
+            {reference
+                ? `Each holds a reference: the address of an object stored elsewhere on the heap, or 0 for null, whatever that object’s size.`
+                : report.elements?.items[0]?.kind === 'struct'
+                  ? 'Each holds a struct, its fields stored in the array itself.'
+                  : 'Each holds its value in the array itself.'}{' '}
+            Press an element in the map, or step through them below.
+        </p>
+    );
+}
+
+/** A string's length: UTF-16 code units, which a character from U+10000 up takes two of. */
+function StringLengthMeaning({ report, number }: { report: Report; number: bigint | null }) {
+    const expert = useExpert();
+    const text = report.text;
+    const units = text?.value != null && !text.truncated ? Array.from({ length: text.value.length }, (_, i) => text.value?.charCodeAt(i) ?? 0) : null;
+    const points = units === null ? null : codePoints(units);
+    return (
+        <p>
+            {number === null ? 'The number of characters' : `The number of characters: ${count(Number(number))}`}, counted as{' '}
+            <span className="mono">String.Length</span> counts them, in UTF-16 code units of 2 bytes. The null character after them is not counted.
+            {units !== null && points !== null && points < units.length && (
+                <>
+                    {' '}
+                    A character from U+10000 up, such as most emoji, takes two code units, a surrogate pair: these {plural(units.length, 'code unit')} are{' '}
+                    {plural(points, 'Unicode character')}.
+                </>
+            )}
+            {expert && <span className="small mute mono"> StringObject::m_StringLength</span>}
+        </p>
+    );
+}
+
+/** Steps through the elements or characters of a part: the one shown, the previous and the next. */
+function Stepper({ noun, unit, last, onUnit, children }: { noun: string; unit: number; last: number; onUnit: (unit: number) => void; children: ReactNode }) {
+    return (
+        <div className="layout-stepper">
+            <Button className="react-aria-Button quiet" isDisabled={unit <= 0} onPress={() => onUnit(unit - 1)} aria-label={`Previous ${noun}`}>
+                ‹ Previous
+            </Button>
+            <h5 aria-live="polite">{children}</h5>
+            <Button className="react-aria-Button quiet" isDisabled={unit >= last} onPress={() => onUnit(unit + 1)} aria-label={`Next ${noun}`}>
+                Next ›
+            </Button>
+        </div>
+    );
+}
+
+/** One element: where it is, its bytes read as a number, and what it holds. */
+function ElementDetail({ report, part, unit, onUnit }: { report: Report; part: LayoutPart; unit: number; onUnit: (unit: number) => void }) {
+    const expert = useExpert();
+    const size = elementSize(part);
+    const offset = part.offset + unit * size;
+    const element: LayoutPart = { offset, size, kind: 'elements', field: null, count: 1 };
+    const bytes = partBytes(report.layout, element);
+    const item = report.elements?.items.find((i) => i.index === unit) ?? null;
+    const reference = fillOf(part, report) === 'reference';
+    const address = addressAt(report, offset);
+    const value = bytes === null ? null : littleEndian(bytes);
+    const elementType = report.elements?.elementType ?? '';
+    const bounds = arrayBounds(report.layout);
+    const multi = bounds !== null && bounds.lengths.length > 1;
+    return (
+        <div className="layout-unit">
+            <Stepper noun="element" unit={unit} last={(part.count ?? 1) - 1} onUnit={onUnit}>
+                Element <span className="mono">{elementText(report, unit)}</span>
+                {multi && <span className="small mute"> (number {count(unit)} in storage)</span>}
+            </Stepper>
+            <p className="small mute">
+                {rangeText(element, expert)} from the object’s address: {offsetText(part.offset, expert)} + {String(size)} × {count(unit)}
+                {expert && address !== null && (
+                    <>
+                        , at <span className="mono">{address}</span>
+                    </>
+                )}
+                {bytes !== null && bytes.length <= 16 && (
+                    <>
+                        : <span className="mono">{bytes.join(' ')}</span>
+                    </>
+                )}
+            </p>
+            {item !== null ? (
+                <p>
+                    {reference ? (item.address === null ? 'A null reference: no object. ' : 'A reference to ') : 'Its value: '}
+                    {!(reference && item.address === null) && <Value item={item} quote />}
+                    {item.kind === 'struct' && ' A struct stored in the array itself, its fields one after another in these bytes.'}
+                </p>
+            ) : reference && value !== null ? (
+                <p>
+                    {value === 0n ? (
+                        'A null reference: no object.'
+                    ) : (
+                        <>
+                            A reference to <ObjectLink address={`0x${value.toString(16)}`} />
+                        </>
+                    )}
+                </p>
+            ) : (
+                <p className="small mute">The Details view lists its value, a page of elements at a time.</p>
+            )}
+            {bytes !== null && [2, 4, 8].includes(size) && item?.kind !== 'struct' && (
+                <ByteOrder
+                    bytes={bytes}
+                    offset={offset}
+                    hex={expert}
+                    decimal={!reference && INTEGERS.test(elementType)}
+                    signed={SIGNED.test(elementType)}
+                    float={FLOATS.test(elementType)}
+                    label={`The bytes of element ${elementText(report, unit)}, in memory and as a number`}
+                />
+            )}
+        </div>
+    );
+}
+
+/** One UTF-16 code unit of a string: its bytes, the character, and the other half of a surrogate pair. */
+function CharacterDetail({ report, part, unit, onUnit }: { report: Report; part: LayoutPart; unit: number; onUnit: (unit: number) => void }) {
+    const expert = useExpert();
+    const offset = part.offset + unit * 2;
+    const bytes = partBytes(report.layout, { offset, size: 2, kind: 'characters', field: null, count: 1 });
+    const text = report.text?.value ?? '';
+    // A code unit from the map's bytes where it has them, else from the text the Details view reads.
+    const unitAtIndex = (i: number): number | undefined => {
+        const own = partBytes(report.layout, { offset: part.offset + i * 2, size: 2, kind: 'characters', field: null, count: 1 });
+        return own !== null ? Number(littleEndian(own)) : i < text.length ? text.charCodeAt(i) : undefined;
+    };
+    const units = [unitAtIndex(unit - 1), unitAtIndex(unit), unitAtIndex(unit + 1)];
+    const code = units[1];
+    const what = codeUnit(units, 1);
+    const shown = (codePoint: number) => (codePoint < 0x20 || (codePoint >= 0x7f && codePoint < 0xa0) ? null : String.fromCodePoint(codePoint));
+    return (
+        <div className="layout-unit">
+            <Stepper noun="character" unit={unit} last={(part.count ?? 1) - 1} onUnit={onUnit}>
+                Character <span className="mono">[{count(unit)}]</span>
+                {code !== undefined && <span className="mono"> {codePointText(code)}</span>}
+                {what.kind === 'single' && shown(what.codePoint) !== null && <span className="mono"> “{shown(what.codePoint)}”</span>}
+            </Stepper>
+            <p className="small mute">
+                {rangeText({ offset, size: 2, kind: 'characters', field: null, count: 1 }, expert)} from the object’s address: {offsetText(part.offset, expert)}{' '}
+                + 2 × {count(unit)}
+                {bytes !== null && (
+                    <>
+                        : <span className="mono">{bytes.join(' ')}</span>
+                    </>
+                )}
+            </p>
+            {what.kind === 'high' || what.kind === 'low' ? (
+                <p>
+                    {what.kind === 'high' ? 'The first' : 'The second'} half of a surrogate pair, {what.kind === 'high' ? 'a high' : 'a low'} surrogate (
+                    {what.kind === 'high' ? 'D800 to DBFF' : 'DC00 to DFFF'}). With the code unit {what.kind === 'high' ? 'after' : 'before'} it, they are one
+                    character, <span className="mono">{codePointText(what.codePoint)}</span>
+                    {shown(what.codePoint) !== null && <span className="mono"> “{shown(what.codePoint)}”</span>}: 0x10000 + (0x
+                    {what.high.toString(16).toUpperCase()} − 0xD800) × 0x400 + (0x{what.low.toString(16).toUpperCase()} − 0xDC00).
+                </p>
+            ) : what.kind === 'lone' && code !== undefined ? (
+                <p>Half of a surrogate pair without its other half: not valid UTF-16, though a string can hold it.</p>
+            ) : (
+                <p>A character of the Basic Multilingual Plane, one code unit: its number is its code point.</p>
+            )}
+            {bytes !== null && (
+                <ByteOrder bytes={bytes} offset={offset} hex={expert} label={`The bytes of character ${String(unit)}, in memory and as a number`} />
+            )}
+        </div>
+    );
 }
 
 /** A field: its type and value, and whether it holds its value or an object's address, or is part of a struct held inline. */

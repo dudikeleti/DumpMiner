@@ -127,8 +127,9 @@ public sealed record FinalizableObject
 
     /// <summary>
     /// For a ready object, its place in the order the finalizer thread takes ready objects, 1 for the next one: from the
-    /// last slot of each heap's ready part back to the first, heap after heap, then the critical parts the same way.
-    /// The order holds until a collection finds more garbage to finalize. Null for a registered object.
+    /// last slot of each heap's ready part back to the first, heap after heap, then the critical parts the same way. One
+    /// whose finalizer was suppressed is taken in its turn and skipped, not run. The order holds until a collection
+    /// changes the queue. Null for a registered object.
     /// </summary>
     public required long? Order { get; init; }
 }

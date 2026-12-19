@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { bytes, count, csharpMember, csharpName, plural } from '../src/report/format';
+import { bytes, count, csharpMember, csharpName, ordinal, plural } from '../src/report/format';
 import {
     answered,
     expectExplorer,
@@ -20,7 +20,15 @@ import {
 } from './explorer';
 import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
 import { methodTitle } from '../src/explore/threads';
-import type { AnalysisReport, ModuleReport, ObjectReport, ReproduceReport, SyncBlockReport } from '../src/host/protocol';
+import type {
+    AnalysisReport,
+    FinalizerQueueReport,
+    ModuleReport,
+    ObjectListReport,
+    ObjectReport,
+    ReproduceReport,
+    SyncBlockReport,
+} from '../src/host/protocol';
 import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
 interface CliReferenceField {
@@ -831,6 +839,102 @@ test.describe('the explorer', () => {
         await expect(heap.locator('section[aria-labelledby="header"]')).toContainText(
             `In Monitor.Wait on it, waiting for a Pulse: thread ${String(sleeper)}. Monitor.Wait lets go of the lock while it waits.`,
         );
+    });
+
+    test('memory-shapes.net10.0: an array of two dimensions, a string with a surrogate pair and a pinned GC handle, byte by byte', async ({ page }) => {
+        const dump = corpusDump('memory-shapes.net10.0');
+        const labels = JSON.parse(await readFile(join(dirname(dump), 'labels.json'), 'utf8')) as {
+            facts: { cabinetType: string; handles: { pinned: string } };
+        };
+        const [found] = await Promise.all([cliJson<ObjectListReport>('objects', dump, '--type', labels.facts.cabinetType), analyze(page, dump)]);
+        const cabinet = await cliJson<ObjectReport>('object', dump, found.objects?.items[0]?.address ?? '');
+        const field = (name: string) => cabinet.fields?.find((f) => f.name === name)?.address ?? '';
+        const heap = page.getByRole('tabpanel', { name: 'Heap' });
+        const open = async (address: string) => {
+            await page.keyboard.press('Control+k');
+            await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(address);
+            await page.getByRole('menuitem', { name: `Open the object at ${address}` }).click();
+            await answered(page, 'Heap', 'object');
+            await choose(heap, 'Memory layout');
+        };
+        const view = heap.locator('section.layout');
+        const detail = view.locator('section.layout-detail');
+
+        // An int[2, 3] whose indexes start at 5 and 10: its dimensions, and the element a byte is in.
+        await open(field('Grid'));
+        await view.getByRole('option', { name: /^Dimensions:/ }).click();
+        const dimensions = detail.getByRole('region', { name: 'Dimensions of the array' }).getByRole('row');
+        await expect(dimensions.nth(1)).toContainText('5 to 6');
+        await expect(dimensions.nth(2)).toContainText('10 to 12');
+        await expect(detail).toContainText('element [a][b] is number (a − 5) × 3 + (b − 10) in storage');
+        // Element 4 in storage starts 32 + 4 × 4 bytes after the address, 8 more after the map's first byte.
+        await view
+            .locator('.layout-byte')
+            .nth(8 + 32 + 16 + 2)
+            .click();
+        await expect(detail.getByRole('heading', { level: 5 })).toHaveText('Element [6][11] (number 4 in storage)');
+        await expect(view.locator('.layout-byte.marked')).toHaveCount(4);
+        await expect(detail).toContainText('Its value: 11');
+        await detail.getByRole('button', { name: 'Next element' }).click();
+        await expect(detail.getByRole('heading', { level: 5 })).toHaveText('Element [6][12] (number 5 in storage)');
+        await expect(detail.getByRole('button', { name: 'Next element' })).toBeDisabled();
+        await expectReadsWell(page, 'an array of two dimensions in the memory layout');
+        await expectKeyboardReachesEverything(page);
+
+        // "a😀b": four code units, the emoji a surrogate pair.
+        await open(field('Smile'));
+        await view.getByRole('option', { name: /^Characters \(4\):/ }).click();
+        await detail.getByRole('button', { name: 'Next character' }).click();
+        await expect(detail.getByRole('heading', { level: 5 })).toHaveText('Character [1] U+D83D');
+        await expect(detail).toContainText('With the code unit after it, they are one character, U+1F600');
+        await expect(view.locator('.layout-byte.marked')).toHaveCount(2);
+        await expectReadsWell(page, 'a surrogate pair in the memory layout', ['light']);
+
+        // GCHandle.ToIntPtr of the pinned handle is its slot's address + 1: the table shows the slot, in its block.
+        const pinned = `0x${(BigInt(labels.facts.handles.pinned) - 1n).toString(16)}`;
+        await heap.getByRole('navigation', { name: 'Where you are in the heap' }).getByRole('link', { name: 'All types' }).click();
+        await page.getByRole('navigation', { name: "The heap's lists" }).getByRole('link', { name: 'GC handles' }).click();
+        await answered(page, 'Heap', 'handles');
+        await heap.getByRole('button', { name: `${pinned}: show where it lies in the handle table` }).click();
+        const slot = heap.getByRole('region', { name: `Handle ${pinned} in the handle table` });
+        await expect(slot).toContainText('GCHandle.ToIntPtr of a pinned handle gives this address + 1');
+        await expect(slot).toContainText('Its block holdspinned handles');
+        await expect(slot.locator('.handle-block.chosen')).toHaveCount(1);
+        await expectReadsWell(page, "a pinned handle's slot in the handle table");
+        await expectKeyboardReachesEverything(page);
+    });
+
+    test('finalizer-order.net10.0: the parts of the finalization queue, and the order the finalizer thread takes ready objects in', async ({ page }) => {
+        const dump = join(corpus ?? '', 'finalizer-order.net10.0', 'step1.dmp');
+        const [queue] = await Promise.all([cliJson<FinalizerQueueReport>('finalizer', dump, '--top', '0'), analyze(page, dump)]);
+        await page.getByRole('tab', { name: 'Heap' }).click();
+        await page.getByRole('navigation', { name: "The heap's lists" }).getByRole('link', { name: 'Finalizer queue' }).click();
+        const heap = await answered(page, 'Heap', 'finalizer');
+        const parts = heap.getByRole('figure', { name: /^The queue, as it lies in memory/ }).getByRole('listitem');
+        const layout = queue.queues[0]?.parts ?? [];
+        await expect(parts).toHaveCount(layout.length);
+        for (const [i, part] of layout.entries()) {
+            await expect(parts.nth(i)).toContainText(plural(part.count, 'object'));
+        }
+
+        // Each listed ready object's place in the order, as the command-line tool reads it from the same queue.
+        const rows = heap.locator('table.finalizer-objects tbody tr');
+        const shown = queue.objects?.items.slice(0, await rows.count()) ?? [];
+        for (const [i, item] of shown.entries()) {
+            if (item.order !== null) {
+                await expect(rows.nth(i).locator('td').nth(3)).toHaveText(item.finalizerSuppressed ? `${ordinal(item.order)}, skipped` : ordinal(item.order));
+            }
+        }
+
+        await expect(heap.getByRole('row').filter({ hasText: 'finalizer suppressed after it was queued' })).toHaveCount(1);
+        await expect(heap).toContainText('One whose finalizer was suppressed is taken and skipped, not run.');
+        await expectReadsWell(page, 'the parts of the finalization queue and the order of its ready objects');
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        await expect(heap).toContainText(
+            'the lines generation 0, 1 and 2 of SOS finalizequeue show the generation 1, generation 2 and large object heap parts',
+        );
+        await expectReadsWell(page, 'the finalization queue in the expert view', ['light']);
+        await page.getByRole('button', { name: 'Expert view' }).click();
     });
 
     test("deadlock.net11.0: an object's raw bytes, as bytes and as named pointers, are the bytes the command-line tool reads and saves", async ({ page }) => {

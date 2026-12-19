@@ -1123,6 +1123,127 @@ describe('HeapView', () => {
         expect(expert).not.toContain('How the object lies in memory');
     });
 
+    it("explains an array's dimensions and each element, and a string's code units, in the layout", async () => {
+        const value = (index: number, text: string) => ({
+            index,
+            kind: 'value',
+            value: text,
+            enumMember: null,
+            address: null,
+            objectType: null,
+            fields: null,
+            structNote: null,
+        });
+        const headerless = { ...goldenObject.header, value: '0x00000000', content: 'none', syncBlockIndex: null, monitor: null, syncBlock: null };
+        // An int[2, 3] whose indexes start at 5 and 10, as a .NET 11 dump holds it.
+        const grid = {
+            ...goldenObject,
+            target: { address: '0x7f3ebdc0a070', type: 'System.Int32[,]', size: 64, generation: 'gen0' },
+            header: headerless,
+            fields: null,
+            structs: null,
+            text: null,
+            elements: {
+                total: 6,
+                skip: 0,
+                elementType: 'System.Int32',
+                elementMethodTable: '0x7f4b52697b88',
+                truncated: false,
+                items: ['0', '1', '2', '10', '11', '12'].map((v, i) => value(i, v)),
+            },
+            layout: {
+                pointerSize: 8,
+                boxed: false,
+                headerWord: 'wide',
+                parts: [
+                    { offset: -8, size: 4, kind: 'header-padding', field: null, count: null },
+                    { offset: -4, size: 4, kind: 'header-word', field: null, count: null },
+                    { offset: 0, size: 8, kind: 'method-table', field: null, count: null },
+                    { offset: 8, size: 4, kind: 'array-length', field: null, count: null },
+                    { offset: 12, size: 4, kind: 'padding', field: null, count: null },
+                    { offset: 16, size: 16, kind: 'array-bounds', field: null, count: 2 },
+                    { offset: 32, size: 24, kind: 'elements', field: null, count: 6 },
+                ],
+                bytes:
+                    '0000000000000000' +
+                    '606eec524b7f0000' +
+                    '0600000000000000' +
+                    '0200000003000000' +
+                    '050000000a000000' +
+                    '0000000001000000' +
+                    '020000000a000000' +
+                    '0b0000000c000000',
+                alignedSize: 64,
+            },
+        };
+        const place = { kind: 'object', address: '0x7f3ebdc0a070', elementOffset: 0, layout: true } as const;
+        const arrays = await explorer([ask.object('0x7f3ebdc0a070')], { ...GOLDEN, object: grid });
+        // The bounds: a length and a lower bound for each dimension, and where an element's indexes put it.
+        const bounds = arrays.text(<HeapView place={{ ...place, at: 16 }} />);
+        expect(bounds).toContain('The length of each of its 2 dimensions, then the lower bound of each, the first index of that dimension: 4 bytes each.');
+        expect(bounds).toContain('DimensionLengthLower boundIndexes0255 to 6131010 to 12');
+        expect(bounds).toContain(
+            'Its elements are stored row by row, the last index changing fastest: element [a][b] is number (a − 5) × 3 + (b − 10) in storage, from 0, and starts at +32 + 4 × that number.',
+        );
+        // The length counts the elements of all dimensions.
+        expect(arrays.text(<HeapView place={{ ...place, at: 8 }} />)).toContain(
+            'The number of elements: 6, of all 2 dimensions together, 2 × 3. It takes 4 bytes, and the 4 after it are unused',
+        );
+        // A byte of an element chooses that element: its indexes, its bytes, its value.
+        const markup = arrays.render(<HeapView place={{ ...place, at: 37 }} />);
+        const element = textOf(markup);
+        expect(element).toContain('Element [5][11] (number 1 in storage)');
+        expect(element).toContain('bytes +36 to +39 from the object’s address: +32 + 4 × 1: 01 00 00 00');
+        expect(element).toContain('Its value: 1');
+        expect(element).toContain('As a number, highest byte first+3900+3800+3700+3601= 0x00000001 = 1');
+        // Its four bytes are marked in the map, and the row's note names elements by their indexes.
+        expect(markup.match(/class="layout-byte[^"]*marked/g)).toHaveLength(4);
+        expect(element).toContain('[5][10]–[5][11]');
+        expect(element).not.toContain('GetBoundsPtr');
+        setExpert(true);
+        expect(arrays.text(<HeapView place={{ ...place, at: 16 }} />)).toContain('Stored at0255 to 6+0x10, +0x18131010 to 12+0x14, +0x1c');
+        setExpert(false);
+
+        // "a😀b": four code units for three characters, the emoji a surrogate pair; 2 bytes of padding fill nothing.
+        const smile = {
+            ...goldenObject,
+            target: { address: '0x7f4b49a14a40', type: 'System.String', size: 32, generation: 'frozen' },
+            header: headerless,
+            fields: null,
+            structs: null,
+            elements: null,
+            text: { length: 4, value: 'a\u{1F600}b', truncated: false },
+            layout: {
+                pointerSize: 8,
+                boxed: false,
+                headerWord: 'wide',
+                parts: [
+                    { offset: -8, size: 4, kind: 'header-padding', field: null, count: null },
+                    { offset: -4, size: 4, kind: 'header-word', field: null, count: null },
+                    { offset: 0, size: 8, kind: 'method-table', field: null, count: null },
+                    { offset: 8, size: 4, kind: 'string-length', field: null, count: null },
+                    { offset: 12, size: 8, kind: 'characters', field: null, count: 4 },
+                    { offset: 20, size: 2, kind: 'terminator', field: null, count: null },
+                    { offset: 22, size: 2, kind: 'padding', field: null, count: null },
+                ],
+                bytes: '0000000000000000' + '60f46c524b7f0000' + '04000000' + '61003dd800de6200' + '0000' + '0000',
+                alignedSize: 32,
+            },
+        };
+        const strings = await explorer([ask.object('0x7f4b49a14a40')], { ...GOLDEN, object: smile });
+        const stringPlace = { kind: 'object', address: '0x7f4b49a14a40', elementOffset: 0, layout: true } as const;
+        expect(strings.text(<HeapView place={{ ...stringPlace, at: 8 }} />)).toContain(
+            'A character from U+10000 up, such as most emoji, takes two code units, a surrogate pair: these 4 code units are 3 Unicode characters.',
+        );
+        const high = strings.text(<HeapView place={{ ...stringPlace, at: 14 }} />);
+        expect(high).toContain('Character [1] U+D83D');
+        expect(high).toContain(
+            'The first half of a surrogate pair, a high surrogate (D800 to DBFF). With the code unit after it, they are one character, U+1F600 “😀”: 0x10000 + (0xD83D − 0xD800) × 0x400 + (0xDE00 − 0xDC00).',
+        );
+        expect(strings.text(<HeapView place={{ ...stringPlace, at: 12 }} />)).toContain('Character [0] U+0061 “a”');
+        expect(strings.text(<HeapView place={{ ...stringPlace, at: 22 }} />)).toContain('Unused: the smallest object the heap holds is 24 bytes');
+    });
+
     it("reads a field's bytes as a number, a string's note of its characters on .NET Framework, and a header that names another object's sync block", async () => {
         const details = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 } as const;
         const place = { ...details, layout: true } as const;
@@ -1810,16 +1931,31 @@ describe('HeapView', () => {
             /<caption[^>]*>Ready ones first, in the order the runtime stores them<\/caption>/,
         );
         expect(queue).toContain(
-            'The finalizer thread works backwards from the last ready one, object 10,001 of this list, and leaves objects with a critical finalizer, such as SafeHandles, for last.',
+            'The finalizer thread works backwards from the last ready one, object 10,001 of this list, and leaves objects with a critical finalizer, such as SafeHandles, for last: Taken is the place each has in that order.',
         );
+        // Why a ready object stays: the queue's slot is its root.
+        expect(queue).toContain('A ready object is f-reachable: nothing of the program references it any more, only the queue');
+        // The queue's parts in address order, with how many slots each holds, and each ready object's place in the order.
+        expect(queue).toContain('Generation 230 objectsGeneration 10 objectsGeneration 06 objectsReady, critical1 objectReady10,000 objects');
+        expect(queue).toContain('Gen2GcCallback 0x7f679dc0a25840\u00a0bytesgeneration 2ready, critical finalizer10,001st');
+        expect(queue).toContain('NativeBuffer 0x7f679d40029024\u00a0bytesgeneration 2ready10,000th');
+        expect(queue).not.toContain('finalizequeue');
         expect(queue).not.toContain('finalizequeue');
         expect(queue).not.toContain('CriticalFinalizerObject');
         const onePage = structuredClone(goldenFinalizer);
         Object.assign(onePage, { ready: 2, registered: 1, objects: { ...onePage.objects, total: 3, truncated: false } });
         const { text: textOfOnePage } = await explorer([ask.finalizer(0)], { ...GOLDEN, finalizer: onePage });
         expect(textOfOnePage(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).toContain(
-            'The finalizer thread works backwards from the last ready one and leaves objects with a critical finalizer, such as SafeHandles, for last.',
+            'The finalizer thread works backwards from the last ready one and leaves objects with a critical finalizer, such as SafeHandles, for last: Taken is the place each has in that order.',
         );
+        expect(textOfOnePage(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).not.toContain('skipped');
+        // A ready object whose finalizer was suppressed: the thread takes it in its turn, then skips it.
+        const skipped = structuredClone(onePage);
+        Object.assign(skipped.objects.items[1] ?? {}, { finalizerSuppressed: true });
+        const { text: textOfSkipped } = await explorer([ask.finalizer(0)], { ...GOLDEN, finalizer: skipped });
+        const skippedQueue = textOfSkipped(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
+        expect(skippedQueue).toContain('so the finalizer thread will skip it10,000th, skipped');
+        expect(skippedQueue).toContain('Taken is the place each has in that order. One whose finalizer was suppressed is taken and skipped, not run.');
         expect(finalizerVerdict(0, 44)).toBe(
             'Nothing waits for the finalizer thread: no object is ready. 44 objects are registered, which is normal, not a backlog.',
         );
@@ -1827,18 +1963,30 @@ describe('HeapView', () => {
         const handles = text(<HeapView place={{ kind: 'handles', skip: 0 }} />);
         expect(handles).toContain('keeps its object alive');
         expect(handles).not.toContain('WeakShort');
+        // The first handle's slot in the handle table, its block, and the segment's blocks by type.
+        expect(handles).toContain('Handle 0x7f74afb41390 in the handle table');
+        expect(handles).toContain('Slotnumber 114 of the segment, in block 1');
+        expect(handles).toContain('Its block holdsstrong handles');
+        expect(handles).toMatch(/The segment’s 120 blocks, as its header types them: \d+ blocks? weak, /);
+        expect(handles).not.toContain('HNDTYPE_');
         setExpert(true);
         const expertHandles = text(<HeapView place={{ kind: 'handles', skip: 0 }} />);
         expect(expertHandles).toContain('HandleKindObject addressSizeType');
-        expect(expertHandles).toContain('0x7f74afb413c8dependent Dependent0x7f679dc03a1048Shop.Session keeps Shop.SessionState alive');
+        expect(expertHandles).toContain('0x7f74afb41bf0dependent Dependent0x7f679dc03a1048Shop.Session keeps Shop.SessionState alive');
         expect(expertHandles).toContain('gchandles');
+        expect(expertHandles).toContain('(0x1390 − 0x1000) / 8 = 114; 114 / 64 = 1');
+        expect(expertHandles).toContain('(byte 2, HNDTYPE_STRONG, at 0x');
         // Exact, as finalizequeue prints them.
         const expertQueue = text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />);
         expect(expertQueue).toContain('Shop.NativeBuffer10,0000240,000');
         expect(expertQueue).toContain('Ready ones first, as the queue stores them and finalizequeue lists them');
         expect(expertQueue).toContain(
-            'The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others.',
+            'The finalizer thread takes the last ready one first, those with a critical finalizer (CriticalFinalizerObject) after all others: Taken is the place each has in that order (CFinalize::GetNextFinalizableObject).',
         );
+        // Where each part and each object's slot is, and what SOS's finalizequeue gets wrong about the parts.
+        expect(expertQueue).toMatch(/Ready10,000 objects\[0x[0-9a-f]+, 0x[0-9a-f]+\)/);
+        expect(expertQueue).toContain('ready, critical finalizer10,001st0x');
+        expect(expertQueue).toContain('the lines generation 0, 1 and 2 of SOS finalizequeue show the generation 1, generation 2 and large object heap parts');
         setExpert(false);
         expect(text(<HeapView place={{ kind: 'segments' }} />)).toMatch(/The (server|workstation) garbage collector, with \d+ heaps?/);
     });
