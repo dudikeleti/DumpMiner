@@ -185,7 +185,13 @@ interface CliObjectDepth {
 
 interface CliRuntime {
     domains: { kind: string; id: number | null; name: string | null; modules: number; heaps: { size: number; inDumpBytes: number }[] }[] | null;
-    type: { name: string; slots: { method: string | null }[] } | null;
+    type: {
+        name: string;
+        methodTable: string;
+        baseSize: number;
+        slots: { method: string | null }[];
+        struct: { size: number | null; parts: { offset: number; size: number; kind: string; field: string | null }[] } | null;
+    } | null;
 }
 
 interface CliMemory {
@@ -1057,6 +1063,62 @@ test.describe('the explorer', () => {
 
         await page.keyboard.press(backKey);
         await expect(heap.getByRole('heading', { level: 2 })).toContainText(left ?? '');
+    });
+
+    test("type-layouts.net10.0: a struct's method table byte by byte, a bit of its flags, and the struct lined up in a box, an array and a field", async ({
+        page,
+    }) => {
+        const dump = corpusDump('type-layouts.net10.0');
+        const [runtime] = await Promise.all([cliJson<CliRuntime>('runtime', dump, '--type', 'DumpMiner.Corpus.Scenarios.Layouts.Nested'), analyze(page, dump)]);
+        const type = runtime.type;
+        const shape = type?.struct;
+        expect(shape?.size).toBeTruthy();
+        const size = shape?.size ?? 0;
+        const methodTable = type?.methodTable ?? '';
+
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(methodTable);
+        await page
+            .getByRole('menuitem', { name: new RegExp(`^${methodTable}: The method table of DumpMiner\\.Corpus\\.Scenarios\\.Layouts\\.Nested`) })
+            .click();
+        const modules = await answered(page, 'Modules', 'runtime-type');
+        const table = modules.locator('section[aria-labelledby="method-table-bytes"]');
+        await expect(table).toContainText('which each box of it points to');
+        await expect(table.getByRole('table').filter({ hasText: 'Is it a struct?' })).toContainText('a struct');
+
+        // The base size is a box's: the header slot, the method table pointer and the struct, which takes 8 × n bytes here.
+        await table.getByRole('option', { name: /^Base size/ }).click();
+        const detail = table.locator('section.layout-detail');
+        const base = type?.baseSize ?? 0;
+        const pieces = [
+            'header slot 8',
+            'method table pointer 8',
+            `the struct ${String(size)}`,
+            ...(base - 16 > size ? [`padding ${String(base - 16 - size)}`] : []),
+        ];
+        await expect(detail).toContainText(`${String(base)} = ${pieces.join(' + ')}.`);
+
+        // Bit 18 of the flags is the category's 0100, a struct: its mask and its byte, and Escape lets it go.
+        await table.getByRole('option', { name: /^Flags/ }).click();
+        await detail.locator('.bit-cell[data-bit="18"]').click();
+        await expect(detail).toContainText('Bit 18 is 1; its mask is 0x00040000. It is bit 2 of the byte at +2');
+        await page.keyboard.press('Escape');
+        await expect(detail.locator('.bit-detail')).toHaveCount(0);
+        await expectReadsWell(page, "a struct's method table byte by byte");
+
+        // The struct's fields, each at its offset in the struct, in a box (8 more) and in element [i] (16 more, then the struct's size times i).
+        const places = modules.locator('section[aria-labelledby="struct-places"]');
+        const fields = (shape?.parts ?? []).filter((p) => p.kind !== 'padding');
+        const rows = places.getByRole('table', { name: /^Its fields in offset order/ }).locator('tbody tr');
+        await expect(rows).toHaveCount(fields.length);
+        for (const [i, field] of fields.entries()) {
+            await expect(rows.nth(i)).toContainText(field.field ?? '');
+            await expect(rows.nth(i)).toContainText(`+${String(field.offset)}+${String(field.offset + 8)}+${String(field.offset + 16)} + ${String(size)} × i`);
+        }
+
+        await expect(places).toContainText('Element [i] of an array, DumpMiner.Corpus.Scenarios.Layouts.Nested[]');
+        await expectReadsWell(page, 'a struct wherever it is stored');
+        await expectKeyboardReachesEverything(page);
     });
 
     test("deadlock.net11.0: what the runtime keeps of a lock object's type, and the domains' loader heaps, as the command-line tool reads them", async ({

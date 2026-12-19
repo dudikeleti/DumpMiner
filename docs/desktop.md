@@ -252,6 +252,21 @@ points to, and links there: the layout opens with that byte outlined, its part
 described first, and what such an interior pointer means to the garbage
 collector. An address inside an object typed in the palette (Ctrl K) opens the
 same way.
+What the runtime keeps of a type, which an object's details link to and its
+method table's address opens from the palette, shows the method table byte by
+byte, as the runtime that wrote the dump lays it out: the garbage collector's
+descriptor in front of it, which says where the type's objects hold references,
+each member of the fixed part with its bytes and value, and the flags bit by
+bit, each bit with its mask and what its run says, as on a header word. Below
+them are the tests by which the runtime tells an array, a string, a struct and an
+interface, each with the bits it reads and its answer, and the base size added
+up from its pieces. A struct is also drawn wherever it is stored, its first byte
+in one column: in a box after the header and the method table pointer, in an
+array after its length, and in a field of what holds it, with each field's
+offset from each address; a ref struct only in a field or a local, and a
+`Nullable<T>` never in a box of its own. The expert view names the members and
+the bits as `methodtable.h` does, and gives the SOS commands `dumpmt`, `dq` and
+`dumpvc`.
 A switch draws an object as a graph of references instead: the object, what it
 references, and on request what references it and the chains from the roots that
 keep it alive, which it also says in words: each root and the objects on its way,

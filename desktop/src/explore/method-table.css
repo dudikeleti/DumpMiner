@@ -19,3 +19,9 @@
 .mt-source {
     white-space: pre-line;
 }
+
+@media (max-width: 40rem) {
+    .mt-strip {
+        grid-template-columns: max-content;
+    }
+}
