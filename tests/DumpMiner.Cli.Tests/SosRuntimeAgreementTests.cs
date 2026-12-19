@@ -64,6 +64,7 @@ public sealed partial class SosAgreementTests
         for (int i = 0; i < types.Length; i++)
         {
             AssertSameMethodTable(types[i], outputs[1 + (2 * i)]);
+            AssertSameLayout(types[i], outputs[1 + (2 * i)]);
             AssertSameClass(types[i], outputs[2 + (2 * i)]);
         }
     }

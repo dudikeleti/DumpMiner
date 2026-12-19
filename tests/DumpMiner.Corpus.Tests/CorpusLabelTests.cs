@@ -619,6 +619,29 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "type-layouts":
+                {
+                    ClrObject holder = Assert.Single(dump.Heap.EnumerateObjects(), o => o.Type?.Name == facts["holderType"]!.GetValue<string>());
+
+                    // Holder.Boxes holds a boxed copy of each struct, and nothing else boxes them.
+                    string[] structs = [.. facts["structs"]!.AsArray().Select(static s => s!.GetValue<string>())];
+                    Assert.Equal(structs.Order(StringComparer.Ordinal), dump.Heap.EnumerateObjects().Select(o => o.Type?.Name).Where(n => n is not null && structs.Contains(n)).Order(StringComparer.Ordinal));
+
+                    // The explicit offsets the program declared, and the struct packed to 1 byte, 7 bytes an element.
+                    ClrType overlay = holder.ReadObjectField("OverlayArray").Type!.ComponentType!;
+                    Assert.Equal([0, 0, 4, 10], ((string[])["Whole", "Low", "High", "Tail"]).Select(f => overlay.GetFieldByName(f)!.Offset));
+                    Assert.Equal(7, holder.ReadObjectField("PackedArray").Type!.ComponentSize);
+
+                    ClrType ticket = holder.ReadObjectField("Ticket").Type!;
+                    Assert.Equal(facts["finalizableType"]!.GetValue<string>(), ticket.Name);
+                    Assert.True(ticket.IsFinalizable);
+                    Assert.False(holder.Type!.IsFinalizable);
+                    ClrType circle = holder.ReadObjectField("Shape").Type!;
+                    Assert.Equal(facts["implementingType"]!.GetValue<string>(), circle.Name);
+                    Assert.Contains(circle.EnumerateInterfaces(), i => i.Name == facts["interfaceType"]!.GetValue<string>());
+                    break;
+                }
+
             case "sync-over-async" or "sync-over-async-result":
                 {
                     string blockingMethod = facts["blockingMethod"]!.GetValue<string>();
