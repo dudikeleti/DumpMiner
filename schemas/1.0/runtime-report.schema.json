@@ -1862,29 +1862,29 @@
               "description": "What each field of Parts holds, by its name.",
               "type": "array",
               "items": {
-                "description": "A field of a struct, as Parts names it.",
+                "description": "A field of a struct, as the parts of its shape name it.",
                 "type": "object",
                 "properties": {
                   "name": {
-                    "description": "Its name, as Name.",
+                    "description": "Its name, as an object's fields name it: a field of a struct it holds inline is named after the field that holds that struct, then a dot.",
                     "type": "string"
                   },
                   "storedName": {
-                    "description": "Its name as its metadata stores it, as StoredName; null when it is .",
+                    "description": "Its name as its metadata stores it, as SOS prints it; null when that is its name.",
                     "type": [
                       "string",
                       "null"
                     ]
                   },
                   "type": {
-                    "description": "Its declared type, as Type.",
+                    "description": "Its declared type; null when the dump does not describe it.",
                     "type": [
                       "string",
                       "null"
                     ]
                   },
                   "typeMethodTable": {
-                    "description": "The method table of , as TypeMethodTable.",
+                    "description": "The method table of its declared type, as SOS's dumpvc prints it in MT; null when the type is not described or the runtime has not loaded it.",
                     "type": [
                       "string",
                       "null"

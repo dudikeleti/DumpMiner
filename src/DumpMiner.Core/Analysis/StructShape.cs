@@ -45,11 +45,11 @@ public sealed record StructShape
     public required IReadOnlyList<StructField> Fields { get; init; }
 }
 
-/// <summary>A field of a struct, as <see cref="StructShape.Parts"/> names it.</summary>
-/// <param name="Name">Its name, as <see cref="ObjectField.Name"/>.</param>
-/// <param name="StoredName">Its name as its metadata stores it, as <see cref="ObjectField.StoredName"/>; null when it is <paramref name="Name"/>.</param>
-/// <param name="Type">Its declared type, as <see cref="ObjectField.Type"/>.</param>
-/// <param name="TypeMethodTable">The method table of <paramref name="Type"/>, as <see cref="ObjectField.TypeMethodTable"/>.</param>
+/// <summary>A field of a struct, as the parts of its shape name it.</summary>
+/// <param name="Name">Its name, as an object's fields name it: a field of a struct it holds inline is named after the field that holds that struct, then a dot.</param>
+/// <param name="StoredName">Its name as its metadata stores it, as SOS prints it; null when that is its name.</param>
+/// <param name="Type">Its declared type; null when the dump does not describe it.</param>
+/// <param name="TypeMethodTable">The method table of its declared type, as SOS's <c>dumpvc</c> prints it in <c>MT</c>; null when the type is not described or the runtime has not loaded it.</param>
 /// <param name="Kind">What it holds: a value, a reference, or a struct whose fields are not listed.</param>
 /// <param name="StructNote">For a struct whose fields are not listed, why; null otherwise.</param>
 public sealed record StructField(string Name, string? StoredName, string? Type, string? TypeMethodTable, ObjectValueKind Kind, StructNote? StructNote);
