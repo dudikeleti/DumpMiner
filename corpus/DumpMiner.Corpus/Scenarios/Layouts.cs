@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 
 namespace DumpMiner.Corpus.Scenarios.Layouts;
@@ -114,8 +116,30 @@ internal sealed class Holder
     public Ticket Ticket = new(48);
     public IShape Shape = new Circle(2);
 
+    /// <summary>
+    /// An object of a type an assembly that can be unloaded defines: its method table has the Collectible flag and lies
+    /// in that assembly's own loader heaps, apart from the domain's.
+    /// </summary>
+    public object Collectible = Collectibles.Create();
+
     public Holder()
     {
         Boxes = [Padded, Overlay, Packed, new Small(49), Nested.Body, Nested];
+    }
+}
+
+/// <summary>Defines a type in an assembly the runtime can unload (RunAndCollect) and makes one object of it.</summary>
+internal static class Collectibles
+{
+    public const string TypeName = "DumpMiner.Corpus.Scenarios.Layouts.CollectibleThing";
+
+    public static object Create()
+    {
+        var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("DumpMiner.Corpus.Collectible"), AssemblyBuilderAccess.RunAndCollect);
+        var module = assembly.DefineDynamicModule("DumpMiner.Corpus.Collectible");
+        var type = module.DefineType(TypeName, TypeAttributes.Public | TypeAttributes.Sealed);
+        type.DefineField("Value", typeof(int), FieldAttributes.Public);
+        type.DefineDefaultConstructor(MethodAttributes.Public);
+        return Activator.CreateInstance(type.CreateTypeInfo()!.AsType())!;
     }
 }

@@ -25,6 +25,7 @@ public sealed class HandleTableTests
         HandleReport report = HandleTable.Take(session, TestContext.Current.CancellationToken).Report(new HandleOptions { Top = 0 });
         Dictionary<string, HandleTableSegment> segments = report.Segments.ToDictionary(s => s.Address, StringComparer.Ordinal);
         Assert.NotEmpty(report.Handles!.Items);
+        int weakInteriorPointers = 0;
 
         foreach (GCHandleEntry handle in report.Handles.Items)
         {
@@ -58,6 +59,22 @@ public sealed class HandleTableTests
                 // or 12 from .NET 10, which made room for a new handle type.
                 Assert.Equal(!corpusCase.IsNetFramework && corpusCase.RuntimeMajorVersion >= 10 ? 12 : 11, segment.BlockTypes[slot.DataBlock.Value]);
             }
+
+            // A weak interior pointer handle's data slot holds the address of a pointer that the garbage collector keeps
+            // pointing to the handle's object, or into it.
+            if (handle is { Kind: GCHandleKind.WeakInteriorPointer, Target: { } held, TargetSize: { } size })
+            {
+                Assert.True(session.Runtime.DataTarget.DataReader.ReadPointer(Parse(slot.DataValue!), out ulong interior));
+                Assert.InRange(interior, Parse(held.Address), Parse(held.Address) + (ulong)size - 1);
+                weakInteriorPointers++;
+            }
+        }
+
+        // The runtime makes one for a collectible type's RuntimeType from .NET 9 (loaderallocator.cpp), and the
+        // type-layouts scenario loads one.
+        if (corpusCase.Scenario == "type-layouts" && !corpusCase.IsNetFramework && corpusCase.RuntimeMajorVersion >= 9)
+        {
+            Assert.NotEqual(0, weakInteriorPointers);
         }
 
         // Each listed segment is one that holds a listed handle.

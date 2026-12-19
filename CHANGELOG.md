@@ -74,6 +74,15 @@ and this project adheres to
 - The macOS app declares macOS 14 as the oldest system it runs on, as its .NET
   host requires. It declared macOS 13, where it opened but could not start its
   host.
+- `handles`, and everything that reads the handle table, failed on a .NET 9 or
+  later dump of a process that loaded a collectible assembly: the runtime gives
+  such an assembly's objects weak interior pointer handles, a kind DumpMiner did
+  not know. They are listed as `weak-interior-pointer` (and Android's Java
+  interop handles of .NET 10 as `cross-reference`), with the pointer each one
+  keeps up to date.
+- `whatis` and Ctrl K did not find the method table of a type of a collectible
+  assembly, nor an address in the loader heaps such an assembly keeps apart
+  from its domain's.
 
 ## [2.0.0] - 2026-12-18
 

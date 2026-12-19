@@ -20,7 +20,8 @@ internal sealed class TypeLayoutsScenario : Scenario
         "Layouts.Holder holds, as fields and as arrays, a sequential struct with a byte, a reference and a short, a struct " +
         "with explicit offsets whose fields overlap, a struct packed to 1 byte, and a struct that holds two others inline, " +
         "one of them with a reference; Holder.Boxes holds a boxed copy of each. Holder also holds a nullable int, a class " +
-        "with a finalizer and a class that implements an interface. Nothing is wrong.";
+        "with a finalizer, a class that implements an interface, and an object of a type defined in an assembly that can be " +
+        "unloaded. Nothing is wrong.";
 
     public override string Problem => "none";
 
@@ -43,6 +44,7 @@ internal sealed class TypeLayoutsScenario : Scenario
             ["finalizableType"] = typeof(Layouts.Ticket).FullName,
             ["interfaceType"] = typeof(Layouts.IShape).FullName,
             ["implementingType"] = typeof(Layouts.Circle).FullName,
+            ["collectibleType"] = Layouts.Collectibles.TypeName,
         };
     }
 }

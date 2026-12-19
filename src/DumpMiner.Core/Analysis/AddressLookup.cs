@@ -30,6 +30,7 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
     private (ulong Base, ulong Size, ClrModule? Managed, string? File)[]? _images;
     private Dictionary<ulong, List<ClrModule>>? _moduleRecords;
     private (ClrAppDomain Domain, RuntimeDomainKind Kind, ClrNativeHeapInfo[] Heaps)[]? _domains;
+    private (string Owner, ClrNativeHeapInfo[] Heaps)[]? _collectibleHeaps;
     private AddressRanges? _loaderHeaps;
     private ThreadStack[]? _threads;
     private Dictionary<ulong, List<ClrHandle>>? _handles;
@@ -331,28 +332,72 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
                 };
             }
 
-            foreach (ClrNativeHeapInfo heap in heaps)
+            if (InLoaderHeap(address, heaps, $"of the {DomainName(domain, kind)}") is { } meaning)
             {
-                if (heap.MemoryRange.Contains(address))
-                {
-                    LoaderHeapKind heapKind = RuntimeReport.HeapKind(heap.Kind);
-                    yield return new WhatIsMeaning
-                    {
-                        Kind = WhatIsKind.LoaderHeap,
-                        Description = $"In a {Reporting.Markdown.Words(heapKind)} loader heap of the {DomainName(domain, kind)}, where the runtime keeps its data of the types and methods it loaded.",
-                        LoaderHeap = heapKind,
-                        Start = Hex.Address(heap.MemoryRange.Start),
-                        Offset = (long)(address - heap.MemoryRange.Start),
-                    };
-                }
+                yield return meaning;
             }
         }
+
+        foreach ((string owner, ClrNativeHeapInfo[] heaps) in CollectibleHeaps())
+        {
+            if (InLoaderHeap(address, heaps, owner) is { } meaning)
+            {
+                yield return meaning;
+            }
+        }
+    }
+
+    private static WhatIsMeaning? InLoaderHeap(ulong address, ClrNativeHeapInfo[] heaps, string whose)
+    {
+        foreach (ClrNativeHeapInfo heap in heaps)
+        {
+            if (heap.MemoryRange.Contains(address))
+            {
+                LoaderHeapKind heapKind = RuntimeReport.HeapKind(heap.Kind);
+                return new WhatIsMeaning
+                {
+                    Kind = WhatIsKind.LoaderHeap,
+                    Description = $"In a {Reporting.Markdown.Words(heapKind)} loader heap {whose}, where the runtime keeps its data of the types and methods it loaded.",
+                    LoaderHeap = heapKind,
+                    Start = Hex.Address(heap.MemoryRange.Start),
+                    Offset = (long)(address - heap.MemoryRange.Start),
+                };
+            }
+        }
+
+        return null;
     }
 
     private (ClrAppDomain Domain, RuntimeDomainKind Kind, ClrNativeHeapInfo[] Heaps)[] Domains() =>
         _domains ??= [.. ((IEnumerable<(ClrAppDomain?, RuntimeDomainKind)>)[(runtime.SystemDomain, RuntimeDomainKind.System), (runtime.SharedDomain, RuntimeDomainKind.Shared), .. runtime.AppDomains.Select(static d => ((ClrAppDomain?)d, RuntimeDomainKind.Application))])
             .Where(static d => d.Item1 is not null)
             .Select(static d => (d.Item1!, d.Item2, d.Item1!.EnumerateLoaderAllocatorHeaps().ToArray()))];
+
+    // The loader heaps of every loader allocator: each domain's, and each collectible assembly's own, which keeps the
+    // method tables and descriptors of the types it loaded apart from the domain's.
+    private IEnumerable<ClrNativeHeapInfo> LoaderHeaps() =>
+        Domains().SelectMany(static d => d.Heaps).Concat(CollectibleHeaps().SelectMany(static c => c.Heaps));
+
+    // Each collectible loader allocator, named by its address and the modules it loaded, which are named by address when
+    // they have no name (Reflection.Emit), as the runtime view names them.
+    private (string Owner, ClrNativeHeapInfo[] Heaps)[] CollectibleHeaps()
+    {
+        if (_collectibleHeaps is null)
+        {
+            HashSet<ulong> domains = [.. Domains().Select(static d => d.Domain.LoaderAllocator)];
+            _collectibleHeaps = [.. runtime.EnumerateModules()
+                .Where(m => m.LoaderAllocator != 0 && !domains.Contains(m.LoaderAllocator))
+                .GroupBy(static m => m.LoaderAllocator)
+                .Select(static g =>
+                {
+                    string[] modules = [.. g.Select(static m => DumpAssemblies.NameOf(m) ?? Hex.Address(m.Address)).Distinct(StringComparer.Ordinal)];
+                    string owner = $"of the loader allocator {Hex.Address(g.Key)} of collectible module{(modules.Length == 1 ? "" : "s")} {string.Join(", ", modules)}";
+                    return (owner, g.First().EnumerateLoaderAllocatorHeaps().ToArray());
+                })];
+        }
+
+        return _collectibleHeaps;
+    }
 
     // The runtime's data access library crashes on some memory read as a method table or descriptor, so an address is
     // looked up only where the runtime keeps them: in its loader heaps, at the free space's method table, and with .NET
@@ -365,7 +410,7 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
             return false;
         }
 
-        _loaderHeaps ??= AddressRanges.From(Domains().SelectMany(static d => d.Heaps).Select(static h => new AddressRange(h.MemoryRange.Start, h.MemoryRange.End)));
+        _loaderHeaps ??= AddressRanges.From(LoaderHeaps().Select(static h => new AddressRange(h.MemoryRange.Start, h.MemoryRange.End)));
         return _loaderHeaps.Ranges.Count == 0
             || _loaderHeaps.Contains(address)
             || address == runtime.Heap.FreeType.MethodTable

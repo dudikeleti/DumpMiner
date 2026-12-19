@@ -639,6 +639,12 @@ public sealed class CorpusLabelTests
                     ClrType circle = holder.ReadObjectField("Shape").Type!;
                     Assert.Equal(facts["implementingType"]!.GetValue<string>(), circle.Name);
                     Assert.Contains(circle.EnumerateInterfaces(), i => i.Name == facts["interfaceType"]!.GetValue<string>());
+                    ClrType collectible = holder.ReadObjectField("Collectible").Type!;
+                    Assert.Equal(facts["collectibleType"]!.GetValue<string>(), collectible.Name);
+
+                    // ClrMD asks the data access library's ISOSDacInterface6, which .NET Core added, whether a type is
+                    // collectible; .NET Framework's is not checked here.
+                    Assert.True(corpusCase.IsNetFramework || collectible.IsCollectible);
                     break;
                 }
 

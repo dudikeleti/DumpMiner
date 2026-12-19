@@ -154,6 +154,23 @@ public sealed class WhatIsCommandTests
         Assert.Equal(ErrorCode.InvalidArguments, JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
     }
 
+    [Fact]
+    public void A_collectible_types_method_table_is_found_where_its_assembly_keeps_it()
+    {
+        // A collectible assembly has its own loader allocator, whose heaps hold its types' method tables apart from the
+        // domain's: runtime finds the type, and whatis its method table in one of them.
+        string dump = CorpusDump("type-layouts.net11.0");
+        RuntimeType type = Read(AnalysisJsonContext.Default.RuntimeReport, "runtime", dump, "--type", "DumpMiner.Corpus.Scenarios.Layouts.CollectibleThing").Type!;
+        Assert.True(type.Collectible);
+        MethodTablePart flags = Assert.Single(type.Layout!.Parts, p => p.Kind == MethodTablePartKind.Flags);
+        Assert.Equal(1, Assert.Single(flags.Bits!, b => b.Meaning == MethodTableBit.Collectible).Value);
+
+        WhatIsReport report = Read(AnalysisJsonContext.Default.WhatIsReport, "whatis", dump, type.MethodTable);
+        Assert.Equal((WhatIsKind.MethodTable, type.Name), (report.Meanings[0].Kind, report.Meanings[0].Type));
+        WhatIsMeaning heap = Assert.Single(report.Meanings, m => m.Kind == WhatIsKind.LoaderHeap);
+        Assert.Contains($"of collectible module {type.Module!.Address}", heap.Description, StringComparison.Ordinal);
+    }
+
     private static WhatIsMeaning First(string dump, string value)
     {
         WhatIsReport report = Read(AnalysisJsonContext.Default.WhatIsReport, "whatis", dump, value);

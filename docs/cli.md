@@ -741,7 +741,7 @@ a reference-counted handle, its count. Strong and pinned handles keep their
 objects alive, and a pinned one keeps its object from moving; `roots` shows
 which handles keep an object alive. The kinds are `strong`, `pinned`,
 `async-pinned`, `weak-short`, `weak-long`, `dependent`, `ref-counted`,
-`sized-ref` and `weak-win-rt`.
+`sized-ref`, `weak-win-rt`, `weak-interior-pointer` and `cross-reference`.
 
 A handle is the address of one pointer-sized slot in the runtime's handle
 table, and the slot holds the address of the object, which the garbage
