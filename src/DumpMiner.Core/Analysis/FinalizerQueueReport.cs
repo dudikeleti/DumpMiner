@@ -1,7 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json.Serialization;
 using DumpMiner.Dumps;
+using DumpMiner.Serialization;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -56,6 +58,12 @@ public sealed record FinalizerQueueReport
     /// </summary>
     public required FinalizableObjectList? Objects { get; init; }
 
+    /// <summary>
+    /// Each GC heap's finalization queue as it lies in memory: one array of pointer-sized slots, one for each object,
+    /// split into parts that follow one another; empty when the queues were not read. A workstation GC has one heap.
+    /// </summary>
+    public required IReadOnlyList<FinalizationQueueLayout> Queues { get; init; }
+
     /// <summary>Reads the finalization queues of an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="options">Which objects to list.</param>
@@ -97,6 +105,74 @@ public sealed record FinalizableObject
 
     /// <summary>Whether it is queued for the finalizer thread rather than only registered.</summary>
     public required bool Ready { get; init; }
+
+    /// <summary>
+    /// The part of the finalization queue that holds it: the generation the next collection of which checks it, or
+    /// ready, with or without a critical finalizer.
+    /// </summary>
+    public required FinalizationQueuePart Part { get; init; }
+
+    /// <summary>The slot of the queue that holds the object's address.</summary>
+    public required string Slot { get; init; }
+
+    /// <summary>The GC heap whose queue holds it: 0 under the workstation GC, which has one.</summary>
+    public required int Heap { get; init; }
+
+    /// <summary>
+    /// Whether <c>GC.SuppressFinalize</c> turned its finalizer off: the finalizer-run bit of its header word is set. A
+    /// registered object whose finalizer is off is dropped from the queue, without running it, by the collection that
+    /// finds it is garbage; a ready one is skipped by the finalizer thread.
+    /// </summary>
+    public required bool FinalizerSuppressed { get; init; }
+
+    /// <summary>
+    /// For a ready object, its place in the order the finalizer thread takes ready objects, 1 for the next one: from the
+    /// last slot of each heap's ready part back to the first, heap after heap, then the critical parts the same way.
+    /// The order holds until a collection finds more garbage to finalize. Null for a registered object.
+    /// </summary>
+    public required long? Order { get; init; }
+}
+
+/// <summary>A GC heap's finalization queue as it lies in memory.</summary>
+/// <param name="Heap">The GC heap the queue belongs to.</param>
+/// <param name="Parts">
+/// Its parts in address order, each right after the one before: the registered objects of the large object heap (when
+/// the runtime's queue has a pinned object heap part before it, which no list includes), of generation 2, 1 and 0, then
+/// the ready ones with a critical finalizer and the other ready ones.
+/// </param>
+public sealed record FinalizationQueueLayout(int Heap, IReadOnlyList<FinalizationQueueRange> Parts);
+
+/// <summary>A part of a finalization queue: its slots, from <paramref name="Start"/> up to, not including, <paramref name="End"/>.</summary>
+/// <param name="Part">Which part.</param>
+/// <param name="Start">Its first slot.</param>
+/// <param name="End">The slot after its last: where the next part starts.</param>
+/// <param name="Count">Its number of slots, each the address of an object.</param>
+public sealed record FinalizationQueueRange(FinalizationQueuePart Part, string Start, string End, long Count);
+
+/// <summary>A part of a finalization queue. New parts may be added; treat an unknown part as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<FinalizationQueuePart>))]
+public enum FinalizationQueuePart
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>Registered objects of the large object heap, which a collection of generation 2 checks.</summary>
+    LargeObjectHeap,
+
+    /// <summary>Registered objects of generation 2.</summary>
+    Generation2,
+
+    /// <summary>Registered objects of generation 1.</summary>
+    Generation1,
+
+    /// <summary>Registered objects of generation 0, where a new object with a finalizer is registered.</summary>
+    Generation0,
+
+    /// <summary>Ready objects whose type derives from <c>CriticalFinalizerObject</c>: they run after all other ready objects.</summary>
+    ReadyCritical,
+
+    /// <summary>Ready objects, found to be garbage, whose finalizers have not run: the finalizer thread takes the last first.</summary>
+    Ready,
 }
 
 /// <summary>Which objects a <see cref="FinalizerQueueReport"/> lists.</summary>
@@ -136,12 +212,19 @@ public sealed class FinalizationQueues
     private readonly ClrHeap? _heap;
     private readonly ThreadRef? _finalizer;
 
-    // Queued objects first, in queue order, then registered ones; each with its type name and size.
-    private readonly List<(ulong Address, string Type, ulong Size, bool Ready)> _objects;
+    // Ready objects first, in queue order, then registered ones, each once.
+    private readonly List<Entry> _objects;
     private readonly long _ready;
+    private readonly IReadOnlyList<FinalizationQueueLayout> _queues;
 
-    private FinalizationQueues(DumpSummary dump, OutcomeReason? reason, ClrHeap? heap, ThreadRef? finalizer, List<(ulong, string, ulong, bool)> objects, long ready) =>
-        (_dump, _reason, _heap, _finalizer, _objects, _ready) = (dump, reason, heap, finalizer, objects, ready);
+    private FinalizationQueues(DumpSummary dump, OutcomeReason? reason, ClrHeap? heap, ThreadRef? finalizer, List<Entry> objects, IReadOnlyList<FinalizationQueueLayout> queues) =>
+        (_dump, _reason, _heap, _finalizer, _objects, _ready, _queues) = (dump, reason, heap, finalizer, objects, objects.LongCount(static o => o.Ready), queues);
+
+    /// <summary>An object of a queue, with where the queue holds it.</summary>
+    private sealed record Entry(ulong Address, string Type, ulong Size, FinalizationQueuePart Part, ulong Slot, int Heap, bool Suppressed, long? Order)
+    {
+        public bool Ready => Part is FinalizationQueuePart.Ready or FinalizationQueuePart.ReadyCritical;
+    }
 
     /// <summary>Reads the finalization queues of an open dump.</summary>
     /// <param name="session">The open dump; it stays open while the queue is used.</param>
@@ -153,34 +236,100 @@ public sealed class FinalizationQueues
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         if (RetainedAnalysis.Shortfall(session) is { } shortfall)
         {
-            return new FinalizationQueues(dump, shortfall, null, null, [], 0);
+            return new FinalizationQueues(dump, shortfall, null, null, [], []);
         }
 
         ClrRuntime runtime = session.Runtime!;
         ClrHeap heap = runtime.Heap;
-        List<(ulong, string, ulong, bool)> objects = [];
-        HashSet<ulong> ready = [];
-        foreach (ClrRoot root in heap.EnumerateFinalizerRoots())
+        IDataReader memory = runtime.DataTarget.DataReader;
+        uint pointer = (uint)memory.PointerSize;
+        List<FinalizationQueueLayout> queues = [];
+        List<(ClrObject Object, FinalizationQueuePart Part, ulong Slot, int Heap)> slots = [];
+        foreach (ClrSubHeap subHeap in heap.SubHeaps)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (root.Object is { IsValid: true } obj && ready.Add(obj.Address))
+            List<FinalizationQueueRange> parts = [];
+            foreach ((FinalizationQueuePart part, ulong start, ulong end) in PartsOf(subHeap.FinalizationPointers))
             {
-                objects.Add((obj.Address, obj.Type?.Name ?? HeapGraph.UnknownType, obj.Size, true));
+                parts.Add(new FinalizationQueueRange(part, Hex.Address(start), Hex.Address(end), (long)((end - start) / pointer)));
+                for (ulong slot = start; slot < end; slot += pointer)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (memory.ReadPointer(slot) is not 0 and var address && heap.GetObject(address) is { IsValid: true } obj)
+                    {
+                        slots.Add((obj, part, slot, subHeap.Index));
+                    }
+                }
             }
+
+            queues.Add(new FinalizationQueueLayout(subHeap.Index, parts));
         }
 
-        // The runtime's list of finalizable objects also holds the queued ones.
-        foreach (ClrObject obj in heap.EnumerateFinalizableObjects())
+        Dictionary<ulong, long> order = TakingOrder(slots.Where(static s => s.Part is FinalizationQueuePart.Ready or FinalizationQueuePart.ReadyCritical).Select(static s => (s.Part, s.Slot, s.Heap)));
+
+        // An object registered twice has two slots; it is listed once, ready if either slot is, at its first one in the
+        // list's order: the ready parts first, in queue order, then the registered ones.
+        List<Entry> objects = [];
+        HashSet<ulong> seen = [];
+        foreach ((ClrObject obj, FinalizationQueuePart part, ulong slot, int heapIndex) in slots.OrderBy(static s => s.Part is FinalizationQueuePart.Ready or FinalizationQueuePart.ReadyCritical ? 0 : 1))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (obj.IsValid && !ready.Contains(obj.Address))
+            if (seen.Add(obj.Address))
             {
-                objects.Add((obj.Address, obj.Type?.Name ?? HeapGraph.UnknownType, obj.Size, false));
+                bool suppressed = memory.Read(obj.Address - sizeof(uint), out uint header) && (header & FinalizerRun) != 0;
+                objects.Add(new Entry(obj.Address, obj.Type?.Name ?? HeapGraph.UnknownType, obj.Size, part, slot, heapIndex, suppressed, order.TryGetValue(slot, out long place) ? place : null));
             }
         }
 
         ThreadRef? finalizer = runtime.Threads.FirstOrDefault(t => t.IsFinalizer) is { } thread ? ClrMapping.Thread(thread) : null;
-        return new FinalizationQueues(dump, null, heap, finalizer, objects, ready.Count);
+        return new FinalizationQueues(dump, null, heap, finalizer, objects, queues);
+    }
+
+    // The bit of the header word GC.SuppressFinalize sets (BIT_SBLK_FINALIZER_RUN in syncblk.h). Strings reuse it on
+    // some runtimes, but a string has no finalizer, so no string is in a finalization queue.
+    private const uint FinalizerRun = 0x40000000;
+
+    /// <summary>
+    /// The parts of a heap's queue from its fill pointers, the end of each part in order (CFinalize in the runtime's
+    /// gcpriv.h): with a pinned object heap, as since .NET 5, the parts are the pinned and the large object heap, then
+    /// generations 2, 1 and 0, then the critical and other ready objects; before it, the same without the pinned part.
+    /// The first part's start is not among the pointers, so it is left out, as ClrMD and SOS leave it out. Pointers out
+    /// of order are not a queue the runtime keeps: none of its parts is given.
+    /// </summary>
+    internal static IReadOnlyList<(FinalizationQueuePart Part, ulong Start, ulong End)> PartsOf(IReadOnlyList<ulong> fill)
+    {
+        FinalizationQueuePart[] fromLast =
+            [FinalizationQueuePart.Ready, FinalizationQueuePart.ReadyCritical, FinalizationQueuePart.Generation0, FinalizationQueuePart.Generation1, FinalizationQueuePart.Generation2, FinalizationQueuePart.LargeObjectHeap];
+        int first = Math.Max(1, fill.Count - fromLast.Length);
+        for (int i = 1; i < fill.Count; i++)
+        {
+            if (fill[i - 1] > fill[i])
+            {
+                return [];
+            }
+        }
+
+        if (first >= fill.Count)
+        {
+            return [];
+        }
+
+        return [.. Enumerable.Range(first, fill.Count - first).Select(i => (fromLast[fill.Count - 1 - i], fill[i - 1], fill[i]))];
+    }
+
+    /// <summary>
+    /// The order the finalizer thread takes ready objects in, by slot, 1 for the next: it takes the last slot of each
+    /// heap's ready part first, heap after heap, and the critical parts only when every ready part is empty
+    /// (CFinalize::GetNextFinalizableObject and GCHeap::GetNextFinalizableObject).
+    /// </summary>
+    internal static Dictionary<ulong, long> TakingOrder(IEnumerable<(FinalizationQueuePart Part, ulong Slot, int Heap)> ready)
+    {
+        long next = 1;
+        Dictionary<ulong, long> order = [];
+        foreach (var slot in ready.OrderBy(static s => s.Part == FinalizationQueuePart.ReadyCritical).ThenBy(static s => s.Heap).ThenByDescending(static s => s.Slot))
+        {
+            order[slot.Slot] = next++;
+        }
+
+        return order;
     }
 
     /// <summary>The report of these queues with <paramref name="options"/>.</summary>
@@ -207,15 +356,21 @@ public sealed class FinalizationQueues
                     .OrderByDescending(t => t.Ready + t.Registered).ThenBy(t => t.Type, StringComparer.Ordinal),
             ],
             Objects = _heap is null ? null : new FinalizableObjectList(page.Total, page.Skip, page.Truncated, [.. kept.GetRange(page.Skip, page.Count).Select(Describe)]),
+            Queues = _queues,
         };
     }
 
-    private FinalizableObject Describe((ulong Address, string Type, ulong Size, bool Ready) o) => new()
+    private FinalizableObject Describe(Entry o) => new()
     {
         Address = Hex.Address(o.Address),
         Type = o.Type,
         Size = checked((long)o.Size),
         Generation = _heap!.GetSegmentByAddress(o.Address) is { } segment ? ObjectReader.Generation(segment, o.Address) : null,
         Ready = o.Ready,
+        Part = o.Part,
+        Slot = Hex.Address(o.Slot),
+        Heap = o.Heap,
+        FinalizerSuppressed = o.Suppressed,
+        Order = o.Order,
     };
 }

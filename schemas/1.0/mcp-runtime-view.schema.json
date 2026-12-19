@@ -1508,7 +1508,7 @@
                       },
                       {
                         "const": "array-bounds",
-                        "description": "A multidimensional array's length and lower bound of each dimension; Count is the number of dimensions."
+                        "description": "A multidimensional array's length of each dimension, then the lower bound of each, as 32-bit numbers; Count is the number of dimensions. A one-dimensional array whose lower bound may be other than 0 has them too."
                       },
                       {
                         "const": "elements",
@@ -1525,6 +1525,10 @@
                       {
                         "const": "terminator",
                         "description": "The null character the runtime keeps after a string's characters."
+                      },
+                      {
+                        "const": "element-type",
+                        "description": "A pointer in front of an array's elements that holds the method table of its element type, as .NET Framework keeps in an array of references. Only a pointer whose value is that method table is named so."
                       }
                     ],
                     "x-dumpminer-open": true

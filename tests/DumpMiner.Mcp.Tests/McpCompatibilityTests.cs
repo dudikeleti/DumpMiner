@@ -545,6 +545,7 @@ public sealed class McpCompatibilityTests
                     Layout = redactor.Layout(new ObjectLayout
                     {
                         PointerSize = 8,
+                        AlignedSize = 48,
                         Boxed = false,
                         HeaderWord = HeaderWordLayout.Wide,
                         Parts =

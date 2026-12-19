@@ -156,7 +156,8 @@
       }
     ],
     "bytes": null,
-    "element": null
+    "element": null,
+    "alignedSize": 48
   },
   "redactions": {
     "paths": true,
