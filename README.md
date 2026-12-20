@@ -159,13 +159,13 @@ puts `dumpminer` on your `PATH`, and removes the quarantine attribute so that
 macOS opens the app without asking, which it tells you as it installs
 ([Package managers](docs/install.md#package-managers)).
 
-Or download DumpMiner 2.0.0 for your system:
+Or download the latest release for your system:
 
 | System | Download | Before the first start |
 |---|---|---|
-| Windows x64 | [Installer (`.exe`)](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner_2.0.0_x64-setup.exe), installs for the current user without administrator rights | Not code-signed yet: SmartScreen asks you to confirm. |
-| macOS 14 or later, Apple silicon | [Disk image (`.dmg`)](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner_2.0.0_aarch64.dmg) | Not notarized: allow the app once in System Settings > Privacy & Security. |
-| Linux x64 | [`.deb`](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner_2.0.0_amd64.deb) for Debian and Ubuntu, or [`.rpm`](https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner-2.0.0-1.x86_64.rpm) for Fedora | None. |
+| Windows x64 | [Installer (`.exe`)](https://github.com/dudikeleti/DumpMiner/releases/latest/download/DumpMiner-windows-x64-setup.exe), installs for the current user without administrator rights | Not code-signed yet: SmartScreen asks you to confirm. |
+| macOS 14 or later, Apple silicon | [Disk image (`.dmg`)](https://github.com/dudikeleti/DumpMiner/releases/latest/download/DumpMiner-macos-arm64.dmg) | Not notarized: allow the app once in System Settings > Privacy & Security. |
+| Linux x64 | [`.deb`](https://github.com/dudikeleti/DumpMiner/releases/latest/download/DumpMiner-linux-x64.deb) for Debian and Ubuntu, or [`.rpm`](https://github.com/dudikeleti/DumpMiner/releases/latest/download/DumpMiner-linux-x64.rpm) for Fedora | None. |
 
 Every file of each release, with its notes, is on the
 [releases page](https://github.com/dudikeleti/DumpMiner/releases).

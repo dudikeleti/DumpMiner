@@ -199,7 +199,7 @@ public sealed partial class SosAgreementTests
         foreach ((_, ulong address, ulong methodTable, string state, string type) in stacks.SelectMany(s => s))
         {
             Assert.True(listed.TryGetValue(address, out AsyncFrame? frame), $"dumpasync prints {address:x} {type}, which no chain of DumpMiner holds.");
-            (_, _, ulong listedTable, string listedState, string listedType) = Row(frame);
+            (_, _, ulong listedTable, string listedState, string listedType) = Row(frame, collected);
             Assert.Equal((methodTable, state, type), (listedTable, listedState, listedType));
         }
 
@@ -209,16 +209,16 @@ public sealed partial class SosAgreementTests
         {
             AsyncFrame first = chain.Frames[0];
             Assert.True(startsStack.TryGetValue(Address(first.Address), out int i), $"dumpasync prints no stack from {first.Address} {first.StateMachineType ?? first.Type}, the first object of chain {chain.Number}.");
-            AssertSameStack(chain, stacks[i], awaiting[i]);
+            AssertSameStack(chain, stacks[i], awaiting[i], collected);
             compared++;
         }
 
         Assert.SkipWhen(compared == 0, $"Every chain holds an object beyond SOS's walk of the heap ({unprinted.Length} objects), so none is compared as a stack.");
     }
 
-    private static void AssertSameStack(AsyncChain chain, List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)> stack, (ulong Address, ulong MethodTable)? awaiting)
+    private static void AssertSameStack(AsyncChain chain, List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)> stack, (ulong Address, ulong MethodTable)? awaiting, HashSet<ulong>? collected = null)
     {
-        Assert.Equal(stack, chain.Frames.Select(Row));
+        Assert.Equal(stack, chain.Frames.Select(f => Row(f, collected)));
         if (awaiting is { } awaited)
         {
             AsyncAwaiter awaiter = Assert.IsType<AsyncAwaiter>(chain.Frames[0].Awaiter);
@@ -226,9 +226,15 @@ public sealed partial class SosAgreementTests
         }
     }
 
-    // A frame as dumpasync prints it: its depth, address, method table, state and type.
-    private static (int Depth, ulong Address, ulong MethodTable, string State, string Type) Row(AsyncFrame frame) =>
-        (frame.Depth, Address(frame.Address), Address(frame.MethodTable), frame.State?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? SosTaskFlags(frame.StateFlags), frame.StateMachineType ?? frame.Type);
+    // A frame as dumpasync prints it: its depth, address, method table, state and type. dumpasync prints the await state
+    // of a state machine box it collected; a box it did not collect, which it reaches only as another's continuation,
+    // shows its task flags instead. With collected null, every box is one it collected.
+    private static (int Depth, ulong Address, ulong MethodTable, string State, string Type) Row(AsyncFrame frame, HashSet<ulong>? collected = null) =>
+        (frame.Depth, Address(frame.Address), Address(frame.MethodTable),
+         frame.State is { } state && (collected is null || collected.Contains(Address(frame.Address)))
+             ? state.ToString(System.Globalization.CultureInfo.InvariantCulture)
+             : SosTaskFlags(frame.StateFlags),
+         frame.StateMachineType ?? frame.Type);
 
     [GeneratedRegex(@"^\[Global[^\]]*\]\s+(?<address>[0-9a-fA-F]+)\s+(?<type>\S+)", RegexOptions.Multiline)]
     private static partial Regex SosWorkItem();
