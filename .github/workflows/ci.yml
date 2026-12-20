@@ -464,8 +464,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Windows runners take about 9 minutes to build and generate the corpus and took up to 28 for the tests in one part,
     # so Windows runs them in two: each part runs the tests of every dump on half of the dumps, and the first also runs
-    # the other tests.
-    timeout-minutes: 45
+    # the other tests. macOS runs them in one job: about 13 minutes to build and generate the corpus and 22 to 26 for the
+    # tests, which a slow runner took past 45 minutes in all.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
