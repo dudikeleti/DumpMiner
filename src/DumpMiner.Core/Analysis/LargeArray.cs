@@ -230,6 +230,74 @@ internal sealed class LargeList<T> : IDisposable
     public void Dispose() => ((IDisposable)_items).Dispose();
 }
 
+/// <summary>
+/// A list of unmanaged values that grows by one more <see cref="LargeArray{T}"/>: it is never copied, so it takes little
+/// more than its values where a <see cref="LargeList{T}"/> takes up to three times as much while it grows. The values are
+/// not in one span.
+/// </summary>
+internal sealed class LargePages<T> : IDisposable
+    where T : unmanaged
+{
+    // Pages large enough to be paged out one by one, for values of 32 bytes and more.
+    private const int PageBits = 21;
+    private const int PageLength = 1 << PageBits;
+
+    private readonly List<LargeArray<T>> _pages = [];
+
+    // Most lists are short, and grow to a page as a list does.
+    private LargeList<T>? _first = new();
+
+    public int Count { get; private set; }
+
+    /// <summary>The value at <paramref name="index"/>, which must be below <see cref="Count"/>.</summary>
+    public ref T this[int index]
+    {
+        get
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)Count, nameof(index));
+            return ref _first is not null ? ref _first[index] : ref _pages[index >> PageBits].Span[index & (PageLength - 1)];
+        }
+    }
+
+    public void Add(T value)
+    {
+        if (_first is not null)
+        {
+            _first.Add(value);
+            Count++;
+            if (Count == PageLength)
+            {
+                _pages.Add(_first.Detach());
+                _first = null;
+            }
+
+            return;
+        }
+
+        if (Count == Array.MaxLength)
+        {
+            throw new NotSupportedException($"A list can hold at most {Array.MaxLength:N0} values.");
+        }
+
+        if ((Count & (PageLength - 1)) == 0)
+        {
+            _pages.Add(LargeArray<T>.Create(PageLength));
+        }
+
+        _pages[Count >> PageBits].Span[Count & (PageLength - 1)] = value;
+        Count++;
+    }
+
+    public void Dispose()
+    {
+        _first?.Dispose();
+        foreach (IDisposable page in _pages)
+        {
+            page.Dispose();
+        }
+    }
+}
+
 /// <summary>Where <see cref="LargeArray{T}"/> keeps its values.</summary>
 internal static class LargeArrays
 {

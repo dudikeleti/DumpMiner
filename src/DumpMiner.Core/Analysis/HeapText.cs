@@ -11,7 +11,7 @@ namespace DumpMiner.Analysis;
 /// Compares and hashes the characters of strings of a dump, read in parts, so that a string of a gigabyte costs no more
 /// memory than a short one.
 /// </summary>
-internal sealed class HeapText(IDataReader memory) : IDisposable
+internal sealed class HeapText(IMemoryReader memory) : IDisposable
 {
     private const int PartChars = 32 * 1024;
 

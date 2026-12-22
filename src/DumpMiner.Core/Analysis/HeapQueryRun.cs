@@ -493,7 +493,7 @@ internal sealed class HeapQueryRun : IDisposable
         }
         else
         {
-            _groupsListed = _groups.Sorted(_query.MinCount ?? 1, _query.OrderBy, _descending).Length;
+            _groupsListed = _groups.Sort(_query.MinCount ?? 1, _query.OrderBy, _descending);
         }
     }
 
@@ -610,11 +610,11 @@ internal sealed class HeapQueryRun : IDisposable
         for (int i = 0; i < count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            GroupTable.Group group = _groups![skip + i];
+            (GroupTable.Group group, ValueTotal total) = _groups![skip + i];
             ClrType type = _heap.GetObjectType(group.Example)!;
             items[i] = new HeapQueryGroup(
                 [.. _groupBy.Select(path => writer.Write(_reader.Read(group.Example, type, path)))],
-                TotalOf(group.Count, group.Bytes, _groups.TotalOf(group)),
+                TotalOf(group.Count, group.Bytes, total),
                 Hex.Address(group.Example));
         }
 

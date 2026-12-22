@@ -58,6 +58,16 @@ internal sealed record ValuePath(string Fields, ComputedValue? Function)
             throw new ArgumentException("A value has no name: write a field, such as Status or Customer.Name, or a computed value, such as size().");
         }
 
+        if (text[0] == '.' || text[^1] == '.' || text.Contains("..", StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"{text} has a dot with no name beside it: write fields joined by dots, such as Customer.Name.");
+        }
+
+        if (text.IndexOf(Call, StringComparison.Ordinal) is >= 0 and var call && call < text.Length - Call.Length)
+        {
+            throw new ArgumentException($"{text} goes on after {text[..(call + Call.Length)]}, a computed value, which has no fields.");
+        }
+
         if (!text.EndsWith(Call, StringComparison.Ordinal))
         {
             return new ValuePath(text, null);

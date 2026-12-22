@@ -37,6 +37,9 @@ internal struct ValueTotal
         }
     }
 
+    /// <summary>The total as a number that orders as it does.</summary>
+    public readonly ulong ToOrder() => HeapValue.Order(ToDouble());
+
     public readonly double ToDouble() => (double)_whole + (double)_exact + _real;
 
     public readonly HeapQueryValue ToValue() => this switch

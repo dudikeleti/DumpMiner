@@ -104,7 +104,7 @@ internal readonly record struct HeapValue(ValueForm Form, UInt128 Bits = default
     };
 
     // The bits of a double order as whole numbers do once negative ones are turned over; -0 is 0.
-    private static ulong Order(double value)
+    internal static ulong Order(double value)
     {
         long bits = BitConverter.DoubleToInt64Bits(value == 0 ? 0 : value);
         return bits < 0 ? ~(ulong)bits : (ulong)bits | (1UL << 63);

@@ -16,7 +16,7 @@ namespace DumpMiner.Analysis;
 internal readonly record struct ValueKey(UInt128 Bits, ulong Tag);
 
 /// <summary>Makes <see cref="ValueKey"/>s of values.</summary>
-internal sealed class ValueKeys(IDataReader memory) : IDisposable
+internal sealed class ValueKeys(IMemoryReader memory) : IDisposable
 {
     private const ulong Several = 0xFF;
 

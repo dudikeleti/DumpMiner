@@ -362,7 +362,14 @@ public sealed record HeapQueryCondition
             throw new ArgumentException($"\"{text}\" has no operator {parts[1]}. The operators are =, !=, <, <=, >, >= and {string.Join(", ", QueryOperatorInfo.All.Select(static o => AnalysisJsonContext.Wire(o.Operator)))}.");
         }
 
-        var condition = new HeapQueryCondition { Field = parts[0], Op = op, Value = QueryLiteral.Read(parts[2]) };
+        QueryLiteral value = QueryLiteral.Read(parts[2]);
+        if (op is QueryOperator.Contains or QueryOperator.StartsWith or QueryOperator.EndsWith && value.Kind != JsonValueKind.String)
+        {
+            // These look for text, so 42 is its two digits.
+            value = QueryLiteral.Of(parts[2]);
+        }
+
+        var condition = new HeapQueryCondition { Field = parts[0], Op = op, Value = value };
         condition = condition with { IgnoreCase = ignoreCase && condition.Value.Kind == JsonValueKind.String && op != QueryOperator.SameAs };
         Validate(condition);
         return condition;
