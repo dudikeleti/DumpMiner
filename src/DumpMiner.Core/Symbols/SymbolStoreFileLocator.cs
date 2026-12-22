@@ -31,6 +31,7 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
     private readonly Lock _notesLock = new();
     private readonly List<string> _notes = [];
     private volatile string[] _runtimeInstallations = [];
+    private volatile ILookup<string, ModuleInfo> _runtimeModules = Enumerable.Empty<ModuleInfo>().ToLookup(static _ => "");
 
     /// <summary>Gets what each lookup so far fetched or refused.</summary>
     public IReadOnlyList<string> Notes
@@ -73,7 +74,15 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
     /// from symbol servers; see <see cref="DacLocator.IsRuntimeFile"/>.
     /// </summary>
     /// <param name="runtimeInstallations">Folders as recorded in the dump; see <see cref="DacLocator.RuntimeInstallationRoot"/>.</param>
-    public void AllowServerLookupsUnder(IEnumerable<string> runtimeInstallations) => _runtimeInstallations = [.. runtimeInstallations];
+    /// <param name="modules">
+    /// The dump's modules, which tell where a file is that is asked for by its name alone: ClrMD on Windows drops the
+    /// folders of a path that is not one of Windows, as every path in a Linux dump.
+    /// </param>
+    public void AllowServerLookupsUnder(IEnumerable<string> runtimeInstallations, IEnumerable<ModuleInfo> modules)
+    {
+        _runtimeInstallations = [.. runtimeInstallations];
+        _runtimeModules = modules.Where(m => IsRuntimeFile(m.FileName)).ToLookup(static m => DacLocator.FileName(m.FileName), StringComparer.Ordinal);
+    }
 
     public string? FindPEImage(string fileName, int buildTimeStamp, int imageSize, bool checkProperties) =>
         FindImage(fileName, buildTimeStamp, imageSize, checkProperties)?.Path;
@@ -108,7 +117,7 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
 
         var key = SymbolKey.ForPE(fileName, buildTimeStamp, imageSize);
         SymbolFileCheck check = checkProperties ? sameBuild : SymbolFileChecks.Module(ModuleFormat.PE);
-        SymbolFetchResult result = Record(_runtimeInstallations.Any(root => DacLocator.IsRuntimeFile(fileName, root))
+        SymbolFetchResult result = Record(IsRuntimeFile(fileName) || _runtimeModules[fileName].Any(m => m.IndexTimeStamp == buildTimeStamp && m.IndexFileSize == imageSize)
             ? store.Fetch(key, check, cancellationToken)
             : store.FetchCached(key, check, NotRuntimeFile));
         return FileOf(result);
@@ -139,7 +148,7 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         }
 
         var key = SymbolKey.ForElf(fileName, buildId.AsSpan(), ofRuntime: false);
-        SymbolFetchResult result = Record(_runtimeInstallations.Any(root => DacLocator.IsRuntimeFile(fileName, root))
+        SymbolFetchResult result = Record(IsRuntimeFile(fileName)
             ? store.Fetch(key, sameBuild, cancellationToken)
             : store.FetchCached(key, sameBuild, NotRuntimeFile));
         return FileOf(result);
@@ -209,7 +218,7 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         }
 
         var key = SymbolKey.ForPortablePdb(pdbFileName, id);
-        return Record(_runtimeInstallations.Any(root => DacLocator.IsRuntimeFile(modulePath, root))
+        return Record(IsRuntimeFile(modulePath)
             ? store.Fetch(key, check, cancellationToken)
             : store.FetchCached(key, check, NotRuntimeFile)).Path;
     }

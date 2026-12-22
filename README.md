@@ -253,11 +253,11 @@ Runtimes:
 
 Limits worth knowing before you start:
 
-- **A dump opens on the system it was taken on.** DumpMiner reads the runtime in a
-  dump with that runtime's data access component (DAC), built for the system
-  DumpMiner runs on: open a Linux dump on Linux, in a container or a VM if need be.
-  It finds the DAC on the machine or downloads it from Microsoft's symbol server,
-  with no setup in most cases ([Opening dumps](docs/dump-access.md)).
+- **A dump opens on the system it was taken on, and a Linux dump on Windows too.**
+  DumpMiner reads the runtime in a dump with that runtime's data access component
+  (DAC), built for the system DumpMiner runs on. It finds the DAC on the machine or
+  downloads it from Microsoft's symbol server, with no setup in most cases
+  ([Opening dumps](docs/dump-access.md)).
 - **Architecture.** The installers are x64 for Windows and Linux and Apple silicon
   for macOS; the Linux builds need glibc, so not Alpine. A dump of a process of
   another architecture, such as a 32-bit one, usually needs a DumpMiner built for

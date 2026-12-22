@@ -18,6 +18,10 @@ and this project adheres to
   `open_dump` takes it as `programFolder`, and `mcp --program` sets it for every
   dump. The desktop app names the files that are missing under the verdict and
   offers to choose their folder.
+- Linux dumps open on Windows, in the desktop app, the command line and MCP, with
+  nothing to set up: the DAC that Microsoft builds for this is downloaded from its
+  symbol server. The reports are the ones DumpMiner on Linux gives. It needs a .NET
+  that Microsoft built, not one from a distribution's own packages.
 - `programFiles` in the JSON of every report about a dump, in `info` and in
   `open_dump`'s result: how many of the program's assemblies there are, how many
   can be read, and which files are missing or are another build.
