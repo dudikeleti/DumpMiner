@@ -12,6 +12,10 @@ and this project adheres to
 
 - The JSON documents are at `schemaVersion` 1.2, which only adds to 1.1; the
   schemas of 1.1 stay as 2.1.0 released them, in `schemas/1.1/`.
+- The macOS disk image is about a fifth smaller, with the same app in it: it is
+  compressed with LZMA instead of zlib.
+- The app, the release archives and the .NET tool no longer carry the XML
+  documentation files of DumpMiner's own assemblies.
 
 ## [2.1.0] - 2026-12-19
 
