@@ -694,8 +694,19 @@ public sealed class ThreadRuleTests
         Assert.Equal("System.Threading.Thread", chain.Steps[0].Type);
         Assert.Equal(threadId, dump.Heap.GetObject(Address(chain.Steps[0])).ReadField<int>(dump.RuntimeMajorVersion >= 5 ? "_managedThreadId" : "m_ManagedThreadId"));
         Assert.Contains(chain.Steps, s => s.Type == corpusCase.Facts["synchronizationContext"]!.GetValue<string>());
-        var (type, method) = OpenDump.SplitMember(corpusCase.Facts["awaitingMethod"]!.GetValue<string>());
-        Assert.Contains(chain.Steps, s => s.Type.Contains($"{type}+<{method}>d__", StringComparison.Ordinal));
+        string awaitingMethod = corpusCase.Facts["awaitingMethod"]!.GetValue<string>();
+        if (corpusCase.RuntimeAsync)
+        {
+            // Runtime async queues the task of the call itself, which leads to the methods suspended in it.
+            var calls = new RuntimeAsyncCalls(dump.Runtime, session: null);
+            Assert.Contains(chain.Steps, s => calls.Of(dump.Heap.GetObject(Address(s)))?.Methods.Any(m => m.Name == awaitingMethod) == true);
+        }
+        else
+        {
+            var (type, method) = OpenDump.SplitMember(awaitingMethod);
+            Assert.Contains(chain.Steps, s => s.Type.Contains($"{type}+<{method}>d__", StringComparison.Ordinal));
+        }
+
         for (int i = 1; i < chain.Steps.Count; i++)
         {
             Assert.True(RefersTo(dump.Heap.GetObject(Address(chain.Steps[i - 1])), chain.Steps[i].Field, Address(chain.Steps[i])), $"Step {i} of {chain.Title}");
