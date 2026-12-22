@@ -150,8 +150,8 @@ What the dump cannot tell is said, not dropped:
   memory of a value that a condition compares.
 - A value that cannot be read is `unreadable` where it is shown, and a row of its
   own in groups. So is a struct field whose type the runtime's library does not
-  name, as it can happen in a Windows dump of .NET 10 to a generic struct over
-  primitive types, such as `(int, int)`. An `int?` is read all the same.
+  name: in a Windows dump of .NET 10, a generic struct over primitive types, such
+  as `Memory<byte>`. An `int?` is read all the same.
 - `derivedNotExamined` counts the live objects of derived types when the query
   asks for a type alone.
 - `summed` is how many objects had a number to add.
