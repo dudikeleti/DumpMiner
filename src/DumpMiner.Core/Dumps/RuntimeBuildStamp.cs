@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
 using System.Text;
 
 namespace DumpMiner.Dumps;
@@ -61,7 +62,9 @@ internal static class RuntimeBuildStamp
                 buffer.AsSpan(length - carried, carried).CopyTo(buffer);
             }
 
-            return null;
+            // A binary built for Windows keeps the stamp in its version resource, with commas: 11,0,126,57004 @Commit: ...
+            string? resource = FileVersionInfo.GetVersionInfo(path).FileVersion;
+            return resource?.Split(" @", 2) is [var version, var commit] ? $"{version.Replace(", ", ".").Replace(',', '.')} @{commit}" : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
