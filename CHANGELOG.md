@@ -8,6 +8,13 @@ and this project adheres to
 
 ## [2.2.0] - Unreleased
 
+### Changed
+
+- The macOS disk image is about a fifth smaller, with the same app in it: it is
+  compressed with LZMA instead of zlib.
+- The app, the release archives and the .NET tool no longer carry the XML
+  documentation files of DumpMiner's own assemblies.
+
 ## [2.1.0] - 2026-12-19
 
 DumpMiner 2.1 shows, byte by byte, how the runtime lays out what it keeps in

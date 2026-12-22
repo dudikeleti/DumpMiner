@@ -10,6 +10,8 @@
     <!-- dumpminer ships self-contained only, not trimmed and not compiled ahead of time (docs/desktop.md): in the
          desktop app, in the release archives and as a .NET tool. -->
     <PublishSelfContained>true</PublishSelfContained>
+    <!-- The XML documentation of DumpMiner's assemblies serves nobody who runs it. -->
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
   </PropertyGroup>
 
   <!-- The .NET tool on nuget.org: a package that lists the systems, and a self-contained package for each, the same
