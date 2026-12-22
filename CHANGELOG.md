@@ -44,6 +44,13 @@ and this project adheres to
   size for Linux and macOS, and Microsoft's symbol server keeps one file for both.
   DumpMiner now recognizes the other one and takes the right file out of
   Microsoft's package of the runtime on nuget.org.
+- On Windows, DumpMiner processes that downloaded the same file at the same time
+  into one symbol cache could fail to read it, so that a report lacked what the
+  file holds. They now take turns, and a file is downloaded once.
+- `modules --image` could show the checksum and the signature size of another copy
+  of a file than the one the process loaded, when it read parts the dump lacks from
+  a copy that is signed on its own, as those on Microsoft's symbol server are. It
+  now shows the dump's, and says that the file is another copy.
 
 ## [2.1.0] - 2026-12-19
 
