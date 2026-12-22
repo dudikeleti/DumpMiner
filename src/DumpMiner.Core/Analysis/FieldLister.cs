@@ -1,12 +1,13 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
 
 /// <summary>Finds what a query can read of the objects of a type, for a <see cref="FieldListReport"/>.</summary>
-internal sealed class FieldLister(ClrHeap heap, HeapGraph graph, FieldListOptions options, CancellationToken cancellationToken)
+internal sealed class FieldLister(DumpSession session, HeapGraph graph, FieldListOptions options, CancellationToken cancellationToken)
 {
     /// <summary>Objects read of each type to learn what its references hold.</summary>
     private const int SampledPerType = 500;
@@ -14,7 +15,8 @@ internal sealed class FieldLister(ClrHeap heap, HeapGraph graph, FieldListOption
     private const int MaxStructDepth = 3;
     private const int CancellationInterval = 1 << 12;
 
-    private readonly ValueReader _reader = new(heap, cancellationToken);
+    private readonly ClrHeap _heap = session.Runtime!.Heap;
+    private readonly ValueReader _reader = new(session, cancellationToken);
     private readonly Dictionary<string, Found> _fields = new(StringComparer.Ordinal);
     private readonly List<Found> _inOrder = [];
     private readonly SortedSet<string> _types = new(StringComparer.Ordinal);
@@ -68,10 +70,10 @@ internal sealed class FieldLister(ClrHeap heap, HeapGraph graph, FieldListOption
 
         if (wanted.Count == 0)
         {
-            return heap.GetTypeByName(options.Type) is { } unused ? [(unused, [])] : [];
+            return _heap.GetTypeByName(options.Type) is { } unused ? [(unused, [])] : [];
         }
 
-        IDataReader memory = heap.Runtime.DataTarget.DataReader;
+        IDataReader memory = _heap.Runtime.DataTarget.DataReader;
         int seen = 0;
         foreach (ulong address in graph.Marks.Reached())
         {
@@ -107,7 +109,7 @@ internal sealed class FieldLister(ClrHeap heap, HeapGraph graph, FieldListOption
                 ClrType? target = value.Form switch
                 {
                     ValueForm.Object => value.Type,
-                    ValueForm.Text => heap.GetObjectType(value.Address),
+                    ValueForm.Text => _heap.GetObjectType(value.Address),
                     _ => null,
                 };
                 if (target is null)

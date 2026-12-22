@@ -56,17 +56,17 @@ internal sealed class HeapQueryRun : IDisposable
     private string? _notNumber;
     private double _totalMs;
 
-    private HeapQueryRun(DumpSummary dump, HeapQuery query, HeapGraph graph, LiveHeapTotals heapTotals, ClrHeap heap, int? keep, CancellationToken cancellationToken)
+    private HeapQueryRun(DumpSession session, HeapQuery query, HeapGraph graph, LiveHeapTotals heapTotals, int? keep, CancellationToken cancellationToken)
     {
-        _dump = dump;
+        _dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         _query = query;
         _identity = IdentityOf(query);
         _graph = graph;
         _heapTotals = heapTotals;
-        _heap = heap;
+        _heap = session.Runtime!.Heap;
         _cancellationToken = cancellationToken;
-        _reader = new ValueReader(heap, cancellationToken);
-        _keys = new ValueKeys(heap.Runtime.DataTarget.DataReader);
+        _reader = new ValueReader(session, cancellationToken);
+        _keys = new ValueKeys(_heap.Runtime.DataTarget.DataReader);
         string? seenAs = query.From?.Type;
         _where = [.. (query.Where ?? []).Select(c => Compile(c.Field))];
         _comparers = [.. (query.Where ?? []).Select(c => new QueryComparer(c, _keys))];
@@ -100,7 +100,7 @@ internal sealed class HeapQueryRun : IDisposable
     public static HeapQueryRun Take(DumpSession session, HeapQuery query, HeapGraph graph, LiveHeapTotals heapTotals, Func<HolderIndex> holders, int? keep, CancellationToken cancellationToken)
     {
         long start = Stopwatch.GetTimestamp();
-        var run = new HeapQueryRun(session.Summary with { SymbolNotes = session.SymbolNotes }, query, graph, heapTotals, session.Runtime!.Heap, keep, cancellationToken);
+        var run = new HeapQueryRun(session, query, graph, heapTotals, keep, cancellationToken);
         try
         {
             run.Walk();

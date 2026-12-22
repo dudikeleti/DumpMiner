@@ -81,7 +81,7 @@ public sealed record FieldListReport
     internal static FieldListReport Of(DumpSession session, DumpSummary dump, HeapGraph graph, FieldListOptions options, CancellationToken cancellationToken)
     {
         long start = Stopwatch.GetTimestamp();
-        FieldLister lister = new(session.Runtime!.Heap, graph, options, cancellationToken);
+        FieldLister lister = new(session, graph, options, cancellationToken);
         lister.List();
         return Empty(dump, options) with
         {

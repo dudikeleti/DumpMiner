@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -18,14 +19,18 @@ internal sealed class ValueReader
     private readonly ulong _pointerSize;
     private readonly Dictionary<ulong, ClrInstanceField[]> _flags = [];
     private readonly Dictionary<ulong, DelegateLayout?> _delegates = [];
+    private readonly FieldSignatures _signatures;
 
-    public ValueReader(ClrHeap heap, CancellationToken cancellationToken)
+    /// <param name="session">The open dump, whose runtime has a heap; it stays open while the reader is used.</param>
+    /// <param name="cancellationToken">Cancels the reads that follow others.</param>
+    public ValueReader(DumpSession session, CancellationToken cancellationToken)
     {
-        _heap = heap;
-        _memory = heap.Runtime.DataTarget.DataReader;
+        _heap = session.Runtime!.Heap;
+        _memory = _heap.Runtime.DataTarget.DataReader;
         _pointerSize = (ulong)_memory.PointerSize;
-        Objects = new ObjectReader(heap, cancellationToken);
-        Collections = new CollectionReader(heap);
+        _signatures = new FieldSignatures(session);
+        Objects = new ObjectReader(_heap, cancellationToken);
+        Collections = new CollectionReader(_heap);
     }
 
     public ObjectReader Objects { get; }
@@ -281,6 +286,14 @@ internal sealed class ValueReader
 
             ClrElementType kind = field.ElementType;
             ClrType? fieldType = field.Type;
+            if (kind == ClrElementType.Struct && (fieldType is null or { MethodTable: 0 } || Objects.IsOtherLayout(fieldType)) && _signatures.NullablePrimitive(field) is { } primitive)
+            {
+                // The flag is one byte, and the value lies at the next place aligned for it, which is as many bytes on as it takes.
+                guards.Add(offset);
+                offset += Objects.ValueSize(primitive, null);
+                (kind, fieldType) = (primitive, null);
+            }
+
             if (kind == ClrElementType.Struct && fieldType is not { IsEnum: true })
             {
                 if (fieldType is null || (Objects.IsOtherLayout(fieldType) && !IsNullable(fieldType)))

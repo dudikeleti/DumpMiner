@@ -1786,7 +1786,7 @@ public sealed class CorpusLabelTests
                     ClrArray items = orders.ReadObjectField("_items").AsArray();
                     ClrObject[] kept = [.. Enumerable.Range(0, orders.ReadField<int>("_size")).Select(i => items.GetObjectValue(i))];
                     Assert.Equal(QueryAnswer(facts, "status"), kept.Count(static o => o.ReadField<int>("<Status>k__BackingField") == 5));
-                    Assert.Equal(QueryAnswer(facts, "tenant"), kept.Count(static o => o.ReadStringField("<TenantId>k__BackingField") == "south"));
+                    Assert.Equal(QueryAnswer(facts, "tenant"), kept.Count(static o => o.ReadObjectField("<TenantId>k__BackingField") is { IsNull: false } tenant && tenant.AsString() == "south"));
                     Assert.Equal(QueryAnswer(facts, "tenant-null"), kept.Count(static o => o.ReadObjectField("<TenantId>k__BackingField").IsNull));
                     break;
                 }

@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -114,6 +115,46 @@ public sealed class HeapQueryTests
                 orders with { Sum = path },
             ],
             query => Assert.Contains(says, Assert.Throws<ArgumentException>(() => measurements.Query(query, new HeapQueryOptions(), onePage: false, TestContext.Current.CancellationToken)).Message, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// What the metadata declares as a nullable number is what the runtime's data access library says, wherever it says
+    /// anything, laid out as the reader takes it to be: its flag first, then the value at an offset of its own size.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_metadata_declares_a_nullable_number_as_the_runtime_lays_it_out(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        var signatures = new FieldSignatures(session);
+        var objects = new ObjectReader(session.Runtime!.Heap, TestContext.Current.CancellationToken);
+        int declared = 0;
+        foreach (ClrInstanceField field in session.Runtime.Heap.EnumerateObjects().Select(static o => o.Type!).Distinct().SelectMany(static t => t.Fields).Where(static f => f.ElementType == ClrElementType.Struct))
+        {
+            string name = $"{field.ContainingType.Name}.{field.Name}, a {field.Type?.Name}";
+            ClrElementType? number = signatures.NullablePrimitive(field);
+            declared += number is null ? 0 : 1;
+
+            // A generic definition stands for a type the library did not find.
+            if (field.Type is not { MethodTable: not 0, Fields: [{ Name: "hasValue" } flag, { Name: "value" } value] } type || objects.IsOtherLayout(type))
+            {
+                continue;
+            }
+
+            bool isNumber = !value.IsObjectReference && value.ElementType != ClrElementType.Struct && value.Type is not { IsEnum: true };
+            if (number is not null)
+            {
+                Assert.True(isNumber && value.ElementType == number, $"{name}: {number} in the metadata, {value.ElementType} in the runtime.");
+                Assert.Equal((0, objects.ValueSize(value.ElementType, null)), (flag.Offset, value.Offset));
+            }
+            else
+            {
+                Assert.True(!isNumber || ObjectReader.IsGeneric(field.ContainingType), $"{name}: not a nullable number in the metadata.");
+            }
+        }
+
+        Assert.NotEqual(0, declared);
     }
 
     [Fact]
