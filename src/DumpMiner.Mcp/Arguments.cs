@@ -15,6 +15,9 @@ internal sealed record OpenDumpArguments
 {
     [Description("Absolute path of the dump file on this machine (.dmp, a Linux core dump, or a macOS dump).")]
     public required string Path { get; init; }
+
+    [Description("Absolute path of a folder on this machine with the program's files, such as its publish folder or build output, searched with its subfolders. A dump leaves most code to the files, which only the computer that wrote it has: give the folder when the result's programFiles lists files not found, and ask the user where it is if you do not know. Only files of the builds the dump records are used. A dump open without this folder is opened again with it, under a new handle.")]
+    public string? ProgramFolder { get; init; }
 }
 
 /// <summary>Arguments of the tools that take only a handle.</summary>

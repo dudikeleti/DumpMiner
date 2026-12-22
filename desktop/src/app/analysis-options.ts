@@ -21,7 +21,7 @@ export const LONGEST_TIME_LIMIT_SECONDS = 8 * 60 * 60;
 /** The next longer time limit than `seconds`, or the longest when none is. */
 export const longerThan = (seconds: number): number => TIME_LIMITS.find((limit) => limit.seconds > seconds)?.seconds ?? LONGEST_TIME_LIMIT_SECONDS;
 
-/** How an analysis runs: the time it may take, and the checks it leaves out. */
+/** How a dump is opened and analysed: the time the analysis may take, the checks it leaves out, and where the program's files are. */
 export interface AnalysisOptions {
     readonly timeLimitSeconds: number;
     /**
@@ -31,6 +31,8 @@ export interface AnalysisOptions {
     readonly rules: readonly string[] | null;
     /** The checks left out, by rule ID, each because the analysis engine stopped while it ran. */
     readonly leftOut: readonly string[];
+    /** The folder with the program's files, for the code the dump leaves to them; null when none was chosen. */
+    readonly programFolder: string | null;
 }
 
-export const DEFAULT_OPTIONS: AnalysisOptions = { timeLimitSeconds: DEFAULT_TIME_LIMIT_SECONDS, rules: null, leftOut: [] };
+export const DEFAULT_OPTIONS: AnalysisOptions = { timeLimitSeconds: DEFAULT_TIME_LIMIT_SECONDS, rules: null, leftOut: [], programFolder: null };

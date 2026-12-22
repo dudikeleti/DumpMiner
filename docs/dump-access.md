@@ -25,9 +25,51 @@ architecture DumpMiner runs as, so a dump is opened on the operating system it w
 taken on, by a DumpMiner of the dumped process's architecture unless a symbol
 server publishes a DAC that reads it from another one.
 
+## A dump from another computer
+
+A dump written without all memory leaves out the pages the process never changed,
+because the files they came from still hold them. That is most code: a heap or
+mini dump on Linux and macOS holds little of the program's assemblies, and a heap
+dump the runtime writes on Windows holds none. On the computer that wrote the dump
+DumpMiner reads those files where the dump records them. On another computer they
+are not there, and symbol servers have only the files of .NET itself, so the rules
+that read code check less, and `method`, `decompile` and `modules --extract` have
+nothing to read for the program's own assemblies.
+
+Give the folder that holds them, such as the program's publish folder or its build
+output, with `--program`:
+
+```shell
+dumpminer analyze crash.dmp --program ./publish
+```
+
+- The folder and its subfolders are searched by file name, for the assemblies, the
+  native libraries and the PDBs the dump lacks. A folder that a link leads to is
+  not entered, and at most 200,000 files are looked through.
+- A file is used only when it is the build the dump records: the same PE timestamp
+  and image size, GNU build ID, or PDB ID. Another build of the same name is left
+  alone and said to be one, so give the files of the release that ran, not a new
+  build of the same source.
+- The files are read. None of their code runs, and the DAC is never taken from
+  this folder, because a DAC is code that DumpMiner loads. `reproduce` is the
+  exception: its `--program` also names the build that it runs in its sandbox.
+- The file at the path the dump records comes first when this computer has the
+  same build there; the symbol cache and servers come after the folder.
+
+`info` says what is missing: `programFiles` in the JSON of every report about a
+dump counts the program's assemblies (`modules`), those whose code can be read
+whole, from the dump or a file (`readable`), and names the others (`notFound`),
+each with whether the folder holds another build of it. With the program's files,
+the analysis on another computer is the one of the computer that wrote the dump;
+the tests hold it to that, field by field.
+
+`investigate` and `mcp` take the same option, for every dump they open; an agent
+can also name the folder for one dump, as `open_dump`'s `programFolder`; and the
+desktop app offers to choose it when files are missing.
+
 ## Options
 
-`info` and `analyze` take the same options for opening a dump.
+Every command that opens a dump takes the same options for it.
 
 | Option | Effect |
 |---|---|
@@ -35,6 +77,7 @@ server publishes a DAC that reads it from another one.
 | `--symbol-cache <dir>` | Cache directory. The layout is the standard `<file>/<index>/<file>`, so an existing symbol cache can be reused. |
 | `--offline` | Use only this machine and the cache; never access the network. |
 | `--dac <file>` | Use this DAC. |
+| `--program <folder>` | Folder with the program's files, for the code the dump leaves to them; see [A dump from another computer](#a-dump-from-another-computer). |
 | `--no-verify-dac-signature` | On Windows, skip the DAC signature check (for DACs from a trusted source). |
 
 The default cache is `DumpMiner/symbols` under the user's local application data
@@ -49,8 +92,8 @@ needs for metadata in heap and mini dumps. Only files directly in a runtime
 version folder of a .NET installation recorded in the dump
 (`shared/Microsoft.*/<version>`, or `Microsoft.NET/Framework*/<version>` for .NET
 Framework) are requested from symbol servers, by file name, timestamp and size.
-Every other module is taken from this machine or the cache, so its name never
-leaves the machine. That includes the application's own assemblies, also when they
+Every other module is taken from this machine, the folder `--program` names or the
+cache, so its name never leaves the machine. That includes the application's own assemblies, also when they
 are in the global assembly cache or in ASP.NET's temporary files, which are inside
 `Microsoft.NET`. `info --json` lists what was fetched or
 refused for module images in `symbolNotes`.

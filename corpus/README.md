@@ -368,6 +368,12 @@ summary and in the `rule-accuracy-<os>` artifact. On series cases, `eval` runs
 `diff` and reports whether the labelled growth was found and whether a trap
 showed any.
 
+CI also reads the corpus of one Linux runner on another, which has the program's
+files only in the folder it gives with `--program`.
+[`other_computer.py`](../.github/scripts/other_computer.py) runs `analyze` and `eval`
+on every case and the other commands on some, and fails on any value that differs
+from the reports of the runner that wrote the dumps.
+
 ## Adding a scenario
 
 1. Add a class deriving from `Scenario` under `DumpMiner.Corpus/Scenarios/`, and

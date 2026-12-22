@@ -34,6 +34,11 @@ public static class MarkdownReportWriter
             writer.WriteLine(string.Create(Invariant, $"- Written: {captured.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC"));
         }
 
+        if (ProgramFilesText.Of(report.Dump.ProgramFiles) is { } programFiles)
+        {
+            writer.WriteLine($"- Program files: {Escape(programFiles)}");
+        }
+
         foreach (RuntimeSummary runtime in report.Dump.Runtimes)
         {
             string state = runtime.Error is null

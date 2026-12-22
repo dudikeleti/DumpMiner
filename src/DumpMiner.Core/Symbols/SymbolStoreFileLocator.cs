@@ -17,10 +17,13 @@ namespace DumpMiner.Symbols;
 /// </summary>
 /// <remarks>
 /// Only files of the dumped runtimes' installations, and the runtime's libraries indexed under its build ID, are
-/// requested from symbol servers. Every other module comes from this machine or the cache, so the names of the
-/// application's own files never leave the machine.
+/// requested from symbol servers. Every other module comes from this machine, where the dump records it or in the
+/// program's folder, or from the cache, so the names of the application's own files never leave the machine.
 /// </remarks>
-internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToken cancellationToken) : IFileLocator
+/// <param name="store">The symbol cache and servers.</param>
+/// <param name="cancellationToken">Cancels downloads.</param>
+/// <param name="program">The folder the user gave with the program's files; null when none was given.</param>
+internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToken cancellationToken, ProgramFolder? program = null) : IFileLocator
 {
     private const string NotRuntimeFile =
         "it is not in a runtime version folder of a .NET installation recorded in the dump, and only those files are requested, so that the names of the application's own files stay on this machine.";
@@ -40,6 +43,9 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
             }
         }
     }
+
+    /// <summary>Gets the folder the user gave with the program's files; null when none was given.</summary>
+    public ProgramFolder? Program => program;
 
     /// <summary>Gets how many notes there are, for <see cref="NotesSince"/>.</summary>
     public int NoteCount
@@ -74,7 +80,7 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
 
     /// <summary>
     /// Finds the PE file recorded at <paramref name="fileName"/> by its build: the file itself when it is on this
-    /// machine, then the cache, then symbol servers for files of a runtime installation.
+    /// machine, then the program's folder, then the cache, then symbol servers for files of a runtime installation.
     /// </summary>
     /// <param name="fileName">Path recorded in the dump, or a file name.</param>
     /// <param name="buildTimeStamp">The PE <c>TimeDateStamp</c>.</param>
@@ -90,9 +96,9 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
 
         var expected = new ModuleIdentity(null, buildTimeStamp, imageSize);
         SymbolFileCheck sameBuild = SymbolFileChecks.Module(ModuleFormat.PE, build: expected);
-        if (DacLocator.IsLocalPath(fileName) && sameBuild(fileName) is null)
+        if (FindOnThisMachine(fileName, sameBuild) is { } local)
         {
-            return new ModuleFile(fileName, ModuleFileSource.LocalFile);
+            return local;
         }
 
         if (SymbolKey.TryNormalizeFileName(fileName) is null)
@@ -105,17 +111,12 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         SymbolFetchResult result = Record(_runtimeInstallations.Any(root => DacLocator.IsRuntimeFile(fileName, root))
             ? store.Fetch(key, check, cancellationToken)
             : store.FetchCached(key, check, NotRuntimeFile));
-        return result switch
-        {
-            { Path: { } path, Status: SymbolFetchStatus.Downloaded } => new ModuleFile(path, ModuleFileSource.SymbolServer),
-            { Path: { } path } => new ModuleFile(path, ModuleFileSource.SymbolCache),
-            _ => null,
-        };
+        return FileOf(result);
     }
 
     /// <summary>
     /// Finds the ELF file recorded at <paramref name="fileName"/> by its GNU build ID: the file itself when it is on
-    /// this machine, then the cache, then symbol servers for files of a runtime installation.
+    /// this machine, then the program's folder, then the cache, then symbol servers for files of a runtime installation.
     /// </summary>
     /// <param name="fileName">Path recorded in the dump.</param>
     /// <param name="buildId">The module's GNU build ID, as the dump records it.</param>
@@ -127,9 +128,9 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         }
 
         SymbolFileCheck sameBuild = SymbolFileChecks.Module(ModuleFormat.Elf, build: new ModuleIdentity(Convert.ToHexString(buildId.AsSpan()), 0, 0));
-        if (DacLocator.IsLocalPath(fileName) && sameBuild(fileName) is null)
+        if (FindOnThisMachine(fileName, sameBuild) is { } local)
         {
-            return new ModuleFile(fileName, ModuleFileSource.LocalFile);
+            return local;
         }
 
         if (SymbolKey.TryNormalizeFileName(fileName) is null)
@@ -141,13 +142,40 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         SymbolFetchResult result = Record(_runtimeInstallations.Any(root => DacLocator.IsRuntimeFile(fileName, root))
             ? store.Fetch(key, sameBuild, cancellationToken)
             : store.FetchCached(key, sameBuild, NotRuntimeFile));
-        return result switch
-        {
-            { Path: { } path, Status: SymbolFetchStatus.Downloaded } => new ModuleFile(path, ModuleFileSource.SymbolServer),
-            { Path: { } path } => new ModuleFile(path, ModuleFileSource.SymbolCache),
-            _ => null,
-        };
+        return FileOf(result);
     }
+
+    /// <summary>
+    /// Finds the PE file recorded at <paramref name="fileName"/> by its build as <see cref="FindImage"/> does, but asks no
+    /// symbol server and notes nothing: for telling whether a file is there before anything needs it.
+    /// </summary>
+    /// <param name="fileName">Path recorded in the dump, or a file name.</param>
+    /// <param name="build">The PE <c>TimeDateStamp</c> and <c>SizeOfImage</c>.</param>
+    public ModuleFile? FindKeptImage(string fileName, ModuleIdentity build)
+    {
+        SymbolFileCheck sameBuild = SymbolFileChecks.Module(ModuleFormat.PE, build: build);
+        return FindOnThisMachine(fileName, sameBuild)
+            ?? (SymbolKey.TryNormalizeFileName(fileName) is null
+                ? null
+                : FileOf(store.FetchCached(SymbolKey.ForPE(fileName, build.TimeStamp, build.ImageSize), sameBuild, NotRuntimeFile)));
+    }
+
+    /// <summary>
+    /// Finds the file recorded at <paramref name="fileName"/> that <paramref name="sameBuild"/> accepts at that path on
+    /// this machine, else in the program's folder. A path the dump records is opened only on this machine's own drives: a
+    /// network path from a dump must not make this machine connect anywhere.
+    /// </summary>
+    public ModuleFile? FindOnThisMachine(string fileName, SymbolFileCheck sameBuild) =>
+        DacLocator.IsLocalPath(fileName) && sameBuild(fileName) is null ? new ModuleFile(fileName, ModuleFileSource.LocalFile)
+        : program?.Find(fileName, sameBuild) is { } path ? new ModuleFile(path, ModuleFileSource.ProgramFolder)
+        : null;
+
+    private static ModuleFile? FileOf(SymbolFetchResult result) => result switch
+    {
+        { Path: { } path, Status: SymbolFetchStatus.Downloaded } => new ModuleFile(path, ModuleFileSource.SymbolServer),
+        { Path: { } path } => new ModuleFile(path, ModuleFileSource.SymbolCache),
+        _ => null,
+    };
 
     public string? FindPEImage(string fileName, SymbolProperties archivedUnder, ImmutableArray<byte> buildIdOrUUID, OSPlatform originalPlatform, bool checkProperties)
     {
@@ -225,6 +253,15 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
     // A module without debug symbols in the cache is the usual case, not worth a note in every report; a cached file
     // that cannot be used is.
     private SymbolFetchResult Quiet(SymbolFetchResult result) => result.Status == SymbolFetchStatus.Failed ? Record(result) : result;
+
+    /// <summary>Adds a note about a lookup made elsewhere.</summary>
+    public void Note(string note)
+    {
+        lock (_notesLock)
+        {
+            _notes.Add(note);
+        }
+    }
 
     private SymbolFetchResult Record(SymbolFetchResult result)
     {

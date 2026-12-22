@@ -10,6 +10,17 @@ and this project adheres to
 
 ### Added
 
+- `--program <folder>` in every command that opens a dump, which only `reproduce`
+  had: the folder with the program's files, such as its publish folder, for the
+  code a dump leaves to them. A dump read on a computer that did not write it now
+  gives the report of the one that did. The folder is searched with its
+  subfolders, and only files of the builds the dump records are used. MCP's
+  `open_dump` takes it as `programFolder`, and `mcp --program` sets it for every
+  dump. The desktop app names the files that are missing under the verdict and
+  offers to choose their folder.
+- `programFiles` in the JSON of every report about a dump, in `info` and in
+  `open_dump`'s result: how many of the program's assemblies there are, how many
+  can be read, and which files are missing or are another build.
 - Async calls that .NET 11 runs without a state machine (runtime async), as its
   own libraries and ASP.NET Core do. `async`, `list_async` and the desktop app
   list each suspended method by name inside its chain, so one chain runs from a

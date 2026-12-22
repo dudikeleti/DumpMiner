@@ -64,7 +64,7 @@ that of its `__TEXT` segment), `format` (`elf` or `mach-o`) and:
   `libSystem.Native.so`, `libhostfxr.so`, the `dotnet` host and others), such
   as `11.0.26.53018`. A heap dump often lacks the read-only page that holds it;
   for .NET's own files the version is then read from the file at `path` on this
-  machine when its build ID is the same. DumpMiner reads no version of other
+  machine, or in the program's folder, when its build ID is the same. DumpMiner reads no version of other
   libraries, which record it in forms of their own, if at all: theirs is null.
 
 ## Where the bytes come from
@@ -103,8 +103,10 @@ pages that the process never changed, because they can be read from the file.
 DumpMiner then looks for the same build (PE timestamp and image size), in order:
 
 1. The file at the path recorded in the dump, on this machine.
-2. The symbol cache.
-3. The symbol servers, only for files directly in a runtime version folder of a
+2. The folder with the program's files, when `--program` names one
+   ([A dump from another computer](dump-access.md#a-dump-from-another-computer)).
+3. The symbol cache.
+4. The symbol servers, only for files directly in a runtime version folder of a
    .NET installation recorded in the dump. The names of the application's own
    modules never leave the machine.
 
@@ -115,7 +117,8 @@ Heap dumps that the .NET runtime writes on Windows (`DOTNET_DbgMiniDumpType=2` o
 a crash, or a heap dump requested through its diagnostics port) do not hold the
 modules' headers, so no module can be rebuilt from them and every file comes from
 the list above. Extract the application's own modules from such a dump on the
-machine that wrote it, or take a full dump.
+machine that wrote it, or name the folder with the program's files, or take a full
+dump.
 
 `--offline`, `--symbol-server` and `--symbol-cache` work as for
 [opening dumps](dump-access.md).

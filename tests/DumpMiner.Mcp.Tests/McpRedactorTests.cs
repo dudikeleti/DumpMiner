@@ -243,6 +243,18 @@ public sealed class McpRedactorTests
     }
 
     [Theory]
+    [InlineData(false, "shop")]
+    [InlineData(true, "/home/jane/shop")]
+    public void The_program_folder_becomes_its_name(bool includePaths, string expected)
+    {
+        var redactor = new McpRedactor(includePaths, includeExceptionMessages: false);
+        ProgramFileNotFound[] notFound = [new("Shop.dll", OtherBuildInFolder: true)];
+        var dump = new DumpSummary("/dumps/crash.dmp", DumpOS.Linux, "X64", []) { ProgramFiles = new ProgramFiles("/home/jane/shop", 2, 1, notFound) };
+
+        Assert.Equal(new ProgramFiles(expected, 2, 1, notFound), redactor.Dump(dump).ProgramFiles);
+    }
+
+    [Theory]
     [InlineData(RuleOutcome.Failed, null, "System.NullReferenceException: Object at /home/jane/x", "System.NullReferenceException: (message withheld)")]
     [InlineData(RuleOutcome.Failed, OutcomeReason.HeapNotInDump, "System.NullReferenceException: Object at /home/jane/x", "System.NullReferenceException: (message withheld)")]
     [InlineData(RuleOutcome.Failed, OutcomeReason.EngineCrashed, "The analysis engine stopped while the check ran (exit code 139).", "The analysis engine stopped while the check ran (exit code 139).")]

@@ -1513,7 +1513,7 @@ internal sealed unsafe class DacProcess : IDisposable
         if (!_images.TryGetValue(module.ImageBase, out ImageFile? image))
         {
             image = module.Kind == ModuleKind.Elf
-                ? ElfImage.Open(module)
+                ? _files.FindElfImage(module.FileName, module.BuildId) is { } elf ? ElfImage.Open(elf.Path) : null
                 : _files.FindPEImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize, checkProperties: true) is { } path ? PEImage.Open(path) : null;
             _images[module.ImageBase] = image;
         }
@@ -1587,23 +1587,16 @@ internal sealed unsafe class DacProcess : IDisposable
     /// <summary>
     /// A 64-bit ELF shared library read as the loader maps it: each loadable segment at its address. Linux dumps leave out
     /// the runtime's read-only pages, which the library reads from in places, such as the names of the fields of
-    /// <c>System.Threading.Lock</c> that a .NET 11 sync block is read through. Only the file the dump names is read, and
-    /// only when its build ID is the one the dump records.
+    /// <c>System.Threading.Lock</c> that a .NET 11 sync block is read through.
     /// </summary>
     private sealed class ElfImage(SafeFileHandle file, (ulong Address, ulong Offset, ulong FileSize, ulong MemorySize)[] segments) : ImageFile(file)
     {
         private const uint LoadSegment = 1;
         private const int MaxSegments = 64;
 
-        public static ElfImage? Open(ModuleInfo module)
+        public static ElfImage? Open(string path)
         {
-            if (module.BuildId.IsDefaultOrEmpty || !File.Exists(module.FileName) ||
-                SymbolFileChecks.Module(ModuleFormat.Elf, build: new ModuleIdentity(Convert.ToHexString(module.BuildId.AsSpan()), 0, 0))(module.FileName) is not null)
-            {
-                return null;
-            }
-
-            SafeFileHandle file = File.OpenHandle(module.FileName);
+            SafeFileHandle file = File.OpenHandle(path);
             try
             {
                 Span<byte> header = stackalloc byte[64];

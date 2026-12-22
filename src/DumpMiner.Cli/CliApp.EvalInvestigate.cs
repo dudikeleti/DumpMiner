@@ -24,7 +24,8 @@ internal sealed partial class CliApp
         Option<bool> noVerifyOption,
         Option<Uri[]> symbolServerOption,
         Option<DirectoryInfo?> symbolCacheOption,
-        Option<bool> offlineOption)
+        Option<bool> offlineOption,
+        Option<DirectoryInfo?> programOption)
     {
         var corpus = new Argument<DirectoryInfo?>("corpus")
         {
@@ -89,6 +90,7 @@ internal sealed partial class CliApp
             symbolServerOption,
             symbolCacheOption,
             offlineOption,
+            programOption,
         };
         command.SetAction((parse, _) =>
         {
@@ -115,6 +117,7 @@ internal sealed partial class CliApp
                 SymbolServers = parse.GetValue(symbolServerOption) is { Length: > 0 } servers ? servers : null,
                 SymbolCache = parse.GetValue(symbolCacheOption)?.FullName,
                 Offline = parse.GetValue(offlineOption),
+                ProgramFolder = parse.GetValue(programOption)?.FullName,
             };
             return EvalInvestigateAsync(
                 folder,

@@ -431,6 +431,7 @@ public static class MarkdownMethodWriter
     {
         ModuleFileSource.Dump => "the dump",
         ModuleFileSource.LocalFile => "the module's file on this machine (the dump lacks it)",
+        ModuleFileSource.ProgramFolder => "the module's file in the program's folder (the dump lacks it)",
         ModuleFileSource.SymbolCache => "the symbol cache (the dump lacks it)",
         ModuleFileSource.SymbolServer => "a symbol server (the dump lacks it)",
         _ => "an unknown place",

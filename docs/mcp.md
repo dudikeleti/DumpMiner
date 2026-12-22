@@ -233,6 +233,7 @@ change them.
 | `--allow-reproduce` | Offer `reproduce_exception`, which runs the program's code from a dump again in a sandbox. Without it, no tool runs code from a dump. |
 | `--max-open-dumps <n>` | Most dumps open at once, from 1 to 64. Default: 4. When one more dump has opened, the server closes the one used least recently, preferring one that is not busy, and its handle then fails with `unknown-handle`. |
 | `--call-time-limit <seconds>` | Most time a tool call may work on a dump, from 1 to 86400. Default: 1800, as the command line and the desktop app have it. An analysis that runs longer returns the rules that finished and marks the others `cancelled` with `reasonCode` `time-limit`; when the rule that runs does not stop, the server ends the dump's engine 15 seconds after the limit and still returns that report. Any other call that runs longer fails with `time-limit`. |
+| `--program <folder>` | Folder with the program's files, for the code that a dump leaves to them, for every dump that `open_dump` opens without a `programFolder` of its own; see [A dump from another computer](dump-access.md#a-dump-from-another-computer). |
 | `--no-verify-dac-signature`, `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | How the runtime's data access component (DAC), which reads the dump, is found and checked; see [Opening dumps](dump-access.md). |
 
 There is no `--dac` option: a DAC is a native library that the engine loads, so an
@@ -242,7 +243,7 @@ agent must not be able to choose one.
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `open_dump` | `path` (absolute, on this machine) | A handle for the other tools, with the dump's OS, architecture and .NET runtimes ([schema](../schemas/1.2/mcp-opened-dump.schema.json)). The same path returns the same handle. |
+| `open_dump` | `path` (absolute, on this machine), `programFolder` (absolute, on this machine: the folder with the program's files, when `programFiles` names files not found) | A handle for the other tools, with the dump's OS, architecture and .NET runtimes, and whether the code of the program's own assemblies can be read, `programFiles` ([schema](../schemas/1.2/mcp-opened-dump.schema.json)). The same path returns the same handle, except with a `programFolder` the dump was not opened with, which opens it again under a new one. |
 | `analyze_dump` | `handle`, `rules` (IDs; all when left out), `maxCost` (`stacks` or `heap`, the default) | The verdict, the findings, their links and every rule's outcome, as in the [analysis report](analysis-report.md); the evidence is listed by ID, kind and title only ([schema](../schemas/1.2/mcp-analysis-overview.schema.json)). |
 | `get_finding` | `handle`, `findingId`, `maxFrames` | One finding with its rule, all the evidence it cites and its links ([schema](../schemas/1.2/mcp-finding-detail.schema.json)). |
 | `get_evidence` | `handle`, `evidenceIds` (up to 50), `maxFrames` | Evidence items by ID ([schema](../schemas/1.2/mcp-evidence-list.schema.json)). |
@@ -320,6 +321,7 @@ read a dump can download the runtime's DAC and module images that the dump lacks
 into the symbol cache, and `get_stack` the PDBs of the runtime's own modules; nothing else is written. `open_dump` refuses network paths
 such as `\\server\share\app.dmp`, because opening one sends the user's credentials
 to that server; on Windows it opens only drive paths, such as `C:\dumps\app.dmp`.
+The same holds for `programFolder`.
 
 Arguments are checked strictly: an unknown or misspelt argument is an error, never
 ignored. Each tool's input schema gives every number's `minimum` and `maximum`,

@@ -35,6 +35,12 @@ without claiming more than the evidence shows.
    a runtime in `dump.runtimes` has an `errorCode`, such as `dac-not-found` or
    `dump-truncated`, it could not be opened and its rules will not run: tell the
    user, with its `error` and `dacNotes` (where DumpMiner looked for the DAC).
+   If `dump.programFiles.notFound` names files, neither the dump nor this machine
+   has their code, as when another machine wrote the dump: rules that read code
+   check less, and the code tools cannot show it. Ask the user for the folder with
+   the program's files, its publish folder for example, and call `open_dump` again
+   with it as `programFolder`; go on without it if they have none. A file with
+   `otherBuildInFolder` is there, but not the build that ran.
 2. `analyze_dump(handle)`. Read `status` and `verdict` first.
 3. For each finding in `verdict.findingIds`, call `get_finding` and read its
    evidence before explaining it. Follow `links` to see which finding causes which.

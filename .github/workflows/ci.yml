@@ -352,7 +352,8 @@ jobs:
             "$python" ../../../scripts/measure-launch.py ./dumpminer-desktop "$DUMP" --budgets ../../../scripts/launch-budgets.json
           fi
 
-  # Each corpus job builds and generates the corpus itself: the corpus is several GB, too large to pass between jobs.
+  # Each corpus job builds and generates the corpus itself, which takes about as long as fetching one would. The two jobs
+  # that must read the very same dumps on different computers pass them through the cache.
   # The corpus tests are split in two jobs, the dumps' own tests and the tests of the tools and the desktop host, so that
   # neither waits for the other.
   corpus-tests:
@@ -777,6 +778,99 @@ jobs:
           if ($missing.errorCode -ne 'dac-unavailable-offline') { throw 'An offline miss was not reported.' }
           exit 0
 
+  # A dump is mostly read on a computer that did not write it. One job writes the corpus and reports on it where the
+  # program that was dumped still is; another gets the dumps and a copy of the program's files, and its reports must hold
+  # the same values. The cache carries the dumps between them because a dump can hold what is private to the runner, and
+  # an artifact of a public repository is public.
+  corpus-writer:
+    name: Corpus for another computer (ubuntu-latest)
+    needs: changes
+    if: needs.changes.outputs.corpus == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      # Named by the attempt that wrote it: a rerun of the reader alone still finds the cache of the attempt before.
+      key: ${{ steps.key.outputs.key }}
+
+    steps:
+      - *checkout
+
+      - *setup-dotnet
+
+      - &build-reader
+        name: Build the command-line tool
+        run: |
+          dotnet restore --locked-mode src/DumpMiner.Cli
+          dotnet build --no-restore --configuration Release src/DumpMiner.Cli
+
+      - name: Build the corpus tool
+        run: |
+          dotnet restore --locked-mode corpus/DumpMiner.Corpus
+          dotnet build --no-restore --configuration Release corpus/DumpMiner.Corpus
+
+      - *generate-corpus
+
+      - *allow-sandbox
+
+      - name: Read the dumps where they were written
+        run: |
+          mkdir other-computer
+          find "$RUNNER_TEMP/corpus" -name dump.mini.dmp -delete
+          mv "$RUNNER_TEMP/corpus" other-computer/corpus
+          cp -r corpus/DumpMiner.Corpus/bin/Release other-computer/program
+          python3 .github/scripts/other_computer.py read "$DUMPMINER_CLI" other-computer/corpus other-computer/writer
+
+      - name: Name the cache
+        id: key
+        run: echo "key=other-computer-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the dumps, the program and the reports for the other computer
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: other-computer
+          key: ${{ steps.key.outputs.key }}
+          enableCrossOsArchive: true
+
+  corpus-reader:
+    name: Corpus on another computer (${{ matrix.os }})
+    needs: [changes, corpus-writer]
+    if: needs.changes.outputs.corpus == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+
+    steps:
+      - *checkout
+
+      - *setup-dotnet
+
+      - *build-reader
+
+      - *allow-sandbox
+
+      - name: Get the dumps, the program and the reports of the computer that wrote them
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: other-computer
+          key: ${{ needs.corpus-writer.outputs.key }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Read the dumps with the program's files at hand
+        shell: bash
+        run: python .github/scripts/other_computer.py read "$DUMPMINER_CLI" other-computer/corpus other-computer/reader --program other-computer/program
+
+      - name: Compare with the reports of the computer that wrote the dumps
+        shell: bash
+        run: |
+          python .github/scripts/other_computer.py compare other-computer/writer other-computer/reader > comparison.txt || code=$?
+          cat comparison.txt
+          sed '/^$/,$d' comparison.txt >> "$GITHUB_STEP_SUMMARY"
+          exit "${code:-0}"
+
   # The .NET tool as nuget.org serves it: the package that lists the systems and the Linux one, installed with the
   # oldest SDK that installs a tool built for one system, .NET 10, and started as an MCP client starts it. The release
   # workflow does the same on every system, with the packages it publishes.
@@ -858,7 +952,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: ${{ !cancelled() && needs.changes.result != 'skipped' }}
-    needs: [changes, build, desktop-page, desktop-app, corpus-tests, corpus-tool-tests, corpus-mcp-tests, desktop-page-corpus, corpus-runs, tool]
+    needs: [changes, build, desktop-page, desktop-app, corpus-tests, corpus-tool-tests, corpus-mcp-tests, desktop-page-corpus, corpus-runs, corpus-writer, corpus-reader, tool]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -892,5 +986,7 @@ jobs:
           check corpus-tool-tests "$CORPUS"
           check corpus-mcp-tests "$CORPUS"
           check corpus-runs "$CORPUS"
+          check corpus-writer "$CORPUS"
+          check corpus-reader "$CORPUS"
           check tool "$TOOL"
           exit "$failed"

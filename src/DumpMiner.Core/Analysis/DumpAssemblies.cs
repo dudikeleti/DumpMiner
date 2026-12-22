@@ -15,8 +15,8 @@ namespace DumpMiner.Analysis;
 /// <summary>
 /// The assemblies a decompiled module references, as the dump's runtime loaded them: each rebuilt from the dump, or the
 /// same build of its file found outside it. A reference the process never loaded is taken from where the process would
-/// have loaded it, when that is on this machine: the folder of the decompiled module's own file, or the runtime's folder
-/// when this machine has the same build of the runtime.
+/// have loaded it, when that is on this machine: the folder of the decompiled module's own file, also inside the program's
+/// folder, or the runtime's folder when this machine has the same build of the runtime.
 /// </summary>
 /// <remarks>
 /// Also tells the project writer which references the runtime's shared framework supplies, so a project names them
@@ -44,7 +44,7 @@ internal sealed partial class DumpAssemblies : AssemblyReferenceClassifier, IAss
     {
         _session = session;
         _referenceFolder = referenceFolder;
-        if (moduleFile is { Source: ModuleFileSource.LocalFile } && Path.GetDirectoryName(moduleFile.Path) is { } moduleFolder)
+        if (moduleFile is { Source: ModuleFileSource.LocalFile or ModuleFileSource.ProgramFolder } && Path.GetDirectoryName(moduleFile.Path) is { } moduleFolder)
         {
             _folders.Add(moduleFolder);
         }
@@ -58,7 +58,7 @@ internal sealed partial class DumpAssemblies : AssemblyReferenceClassifier, IAss
         }
 
         // The same build of the runtime's core library on this machine, at the path the process used, means the same runtime folder.
-        if (new ModuleSources(session, runtime.BaseClassLibrary).File() is { Source: ModuleFileSource.LocalFile } coreLibrary
+        if (new ModuleSources(session, runtime.BaseClassLibrary).File() is { Source: ModuleFileSource.LocalFile or ModuleFileSource.ProgramFolder } coreLibrary
             && Path.GetDirectoryName(coreLibrary.Path) is { } runtimeFolder)
         {
             _runtimeFolder = runtimeFolder;

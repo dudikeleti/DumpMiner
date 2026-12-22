@@ -114,9 +114,7 @@ internal static class PeImageRebuilder
             (pagesTotal, pagesMissing) = ReadZeroFilled(read, imageBase, file.AsSpan(0, pe.SizeOfHeaders));
             foreach (SectionHeader section in headers.SectionHeaders.Where(s => s.SizeOfRawData > 0))
             {
-                // Only what the section occupies in memory; the rest of its raw data is file padding.
-                int length = section.VirtualSize == 0 ? section.SizeOfRawData : Math.Min(section.SizeOfRawData, section.VirtualSize);
-                var (total, absent) = ReadZeroFilled(read, imageBase + (uint)section.VirtualAddress, file.AsSpan(section.PointerToRawData, length));
+                var (total, absent) = ReadZeroFilled(read, imageBase + (uint)section.VirtualAddress, file.AsSpan(section.PointerToRawData, LoadedLength(section)));
                 pagesTotal += total;
                 pagesMissing += absent;
             }
@@ -125,6 +123,47 @@ internal static class PeImageRebuilder
         }
 
         return new RebuiltImage(file, used, pagesTotal, pagesMissing, headers.CoffHeader.TimeDateStamp, pe.SizeOfImage, SignatureOmitted: signedSize > fileSize, HasNativeCode(read, imageBase, used, headers, firstPage));
+    }
+
+    /// <summary>
+    /// Whether memory holds the whole image at <paramref name="imageBase"/>, so that <see cref="Rebuild"/> would miss no
+    /// page of it: tells by the end of each page, without reading the image. False too when it has no valid headers.
+    /// </summary>
+    /// <param name="read">Reads process memory.</param>
+    /// <param name="imageBase">Address of the image's DOS header.</param>
+    /// <param name="layout">The layout when the runtime knows it; otherwise it is detected.</param>
+    public static bool IsWhole(ReadMemory read, ulong imageBase, ImageLayout? layout = null)
+    {
+        PEHeaders headers;
+        ImageLayout used;
+        try
+        {
+            (headers, used) = ReadHeaders(read, imageBase, layout);
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+
+        return Holds(0, headers.PEHeader!.SizeOfHeaders) && headers.SectionHeaders.Where(static s => s.SizeOfRawData > 0).All(s => used == ImageLayout.Flat
+            ? Holds(s.PointerToRawData, s.SizeOfRawData)
+            : Holds(s.VirtualAddress, LoadedLength(s)));
+
+        bool Holds(int start, int length)
+        {
+            Span<byte> last = stackalloc byte[1];
+            ulong end = imageBase + (uint)start + (uint)length;
+            for (ulong current = imageBase + (uint)start; current < end; current = Math.Min(end, (current / PageSize * PageSize) + PageSize))
+            {
+                ulong pageEnd = Math.Min(end, (current / PageSize * PageSize) + PageSize);
+                if (read(pageEnd - 1, last) != 1)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
     }
 
     /// <summary>The headers of the PE image at <paramref name="imageBase"/> and its layout, as <see cref="Rebuild"/> reads them.</summary>
@@ -460,6 +499,10 @@ internal static class PeImageRebuilder
         Span<byte> signature = stackalloc byte[4];
         return read(address, signature) == 4 && BinaryPrimitives.ReadUInt32LittleEndian(signature) == MetadataSignature;
     }
+
+    // Only what the section occupies in memory; the rest of its raw data is file padding.
+    private static int LoadedLength(SectionHeader section) =>
+        section.VirtualSize == 0 ? section.SizeOfRawData : Math.Min(section.SizeOfRawData, section.VirtualSize);
 
     /// <summary>Fills <paramref name="data"/> page by page; missing pages stay zero.</summary>
     private static (int PagesTotal, int PagesMissing) ReadZeroFilled(ReadMemory read, ulong address, Span<byte> data)

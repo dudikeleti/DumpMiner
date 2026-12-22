@@ -33,7 +33,8 @@
     ],
     "symbolNotes": [],
     "capturedAt": null,
-    "entryAssembly": "Shop"
+    "entryAssembly": "Shop",
+    "programFiles": null
   },
   "status": "complete",
   "reasonCode": null,
