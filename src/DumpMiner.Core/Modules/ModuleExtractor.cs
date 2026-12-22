@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection.PortableExecutable;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
@@ -243,7 +244,10 @@ public sealed partial class ModuleExtractor
 
             try
             {
-                return ModuleImageReader.FromFile(file.Path, file.Source, module.ImageBase, [lacks, .. notes]);
+                ModuleImageInfo found = ModuleImageReader.FromFile(file.Path, file.Source, module.ImageBase, [lacks, .. notes]);
+                return OtherCopy(image.Headers?.CheckSum, found.Headers?.CheckSum) is { } other
+                    ? found with { Headers = image.Headers, Signature = image.Signature, Notes = [.. found.Notes, $"{file.Path} {other} The headers and the signature here are those of the dump."] }
+                    : found;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -252,6 +256,33 @@ public sealed partial class ModuleExtractor
         }
 
         return image with { Notes = [.. notes, .. image.Notes] };
+    }
+
+    /// <summary>
+    /// Says that a file of the same build is not the very file the process loaded, by the <c>CheckSum</c> of their
+    /// headers; <see langword="null"/> when it can be. The copies of an assembly in Microsoft's installers, packages and
+    /// symbol server can each have a signature of their own, which the sum covers.
+    /// </summary>
+    private static string? OtherCopy(string? process, string? file) => process is not null && file is not null && process != file
+        ? $"has the same build but is not the very file the process loaded: its header's CheckSum is {file}, not {process}."
+        : null;
+
+    private static string? CheckSum(string path)
+    {
+        using FileStream file = File.OpenRead(path);
+        return CheckSum(file);
+    }
+
+    private static string? CheckSum(Stream file)
+    {
+        try
+        {
+            return new PEHeaders(file).PEHeader is { CheckSum: var sum } ? ModuleImageReader.Hex32(sum) : null;
+        }
+        catch (BadImageFormatException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Words of a list: "a", "a and b", "a, b and c".</summary>
@@ -335,7 +366,7 @@ public sealed partial class ModuleExtractor
         {
             notes.Add(file.OtherSystem is { } system
                 ? $"Used {file.Path}, which is the same build for {system}: its metadata and IL are those of the process, its native code is not."
-                : $"Used {file.Path}, which has the same build.");
+                : $"Used {file.Path}, which {(image is null ? null : OtherCopy(CheckSum(new MemoryStream(image.File)), CheckSum(copied))) ?? "has the same build."}");
             return Remember(module, timeStamp, imageSize, Written(module, copied, file.Source, missing: 0, notes));
         }
 

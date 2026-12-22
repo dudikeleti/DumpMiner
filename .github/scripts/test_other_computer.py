@@ -20,7 +20,15 @@ REPORT = {
         "runtimes": [{"version": "11.0.0", "dac": {"path": "/usr/share/dotnet/libmscordaccore.so", "source": "local"}}],
     },
     "modules": [{"name": "App.dll", "source": "local-file", "note": "Its code is in a file on this machine."}],
-    "images": [{"name": "App.dll", "sourcePath": "/srv/app/App.dll", "notes": ["The dump lacks the metadata.", "Found app.dll/12/app.dll in the symbol cache."]}],
+    "images": [
+        {
+            "name": "App.dll",
+            "sourcePath": "/srv/app/App.dll",
+            "headers": {"checkSum": "0x00000001"},
+            "signature": {"tableSize": 100, "held": True, "certificateType": "PKCS_SIGNED_DATA"},
+            "notes": ["The dump lacks the metadata.", "Found app.dll/12/app.dll in the symbol cache."],
+        }
+    ],
     "rules": [{"ruleId": "DM0001", "durationMs": 12}],
     "timing": {"totalMs": 300},
 }
@@ -52,6 +60,17 @@ class ComparableTests(unittest.TestCase):
         self.assertTrue(self.same(lambda report: report["modules"][0].update(source="program-folder", note="Its code is in a file in the program's folder.")))
         self.assertTrue(self.same(lambda report: report["images"][0].update(sourcePath="C:\\cache\\app.dll")))
         self.assertTrue(self.same(lambda report: report["images"][0]["notes"].append("Downloaded app.dll/12/app.dll from symbols.example.")))
+
+    def test_another_copy_of_the_same_build_does_not_count_when_what_it_differs_in_is_the_dumps(self):
+        note = "C:\\cache\\app.dll has the same build but is not the very file the process loaded: its header's CheckSum is 0x2, not 0x1."
+
+        def other_copy(report: dict) -> None:
+            report["images"][0]["notes"].append(note)
+            report["images"][0]["signature"] = {"tableSize": 100, "held": False}
+
+        self.assertTrue(self.same(other_copy))
+        self.assertFalse(self.same(lambda report: report["images"][0]["headers"].update(checkSum="0x00000002")))
+        self.assertFalse(self.same(lambda report: report["images"][0]["signature"].update(tableSize=108)))
 
     def test_what_the_dump_holds_counts(self):
         for name, change in {

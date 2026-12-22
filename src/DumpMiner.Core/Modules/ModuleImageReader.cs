@@ -673,7 +673,7 @@ internal static class ModuleImageReader
 
     private static string Hex16(ushort value) => string.Create(CultureInfo.InvariantCulture, $"0x{value:x4}");
 
-    private static string Hex32(uint value) => string.Create(CultureInfo.InvariantCulture, $"0x{value:x8}");
+    internal static string Hex32(uint value) => string.Create(CultureInfo.InvariantCulture, $"0x{value:x8}");
 
     private static readonly Dictionary<ushort, string> MachineNames = new()
     {

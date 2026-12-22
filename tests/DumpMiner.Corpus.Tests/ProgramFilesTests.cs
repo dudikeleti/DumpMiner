@@ -1,11 +1,14 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers.Binary;
+using System.Reflection.PortableExecutable;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Modules;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -77,6 +80,53 @@ public sealed class ProgramFilesTests
         finally
         {
             Directory.Delete(other, recursive: true);
+        }
+    }
+
+    // Copies of one build differ in their signature, and so in the CheckSum that covers it.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Another_copy_of_the_same_build_is_said_to_be_one_and_gives_no_headers_the_process_did_not_have(string id)
+    {
+        const int CheckSumInHeader = 64;
+        var corpusCase = CorpusCase.Load(id);
+        string application = corpusCase.IsNetFramework ? "DumpMiner.Corpus.exe" : "DumpMiner.Corpus.dll";
+        using var moved = new MovedDump(corpusCase.DumpPath);
+        string folder = Directory.CreateTempSubdirectory("dumpminer-copy-").FullName;
+        try
+        {
+            byte[] copy = File.ReadAllBytes(Path.Combine(ProgramFolder(corpusCase), application));
+            PEHeaders headers = new(new MemoryStream(copy));
+            uint checkSum = headers.PEHeader!.CheckSum;
+            BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(headers.PEHeaderStartOffset + CheckSumInHeader), checkSum + 1);
+            File.WriteAllBytes(Path.Combine(folder, application), copy);
+            string sums = $"its header's CheckSum is 0x{checkSum + 1:x8}, not 0x{checkSum:x8}.";
+
+            (ModuleImageInfo without, _) = ReadApplication(null);
+            (ModuleImageInfo with, ModuleExtraction extraction) = ReadApplication(folder);
+
+            Assert.Empty(with.Missing);
+            Assert.Equal(ModuleFileSource.ProgramFolder, extraction.Source);
+            bool read = without.Missing.Count > 0;
+            Assert.Equal(read ? ModuleFileSource.ProgramFolder : ModuleFileSource.Dump, with.Source);
+
+            // A heap dump the runtime writes on Windows has no headers to compare with the file's.
+            bool compared = without.Headers is not null;
+            Assert.Equal($"0x{(compared ? checkSum : checkSum + 1):x8}", with.Headers!.CheckSum);
+            Assert.Equal(read && compared, with.Notes.Any(n => n.Contains(sums, StringComparison.Ordinal)));
+            Assert.Equal(compared, extraction.Notes.Any(n => n.Contains(sums, StringComparison.Ordinal)));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        (ModuleImageInfo Image, ModuleExtraction Extraction) ReadApplication(string? programFolder)
+        {
+            using var session = DumpSession.Open(moved.Path, corpusCase.OpenOptions with { ProgramFolder = programFolder }, TestContext.Current.CancellationToken);
+            var extractor = new ModuleExtractor(session);
+            DumpModule module = extractor.Modules.First(m => m.Name == application);
+            return (extractor.ReadImage(module), extractor.Extract(module, Path.Combine(folder, "extracted")));
         }
     }
 

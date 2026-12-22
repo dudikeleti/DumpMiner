@@ -104,11 +104,12 @@ Every command that opens a dump takes the same options for it.
 | `--no-verify-dac-signature` | On Windows, skip the DAC signature check (for DACs from a trusted source). |
 
 The default cache is `DumpMiner/symbols` under the user's local application data
-folder. On Linux and macOS DumpMiner creates its cache folders so that only the
-user can write to them, because a DAC is code that DumpMiner loads. It refuses a
-cached file when every user can write to it or to a folder of the cache, but it
-does not check who owns them: give `--symbol-cache` only a folder that no
-untrusted account can write to.
+folder. Several DumpMiner processes can share a cache: one downloads a file while
+the others wait for it, by a lock in the cache's `.locks` folder. On Linux and
+macOS DumpMiner creates its cache folders so that only the user can write to them,
+because a DAC is code that DumpMiner loads. It refuses a cached file when every
+user can write to it or to a folder of the cache, but it does not check who owns
+them: give `--symbol-cache` only a folder that no untrusted account can write to.
 
 The same cache serves module images that a dump lacks, which the runtime reader
 needs for metadata in heap and mini dumps. Only files directly in a runtime

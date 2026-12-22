@@ -142,7 +142,8 @@ def read(tool: str, corpus: pathlib.Path, reports: pathlib.Path, program: str | 
     return 0
 
 
-# Where and when the tool ran, and where it found a file whose build the dump records.
+# Where and when the tool ran, where it found a file whose build the dump records, and what only the file itself holds:
+# a loaded image has no signature, and another copy of the same build can have one of its own.
 PLACE_AND_TIME = re.compile(
     r"""
       ^\.(tool|timing)\.
@@ -150,6 +151,7 @@ PLACE_AND_TIME = re.compile(
     | ^\.dump\.(path|programFiles\.folder)$
     | \.(dac\.(path|source|verification)|dacNotes|symbolNotes)(\.|\[|$)
     | ^\.sandbox\.kind$
+    | ^\.images\[\d+\]\.signature\.(held|certificateType)$
     """,
     re.VERBOSE,
 )
@@ -157,8 +159,8 @@ PLACE_AND_TIME = re.compile(
 # The copy of a file that each computer read, of which the name counts.
 COPY = re.compile(r"\.(readOnThisMachine\[\d+\]\.path|images\[\d+\]\.sourcePath|program\[\d+\]\.path)$")
 
-# How a file that both computers read was looked for.
-LOOKUP_NOTES = ("Downloaded ", "Found ")
+# How a file that both computers read was looked for, and that it is another copy of the build than the process's.
+LOOKUP_NOTES = re.compile(r"^(Downloaded|Found) | has the same build but is not the very file the process loaded: ")
 
 # What a report says of assemblies that the process never loaded.
 NEVER_LOADED = "readOnThisMachine"
@@ -188,7 +190,7 @@ def comparable(document: object) -> dict[str, object]:
 def without_lookups(report: object) -> object:
     if not isinstance(report, dict) or not isinstance(report.get("images"), list):
         return report
-    return {**report, "images": [{**image, "notes": [note for note in image["notes"] if not note.startswith(LOOKUP_NOTES)]} for image in report["images"]]}
+    return {**report, "images": [{**image, "notes": [note for note in image["notes"] if not LOOKUP_NOTES.search(note)]} for image in report["images"]]}
 
 
 def without_place(path: str, value: object) -> object:
