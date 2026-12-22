@@ -93,6 +93,30 @@ public sealed class SymbolStoreFileLocatorTests : IDisposable
     }
 
     [Fact]
+    public void A_runtime_module_asked_for_by_name_alone_is_fetched_when_the_dump_records_that_build_in_a_runtime_folder()
+    {
+        var key = SymbolKey.ForPE("Missing.dll", _identity.TimeStamp, _identity.ImageSize);
+        _server.Serve(new Uri(Server, key.RelativePath), File.ReadAllBytes(_assembly));
+
+        Assert.Equal(
+            _store.CachePath(key),
+            Locator(modules: [new RecordedModule(FrameworkModule, _identity)]).FindPEImage("Missing.dll", _identity.TimeStamp, _identity.ImageSize, checkProperties: true));
+    }
+
+    [Fact]
+    public void A_name_the_dump_records_in_the_apps_folder_or_as_another_build_is_not_requested()
+    {
+        SymbolStoreFileLocator locator = Locator(modules:
+        [
+            new RecordedModule(FrameworkModule, _identity with { TimeStamp = _identity.TimeStamp + 1 }),
+            new RecordedModule("/srv/app/Missing.dll", _identity),
+        ]);
+
+        Assert.Null(locator.FindPEImage("Missing.dll", _identity.TimeStamp, _identity.ImageSize, checkProperties: true));
+        Assert.Empty(_server.Requests);
+    }
+
+    [Fact]
     public void A_library_archived_under_the_runtime_is_fetched_by_its_coreclr_key()
     {
         var key = SymbolKey.ForElf("libmscordaccore.so", [0xAB], ofRuntime: true);
@@ -163,10 +187,19 @@ public sealed class SymbolStoreFileLocatorTests : IDisposable
         Assert.Empty(locator.Notes);
     }
 
-    private SymbolStoreFileLocator Locator(string? programFolder = null)
+    private SymbolStoreFileLocator Locator(string? programFolder = null, IEnumerable<ModuleInfo>? modules = null)
     {
         var locator = new SymbolStoreFileLocator(_store, TestContext.Current.CancellationToken, programFolder is null ? null : new ProgramFolder(programFolder));
-        locator.AllowServerLookupsUnder([Installation]);
+        locator.AllowServerLookupsUnder([Installation], modules ?? []);
         return locator;
+    }
+
+    private sealed class RecordedModule(string path, ModuleIdentity build) : ModuleInfo(0x7f00_0000_0000, path)
+    {
+        public override ModuleKind Kind => ModuleKind.PortableExecutable;
+
+        public override int IndexTimeStamp => build.TimeStamp;
+
+        public override int IndexFileSize => build.ImageSize;
     }
 }

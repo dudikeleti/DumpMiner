@@ -21,9 +21,31 @@ Downloaded files are verified before they enter the cache and every time they ar
 used; see [ADR 0013](adr/0013-download-dacs-into-a-verified-cache.md).
 
 The DAC must also be built for this machine's operating system and for the
-architecture DumpMiner runs as, so a dump is opened on the operating system it was
-taken on, by a DumpMiner of the dumped process's architecture unless a symbol
-server publishes a DAC that reads it from another one.
+architecture DumpMiner runs as. A dump of a process of another architecture, or of
+another operating system, opens when a symbol server publishes a DAC that runs here
+and reads it.
+
+## Linux dumps on Windows
+
+Microsoft builds a DAC that runs on Windows for the .NET it builds for Linux, and
+publishes it on its symbol server under the Linux runtime's build ID. So a Linux
+dump opens on Windows as a Windows one does, with nothing to install or choose: the
+DAC, the runtime's own libraries and its assemblies are downloaded once and kept in
+the cache. The reports are the ones DumpMiner on Linux gives, and the tests hold
+them to that, field by field.
+
+- The program's assemblies come from `--program`, as on any computer that did not
+  write the dump ([below](#a-dump-from-another-computer)).
+- Functions of the system's own libraries, such as `libc.so.6`, have names when the
+  folder holds a copy of the file, from the image or the machine the process ran
+  on. Without it a frame shows the library and the offset in it.
+- A .NET that somebody else built, such as the one in a Linux distribution's own
+  packages, has no such DAC. Its dumps open on Linux only, and the error is
+  `cross-platform`.
+- Offline, the first open needs the files in the cache; the error names them.
+
+Nobody publishes a DAC that runs on Linux or macOS and reads another system's
+dumps, so there a dump opens on the system it was taken on.
 
 ## A dump from another computer
 
@@ -151,7 +173,7 @@ has `error` (a message) and `errorCode`:
 
 | errorCode | Meaning | What to do |
 |---|---|---|
-| `cross-platform` | The dump comes from another operating system. | Open it on that OS, for example in a container or VM. |
+| `cross-platform` | The dump comes from another operating system, and no DAC that runs on this one reads it. On Windows, a Linux dump whose .NET Microsoft did not build. | Open it on that OS, for example in a container or VM. |
 | `cross-architecture` | The dumped process has another architecture, and no DAC that runs in this process and reads it was found. | DumpMiner is published for x64 on Windows and Linux and for Arm64 on macOS. For a dump of another architecture, such as a 32-bit (x86) process, use dotnet-dump for that architecture, or a debugger of that architecture with SOS. |
 | `dac-not-found` | No DAC for this build on this machine, and the symbol servers that were asked do not have it. | Pass it with `--dac`, or add the server that has it with `--symbol-server`. |
 | `runtime-not-identified` | The dump records neither a build identity that a runtime on this machine matches nor a key to ask the symbol servers for the DAC, so they were not asked. A damaged dump is the usual cause. | Pass the DAC of the same .NET build with `--dac`. |

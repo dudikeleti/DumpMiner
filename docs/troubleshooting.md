@@ -17,7 +17,7 @@ The app and `dumpminer info <dump>` say why, with an error code that
 
 | What you see | Why | What to do |
 |---|---|---|
-| `cross-platform` | The dump was taken on another operating system. The runtime's DAC runs only on the system it was built for. | Open the dump on that system, for example in a container or virtual machine. |
+| `cross-platform` | The dump was taken on another operating system, and no DAC that runs on this one reads it. Microsoft publishes one for [Linux dumps on Windows](dump-access.md#linux-dumps-on-windows), and only for the .NET it builds itself. | Open the dump on the system it was taken on, for example in a container or virtual machine. |
 | `cross-architecture` | The dumped process had another architecture than DumpMiner: the installers are x64 builds, and arm64 on macOS. | Open it with a DumpMiner built for that architecture. |
 | `dac-fetch-failed`, `dac-unavailable-offline` | The DAC for the dump's runtime is not on this machine, and it could not be downloaded. | See the next section. |
 | `dump-unreadable`, `engine-crashed` | The file is not a dump, or it is damaged or truncated, as a dump copied before it was fully written is. | Take or copy the dump again. |
