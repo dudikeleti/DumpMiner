@@ -33,6 +33,7 @@ internal static class SampleReport
             [new RuntimeSummary(RuntimeKind.Core, "11.0.0", "11.0.26.53018", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so", new DacCandidate("/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so", DacSource.RuntimeDirectory, DacVerification.BuildIdentity), [], 12, 1_048_576, 1, true, false, null, null)])
         {
             EntryAssembly = "Shop",
+            ProgramFiles = new ProgramFiles("/srv/shop", Modules: 3, Readable: 1, [new("Shop.Ledger.dll", OtherBuildInFolder: true), new("Shop.Mail.dll", OtherBuildInFolder: false)]),
         },
         Status = AnalysisStatus.Partial,
         Verdict = new Verdict { Kind = VerdictKind.Diagnosed, Text = "Threads 4 and 5 are deadlocked on two Shop.Account locks.", FindingIds = ["F1"] },

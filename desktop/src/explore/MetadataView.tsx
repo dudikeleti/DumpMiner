@@ -77,6 +77,7 @@ const SOURCE: Readonly<Record<NonNullable<MetadataReport['source']>, string>> = 
     'local-file': "the module's file on this machine, the same build",
     'symbol-cache': "the module's file in the symbol cache, the same build",
     'symbol-server': "the module's file from a symbol server, the same build",
+    'program-folder': "the module's file in the program's folder, the same build",
 };
 
 /** Where the metadata was read from and what the reading left out, then the view's own content. */

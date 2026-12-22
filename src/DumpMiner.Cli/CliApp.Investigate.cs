@@ -17,7 +17,7 @@ namespace DumpMiner.Cli;
 /// </summary>
 internal sealed partial class CliApp
 {
-    private FormattedCommand CreateInvestigate(Argument<FileInfo> dump, Option<bool> noVerifyOption, Option<Uri[]> symbolServerOption, Option<DirectoryInfo?> symbolCacheOption, Option<bool> offlineOption)
+    private FormattedCommand CreateInvestigate(Argument<FileInfo> dump, Option<bool> noVerifyOption, Option<Uri[]> symbolServerOption, Option<DirectoryInfo?> symbolCacheOption, Option<bool> offlineOption, Option<DirectoryInfo?> programOption)
     {
         var question = new Option<string?>("--question", "-q")
         {
@@ -108,6 +108,7 @@ internal sealed partial class CliApp
             symbolServerOption,
             symbolCacheOption,
             offlineOption,
+            programOption,
         };
         command.Validators.Add(result =>
         {
@@ -140,6 +141,7 @@ internal sealed partial class CliApp
                 SymbolServers = parse.GetValue(symbolServerOption) is { Length: > 0 } servers ? servers : null,
                 SymbolCache = parse.GetValue(symbolCacheOption)?.FullName,
                 Offline = parse.GetValue(offlineOption),
+                ProgramFolder = parse.GetValue(programOption)?.FullName,
             };
             return InvestigateAsync(
                 parse.GetRequiredValue(dump),

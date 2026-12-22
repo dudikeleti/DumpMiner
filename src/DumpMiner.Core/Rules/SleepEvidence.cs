@@ -48,6 +48,7 @@ internal static class SleepEvidence
     public static string Where(ModuleFileSource source) => source switch
     {
         ModuleFileSource.LocalFile => "on this machine",
+        ModuleFileSource.ProgramFolder => "in the program's folder",
         ModuleFileSource.SymbolCache => "in the symbol cache",
         ModuleFileSource.SymbolServer => "from a symbol server",
         _ => "outside the dump",

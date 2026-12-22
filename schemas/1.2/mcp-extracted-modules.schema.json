@@ -128,6 +128,10 @@
                 "description": "Downloaded from a symbol server, with the same build."
               },
               {
+                "const": "program-folder",
+                "description": "The folder the user gave with the program's files, with the same build."
+              },
+              {
                 "type": "null"
               }
             ],

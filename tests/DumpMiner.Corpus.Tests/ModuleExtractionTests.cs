@@ -39,6 +39,8 @@ public sealed class ModuleExtractionTests : IDisposable
         var options = new DumpOpenOptions { Symbols = new SymbolStoreOptions { Offline = true, CacheDirectory = _cache } };
         using var session = DumpSession.Open(corpusCase.DumpPath, options, TestContext.Current.CancellationToken);
         Assert.NotNull(session.Runtime);
+        ProgramFiles files = Assert.IsType<ProgramFiles>(session.Summary.ProgramFiles);
+        Assert.True(files.Modules > 0 && files.Readable == files.Modules, $"Not found: {string.Join(", ", files.NotFound)}");
         var extractor = new ModuleExtractor(session);
 
         // On .NET Framework the scenarios run in an executable, not a library.

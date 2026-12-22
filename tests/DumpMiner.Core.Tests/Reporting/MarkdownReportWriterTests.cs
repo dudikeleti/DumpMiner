@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using DumpMiner.Reporting;
 using DumpMiner.Tests.Analysis;
 
@@ -36,6 +37,15 @@ public sealed class MarkdownReportWriterTests
         Assert.DoesNotContain("- Written:", linux, StringComparison.Ordinal);
         Assert.Contains("- Written: 2026-12-11 05:12:30 UTC", windows, StringComparison.Ordinal);
         Assert.DoesNotContain("- App:", neither, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Says_whether_the_programs_code_can_be_read()
+    {
+        var report = SampleReport.Create();
+
+        Assert.Contains("- Program files: neither the dump nor /srv/shop has the code of 2 of the program's 3 assemblies: Shop.Ledger.dll (the folder holds another build), Shop.Mail.dll", Write(report), StringComparison.Ordinal);
+        Assert.DoesNotContain("- Program files:", Write(report with { Dump = report.Dump with { ProgramFiles = new ProgramFiles(null, 3, 3, []) } }), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,0 +1,251 @@
+# Copyright (c) Dudi Keleti and DumpMiner contributors.
+# SPDX-License-Identifier: Apache-2.0
+"""Checks that a dump gives the same reports on a computer that did not write it.
+
+usage: other_computer.py read <dumpminer.dll> <corpus> <reports> [--program <folder>]
+       other_computer.py compare <reports of the writer> <reports of the reader>
+
+read runs `analyze` on the dump of every corpus case, every command that reads a dump on those of DEEP, and `eval` on
+the corpus, and writes their JSON into <reports>. The computer that wrote the corpus reads it without --program, from
+the files the program ran from; another one, which does not have them, names their folder.
+
+compare lists every value that differs between the two, grouped by command and property, and exits with 1 when there
+is any. What says where or when the tool ran, or from which copy of a file it read what both copies hold, does not count.
+"""
+
+import argparse
+import collections
+import concurrent.futures
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+# Cases that between them hold a crash in managed, unmanaged and runtime code, waits of every kind, async calls, code a
+# profiler wrote, delegates, and every shape of object, on both runtimes.
+DEEP = [
+    "aspnetcore-slow-dependency.net11.0",
+    "async-hang.net10.0",
+    "async-lock-leak.net10.0",
+    "async-lock-leak.net11.0",
+    "deadlock.net11.0",
+    "delegate-kinds.net11.0",
+    "memory-shapes.net11.0",
+    "native-crash.net11.0",
+    "native-waits.net11.0",
+    "object-headers.net11.0",
+    "pool-consumers.net10.0",
+    "profiler-rewritten-il.net11.0",
+    "sleeping-pool.net10.0",
+    "stack-overflow.net11.0",
+    "type-layouts.net11.0",
+    "unhandled-exception.net10.0",
+    "unhandled-exception.net11.0",
+]
+
+PROGRAM = "DumpMiner.Corpus.dll"
+
+COMMANDS = {
+    "info": [],
+    "modules": ["--image"],
+    "memory": [],
+    "retained": [],
+    "threads": [],
+    "locks": [],
+    "types": [],
+    "objects": ["--min-bytes", "20000"],
+    "query": ["--ready", "biggest-collections"],
+    "fields": ["--type", "System.Exception"],
+    "handles": [],
+    "finalizer": [],
+    "segments": [],
+    "strings": [],
+    "sync-blocks": [],
+    "verify-heap": [],
+    "exceptions": [],
+    "out-of-memory": [],
+    "threadpool": [],
+    "timers": [],
+    "async": [],
+    "runtime": [],
+    "reproduce": [],
+    "metadata": [PROGRAM],
+    "decompile": [f"{PROGRAM}!DumpMiner.Corpus.ScenarioContext"],
+}
+
+# How many threads' stacks are read whole, and how many of the program's methods on them.
+STACKS = 4
+METHODS = 4
+
+# The most seconds one command may take on a corpus dump, which it reads in a few.
+TIMEOUT = 600
+
+
+def run(tool: str, command: str, arguments: list[str], target: pathlib.Path) -> int:
+    """Runs a command that writes JSON and keeps what it wrote; returns its exit code."""
+    done = subprocess.run(
+        ["dotnet", tool, command, *arguments, "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT, check=False
+    )
+    target.write_text(done.stdout, encoding="utf-8", newline="\n")
+    if done.returncode not in (0, 1):
+        print(f"{target.name}: exit code {done.returncode}: {done.stderr.strip()[-500:]}", flush=True)
+    return done.returncode
+
+
+def read_json(path: pathlib.Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def program_methods(stacks: list[dict]) -> list[str]:
+    """The descriptors of the program's own methods on the stacks, each once, in the order they show."""
+    frames = (frame for stack in stacks for frame in (stack.get("frames") or {}).get("items", []))
+    methods = (frame["method"]["methodDesc"] for frame in frames if frame.get("module") == PROGRAM and frame.get("method"))
+    return list(dict.fromkeys(methods))[:METHODS]
+
+
+def read(tool: str, corpus: pathlib.Path, reports: pathlib.Path, program: str | None) -> int:
+    reports.mkdir(parents=True, exist_ok=True)
+    given = ["--program", program] if program else []
+    cases = {dump.parent.name: dump for dump in sorted(corpus.rglob("dump.dmp"))}
+    if missing := [case for case in DEEP if case not in cases]:
+        print(f"::error::The corpus lacks {', '.join(missing)}.")
+        return 1
+
+    codes = {}
+
+    def report(name: str, command: str, arguments: list[str]) -> dict:
+        target = reports / f"{name}.json"
+        codes[name] = run(tool, command, [*arguments, *given], target)
+        return read_json(target)
+
+    def every_command(case: str) -> None:
+        dump = str(cases[case])
+        for command, arguments in COMMANDS.items():
+            report(f"{case}.{command}", command, [dump, *arguments])
+        threads = [group["threads"][0]["managedThreadId"] for group in read_json(reports / f"{case}.threads.json")["groups"]]
+        stacks = [report(f"{case}.stack-{thread}", "stack", [dump, "--thread", str(thread), "--top", "0"]) for thread in threads[:STACKS]]
+        for number, method in enumerate(program_methods(stacks)):
+            report(f"{case}.method-{number}", "method", [dump, method])
+            report(f"{case}.csharp-{number}", "decompile", [dump, method])
+
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        work = [pool.submit(report, f"{case}.analyze", "analyze", [str(dump)]) for case, dump in cases.items()]
+        work += [pool.submit(every_command, case) for case in DEEP]
+        for done in concurrent.futures.as_completed(work):
+            done.result()
+    report("corpus.eval", "eval", [str(corpus)])
+    (reports / "all.exit-codes.json").write_text(json.dumps(codes, indent=1, sort_keys=True), encoding="utf-8", newline="\n")
+    print(f"{len(cases)} dumps read, {len(codes)} reports written.")
+    return 0
+
+
+# Where and when the tool ran, and where it found a file whose build the dump records.
+PLACE_AND_TIME = re.compile(
+    r"""
+      ^\.(tool|timing)\.
+    | (^|\.)(durationMs|elapsedMs)$
+    | ^\.dump\.(path|programFiles\.folder)$
+    | \.(dac\.(path|source|verification)|dacNotes|symbolNotes)(\.|\[|$)
+    """,
+    re.VERBOSE,
+)
+
+# The copy of a file that each computer read, of which the name counts.
+COPY = re.compile(r"\.(readOnThisMachine\[\d+\]\.path|images\[\d+\]\.sourcePath|program\[\d+\]\.path)$")
+
+# The same file, said to be where each computer has it.
+PLACES = {"on this machine", "in the program's folder", "in the symbol cache", "from a symbol server"}
+SOURCES = {"local-file", "program-folder", "symbol-cache", "symbol-server"}
+
+
+def values(document: object, path: str = "") -> dict[str, object]:
+    """Every value of a JSON document by its path; a list's length too, so that a missing item shows as one."""
+    if isinstance(document, dict):
+        return {key: value for name, item in document.items() for key, value in values(item, f"{path}.{name}").items()}
+    if isinstance(document, list):
+        found = {f"{path}.count": len(document)}
+        for index, item in enumerate(document):
+            found.update(values(item, f"{path}[{index}]"))
+        return found
+    return {path: document}
+
+
+def comparable(document: object) -> dict[str, object]:
+    return {path: without_place(path, value) for path, value in values(document).items() if not PLACE_AND_TIME.search(path)}
+
+
+def without_place(path: str, value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    if COPY.search(path):
+        return re.split(r"[/\\]", value)[-1]
+    if value in SOURCES:
+        return "file"
+    for place in PLACES:
+        value = value.replace(place, "in a file")
+    return value
+
+
+def command_of(report: str) -> str:
+    """The command that wrote a report named <case>.<command>[-<number>].json."""
+    return re.sub(r"-\d+$", "", report.removesuffix(".json").rsplit(".", 1)[-1])
+
+
+def differences(writer: pathlib.Path, reader: pathlib.Path) -> tuple[collections.Counter, dict[tuple[str, str], list[tuple[str, str, object, object]]]]:
+    """How many reports there are of each command, and the values that differ by command and property."""
+    compared: collections.Counter = collections.Counter()
+    found = collections.defaultdict(list)
+    for name in sorted({path.name for side in (writer, reader) for path in side.glob("*.json")}):
+        command = command_of(name)
+        compared[command] += 1
+        if not (writer / name).exists() or not (reader / name).exists():
+            found[command, "(the report)"].append((name, "", (writer / name).exists(), (reader / name).exists()))
+            continue
+        left, right = comparable(read_json(writer / name)), comparable(read_json(reader / name))
+        for path in sorted(left.keys() | right.keys()):
+            ours, theirs = left.get(path, "(none)"), right.get(path, "(none)")
+            if ours != theirs:
+                found[command, re.sub(r"\[\d+\]", "[]", path)].append((name, path, ours, theirs))
+    return compared, dict(found)
+
+
+def compare(writer: pathlib.Path, reader: pathlib.Path) -> int:
+    compared, found = differences(writer, reader)
+    if not compared:
+        print("::error::There are no reports to compare.")
+        return 1
+
+    differing = collections.Counter(command for command, report in {(command, row[0]) for (command, _), rows in found.items() for row in rows})
+    print("| Command | Reports | Different |\n| --- | ---: | ---: |")
+    for command in sorted(compared):
+        print(f"| {command} | {compared[command]} | {differing[command]} |")
+    for (command, path), rows in sorted(found.items(), key=lambda item: (item[0][0], -len(item[1]))):
+        print(f"\n{command} {path}: {len(rows)} in {len({row[0] for row in rows})} reports")
+        for name, place, ours, theirs in rows[:3]:
+            print(f"  {name} {place}\n    written there: {str(ours)[:400]}\n    read here    : {str(theirs)[:400]}")
+    if found:
+        print(f"\n::error::{sum(differing.values())} of {sum(compared.values())} reports differ from those of the computer that wrote the dumps.")
+        return 1
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    reading = commands.add_parser("read")
+    reading.add_argument("tool")
+    reading.add_argument("corpus", type=pathlib.Path)
+    reading.add_argument("reports", type=pathlib.Path)
+    reading.add_argument("--program")
+    comparing = commands.add_parser("compare")
+    comparing.add_argument("writer", type=pathlib.Path)
+    comparing.add_argument("reader", type=pathlib.Path)
+    arguments = parser.parse_args()
+    if arguments.command == "read":
+        return read(arguments.tool, arguments.corpus, arguments.reports, arguments.program)
+    return compare(arguments.writer, arguments.reader)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

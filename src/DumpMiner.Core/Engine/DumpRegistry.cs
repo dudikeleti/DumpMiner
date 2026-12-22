@@ -30,7 +30,9 @@ public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposab
 
     /// <summary>
     /// Opens the dump that <paramref name="request"/> names, or returns the handle it is already open under, whatever
-    /// options that open used. Calls for the same path while it opens share one engine. When more than
+    /// options that open used, but for the folder with the program's files: a dump opened without the folder that
+    /// <paramref name="request"/> names is opened again with it, under a handle of its own, since what was read without
+    /// those files can differ. Calls for the same path while it opens share one engine. When more than
     /// <see cref="DumpRegistrySettings.MaxOpenDumps"/> dumps are then open, the one used least recently is closed,
     /// preferring one that is not busy.
     /// </summary>
@@ -39,6 +41,8 @@ public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposab
     {
         ArgumentNullException.ThrowIfNull(request);
         string fullPath = Path.GetFullPath(request.Path);
+        string? programFolder = request.ProgramFolder is { } folder ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) : null;
+        request = request with { Path = fullPath, ProgramFolder = programFolder };
         Task<RegisteredDump> opening;
         lock (_lock)
         {
@@ -47,18 +51,21 @@ public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposab
                 throw Stopping();
             }
 
-            if (_dumps.Values.FirstOrDefault(d => PathComparer.Equals(d.Path, fullPath)) is { } open)
+            if (_dumps.Values
+                .Where(d => PathComparer.Equals(d.Path, fullPath) && (programFolder is null || PathComparer.Equals(d.Request.ProgramFolder, programFolder)))
+                .MaxBy(static d => d.LastUsed) is { } open)
             {
                 open.Touch(Tick());
                 return open;
             }
 
-            if (!_opening.TryGetValue(fullPath, out opening!))
+            string key = OpeningKey(request);
+            if (!_opening.TryGetValue(key, out opening!))
             {
                 // Not cancelled by the caller: another call for the same path may wait for it. The server's stop cancels
                 // it. It runs on the thread pool, so it removes itself from _opening only after it was added.
-                opening = Task.Run(() => OpenNewAsync(request with { Path = fullPath }), CancellationToken.None);
-                _opening.Add(fullPath, opening);
+                opening = Task.Run(() => OpenNewAsync(request), CancellationToken.None);
+                _opening.Add(key, opening);
             }
         }
 
@@ -282,10 +289,13 @@ public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposab
         {
             lock (_lock)
             {
-                _opening.Remove(request.Path);
+                _opening.Remove(OpeningKey(request));
             }
         }
     }
+
+    // No path holds the separator.
+    private static string OpeningKey(OpenRequest request) => $"{request.Path}\0{request.ProgramFolder}";
 
     // An idle dump first: closing a busy one ends the request that runs on it.
     private RegisteredDump? LeastRecentlyUsed(RegisteredDump except) =>

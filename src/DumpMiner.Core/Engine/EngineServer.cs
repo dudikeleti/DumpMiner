@@ -429,6 +429,7 @@ public sealed class EngineServer : IDisposable
             DacPath = request.DacPath,
             VerifyDacSignature = request.VerifyDacSignature,
             Symbols = request.SymbolServers is { Count: > 0 } servers ? symbols with { Servers = [.. servers] } : symbols,
+            ProgramFolder = request.ProgramFolder,
         };
         DumpSession session;
         try

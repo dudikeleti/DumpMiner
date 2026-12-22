@@ -442,6 +442,7 @@ const SOURCE: Readonly<Record<NonNullable<Extraction['source']>, string>> = {
     'local-file': 'the same build, from the path the dump names on this machine',
     'symbol-cache': 'the same build, from the symbol cache',
     'symbol-server': 'the same build, downloaded from a symbol server',
+    'program-folder': "the same build, from the program's folder",
 };
 
 type Extraction = ModuleReport['extractions'][number];

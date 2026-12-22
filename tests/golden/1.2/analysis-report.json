@@ -31,7 +31,22 @@
     ],
     "symbolNotes": [],
     "capturedAt": null,
-    "entryAssembly": "Shop"
+    "entryAssembly": "Shop",
+    "programFiles": {
+      "folder": "/srv/shop",
+      "modules": 3,
+      "readable": 1,
+      "notFound": [
+        {
+          "name": "Shop.Ledger.dll",
+          "otherBuildInFolder": true
+        },
+        {
+          "name": "Shop.Mail.dll",
+          "otherBuildInFolder": false
+        }
+      ]
+    }
   },
   "status": "partial",
   "verdict": {

@@ -347,6 +347,19 @@ public sealed class HostServer : IAsyncDisposable
             throw new EngineException(FolderDumps.NotFound(path));
         }
 
+        if (parameters.ProgramFolder is { } programFolder)
+        {
+            if (!DacLocator.IsLocalPath(programFolder))
+            {
+                throw new JsonRpcParamsException("programFolder must be a full path on this machine, such as C:\\apps\\shop or /apps/shop: network and device paths are not read.");
+            }
+
+            if (ProgramFiles.Unusable(programFolder) is { } unusable)
+            {
+                throw new EngineException(Detail(ErrorCode.InvalidArguments, unusable, "Choose the folder that holds the program's files, such as its publish folder."));
+            }
+        }
+
         // The page never names a DAC: one it chose would load native code into the engine.
         var request = new OpenRequest
         {
@@ -355,6 +368,7 @@ public sealed class HostServer : IAsyncDisposable
             SymbolServers = _settings.SymbolServers,
             SymbolCache = _settings.SymbolCache,
             Offline = _settings.Offline,
+            ProgramFolder = parameters.ProgramFolder,
         };
         RegisteredDump dump = await _dumps.OpenAsync(request, cancellationToken).ConfigureAwait(false);
         _paths[dump.Handle] = dump.Path;

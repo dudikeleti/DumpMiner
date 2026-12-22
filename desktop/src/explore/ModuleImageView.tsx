@@ -25,6 +25,7 @@ const FILE_SOURCE: Readonly<Record<Exclude<ModuleImage['source'], 'dump'>, strin
     'local-file': 'the file at the path the dump names, on this machine',
     'symbol-cache': 'the symbol cache',
     'symbol-server': 'a symbol server',
+    'program-folder': "the program's folder you chose",
 };
 
 /** Words of a list: "a", "a and b", "a, b and c". */

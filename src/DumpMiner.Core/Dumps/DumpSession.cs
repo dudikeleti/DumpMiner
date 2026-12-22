@@ -40,7 +40,7 @@ public sealed partial class DumpSession : IDisposable
     }
 
     /// <summary>What the dump contains, including why runtimes could not be opened.</summary>
-    public DumpSummary Summary { get; }
+    public DumpSummary Summary { get; private set; }
 
     /// <summary>The first runtime that could be opened; <see langword="null"/> when none could.</summary>
     public ClrRuntime? Runtime { get; }
@@ -138,7 +138,10 @@ public sealed partial class DumpSession : IDisposable
     /// or holds no .NET runtime.
     /// </exception>
     /// <exception cref="InvalidDataException">The file is not a dump ClrMD can read, or it is damaged.</exception>
-    /// <exception cref="ArgumentException"><see cref="DumpOpenOptions.Symbols"/> names a symbol server that cannot be used.</exception>
+    /// <exception cref="ArgumentException">
+    /// <see cref="DumpOpenOptions.Symbols"/> names a symbol server that cannot be used, or
+    /// <see cref="DumpOpenOptions.ProgramFolder"/> is not a folder.
+    /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     /// <remarks>
     /// A dump file shorter than its headers describe is opened without its runtimes, which report
@@ -160,6 +163,14 @@ public sealed partial class DumpSession : IDisposable
             throw new FileNotFoundException("The dump file does not exist.", fullPath);
         }
 
+        ProgramFolder? program = null;
+        if (options.ProgramFolder is { } programFolder)
+        {
+            program = ProgramFiles.Unusable(programFolder) is { } unusable
+                ? throw new ArgumentException(unusable, nameof(options))
+                : new ProgramFolder(Path.TrimEndingDirectorySeparator(Path.GetFullPath(programFolder)));
+        }
+
         DumpTruncation? truncation = DumpFileCheck.Check(fullPath);
 
         // Disposed in reverse order: the runtime, then the data target it reads from, then the store the target fetches files from.
@@ -168,7 +179,7 @@ public sealed partial class DumpSession : IDisposable
         {
             var symbols = new SymbolStore(options.Symbols);
             owned.Add(symbols);
-            var files = new SymbolStoreFileLocator(symbols, cancellationToken);
+            var files = new SymbolStoreFileLocator(symbols, cancellationToken, program);
             DataTarget target;
             ImmutableArray<ClrInfo> clrs;
             try
@@ -217,11 +228,13 @@ public sealed partial class DumpSession : IDisposable
 
             var dump = new DumpSummary(fullPath, os, target.DataReader.Architecture.ToString(), runtimes)
             {
-                SymbolNotes = files.Notes,
                 CapturedAt = DumpOrigin.CapturedAt(fullPath),
                 EntryAssembly = DumpOrigin.EntryAssembly(target, kept),
             };
-            return new DumpSession(dump, target, kept, keptDac, options.VerifyDacSignature, files, map, owned);
+            var session = new DumpSession(dump, target, kept, keptDac, options.VerifyDacSignature, files, map, owned);
+            ProgramFiles? programFiles = ProgramFiles.Read(session, cancellationToken);
+            session.Summary = dump with { ProgramFiles = programFiles, SymbolNotes = files.Notes };
+            return session;
         }
         catch (Exception ex) when (ex is BadImageFormatException or EndOfStreamException)
         {

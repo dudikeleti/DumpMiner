@@ -11,12 +11,13 @@ namespace DumpMiner.Native;
 /// <summary>
 /// Finds the names of a module's own functions, beyond those it exports, where native debuggers find them: for an ELF
 /// module, the full symbol table of its file, else its separate debug file, found by its build ID in the debug folders
-/// and the symbol cache, or by the name its file records next to the module; for a Windows module, the public symbols
-/// of its PDB, at the path its build recorded, next to the module, or in the symbol cache. Symbol servers are asked
+/// and the symbol cache, or by the name its file records next to the module or in the program's folder; for a Windows
+/// module, the public symbols of its PDB, at the path its build recorded, next to the module, in the program's folder, or
+/// in the symbol cache. Symbol servers are asked
 /// only for the debug files of a runtime installation's modules, as for every other file, so that no name of the
 /// application's own files leaves the machine, and only for the parts that name functions.
 /// </summary>
-/// <param name="files">The symbol cache and servers; null to look on this machine only.</param>
+/// <param name="files">The program's folder, the symbol cache and servers; null to look only where debuggers do on this machine.</param>
 /// <param name="debugFolders">Where debug files are installed, by build ID and by path, as <c>/usr/lib/debug</c>.</param>
 internal sealed class NativeSymbolFiles(SymbolStoreFileLocator? files, IReadOnlyList<string> debugFolders)
 {
@@ -92,6 +93,11 @@ internal sealed class NativeSymbolFiles(SymbolStoreFileLocator? files, IReadOnly
                     yield return Path.Join(debugFolder, folder, name);
                 }
             }
+
+            foreach (string file in files?.Program?.Named(name) ?? [])
+            {
+                yield return file;
+            }
         }
 
         string fileName = DacLocator.FileName(recordedPath);
@@ -100,6 +106,11 @@ internal sealed class NativeSymbolFiles(SymbolStoreFileLocator? files, IReadOnly
             foreach (string folder in moduleFolders)
             {
                 yield return Path.Combine(folder, $"{fileName}.dbg");
+            }
+
+            foreach (string file in files?.Program?.Named($"{fileName}.dbg") ?? [])
+            {
+                yield return file;
             }
         }
     }
@@ -150,6 +161,8 @@ internal sealed class NativeSymbolFiles(SymbolStoreFileLocator? files, IReadOnly
                 candidates.Add(next);
             }
         }
+
+        candidates.AddRange((files?.Program?.Named(pdbName) ?? []).Except(candidates));
 
         string? Check(string path) => PdbFile.TryRead(path, withFunctions: false) is { } pdb && pdb.Id == id && pdb.Age == age
             ? null

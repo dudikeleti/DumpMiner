@@ -65,7 +65,8 @@ steps.
 - The same dump analysed by the same build on the same machine gives the same
   report, except for `timing`, and for where the DAC and missing module images came
   from (`dac.source`, `dacNotes`, `symbolNotes`), which depends on what the symbol
-  cache held.
+  cache held. Another computer gives the same report when it has the program's files:
+  see [A dump from another computer](dump-access.md#a-dump-from-another-computer).
 - Paths in `dump` are absolute paths on the machine that ran the analysis, which
   can include a user name. Review a report before you share it.
 - A process can contain more than one .NET runtime. The rules analyse the first
@@ -78,7 +79,7 @@ steps.
 |---|---|
 | `schemaVersion` | The version of this format. |
 | `tool` | Name and version of the tool that wrote the report. |
-| `dump` | The dump's operating system, architecture and .NET runtimes, as `dumpminer info --json` shows them. |
+| `dump` | The dump's operating system, architecture and .NET runtimes, and whether the code of the program's own assemblies can be read (`programFiles`), as `dumpminer info --json` shows them. |
 | `status` | `complete`; `partial` when a rule failed, was cancelled or was inconclusive, or a runtime in the dump could not be opened; `failed` when nothing could be analysed. |
 | `verdict` | The conclusion in one or two sentences, and the findings it rests on. |
 | `findings` | What the rules found, in the order the rules ran. |

@@ -1,9 +1,9 @@
 import { expect, type Page } from '@playwright/test';
 import { execFile, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { crashAfterRule, hangTimeLimitSeconds, hostArgs } from '../playwright.config';
 import { LONGEST_TIME_LIMIT_SECONDS } from '../src/app/analysis-options';
 import type { AnalysisReport } from '../src/host/protocol';
@@ -1492,6 +1492,39 @@ test.describe('on the corpus', () => {
         await expect(panel.getByRole('button', { name: 'Compare dumps' })).toBeDisabled();
         await expect(panel.getByRole('alert')).toHaveCount(0);
         await expectAccessible(page);
+    });
+
+    test("sleeping-pool.net11.0 without the program's files: the page names them, and the folder chosen there gives the lead its source line", async ({
+        page,
+    }, testInfo) => {
+        // As a dump from another computer: the folder the program ran from has another name of the same length in every
+        // path the dump records.
+        const dump = testInfo.outputPath('dump.dmp');
+        const bytes = readFileSync(corpusDump('sleeping-pool.net11.0'));
+        for (const encoding of ['utf16le', 'utf8'] as const) {
+            const [recorded, absent] = ['DumpMiner.Corpus', 'DumpMiner.Absent'].map((name) => Buffer.from(`${sep}${name}${sep}`, encoding)) as [Buffer, Buffer];
+            for (let at = bytes.indexOf(recorded); at >= 0; at = bytes.indexOf(recorded, at + recorded.length)) {
+                absent.copy(bytes, at);
+            }
+        }
+
+        mkdirSync(testInfo.outputDir, { recursive: true });
+        writeFileSync(dump, bytes);
+        const { modules } = await cliJson<{ modules: { name: string; path: string | null }[] }>('modules', corpusDump('sleeping-pool.net11.0'));
+        const folder = dirname(modules.find((module) => module.name === 'DumpMiner.Corpus.dll')?.path ?? '');
+
+        await analyze(page, dump);
+        const missing = page.getByRole('note').filter({ hasText: 'Program files not found' });
+        await expect(missing.getByRole('listitem').filter({ hasText: 'DumpMiner.Corpus.dll' })).toBeVisible();
+        await expect(page.getByText('Where in your code')).toContainText('with no source line');
+        await expectReadsWell(page, 'program files not found');
+
+        await missing.getByLabel('Full path of a folder on this machine').fill(folder);
+        await missing.getByRole('button', { name: "Choose the program's folder" }).click();
+        await expect(page.getByText('assemblies can be read, with the files in')).toBeVisible({ timeout: 60_000 });
+        await analysisEnded(page);
+        await expect(missing).toHaveCount(0);
+        await expect(page.getByText('Where in your code')).toContainText(/line \d+ of Dispatch\.cs/u);
     });
 
     test('deadlock.net11.0 cut short: the page says the dump was not analysed and why, as the command-line tool does', async ({ page }, testInfo) => {

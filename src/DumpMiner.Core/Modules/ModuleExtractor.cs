@@ -20,8 +20,8 @@ internal sealed record ModuleFile(string Path, ModuleFileSource Source);
 /// Windows there is no PE loader: ClrMD lists every mapped file that is not ELF or Mach-O as a PE module, including the
 /// runtime's second mapping of each assembly and files such as symbol files, so only mappings with a PE header in the
 /// dump and a path the runtime does not list are kept. A file is rebuilt from the dump's memory; when the dump lacks
-/// some of its pages, the same build is taken from this machine, the symbol cache or, for files of a runtime version
-/// folder, a symbol server.
+/// some of its pages, the same build is taken from this machine, the program's folder, the symbol cache or, for files of
+/// a runtime version folder, a symbol server.
 /// </remarks>
 public sealed partial class ModuleExtractor
 {
@@ -355,9 +355,12 @@ public sealed partial class ModuleExtractor
         if (file is null)
         {
             // Only a local path is checked: a network path from the dump must not make this machine connect anywhere.
-            notes.Add(module.Path is { } path && DacLocator.IsLocalPath(path) && File.Exists(path)
-                ? $"The file at {path} on this machine is another build, and no file of the same build was found."
-                : "No file of the same build was found.");
+            string? other = module.Path is { } path && DacLocator.IsLocalPath(path) && File.Exists(path) ? path
+                : _session.Files.Program?.Named(module.Name) is [var first, ..] ? first
+                : null;
+            notes.Add(other is null
+                ? "No file of the same build was found."
+                : $"The file at {other} on this machine is another build, and no file of the same build was found.");
         }
 
         return file;
@@ -460,7 +463,7 @@ public sealed partial class ModuleExtractor
                 module.Kind == ModuleKind.Elf ? NativeLibraryFormat.Elf : NativeLibraryFormat.MachO)
             {
                 BuildId = module.BuildId.IsDefaultOrEmpty ? null : Convert.ToHexStringLower(module.BuildId.AsSpan()),
-                Version = RuntimeBuildStamp.FileVersion(DumpSession.ReadRuntimeStamp(memory, module.ImageBase, size) ?? (DotNetFile().IsMatch(name) ? StampOfSameBuild(module) : null)),
+                Version = RuntimeBuildStamp.FileVersion(DumpSession.ReadRuntimeStamp(memory, module.ImageBase, size) ?? (DotNetFile().IsMatch(name) ? StampOfSameBuild(session, module) : null)),
             };
         }
 
@@ -468,19 +471,20 @@ public sealed partial class ModuleExtractor
     }
 
     /// <summary>
-    /// The stamp of the file at <paramref name="module"/>'s path on this machine when it is the same build, by build ID;
-    /// heap dumps leave out the read-only pages that hold it, which the file has.
+    /// The stamp of <paramref name="module"/>'s file on this machine, at the path the dump records or in the program's
+    /// folder, when it is the same build, by build ID; heap dumps leave out the read-only pages that hold it, which the
+    /// file has.
     /// </summary>
-    private static string? StampOfSameBuild(ModuleInfo module)
+    private static string? StampOfSameBuild(DumpSession session, ModuleInfo module)
     {
-        if (module.BuildId.IsDefaultOrEmpty || !DacLocator.IsLocalPath(module.FileName))
+        if (module.BuildId.IsDefaultOrEmpty)
         {
             return null;
         }
 
         var build = new ModuleIdentity(Convert.ToHexString(module.BuildId.AsSpan()), 0, 0);
         ModuleFormat format = module.Kind == ModuleKind.MachO ? ModuleFormat.MachO : ModuleFormat.Elf;
-        return SymbolFileChecks.Module(format, build: build)(module.FileName) is null ? RuntimeBuildStamp.TryRead(module.FileName) : null;
+        return session.Files.FindOnThisMachine(module.FileName, SymbolFileChecks.Module(format, build: build)) is { } file ? RuntimeBuildStamp.TryRead(file.Path) : null;
     }
 
     private sealed record Candidate(DumpModule Module, ulong ImageBase, ImageLayout? Layout, int TimeStamp, int ImageSize);

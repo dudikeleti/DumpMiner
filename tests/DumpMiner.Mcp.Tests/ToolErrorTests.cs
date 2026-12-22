@@ -47,6 +47,21 @@ public sealed class ToolErrorTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("shop", "absolute")]
+    [InlineData("//server/share/shop", "network")]
+    [InlineData("/no-such-folder/shop", "There is no folder ")]
+    public async Task A_program_folder_that_cannot_be_read_is_rejected_before_the_dump_is_opened(string programFolder, string expected)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows() && programFolder.StartsWith("/no", StringComparison.Ordinal), "Windows has no such absolute path.");
+
+        // Any file that is there: the folder is checked before the dump is read.
+        JsonElement error = ErrorOf(await _server.CallAsync("open_dump", new { path = typeof(ToolErrorTests).Assembly.Location, programFolder }));
+
+        Assert.Equal("invalid-arguments", error.GetProperty("code").GetString());
+        Assert.Contains(expected, error.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("not a dump", "This file is not a memory dump: it does not start with a minidump, ELF core or Mach-O core header.")]
     [InlineData("", "This file is empty.")]
     public async Task A_file_that_is_not_a_dump_is_dump_unreadable_and_says_why(string content, string message)
