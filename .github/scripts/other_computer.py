@@ -157,6 +157,9 @@ PLACE_AND_TIME = re.compile(
 # The copy of a file that each computer read, of which the name counts.
 COPY = re.compile(r"\.(readOnThisMachine\[\d+\]\.path|images\[\d+\]\.sourcePath|program\[\d+\]\.path)$")
 
+# How a file that both computers read was looked for.
+LOOKUP_NOTES = ("Downloaded ", "Found ")
+
 # What a report says of assemblies that the process never loaded.
 NEVER_LOADED = "readOnThisMachine"
 NEVER_LOADED_NOTES = ("The process had not loaded ", "Neither the dump nor this machine holds ")
@@ -179,14 +182,21 @@ def values(document: object, path: str = "") -> dict[str, object]:
 
 
 def comparable(document: object) -> dict[str, object]:
-    return {path: without_place(path, value) for path, value in values(document).items() if not PLACE_AND_TIME.search(path)}
+    return {path: without_place(path, value) for path, value in values(without_lookups(document)).items() if not PLACE_AND_TIME.search(path)}
+
+
+def without_lookups(report: object) -> object:
+    if not isinstance(report, dict) or not isinstance(report.get("images"), list):
+        return report
+    return {**report, "images": [{**image, "notes": [note for note in image["notes"] if not note.startswith(LOOKUP_NOTES)]} for image in report["images"]]}
 
 
 def without_place(path: str, value: object) -> object:
     if not isinstance(value, str):
         return value
     if COPY.search(path):
-        return re.split(r"[/\\]", value)[-1]
+        # The symbol cache keeps names in lower case, as symbol servers do.
+        return re.split(r"[/\\]", value)[-1].lower()
     if value in SOURCES:
         return "file"
     for place in PLACES:

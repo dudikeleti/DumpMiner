@@ -159,7 +159,7 @@ internal static class ModuleImageReader
     /// The machine's name and, for ReadyToRun code, the operating system: crossgen2 XORs the machine with a value per
     /// system (IMAGE_FILE_MACHINE_NATIVE_OS_OVERRIDE in the runtime's pedecoder.h).
     /// </summary>
-    private static (string Name, string? OS) MachineOf(ushort machine)
+    internal static (string Name, string? OS) MachineOf(ushort machine)
     {
         if (MachineNames.TryGetValue(machine, out string? name))
         {

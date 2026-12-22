@@ -20,8 +20,9 @@ and this project adheres to
   offers to choose their folder.
 - Linux dumps open on Windows, in the desktop app, the command line and MCP, with
   nothing to set up: the DAC that Microsoft builds for this is downloaded from its
-  symbol server. The reports are the ones DumpMiner on Linux gives. It needs a .NET
-  that Microsoft built, not one from a distribution's own packages.
+  symbol server. The reports are the ones DumpMiner on Linux gives. Dumps from
+  Alpine and Arm64 Linux open there too. It needs a .NET that Microsoft built, not
+  one from a distribution's own packages.
 - `programFiles` in the JSON of every report about a dump, in `info` and in
   `open_dump`'s result: how many of the program's assemblies there are, how many
   can be read, and which files are missing or are another build.
@@ -34,6 +35,15 @@ and this project adheres to
   compressed with LZMA instead of zlib.
 - The app, the release archives and the .NET tool no longer carry the XML
   documentation files of DumpMiner's own assemblies.
+
+### Fixed
+
+- On a computer without the dump's .NET, the machine code of some of .NET's own
+  methods could be that of another system's build, and stack frames in them could
+  lose their names. About a fifth of .NET's assemblies have the same timestamp and
+  size for Linux and macOS, and Microsoft's symbol server keeps one file for both.
+  DumpMiner now recognizes the other one and takes the right file out of
+  Microsoft's package of the runtime on nuget.org.
 
 ## [2.1.0] - 2026-12-19
 

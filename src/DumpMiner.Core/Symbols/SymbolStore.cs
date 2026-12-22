@@ -86,13 +86,20 @@ public sealed record SymbolFetchResult(SymbolKey Key, SymbolFetchStatus Status, 
 /// <returns>Why the file must not be used, or <see langword="null"/> when it is acceptable.</returns>
 public delegate string? SymbolFileCheck(string path);
 
-/// <summary>Reads <paramref name="count"/> bytes at <paramref name="offset"/> of a file on a symbol server.</summary>
-/// <exception cref="InvalidDataException">The server sent other bytes than those asked for.</exception>
-internal delegate byte[] SymbolFileRange(long offset, int count);
+/// <summary>A file on a server, read in parts.</summary>
+internal interface IServerFile
+{
+    /// <summary>Gets the file's size.</summary>
+    long Length { get; }
 
-/// <summary>Writes the file to keep from the parts of a server's file that it reads with <paramref name="read"/>.</summary>
+    /// <summary>Reads <paramref name="count"/> bytes at <paramref name="offset"/>.</summary>
+    /// <exception cref="InvalidDataException">The server sent other bytes than those asked for.</exception>
+    byte[] Read(long offset, int count);
+}
+
+/// <summary>Writes the file to keep from the parts of a server's file that it reads.</summary>
 /// <exception cref="InvalidDataException">The server's file is not of the expected kind.</exception>
-internal delegate void SymbolFileParts(SymbolFileRange read, Stream destination);
+internal delegate void SymbolFileParts(IServerFile file, Stream destination);
 
 /// <summary>
 /// Fetches files such as DACs and module images from symbol servers into a local cache.
@@ -110,6 +117,9 @@ public sealed class SymbolStore : IDisposable
     private const long MaxPartBytes = 64L * 1024 * 1024;
 
     private static readonly FileStreamOptions TempFileOptions = CreateTempFileOptions();
+
+    // Where nuget.org keeps the packages themselves: <id>/<version>/<id>.<version>.nupkg.
+    private static readonly Uri PackageServer = new("https://api.nuget.org/v3-flatcontainer/");
 
     private readonly IReadOnlyList<Uri> _servers;
     private readonly HttpClient? _http;
@@ -158,7 +168,7 @@ public sealed class SymbolStore : IDisposable
     /// <param name="check">Decides whether a cached or downloaded file can be used.</param>
     /// <param name="cancellationToken">Cancels a download.</param>
     public SymbolFetchResult Fetch(SymbolKey key, SymbolFileCheck check, CancellationToken cancellationToken = default) =>
-        FetchOrMake(key, check, parts: null, cancellationToken);
+        FetchOrMake(key, check, parts: null, OnServers(key), cancellationToken);
 
     /// <summary>
     /// Returns the cached file for <paramref name="key"/>, first making it, when needed, from the parts of the server's
@@ -172,10 +182,31 @@ public sealed class SymbolStore : IDisposable
     internal SymbolFetchResult FetchParts(SymbolKey key, SymbolFileCheck check, SymbolFileParts parts, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(parts);
-        return FetchOrMake(key, check, parts, cancellationToken);
+        return FetchOrMake(key, check, parts, OnServers(key), cancellationToken);
     }
 
-    private SymbolFetchResult FetchOrMake(SymbolKey key, SymbolFileCheck check, SymbolFileParts? parts, CancellationToken cancellationToken)
+    /// <summary>
+    /// Returns the cached file for <paramref name="key"/>, first taking it, when needed, out of a package that Microsoft
+    /// publishes on nuget.org. Only who asks Microsoft's symbol server is taken to agree to ask nuget.org.
+    /// </summary>
+    /// <param name="key">The file to fetch.</param>
+    /// <param name="check">Decides whether a cached or downloaded file can be used.</param>
+    /// <param name="id">The package's ID.</param>
+    /// <param name="version">The package's version.</param>
+    /// <param name="parts">Reads the file out of the package.</param>
+    /// <param name="cancellationToken">Cancels a download.</param>
+    internal SymbolFetchResult FetchFromPackage(SymbolKey key, SymbolFileCheck check, string id, string version, SymbolFileParts parts, CancellationToken cancellationToken = default)
+    {
+        (id, version) = (id.ToLowerInvariant(), version.ToLowerInvariant());
+        Uri package = new(PackageServer, $"{id}/{version}/{id}.{version}.nupkg");
+        return _servers.Contains(SymbolStoreOptions.MicrosoftSymbolServer)
+            ? FetchOrMake(key, check, parts, [new Source(package, $"{id} {version}")], cancellationToken)
+            : FetchCached(key, check, $"it is in a package on {package.Host}, which is asked only along with {SymbolStoreOptions.MicrosoftSymbolServer.Host}.");
+    }
+
+    private Source[] OnServers(SymbolKey key) => [.. _servers.Select(server => new Source(new Uri(server, EscapedPath(key)), key.ToString()))];
+
+    private SymbolFetchResult FetchOrMake(SymbolKey key, SymbolFileCheck check, SymbolFileParts? parts, Source[] sources, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(check);
@@ -189,15 +220,15 @@ public sealed class SymbolStore : IDisposable
         if (_http is not { } http)
         {
             string reason = Offline ? "DumpMiner is offline" : "no symbol server is configured";
-            string source = _servers.Count > 0 ? $" It is {new Uri(_servers[0], EscapedPath(key))} on the symbol server." : string.Empty;
+            string source = sources is [{ Uri: var uri }, ..] ? $" It is {(parts is null || uri.Host != PackageServer.Host ? $"{uri} on the symbol server" : $"in {uri}")}." : string.Empty;
             notes.Add($"{key} is not in the symbol cache and {reason}. To provide it, copy the file to {target}.{source}");
             return new SymbolFetchResult(key, SymbolFetchStatus.NotCachedOffline, null, notes);
         }
 
         var status = SymbolFetchStatus.NotFound;
-        foreach (Uri server in _servers)
+        foreach (Source source in sources)
         {
-            var outcome = Download(http, new Uri(server, EscapedPath(key)), key, target, check, parts, notes, cancellationToken);
+            var outcome = Download(http, source, key, target, check, parts, notes, cancellationToken);
             if (outcome == SymbolFetchStatus.Downloaded)
             {
                 return new SymbolFetchResult(key, outcome, target, notes);
@@ -258,8 +289,9 @@ public sealed class SymbolStore : IDisposable
         return TryDelete(target, notes) ? null : new SymbolFetchResult(key, SymbolFetchStatus.Failed, null, notes);
     }
 
-    private SymbolFetchStatus Download(HttpClient http, Uri uri, SymbolKey key, string target, SymbolFileCheck check, SymbolFileParts? parts, List<string> notes, CancellationToken cancellationToken)
+    private SymbolFetchStatus Download(HttpClient http, Source source, SymbolKey key, string target, SymbolFileCheck check, SymbolFileParts? parts, List<string> notes, CancellationToken cancellationToken)
     {
+        Uri uri = source.Uri;
         string temp = $"{target}.{Guid.NewGuid():N}.partial";
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(_downloadTimeout);
@@ -268,7 +300,7 @@ public sealed class SymbolStore : IDisposable
             string downloaded = $"Downloaded {key} from {uri.Host}.";
             using Stream content = parts is null
                 ? OpenWhole(http, uri, key, deadline.Token)
-                : ReadParts(http, uri, key, parts, deadline.Token, out downloaded);
+                : ReadParts(http, source, parts, deadline.Token, out downloaded);
 
             // Synchronous reads ignore the token, so a stalled body is aborted by disposing it.
             using var abort = deadline.Token.Register(content.Dispose);
@@ -349,17 +381,47 @@ public sealed class SymbolStore : IDisposable
 
     /// <summary>Makes the file from the parts that <paramref name="parts"/> reads of the server's file, with a range request for each.</summary>
     /// <exception cref="Refusal">The server has no such file, or sends no parts of it.</exception>
-    private static MemoryStream ReadParts(HttpClient http, Uri uri, SymbolKey key, SymbolFileParts parts, CancellationToken cancellationToken, out string downloaded)
+    private static MemoryStream ReadParts(HttpClient http, Source source, SymbolFileParts parts, CancellationToken cancellationToken, out string downloaded)
     {
-        Uri current = uri;
-        long read = 0;
-        long? length = null;
+        var server = new ServerFile(http, source, cancellationToken);
+        var file = new MemoryStream();
+        parts(server, file);
+        file.Position = 0;
+        downloaded = $"Downloaded the {server.BytesRead} bytes of {source.Name} that DumpMiner reads, of its {server.Length}, from {source.Uri.Host}.";
+        return file;
+    }
 
-        byte[] Read(long offset, int count)
+    /// <summary>A file on a server.</summary>
+    /// <param name="Uri">Where it is.</param>
+    /// <param name="Name">What messages call it.</param>
+    private sealed record Source(Uri Uri, string Name);
+
+    private sealed class ServerFile(HttpClient http, Source source, CancellationToken cancellationToken) : IServerFile
+    {
+        private readonly string _host = source.Uri.Host;
+        private Uri _current = source.Uri;
+        private long? _length;
+
+        public long BytesRead { get; private set; }
+
+        public long Length
         {
-            if (offset < 0 || count < 0 || (read += count) > MaxPartBytes)
+            get
             {
-                throw new InvalidDataException($"the parts to read of {key} are over the {MaxPartBytes} byte limit.");
+                if (_length is null)
+                {
+                    Read(0, 1);
+                }
+
+                return _length!.Value;
+            }
+        }
+
+        public byte[] Read(long offset, int count)
+        {
+            if (offset < 0 || count < 0 || (BytesRead += count) > MaxPartBytes)
+            {
+                throw new InvalidDataException($"the parts to read of {source.Name} are over the {MaxPartBytes} byte limit.");
             }
 
             if (count == 0)
@@ -367,37 +429,31 @@ public sealed class SymbolStore : IDisposable
                 return [];
             }
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, current);
+            using var request = new HttpRequestMessage(HttpMethod.Get, _current);
             request.Headers.Range = new RangeHeaderValue(offset, offset + count - 1);
             using var response = http.Send(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             using var abort = cancellationToken.Register(response.Dispose);
             if (response.StatusCode != HttpStatusCode.PartialContent)
             {
-                throw response.StatusCode == HttpStatusCode.NotFound ? new Refusal(SymbolFetchStatus.NotFound, $"{uri.Host} does not have {key}.")
+                throw response.StatusCode == HttpStatusCode.NotFound ? new Refusal(SymbolFetchStatus.NotFound, $"{_host} does not have {source.Name}.")
                     : new Refusal(SymbolFetchStatus.Failed, response.IsSuccessStatusCode
-                        ? $"{uri.Host} sends {key} only whole, and it is not downloaded for the few parts that DumpMiner reads of it."
-                        : $"{uri.Host} answered {(int)response.StatusCode} {response.ReasonPhrase} for part of {key}.");
+                        ? $"{_host} sends {source.Name} only whole, and it is not downloaded for the few parts that DumpMiner reads of it."
+                        : $"{_host} answered {(int)response.StatusCode} {response.ReasonPhrase} for part of {source.Name}.");
             }
 
-            if (response.Content.Headers.ContentRange is not { From: { } from, Length: var total } || from != offset)
+            if (response.Content.Headers.ContentRange is not { From: { } from, Length: { } length } || from != offset)
             {
-                throw new InvalidDataException($"{uri.Host} sent another part of {key} than the one asked for.");
+                throw new InvalidDataException($"{_host} sent another part of {source.Name} than the one asked for.");
             }
 
             // Later parts go straight to where the server redirected the first request.
-            current = response.RequestMessage?.RequestUri ?? current;
-            length = total;
+            _current = response.RequestMessage?.RequestUri ?? _current;
+            _length = length;
             byte[] bytes = new byte[count];
             using Stream body = response.Content.ReadAsStream(cancellationToken);
             body.ReadExactly(bytes);
-            return body.ReadByte() < 0 ? bytes : throw new InvalidDataException($"{uri.Host} sent more of {key} than the part asked for.");
+            return body.ReadByte() < 0 ? bytes : throw new InvalidDataException($"{_host} sent more of {source.Name} than the part asked for.");
         }
-
-        var file = new MemoryStream();
-        parts(Read, file);
-        file.Position = 0;
-        downloaded = $"Downloaded the {read} bytes of {key} that DumpMiner reads{(length is { } whole ? $", of its {whole}," : string.Empty)} from {uri.Host}.";
-        return file;
     }
 
     /// <summary>A server's answer that is not the file: none to give, or only in a way that is not used.</summary>

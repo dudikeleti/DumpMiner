@@ -261,7 +261,8 @@ Limits worth knowing before you start:
 - **Architecture.** The installers are x64 for Windows and Linux and Apple silicon
   for macOS; the Linux builds need glibc, so not Alpine. A dump of a process of
   another architecture, such as a 32-bit one, usually needs a DumpMiner built for
-  that architecture.
+  that architecture. DumpMiner on Windows opens dumps from Alpine and from Arm64
+  Linux too.
 - **Take dumps with the heap.** A mini or triage dump holds thread stacks but no
   objects: enough for a crash, not for a hang or a memory problem. Rules that
   need objects then report *inconclusive*, never *ruled out*, and the heap views

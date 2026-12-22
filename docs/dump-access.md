@@ -32,7 +32,8 @@ publishes it on its symbol server under the Linux runtime's build ID. So a Linux
 dump opens on Windows as a Windows one does, with nothing to install or choose: the
 DAC, the runtime's own libraries and its assemblies are downloaded once and kept in
 the cache. The reports are the ones DumpMiner on Linux gives, and the tests hold
-them to that, field by field.
+them to that, field by field. Dumps from Alpine and from Arm64 Linux open the same
+way.
 
 - The program's assemblies come from `--program`, as on any computer that did not
   write the dump ([below](#a-dump-from-another-computer)).
@@ -119,6 +120,17 @@ cache, so its name never leaves the machine. That includes the application's own
 are in the global assembly cache or in ASP.NET's temporary files, which are inside
 `Microsoft.NET`. `info --json` lists what was fetched or
 refused for module images in `symbolNotes`.
+
+A symbol server cannot always tell two builds of a runtime module apart: about a
+fifth of .NET's assemblies have the same name, timestamp and size built for Linux
+and for macOS, and one of the two is kept for both. Their metadata and IL are the
+same, their native code is not. DumpMiner compares the file with the header in the
+dump, and when it is the other one, takes the right one out of Microsoft's package
+of that runtime on nuget.org, such as
+`Microsoft.NETCore.App.Runtime.linux-x64`, reading only that file's part of the
+package. nuget.org is asked only when Microsoft's public symbol server is among
+the servers asked. Without it, the metadata and IL of the other file are used and
+its native code is not: `method` then says why it has no disassembly.
 
 ## Machines without network access
 

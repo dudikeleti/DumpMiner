@@ -32,6 +32,15 @@ resource instead.
   its signature.
 - The runtime's own native files are downloaded by the build ID the dump records, so
   that frames in them have names and `modules` gives their version.
+- A runtime assembly that the server has only as built for another system is taken
+  from Microsoft's package of the runtime on nuget.org. Of the 172 assemblies of
+  .NET 10.0.16, 33 have the timestamp and size of their macOS build, and the server
+  keeps one file under the key of both. In all 82 such pairs among the builds of
+  .NET 10.0.9 for six systems, metadata and IL are the same but for their place in
+  the file, and native code is not. So the file is compared with the
+  machine in the header the dump holds, and where the package cannot be had, only
+  its metadata and IL are read. nuget.org is asked only along with Microsoft's
+  symbol server: who names another server has chosen where requests go.
 - The reports are held to those of Linux: CI writes the corpus on Linux, reads it on
   Windows, and fails on any value that differs, as
   [ADR 0020](0020-same-reports-on-another-computer.md) does for a second Linux
@@ -50,5 +59,8 @@ Not chosen:
 - A Linux dump of a .NET that Microsoft did not build, such as a distribution's own
   package, still needs Linux.
 - Opening one needs the symbol server once for each runtime build.
+- Dumps from Alpine and from Arm64 Linux open on Windows as well, though DumpMiner
+  has no build for either: each of 22 such dumps gave the analysis that DumpMiner,
+  built from source, gave on their own system.
 - Linux and macOS open the dumps of their own system only, as nobody publishes a DAC
   that runs there and reads another system's.

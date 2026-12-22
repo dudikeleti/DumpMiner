@@ -33,6 +33,7 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
     private volatile string[] _runtimeInstallations = [];
     private volatile ILookup<string, ModuleInfo> _modules = Enumerable.Empty<ModuleInfo>().ToLookup(static _ => "");
     private volatile ReadMemory _read = static (_, _) => 0;
+    private volatile bool _musl;
 
     /// <summary>Gets what each lookup so far fetched or refused.</summary>
     public IReadOnlyList<string> Notes
@@ -84,6 +85,7 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
     {
         _runtimeInstallations = [.. runtimeInstallations];
         _modules = modules.ToLookup(static m => DacLocator.FileName(m.FileName), StringComparer.Ordinal);
+        _musl = _modules.Any(static m => m.Key.StartsWith("ld-musl-", StringComparison.Ordinal));
         _read = read;
     }
 
@@ -139,7 +141,27 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         SymbolFetchResult result = Record(IsRuntimeFile(fileName) || (recorded is not null && IsRuntimeFile(recorded.FileName))
             ? store.Fetch(key, check, cancellationToken)
             : store.FetchCached(key, check, NotRuntimeFile));
-        return (FileOf(result) ?? FindOnThisMachine(fileName, sameBuild)) is { } file ? file with { OtherSystem = OtherSystem(file.Path, machine) } : null;
+        if ((FileOf(result) ?? FindOnThisMachine(fileName, sameBuild)) is not { } file)
+        {
+            return null;
+        }
+
+        return OtherSystem(file.Path, machine) is not { } system ? file
+            : FindInPackage(recorded!, machine!.Value, sameBuild) ?? file with { OtherSystem = system };
+    }
+
+    // Symbol servers have no key that tells the builds of a file for two systems apart, but Microsoft's packages of the
+    // runtime are each for one system.
+    private ModuleFile? FindInPackage(ModuleInfo recorded, ushort machine, SymbolFileCheck sameBuild)
+    {
+        if (!IsRuntimeFile(recorded.FileName) || RuntimePackage.Of(recorded.FileName, machine, _musl) is not { } package)
+        {
+            return null;
+        }
+
+        var key = SymbolKey.ForPE(recorded.FileName, recorded.IndexTimeStamp, recorded.IndexFileSize, machine);
+        return FileOf(Record(store.FetchFromPackage(
+            key, path => sameBuild(path) ?? (OtherSystem(path, machine) is { } system ? $"it is built for {system}." : null), package.Id, package.Version, RuntimePackage.File(key.FileName), cancellationToken)));
     }
 
     /// <summary>

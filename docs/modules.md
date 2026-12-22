@@ -108,7 +108,9 @@ DumpMiner then looks for the same build (PE timestamp and image size), in order:
 3. The symbol cache.
 4. The symbol servers, only for files directly in a runtime version folder of a
    .NET installation recorded in the dump. The names of the application's own
-   modules never leave the machine.
+   modules never leave the machine. When a server has the build for another system
+   under the same key, the right one comes from Microsoft's package of the runtime
+   on nuget.org ([Opening dumps](dump-access.md#options)).
 
 If none has it, the missing pages are written as zeros and counted in
 `pagesMissing`, so later data never shifts. Such a file is incomplete.

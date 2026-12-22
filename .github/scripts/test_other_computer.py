@@ -20,7 +20,7 @@ REPORT = {
         "runtimes": [{"version": "11.0.0", "dac": {"path": "/usr/share/dotnet/libmscordaccore.so", "source": "local"}}],
     },
     "modules": [{"name": "App.dll", "source": "local-file", "note": "Its code is in a file on this machine."}],
-    "images": [{"name": "App.dll", "sourcePath": "/srv/app/App.dll"}],
+    "images": [{"name": "App.dll", "sourcePath": "/srv/app/App.dll", "notes": ["The dump lacks the metadata.", "Found app.dll/12/app.dll in the symbol cache."]}],
     "rules": [{"ruleId": "DM0001", "durationMs": 12}],
     "timing": {"totalMs": 300},
 }
@@ -50,7 +50,8 @@ class ComparableTests(unittest.TestCase):
 
     def test_the_copy_of_a_file_does_not_count(self):
         self.assertTrue(self.same(lambda report: report["modules"][0].update(source="program-folder", note="Its code is in a file in the program's folder.")))
-        self.assertTrue(self.same(lambda report: report["images"][0].update(sourcePath="C:\\publish\\App.dll")))
+        self.assertTrue(self.same(lambda report: report["images"][0].update(sourcePath="C:\\cache\\app.dll")))
+        self.assertTrue(self.same(lambda report: report["images"][0]["notes"].append("Downloaded app.dll/12/app.dll from symbols.example.")))
 
     def test_what_the_dump_holds_counts(self):
         for name, change in {
@@ -58,6 +59,7 @@ class ComparableTests(unittest.TestCase):
             "version": lambda report: report["dump"]["runtimes"][0].update(version=None),
             "text": lambda report: report["modules"][0].update(note="Its code is missing."),
             "source": lambda report: report["modules"][0].update(source="missing"),
+            "note on an image": lambda report: report["images"][0]["notes"].pop(0),
             "another file": lambda report: report["images"][0].update(sourcePath="/srv/app/Other.dll"),
             "missing item": lambda report: report["modules"].clear(),
             "missing property": lambda report: report["modules"][0].pop("name"),
