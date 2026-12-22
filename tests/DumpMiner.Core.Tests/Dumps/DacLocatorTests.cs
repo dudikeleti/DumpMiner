@@ -16,6 +16,7 @@ public sealed class DacLocatorTests : IDisposable
     private static readonly Uri Server = new("https://symbols.example/");
     private static readonly byte[] RuntimeBuildId = Convert.FromHexString("C75D55AF618B5F1A0769385ED23079BBE267BE0D");
     private static readonly DacIndex RuntimeIndexedDac = new(SymbolKey.ForElf("libmscordaccore.so", RuntimeBuildId, ofRuntime: true), Identity: null);
+    private static readonly DacIndex WindowsDacOfLinuxRuntime = new(SymbolKey.ForElf("mscordaccore.dll", RuntimeBuildId, ofRuntime: true), Identity: null);
     private static readonly SymbolKey RuntimeBinary = SymbolKey.ForElf("libcoreclr.so", RuntimeBuildId, ofRuntime: false);
     private static readonly ModuleIdentity RuntimeIdentity = new(Convert.ToHexString(RuntimeBuildId), 0, 0);
     private const string Stamp10 = "10.0.1526.53008 @Commit: 8e0f8ed2312954727f8919d7d1c2f78b483b4ee7";
@@ -98,11 +99,11 @@ public sealed class DacLocatorTests : IDisposable
 
         using var symbols = Symbols();
 
-        var lookup = Locator(symbols).Locate(request with { SymbolIndexes = [RuntimeIndexedDac] }, TestContext.Current.CancellationToken);
+        var lookup = Locator(symbols).Locate(request, TestContext.Current.CancellationToken);
 
         Assert.Null(lookup.Dac);
         Assert.Equal(RuntimeOpenError.CrossPlatform, lookup.Error);
-        Assert.Contains(lookup.Notes, n => n.Contains("cannot be loaded on Linux", StringComparison.Ordinal));
+        Assert.Contains(lookup.Notes, n => n.Contains("cannot be loaded on Linux, and ClrMD knows no Linux DAC", StringComparison.Ordinal));
         Assert.Empty(_server.Requests);
     }
 
@@ -129,6 +130,42 @@ public sealed class DacLocatorTests : IDisposable
         Assert.Equal(new DacCandidate(symbols.CachePath(RuntimeIndexedDac.Key), DacSource.SymbolServer, DacVerification.SymbolServerIndex), first.Dac);
         Assert.Equal(new DacCandidate(symbols.CachePath(RuntimeIndexedDac.Key), DacSource.SymbolCache, DacVerification.SymbolServerIndex), second.Dac);
         Assert.Single(_server.Requests, r => r.AbsolutePath.Contains("libmscordaccore", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_Linux_dump_on_Windows_uses_the_DAC_published_for_Windows_and_skips_local_runtimes()
+    {
+        string runtimeDirectory = Runtime("recorded", RuntimeIdentity, dacFile: "mscordaccore.dll");
+        _server.Serve(new Uri(Server, WindowsDacOfLinuxRuntime.Key.RelativePath), TestModules.PELibrary());
+        using var symbols = Symbols();
+        var request = Request(Path.Combine(runtimeDirectory, "libcoreclr.so"), RuntimeIdentity) with { Architecture = Architecture.X64, SymbolIndexes = [WindowsDacOfLinuxRuntime] };
+
+        var lookup = LocatorOn(DumpOS.Windows, symbols).Locate(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(new DacCandidate(symbols.CachePath(WindowsDacOfLinuxRuntime.Key), DacSource.SymbolServer, DacVerification.SymbolServerIndex), lookup.Dac);
+        Assert.DoesNotContain(lookup.Notes, n => n.Contains(runtimeDirectory, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_Linux_dump_on_Windows_whose_DAC_the_servers_lack_is_a_cross_platform_error()
+    {
+        using var symbols = Symbols();
+        var request = Request("/nowhere/libcoreclr.so", RuntimeIdentity) with { SymbolIndexes = [WindowsDacOfLinuxRuntime], ReadRuntimeStamp = () => Stamp11 };
+
+        var lookup = LocatorOn(DumpOS.Windows, symbols).Locate(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(RuntimeOpenError.CrossPlatform, lookup.Error);
+        Assert.Contains("The symbol servers have no DAC that runs on Windows and reads this build's Linux runtime.", lookup.Notes);
+        Assert.Single(_server.Requests);
+    }
+
+    [Fact]
+    public void A_Linux_dump_on_Windows_without_symbol_servers_says_the_DAC_is_missing_offline()
+    {
+        using var symbols = Symbols(offline: true);
+        var request = Request("/nowhere/libcoreclr.so", RuntimeIdentity) with { SymbolIndexes = [WindowsDacOfLinuxRuntime], ReadRuntimeStamp = () => Stamp11 };
+
+        Assert.Equal(RuntimeOpenError.DacUnavailableOffline, LocatorOn(DumpOS.Windows, symbols).Locate(request, TestContext.Current.CancellationToken).Error);
     }
 
     [Fact]
@@ -353,7 +390,13 @@ public sealed class DacLocatorTests : IDisposable
     [InlineData("/usr/share/dotnet/shared/Microsoft.NETCore.App/App.dll", false)]
     [InlineData("/usr/share/dotnet/shared-not/Microsoft.NETCore.App/10.0.1/App.dll", false)]
     [InlineData("/srv/app/App.dll", false)]
-    public void Only_files_of_a_runtime_version_folder_are_runtime_files(string modulePath, bool expected)
+    [InlineData("/usr/share/dotnet/dotnet", true)]
+    [InlineData("/usr/share/dotnet/host/fxr/10.0.1/libhostfxr.so", true)]
+    [InlineData("/usr/share/dotnet/host/fxr/10.0.1/App.so", false)]
+    [InlineData("/usr/share/dotnet/App.dll", false)]
+    [InlineData("/usr/share/dotnet-app/dotnet", false)]
+    [InlineData("/srv/app/libhostfxr.so", false)]
+    public void Only_files_of_a_runtime_version_folder_and_of_the_host_are_runtime_files(string modulePath, bool expected)
     {
         Assert.Equal(expected, DacLocator.IsRuntimeFile(modulePath, "/usr/share/dotnet/shared"));
     }
@@ -386,7 +429,9 @@ public sealed class DacLocatorTests : IDisposable
 
     private DacLocator Locator(params string[] installRoots) => new(installRoots, symbols: null, DumpOS.Linux, Architecture.X64, ReadIdentity);
 
-    private DacLocator Locator(SymbolStore symbols) => new([], symbols, DumpOS.Linux, Architecture.X64, ReadIdentity);
+    private DacLocator Locator(SymbolStore symbols) => LocatorOn(DumpOS.Linux, symbols);
+
+    private DacLocator LocatorOn(DumpOS host, SymbolStore symbols) => new([], symbols, host, Architecture.X64, ReadIdentity);
 
     private SymbolStore Symbols(bool offline = false) =>
         new(new SymbolStoreOptions { CacheDirectory = Path.Combine(_root, "cache"), Servers = [Server], Offline = offline }, _server);

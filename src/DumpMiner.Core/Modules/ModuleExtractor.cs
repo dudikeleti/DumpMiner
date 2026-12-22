@@ -471,9 +471,9 @@ public sealed partial class ModuleExtractor
     }
 
     /// <summary>
-    /// The stamp of <paramref name="module"/>'s file on this machine, at the path the dump records or in the program's
-    /// folder, when it is the same build, by build ID; heap dumps leave out the read-only pages that hold it, which the
-    /// file has.
+    /// The stamp of <paramref name="module"/>'s file, when one of the same build, by build ID, is on this machine, in the
+    /// program's folder, in the symbol cache or on a symbol server; heap dumps leave out the read-only pages that hold it,
+    /// which the file has.
     /// </summary>
     private static string? StampOfSameBuild(DumpSession session, ModuleInfo module)
     {
@@ -482,9 +482,10 @@ public sealed partial class ModuleExtractor
             return null;
         }
 
-        var build = new ModuleIdentity(Convert.ToHexString(module.BuildId.AsSpan()), 0, 0);
-        ModuleFormat format = module.Kind == ModuleKind.MachO ? ModuleFormat.MachO : ModuleFormat.Elf;
-        return session.Files.FindOnThisMachine(module.FileName, SymbolFileChecks.Module(format, build: build)) is { } file ? RuntimeBuildStamp.TryRead(file.Path) : null;
+        ModuleFile? file = module.Kind == ModuleKind.Elf
+            ? session.Files.FindElfImage(module.FileName, module.BuildId)
+            : session.Files.FindOnThisMachine(module.FileName, SymbolFileChecks.Module(ModuleFormat.MachO, build: new ModuleIdentity(Convert.ToHexString(module.BuildId.AsSpan()), 0, 0)));
+        return file is null ? null : RuntimeBuildStamp.TryRead(file.Path);
     }
 
     private sealed record Candidate(DumpModule Module, ulong ImageBase, ImageLayout? Layout, int TimeStamp, int ImageSize);

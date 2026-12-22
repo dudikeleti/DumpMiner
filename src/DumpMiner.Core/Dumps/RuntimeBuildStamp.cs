@@ -1,14 +1,17 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
 using System.Text;
 
 namespace DumpMiner.Dumps;
 
 /// <summary>
-/// Reads the version stamp that every .NET runtime binary (coreclr, DAC, DBI) embeds, for example
-/// <c>10.0.1526.53008 @Commit: 8e0f8ed2...</c>. Binaries of one runtime build carry the same stamp, so it can tie a
-/// DAC to a runtime when only the runtime's build identity is known.
+/// Reads the version stamp of a .NET runtime binary (coreclr, DAC, DBI), for example
+/// <c>10.0.1526.53008 @Commit: 8e0f8ed2...</c>: the binaries for Linux and macOS embed it as text, and those for Windows
+/// have it as the file version of their version resource. Binaries of one runtime build carry the same stamp, so it can
+/// tie a DAC to a runtime when only the runtime's build identity is known, also a DAC that runs on Windows to the Linux
+/// runtime it reads.
 /// </summary>
 internal static class RuntimeBuildStamp
 {
@@ -39,6 +42,16 @@ internal static class RuntimeBuildStamp
     public static string? FileVersion(string? stamp) =>
         stamp?.Split(' ', 2)[0] is { } version && Version.TryParse(version, out Version? parsed) && parsed.Major > 0 ? version : null;
 
+    /// <summary>
+    /// The stamp that a Windows binary's file version holds, which separates the numbers with commas, as
+    /// <c>10,0,1526,53008 @Commit: 8e0f8ed2...</c>; null for any other file version.
+    /// </summary>
+    public static string? OfFileVersion(string? fileVersion) =>
+        fileVersion?.Split(" @Commit: ", 2) is [var numbers, { Length: > 0 } commit]
+        && Version.TryParse(numbers.Replace(" ", string.Empty, StringComparison.Ordinal).Replace(',', '.'), out Version? version)
+            ? $"{version} @Commit: {commit}"
+            : null;
+
     /// <summary>Returns the stamp of the binary at <paramref name="path"/>, or <see langword="null"/>.</summary>
     public static string? TryRead(string path)
     {
@@ -61,7 +74,7 @@ internal static class RuntimeBuildStamp
                 buffer.AsSpan(length - carried, carried).CopyTo(buffer);
             }
 
-            return null;
+            return OfFileVersion(FileVersionInfo.GetVersionInfo(path).FileVersion);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

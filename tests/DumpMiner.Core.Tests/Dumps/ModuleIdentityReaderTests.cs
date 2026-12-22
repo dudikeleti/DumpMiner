@@ -109,6 +109,30 @@ public sealed class ModuleIdentityReaderTests
         Assert.Equal(expected, RuntimeBuildStamp.TryFind(System.Text.Encoding.ASCII.GetBytes(data)));
     }
 
+    [Theory]
+    [InlineData("11,0,126,57004 @Commit: 297acf93", "11.0.126.57004 @Commit: 297acf93")]
+    [InlineData("10, 0, 1526, 53008 @Commit: 8e0f8ed2", "10.0.1526.53008 @Commit: 8e0f8ed2")]
+    [InlineData("10.0.26100.1 (WinBuild.160101.0800)", null)]
+    [InlineData("11,0,126,57004 @Commit: ", null)]
+    [InlineData(null, null)]
+    public void The_file_version_of_a_Windows_runtime_binary_is_its_stamp(string? fileVersion, string? expected)
+    {
+        Assert.Equal(expected, RuntimeBuildStamp.OfFileVersion(fileVersion));
+    }
+
+    [Fact]
+    public void The_runtime_and_its_data_access_library_have_the_same_stamp()
+    {
+        string folder = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        string runtime = OperatingSystem.IsWindows() ? "coreclr.dll" : OperatingSystem.IsMacOS() ? "libcoreclr.dylib" : "libcoreclr.so";
+
+        string? stamp = RuntimeBuildStamp.TryRead(Path.Combine(folder, runtime));
+
+        Assert.Equal(System.Diagnostics.FileVersionInfo.GetVersionInfo(typeof(object).Assembly.Location).FileVersion, RuntimeBuildStamp.FileVersion(stamp));
+        Assert.Contains(" @Commit: ", stamp, StringComparison.Ordinal);
+        Assert.Equal(stamp, RuntimeBuildStamp.TryRead(Path.Combine(folder, DacLocator.DacFileName(DumpOS.Current, RuntimeKind.Core))));
+    }
+
     [Fact]
     public void Reads_a_runtime_version_stamp_that_spans_two_read_chunks()
     {

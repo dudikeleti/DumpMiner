@@ -96,7 +96,7 @@ public enum RuntimeOpenError
     /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
     Unknown = -1,
 
-    /// <summary>The dump comes from another operating system, whose DAC cannot run on this machine.</summary>
+    /// <summary>The dump comes from another operating system, and no DAC that reads it runs on this machine's.</summary>
     CrossPlatform,
 
     /// <summary>The dumped process has another architecture, and no DAC for it runs in this process.</summary>
@@ -213,7 +213,8 @@ public sealed record DacLookup
 /// A DAC must be the exact build of the dumped runtime. A local candidate is accepted only when the runtime library
 /// in the same directory has the same build identity (GNU build ID, Mach-O UUID or PE timestamp and size) as
 /// the runtime recorded in the dump. Version numbers are not used: ClrMD 4.2 reports 0.0 for .NET runtimes in
-/// Linux dumps, and a DAC from a different build can return corrupt data instead of failing.
+/// Linux dumps, and a DAC from a different build can return corrupt data instead of failing. A dump of another operating
+/// system is read with a DAC from a symbol server alone, as only there a DAC is built for one system to read another.
 /// </remarks>
 public sealed class DacLocator
 {
@@ -263,9 +264,12 @@ public sealed class DacLocator
         ArgumentNullException.ThrowIfNull(request);
         var notes = new List<string>();
 
-        if (request.OS != _hostOS)
+        // The DAC in a runtime's folder runs on that runtime's system. For its Linux builds of .NET, Microsoft also publishes
+        // a DAC that runs on Windows, indexed under the Linux runtime.
+        bool crossPlatform = request.OS != _hostOS;
+        if (crossPlatform && request.SymbolIndexes.Count == 0)
         {
-            notes.Add($"The dump was taken on {request.OS}; a {request.OS} DAC cannot be loaded on {_hostOS}.");
+            notes.Add($"The dump was taken on {request.OS}; a {request.OS} DAC cannot be loaded on {_hostOS}, and ClrMD knows no {_hostOS} DAC for that runtime.");
             return DacLookup.Failed(RuntimeOpenError.CrossPlatform, notes);
         }
 
@@ -278,7 +282,7 @@ public sealed class DacLocator
             return DacLookup.Failed(RuntimeOpenError.CrossArchitecture, notes);
         }
 
-        if (!crossArchitecture && LocateLocal(request, notes) is { } local)
+        if (!crossPlatform && !crossArchitecture && LocateLocal(request, notes) is { } local)
         {
             return DacLookup.Found(local, notes);
         }
@@ -370,12 +374,20 @@ public sealed class DacLocator
             : failed ? RuntimeOpenError.DacFetchFailed
             : RuntimeOpenError.DacNotFound;
 
-        // Few builds have a DAC published that reads a process of another architecture, so a DAC missing for such a dump
-        // is no sign of an unpublished build or a damaged dump.
-        if (error == RuntimeOpenError.DacNotFound && request.Architecture is { } architecture && architecture != HostArchitecture)
+        // Few builds have a DAC published that reads a process of another system or architecture, so a DAC missing for such
+        // a dump is no sign of an unpublished build or a damaged dump.
+        if (error == RuntimeOpenError.DacNotFound)
         {
-            notes.Add($"The symbol servers have no DAC that runs as {HostArchitecture} and reads this build's {architecture} runtime.");
-            error = RuntimeOpenError.CrossArchitecture;
+            if (request.OS != _hostOS)
+            {
+                notes.Add($"The symbol servers have no DAC that runs on {_hostOS} and reads this build's {request.OS} runtime.");
+                error = RuntimeOpenError.CrossPlatform;
+            }
+            else if (request.Architecture is { } architecture && architecture != HostArchitecture)
+            {
+                notes.Add($"The symbol servers have no DAC that runs as {HostArchitecture} and reads this build's {architecture} runtime.");
+                error = RuntimeOpenError.CrossArchitecture;
+            }
         }
 
         return DacLookup.Failed(error, notes);
@@ -554,11 +566,18 @@ public sealed class DacLocator
     /// <summary>
     /// Returns whether a path recorded in a dump is a file directly in a runtime version folder of
     /// <paramref name="installation"/>, a folder that <see cref="RuntimeInstallationRoot"/> returned:
-    /// <c>shared/Microsoft.*/&lt;version&gt;</c>, or <c>Microsoft.NET/Framework*/&lt;version&gt;</c>. Other folders of an
-    /// installation hold application assemblies too: the global assembly cache, and ASP.NET's copies of web apps.
+    /// <c>shared/Microsoft.*/&lt;version&gt;</c>, or <c>Microsoft.NET/Framework*/&lt;version&gt;</c>; or what starts an app
+    /// with the .NET installation: its <c>dotnet</c> program and its <c>hostfxr</c> library, in <c>host/fxr/&lt;version&gt;</c>.
+    /// Other folders of an installation hold application assemblies too: the global assembly cache, and ASP.NET's copies of
+    /// web apps.
     /// </summary>
     internal static bool IsRuntimeFile(string path, string installation)
     {
+        if (FileName(installation).Equals("shared", StringComparison.OrdinalIgnoreCase) && IsHostFile(path, DirectoryName(installation)))
+        {
+            return true;
+        }
+
         if (DirectoryName(path) is not { } versionDirectory
             || DirectoryName(versionDirectory) is not { } frameworkDirectory
             || !string.Equals(DirectoryName(frameworkDirectory), installation, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
@@ -570,6 +589,21 @@ public sealed class DacLocator
         return FileName(installation).Equals("shared", StringComparison.OrdinalIgnoreCase)
             ? framework.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase)
             : framework.Equals("Framework", StringComparison.OrdinalIgnoreCase) || framework.Equals("Framework64", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsHostFile(string path, string? dotnetRoot)
+    {
+        if (dotnetRoot is null || !path.StartsWith(dotnetRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return path[dotnetRoot.Length..].Split('/', '\\') switch
+        {
+            ["", "dotnet" or "dotnet.exe"] => true,
+            ["", "host", "fxr", _, "libhostfxr.so" or "libhostfxr.dylib" or "hostfxr.dll"] => true,
+            _ => false,
+        };
     }
 
     /// <summary>
