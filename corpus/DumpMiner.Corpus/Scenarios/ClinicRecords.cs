@@ -3,7 +3,7 @@
 
 using System.Collections.Concurrent;
 
-namespace DumpMiner.Corpus.Scenarios.Clinic;
+namespace DumpMiner.Corpus.Scenarios.ClinicRecords;
 
 internal enum Ward : long
 {

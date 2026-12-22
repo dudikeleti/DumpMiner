@@ -1,4 +1,4 @@
-# 0021. A heap query is data, read strictly
+# 0022. A heap query is data, read strictly
 
 - Status: Accepted
 - Date: 2026-12-22

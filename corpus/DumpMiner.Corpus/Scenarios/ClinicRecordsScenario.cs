@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text.Json.Nodes;
-using DumpMiner.Corpus.Scenarios.Clinic;
+using DumpMiner.Corpus.Scenarios.ClinicRecords;
 using static DumpMiner.Corpus.HeapQuestions;
 
 namespace DumpMiner.Corpus.Scenarios;
@@ -13,7 +13,7 @@ namespace DumpMiner.Corpus.Scenarios;
 /// </summary>
 internal sealed class ClinicRecordsScenario : Scenario
 {
-    private const string Program = "DumpMiner.Corpus.Scenarios.Clinic.";
+    private const string Program = "DumpMiner.Corpus.Scenarios.ClinicRecords.";
     private const int Seed = 20260322;
 
     private static readonly string s_visit = typeof(Visit).FullName!;
@@ -113,7 +113,7 @@ internal sealed class ClinicRecordsScenario : Scenario
 
     private static void AskTheRest(HeapQuestions questions)
     {
-        Clinic.Monitor[] off = [.. Records.Monitors.Values.Where(static m => m.IsOff)];
+        ClinicRecords.Monitor[] off = [.. Records.Monitors.Values.Where(static m => m.IsOff)];
         questions.List("disposed", Query(null, true, [Where("disposed()", "eq", true)], ["Number"], holders: true), off, static m => [m.Number],
             holders: new Dictionary<string, int> { [Program + "Records.Monitors"] = off.Length }, among: Program);
 
@@ -193,7 +193,7 @@ internal sealed class ClinicRecordsScenario : Scenario
     {
         for (int i = 0; i < 45; i++)
         {
-            var monitor = new Clinic.Monitor(i);
+            var monitor = new ClinicRecords.Monitor(i);
             Records.Monitors.Add(i * 11, monitor);
             if (random.Next(3) == 0)
             {
