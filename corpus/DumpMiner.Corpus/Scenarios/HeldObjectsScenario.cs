@@ -51,8 +51,11 @@ internal sealed class HeldObjectsScenario : Scenario
         AskDisposed(questions, desk);
         AskTexts(questions, desk);
         AskSubscribers(questions, desk);
-        GC.KeepAlive(desk);
-        return new JsonObject { ["queries"] = questions.ToJson() };
+        var fields = new FieldLabels();
+        fields.Add(typeof(Resource), desk.Resources.Values);
+        fields.Add(typeof(DisposalLog), desk.Logs);
+        fields.Add(typeof(Desk), [desk]);
+        return new JsonObject { ["queries"] = questions.ToJson(), ["fields"] = fields.ToJson() };
     }
 
     private static void AskDisposed(HeapQuestions questions, Desk desk)
@@ -67,7 +70,14 @@ internal sealed class HeldObjectsScenario : Scenario
             holders: new Dictionary<string, int> { [Desk + "Connections"] = connections.Length, [Desk + "Resources"] = resources.Length, [Desk + "Uploads"] = uploads.Length },
             among: Program);
 
+        questions.List("ready-disposed-objects", Ready("disposed-objects"),
+            connections.Cast<object>().Concat(resources).Concat(uploads), static _ => [true],
+            holders: new Dictionary<string, int> { [Desk + "Connections"] = connections.Length, [Desk + "Resources"] = resources.Length, [Desk + "Uploads"] = uploads.Length },
+            among: Program);
+
         // A flag the user names instead.
+        questions.List("ready-disposed-objects-all-given", Ready("disposed-objects", ("flag", "disposedValue")), resources, static _ => [true],
+            holders: new Dictionary<string, int> { [Desk + "Resources"] = resources.Length }, among: Program);
         questions.List("disposed-by-field",
             Query(["Id"], Where("disposedValue", "eq", true)), resources, static r => [r.Id],
             holders: new Dictionary<string, int> { [Desk + "Resources"] = resources.Length }, among: Program);
@@ -97,6 +107,11 @@ internal sealed class HeldObjectsScenario : Scenario
                 .Where(HoldsAnyCase),
             static s => [s.Length], among: Program);
 
+        // The ready-made query looks for text without regard to case unless told otherwise.
+        string[] anyCase = [.. Newsroom.Desk.s_headlines.Concat(desk.Archive.Values).Concat(desk.Archive.Keys).Concat(desk.Tags).Concat([desk.Lead!, desk.LongRead!]).Where(HoldsAnyCase)];
+        questions.List("ready-text-in-strings", Ready("text-in-strings", ("text", s_needle.ToUpperInvariant())), anyCase, static s => [s.Length, s], among: Program);
+        questions.List("ready-text-in-strings-all-given", Ready("text-in-strings", ("text", s_needle), ("ignoreCase", false)), anyCase.Where(Holds), static s => [s.Length, s], among: Program);
+
         static bool Holds(string text) => text.Contains(s_needle);
 
         static bool HoldsAnyCase(string text) =>
@@ -117,6 +132,14 @@ internal sealed class HeldObjectsScenario : Scenario
             (Wire + "Corrected", desk.Reuters.CorrectedHandlers),
             (Wire + "OnIdle", desk.Local.OnIdle!.GetInvocationList().Length),
         ];
+        AskReady("ready-event-subscribers", 10, Ready("event-subscribers"));
+        AskReady("ready-event-subscribers-all-given", 40, Ready("event-subscribers", ("subscribers", 40)));
+        void AskReady(string name, int least, JsonObject query)
+        {
+            (string Holder, int Count)[] matches = [.. events.Where(e => e.Count >= least)];
+            questions.List(name, query, matches, static e => [e.Count], holders: matches.GroupBy(static e => e.Holder).ToDictionary(static g => g.Key, static g => g.Count()), among: Program);
+        }
+
         foreach (int least in new[] { 2, 12, 26 })
         {
             (string Holder, int Count)[] matches = [.. events.Where(e => e.Count >= least)];

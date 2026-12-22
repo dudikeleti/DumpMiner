@@ -8,50 +8,65 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Analysis;
 
 /// <summary>Writes values of the heap as reports give them.</summary>
-internal sealed class ValueWriter(ClrHeap heap, ObjectReader objects, int maxTextLength)
+internal sealed class ValueWriter(ClrHeap heap, ObjectReader objects, int maxTextLength, bool withholdText)
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
     public HeapQueryValue Write(HeapValue value)
     {
+        var known = new HeapQueryValue { Kind = KindOf(value.Form) };
         HeapQueryValue written = value.Form switch
         {
-            ValueForm.Absent => new() { Kind = QueryValueKind.Absent },
-            ValueForm.Unreadable => new() { Kind = QueryValueKind.Unreadable },
-            ValueForm.Null => new() { Kind = QueryValueKind.Null },
-            ValueForm.Boolean => new() { Kind = QueryValueKind.Boolean, Text = value.Bits != 0 ? "true" : "false" },
-            ValueForm.Integer => Integer(value),
-            ValueForm.Single => new() { Kind = QueryValueKind.Number, Text = ((float)value.Double).ToString("R", Invariant) },
-            ValueForm.Double => new() { Kind = QueryValueKind.Number, Text = value.Double.ToString("R", Invariant) },
-            ValueForm.Decimal => new() { Kind = QueryValueKind.Number, Text = ValueKeys.Normal(value.Decimal).ToString(Invariant) },
-            ValueForm.Character => new() { Kind = QueryValueKind.Character, Text = ObjectReader.Character((char)value.Bits) },
+            ValueForm.Boolean => known with { Text = value.Bits != 0 ? "true" : "false" },
+            ValueForm.Integer => known with { Text = value.Integer.ToString(Invariant), Member = Member(value) },
+            ValueForm.Single => known with { Text = ((float)value.Double).ToString("R", Invariant) },
+            ValueForm.Double => known with { Text = value.Double.ToString("R", Invariant) },
+            ValueForm.Decimal => known with { Text = ValueKeys.Normal(value.Decimal).ToString(Invariant) },
+            ValueForm.Character => known with { Text = ObjectReader.Character((char)value.Bits) },
             ValueForm.Text => Text(value),
-            ValueForm.Guid => new() { Kind = QueryValueKind.Guid, Text = Guid(value).ToString("D") },
+            ValueForm.Guid => known with { Text = Guid(value).ToString("D") },
             ValueForm.DateTime => Time(value.Ticks, DateTime.MaxValue.Ticks, () => value.DateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", Invariant)),
             ValueForm.DateTimeOffset => Time(value.Ticks, DateTime.MaxValue.Ticks, () => WithOffset(value)),
             ValueForm.Date => Time(value.Ticks, DateOnly.MaxValue.DayNumber, () => DateOnly.FromDayNumber((int)value.Ticks).ToString("yyyy-MM-dd", Invariant)),
             ValueForm.TimeOfDay => Time(value.Ticks, TimeOnly.MaxValue.Ticks, () => new TimeOnly(value.Ticks).ToString("HH:mm:ss.FFFFFFF", Invariant)),
-            ValueForm.Duration => new() { Kind = QueryValueKind.Duration, Text = new TimeSpan(value.Ticks).ToString("c", Invariant) },
-            ValueForm.TypeName => new() { Kind = QueryValueKind.Type, Text = value.Type!.DisplayName ?? HeapGraph.UnknownType },
-            ValueForm.Object => new() { Kind = QueryValueKind.Object, Text = Hex.Address(value.Address), Type = value.Type?.DisplayName ?? HeapGraph.UnknownType },
-            _ => new() { Kind = QueryValueKind.Struct, Type = value.Type?.DisplayName },
+            ValueForm.Duration => known with { Text = new TimeSpan(value.Ticks).ToString("c", Invariant) },
+            ValueForm.TypeName => known with { Text = value.Type!.DisplayName ?? HeapGraph.UnknownType },
+            ValueForm.Object => known with { Text = Hex.Address(value.Address), Type = value.Type?.DisplayName ?? HeapGraph.UnknownType },
+            ValueForm.Struct => known with { Type = value.Type?.DisplayName },
+            _ => known,
         };
         return value.Boxed is { } box ? written with { Type = box.DisplayName } : written;
     }
 
-    private HeapQueryValue Integer(HeapValue value)
+    /// <summary>What a report calls a value of the form.</summary>
+    public static QueryValueKind KindOf(ValueForm form) => form switch
     {
-        string text = value.Integer.ToString(Invariant);
-        return new HeapQueryValue
-        {
-            Kind = QueryValueKind.Integer,
-            Text = text,
-            Member = value.Type is { IsEnum: true } type ? objects.EnumOf(type)?.Members.GetValueOrDefault(text) : null,
-        };
-    }
+        ValueForm.Absent => QueryValueKind.Absent,
+        ValueForm.Unreadable => QueryValueKind.Unreadable,
+        ValueForm.Null => QueryValueKind.Null,
+        ValueForm.Boolean => QueryValueKind.Boolean,
+        ValueForm.Integer => QueryValueKind.Integer,
+        ValueForm.Single or ValueForm.Double or ValueForm.Decimal => QueryValueKind.Number,
+        ValueForm.Character => QueryValueKind.Character,
+        ValueForm.Text => QueryValueKind.Text,
+        ValueForm.Guid => QueryValueKind.Guid,
+        ValueForm.DateTime or ValueForm.DateTimeOffset or ValueForm.Date or ValueForm.TimeOfDay => QueryValueKind.Time,
+        ValueForm.Duration => QueryValueKind.Duration,
+        ValueForm.TypeName => QueryValueKind.Type,
+        ValueForm.Object => QueryValueKind.Object,
+        _ => QueryValueKind.Struct,
+    };
+
+    private string? Member(HeapValue value) =>
+        value.Type is { IsEnum: true } type ? objects.EnumOf(type)?.Members.GetValueOrDefault(value.Integer.ToString(Invariant)) : null;
 
     private HeapQueryValue Text(HeapValue value)
     {
+        if (withholdText)
+        {
+            return new HeapQueryValue { Kind = QueryValueKind.Text, Length = (int)value.Bits };
+        }
+
         StringText text = objects.Text(heap.GetObject(value.Address), maxTextLength);
         return text.Value is null
             ? new HeapQueryValue { Kind = QueryValueKind.Unreadable }

@@ -1,0 +1,32 @@
+{
+  "title": "Collections with many items",
+  "description": "Lists the collections and the arrays of objects or structs that hold the most items, and the fields that hold them. An array that a collection keeps its items in is not listed besides the collection.",
+  "query": {
+    "name": "biggest-collections",
+    "where": [
+      {
+        "field": "count()",
+        "op": "ge",
+        "value": 10000
+      }
+    ],
+    "orderBy": "count()",
+    "show": [
+      "count()"
+    ],
+    "holders": true
+  },
+  "parameters": [
+    {
+      "name": "items",
+      "kind": "integer",
+      "targets": [
+        "where[0].value"
+      ],
+      "required": false,
+      "default": 10000,
+      "minimum": 1,
+      "description": "Fewest items of a collection for it to be listed."
+    }
+  ]
+}

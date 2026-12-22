@@ -60,7 +60,7 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
     <PackageReference Include="System.Text.Json" />
     <Compile Remove="@(Compile)" />
-    <Compile Include="ExpectedFinding.cs;HeapQuestions.cs;Scenario.cs;ScenarioCatalog.cs;ScenarioHost.cs;NetFramework/**/*.cs" />
+    <Compile Include="ExpectedFinding.cs;FieldLabels.cs;HeapQuestions.cs;Scenario.cs;ScenarioCatalog.cs;ScenarioHost.cs;NetFramework/**/*.cs" />
     <Compile Include="Scenarios/Banking.cs;Scenarios/DeadlockScenario.cs;Scenarios/Documents.cs;Scenarios/LohFragmentationScenario.cs;Scenarios/Desktop.cs;Scenarios/UiSyncOverAsyncScenario.cs;Scenarios/ObjectHeadersScenario.cs;Scenarios/Specimens.cs;Scenarios/Shapes.cs;Scenarios/MemoryShapesScenario.cs;Scenarios/Layouts.cs;Scenarios/TypeLayoutsScenario.cs;Scenarios/Marketplace.cs;Scenarios/MarketplaceDrafts.cs;Scenarios/StoredOrdersScenario.cs;Scenarios/Shelves.cs;Scenarios/CollectionShapesScenario.cs;Scenarios/Newsroom.cs;Scenarios/HeldObjectsScenario.cs;Scenarios/Clinic.cs;Scenarios/ClinicRecordsScenario.cs" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="WindowsBase" />

@@ -268,7 +268,7 @@ internal sealed class ValueReader
             offset += field.Offset + (interior ? 0 : (int)_pointerSize);
             if (ObjectReader.IsReference(field.ElementType) || IsUnloadedReference(field))
             {
-                return new FieldAccess { Form = ValueForm.Object, Offset = offset, HasValue = [.. guards], Rest = after };
+                return new FieldAccess { Form = ValueForm.Object, Offset = offset, HasValue = [.. guards], Rest = after, Field = field };
             }
 
             ClrElementType kind = field.ElementType;
@@ -302,7 +302,7 @@ internal sealed class ValueReader
 
             // A path that goes on after a value that has no fields leads nowhere.
             return after is not null ? FieldAccess.Absent
-                : ValueAccess(kind, fieldType, offset) is { } access ? access with { HasValue = [.. guards] }
+                : ValueAccess(kind, fieldType, offset) is { } access ? access with { HasValue = [.. guards], Field = field }
                 : FieldAccess.Unreadable;
         }
     }
@@ -483,6 +483,9 @@ internal sealed class ValueReader
 
         /// <summary>The enum of a whole number, or the struct.</summary>
         public ClrType? Type { get; init; }
+
+        /// <summary>The field the path ends at, or the reference it goes on from.</summary>
+        public ClrInstanceField? Field { get; init; }
 
         /// <summary>The path in the referenced object; null when it ends here.</summary>
         public string? Rest { get; init; }

@@ -47,7 +47,14 @@ internal sealed class ClinicRecordsScenario : Scenario
         AskVisits(questions, visits);
         AskResults(questions);
         AskTheRest(questions);
-        return new JsonObject { ["queries"] = questions.ToJson() };
+        AskReady(questions, visits);
+        var fields = new FieldLabels();
+        fields.Add(typeof(Visit), visits);
+        fields.Add(typeof(UrgentCheckup), visits.OfType<UrgentCheckup>());
+        fields.Add(typeof(CachedResult), Records.Results.Values);
+        fields.Add(typeof(Visit), visits.Select(static v => v.FollowUpOf).OfType<Visit>().Distinct(), "FollowUpOf");
+        fields.Add(typeof(Visit), visits.Select(static v => v.Author.Practice).OfType<Practice>(), "Author.Practice");
+        return new JsonObject { ["queries"] = questions.ToJson(), ["fields"] = fields.ToJson() };
     }
 
     private static void AskVisits(HeapQuestions questions, Visit[] visits)
@@ -120,6 +127,20 @@ internal sealed class ClinicRecordsScenario : Scenario
         string[] messages = [.. Records.Messages.Where(static m => m.Contains("allergic to"))];
         questions.List("messages", Query(typeof(string).FullName!, false, [Where("value()", "contains", "allergic to")], ["length()"], holders: true), messages, static m => [m.Length],
             holders: new Dictionary<string, int> { [Program + "Records.Messages"] = messages.Length }, among: Program);
+    }
+
+    private static void AskReady(HeapQuestions questions, Visit[] visits)
+    {
+        questions.List("ready-objects-by-field", Ready("objects-by-field", ("type", s_visit), ("field", "Room.Bed.Letter"), ("op", "gt"), ("value", (int)'A')),
+            visits.Where(static v => v.Room.Bed is { Letter: > (byte)'A' }), static v => [v.Room.Bed!.Value.Letter]);
+        questions.Groups("ready-group-by-field", Ready("group-by-field", ("type", s_visit), ("field", "Author.Practice.Name"), ("minCount", 2)), visits, static v => [v.Author.Practice?.Name], minCount: 2);
+        CachedResult[] results = [.. Records.Results.Values];
+        questions.Groups("ready-repeated-keys", Ready("repeated-keys", ("type", typeof(CachedResult).FullName), ("key", "Patient"), ("copies", 20)), results, static r => [r.Patient], minCount: 20);
+        questions.List("ready-biggest-collections", Ready("biggest-collections", ("items", 1_000)), [Records.Visits.Count], static n => [n],
+            holders: new Dictionary<string, int> { [Program + "Records.Visits"] = 1 }, among: Program);
+        questions.List("ready-disposed-objects", Ready("disposed-objects"), Records.Monitors.Values.Where(static m => m.IsOff), static _ => [true], among: Program);
+        questions.List("ready-text-in-strings", Ready("text-in-strings", ("text", "allergic to")), Records.Messages, static m => [m.Length, m], among: Program);
+        questions.List("ready-event-subscribers", Ready("event-subscribers"), [Records.FireAlarm.Listeners], static n => [n], among: Program);
     }
 
     private static Visit[] AddVisits(Random random)

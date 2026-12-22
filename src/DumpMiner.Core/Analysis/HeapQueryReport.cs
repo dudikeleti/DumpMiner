@@ -83,6 +83,12 @@ public sealed record HeapQueryOptions
     /// <summary>Most characters of a text given; 0 for all.</summary>
     public int MaxTextLength { get; init; } = DefaultMaxTextLength;
 
+    /// <summary>
+    /// Whether to leave out what is in strings: values give only their length, and a query that compares what is in a
+    /// string is refused, as its answer would tell. For a server whose user did not allow the contents of objects.
+    /// </summary>
+    public bool WithholdText { get; init; }
+
     internal static void Validate(HeapQueryOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -269,7 +275,7 @@ public sealed record HeapQueryValue
     /// <summary>What the value is.</summary>
     public required QueryValueKind Kind { get; init; }
 
-    /// <summary>The value; null for one that is null, absent, unreadable or a struct. Numbers and times are written the same for every culture.</summary>
+    /// <summary>The value; null for one that is null, absent, unreadable, a struct, or a text that is withheld. Numbers and times are written the same for every culture.</summary>
     public string? Text { get; init; }
 
     /// <summary>The name of an enum's value; null when it has none.</summary>
@@ -278,7 +284,7 @@ public sealed record HeapQueryValue
     /// <summary>The type of an object or struct, or of the box a value was in.</summary>
     public string? Type { get; init; }
 
-    /// <summary>Number of characters of a text that <see cref="Text"/> gives only the start of; null when it gives all of it.</summary>
+    /// <summary>Number of characters of a text that <see cref="Text"/> gives only the start of, or none; null when it gives all of it.</summary>
     public int? Length { get; init; }
 }
 

@@ -32,20 +32,20 @@ internal sealed record ValuePath(string Fields, ComputedValue? Function)
 {
     private const string Call = "()";
 
-    /// <summary>The computed values, by how queries write them, with what each is.</summary>
-    public static IReadOnlyList<(string Name, ComputedValue Value, string Description)> Computed { get; } =
+    /// <summary>The computed values, by how queries write them, with what each is; the kind is null when it depends on the object.</summary>
+    public static IReadOnlyList<(string Name, ComputedValue Value, QueryValueKind? Kind, string Description)> Computed { get; } =
     [
-        ("value()", ComputedValue.Value, "The object itself as a value: the text of a string, or the value in a box."),
-        ("size()", ComputedValue.Size, "The bytes the object takes by itself, with its header, not what it references."),
-        ("type()", ComputedValue.Type, "The full name of the object's type."),
-        ("length()", ComputedValue.Length, "The characters of a string, or the elements of an array."),
-        ("count()", ComputedValue.Count, "The items a collection holds, or the elements of an array of objects or structs that no collection uses inside. An array of numbers, characters or bytes has none."),
-        ("capacity()", ComputedValue.Capacity, "The items a collection has room for without growing, or the length of an array that no collection uses inside."),
-        ("filled()", ComputedValue.Filled, "How many of the places that capacity() counts are in use: in an array, the elements other than null or zero."),
-        ("fillPercent()", ComputedValue.FillPercent, "filled() as a percentage of capacity()."),
-        ("unusedBytes()", ComputedValue.UnusedBytes, "The bytes of the places that are not in use."),
-        ("subscribers()", ComputedValue.Subscribers, "The methods a delegate calls: the subscribers of the event that holds it."),
-        ("disposed()", ComputedValue.Disposed, "Whether a flag of the object says that it was disposed: a bool or int field named _disposed, disposed, _isDisposed, isDisposed, m_disposed, disposedValue, _disposedValue, IsDisposed or Disposed."),
+        ("value()", ComputedValue.Value, null, "The object itself as a value: the text of a string, or the value in a box."),
+        ("size()", ComputedValue.Size, QueryValueKind.Integer, "The bytes the object takes by itself, with its header, not what it references."),
+        ("type()", ComputedValue.Type, QueryValueKind.Type, "The full name of the object's type."),
+        ("length()", ComputedValue.Length, QueryValueKind.Integer, "The characters of a string, or the elements of an array."),
+        ("count()", ComputedValue.Count, QueryValueKind.Integer, "The items a collection holds, or the elements of an array of objects or structs that no collection uses inside. An array of numbers, characters or bytes has none."),
+        ("capacity()", ComputedValue.Capacity, QueryValueKind.Integer, "The items a collection has room for without growing, or the length of an array that no collection uses inside."),
+        ("filled()", ComputedValue.Filled, QueryValueKind.Integer, "How many of the places that capacity() counts are in use: in an array, the elements other than null or zero."),
+        ("fillPercent()", ComputedValue.FillPercent, QueryValueKind.Number, "filled() as a percentage of capacity()."),
+        ("unusedBytes()", ComputedValue.UnusedBytes, QueryValueKind.Integer, "The bytes of the places that are not in use."),
+        ("subscribers()", ComputedValue.Subscribers, QueryValueKind.Integer, "The methods a delegate calls: the subscribers of the event that holds it."),
+        ("disposed()", ComputedValue.Disposed, QueryValueKind.Boolean, "Whether a flag of the object says that it was disposed: a bool or int field named _disposed, disposed, _isDisposed, isDisposed, m_disposed, disposedValue, _disposedValue, IsDisposed or Disposed."),
     ];
 
     private static readonly FrozenDictionary<string, ComputedValue> s_computed = Computed.ToFrozenDictionary(static c => c.Name, static c => c.Value, StringComparer.Ordinal);

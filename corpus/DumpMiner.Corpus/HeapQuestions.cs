@@ -80,6 +80,12 @@ internal sealed class HeapQuestions
         Add(name, query, new JsonObject { ["count"] = all.Length, ["groups"] = new JsonArray([.. groups]) });
     }
 
+    /// <summary>A query that comes with DumpMiner, with values for its parameters; it stands where a query does.</summary>
+    /// <param name="name">Its name, as <c>dumpminer queries</c> lists it.</param>
+    /// <param name="set">The parameters to give, by name.</param>
+    public static JsonObject Ready(string name, params (string Parameter, JsonNode? Value)[] set) =>
+        new() { ["ready"] = name, ["set"] = new JsonObject(set.Select(static s => new KeyValuePair<string, JsonNode?>(s.Parameter, s.Value))) };
+
     /// <summary>A condition of a query.</summary>
     public static JsonObject Where(string field, string op, JsonNode? value, bool ignoreCase = false)
     {

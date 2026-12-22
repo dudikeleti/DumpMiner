@@ -30,6 +30,9 @@ internal sealed class QueryComparer(HeapQueryCondition condition, ValueKeys keys
     /// <summary>Whether a value could be compared with the constant, or was null.</summary>
     public bool Compared { get; private set; }
 
+    /// <summary>Whether the constant was compared with what is in a string, so that the answer tells of it.</summary>
+    public bool ComparedText { get; private set; }
+
     /// <summary>Why the constant could not be compared with a value it met; null when it always could.</summary>
     public string? Problem { get; private set; }
 
@@ -109,6 +112,7 @@ internal sealed class QueryComparer(HeapQueryCondition condition, ValueKeys keys
 
     private bool? Text(HeapValue value)
     {
+        ComparedText = true;
         (ulong at, int length, string text) = (value.Address, (int)value.Bits, Condition.Value.Text);
         bool? found = Condition.Op switch
         {

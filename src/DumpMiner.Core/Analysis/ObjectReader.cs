@@ -355,7 +355,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     /// described it, as for a type ClrMD knows only from metadata.
     /// </summary>
     // A type the dump does not describe counts as generic: nothing says it is not.
-    private static bool IsGeneric(ClrType? type) => type?.DisplayName?.Contains('<', StringComparison.Ordinal) != false;
+    internal static bool IsGeneric(ClrType? type) => type?.DisplayName?.Contains('<', StringComparison.Ordinal) != false;
 
     private static string? MethodTableOf(ClrType? type) => type is { MethodTable: not 0 and var methodTable } ? Hex.Address(methodTable) : null;
 

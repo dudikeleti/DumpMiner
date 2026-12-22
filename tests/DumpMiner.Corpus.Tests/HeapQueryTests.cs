@@ -16,9 +16,13 @@ namespace DumpMiner.Tests.Corpus;
 public sealed class HeapQueryTests
 {
     private const string Queries = "queries";
+    private const string Fields = "fields";
 
     public static TheoryData<string> Cases =>
         [.. CorpusCase.Ids().Select(static row => row.Data).Where(static id => id == CorpusCase.NoCorpus || CorpusCase.Load(id).Facts.ContainsKey(Queries))];
+
+    public static TheoryData<string> FieldCases =>
+        [.. CorpusCase.Ids().Select(static row => row.Data).Where(static id => id == CorpusCase.NoCorpus || CorpusCase.Load(id).Facts.ContainsKey(Fields))];
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -35,7 +39,7 @@ public sealed class HeapQueryTests
             string name = question!["name"]!.GetValue<string>();
             try
             {
-                HeapQuery query = HeapQuery.Parse(question["query"]!.ToJsonString());
+                HeapQuery query = Query(question["query"]!);
                 HeapQueryReport report = measurements.Query(query, new HeapQueryOptions { Top = 0, MaxTextLength = 0 }, onePage: false, TestContext.Current.CancellationToken);
                 foreach (string problem in Compare(question["answer"]!, report.Result!))
                 {
@@ -51,6 +55,39 @@ public sealed class HeapQueryTests
         Assert.NotEqual(0, count);
         Assert.True(wrong.Length == 0, wrong.ToString());
     }
+
+    /// <summary>The names a page or an agent offers to choose from are the fields the objects have, and hold what they say.</summary>
+    [Theory]
+    [MemberData(nameof(FieldCases))]
+    public void Every_field_list_is_what_reflection_gave(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using var measurements = new HeapMeasurements(session);
+        var wrong = new StringBuilder();
+        foreach (JsonNode? list in corpusCase.Facts[Fields]!.AsArray())
+        {
+            string type = list!["type"]!.GetValue<string>();
+            string? path = list["path"]?.GetValue<string>();
+            FieldListReport report = measurements.Fields(new FieldListOptions { Type = type, Path = path }, TestContext.Current.CancellationToken);
+            foreach (string problem in Difference(
+                list["fields"]!.AsArray().Select(static f => $"{f!["name"]} {Joined(f["kinds"]!)} {f["nullable"]} {Joined(f["members"])}"),
+                report.Fields!.Select(static f => $"{f.Name} {string.Join('/', f.Kinds.Select(AnalysisJsonContext.Wire).Order(StringComparer.Ordinal))} {(f.Nullable ? "true" : "false")} {string.Join('/', (f.Members ?? []).Order(StringComparer.Ordinal))}"),
+                ordered: false))
+            {
+                wrong.AppendLine(CultureInfo.InvariantCulture, $"{type} {path}: {problem}");
+            }
+        }
+
+        Assert.True(wrong.Length == 0, wrong.ToString());
+
+        static string Joined(JsonNode? values) => string.Join('/', (values?.AsArray() ?? []).Select(static v => v!.GetValue<string>()).Order(StringComparer.Ordinal));
+    }
+
+    // A query, or the name of one that comes with DumpMiner and its parameters.
+    private static HeapQuery Query(JsonNode asked) => asked["ready"]?.GetValue<string>() is { } ready
+        ? ReadyQueries.Get(ready).With(asked["set"]!.AsObject().ToDictionary(static p => p.Key, static p => QueryLiteral.Read(p.Value?.ToJsonString() ?? "null"), StringComparer.Ordinal))
+        : HeapQuery.Parse(asked.ToJsonString());
 
     private static IEnumerable<string> Compare(JsonNode answer, HeapQueryResult result)
     {

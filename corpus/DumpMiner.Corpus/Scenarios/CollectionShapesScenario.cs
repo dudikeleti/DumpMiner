@@ -84,43 +84,49 @@ internal sealed class CollectionShapesScenario : Scenario
         questions.List("many-items", Query(["count()"], Where("count()", "ge", 1_000)), grown, static c => [c.Count], holders: Holders(grown.Select(static c => c.Holder)), among: Program);
 
         // Nearly empty: at least 1,000 places, at most a tenth of them in use.
-        (string Holder, int Capacity, int Filled)[] sparse =
+        (string Holder, int Capacity, int Filled, int ItemBytes)[] sparse =
         [
-            ("PresizedList", room.PresizedList.Capacity, room.PresizedList.Count),
-            ("PresizedStructList", room.PresizedStructList.Capacity, room.PresizedStructList.Count),
-            ("ClearedDictionary", Capacity(room.ClearedDictionary), room.ClearedDictionary.Count),
-            ("ThinnedDictionary", Capacity(room.ThinnedDictionary), room.ThinnedDictionary.Count),
-            ("ThinnedSet", Capacity(room.ThinnedSet), room.ThinnedSet.Count),
-            ("DrainedQueue", 9_000, room.DrainedQueue.Count),
-            ("DrainedStack", 8_000, room.DrainedStack.Count),
-            ("SparseParts", room.SparseParts.Length, room.SparseParts.Count(static p => p is not null)),
-            ("SparseNumbers", room.SparseNumbers.Length, room.SparseNumbers.Count(static n => n != 0)),
-            ("SparseSlots", room.SparseSlots.Length, room.SparseSlots.Count(static s => s is not { Bin: 0, Code: 0 })),
-            ("EmptyBuffer", room.EmptyBuffer.Length, 0),
-            ("NoNames", room.NoNames.Length, 0),
-            ("SparseGrid", room.SparseGrid.Length, room.SparseGrid.Cast<int>().Count(static n => n != 0)),
+            ("PresizedList", room.PresizedList.Capacity, room.PresizedList.Count, IntPtr.Size),
+            ("PresizedStructList", room.PresizedStructList.Capacity, room.PresizedStructList.Count, 16),
+            ("ClearedDictionary", Capacity(room.ClearedDictionary), room.ClearedDictionary.Count, 24),
+            ("ThinnedDictionary", Capacity(room.ThinnedDictionary), room.ThinnedDictionary.Count, 24),
+            ("ThinnedSet", Capacity(room.ThinnedSet), room.ThinnedSet.Count, 12),
+            ("DrainedQueue", 9_000, room.DrainedQueue.Count, IntPtr.Size),
+            ("DrainedStack", 8_000, room.DrainedStack.Count, sizeof(long)),
+            ("SparseParts", room.SparseParts.Length, room.SparseParts.Count(static p => p is not null), IntPtr.Size),
+            ("SparseNumbers", room.SparseNumbers.Length, room.SparseNumbers.Count(static n => n != 0), sizeof(int)),
+            ("SparseSlots", room.SparseSlots.Length, room.SparseSlots.Count(static s => s is not { Bin: 0, Code: 0 }), 16),
+            ("EmptyBuffer", room.EmptyBuffer.Length, 0, 1),
+            ("NoNames", room.NoNames.Length, 0, IntPtr.Size),
+            ("SparseGrid", room.SparseGrid.Length, room.SparseGrid.Cast<int>().Count(static n => n != 0), sizeof(int)),
         ];
         questions.List("nearly-empty", Query(["capacity()", "filled()"], Where("capacity()", "ge", 1_000), Where("fillPercent()", "le", 10)),
             sparse, static c => [c.Capacity, c.Filled], holders: Holders(sparse.Select(static c => c.Holder)), among: Program);
 
         JsonObject wasteful = Query(["unusedBytes()"], Where("capacity()", "ge", 1_000), Where("fillPercent()", "le", 10), Where("unusedBytes()", "ge", 60_000));
         wasteful["orderBy"] = "unusedBytes()";
-        questions.List("unused-bytes", wasteful,
-            new[]
-            {
-                (long)(room.PresizedList.Capacity - room.PresizedList.Count) * IntPtr.Size,
-                (long)(room.PresizedStructList.Capacity - room.PresizedStructList.Count) * 16,
-                (long)(9_000 - room.DrainedQueue.Count) * IntPtr.Size,
-                (long)(8_000 - room.DrainedStack.Count) * sizeof(long),
-                (long)room.SparseParts.Count(static p => p is null) * IntPtr.Size,
-                room.EmptyBuffer.Length,
-                (long)(Capacity(room.ThinnedDictionary) - room.ThinnedDictionary.Count) * 24,
-                (long)Capacity(room.ClearedDictionary) * 24,
-                (long)(Capacity(room.ThinnedSet) - room.ThinnedSet.Count) * 12,
-            }.Where(static bytes => bytes >= 60_000).OrderByDescending(static bytes => bytes),
-            static bytes => [bytes], ordered: true, among: Program);
+        questions.List("unused-bytes", wasteful, sparse.Select(UnusedBytes).Where(static bytes => bytes >= 60_000).OrderByDescending(static bytes => bytes), static bytes => [bytes], ordered: true, among: Program);
+
+        // The ready-made queries, whose defaults are higher: 10,000 items, and 1,000 places a tenth of which are in use.
+        AskGrown("ready-biggest-collections", 10_000, Ready("biggest-collections"));
+        AskGrown("ready-biggest-collections-all-given", 1_400, Ready("biggest-collections", ("items", 1_400)));
+        AskSparse("ready-nearly-empty-collections", 1_000, 10, Ready("nearly-empty-collections"));
+        AskSparse("ready-nearly-empty-collections-all-given", 9_000, 0, Ready("nearly-empty-collections", ("capacity", 9_000), ("fillPercent", 0)));
+        void AskGrown(string name, int items, JsonObject query)
+        {
+            (string Holder, int Count)[] matches = [.. grown.Where(c => c.Count >= items)];
+            questions.List(name, query, matches, static c => [c.Count], holders: Holders(matches.Select(static c => c.Holder)), among: Program);
+        }
+
+        void AskSparse(string name, int capacity, int fillPercent, JsonObject query)
+        {
+            (string Holder, int Capacity, int Filled, int ItemBytes)[] matches = [.. sparse.Where(c => c.Capacity >= capacity && c.Filled * 100.0 / c.Capacity <= fillPercent)];
+            questions.List(name, query, matches, static c => [c.Capacity, c.Filled, UnusedBytes(c)], holders: Holders(matches.Select(static c => c.Holder)), among: Program);
+        }
 
         return new JsonObject { ["queries"] = questions.ToJson() };
+
+        static long UnusedBytes((string Holder, int Capacity, int Filled, int ItemBytes) c) => (long)(c.Capacity - c.Filled) * c.ItemBytes;
     }
 
     private static Stockroom Fill(Stockroom room)

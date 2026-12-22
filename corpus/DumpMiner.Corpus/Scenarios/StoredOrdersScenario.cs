@@ -67,6 +67,7 @@ internal sealed class StoredOrdersScenario : Scenario
         {
             ["noGcRegion"] = noGcRegion && GCSettings.LatencyMode == GCLatencyMode.NoGCRegion,
             ["queries"] = questions,
+            ["fields"] = Fields(archive),
         };
     }
 
@@ -204,7 +205,34 @@ internal sealed class StoredOrdersScenario : Scenario
         JsonObject repeated = GroupQuery(s_productType, ["Sku"], Where("Sku", "ne", null));
         repeated["minCount"] = 5;
         questions.Groups("repeated-keys", repeated, archive.Products.Where(static p => p.Sku is not null), static p => [p.Sku], minCount: 5);
+
+        // The ready-made queries that ask about one type, with their defaults and with every parameter given.
+        questions.List("ready-objects-by-field", Ready("objects-by-field", ("type", s_orderType), ("field", "Status"), ("value", "Paid")),
+            orders.Where(static o => o.Status == OrderStatus.Paid), static o => [o.Status]);
+        questions.List("ready-objects-by-field-all-given",
+            Ready("objects-by-field", ("type", s_orderType), ("field", "TenantId"), ("op", "starts-with"), ("value", "SOUTH"), ("ignoreCase", true), ("derived", false)),
+            plain.Where(static o => o.TenantId?.StartsWith("SOUTH", StringComparison.OrdinalIgnoreCase) == true), static o => [o.TenantId]);
+        questions.List("ready-objects-by-field-null", Ready("objects-by-field", ("type", s_orderType), ("field", "TenantId"), ("value", null)),
+            orders.Where(static o => o.TenantId is null), static o => [o.TenantId]);
+        questions.Groups("ready-group-by-field", Ready("group-by-field", ("type", s_orderType), ("field", "TenantId")), orders, static o => [o.TenantId]);
+        questions.Groups("ready-group-by-field-all-given", Ready("group-by-field", ("type", s_orderType), ("field", "Status"), ("minCount", 30), ("derived", false)),
+            plain, static o => [o.Status], minCount: 30);
+        questions.Groups("ready-repeated-keys", Ready("repeated-keys", ("type", s_productType), ("key", "Sku")),
+            archive.Products.Where(static p => p.Sku is not null), static p => [p.Sku], minCount: 2);
+        questions.Groups("ready-repeated-keys-all-given", Ready("repeated-keys", ("type", s_productType), ("key", "Sku"), ("copies", 9), ("derived", false)),
+            archive.Products.Where(static p => p.Sku is not null), static p => [p.Sku], minCount: 9);
         return questions.ToJson();
+    }
+
+    private static JsonArray Fields(Archive archive)
+    {
+        var fields = new FieldLabels();
+        fields.Add(typeof(Order), archive.Orders);
+        fields.Add(typeof(OnlineOrder), archive.Orders.OfType<OnlineOrder>());
+        fields.Add(typeof(Product), archive.Products);
+        fields.Add(typeof(Order), archive.Orders.Select(static o => o.Buyer).OfType<object>(), "Buyer");
+        fields.Add(typeof(Order), archive.Orders.Select(static o => o.Buyer?.Address).OfType<object>(), "Buyer.Address");
+        return fields.ToJson();
     }
 
     private static JsonObject Query(string type, bool derived, string[] show, params JsonObject[] conditions)

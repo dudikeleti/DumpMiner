@@ -83,7 +83,7 @@ public sealed record HeapQuery
         HeapQuery query;
         try
         {
-            query = JsonSerializer.Deserialize(json, StrictJson.HeapQuery) ?? throw new ArgumentException("The query is empty: it must be a JSON object.", nameof(json));
+            query = JsonSerializer.Deserialize(json, Strict.HeapQuery) ?? throw new ArgumentException("The query is empty: it must be a JSON object.", nameof(json));
         }
         catch (JsonException ex)
         {
@@ -95,7 +95,7 @@ public sealed record HeapQuery
     }
 
     /// <summary>The query as JSON, as <see cref="Parse"/> reads it.</summary>
-    public string ToJson() => JsonSerializer.Serialize(this, StrictJson.HeapQuery);
+    public string ToJson() => JsonSerializer.Serialize(this, Strict.HeapQuery);
 
     /// <summary>Checks what does not depend on a dump: which parts go together, and how values are named.</summary>
     /// <exception cref="ArgumentException">The query asks for what no dump can answer.</exception>
@@ -202,17 +202,12 @@ public sealed record HeapQuery
         }
     }
 
-    private static class StrictJson
+    // As the published documents are written, but an unknown property fails.
+    internal static AnalysisJsonContext Strict { get; } = new(new JsonSerializerOptions(AnalysisJsonContext.Default.Options)
     {
-        // As the published documents are written, but an unknown property fails.
-        private static readonly AnalysisJsonContext Context = new(new JsonSerializerOptions(AnalysisJsonContext.Default.Options)
-        {
-            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault,
-        });
-
-        public static System.Text.Json.Serialization.Metadata.JsonTypeInfo<HeapQuery> HeapQuery => Context.HeapQuery;
-    }
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault,
+    });
 }
 
 /// <summary>What the groups of a query can be ordered by.</summary>
@@ -251,9 +246,11 @@ public sealed record HeapQueryCondition
     /// The value to compare: a field, a field of a struct it holds or of an object it references as <c>Customer.Name</c>,
     /// or a computed value such as <c>count()</c>. An object whose type has no such field does not match.
     /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public required string Field { get; init; }
 
     /// <summary>How to compare it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public required QueryOperator Op { get; init; }
 
     /// <summary>
@@ -261,10 +258,49 @@ public sealed record HeapQueryCondition
     /// a time, a duration or a GUID is text, as <c>2026-03-01T10:00:00Z</c> or <c>00:30:00</c>. For
     /// <see cref="QueryOperator.SameAs"/>, the address of another object.
     /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public required QueryLiteral Value { get; init; }
 
     /// <summary>Whether text is compared without regard to upper and lower case.</summary>
     public bool IgnoreCase { get; init; }
+
+    private static readonly Dictionary<string, QueryOperator> s_operators = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["="] = QueryOperator.Eq,
+        ["=="] = QueryOperator.Eq,
+        ["!="] = QueryOperator.Ne,
+        ["<"] = QueryOperator.Lt,
+        ["<="] = QueryOperator.Le,
+        [">"] = QueryOperator.Gt,
+        [">="] = QueryOperator.Ge,
+    };
+
+    /// <summary>
+    /// Reads a condition a person types: a value, an operator (its name or <c>=</c>, <c>!=</c>, <c>&lt;</c>, <c>&lt;=</c>,
+    /// <c>&gt;</c>, <c>&gt;=</c>) and a constant, with spaces between them, as <c>Status = Paid</c> or
+    /// <c>Customer.Name contains "van der"</c>. What JSON reads as a constant is that constant, so <c>5</c> is a number and
+    /// <c>"5"</c> is text; anything else is text without quotes.
+    /// </summary>
+    /// <exception cref="ArgumentException">The text is not a condition; the message says what one looks like.</exception>
+    public static HeapQueryCondition Read(string text, bool ignoreCase = false)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        string[] parts = text.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length != 3)
+        {
+            throw new ArgumentException($"\"{text}\" is not a condition: write a field, an operator and a value with spaces between them, such as Status = Paid or count() >= 1000. Compare with an empty text as TenantId = \"\".", nameof(text));
+        }
+
+        if (!s_operators.TryGetValue(parts[1], out QueryOperator op) && (!Enum.TryParse(parts[1].Replace("-", string.Empty, StringComparison.Ordinal), ignoreCase: true, out op) || op == QueryOperator.Unknown || char.IsAsciiDigit(parts[1][0])))
+        {
+            throw new ArgumentException($"\"{text}\" has no operator {parts[1]}. The operators are =, !=, <, <=, >, >= and {string.Join(", ", QueryOperatorInfo.All.Select(static o => AnalysisJsonContext.Wire(o.Operator)))}.", nameof(text));
+        }
+
+        var condition = new HeapQueryCondition { Field = parts[0], Op = op, Value = QueryLiteral.Read(parts[2]) };
+        condition = condition with { IgnoreCase = ignoreCase && condition.Value.Kind == JsonValueKind.String && op != QueryOperator.SameAs };
+        Validate(condition);
+        return condition;
+    }
 
     internal static void Validate(HeapQueryCondition condition)
     {

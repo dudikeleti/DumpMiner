@@ -120,6 +120,16 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
         return _query.Report(query, options, cancellationToken);
     }
 
+    /// <summary>What a query can read of the objects of a type, from the marked heap.</summary>
+    /// <exception cref="ArgumentException">The type has no name, or the path names no field of it.</exception>
+    public FieldListReport Fields(FieldListOptions options, CancellationToken cancellationToken)
+    {
+        FieldListOptions.Validate(options);
+        return RetainedAnalysis.Shortfall(session) is { } shortfall
+            ? FieldListReport.NotMeasured(Summary(), options, shortfall)
+            : FieldListReport.Of(session, Summary(), Heap(cancellationToken), options, cancellationToken);
+    }
+
     /// <summary>
     /// The retained report with <paramref name="options"/>. A page with a larger minimum lists from the measurement of a
     /// smaller one, so paging measures the heap once; that measurement keeps every owner of its minimum until the dump

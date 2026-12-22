@@ -126,9 +126,16 @@ internal sealed class HeapQueryRun : IDisposable
     /// <param name="query">The query, for its name and description.</param>
     /// <param name="options">The page.</param>
     /// <param name="cancellationToken">Cancels reading the values of the page.</param>
+    /// <exception cref="ArgumentException">The query compares text, and <paramref name="options"/> withhold it.</exception>
     public HeapQueryReport Report(HeapQuery query, HeapQueryOptions options, CancellationToken cancellationToken)
     {
-        var writer = new ValueWriter(_heap, _reader.Objects, options.MaxTextLength);
+        // How many strings contain a guess tells what is in them, whether or not their text is given.
+        if (options.WithholdText && Array.Find(_comparers, static c => c.ComparedText) is { Condition: { } condition })
+        {
+            throw new ArgumentException($"{condition.Field} is text, and this query compares what is in it, which is withheld here. Compare it with null, with length(), or with another object's by same-as, or group by it.");
+        }
+
+        var writer = new ValueWriter(_heap, _reader.Objects, options.MaxTextLength, options.WithholdText);
         return ReportOf(_dump, query, _heapTotals, _totalMs) with
         {
             Status = RetainedAnalysis.StatusOf(_dump, measured: true),
@@ -293,7 +300,8 @@ internal sealed class HeapQueryRun : IDisposable
         || (type.DisplayName ?? HeapGraph.UnknownType) == name
         || (from.Derived && IsA(type, name));
 
-    private static bool IsA(ClrType type, string name)
+    /// <summary>Whether the type is the one named, derives from it or implements it.</summary>
+    internal static bool IsA(ClrType type, string name)
     {
         for (ClrType? current = type; current is not null; current = current.BaseType)
         {
@@ -472,7 +480,8 @@ internal sealed class HeapQueryRun : IDisposable
             : $"No object of type {name} has a field {path.Path.Fields}. {FieldsOf(type)}";
     }
 
-    private static string FieldsOf(ClrType? type) => type is null || type.Fields.Length == 0
+    /// <summary>The names of a type's fields as a sentence, for a message about a name it does not have.</summary>
+    internal static string FieldsOf(ClrType? type) => type is null || type.Fields.Length == 0
         ? string.Empty
         : $"{type.DisplayName} has {string.Join(", ", type.Fields.Select(static f => HeapGraph.FieldName(f.Name)).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase))}.";
 
