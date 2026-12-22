@@ -63,7 +63,8 @@ internal sealed class QueryComparer(HeapQueryCondition condition, ValueKeys keys
         bool isNull = Condition.Value.Kind == JsonValueKind.Null;
         if (value.Form == ValueForm.Null || isNull)
         {
-            Compared = true;
+            // A null says nothing of whether the constant fits the values that are not.
+            Compared |= isNull;
             return (value.Form == ValueForm.Null && isNull) == (Condition.Op == QueryOperator.Eq) && Condition.Op is QueryOperator.Eq or QueryOperator.Ne;
         }
 
@@ -182,7 +183,7 @@ internal sealed class QueryComparer(HeapQueryCondition condition, ValueKeys keys
         switch (value.Form)
         {
             case ValueForm.Boolean:
-                return literal.Kind is JsonValueKind.True or JsonValueKind.False ? new(HeapValue.Of(literal.Kind == JsonValueKind.True)) : Wrong("is true or false");
+                return literal.Kind is JsonValueKind.True or JsonValueKind.False ? new(HeapValue.Of(literal.Kind == JsonValueKind.True)) : WantsOther("true or false");
             case ValueForm.Integer when isText && value.Type is { } enumType:
                 return Member(enumType, text);
             case ValueForm.Integer:
@@ -190,27 +191,27 @@ internal sealed class QueryComparer(HeapQueryCondition condition, ValueKeys keys
                 return isNumber && Int128.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out Int128 whole) ? new(new HeapValue(ValueForm.Integer, (UInt128)whole))
                     : isText && text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && UInt128.TryParse(text.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out UInt128 hex) ? new(new HeapValue(ValueForm.Integer, hex))
                     : isNumber && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal fraction) ? new(Of(fraction))
-                    : Wrong("is a whole number");
+                    : WantsOther("a whole number");
             case ValueForm.Single:
-                return isNumber && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float single) ? new(new HeapValue(ValueForm.Single, BitConverter.SingleToUInt32Bits(single))) : Wrong("is a number");
+                return isNumber && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float single) ? new(new HeapValue(ValueForm.Single, BitConverter.SingleToUInt32Bits(single))) : WantsOther("a number");
             case ValueForm.Double:
-                return isNumber && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double real) ? new(new HeapValue(ValueForm.Double, BitConverter.DoubleToUInt64Bits(real))) : Wrong("is a number");
+                return isNumber && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double real) ? new(new HeapValue(ValueForm.Double, BitConverter.DoubleToUInt64Bits(real))) : WantsOther("a number");
             case ValueForm.Decimal:
-                return isNumber && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal exact) ? new(Of(exact)) : Wrong("is a decimal number");
+                return isNumber && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal exact) ? new(Of(exact)) : WantsOther("a decimal number");
             case ValueForm.Character:
-                return isText && text.Length == 1 ? new(new HeapValue(ValueForm.Character, text[0])) : Wrong("is one character, in quotes");
+                return isText && text.Length == 1 ? new(new HeapValue(ValueForm.Character, text[0])) : WantsOther("one character, in quotes");
             case ValueForm.Guid:
                 return order ? Wrong("is a GUID, which has no order: use eq or ne")
                     : isText && Guid.TryParse(text, out Guid guid) ? new(Of(guid))
-                    : Wrong("is a GUID, as \"00000002-04d2-162e-0102-030405060708\"");
+                    : WantsOther("a GUID, as \"00000002-04d2-162e-0102-030405060708\"");
             case ValueForm.DateTime or ValueForm.DateTimeOffset:
-                return isText && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, AsWritten, out DateTimeOffset time) ? new(new HeapValue(ValueForm.DateTimeOffset, (ulong)time.UtcTicks)) : Wrong("is a time, as \"2026-03-01T10:00:00Z\"");
+                return isText && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, AsWritten, out DateTimeOffset time) ? new(new HeapValue(ValueForm.DateTimeOffset, (ulong)time.UtcTicks)) : WantsOther("a time, as \"2026-03-01T10:00:00Z\"");
             case ValueForm.Date:
-                return isText && DateOnly.TryParse(text, CultureInfo.InvariantCulture, out DateOnly date) ? new(new HeapValue(ValueForm.Date, (ulong)date.DayNumber)) : Wrong("is a date, as \"2026-03-01\"");
+                return isText && DateOnly.TryParse(text, CultureInfo.InvariantCulture, out DateOnly date) ? new(new HeapValue(ValueForm.Date, (ulong)date.DayNumber)) : WantsOther("a date, as \"2026-03-01\"");
             case ValueForm.TimeOfDay:
-                return isText && TimeOnly.TryParse(text, CultureInfo.InvariantCulture, out TimeOnly clock) ? new(new HeapValue(ValueForm.TimeOfDay, (ulong)clock.Ticks)) : Wrong("is a time of day, as \"09:30:00\"");
+                return isText && TimeOnly.TryParse(text, CultureInfo.InvariantCulture, out TimeOnly clock) ? new(new HeapValue(ValueForm.TimeOfDay, (ulong)clock.Ticks)) : WantsOther("a time of day, as \"09:30:00\"");
             case ValueForm.Duration:
-                return isText && TimeSpan.TryParse(text, CultureInfo.InvariantCulture, out TimeSpan duration) ? new(new HeapValue(ValueForm.Duration, (ulong)duration.Ticks)) : Wrong("is a duration, as \"00:30:00\" or \"1.12:00:00\"");
+                return isText && TimeSpan.TryParse(text, CultureInfo.InvariantCulture, out TimeSpan duration) ? new(new HeapValue(ValueForm.Duration, (ulong)duration.Ticks)) : WantsOther("a duration, as \"00:30:00\" or \"1.12:00:00\"");
             case ValueForm.Object:
                 return order ? Wrong("is an object, which has no order: use eq or ne")
                     : isText && ObjectReport.TryParseAddress(text, out ulong address) ? new(new HeapValue(ValueForm.Object, Address: address))
@@ -242,6 +243,8 @@ internal sealed class QueryComparer(HeapQueryCondition condition, ValueKeys keys
             ? $"is an enum of type {enumType.DisplayName} whose names the dump does not have: compare with a number"
             : $"has no member {text}. {enumType.DisplayName} has {string.Join(", ", names)}");
     }
+
+    private Operand WantsOther(string what) => Wrong($"is {what}, and {Condition.Value} is not");
 
     private Operand Wrong(string why) => new($"{Condition.Field} {why}.");
 

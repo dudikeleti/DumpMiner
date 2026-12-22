@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using DumpMiner.Serialization;
 
 namespace DumpMiner.Analysis;
@@ -26,6 +29,9 @@ public sealed record HeapQuery
 
     private const int MaxTextLength = 1024;
 
+    // A file is for people to read, in any language.
+    private static readonly JsonSerializerOptions s_file = new(AnalysisJsonContext.Default.Options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     /// <summary>A short name for the query, such as <c>open-orders-by-tenant</c>; the answer repeats it.</summary>
     public string? Name { get; init; }
 
@@ -35,11 +41,11 @@ public sealed record HeapQuery
     /// <summary>Which objects to look at; null for the live objects of every type.</summary>
     public HeapQuerySource? From { get; init; }
 
-    /// <summary>What an object must match, all of it; null or empty for every object of <see cref="From"/>.</summary>
+    /// <summary>What an object must match, all of it, at most 16 conditions; null or empty for every object of <see cref="From"/>.</summary>
     public IReadOnlyList<HeapQueryCondition>? Where { get; init; }
 
     /// <summary>
-    /// Values to group the matching objects by, at most <see cref="MaxGroupBy"/>: the answer then counts the objects of
+    /// Values to group the matching objects by, at most four: the answer then counts the objects of
     /// each combination of values instead of listing objects. Null or empty lists objects.
     /// </summary>
     public IReadOnlyList<string>? GroupBy { get; init; }
@@ -59,7 +65,7 @@ public sealed record HeapQuery
     /// <summary>Whether the largest come first, as they do when null.</summary>
     public bool? Descending { get; init; }
 
-    /// <summary>Values to give with each object listed, at most <see cref="MaxShown"/>; not with <see cref="GroupBy"/>.</summary>
+    /// <summary>Values to give with each object listed, at most 32; not with <see cref="GroupBy"/>.</summary>
     public IReadOnlyList<string>? Show { get; init; }
 
     /// <summary>
@@ -74,7 +80,8 @@ public sealed record HeapQuery
 
     /// <summary>
     /// Reads a query from JSON. A property this version does not know is an error and not skipped: a query written for a
-    /// later version would otherwise get an answer to another question.
+    /// later version would otherwise get an answer to another question. Only <c>$schema</c> is skipped, which tells an
+    /// editor what to offer.
     /// </summary>
     /// <exception cref="ArgumentException">The text is not a query, or not one this version can answer; the message says why.</exception>
     public static HeapQuery Parse(string json)
@@ -83,19 +90,78 @@ public sealed record HeapQuery
         HeapQuery query;
         try
         {
-            query = JsonSerializer.Deserialize(json, Strict.HeapQuery) ?? throw new ArgumentException("The query is empty: it must be a JSON object.", nameof(json));
+            if (JsonNode.Parse(json, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) is not JsonObject properties)
+            {
+                throw new ArgumentException("A heap query is a JSON object, in braces.");
+            }
+
+            properties.Remove("$schema");
+            ThrowIfUnknown(properties);
+            query = properties.Deserialize(Strict.HeapQuery)!;
         }
         catch (JsonException ex)
         {
-            throw new ArgumentException($"This is not a heap query that this version of DumpMiner can read: {ex.Message}", nameof(json), ex);
+            // The end of the message says where, by a property this version may name or by a line.
+            throw new ArgumentException($"This is not a heap query: {ex.Message}", ex);
         }
 
         Validate(query);
         return query;
     }
 
+    // What the types reject too, but in words that name what a query can have instead.
+    private static void ThrowIfUnknown(JsonObject query)
+    {
+        ThrowIfUnknown(query, "a query", Strict.HeapQuery);
+        if (query["from"] is JsonObject from)
+        {
+            ThrowIfUnknown(from, "from", Strict.HeapQuerySource);
+            ThrowIfNone<Liveness>(from["liveness"], "from.liveness");
+            ThrowIfNone<ObjectGeneration>(from["generation"], "from.generation");
+        }
+
+        foreach (JsonObject condition in (query["where"] as JsonArray)?.OfType<JsonObject>() ?? [])
+        {
+            ThrowIfUnknown(condition, "a condition of where", Strict.HeapQueryCondition);
+            ThrowIfNone<QueryOperator>(condition["op"], "op");
+        }
+    }
+
+    private static void ThrowIfUnknown(JsonObject properties, string what, JsonTypeInfo type)
+    {
+        string[] known = [.. type.Properties.Where(static p => p.Set is not null).Select(static p => p.Name)];
+        if (properties.Select(static p => p.Key).FirstOrDefault(name => !known.Contains(name)) is { } unknown)
+        {
+            throw new ArgumentException($"This version of DumpMiner knows no \"{unknown}\" in {what}. It knows {string.Join(", ", known)}. A query written for a later version needs that version.");
+        }
+
+        if (type.Properties.FirstOrDefault(p => p.IsRequired && !properties.ContainsKey(p.Name)) is { } missing)
+        {
+            throw new ArgumentException($"\"{missing.Name}\" is missing in {what}, which needs {string.Join(", ", type.Properties.Where(static p => p.IsRequired).Select(static p => p.Name))}.");
+        }
+    }
+
+    private static void ThrowIfNone<T>(JsonNode? value, string property)
+        where T : struct, Enum
+    {
+        const string Unknown = "unknown";
+        string[] known = [.. Enum.GetValues<T>().Select(AnalysisJsonContext.Wire).Where(static name => name != Unknown)];
+        if (value?.GetValueKind() == JsonValueKind.String && value.GetValue<string>() is var name && !known.Contains(name))
+        {
+            throw new ArgumentException($"{property} is \"{name}\", which this version of DumpMiner does not know. It knows {string.Join(", ", known)}.");
+        }
+    }
+
     /// <summary>The query as JSON, as <see cref="Parse"/> reads it.</summary>
     public string ToJson() => JsonSerializer.Serialize(this, Strict.HeapQuery);
+
+    /// <summary>The query as a file to keep and edit: <see cref="ToJson"/> with the schema an editor checks it by.</summary>
+    public string ToFile()
+    {
+        JsonObject file = JsonNode.Parse(ToJson())!.AsObject();
+        file.Insert(0, "$schema", PublishedSchema.HeapQuery.Id.ToString());
+        return file.ToJsonString(s_file);
+    }
 
     /// <summary>Checks what does not depend on a dump: which parts go together, and how values are named.</summary>
     /// <exception cref="ArgumentException">The query asks for what no dump can answer.</exception>
@@ -288,12 +354,12 @@ public sealed record HeapQueryCondition
         string[] parts = text.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (parts.Length != 3)
         {
-            throw new ArgumentException($"\"{text}\" is not a condition: write a field, an operator and a value with spaces between them, such as Status = Paid or count() >= 1000. Compare with an empty text as TenantId = \"\".", nameof(text));
+            throw new ArgumentException($"\"{text}\" is not a condition: write a field, an operator and a value with spaces between them, such as Status = Paid or count() >= 1000. Compare with an empty text as TenantId = \"\".");
         }
 
         if (!s_operators.TryGetValue(parts[1], out QueryOperator op) && (!Enum.TryParse(parts[1].Replace("-", string.Empty, StringComparison.Ordinal), ignoreCase: true, out op) || op == QueryOperator.Unknown || char.IsAsciiDigit(parts[1][0])))
         {
-            throw new ArgumentException($"\"{text}\" has no operator {parts[1]}. The operators are =, !=, <, <=, >, >= and {string.Join(", ", QueryOperatorInfo.All.Select(static o => AnalysisJsonContext.Wire(o.Operator)))}.", nameof(text));
+            throw new ArgumentException($"\"{text}\" has no operator {parts[1]}. The operators are =, !=, <, <=, >, >= and {string.Join(", ", QueryOperatorInfo.All.Select(static o => AnalysisJsonContext.Wire(o.Operator)))}.");
         }
 
         var condition = new HeapQueryCondition { Field = parts[0], Op = op, Value = QueryLiteral.Read(parts[2]) };

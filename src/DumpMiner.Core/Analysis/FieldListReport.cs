@@ -124,12 +124,12 @@ public sealed record FieldListOptions
         ArgumentNullException.ThrowIfNull(options);
         if (string.IsNullOrWhiteSpace(options.Type))
         {
-            throw new ArgumentException("Name a type, as the types report lists it.", nameof(options));
+            throw new ArgumentException("Name a type, as the types report lists it.");
         }
 
         if (options.Path is { } path && ValuePath.Parse(path).Function is not null)
         {
-            throw new ArgumentException($"{path} is a computed value, which has no fields: name the field that references the object.", nameof(options));
+            throw new ArgumentException($"{path} is a computed value, which has no fields: name the field that references the object.");
         }
     }
 }

@@ -6,6 +6,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
+using DumpMiner.Analysis;
 using DumpMiner.Serialization;
 
 namespace DumpMiner.Tests;
@@ -16,6 +17,7 @@ namespace DumpMiner.Tests;
 /// </summary>
 internal static class JsonSchemaGenerator
 {
+    /// <summary>The schema of <paramref name="root"/>: with every property required, unless it has no <c>schemaVersion</c>, being a document DumpMiner reads.</summary>
     public static string Generate(JsonSerializerOptions options, Type root, string id, string title, string schemaVersion)
     {
         var docs = new XmlDocumentation();
@@ -29,8 +31,15 @@ internal static class JsonSchemaGenerator
         schema.Insert(0, "$schema", "https://json-schema.org/draft/2020-12/schema");
         schema.Insert(1, "$id", id);
         schema.Insert(2, "title", title);
-        schema["properties"]!["schemaVersion"]!["const"] = schemaVersion;
-        RequireAllProperties(schema);
+        if (schema["properties"]!["schemaVersion"] is { } version)
+        {
+            version["const"] = schemaVersion;
+            RequireAllProperties(schema);
+        }
+        else
+        {
+            schema["properties"]!.AsObject().Insert(0, "$schema", new JsonObject { ["description"] = "This schema's address, for editors.", ["type"] = "string" });
+        }
 
         // The published file uses LF on every OS; indented JSON would otherwise use the OS line ending.
         return schema.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) + "\n";
@@ -78,12 +87,18 @@ internal static class JsonSchemaGenerator
 
     private static JsonNode Describe(JsonSchemaExporterContext context, JsonNode node, XmlDocumentation docs, JsonSerializerOptions options)
     {
+        Type type = Nullable.GetUnderlyingType(context.TypeInfo.Type) ?? context.TypeInfo.Type;
+        if (type == typeof(QueryLiteral))
+        {
+            // Its converter reads and writes any single value, which the exporter cannot see.
+            node = new JsonObject { ["type"] = new JsonArray("string", "number", "boolean", "null") };
+        }
+
         if (node is not JsonObject schema)
         {
             return node;
         }
 
-        Type type = Nullable.GetUnderlyingType(context.TypeInfo.Type) ?? context.TypeInfo.Type;
         string? description = context.PropertyInfo?.AttributeProvider is MemberInfo member
             ? docs.Member(member)
             : docs.Type(type);

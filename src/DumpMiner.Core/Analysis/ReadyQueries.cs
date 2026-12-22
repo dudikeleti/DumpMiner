@@ -273,7 +273,7 @@ public static class ReadyQueries
     /// <summary>The query called <paramref name="name"/>.</summary>
     /// <exception cref="ArgumentException">There is none; the message lists them.</exception>
     public static ReadyQuery Get(string name) => All.FirstOrDefault(q => q.Name == name)
-        ?? throw new ArgumentException($"There is no ready-made query {name}. There are {string.Join(", ", s_names)}.", nameof(name));
+        ?? throw new ArgumentException($"There is no ready-made query {name}. There are {string.Join(", ", s_names)}.");
 
     private static ReadyQuery Load(string name)
     {

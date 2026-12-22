@@ -1,0 +1,681 @@
+{
+  "schemaVersion": "1.2",
+  "queries": [
+    {
+      "title": "Objects by the value of a field",
+      "description": "Lists the objects of a type whose field has a value: the orders that are still open, the sessions of one user, the requests older than an hour.",
+      "query": {
+        "name": "objects-by-field",
+        "description": null,
+        "from": {
+          "type": null,
+          "derived": true,
+          "liveness": "live",
+          "generation": null
+        },
+        "where": [
+          {
+            "field": "",
+            "op": "eq",
+            "value": null,
+            "ignoreCase": false
+          }
+        ],
+        "groupBy": null,
+        "minCount": null,
+        "sum": null,
+        "orderBy": null,
+        "descending": null,
+        "show": [
+          ""
+        ],
+        "holders": false
+      },
+      "parameters": [
+        {
+          "name": "type",
+          "kind": "type",
+          "targets": [
+            "from.type"
+          ],
+          "required": true,
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "description": "The full name of the type whose objects to look at."
+        },
+        {
+          "name": "field",
+          "kind": "field",
+          "targets": [
+            "where[0].field",
+            "show[0]"
+          ],
+          "required": true,
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "description": "The field to compare: one of the type, of a struct it holds, or of an object it references, as Customer.Name."
+        },
+        {
+          "name": "op",
+          "kind": "operator",
+          "targets": [
+            "where[0].op"
+          ],
+          "required": false,
+          "default": "eq",
+          "minimum": null,
+          "maximum": null,
+          "description": "How to compare it."
+        },
+        {
+          "name": "value",
+          "kind": "value",
+          "targets": [
+            "where[0].value"
+          ],
+          "required": true,
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "description": "What to compare it with: a number, text, true, false, null, the name of an enum\u0027s member, a time, a duration or a GUID."
+        },
+        {
+          "name": "ignoreCase",
+          "kind": "boolean",
+          "targets": [
+            "where[0].ignoreCase"
+          ],
+          "required": false,
+          "default": false,
+          "minimum": null,
+          "maximum": null,
+          "description": "Whether text is compared without regard to upper and lower case."
+        },
+        {
+          "name": "derived",
+          "kind": "boolean",
+          "targets": [
+            "from.derived"
+          ],
+          "required": false,
+          "default": true,
+          "minimum": null,
+          "maximum": null,
+          "description": "Whether to look at the objects of the types that derive from it too."
+        }
+      ]
+    },
+    {
+      "title": "How many objects have each value",
+      "description": "Counts the objects of a type by the value of a field, most objects first: which tenant holds the most orders, how many requests are in each state.",
+      "query": {
+        "name": "group-by-field",
+        "description": null,
+        "from": {
+          "type": null,
+          "derived": true,
+          "liveness": "live",
+          "generation": null
+        },
+        "where": null,
+        "groupBy": [
+          ""
+        ],
+        "minCount": 1,
+        "sum": null,
+        "orderBy": null,
+        "descending": null,
+        "show": null,
+        "holders": false
+      },
+      "parameters": [
+        {
+          "name": "type",
+          "kind": "type",
+          "targets": [
+            "from.type"
+          ],
+          "required": true,
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "description": "The full name of the type whose objects to look at."
+        },
+        {
+          "name": "field",
+          "kind": "field",
+          "targets": [
+            "groupBy[0]"
+          ],
+          "required": true,
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "description": "The field to group by."
+        },
+        {
+          "name": "minCount",
+          "kind": "integer",
+          "targets": [
+            "minCount"
+          ],
+          "required": false,
+          "default": 1,
+          "minimum": 1,
+          "maximum": null,
+          "description": "Fewest objects that must share a value for it to be listed."
+        },
+        {
+          "name": "derived",
+          "kind": "boolean",
+          "targets": [
+            "from.derived"
+          ],
+          "required": false,
+          "default": true,
+          "minimum": null,
+          "maximum": null,
+          "description": "Whether to look at the objects of the types that derive from it too."
+        }
+      ]
+    },
+    {
+      "title": "The same key loaded more than once",
+      "description": "Lists the values of a key field that several objects of a type share, most objects first: a row of a database that was loaded again for every request, an entity cached twice.",
+      "query": {
+        "name": "repeated-keys",
+        "description": null,
+        "from": {
+          "type": null,
+          "derived": true,
+          "liveness": "live",
+          "generation": null
+        },
+        "where": [
+          {
+            "field": "",
+            "op": "ne",
+            "value": null,
+            "ignoreCase": false
+          }
+        ],
+        "groupBy": [
+          ""
+        ],
+        "minCount": 2,
+        "sum": null,
+        "orderBy": null,
+        "descending": null,
+        "show": null,
+        "holders": false
+      },
+      "parameters": [
+        {
+          "name": "type",
+          "kind": "type",
+          "targets": [
+            "from.type"
+          ],
+          "required": true,
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "description": "The full name of the type whose objects to look at."
+        },
+        {
+          "name": "key",
+          "kind": "field",
+          "targets": [
+            "where[0].field",
+            "groupBy[0]"
+          ],
+          "required": true,
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "description": "The field that tells one thing from another, such as Id."
+        },
+        {
+          "name": "copies",
+          "kind": "integer",
+          "targets": [
+            "minCount"
+          ],
+          "required": false,
+          "default": 2,
+          "minimum": 2,
+          "maximum": null,
+          "description": "Fewest objects that must share a key for it to be listed."
+        },
+        {
+          "name": "derived",
+          "kind": "boolean",
+          "targets": [
+            "from.derived"
+          ],
+          "required": false,
+          "default": true,
+          "minimum": null,
+          "maximum": null,
+          "description": "Whether to look at the objects of the types that derive from it too."
+        }
+      ]
+    },
+    {
+      "title": "Collections with many items",
+      "description": "Lists the collections and the arrays of objects or structs that hold the most items, and the fields that hold them. An array that a collection keeps its items in is not listed besides the collection.",
+      "query": {
+        "name": "biggest-collections",
+        "description": null,
+        "from": null,
+        "where": [
+          {
+            "field": "count()",
+            "op": "ge",
+            "value": 10000,
+            "ignoreCase": false
+          }
+        ],
+        "groupBy": null,
+        "minCount": null,
+        "sum": null,
+        "orderBy": "count()",
+        "descending": null,
+        "show": [
+          "count()"
+        ],
+        "holders": true
+      },
+      "parameters": [
+        {
+          "name": "items",
+          "kind": "integer",
+          "targets": [
+            "where[0].value"
+          ],
+          "required": false,
+          "default": 10000,
+          "minimum": 1,
+          "maximum": null,
+          "description": "Fewest items of a collection for it to be listed."
+        }
+      ]
+    },
+    {
+      "title": "Collections and arrays with much unused room",
+      "description": "Lists the collections and arrays that have room for many items and use little of it, most unused bytes first, and the fields that hold them: a list that was created too large, a dictionary that was emptied and keeps its memory.",
+      "query": {
+        "name": "nearly-empty-collections",
+        "description": null,
+        "from": null,
+        "where": [
+          {
+            "field": "capacity()",
+            "op": "ge",
+            "value": 1000,
+            "ignoreCase": false
+          },
+          {
+            "field": "fillPercent()",
+            "op": "le",
+            "value": 10,
+            "ignoreCase": false
+          }
+        ],
+        "groupBy": null,
+        "minCount": null,
+        "sum": null,
+        "orderBy": "unusedBytes()",
+        "descending": null,
+        "show": [
+          "capacity()",
+          "filled()",
+          "unusedBytes()"
+        ],
+        "holders": true
+      },
+      "parameters": [
+        {
+          "name": "capacity",
+          "kind": "integer",
+          "targets": [
+            "where[0].value"
+          ],
+          "required": false,
+          "default": 1000,
+          "minimum": 1,
+          "maximum": null,
+          "description": "Fewest items a collection must have room for to be listed."
+        },
+        {
+          "name": "fillPercent",
+          "kind": "integer",
+          "targets": [
+            "where[1].value"
+          ],
+          "required": false,
+          "default": 10,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Most of its room, in percent, that a collection may use to be listed."
+        }
+      ]
+    },
+    {
+      "title": "Disposed objects that are still referenced",
+      "description": "Lists the live objects whose own flag says that they were disposed, and the fields that hold them: a connection that was closed and stays in a list, a handler that is still subscribed.",
+      "query": {
+        "name": "disposed-objects",
+        "description": null,
+        "from": null,
+        "where": [
+          {
+            "field": "disposed()",
+            "op": "eq",
+            "value": true,
+            "ignoreCase": false
+          }
+        ],
+        "groupBy": null,
+        "minCount": null,
+        "sum": null,
+        "orderBy": null,
+        "descending": null,
+        "show": [
+          "disposed()"
+        ],
+        "holders": true
+      },
+      "parameters": [
+        {
+          "name": "flag",
+          "kind": "field",
+          "targets": [
+            "where[0].field",
+            "show[0]"
+          ],
+          "required": false,
+          "default": "disposed()",
+          "minimum": null,
+          "maximum": null,
+          "description": "The flag that says so: disposed() looks for the names programs commonly give it, such as _disposed; name another field for a type that uses another name."
+        }
+      ]
+    },
+    {
+      "title": "Strings that contain a text",
+      "description": "Lists the strings that contain a text, and the fields that hold them: who still keeps a customer\u0027s name, where a connection string is.",
+      "query": {
+        "name": "text-in-strings",
+        "description": null,
+        "from": {
+          "type": "System.String",
+          "derived": false,
+          "liveness": "live",
+          "generation": null
+        },
+        "where": [
+          {
+            "field": "value()",
+            "op": "contains",
+            "value": null,
+            "ignoreCase": true
+          }
+        ],
+        "groupBy": null,
+        "minCount": null,
+        "sum": null,
+        "orderBy": null,
+        "descending": null,
+        "show": [
+          "length()",
+          "value()"
+        ],
+        "holders": true
+      },
+      "parameters": [
+        {
+          "name": "text",
+          "kind": "text",
+          "targets": [
+            "where[0].value"
+          ],
+          "required": true,
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "description": "The text to look for."
+        },
+        {
+          "name": "ignoreCase",
+          "kind": "boolean",
+          "targets": [
+            "where[0].ignoreCase"
+          ],
+          "required": false,
+          "default": true,
+          "minimum": null,
+          "maximum": null,
+          "description": "Whether to look for it without regard to upper and lower case."
+        }
+      ]
+    },
+    {
+      "title": "Events with many subscribers",
+      "description": "Lists the delegates that call many methods, most first, and the fields that hold them, which are the events: an event that every request subscribes to and none leaves.",
+      "query": {
+        "name": "event-subscribers",
+        "description": null,
+        "from": null,
+        "where": [
+          {
+            "field": "subscribers()",
+            "op": "ge",
+            "value": 10,
+            "ignoreCase": false
+          }
+        ],
+        "groupBy": null,
+        "minCount": null,
+        "sum": null,
+        "orderBy": "subscribers()",
+        "descending": null,
+        "show": [
+          "subscribers()"
+        ],
+        "holders": true
+      },
+      "parameters": [
+        {
+          "name": "subscribers",
+          "kind": "integer",
+          "targets": [
+            "where[0].value"
+          ],
+          "required": false,
+          "default": 10,
+          "minimum": 2,
+          "maximum": null,
+          "description": "Fewest subscribers of an event for it to be listed."
+        }
+      ]
+    }
+  ],
+  "computedValues": [
+    {
+      "name": "value()",
+      "kind": null,
+      "description": "The object itself as a value: the text of a string, or the value in a box."
+    },
+    {
+      "name": "size()",
+      "kind": "integer",
+      "description": "The bytes the object takes by itself, with its header, not what it references."
+    },
+    {
+      "name": "type()",
+      "kind": "type",
+      "description": "The full name of the object\u0027s type."
+    },
+    {
+      "name": "length()",
+      "kind": "integer",
+      "description": "The characters of a string, or the elements of an array."
+    },
+    {
+      "name": "count()",
+      "kind": "integer",
+      "description": "The items a collection holds, or the elements of an array of objects or structs that no collection uses inside. An array of numbers, characters or bytes has none."
+    },
+    {
+      "name": "capacity()",
+      "kind": "integer",
+      "description": "The items a collection has room for without growing, or the length of an array that no collection uses inside."
+    },
+    {
+      "name": "filled()",
+      "kind": "integer",
+      "description": "How many of the places that capacity() counts are in use: in an array, the elements other than null or zero."
+    },
+    {
+      "name": "fillPercent()",
+      "kind": "number",
+      "description": "filled() as a percentage of capacity()."
+    },
+    {
+      "name": "unusedBytes()",
+      "kind": "integer",
+      "description": "The bytes of the places that are not in use."
+    },
+    {
+      "name": "subscribers()",
+      "kind": "integer",
+      "description": "The methods a delegate calls: the subscribers of the event that holds it."
+    },
+    {
+      "name": "disposed()",
+      "kind": "boolean",
+      "description": "Whether a flag of the object says that it was disposed: a bool or int field named _disposed, disposed, _isDisposed, isDisposed, m_disposed, disposedValue, _disposedValue, IsDisposed or Disposed."
+    }
+  ],
+  "operators": [
+    {
+      "operator": "eq",
+      "description": "is",
+      "kinds": [
+        "boolean",
+        "integer",
+        "number",
+        "character",
+        "time",
+        "duration",
+        "text",
+        "type",
+        "guid",
+        "object"
+      ]
+    },
+    {
+      "operator": "ne",
+      "description": "is not",
+      "kinds": [
+        "boolean",
+        "integer",
+        "number",
+        "character",
+        "time",
+        "duration",
+        "text",
+        "type",
+        "guid",
+        "object"
+      ]
+    },
+    {
+      "operator": "lt",
+      "description": "is less than",
+      "kinds": [
+        "integer",
+        "number",
+        "character",
+        "time",
+        "duration"
+      ]
+    },
+    {
+      "operator": "le",
+      "description": "is at most",
+      "kinds": [
+        "integer",
+        "number",
+        "character",
+        "time",
+        "duration"
+      ]
+    },
+    {
+      "operator": "gt",
+      "description": "is more than",
+      "kinds": [
+        "integer",
+        "number",
+        "character",
+        "time",
+        "duration"
+      ]
+    },
+    {
+      "operator": "ge",
+      "description": "is at least",
+      "kinds": [
+        "integer",
+        "number",
+        "character",
+        "time",
+        "duration"
+      ]
+    },
+    {
+      "operator": "contains",
+      "description": "contains",
+      "kinds": [
+        "text",
+        "type"
+      ]
+    },
+    {
+      "operator": "starts-with",
+      "description": "starts with",
+      "kinds": [
+        "text",
+        "type"
+      ]
+    },
+    {
+      "operator": "ends-with",
+      "description": "ends with",
+      "kinds": [
+        "text",
+        "type"
+      ]
+    },
+    {
+      "operator": "same-as",
+      "description": "is the same as in the object at",
+      "kinds": [
+        "boolean",
+        "integer",
+        "number",
+        "character",
+        "time",
+        "duration",
+        "text",
+        "type",
+        "guid",
+        "object"
+      ]
+    }
+  ]
+}

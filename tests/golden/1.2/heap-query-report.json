@@ -1,0 +1,233 @@
+{
+  "schemaVersion": "1.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "query": {
+    "name": "paid-orders-by-tenant",
+    "description": "Which tenant holds the most paid orders.",
+    "from": {
+      "type": "Shop.Order",
+      "derived": true,
+      "liveness": "live",
+      "generation": "gen2"
+    },
+    "where": [
+      {
+        "field": "Status",
+        "op": "eq",
+        "value": "Paid",
+        "ignoreCase": false
+      },
+      {
+        "field": "Buyer.City",
+        "op": "starts-with",
+        "value": "ut",
+        "ignoreCase": true
+      },
+      {
+        "field": "Discount",
+        "op": "ne",
+        "value": null,
+        "ignoreCase": false
+      },
+      {
+        "field": "Total.Amount",
+        "op": "gt",
+        "value": 12.5,
+        "ignoreCase": false
+      }
+    ],
+    "groupBy": [
+      "TenantId"
+    ],
+    "minCount": 2,
+    "sum": "Units",
+    "orderBy": "sum",
+    "descending": false,
+    "show": null,
+    "holders": true
+  },
+  "heap": {
+    "liveObjects": 888,
+    "liveBytes": 129540,
+    "typeCount": 282,
+    "unscannedThreadStacks": 0
+  },
+  "result": {
+    "examined": 96,
+    "derivedNotExamined": 12,
+    "notRead": 1,
+    "matched": {
+      "count": 42,
+      "bytes": 2016,
+      "sum": {
+        "kind": "integer",
+        "text": "1280",
+        "member": null,
+        "type": null,
+        "length": null
+      },
+      "summed": 41
+    },
+    "types": {
+      "total": 2,
+      "skip": 0,
+      "truncated": false,
+      "items": [
+        {
+          "name": "Shop.Order",
+          "count": 40,
+          "bytes": 1920
+        },
+        {
+          "name": "Shop.OnlineOrder",
+          "count": 2,
+          "bytes": 96
+        }
+      ]
+    },
+    "objects": {
+      "total": 42,
+      "skip": 0,
+      "truncated": true,
+      "items": [
+        {
+          "address": "0x7f3a1c02d6e8",
+          "type": "Shop.Order",
+          "size": 48,
+          "generation": "gen2",
+          "live": true,
+          "values": [
+            {
+              "kind": "integer",
+              "text": "5",
+              "member": "Paid",
+              "type": null,
+              "length": null
+            },
+            {
+              "kind": "text",
+              "text": "a long note",
+              "member": null,
+              "type": null,
+              "length": 512
+            },
+            {
+              "kind": "integer",
+              "text": "7",
+              "member": null,
+              "type": "System.Int64",
+              "length": null
+            },
+            {
+              "kind": "object",
+              "text": "0x7f3a1c02d718",
+              "member": null,
+              "type": "Shop.Buyer",
+              "length": null
+            },
+            {
+              "kind": "null",
+              "text": null,
+              "member": null,
+              "type": null,
+              "length": null
+            }
+          ],
+          "heldBy": [
+            "Shop.Archive.Orders"
+          ]
+        }
+      ]
+    },
+    "groups": {
+      "distinct": 5,
+      "total": 3,
+      "skip": 0,
+      "truncated": true,
+      "items": [
+        {
+          "keys": [
+            {
+              "kind": "text",
+              "text": "north",
+              "member": null,
+              "type": null,
+              "length": null
+            }
+          ],
+          "objects": {
+            "count": 30,
+            "bytes": 1440,
+            "sum": {
+              "kind": "integer",
+              "text": "900",
+              "member": null,
+              "type": null,
+              "length": null
+            },
+            "summed": 30
+          },
+          "example": "0x7f3a1c02d6e8"
+        }
+      ]
+    },
+    "holders": {
+      "total": 2,
+      "skip": 0,
+      "truncated": false,
+      "items": [
+        {
+          "name": "Shop.Archive.Orders",
+          "root": null,
+          "count": 42,
+          "bytes": 2016
+        },
+        {
+          "name": "Shop.Cache.s_last",
+          "root": "static-field",
+          "count": 1,
+          "bytes": 48
+        }
+      ]
+    }
+  },
+  "timing": {
+    "totalMs": 12.5
+  }
+}

@@ -4,7 +4,7 @@
 namespace DumpMiner.Analysis;
 
 /// <summary>
-/// The JSON Schema (draft 2020-12) of a JSON document DumpMiner writes. Each version of a schema is published in the
+/// The JSON Schema (draft 2020-12) of a JSON document DumpMiner writes or reads. Each version of a schema is published in the
 /// repository as <c>schemas/{version}/{name}.schema.json</c> and the version a library writes is embedded in it, so a
 /// document's <c>schemaVersion</c> names the exact schema that describes it.
 /// </summary>
@@ -70,7 +70,7 @@ public sealed class PublishedSchema
     public static PublishedSchema TypeReport { get; } = new("type-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner type report", typeof(TypeReport));
 
     /// <summary>The schema of <see cref="Analysis.HeapQuery"/>, the format of a saved query.</summary>
-    public static PublishedSchema HeapQuery { get; } = new("heap-query", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner heap query", typeof(HeapQuery));
+    public static PublishedSchema HeapQuery { get; } = new("heap-query", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner heap query", typeof(HeapQuery)) { IsInput = true };
 
     /// <summary>The schema of <see cref="Analysis.HeapQueryReport"/>.</summary>
     public static PublishedSchema HeapQueryReport { get; } = new("heap-query-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner heap query report", typeof(HeapQueryReport));
@@ -173,6 +173,12 @@ public sealed class PublishedSchema
 
     /// <summary>The type of the document.</summary>
     public Type Root { get; }
+
+    /// <summary>
+    /// Whether the document is one people and programs write for DumpMiner to read. Such a document has only the
+    /// properties its author needs, no other and no <c>schemaVersion</c>; one that DumpMiner writes has every property.
+    /// </summary>
+    public bool IsInput { get; init; }
 
     /// <summary>Opens the schema of the version this library writes.</summary>
     public Stream Open() =>

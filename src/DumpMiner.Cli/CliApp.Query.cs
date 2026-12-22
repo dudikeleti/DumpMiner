@@ -115,7 +115,7 @@ internal sealed partial class CliApp
                     return Fail(ErrorCode.OutputNotWritable, $"Refusing to overwrite {saved.FullName}: it is an input.", "Choose another --save-query file.", asJson);
                 }
 
-                if (Save(saved, query.ToJson(), asJson) is { } notWritten)
+                if (Save(saved, query.ToFile(), asJson) is { } notWritten)
                 {
                     return notWritten;
                 }

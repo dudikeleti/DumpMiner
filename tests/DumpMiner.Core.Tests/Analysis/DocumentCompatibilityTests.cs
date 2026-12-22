@@ -56,6 +56,9 @@ public sealed class DocumentCompatibilityTests
         ["thread-report"] = AnalysisJsonContext.Default.ThreadReport,
         ["type-report"] = AnalysisJsonContext.Default.TypeReport,
         ["whatif-report"] = AnalysisJsonContext.Default.WhatIfReport,
+        ["heap-query-report"] = AnalysisJsonContext.Default.HeapQueryReport,
+        ["field-list-report"] = AnalysisJsonContext.Default.FieldListReport,
+        ["query-catalog"] = AnalysisJsonContext.Default.QueryCatalog,
     };
 
     public static TheoryData<string> Names => [.. Documents.Keys];
@@ -102,6 +105,20 @@ public sealed class DocumentCompatibilityTests
             Assert.Equal(VersionOf(path), JsonNode.Parse(json)!["schemaVersion"]!.GetValue<string>());
             Assert.NotNull(JsonSerializer.Deserialize(json, Documents[name].Type, AnalysisJsonContext.Tolerant));
         });
+    }
+
+    /// <summary>A query someone saved keeps working, and is written as it was: the only document people write and DumpMiner reads.</summary>
+    [Fact]
+    public void Every_golden_query_of_this_major_version_is_read_and_written_back_unchanged()
+    {
+        string[] paths = [.. Directory.EnumerateFiles(RepositoryFiles.PathOf(Golden), "heap-query.json", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(RepositoryFiles.Root, f).Replace('\\', '/'))
+            .Where(p => Major(VersionOf(p)) == Major(AnalysisReport.CurrentSchemaVersion))];
+        Assert.Contains($"{Golden}/{AnalysisReport.CurrentSchemaVersion}/heap-query.json", paths);
+
+        Assert.All(paths, static path => Assert.Equal(
+            RepositoryFiles.ReadText(path).Replace($"schemas/{VersionOf(path)}/", $"schemas/{AnalysisReport.CurrentSchemaVersion}/", StringComparison.Ordinal),
+            HeapQuery.Parse(RepositoryFiles.ReadText(path)).ToFile().ReplaceLineEndings("\n") + "\n"));
     }
 
     // Indented JSON uses the platform's line ending; golden files use LF on every platform.
