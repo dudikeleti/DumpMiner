@@ -28,7 +28,8 @@ public sealed partial class NativeStackAgreementTests
     // CONTEXT_AMD64 | CONTEXT_CONTROL | CONTEXT_INTEGER
     private const uint ControlAndInteger = 0x100003;
 
-    // gdb's Python prints each thread's physical frames, inlined ones left out, and why the last one has no caller.
+    // gdb's Python prints each thread's physical frames, inlined ones left out, whether each is in a shared library, and
+    // why the last one has no caller.
     private const string GdbScript = """
         import gdb
         for thread in gdb.selected_inferior().threads():
@@ -38,7 +39,7 @@ public sealed partial class NativeStackAgreementTests
             last = None
             while frame is not None:
                 if frame.type() != gdb.INLINE_FRAME:
-                    print(f"F {frame.pc():x} {int(frame.read_register('rsp')):x}")
+                    print(f"F {frame.pc():x} {int(frame.read_register('rsp')):x} {'library' if gdb.solib_name(frame.pc()) else 'other'}")
                 last = frame
                 try:
                     frame = frame.older()
@@ -66,16 +67,18 @@ public sealed partial class NativeStackAgreementTests
         Assert.SkipUnless(windows ? OperatingSystem.IsWindows() : reader.TargetPlatform == OSPlatform.Linux && OperatingSystem.IsLinux(), $"{id} is read by the native debugger of its own platform.");
 
         ModuleInfo[] modules = [.. target.EnumerateModules().Where(m => m.ImageSize > 0)];
-        // The debugger unwinds code in modules, managed code aside: precompiled managed code is in a module too. A
+        IReadOnlyList<DebuggerThread> threads = windows ? Cdb(debugger, dump) : Gdb(debugger, dump, modules);
+        Assert.NotEmpty(threads);
+        // The debugger unwinds code in modules, managed code aside: precompiled managed code is in a module too. ClrMD
+        // does not list the dynamic loader of a Linux process, which gdb knows as one of its shared libraries. A
         // precode, the runtime's stub that a call to a method goes through, is in no module, and the runtime names the
         // method at its address as if it were the method's code; it keeps nothing on the stack, so debuggers unwind it.
         MemoryRange[] precodes = [.. session.Runtime?.EnumerateClrNativeHeaps()
             .Where(h => h.Kind is NativeHeapKind.FixupPrecodeHeap or NativeHeapKind.NewStubPrecodeHeap).Select(h => h.MemoryRange) ?? []];
         bool IsNative(ulong address) =>
             precodes.Any(p => p.Contains(address))
-            || modules.Any(m => address >= m.ImageBase && address < m.ImageBase + (ulong)m.ImageSize) && session.Runtime?.GetMethodByInstructionPointer(address) is null;
-        IReadOnlyList<DebuggerThread> threads = windows ? Cdb(debugger, dump) : Gdb(debugger, dump, modules);
-        Assert.NotEmpty(threads);
+            || (modules.Any(m => address >= m.ImageBase && address < m.ImageBase + (ulong)m.ImageSize) || threads.Any(t => t.LibraryCode.Contains(address)))
+                && session.Runtime?.GetMethodByInstructionPointer(address) is null;
 
         int compared = 0;
         byte[] context = new byte[Marshal.SizeOf<AMD64Context>()];
@@ -157,10 +160,16 @@ public sealed partial class NativeStackAgreementTests
                 switch (line)
                 {
                     case ['T', ' ', .. var id]:
-                        threads.Add(new DebuggerThread(uint.Parse(id, CultureInfo.InvariantCulture), [], [], Outermost: false, FirstInstructionUnknown: false, UnwindsManagedCode: false));
+                        threads.Add(new DebuggerThread(uint.Parse(id, CultureInfo.InvariantCulture), [], [], [], Outermost: false, FirstInstructionUnknown: false, UnwindsManagedCode: false));
                         break;
-                    case ['F', ' ', .. var frame] when frame.Split(' ') is [var ip, var sp]:
-                        threads[^1].Frames.Add((ulong.Parse(ip, NumberStyles.HexNumber, CultureInfo.InvariantCulture), ulong.Parse(sp, NumberStyles.HexNumber, CultureInfo.InvariantCulture)));
+                    case ['F', ' ', .. var frame] when frame.Split(' ') is [var ip, var sp, var place]:
+                        ulong instruction = ulong.Parse(ip, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                        threads[^1].Frames.Add((instruction, ulong.Parse(sp, NumberStyles.HexNumber, CultureInfo.InvariantCulture)));
+                        if (place == "library")
+                        {
+                            threads[^1].LibraryCode.Add(instruction);
+                        }
+
                         break;
                     case ['E', ' ', .. var reason]:
                         threads[^1] = threads[^1] with { Outermost = reason == "outermost" };
@@ -189,7 +198,7 @@ public sealed partial class NativeStackAgreementTests
             {
                 if (CdbThread().Match(line) is { Success: true } thread)
                 {
-                    threads.Add(new DebuggerThread(uint.Parse(thread.Groups["id"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture), [], [], Outermost: false, FirstInstructionUnknown: true, UnwindsManagedCode: true));
+                    threads.Add(new DebuggerThread(uint.Parse(thread.Groups["id"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture), [], [], [], Outermost: false, FirstInstructionUnknown: true, UnwindsManagedCode: true));
                     returnAddress = null;
                 }
                 else if (threads.Count > 0 && CdbFrame().Match(line) is { Success: true } frame)
@@ -244,9 +253,10 @@ public sealed partial class NativeStackAgreementTests
     /// <summary>One thread as the debugger unwound it.</summary>
     /// <param name="Id">The thread's operating system ID.</param>
     /// <param name="Frames">Its physical frames, innermost first.</param>
+    /// <param name="LibraryCode">The instructions of its frames that gdb finds in a shared library; empty for cdb.</param>
     /// <param name="Output">What the debugger wrote about the thread.</param>
     /// <param name="Outermost">Whether the debugger's last frame is where the thread started.</param>
     /// <param name="FirstInstructionUnknown">Whether the debugger does not print the innermost frame's instruction.</param>
     /// <param name="UnwindsManagedCode">Whether the debugger unwinds managed code too, as cdb does through the runtime's library.</param>
-    private sealed record DebuggerThread(uint Id, List<(ulong InstructionPointer, ulong StackPointer)> Frames, List<string> Output, bool Outermost, bool FirstInstructionUnknown, bool UnwindsManagedCode);
+    private sealed record DebuggerThread(uint Id, List<(ulong InstructionPointer, ulong StackPointer)> Frames, HashSet<ulong> LibraryCode, List<string> Output, bool Outermost, bool FirstInstructionUnknown, bool UnwindsManagedCode);
 }
