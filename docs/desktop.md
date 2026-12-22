@@ -756,8 +756,12 @@ its license text.
 | System | Installer | Budget | Signing |
 |---|---|---|---|
 | Windows x64 | NSIS `.exe`, for the current user, without administrator rights | 45 MiB | None yet: SmartScreen asks the person to confirm. |
-| macOS on Apple silicon | `.dmg` | 50 MiB | Ad hoc, not notarized: on first open, the person allows the app in System Settings > Privacy & Security. |
+| macOS on Apple silicon | `.dmg` | 45 MiB | Ad hoc, not notarized: on first open, the person allows the app in System Settings > Privacy & Security. |
 | Linux x64 | `.deb` and `.rpm` | 50 MiB each | None; the release's checksums and provenance identify the files. |
+
+The `.dmg` is compressed with LZMA. Tauri's bundler writes it with zlib, which
+took 50.0 MiB for the files of version 2.1.0, so the script converts it with
+`hdiutil`; macOS mounts such an image since version 10.15.
 
 The host is not trimmed and not compiled ahead of time. On Linux, trimming made
 it 40 instead of 99 MiB (10 instead of 29 MiB compressed), but the trimmer warns
