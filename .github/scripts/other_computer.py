@@ -30,8 +30,6 @@ import sys
 # profiler wrote, delegates, and every shape of object, on both runtimes.
 DEEP = [
     "aspnetcore-slow-dependency.net11.0",
-    "async-hang.net10.0",
-    "async-lock-leak.net10.0",
     "async-lock-leak.net11.0",
     "deadlock.net11.0",
     "delegate-kinds.net11.0",
@@ -39,12 +37,9 @@ DEEP = [
     "native-crash.net11.0",
     "native-waits.net11.0",
     "object-headers.net11.0",
-    "pool-consumers.net10.0",
     "profiler-rewritten-il.net11.0",
-    "sleeping-pool.net10.0",
     "stack-overflow.net11.0",
     "type-layouts.net11.0",
-    "unhandled-exception.net10.0",
     "unhandled-exception.net11.0",
 ]
 

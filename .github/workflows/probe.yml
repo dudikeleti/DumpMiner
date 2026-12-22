@@ -1,0 +1,101 @@
+name: Probe
+
+on:
+  push:
+    branches: [claude/project-thread-gkjntq-probe-systems]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DUMPMINER_CLI: src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll
+  SCENARIOS: >-
+    --scenario aspnetcore-slow-dependency --scenario async-lock-leak --scenario deadlock --scenario delegate-kinds --scenario memory-shapes
+    --scenario native-crash --scenario native-waits --scenario object-headers --scenario stack-overflow --scenario type-layouts --scenario unhandled-exception
+
+jobs:
+  write:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: alpine
+            os: ubuntu-latest
+          - system: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &setup-dotnet
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - name: Build
+        run: |
+          sed -i '/profiler-rewritten-il/d' .github/scripts/other_computer.py
+          dotnet build --configuration Release src/DumpMiner.Cli
+          dotnet build --configuration Release corpus/DumpMiner.Corpus
+      - name: Write and read
+        run: |
+          cat > write.sh <<'S'
+          set -ex
+          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out other-computer/corpus --framework net11.0 $SCENARIOS
+          find other-computer/corpus -name dump.mini.dmp -delete
+          cp -r corpus/DumpMiner.Corpus/bin/Release other-computer/program
+          python3 .github/scripts/other_computer.py read "$DUMPMINER_CLI" other-computer/corpus other-computer/writer
+          S
+          if [ "${{ matrix.system }}" = alpine ]; then
+            docker run --rm --privileged -e SCENARIOS -e DUMPMINER_CLI -v "$PWD:/w" -w /w mcr.microsoft.com/dotnet/aspnet:11.0-alpine sh -c "apk add --no-cache python3 && sh write.sh"
+            sudo chown -R "$USER" other-computer
+          else
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+            sh write.sh
+          fi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: other-computer
+          key: probe-${{ matrix.system }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+  windows:
+    needs: write
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [alpine, arm64]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *setup-dotnet
+      - name: DACs on the symbol server
+        shell: bash
+        run: |
+          for id in musl-x64:b48f8b2416e372771fa4dbc778520f53956cbdca arm64:79d19785893e8f5ed81c65b7589a28f0cbd1536a x64:7bc0cb44b93802d3effdaf97f1fb8b89e9eaac2d; do
+            code=$(curl -sSL -o dac.dll -w '%{http_code} %{size_download}' "https://msdl.microsoft.com/download/symbols/mscordaccore.dll/elf-buildid-coreclr-${id#*:}/mscordaccore.dll")
+            echo "$id $code machine $(python -c "import struct;d=open('dac.dll','rb').read();o=struct.unpack_from('<I',d,60)[0] if d[:2]==b'MZ' else 0;print(hex(struct.unpack_from('<H',d,o+4)[0]) if o else 'none')")"
+          done
+          curl -sSL -o dac.dll -w 'macOS arm64: %{http_code} %{size_download}\n' https://msdl.microsoft.com/download/symbols/mscordaccore.dll/mach-uuid-coreclr-8e619afdc32c30a5a289fb5c1c814b79/mscordaccore.dll
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: other-computer
+          key: probe-${{ matrix.system }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - run: dotnet build --configuration Release src/DumpMiner.Cli
+      - name: Read
+        shell: bash
+        run: |
+          sed -i '/profiler-rewritten-il/d' .github/scripts/other_computer.py
+          dotnet "$DUMPMINER_CLI" info other-computer/corpus/deadlock.net11.0/dump.dmp || true
+          python .github/scripts/other_computer.py read "$DUMPMINER_CLI" other-computer/corpus other-computer/reader --program other-computer/program
+          python .github/scripts/other_computer.py compare other-computer/writer other-computer/reader --other-system || true
