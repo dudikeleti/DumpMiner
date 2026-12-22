@@ -666,7 +666,7 @@
                     "type": "string"
                   },
                   "rva": {
-                    "description": "Where its IL starts, relative to the image; null for a method with no IL.",
+                    "description": "Where its IL starts, relative to the image; null for a method with no IL, and when the notes say that the file read does not tell.",
                     "type": [
                       "string",
                       "null"
