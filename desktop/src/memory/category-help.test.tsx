@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MemoryReport } from '../host/protocol';
-import goldenMemory from '../../../tests/golden/1.1/memory-report.json';
+import goldenMemory from '../../../tests/golden/1.2/memory-report.json';
 import { CategoryHelp, hasHelp } from './CategoryHelp';
 import { textOf } from '../testing/text';
 

@@ -27,7 +27,7 @@ class FakeHost implements Transport {
                 this.write({
                     jsonrpc: '2.0',
                     id: message.id,
-                    result: { hostVersion: '2.0.0', protocolVersion: this.protocolVersion, schemaVersion: '1.1', methods: [] },
+                    result: { hostVersion: '2.0.0', protocolVersion: this.protocolVersion, schemaVersion: '1.2', methods: [] },
                 });
             });
         }

@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "1.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "objects": 1702,
+  "segments": 6,
+  "syncBlocks": 2,
+  "syncBlockSource": "data-access-library",
+  "page": {
+    "total": 2,
+    "truncated": false,
+    "nextCursor": null
+  },
+  "corruptions": [
+    {
+      "kind": "invalid-object-reference",
+      "address": "0x7f3a2c0122b8",
+      "type": "Shop.Orders.Order",
+      "offset": 8,
+      "value": "0x7f3a2c012008",
+      "generation": "gen0",
+      "segment": "0x55d0c1b0c910",
+      "headerIndex": null,
+      "tableIndex": null
+    },
+    {
+      "kind": "sync-block-mismatch",
+      "address": "0x7f3a2c012310",
+      "type": "Shop.Orders.OrderBook",
+      "offset": -4,
+      "value": "0x08000002",
+      "generation": "gen0",
+      "segment": "0x55d0c1b0c910",
+      "headerIndex": 2,
+      "tableIndex": 3
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "what_is",
+      "arguments": {
+        "handle": "abcd-1",
+        "value": "0x7f3a2c0122b8"
+      },
+      "reason": "See what is at the first corrupt object's address."
+    }
+  ]
+}

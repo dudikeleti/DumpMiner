@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "1.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "target": {
+    "address": "0x7f3a2c4e1000",
+    "type": "System.Byte[]",
+    "size": 65560,
+    "generation": "large",
+    "live": null
+  },
+  "saved": {
+    "path": "0x7f3a2c4e1000-Byte.bin",
+    "content": "elements",
+    "bytes": 65536
+  },
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": []
+}

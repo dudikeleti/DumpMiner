@@ -1,0 +1,169 @@
+{
+  "schemaVersion": "1.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "target": {
+    "address": "0x7f3a2c01d2e8",
+    "type": "Shop.CacheEntry",
+    "size": 48,
+    "generation": "gen2",
+    "live": null
+  },
+  "methodTable": "0x7f3a3a2071a0",
+  "typeModule": "Shop.dll",
+  "typeToken": "0x0200002a",
+  "header": {
+    "address": "0x7f3a2c01d2e0",
+    "value": "0x0d1c7a8c",
+    "content": "hash-code",
+    "hashCode": 18643596,
+    "hashCodeKnown": true,
+    "syncBlockIndex": null,
+    "finalizerSuppressed": false,
+    "monitor": null,
+    "syncBlock": null,
+    "stringChars": null
+  },
+  "exception": null,
+  "delegate": null,
+  "retained": null,
+  "fields": [
+    {
+      "name": "Key",
+      "storedName": null,
+      "declaringType": null,
+      "type": "System.String",
+      "typeMethodTable": "0x7f3a2c4b1e40",
+      "offset": 8,
+      "token": "0x04000081",
+      "kind": "reference",
+      "structNote": null,
+      "value": null,
+      "enumMember": null,
+      "address": "0x7f3a2c01d318",
+      "objectType": "System.String"
+    },
+    {
+      "name": "_state",
+      "storedName": null,
+      "declaringType": null,
+      "type": "Shop.EntryState",
+      "typeMethodTable": null,
+      "offset": 24,
+      "token": "0x04000083",
+      "kind": "value",
+      "structNote": null,
+      "value": "2",
+      "enumMember": "Expired",
+      "address": null,
+      "objectType": null
+    },
+    {
+      "name": "Created._dateData",
+      "storedName": "<Created>k__BackingField._dateData",
+      "declaringType": null,
+      "type": "System.UInt64",
+      "typeMethodTable": "0x7f3a2c4b2a18",
+      "offset": 32,
+      "token": "0x04000452",
+      "kind": "value",
+      "structNote": null,
+      "value": "5249575839128473600",
+      "enumMember": null,
+      "address": null,
+      "objectType": null
+    },
+    {
+      "name": "_next",
+      "storedName": null,
+      "declaringType": null,
+      "type": null,
+      "typeMethodTable": null,
+      "offset": 16,
+      "token": "0x04000082",
+      "kind": "reference",
+      "structNote": null,
+      "value": null,
+      "enumMember": null,
+      "address": null,
+      "objectType": null
+    }
+  ],
+  "page": null,
+  "elements": null,
+  "text": null,
+  "layout": {
+    "pointerSize": 8,
+    "boxed": false,
+    "headerWord": "wide",
+    "parts": [
+      {
+        "offset": -8,
+        "size": 4,
+        "kind": "header-padding",
+        "field": null,
+        "count": null
+      },
+      {
+        "offset": -4,
+        "size": 4,
+        "kind": "header-word",
+        "field": null,
+        "count": null
+      },
+      {
+        "offset": 0,
+        "size": 8,
+        "kind": "method-table",
+        "field": null,
+        "count": null
+      },
+      {
+        "offset": 8,
+        "size": 8,
+        "kind": "field",
+        "field": "Key",
+        "count": null
+      },
+      {
+        "offset": 16,
+        "size": 8,
+        "kind": "field",
+        "field": "_next",
+        "count": null
+      },
+      {
+        "offset": 24,
+        "size": 4,
+        "kind": "field",
+        "field": "_state",
+        "count": null
+      },
+      {
+        "offset": 28,
+        "size": 4,
+        "kind": "padding",
+        "field": null,
+        "count": null
+      },
+      {
+        "offset": 32,
+        "size": 8,
+        "kind": "field",
+        "field": "Created._dateData",
+        "count": null
+      }
+    ],
+    "bytes": null,
+    "element": null,
+    "alignedSize": 48
+  },
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 1
+  },
+  "next": []
+}

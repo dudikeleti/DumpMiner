@@ -1,0 +1,181 @@
+{
+  "schemaVersion": "1.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "counts": {
+    "tasks": 2,
+    "stateMachines": 1,
+    "live": 2,
+    "chains": 1,
+    "taskOnlyChains": 0,
+    "runtimeAsyncTasks": 0,
+    "runtimeAsyncContinuations": 0
+  },
+  "methods": [
+    {
+      "method": "Shop.Quotes.QuoteClient.GetQuoteAsync",
+      "stateMachineType": "Shop.Quotes.QuoteClient\u002B\u003CGetQuoteAsync\u003Ed__6",
+      "count": 1,
+      "live": 1,
+      "states": [
+        {
+          "state": 0,
+          "count": 1
+        }
+      ],
+      "waits": {
+        "hung": 0,
+        "unheldLock": 0,
+        "onlyStaticFields": 0,
+        "notChecked": 0,
+        "canEnd": 1
+      }
+    }
+  ],
+  "chains": {
+    "total": 1,
+    "skip": 0,
+    "truncated": false,
+    "items": [
+      {
+        "number": 1,
+        "frameCount": 3,
+        "frames": [
+          {
+            "depth": 0,
+            "address": "0x7f16a9c108b0",
+            "type": "System.Threading.Tasks.Task\u003CSystem.Decimal\u003E",
+            "methodTable": "0x7f234371c528",
+            "kind": "promise",
+            "method": null,
+            "stateMachineType": null,
+            "state": null,
+            "stateFlags": 33555456,
+            "status": "waiting-for-activation",
+            "flags": [
+              "promise-task",
+              "waiting-for-activation"
+            ],
+            "otherFlags": null,
+            "awaiter": null,
+            "awaits": null,
+            "live": true,
+            "wait": null,
+            "resumes": null,
+            "suspendedMethods": null,
+            "waitingThread": null,
+            "repeated": false
+          },
+          {
+            "depth": 1,
+            "address": "0x7f16a9c2b428",
+            "type": "System.Runtime.CompilerServices.AsyncTaskMethodBuilder\u003CSystem.Decimal\u003E\u002BAsyncStateMachineBox\u003CShop.Quotes.QuoteClient\u002B\u003CGetQuoteAsync\u003Ed__6\u003E",
+            "methodTable": "0x7f23437ab100",
+            "kind": "state-machine",
+            "method": "Shop.Quotes.QuoteClient.GetQuoteAsync",
+            "stateMachineType": "Shop.Quotes.QuoteClient\u002B\u003CGetQuoteAsync\u003Ed__6",
+            "state": 0,
+            "stateFlags": 33555456,
+            "status": "waiting-for-activation",
+            "flags": [
+              "promise-task",
+              "waiting-for-activation"
+            ],
+            "otherFlags": null,
+            "awaiter": {
+              "field": "\u003C\u003Eu__1",
+              "address": "0x7f16a9c2b460",
+              "methodTable": "0x7f23437ab9c8",
+              "type": "System.Runtime.CompilerServices.TaskAwaiter\u003CSystem.Decimal\u003E"
+            },
+            "awaits": {
+              "address": "0x7f16a9c108b0",
+              "type": "System.Threading.Tasks.Task\u003CSystem.Decimal\u003E"
+            },
+            "live": true,
+            "wait": "can-end",
+            "resumes": null,
+            "suspendedMethods": null,
+            "waitingThread": null,
+            "repeated": false
+          },
+          {
+            "depth": 2,
+            "address": "0x7f16a9c2b538",
+            "type": "System.Threading.Tasks.Task\u002BSetOnInvokeMres",
+            "methodTable": "0x7f23437b2798",
+            "kind": "blocking-wait",
+            "method": null,
+            "stateMachineType": null,
+            "state": null,
+            "stateFlags": null,
+            "status": null,
+            "flags": [],
+            "otherFlags": null,
+            "awaiter": null,
+            "awaits": null,
+            "live": true,
+            "wait": null,
+            "resumes": null,
+            "suspendedMethods": null,
+            "waitingThread": {
+              "managedThreadId": 4,
+              "osThreadId": 6406
+            },
+            "repeated": false
+          }
+        ],
+        "rooted": true,
+        "root": {
+          "kind": "static-field",
+          "name": "Shop.Quotes.QuoteClient.Pending"
+        },
+        "wait": {
+          "kind": "completion-source",
+          "verdict": "can-end",
+          "reachedFrom": {
+            "kind": "static-field",
+            "name": "Shop.Quotes.QuoteClient.Pending"
+          },
+          "field": null
+        }
+      }
+    ]
+  },
+  "notes": []
+}
