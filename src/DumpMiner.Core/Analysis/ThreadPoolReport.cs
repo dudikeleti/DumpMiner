@@ -316,6 +316,7 @@ public sealed class ThreadPoolSnapshot
         }
 
         Func<ClrType, IEnumerable<TypeMethod>> methods = WorkItemCallback.AllMethods(session);
+        var runtimeAsync = new RuntimeAsyncCalls(runtime, session);
         List<QueuedWorkItemView> items = [];
         foreach (QueuedWorkItem item in queues.Items)
         {
@@ -326,7 +327,7 @@ public sealed class ThreadPoolSnapshot
                 break;
             }
 
-            items.Add(View(item, WorkItemCallback.Of(item.Item, methods)));
+            items.Add(View(item, WorkItemCallback.Of(item.Item, methods, runtimeAsync)));
         }
 
         WorkQueueView[] queueViews =

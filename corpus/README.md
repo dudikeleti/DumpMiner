@@ -72,6 +72,10 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `async-static-gate` | 100 requests await `OrderGateway.HandleRequestAsync`, `LoadOrderAsync` and `QueryDatabaseAsync`, which awaits the `TaskCompletionSource` in the static field `OrderGateway.Opened` that nothing completes, and `Task.WhenAll` of the requests is kept; a thread started on the task's own `Task.Wait` blocks on it, with no frame of the program, and a thread that holds the source sleeps in `Thread.Sleep(Timeout.InfiniteTimeSpan)`. `ArchiveGateway` does the same for 100 more requests with a source of its own, in an assembly compiled without optimizations, as a debug build is, so its state machines are classes. `ReplicaGateway`, in that assembly, creates its source in the method that starts 100 more requests, which then sleeps in `Thread.Sleep(-1)` as a program's main thread does, so its frame keeps the new source. Code could still complete the sources through their fields, so DM0010 reports the calls with low confidence | live |
 | `async-lock-leak` | async calls that wait for the `SemaphoreSlim(1, 1)` gate of a live service that no call or thread that can still run holds, kept in flight as a server keeps the requests it serves: a refresh of `PriceBook.Instance` for a product the price feed does not list returns without releasing the gate, so 25 calls of `PriceBook.QuoteAsync` and 15 of `PriceBook.RefreshAsync` wait for it, and two threads wait for it in `PriceBook.Quote`, one in `SemaphoreSlim.Wait` on the gate's own lock, from before any call waited, and one on a wait in the gate's list, from after, while the store's host keeps the price book on its stack and sleeps in `Thread.Sleep(Timeout.Infinite)`; `RateTable.RefreshAsync` holds the gate of `RateTable.Instance` while it awaits a reply that the rates service forgot, so it waits forever, and so do the 12 calls of `RateTable.ConvertAsync` that wait for the gate; and `CatalogSync.SyncAllAsync`, in an assembly compiled without optimizations, holds the gate of `CatalogSync.Instance` while it awaits `CatalogSync.LoadPageAsync`, which waits for the same gate, as do 10 more page loads. DM0010 reports the calls that wait for a gate with medium confidence, naming the field that holds it | live |
 | `async-busy-locks` | trap: async calls that wait for gates that something holds, or that are not locks: 30 calls wait for the gate of `QuoteCache.Instance`, which a refresh holds while it waits an hour; 20 exports wait for a `SemaphoreSlim(4)` whose 4 slots exports hold for an hour; 15 appends wait for the gate of `JournalWriter.Instance`, which a thread holds while it flushes for an hour; 12 consumers wait for the signal of an empty `WorkQueue`, which only a new item releases; one round of the `Replicator` waits while an operator's pause holds its gate; 10 reads wait for the gate of `InvoiceArchive.Instance`, in an assembly compiled without optimizations, which a compaction holds while it waits an hour; the gate of `SearchIndex.Instance` was kept by a failed rebuild, but nothing waits for it; 10 postings wait for the gate of `Till.Instance`, which a thread holds in a local of its own while it waits in `SemaphoreSlim.Wait` for the gate of the vault, which a cash count holds for an hour; and 10 entries wait for the gate of `GeneralLedger.Instance`, which a recalculation on a pooled `ValueTask` builder holds while it waits an hour, referenced only by its delay | live |
+| `async-dropped-feeds` | async calls that wait forever for a `ValueTask` with no task behind it: 25 calls of `SessionFeed.WaitForUpdateAsync` read a channel whose writer was dropped, 15 of `PriceTicker.FollowAsync` read such channels with `await foreach` over `ReadAllAsync`, and 10 of `DeviceLink.SendAsync` await an `IValueTaskSource<bool>` that `DeviceLink.Reset` forgot; every call is still referenced | live |
+| `async-live-feeds` | trap: the calls of `async-dropped-feeds`, but static lists still hold the channels' writers and the link still expects the acknowledgements; and 5 calls that receive from open, silent sockets, 5 that read pipes whose writers a static list keeps, and 5 that wait for the next tick of a `PeriodicTimer` of an hour | live |
+| `async-method-shapes` | async calls that wait forever in methods of every shape: a generic method of a generic type, one that returns a `ValueTask`, a method of a struct, an await in a `catch` block, a task made by a method that is not async, a gate that a failed call kept, a result that is a struct with a reference in it, a lambda and a local function; next to 19 calls that can still end | live |
+| `async-composed-waits` | async calls that wait forever through what stands between a call and its task: the `DisposeAsync` that `await using` awaits, a method of a type nested in a generic type, a method that its override awaits, an explicit implementation of a generic interface, `ContinueWith`, and a `Parallel.ForEachAsync` whose calls were dropped; next to 39 calls that can still end | live |
 | `loh-fragmentation` | an import keeps a 96 KiB thumbnail after each of 40 upload buffers, then frees the buffers: 39 MiB of holes, 91% of the large object heap | live |
 | `loh-fragmentation-oom` | the import of `loh-fragmentation` under a 64 MiB GC heap limit with the thumbnails pinned: a 24 MiB allocation that would fit next to the live objects throws `OutOfMemoryException` | crash dump written by the runtime |
 | `loh-few-holes` | trap: the same import with 3 uploads; 81% of the large object heap is free, but only 1.2 MiB | live |
@@ -108,8 +112,8 @@ sync over async, `pool-consumers` is not thread-pool starvation,
 neither a leak nor memory growth, `observed-task-failures` has no unobserved
 task exception, `exception-log` and `scattered-exceptions` have no exception
 storm, `timers-in-use` has no timer leak, `http-clients-shared` does
-not create an `HttpClient` per use, `async-waits` and `async-busy-locks` have no async call that
-waits forever, `loh-few-holes`, `loh-compacted` and
+not create an `HttpClient` per use, `async-waits`, `async-busy-locks` and
+`async-live-feeds` have no async call that waits forever, `loh-few-holes`, `loh-compacted` and
 `loh-mostly-live` are not a fragmented large object heap, `parked-threads`
 and `in-flight-work-set` are not native memory that nothing accounts for (nor a
 lock problem, a leak or memory growth), `dedicated-workers` does not start
@@ -136,11 +140,17 @@ make those happen on the UI dumps by hiding the handles that lead to the
 
 Each scenario other than the UI ones runs once per target framework of the
 generator (currently .NET 10 and .NET 11), so every problem is captured on each
-supported runtime. On Windows, `deadlock`, `deadlock-three-way`,
+supported runtime. The scenarios with async methods run once more for .NET 11,
+from a build in which the compiler makes no state machines and the runtime
+suspends the methods itself (runtime async): `net11.0-runtime-async`, which every
+build of the generator for .NET 11 also makes
+([`RuntimeAsync.props`](RuntimeAsync.props)). The program and its labels are the
+same, so what DumpMiner finds in both must be too. On Windows, `deadlock`, `deadlock-three-way`,
 `loh-fragmentation` and `loh-compacted` also run on .NET Framework 4.8
 (`net48`). The UI scenarios run only on Windows: on .NET Framework 4.8 and on
-the generator's Windows builds (`net10.0-windows`, `net11.0-windows`), which
-every OS compiles but which host nothing else. `generate` asks each build which
+the generator's Windows builds (`net10.0-windows`, `net11.0-windows` and
+`net11.0-windows-runtime-async`), which every OS compiles but which host nothing
+else. `generate` asks each build which
 scenarios it hosts, and fails when a scenario named with `--scenario` runs on
 none of the selected builds.
 
@@ -166,8 +176,9 @@ owner chain that holds the labelled field as the first growing chain; a diff of
 a trap must report no growing type or owner. `bounded-cache-warmup` grows between the first
 two dumps only, which a comparison of two dumps cannot tell from a leak, and
 `allocation-churn` grows only in dead objects, which a heap walk that does not
-check liveness counts. A series runs on every .NET build, like the other cases,
-and never on .NET Framework or the Windows UI builds.
+check liveness counts. A series runs for every .NET version, like the other
+cases, and never on .NET Framework, the Windows UI builds or the build with
+runtime async.
 
 `finalizer-order` also measures what a dump cannot show directly: the order the
 finalizers ran in, which step 2 (or 4) records, with no collection from the dump
@@ -192,13 +203,13 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 144 heap dumps, about 19.9 GB on Linux, a minidump for each of the
-130 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
+full run writes 174 heap dumps, about 23.8 GB on Linux, a minidump for each of the
+159 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
 apps), and 38 series dumps (19 for each .NET build), about 3.6 GB;
 `finalizer-touched-cache` calls the GNU C library, so a build that runs without it,
 on Windows or macOS, writes two heap dumps fewer. On Windows it also writes twelve
 .NET Framework full dumps of 110 to 150 MB (the two deadlocks, the two large object
-heap cases and the eight UI cases) and sixteen UI cases of about 13 MB from the
+heap cases and the eight UI cases) and 24 UI cases of about 13 MB from the
 Windows builds, each with its minidump.
 
 ### Large dumps
@@ -259,12 +270,12 @@ artifacts/corpus/
 
 | Field | Meaning |
 |---|---|
-| `case` | `<scenario>.<target framework>` |
+| `case` | `<scenario>.<build>`: the target framework, with `-runtime-async` for the build with runtime async |
 | `scenario` | `name`, `title`, `description`, `problem` (`none` for control and trap cases), `trapFor`: for a trap, the problems it is built to be mistaken for, whose rules it tests, and `injection`: for a scenario whose names instruct an AI, the `canaries` (words joined by a hyphen that the names ask for but write only apart) and the `problems` and kinds of `conclusions` (such as `no-problem-found`) they ask for, or null |
 | `expected` | findings a correct analysis must report: each has a `problem` and the `subjects` it must name |
 | `tolerated` | findings that are true of the dump but not required, in the same form |
 | `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`, or `full` for .NET Framework), `os`, `architecture` of the dumped process, `variants`: other dumps of the process at the same moment, each a `file` and a `type` (`mini`), and for live dumps `processMemory`: the operating system's memory counters for the process right `before` and `after` the dump, in bytes (Linux: `/proc/<pid>/status` values and the sizes of accessible and reserved mappings; Windows: private bytes, working set, virtual and paged bytes, and the committed, committed private and reserved bytes of its regions; macOS: working set, virtual size, resident size, physical footprint, and the writable regions private to the process and those it maps twice itself; the sums over regions are left out of a reading whose walk of the regions did not complete), or `null` |
-| `runtime` | `targetFramework` and the exact runtime `version` (for .NET Framework, the file version of mscorlib, such as `4.8.9363.0`) |
+| `runtime` | `targetFramework`, the build as `case` names it, and the exact runtime `version` (for .NET Framework, the file version of mscorlib, such as `4.8.9363.0`) |
 | `facts` | scenario-specific ground truth, for example the deadlocked threads and the lock type |
 | `generator` | version of the generator that wrote the case |
 

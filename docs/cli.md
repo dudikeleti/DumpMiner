@@ -1195,7 +1195,8 @@ queue with the worker that owns it), every queued work item grouped by the
 method it will run, and one page of the items in queue order. Each item comes
 with its address, type, queue, what it runs (`callback`: a delegate it calls,
 `task`, `async-method`: an async method's state machine box resumed by its
-`MoveNext`, `continuation`, or `work-item`: its own `Execute`), the method, the
+`MoveNext`, or a runtime-async call with the method it resumes first,
+`continuation`, or `work-item`: its own `Execute`), the method, the
 delegate, the object it runs on and the state it passes. A method that was never
 called before the dump, such as a fresh `IThreadPoolWorkItem.Execute`, is found
 among its type's slots, as SOS's `dumpmt -md` lists them.
@@ -1260,31 +1261,46 @@ in parentheses), the awaiter it is suspended at (SOS: `<< Awaiting: >>`) and
 what that holds; for every task, its status and state flags decoded
 (`m_stateFlags`), and whether a root reaches it. A chain also ends at a thread
 that blocks on its task in `Task.Wait`, `.Result` or `GetAwaiter().GetResult()`
-(`blocking-wait`, with the thread that waits), and, on .NET 11, at the
-continuation through which a runtime-async call awaits it
-(`runtime-async-continuation`, with the call's task and the number of methods
-waiting in it; this version does not name those methods). A task that several
+(`blocking-wait`, with the thread that waits). A task that several
 frames continue, such as the task of `Task.WhenAll`, is listed under each, as
 SOS lists it, with `repeated` after its first listing. Chains are numbered as
-`dumpasync --tasks` numbers them, by the address of the task they start at, and
+`dumpasync --tasks` numbers them, by the address of the object they start at, and
 listed with the most frames first. Every async method with calls in progress is
 counted by state. The first call walks the heap and marks what roots reach.
+
+.NET 11 can run an async method without a state machine (runtime async), as its
+own libraries and ASP.NET Core do. While such a call waits, the runtime keeps one
+object for each of its suspended methods, with that method's locals. The chain
+goes through them: how the call awaits (`runtime-async-continuation`, with what it
+awaits and the call's task), its methods, innermost first
+(`runtime-async-method`, with the method's name and the number the runtime gave
+the await as `state`), then its task (`runtime-async`, with the name of the
+outermost method), and on to what awaits that task. So one chain runs from a
+socket through `HttpClient` and the program's methods to the server's connection.
+SOS ends its chain at the first of these and starts another at the call's task,
+so in such a dump its numbers differ. A method's name comes from the address of
+its await, which for precompiled code is in the module's file: when neither the
+dump nor this machine has the file, the method has no name, and a note says how
+many. A call that was running, not waiting, has its methods on a thread's stack
+only. A call that awaits a `ValueTask` with no task behind it, such as a read of a
+socket or a channel, starts its own chain, in either form.
 
 SOS does not say whether a call can still go on, and a call that waits forever
 looks like one that waits for a reply: both are live and suspended at an await.
 `async` says it, with the checks of rule DM0010 (async hang), for every live call,
 not only those the rule reports. Each method counts its live calls by verdict
-(`waits`), each live call has one (`wait`), and a chain that starts at a task only
-one party can complete (a `TaskCompletionSource`'s task, a `SemaphoreSlim` wait
-or a task never started) says what it is, its verdict and the root that first
-reaches it, which is what can complete it (`wait.reachedFrom`):
+(`waits`), each live call has one (`wait`), and a chain that waits for something
+only one party can complete (a `TaskCompletionSource`'s task, a `SemaphoreSlim`
+wait, a task never started, or the source of a `ValueTask`) says what it is, its
+verdict and the root that first reaches it, through which it can still be
+completed (`wait.reachedFrom`):
 
 | Verdict | Meaning |
 |---|---|
 | `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it: they wait forever. |
 | `unheld-lock` | A `SemaphoreSlim` that a field keeps as a lock (`wait.field`), which no call or thread that can still run holds. |
 | `only-static-fields` | A source that at least 10 calls share, as a gate, which only the program's static fields reach: it ends only if code that reads them completes it. |
-| `not-checked` | The checks do not follow what it waits for (a timer, `Task.WhenAny`, `WaitAsync`, I/O through a `ValueTask`, a runtime-async call), or could not read the code that releases a lock. |
+| `not-checked` | The checks do not follow what it waits for (a timer, `Task.WhenAny`, `WaitAsync`), cannot tell whether the source of a `ValueTask` that nothing else reaches has completed, or could not read the code that releases a lock; or only methods of .NET wait, none of the program. |
 | `can-end` | Code that does not wait reaches what it waits for. |
 
 A call that waits for several tasks, as through `Task.WhenAll`, takes the
@@ -1294,7 +1310,7 @@ notes say: its async calls resume through objects the checks do not follow.
 | Option | Meaning |
 |---|---|
 | `--method <method>` | List only chains with a call of this async method, as `Namespace.Type.Method`. |
-| `--address <address>` | List only the chain with the task or box at this address. |
+| `--address <address>` | List only the chain with the task, box or suspended runtime-async method at this address. |
 | `--tasks` | Also list chains with no async method call, as `dumpasync --tasks` does. |
 | `--garbage` | List only chains that no root reaches, which nothing can resume. |
 | `--wait <verdict>` | List only chains with a call of this verdict: `hung`, `unheld-lock`, `only-static-fields`, `not-checked` or `can-end`. |
@@ -1309,7 +1325,8 @@ It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`. The CLI tests compare `threadpool`, `timers` and `async --tasks` with
 SOS's `threadpool -wi`, `timerinfo` and `dumpasync --tasks`, as `dotnet-dump
 analyze` prints them, on every corpus dump of .NET: the same counters and work
-items, the same timers, and the same chains, frame by frame.
+items, the same timers, and the same chains, frame by frame; a chain that goes on
+through runtime-async calls is compared in the pieces SOS prints.
 
 ### `reproduce <dump>`
 

@@ -23,6 +23,7 @@ public sealed class AsyncHangRuleTests
         ["completion-source"] = "the task of a TaskCompletionSource that nothing but hung calls can reach",
         ["semaphore"] = "a SemaphoreSlim that nothing but hung calls can reach",
         ["never-started"] = "a task that was never started, which nothing but hung calls can reach",
+        ["value-task-source"] = "a ValueTask whose source nothing but hung calls can reach",
         ["static-completion-source"] = "the task of a TaskCompletionSource that only static fields of the program can reach",
         ["unheld-lock"] = "the lock {2}, a SemaphoreSlim that no call or thread that can still run holds",
     };
@@ -104,7 +105,7 @@ public sealed class AsyncHangRuleTests
             Assert.Empty(finding.NotChecked);
             AsyncCallsEvidence hung = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<AsyncCallsEvidence>());
             Assert.InRange(hung.Count, perHolder == calls ? calls : calls - (StaleReferences * perHolder), calls);
-            AssertCalls(hung, method);
+            AssertCalls(corpusCase, hung, method, waits);
 
             // A template of its own for each kind of wait, and for one call.
             string count = hung.Count.ToString("N0", CultureInfo.InvariantCulture);
@@ -119,20 +120,34 @@ public sealed class AsyncHangRuleTests
             ObjectPathEvidence path = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ObjectPathEvidence>());
             Assert.Equal(RootKind.StaticField, path.Root.Kind);
             Assert.EndsWith(".InFlight", path.Root.Name, StringComparison.Ordinal);
-            Assert.Contains(path.Steps, s => s.Type.Contains($"+<{method[(method.LastIndexOf('.') + 1)..]}>d__", StringComparison.Ordinal));
-            Assert.Matches(@"^System\.Threading\.(Tasks\.Task(<.+>)?|SemaphoreSlim\+TaskNode)$", path.Steps[^1].Type);
+            Assert.Contains(path.Steps, s => IsCallOf(corpusCase, s.Type, method) || (corpusCase.RuntimeAsync && s.Type is RuntimeAsyncAwait or RuntimeAsyncValueTaskAwait));
+            Assert.Matches(Awaited(waits), path.Steps[^1].Type);
         }
     }
 
-    // The calls are listed by address, at most the first 100, each by the box of its state machine and the task it awaits.
-    private static void AssertCalls(AsyncCallsEvidence evidence, string method)
+    // How a call that runtime async runs awaits a task, or the source of a ValueTask: the first object its task keeps.
+    private const string RuntimeAsyncAwait = "System.Runtime.CompilerServices.RuntimeAsyncTaskContinuation";
+    private const string RuntimeAsyncValueTaskAwait = "System.Runtime.CompilerServices.AsyncHelpers+ValueTaskSourceContinuation";
+
+    // Whether a type holds a call of an async method: the box of its state machine, or for one that runtime async runs, a
+    // type the runtime makes for the method's locals. An async iterator keeps its state machine in either form.
+    private static bool IsCallOf(CorpusCase corpusCase, string type, string method) =>
+        ClrTasks.AsyncMethod(type) == method || type.Contains($"+<{method[(method.LastIndexOf('.') + 1)..]}>d__", StringComparison.Ordinal) ||
+        (corpusCase.RuntimeAsync && type.StartsWith("Continuation_", StringComparison.Ordinal));
+
+    // The type of what a call awaits, by the kind of wait: a task, or a source of a ValueTask, of a channel or the program's.
+    private static string Awaited(string waits) => waits == "value-task-source"
+        ? @"^(System\.Threading\.Channels\.\w+AsyncOperation(<.+>)?|DumpMiner\.Corpus\.Scenarios\.Feeds\.Acknowledgement)$"
+        : @"^System\.Threading\.(Tasks\.Task(<.+>)?|SemaphoreSlim\+TaskNode)$";
+
+    // The calls are listed by address, at most the first 100, each by the object that holds it and what it awaits.
+    private static void AssertCalls(CorpusCase corpusCase, AsyncCallsEvidence evidence, string method, string waits)
     {
         Assert.Equal(method, evidence.Method);
         Assert.Equal(Math.Min(evidence.Count, AsyncCallsEvidence.MaxCalls), evidence.Calls.Count);
         Assert.Equal(evidence.Calls.OrderBy(static c => Convert.ToUInt64(c.Call.Address, 16)), evidence.Calls);
-        string machine = $"+<{method[(method.LastIndexOf('.') + 1)..]}>d__";
-        Assert.All(evidence.Calls, c => Assert.Contains(machine, c.Call.Type, StringComparison.Ordinal));
-        Assert.All(evidence.Calls, static c => Assert.Matches(@"^System\.Threading\.(Tasks\.Task(<.+>)?|SemaphoreSlim\+TaskNode)$", c.Awaits.Type));
+        Assert.All(evidence.Calls, c => Assert.True(IsCallOf(corpusCase, c.Call.Type, method), $"{c.Call.Type} holds no call of {method}"));
+        Assert.All(evidence.Calls, c => Assert.Matches(Awaited(waits), c.Awaits.Type));
 
         // Each call waits at an await of the method, on a line of the source that awaits.
         Assert.All(evidence.Calls, static c =>
@@ -161,12 +176,14 @@ public sealed class AsyncHangRuleTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         using var sources = new SourceLines(session);
         var awaits = new AwaitPoints(session, sources);
+        var runtimeAsync = new RuntimeAsyncCalls(session.Runtime!, session);
         string machine = $"{method[..method.LastIndexOf('.')]}+<{method[(method.LastIndexOf('.') + 1)..]}>d__";
+        ClrObject[] objects = [.. session.Runtime!.Heap.EnumerateObjects()];
         AwaitPoint[] points =
         [
-            .. session.Runtime!.Heap.EnumerateObjects()
-                .Where(o => o.Type?.DisplayName?.Contains(machine, StringComparison.Ordinal) == true)
-                .Select(awaits.Of)
+            .. (corpusCase.RuntimeAsync
+                ? objects.SelectMany(o => runtimeAsync.Of(o)?.Methods ?? []).Where(m => m.Name == method).Select(awaits.Of)
+                : objects.Where(o => o.Type?.DisplayName?.Contains(machine, StringComparison.Ordinal) == true).Select(awaits.Of))
                 .OfType<AwaitPoint>()
                 .Where(static p => p.State > 0),
         ];
@@ -189,7 +206,7 @@ public sealed class AsyncHangRuleTests
         AsyncCallsEvidence waiting = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<AsyncCallsEvidence>());
         Assert.Equal(calls, waiting.Count);
         Assert.InRange(calls, AsyncHangRule.MinCallsOnStaticSource, int.MaxValue);
-        AssertCalls(waiting, method);
+        AssertCalls(corpusCase, waiting, method, "static-completion-source");
         string count = waiting.Count.ToString("N0", CultureInfo.InvariantCulture);
         Assert.Equal($"{{0}} of {{1}} may wait forever: each awaits {what}, such as {{2}}.", finding.Message.Template);
         Assert.Equal([$"{count} calls", method, field], finding.Message.Arguments.Select(static a => a.Text));
@@ -199,7 +216,10 @@ public sealed class AsyncHangRuleTests
         ObjectPathEvidence path = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ObjectPathEvidence>());
         Assert.Equal(finding.Message.Arguments[2].EvidenceId, report.Evidence.Single(e => e.Value == path).Key);
         Assert.Equal((RootKind.StaticField, field), (path.Root.Kind, path.Root.Name));
-        Assert.Equal(["System.Threading.Tasks.TaskCompletionSource<System.Int32>", "System.Threading.Tasks.Task<System.Int32>"], path.Steps.Select(static s => s.Type));
+        Assert.Collection(
+            path.Steps,
+            static source => Assert.Matches(@"^System\.Threading\.Tasks\.TaskCompletionSource(<System\.Int32>)?$", source.Type),
+            static task => Assert.Matches(@"^System\.Threading\.Tasks\.Task(<System\.Int32>)?$", task.Type));
     }
 
     // Calls that wait for a lock that an object they use holds in a field, and that nothing that can still run holds: code
@@ -215,7 +235,7 @@ public sealed class AsyncHangRuleTests
         AsyncCallsEvidence waits = Assert.Single(evidence.OfType<AsyncCallsEvidence>());
         Assert.Equal(calls, waits.Count);
         Assert.InRange(calls, AsyncHangRule.MinCallsOnUnheldLock, int.MaxValue);
-        AssertCalls(waits, method);
+        AssertCalls(corpusCase, waits, method, "unheld-lock");
         string count = waits.Count.ToString("N0", CultureInfo.InvariantCulture);
         Assert.Equal($"{{0}} of {{1}} may wait forever: each awaits {what}.", finding.Message.Template);
         Assert.Equal([$"{count} calls", method, field], finding.Message.Arguments.Select(static a => a.Text));
@@ -285,7 +305,7 @@ public sealed class AsyncHangRuleTests
     }
 
     // A debug build makes an async method's state machine a class, an object of its own, which the calls count as part
-    // of them; an optimized one keeps it in the task.
+    // of them; an optimized one keeps it in the task, and runtime async needs none in either build.
     [Theory]
     [MemberData(nameof(Cases))]
     public void Calls_of_a_debug_build_are_found_with_their_state_machines(string id)
@@ -312,7 +332,7 @@ public sealed class AsyncHangRuleTests
             string method = corpusCase.Facts[$"{group}Method"]!.GetValue<string>();
             string prefix = $"{method[..method.LastIndexOf('.')]}+<{method[(method.LastIndexOf('.') + 1)..]}>d__";
             int objects = machines.Where(m => m.Key.StartsWith(prefix, StringComparison.Ordinal)).Sum(static m => m.Value.Count);
-            Assert.Equal(corpusCase.Facts[$"{group}StateMachines"]!.GetValue<string>() == "class" ? corpusCase.Facts[$"{group}Calls"]!.GetValue<int>() : 0, objects);
+            Assert.Equal(!corpusCase.RuntimeAsync && corpusCase.Facts[$"{group}StateMachines"]!.GetValue<string>() == "class" ? corpusCase.Facts[$"{group}Calls"]!.GetValue<int>() : 0, objects);
         }
     }
 
@@ -328,7 +348,7 @@ public sealed class AsyncHangRuleTests
         [
             .. Groups(corpusCase).Where(g => corpusCase.Facts[$"{g}StateMachines"]?.GetValue<string>() == "class" && corpusCase.Facts[$"{g}Waits"]?.GetValue<string>() == "unheld-lock"),
         ];
-        if (groups.Length == 0)
+        if (groups.Length == 0 || corpusCase.RuntimeAsync)
         {
             return;
         }
@@ -368,7 +388,7 @@ public sealed class AsyncHangRuleTests
         RuleRun run = Assert.Single(report.Rules);
         Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
         Assert.Equal(
-            $"{checkedTasks.GetValue<int>().ToString("N0", CultureInfo.InvariantCulture)} tasks that async state machines of the program await can still be completed: something that does not wait for them can reach them.",
+            $"{checkedTasks.GetValue<int>().ToString("N0", CultureInfo.InvariantCulture)} tasks that async calls of the program await can still be completed: something that does not wait for them can reach them.",
             run.Message);
         Assert.Empty(run.EvidenceIds);
     }
@@ -386,7 +406,7 @@ public sealed class AsyncHangRuleTests
 
         // With no room, every task that something waits for is past the limit: each hung holder, and each task the
         // trap's calls await.
-        AnalysisReport none = Analyze(corpusCase, maxWaitingObjects: 0);
+        AnalysisReport none = Analyze(corpusCase, new AsyncHangRule(maxWaitingObjects: 0));
         RuleRun run = Assert.Single(none.Rules);
         Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
         CounterEvidence all = Assert.IsType<CounterEvidence>(none.Evidence[Assert.Single(run.EvidenceIds)]);
@@ -394,7 +414,7 @@ public sealed class AsyncHangRuleTests
         long holders = groups.Sum(group => corpusCase.Facts[$"{group}Calls"]!.GetValue<int>() / (corpusCase.Facts[$"{group}CallsPerHolder"]?.GetValue<int>() ?? 1));
         Assert.InRange(all.Value, Math.Max(holders, corpusCase.Facts["checkedTasks"]?.GetValue<int>() ?? 0), long.MaxValue);
         Assert.Equal(
-            "No async state machine that the rule followed awaits a task that waits for its completion source, a semaphore or to be started. "
+            "No async call that the rule followed awaits a task that waits for its completion source, a semaphore or to be started, or the source of a ValueTask. "
             + $"{all.Value.ToString("N0", CultureInfo.InvariantCulture)} tasks were not followed: the rule follows at most 0 objects that wait for tasks.",
             run.Message);
 
@@ -403,11 +423,34 @@ public sealed class AsyncHangRuleTests
         foreach (string group in groups.Where(g => corpusCase.Facts[$"{g}CallsPerHolder"]?.GetValue<int>() == corpusCase.Facts[$"{g}Calls"]!.GetValue<int>()))
         {
             int calls = corpusCase.Facts[$"{group}Calls"]!.GetValue<int>();
-            AnalysisReport some = Analyze(corpusCase, maxWaitingObjects: calls);
+            AnalysisReport some = Analyze(corpusCase, new AsyncHangRule(maxWaitingObjects: calls));
             CounterEvidence pastLimit = Assert.Single(some.Evidence.Values.OfType<CounterEvidence>(), static c => c.Name == "waits-past-the-limit");
             Assert.InRange(pastLimit.Value, 1, all.Value);
             Assert.DoesNotContain(some.Findings, f => f.Subjects.Contains(Subject.Method(corpusCase.Facts[$"{group}Method"]!.GetValue<string>())));
             Assert.All(some.Findings, finding => Assert.Contains(finding.EvidenceIds, e => some.Evidence[e] == pastLimit));
+        }
+    }
+
+    // The findings past the limit are the last in the rule's order, and each finding says how many they are.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Findings_past_the_limit_are_counted(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.IsNetFramework || Groups(corpusCase).Count() < 3)
+        {
+            return;
+        }
+
+        AnalysisReport all = Analyze(corpusCase);
+        Assert.DoesNotContain(all.Evidence.Values.OfType<CounterEvidence>(), static c => c.Name == "findings-left-out");
+        foreach (int limit in (int[])[1, all.Findings.Count - 1])
+        {
+            AnalysisReport some = Analyze(corpusCase, new AsyncHangRule(maxFindings: limit));
+            Assert.Equal(all.Findings.Take(limit).Select(static f => f.Message.Text), some.Findings.Select(static f => f.Message.Text));
+            CounterEvidence leftOut = Assert.Single(some.Evidence.Values.OfType<CounterEvidence>(), static c => c.Name == "findings-left-out");
+            Assert.Equal((all.Findings.Count - limit, CounterUnit.Count), (leftOut.Value, leftOut.Unit));
+            Assert.All(some.Findings, finding => Assert.Contains(finding.EvidenceIds, e => some.Evidence[e] == leftOut));
         }
     }
 
@@ -426,13 +469,14 @@ public sealed class AsyncHangRuleTests
         Assert.NotEmpty(paths);
         using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: cancellationToken);
         ClrHeap heap = session.Runtime!.Heap;
+        var calls = new RuntimeAsyncCalls(session.Runtime, session);
+        var valueTasks = new ValueTaskWaits(heap.EnumerateObjects().Where(static o => o.Type is { } type && ClrTasks.IsTask(type)), calls, cancellationToken);
         foreach (ObjectPathEvidence path in paths)
         {
-            // The path ends at the task the calls wait for.
-            Assert.Matches(@"^System\.Threading\.(Tasks\.Task(<.+>)?|SemaphoreSlim\+TaskNode)$", path.Steps[^1].Type);
+            // The path ends at the task, or the source of a ValueTask, that the calls wait for.
             ClrObject task = heap.GetObject(Address(path.Steps[^1]));
             int budget = int.MaxValue;
-            AsyncHangRule.WaitChain chain = Assert.IsType<AsyncHangRule.WaitChain>(AsyncHangRule.Chain(task, ref budget, cancellationToken));
+            AsyncHangRule.WaitChain chain = Assert.IsType<AsyncHangRule.WaitChain>(AsyncHangRule.Chain(task, calls, valueTasks, ref budget, cancellationToken));
             Assert.NotEmpty(chain.Calls);
 
             // Each object that waits takes a place, and each slot of a list of continuations, but not the list itself.
@@ -442,12 +486,12 @@ public sealed class AsyncHangRuleTests
             foreach (int spare in (int[])[0, 5])
             {
                 budget = taken + spare;
-                Assert.Equal(chain.Objects, AsyncHangRule.Chain(task, ref budget, cancellationToken)?.Objects);
+                Assert.Equal(chain.Objects, AsyncHangRule.Chain(task, calls, valueTasks, ref budget, cancellationToken)?.Objects);
                 Assert.Equal(spare, budget);
             }
 
             budget = taken - 1;
-            Assert.Null(AsyncHangRule.Chain(task, ref budget, cancellationToken));
+            Assert.Null(AsyncHangRule.Chain(task, calls, valueTasks, ref budget, cancellationToken));
             Assert.Equal(0, budget);
         }
 
@@ -466,6 +510,8 @@ public sealed class AsyncHangRuleTests
 
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         using OpenDump dump = corpusCase.Open();
+        var calls = new RuntimeAsyncCalls(dump.Runtime, session: null);
+        var valueTasks = new ValueTaskWaits([], calls, cancellationToken);
         ClrObject quotes = dump.StaticObject(unanswered.GetValue<string>());
         ClrArray items = quotes.ReadObjectField("_items").AsArray();
         ClrObject[] tasks = [.. Enumerable.Range(0, quotes.ReadField<int>("_size")).Select(i => items.GetObjectValue(i).ReadObjectField("_task"))];
@@ -475,12 +521,12 @@ public sealed class AsyncHangRuleTests
             // The list must have room for its slots, and then takes nothing: an empty one, not even from a spent limit.
             int slots = task.ReadObjectField("m_continuationObject").ReadObjectField("_items").AsArray().Length;
             int budget = slots;
-            Assert.Empty(Assert.IsType<AsyncHangRule.WaitChain>(AsyncHangRule.Chain(task, ref budget, cancellationToken)).Objects);
+            Assert.Empty(Assert.IsType<AsyncHangRule.WaitChain>(AsyncHangRule.Chain(task, calls, valueTasks, ref budget, cancellationToken)).Objects);
             Assert.Equal(slots, budget);
             if (slots > 0)
             {
                 budget = slots - 1;
-                Assert.Null(AsyncHangRule.Chain(task, ref budget, cancellationToken));
+                Assert.Null(AsyncHangRule.Chain(task, calls, valueTasks, ref budget, cancellationToken));
                 Assert.Equal(0, budget);
             }
         }
@@ -495,8 +541,8 @@ public sealed class AsyncHangRuleTests
             .Select(static key => key[..^"Method".Length])
             .Where(group => corpusCase.Facts.ContainsKey($"{group}Calls"));
 
-    private static AnalysisReport Analyze(CorpusCase corpusCase, int? maxWaitingObjects = null) =>
-        (maxWaitingObjects is { } limit ? new AnalysisRunner([new AsyncHangRule(limit)]) : AnalysisRunner.CreateDefault()).Analyze(
+    private static AnalysisReport Analyze(CorpusCase corpusCase, AsyncHangRule? rule = null) =>
+        (rule is not null ? new AnalysisRunner([rule]) : AnalysisRunner.CreateDefault()).Analyze(
             corpusCase.DumpPath,
             new AnalysisOptions { RuleIds = new HashSet<string> { "DM0010" }, Dump = corpusCase.OpenOptions },
             TestContext.Current.CancellationToken);

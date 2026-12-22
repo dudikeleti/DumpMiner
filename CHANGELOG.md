@@ -8,8 +8,32 @@ and this project adheres to
 
 ## [2.2.0] - Unreleased
 
+### Added
+
+- Async calls that .NET 11 runs without a state machine (runtime async), as its
+  own libraries and ASP.NET Core do. `async`, `list_async` and the desktop app
+  list each suspended method by name inside its chain, so one chain runs from a
+  socket through `HttpClient` and the program's methods to the server's request,
+  and say for each call whether it can still go on. SOS's `dumpasync` ends the
+  chain where such a call starts and names no method.
+- DM0010 (async hang) follows these calls, and also calls that await a
+  `ValueTask` with no task behind it, such as a read of a channel, a pipe or a
+  socket. DM0006, DM0009 and DM0106 follow calls through runtime async too, and
+  `threadpool` names the method that a queued one resumes. A program built with
+  state machines and the same program built with runtime async give the same
+  findings, which the tests check on every scenario with async methods.
+
 ### Changed
 
+- An async lambda or local function is named as the compiler names it, such as
+  `Shop.Orders+<>c.<Load>b__0_0`, in findings and lists: it was named
+  after its state machine.
+- An async method of a generic type has one name whatever the type arguments,
+  such as `Shop.Cache.LoadAsync` rather than `Shop.Cache<System.String>.LoadAsync`,
+  so DM0010 counts its calls together. `async` still lists each state machine's
+  type.
+- DM0010 reports up to 20 methods, not 5, and says how many it left out: with 5,
+  a lock that was never released could be missing from the report without a word.
 - The JSON documents are at `schemaVersion` 1.2, which only adds to 1.1; the
   schemas of 1.1 stay as 2.1.0 released them, in `schemas/1.1/`.
 - The macOS disk image is about a fifth smaller, with the same app in it: it is

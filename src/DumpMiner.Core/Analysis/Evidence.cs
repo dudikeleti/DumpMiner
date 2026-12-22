@@ -674,15 +674,17 @@ public sealed record AsyncCallsEvidence : Evidence
 /// <summary>One call of an async method that waits for a task.</summary>
 public sealed record AsyncCall
 {
-    /// <summary>The object that holds the call: the runtime's box of its state machine, or the state machine itself.</summary>
+    /// <summary>
+    /// The object that holds the call: the runtime's box of its state machine, the state machine itself, or, for a call
+    /// that runtime async runs, the object that keeps the locals of its suspended method.
+    /// </summary>
     public required ObjectRef Call { get; init; }
 
-    /// <summary>The task the call awaits.</summary>
+    /// <summary>The task the call awaits, or the source of the <c>ValueTask</c> it awaits.</summary>
     public required ObjectRef Awaits { get; init; }
 
     /// <summary>
-    /// The await the call waits at, with its source line; null when its state machine's state cannot be read, as for a
-    /// call that runtime async runs, which has no state machine.
+    /// The await the call waits at, with its source line; null when its state cannot be read.
     /// </summary>
     public required AwaitPoint? WaitsAt { get; init; }
 }

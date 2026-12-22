@@ -421,7 +421,7 @@
               },
               {
                 "const": "async-method",
-                "description": "An async method that resumes after an await: its state machine box, or a continuation that runs it."
+                "description": "An async method that resumes after an await: its state machine box, a continuation that runs it, or the task of a call that runtime async runs."
               },
               {
                 "const": "continuation",
@@ -623,7 +623,7 @@
               },
               {
                 "const": "async-method",
-                "description": "An async method that resumes after an await: its state machine box, or a continuation that runs it."
+                "description": "An async method that resumes after an await: its state machine box, a continuation that runs it, or the task of a call that runtime async runs."
               },
               {
                 "const": "continuation",

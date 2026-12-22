@@ -12,6 +12,7 @@ import {
     allBusy,
     asyncSummary,
     awaitTree,
+    callTree,
     chainGroups,
     chainWaitWords,
     duration,
@@ -20,6 +21,7 @@ import {
     poolSummary,
     stateWords,
     waitCountsWords,
+    type AwaitNode,
 } from './async-words';
 import { ExploreContext, type Explorer } from './context';
 import { ask, ExploreSession, PAGE, type Query } from './explore-session';
@@ -191,11 +193,11 @@ describe('the async calls', () => {
         const markup = render(<ThreadsLists view="async" skip={0} />);
         const shown = textOf(markup);
         expect(shown).toContain(
-            '1 async method call is in progress, in 1 chain of awaits. 2 tasks in all have not completed. No call that the checks follow waits forever.',
+            '3 async method calls are in progress, in 2 chains of awaits. 3 tasks in all have not completed. 2 calls wait forever: nothing but calls that wait reaches what they wait for.',
         );
         expect(shown).toContain('1QuoteClient.GetQuoteAsync11 can still end');
         expect(shown).toContain(
-            'sync over async, which holds that thread for as long as the awaits takeThe calls wait for the task of a TaskCompletionSource that the static field QuoteClient.Pending references, which is what can complete it.Still referenced',
+            'sync over async, which holds that thread for as long as the awaits takeThe calls wait for the task of a TaskCompletionSource that the static field QuoteClient.Pending references, so code that does not wait can still complete it.Still referenced',
         );
         expect(shown).toContain(
             'A chain of awaits (3 links)a Task<decimal> that its owner completes, such as a TaskCompletionSourceawaited by QuoteClient.GetQuoteAsync, suspended at an awaitwaited for by thread 4, which blocks until it completes: sync over async',
@@ -216,17 +218,56 @@ describe('the async calls', () => {
         expect(shown).toContain('10x7f16a9c2b4280x7f23437ab1000Shop.Quotes.QuoteClient+<GetQuoteAsync>d__6');
         expect(shown).toContain('<>u__1 0x7f16a9c2b460 0x7f23437ab9c8 System.Runtime.CompilerServices.TaskAwaiter<System.Decimal> 0x7f16a9c108b0');
         expect(shown).toContain('thread 4 waits');
-        // The chains are numbered as dumpasync --tasks lists them, whether or not the list shows the chains of tasks alone.
-        expect(shown).toContain('dumpasync --tasksdumpasync --statsThe STACK numbers are those of dumpasync --tasks');
         session.kept.set('async.tasks', true);
-        const all = text(<ThreadsLists view="async" skip={0} />);
-        expect(all).toContain('dumpasync --tasksdumpasync --stats');
-        expect(all).not.toContain('The STACK numbers');
+        expect(text(<ThreadsLists view="async" skip={0} />)).toContain('dumpasync --tasksdumpasync --stats');
+    });
+
+    it('number the chains as dumpasync --tasks lists them, whether or not the list shows the chains of tasks alone', async () => {
+        setExpert(true);
+        const report = goldenAsync as unknown as AsyncReport;
+        const asyncCalls = { ...report, counts: { ...report.counts, runtimeAsyncMethods: 0 } };
+        const { session, text } = await explorer([ask.async(), ask.async(0, true)], { ...GOLDEN, asyncCalls });
+        expect(text(<ThreadsLists view="async" skip={0} />)).toContain('dumpasync --tasksdumpasync --statsThe STACK numbers are those of dumpasync --tasks');
+        session.kept.set('async.tasks', true);
+        expect(text(<ThreadsLists view="async" skip={0} />)).not.toContain('The STACK numbers');
+    });
+
+    it('list the methods of a call that runs without a state machine as calls that await each other, from the source they wait for', async () => {
+        const { render } = await explorer([ask.async()]);
+        const shown = textOf(render(<ThreadsLists view="async" skip={0} />));
+        expect(shown).toContain('1StockFeed.ReadUpdateAsync11 waits forever');
+        expect(shown).toContain(
+            'A chain of awaits (3 links)a BlockedReadAsyncOperation<int>awaited by StockFeed.ReadUpdateAsync, suspended at an awaitawaited by StockFeed.FollowAsync, suspended at an awaitThe calls wait for the source of a ValueTask that nothing but calls that wait references, so no code can complete it: they wait forever.',
+        );
+        setExpert(true);
+        const expert = textOf(render(<ThreadsLists view="async" skip={0} />));
+        expect(expert).toContain('Methods suspended in runtime async2');
+        expect(expert).toContain('1Shop.Stock.StockFeed.FollowAsync runtime async1');
+        expect(expert).toContain('Continuation_24_0_2 of Shop.Stock.StockFeed.ReadUpdateAsync');
+        expect(expert).toContain('starts another STACK at its task, so its numbers differ from those here.');
+    });
+
+    it('leave out what only joins the parts of a call that runs without a state machine, and nothing else', () => {
+        const [root] = callTree(
+            chain(1, [
+                { depth: 0, kind: 'promise' },
+                { depth: 1, kind: 'runtime-async-continuation' },
+                { depth: 2, kind: 'runtime-async-method', method: 'Shop.Stock.StockFeed.ReadUpdateAsync' },
+                { depth: 3, kind: 'runtime-async', method: 'Shop.Stock.StockFeed.ReadUpdateAsync' },
+                { depth: 4, kind: 'state-machine' },
+                { depth: 4, kind: 'runtime-async-continuation' },
+                { depth: 1, kind: 'runtime-async', method: null, repeated: true },
+            ]).frames,
+        );
+        const kinds = (nodes: readonly AwaitNode[]): unknown[] => nodes.map((n) => [n.frame.kind, ...kinds(n.children)]);
+        expect(kinds(root === undefined ? [] : [root])).toEqual([
+            ['promise', ['runtime-async-method', ['state-machine'], ['runtime-async-continuation']], ['runtime-async']],
+        ]);
     });
 
     it('put the calls that await the same task alike together, under it, with every thread that blocks on one', async () => {
         const report = goldenAsync as unknown as AsyncReport;
-        const [task, call, wait] = report.chains?.items[0]?.frames ?? [];
+        const [task, call, wait] = report.chains?.items.find((c) => c.number === 1)?.frames ?? [];
         if (task === undefined || call === undefined || wait === undefined) {
             throw new Error('The golden async report has no chain of three frames.');
         }
@@ -271,6 +312,9 @@ describe('the async calls', () => {
         expect(chainWaitWords({ kind: 'semaphore', verdict: 'unheld-lock', reachedFrom: null, field: 'Shop.Prices.PriceBook._gate' })).toBe(
             'The calls wait for a SemaphoreSlim that PriceBook._gate keeps as a lock, and no call or thread that can still run holds it: unless code releases it through that field, they wait forever.',
         );
+        expect(chainWaitWords({ kind: 'value-task-source', verdict: 'not-checked', reachedFrom: null, field: null })).toBe(
+            'The calls wait for the source of a ValueTask that nothing but calls that wait references, and its type does not say whether it completed.',
+        );
         expect(waitCountsWords({ hung: 40, unheldLock: 0, onlyStaticFields: 0, notChecked: 2, canEnd: 1 })).toBe(
             '40 wait forever, 2 not checked, 1 can still end',
         );
@@ -306,6 +350,7 @@ describe('the async calls', () => {
         expect(methodWords('Shop.Quotes.QuoteClient+<>c__DisplayClass4_0.<Prefetch>b__0')).toBe('a lambda in QuoteClient.Prefetch');
         expect(methodWords('Shop.Quotes.QuoteClient+<>c.<Prefetch>b__4_0')).toBe('a lambda in QuoteClient.Prefetch');
         expect(methodWords('Shop.Quotes.QuoteClient.<Prefetch>g__Load|4_0')).toBe('Load, a local function in QuoteClient.Prefetch');
+        expect(methodWords('Program+<>c.<<Main>$>b__0_0')).toBe('a lambda in Program.<Main>$');
         expect(methodWords('Shop.Pricing.PriceWatcher.Refresh')).toBe('PriceWatcher.Refresh');
         expect(methodWords('System.Threading.Tasks.Task+CancellationPromise<System.Decimal>+<>c.ctor>b__3_1')).toBe(
             'a lambda in the constructor of Task.CancellationPromise<decimal>',

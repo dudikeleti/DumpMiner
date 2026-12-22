@@ -353,15 +353,15 @@ jobs:
           fi
 
   # Each corpus job builds and generates the corpus itself: the corpus is several GB, too large to pass between jobs.
-  # The corpus tests are split in two jobs, the dumps' own tests and the tools' tests, which take about as long as
-  # each other on macOS, so that neither waits for the other.
+  # The corpus tests are split in two jobs, the dumps' own tests and the tests of the tools and the desktop host, so that
+  # neither waits for the other.
   corpus-tests:
     name: Corpus tests (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # macOS runners took 42 minutes to build, generate the corpus and run these tests, and more than 45 once the corpus
-    # grew by four scenarios.
+    # macOS runners took up to 41 minutes to build, generate the corpus and run these tests, before the scenarios with
+    # async methods ran with runtime async too, which made the corpus a fifth larger.
     timeout-minutes: 60
     strategy: *os-matrix
 
@@ -383,14 +383,6 @@ jobs:
       - name: Check corpus labels against the dumps
         run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
         env:
-          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-
-      - *allow-sandbox
-
-      - name: Test the desktop host on the corpus
-        run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
-        env:
-          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
   corpus-tool-tests:
@@ -454,6 +446,13 @@ jobs:
           DUMPMINER_CORPUS_PART: ${{ matrix.part }}
           DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_DOTNET_DUMP: ${{ runner.os != 'macOS' && format('{0}/tools/dotnet-dump{1}', runner.temp, runner.os == 'Windows' && '.exe' || '') || '' }}
+
+      - name: Test the desktop host on the corpus
+        if: matrix.part != '2/2'
+        run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
+        env:
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
   # The MCP server on the corpus runs apart from the command-line tool's tests: on Windows the two took over an hour
   # together.

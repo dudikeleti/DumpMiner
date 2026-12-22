@@ -77,7 +77,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
             }
         }
 
-        int awaited = RemoveHeldByPendingTasks(instances, unobserved, cancellationToken);
+        int awaited = RemoveHeldByPendingTasks(instances, context.RuntimeAsync, unobserved, cancellationToken);
         if (unobserved.Count == 0)
         {
             string reason = (observed, awaited) switch
@@ -92,7 +92,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
         HeapGraph heap = context.Heap;
         HashSet<ulong> finalizable = [.. context.Runtime.Heap.EnumerateFinalizerRoots().Select(static r => r.Object.Address)];
         return new Detected([.. unobserved.Values
-            .GroupBy(f => new Fault(ClrTasks.Origin(f.Task), f.Exception.Type?.DisplayName ?? HeapGraph.UnknownType, RuleSupport.ThrowingMethod(f.Exception)))
+            .GroupBy(FaultOf)
             .OrderByDescending(static g => g.Count())
             .ThenBy(static g => g.Key.Origin, StringComparer.Ordinal)
             .Take(MaxFindings)
@@ -105,7 +105,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
     /// keeps its tasks in an array, or its faulted ones in a list, and observes them when it completes. Returns how many
     /// were left out.
     /// </summary>
-    private static int RemoveHeldByPendingTasks(HeapInstances instances, Dictionary<ulong, Unobserved> faulted, CancellationToken cancellationToken)
+    private static int RemoveHeldByPendingTasks(HeapInstances instances, RuntimeAsyncCalls runtimeAsync, Dictionary<ulong, Unobserved> faulted, CancellationToken cancellationToken)
     {
         int removed = 0;
         foreach (ClrObject task in instances.Of(InstanceKind.Task))
@@ -124,6 +124,12 @@ internal sealed class UnobservedTaskExceptionRule : IRule
                 if (task.TryReadObjectField("StateMachine", out ClrObject stateMachine) && stateMachine.IsValid)
                 {
                     removed += RemoveReferenced(stateMachine, faulted);
+                }
+
+                // A call that runtime async runs keeps what it awaits, and the locals of its methods, in objects of their own.
+                if (runtimeAsync.Of(task) is { } call)
+                {
+                    removed += call.Methods.Select(static m => m.Continuation).Concat(call.Leaf is { } leaf ? [leaf] : []).Sum(c => RemoveReferenced(c, faulted));
                 }
             }
         }
@@ -146,6 +152,22 @@ internal sealed class UnobservedTaskExceptionRule : IRule
         }
 
         return removed;
+    }
+
+    private static Fault FaultOf(Unobserved faulted)
+    {
+        ClrException exception = faulted.Exception;
+        string type = exception.Type?.DisplayName ?? HeapGraph.UnknownType;
+        string? throwing = RuleSupport.ThrowingMethod(exception);
+        if (faulted.Task.Type is not { } task || !ClrTasks.IsRuntimeAsyncTask(task))
+        {
+            return new Fault(ClrTasks.Origin(faulted.Task), type, throwing);
+        }
+
+        // A call that runtime async ran names no method once it completed; its exception's stack does.
+        ClrMethod? method = RuntimeAsyncCalls.Faulted(exception);
+        string? origin = method is null ? null : RuntimeAsyncCalls.NameOf(method);
+        return new Fault(origin, type, method is not null && RuleSupport.Thrower(exception)?.MethodDesc == method.MethodDesc ? origin : throwing);
     }
 
     /// <summary>

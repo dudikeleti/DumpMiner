@@ -561,7 +561,10 @@ public enum WorkItemKind
     /// <summary>A task with a delegate to run, from <c>Task.Run</c>, <c>Task.Factory.StartNew</c> or <c>ContinueWith</c>.</summary>
     Task,
 
-    /// <summary>An async method that resumes after an await: its state machine box, or a continuation that runs it.</summary>
+    /// <summary>
+    /// An async method that resumes after an await: its state machine box, a continuation that runs it, or the task of a
+    /// call that runtime async runs.
+    /// </summary>
     AsyncMethod,
 
     /// <summary>A continuation of an await that runs a delegate.</summary>
@@ -584,13 +587,14 @@ internal readonly record struct TypeMethod(string? Name, ClrMethod? Method, Meth
 /// <summary>What a work item will run.</summary>
 /// <param name="Kind">How the item runs it.</param>
 /// <param name="Method">
-/// The method: the delegate's method, the <c>MoveNext</c> of an async method's state machine, or the item's
-/// <c>Execute</c>; null when the runtime cannot name it, or ClrMD cannot read it (<paramref name="Unread"/>).
+/// The method: the delegate's method, the <c>MoveNext</c> of an async method's state machine, the method that a
+/// runtime-async call resumes first, or the item's <c>Execute</c>; null when the runtime cannot name it, or ClrMD cannot
+/// read it (<paramref name="Unread"/>).
 /// </param>
 /// <param name="Delegate">The delegate the item calls; not valid when the item runs its own code.</param>
 /// <param name="Target">
 /// The object the method runs on: the delegate's target, the box of an async method's state machine, or the item
-/// itself; not valid for a static method.
+/// itself, as for a runtime-async call; not valid for a static method.
 /// </param>
 /// <param name="State">The state the item passes to its delegate; not valid when it passes none, or null.</param>
 /// <param name="Unread">The method, when ClrMD cannot read it, as the runtime's slot and the module's metadata name it.</param>
@@ -609,7 +613,8 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
     /// that never ran, such as the <c>Execute</c> of the first item of its type; the runtime's own list of method table
     /// slots has them all (<see cref="AllMethods"/>). By default, ClrMD's list.
     /// </param>
-    public static WorkItemCallback Of(ClrObject item, Func<ClrType, IEnumerable<TypeMethod>>? methods = null)
+    /// <param name="runtimeAsync">Names the methods of calls that runtime async runs; without it, such a call runs the runtime's own delegate.</param>
+    public static WorkItemCallback Of(ClrObject item, Func<ClrType, IEnumerable<TypeMethod>>? methods = null, RuntimeAsyncCalls? runtimeAsync = null)
     {
         methods ??= ClrMDMethods;
         if (item.Type is not { DisplayName: { } name } type)
@@ -625,6 +630,11 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
         if (Reference(item, "_callback") is { IsDelegate: true } callback)
         {
             return FromDelegate(WorkItemKind.Callback, callback, Reference(item, "_state"), methods);
+        }
+
+        if (runtimeAsync?.Of(item) is { Methods: [{ Method: { } resumed, Continuation: var continuing }, ..] })
+        {
+            return new WorkItemCallback(WorkItemKind.AsyncMethod, resumed, Reference(item, "m_action"), item, continuing);
         }
 
         if (ClrTasks.IsTask(type))
@@ -805,7 +815,7 @@ internal sealed record WorkItemCallback(WorkItemKind Kind, ClrMethod? Method, Cl
         new(kind, found?.Method, @delegate, target, state, found?.Unread);
 
     /// <summary>Whether a type is the box that keeps an async method's state machine and runs its <c>MoveNext</c>.</summary>
-    internal static bool IsStateMachineBox(string typeName) => ClrTasks.AsyncMethod(typeName) is not null;
+    internal static bool IsStateMachineBox(string typeName) => ClrTasks.StateMachineType(typeName) is not null;
 
     /// <summary>
     /// The <c>MoveNext</c> of the state machine in a box: the box's <c>StateMachine</c> field holds it, a struct in a

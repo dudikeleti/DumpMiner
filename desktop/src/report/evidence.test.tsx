@@ -115,7 +115,7 @@ describe('a caught exception', () => {
 describe('the calls of an async hang', () => {
     const calls = evidence('E8') as Extract<Evidence, { kind: 'async-calls' }>;
 
-    it('says once which task calls that all await one task await, and lists each call, which opens its state machine', () => {
+    it('says once which task calls that all await one task await, and lists each call, which opens the object that holds it', () => {
         const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={calls} />));
         expect(text).toContain('All 2 calls of Checkout.PayAsync, which all await Task<int> 0x7f8000.');
         expect(text).toContain('0x7f7000');
@@ -157,7 +157,7 @@ describe('the calls of an async hang', () => {
         expect(say([{ ...first, waitsAt: unread }])).toContain('The await it waits at has no line: the PDB of its module');
         expect(say([{ ...second }])).not.toContain('wait at');
         expect(say([{ ...first, waitsAt: { ...first.waitsAt, ilOffset: null, source: null, sourceNote: 'no-il-offset' } }])).toContain(
-            'The await it waits at has no line: the code of its state machine could not be read, or holds no store of the state it waits in.',
+            'The await it waits at has no line: the code that waits could not be read, or does not say where the call waits.',
         );
     });
 

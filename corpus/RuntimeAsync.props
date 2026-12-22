@@ -1,0 +1,18 @@
+<Project>
+
+  <!--
+    Builds the corpus a second time for .NET 11 with runtime async: the compiler emits each async method as one method
+    that the runtime suspends, instead of a state machine. The sources, and so the known problems, are the same; the
+    output goes next to the other builds, in net11.0-runtime-async, where the generator finds it as one more build.
+    Imported by each project whose code the scenarios run. RuntimeAsyncBuild is a global property, so a build with it
+    builds the projects it references with it too.
+  -->
+  <PropertyGroup Condition="'$(RuntimeAsyncBuild)' == 'true'">
+    <Features>$(Features);runtime-async=on</Features>
+    <DefineConstants>$(DefineConstants);RUNTIME_ASYNC</DefineConstants>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>bin/$(Configuration)/$(TargetFramework)-runtime-async/</OutputPath>
+    <IntermediateOutputPath>obj/$(Configuration)/$(TargetFramework)-runtime-async/</IntermediateOutputPath>
+  </PropertyGroup>
+
+</Project>

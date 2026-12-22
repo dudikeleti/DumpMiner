@@ -23,7 +23,7 @@ export function methodWords(name: string): string {
         return `a lambda in the ${constructor[2] === 'cctor' ? 'static constructor' : 'constructor'} of ${csharpName(constructor[1])}`;
     }
 
-    const lambda = /^(.+?)\+<>c(?:__DisplayClass[\d_]+)?\.<([^>]+)>b__[\d_]+$/.exec(name);
+    const lambda = /^(.+?)\+<>c(?:__DisplayClass[\d_]+)?\.<([^>]+|<Main>\$)>b__[\d_]+$/.exec(name);
     if (lambda?.[1] !== undefined && lambda[2] !== undefined) {
         return `a lambda in ${csharpMember(`${lambda[1]}.${lambda[2]}`)}`;
     }
@@ -124,7 +124,9 @@ export function asyncSummary(report: AsyncReport): string {
         return 'No async call is in progress: the heap holds no task that has not completed.';
     }
 
-    const calls = `${plural(counts.stateMachines, 'async method call')} ${counts.stateMachines === 1 ? 'is' : 'are'} in progress`;
+    // Each method that runtime async suspended is a call, as each state machine is.
+    const inProgress = counts.stateMachines + (counts.runtimeAsyncMethods ?? 0);
+    const calls = `${plural(inProgress, 'async method call')} ${inProgress === 1 ? 'is' : 'are'} in progress`;
     const chains = `in ${plural(counts.chains, 'chain')} of awaits`;
     const garbage = counts.tasks - counts.live;
     const tasks = `${plural(counts.tasks, 'task')} in all ${counts.tasks === 1 ? 'has' : 'have'} not completed${garbage > 0 ? `, ${count(garbage)} of them garbage` : ''}.`;
@@ -169,6 +171,7 @@ const WAIT_KIND: Readonly<Record<ChainWait['kind'], string>> = {
     'completion-source': 'the task of a TaskCompletionSource',
     semaphore: 'a SemaphoreSlim',
     'never-started': 'a task that was never started',
+    'value-task-source': 'the source of a ValueTask',
 };
 
 /** What the task a chain starts at is, whether code can still complete it, and what reaches it, in words. */
@@ -184,16 +187,18 @@ export function chainWaitWords(wait: ChainWait): string {
         case 'only-static-fields':
             return `The calls wait for ${what} that only ${from ?? 'static fields of the program'} references besides the calls that wait: they wait forever unless code reads it and completes it.`;
         case 'not-checked':
-            return `The calls wait for ${what} that ${field} keeps as a lock; the code that releases it could not be read.`;
+            return wait.kind === 'value-task-source'
+                ? `The calls wait for ${what} that nothing but calls that wait references, and its type does not say whether it completed.`
+                : `The calls wait for ${what} that ${field} keeps as a lock; the code that releases it could not be read.`;
         default:
-            return `The calls wait for ${what} that ${from ?? 'a weak or dependent handle, or an object that waits for its finalizer,'} references, which is what can complete it.`;
+            return `The calls wait for ${what} that ${from ?? 'a weak or dependent handle, or an object that waits for its finalizer,'} references, so code that does not wait can still complete it.`;
     }
 }
 
 const rootName = (root: NonNullable<ChainWait['reachedFrom']>): string =>
     root.kind === 'static-field' ? `the static field ${csharpMember(root.name)}` : root.name;
 
-/** A state machine's state in words: the await it is suspended at, or that it runs. */
+/** The state of an async method's call in words: suspended at an await, or running. */
 export function stateWords(state: number | null): string {
     if (state === null) {
         return 'in a state the dump does not say';
@@ -202,11 +207,16 @@ export function stateWords(state: number | null): string {
     return state >= 0 ? 'suspended at an await' : state === -1 ? 'running, or not yet started' : state === -2 ? 'finished' : `in state ${String(state)}`;
 }
 
+/** What a call awaits that is no task: an async iterator, by its method, or an object of a type the program or .NET made for it. */
+const sourceWords = (type: string): string => (/>d__\d+$/.test(type) ? `${methodWords(`${type}.MoveNext`)}, an async iterator` : `a ${csharpName(type)}`);
+
 /** What a frame of a chain of awaits is, in words, without its address. */
 export function frameWords(frame: AsyncFrame): string {
     switch (frame.kind) {
         case 'state-machine':
-            return `${frame.method === null ? csharpName(frame.stateMachineType ?? frame.type) : csharpMember(frame.method)}, ${stateWords(frame.state)}`;
+            return `${frame.method === null ? csharpName(frame.stateMachineType ?? frame.type) : methodWords(frame.method)}, ${stateWords(frame.state)}`;
+        case 'runtime-async-method':
+            return `${frame.method === null ? 'an async method whose name the dump does not hold' : methodWords(frame.method)}, ${stateWords(frame.state)}`;
         case 'promise':
             return `a ${csharpName(frame.type)} that its owner completes, such as a TaskCompletionSource`;
         case 'delegate':
@@ -220,13 +230,15 @@ export function frameWords(frame: AsyncFrame): string {
         case 'semaphore-wait':
             return 'SemaphoreSlim.WaitAsync, which waits for the semaphore';
         case 'runtime-async':
-            return 'a call that the runtime runs as async (runtime async)';
+            return frame.method === null
+                ? 'a call that .NET runs without a state machine (runtime async), and that was not suspended'
+                : `the task of ${methodWords(frame.method)}`;
         case 'blocking-wait':
             return frame.waitingThread === null
                 ? 'a thread that blocks until it completes'
                 : `thread ${String(frame.waitingThread.managedThreadId)}, which blocks until it completes`;
         case 'runtime-async-continuation':
-            return frame.suspendedMethods === null ? 'a runtime-async call' : `a runtime-async call with ${plural(frame.suspendedMethods, 'suspended method')}`;
+            return frame.awaits === null ? 'an await of a call that .NET runs without a state machine (runtime async)' : sourceWords(frame.awaits.type);
         case 'other':
             return `a ${csharpName(frame.type)}`;
     }
@@ -237,6 +249,22 @@ export interface AwaitNode {
     readonly frame: AsyncFrame;
     readonly children: AwaitNode[];
 }
+
+/**
+ * A chain's frames as the tree of who awaits whom. The runtime keeps a call that it runs without a state machine as
+ * several objects, of which only the suspended methods say who waits: how the call awaits is left out under what it
+ * awaits, and the call's task under its outermost method.
+ */
+export const callTree = (frames: readonly AsyncFrame[]): AwaitNode[] => awaitTree(frames).map(withCallsOnly);
+
+function withCallsOnly({ frame, children }: AwaitNode): AwaitNode {
+    return { frame, children: children.flatMap((child) => (onlyJoins(child, frame) ? withCallsOnly(child).children : [withCallsOnly(child)])) };
+}
+
+/** Whether a frame only joins the parts of one call that the runtime runs without a state machine. */
+const onlyJoins = ({ frame, children }: AwaitNode, above: AsyncFrame): boolean =>
+    !frame.repeated &&
+    (frame.kind === 'runtime-async-continuation' ? children.length > 0 : frame.kind === 'runtime-async' && above.kind === 'runtime-async-method');
 
 /** A chain's frames as the tree their depths make: each frame under the nearest frame before it one level up. */
 export function awaitTree(frames: readonly AsyncFrame[]): AwaitNode[] {
@@ -282,7 +310,7 @@ export function alike(nodes: readonly AwaitNode[]): AwaitNode[][] {
 
 /** What a chain's frames do, which tells chains that wait the same way apart from others. */
 export const chainSignature = (chain: AsyncChain): string =>
-    [`${chain.wait?.verdict ?? ''} ${chain.wait?.reachedFrom?.name ?? ''} ${chain.wait?.field ?? ''}`, ...awaitTree(chain.frames).map(awaitShape)].join('\n');
+    [`${chain.wait?.verdict ?? ''} ${chain.wait?.reachedFrom?.name ?? ''} ${chain.wait?.field ?? ''}`, ...callTree(chain.frames).map(awaitShape)].join('\n');
 
 /** The chains of one page that wait the same way, together, in the order of their first chain. */
 export function chainGroups(chains: readonly AsyncChain[]): { readonly chains: readonly AsyncChain[]; readonly signature: string }[] {

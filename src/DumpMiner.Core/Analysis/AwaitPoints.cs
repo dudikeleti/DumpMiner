@@ -9,7 +9,8 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// Where calls of async methods wait: the await of the state their state machine holds, at the IL offset where the
-/// state machine's <c>MoveNext</c> stores that state before it returns to wait, and the source line of that offset.
+/// state machine's <c>MoveNext</c> stores that state before it returns to wait, and the source line of that offset. A
+/// method that runtime async runs has no state machine; its continuation says which await of the method it resumes at.
 /// </summary>
 /// <remarks>
 /// The C# compiler stores the state of an await just before the method yields to wait for it, as
@@ -22,7 +23,24 @@ internal sealed class AwaitPoints(DumpSession session, SourceLines sources)
 
     private readonly Dictionary<ulong, (int MoveNext, Dictionary<int, int> Yields)?> _machines = [];
 
-    /// <summary>The await a call waits at; null while it runs, once it finished, and for a call with no C# state machine, as of runtime async.</summary>
+    /// <summary>The await a method that runtime async runs waits at; null when the dump does not say which method it is.</summary>
+    public AwaitPoint? Of(SuspendedMethod suspended)
+    {
+        if (suspended is not { Method: { } method, State: { } state })
+        {
+            return null;
+        }
+
+        if (suspended.IlOffset is not { } offset)
+        {
+            return new AwaitPoint { State = state, IlOffset = null, Source = null, SourceNote = SourceNote.NoIlOffset };
+        }
+
+        (SourceLocation? source, SourceNote? note) = sources.Find(method, offset);
+        return new AwaitPoint { State = state, IlOffset = offset, Source = source, SourceNote = note };
+    }
+
+    /// <summary>The await a call waits at; null while it runs, once it finished, and for a call with no C# state machine.</summary>
     public AwaitPoint? Of(ClrObject call)
     {
         if (ClrTasks.StateMachineIn(call) is not { } machine ||
@@ -84,13 +102,17 @@ internal sealed class AwaitPoints(DumpSession session, SourceLines sources)
 /// <summary>The await a call of an async method waits at.</summary>
 public sealed record AwaitPoint
 {
-    /// <summary>The state machine's <c>&lt;&gt;1__state</c>, the number the compiler gave the await.</summary>
+    /// <summary>
+    /// The number of the await: the state machine's <c>&lt;&gt;1__state</c>, which the compiler gave it, or, for a method
+    /// that runtime async runs, the <c>State</c> of its continuation, which the runtime's compiler gave it.
+    /// </summary>
     public required int State { get; init; }
 
     /// <summary>
     /// The IL offset in the state machine's <c>MoveNext</c> where it stores that state before it waits; null when that
     /// IL cannot be read, as when the dump lacks the module's image and no file of the same build is found, or holds no
-    /// such store, as a state machine the C# compiler did not write.
+    /// such store, as a state machine the C# compiler did not write. For a method that runtime async runs, the offset of
+    /// the await in the method's own IL; null when the runtime maps the await to none.
     /// </summary>
     public required int? IlOffset { get; init; }
 

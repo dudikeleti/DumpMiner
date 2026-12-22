@@ -62,6 +62,12 @@ internal abstract class Scenario
     /// <summary>Whether the scenario loads the corpus profiler, which only a build with a C compiler has.</summary>
     public virtual bool NeedsProfiler => false;
 
+    /// <summary>
+    /// Whether the scenario's program has async methods, so the builds whose async methods the runtime suspends, instead of
+    /// a state machine, host it too: the same source, whose dump must lead to the same findings.
+    /// </summary>
+    public virtual bool HasAsyncMethods => false;
+
     /// <summary>Environment variables the scenario process starts with, such as runtime GC settings.</summary>
     public virtual IReadOnlyDictionary<string, string> ProcessEnvironment => NoVariables;
 
