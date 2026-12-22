@@ -104,10 +104,13 @@ internal sealed class ScenarioContext(Action<JsonObject> reportFacts)
         return thread;
     }
 
-    /// <summary>Waits until <paramref name="condition"/> holds, or throws after 30 seconds.</summary>
+    /// <summary>
+    /// Waits until <paramref name="condition"/> holds, or throws after two minutes: the first process on a fresh Windows
+    /// machine to load a desktop framework has taken more than 30 seconds to do so.
+    /// </summary>
     public static void WaitUntil(Func<bool> condition, string what)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(30);
+        var deadline = DateTime.UtcNow.AddMinutes(2);
         while (!condition())
         {
             if (DateTime.UtcNow > deadline)
