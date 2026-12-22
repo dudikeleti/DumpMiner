@@ -4,7 +4,6 @@
 using System.Buffers.Binary;
 using System.Reflection.PortableExecutable;
 using DumpMiner.Dumps;
-using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -139,7 +138,10 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
         ModuleInfo module = _modules[index];
         if (!_images.TryGetValue(module.ImageBase, out ModuleImage? image))
         {
-            _images[module.ImageBase] = image = session?.Files.FindImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize) is { } file ? ModuleImage.Open(file) : null;
+            // The file must be the build for the dump's own system: another one can have the same IL and other native data.
+            _images[module.ImageBase] = image = session?.Files.FindPEImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize, checkProperties: true) is { } file
+                ? ModuleImage.Open(file)
+                : null;
         }
 
         // The file holds the address as it is when the image is loaded where the file prefers.
@@ -149,13 +151,13 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
     /// <summary>The same build of a module's file, for the data that the dump lacks.</summary>
     private sealed class ModuleImage(string path, PEHeaders headers)
     {
-        public static ModuleImage? Open(ModuleFile file)
+        public static ModuleImage? Open(string path)
         {
             try
             {
-                using FileStream stream = File.OpenRead(file.Path);
+                using FileStream stream = File.OpenRead(path);
                 var headers = new PEHeaders(stream);
-                return headers.PEHeader is null ? null : new ModuleImage(file.Path, headers);
+                return headers.PEHeader is null ? null : new ModuleImage(path, headers);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
             {
