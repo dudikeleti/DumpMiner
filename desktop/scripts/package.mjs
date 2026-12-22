@@ -11,7 +11,7 @@
 // the app's updater checks, and macOS the .app.tar.gz the updater installs. Its public key is the one in
 // tauri.release.conf.json, unless DUMPMINER_UPDATER_PUBKEY replaces it, as for a throwaway key that tests signing.
 import { execFileSync, execSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,7 @@ const bundles = join(desktop, 'src-tauri', 'target', 'release', 'bundle');
 const MiB = 1024 * 1024;
 const systems = {
     'win32-x64': { runtime: 'win-x64', bundles: { nsis: { extension: '.exe', budget: 45 * MiB, updates: true } } },
-    'darwin-arm64': { runtime: 'osx-arm64', bundles: { dmg: { extension: '.dmg', budget: 50 * MiB, updates: false } } },
+    'darwin-arm64': { runtime: 'osx-arm64', bundles: { dmg: { extension: '.dmg', budget: 45 * MiB, updates: false } } },
     'linux-x64': {
         runtime: 'linux-x64',
         bundles: {
@@ -91,6 +91,17 @@ run(
     ],
     { cwd: desktop },
 );
+
+// Tauri compresses the .dmg with zlib and has no setting for it. LZMA, which macOS reads since 10.15, makes it a fifth
+// smaller. Tauri leaves an ad hoc signed app's .dmg itself unsigned, so writing it again loses no signature.
+if (process.platform === 'darwin') {
+    const folder = join(bundles, 'dmg');
+    for (const file of readdirSync(folder).filter((file) => file.endsWith('.dmg'))) {
+        const converted = join(mkdtempSync(join(tmpdir(), 'dumpminer-dmg-')), file);
+        run('hdiutil', ['convert', join(folder, file), '-format', 'ULMO', '-o', converted]);
+        copyFileSync(converted, join(folder, file));
+    }
+}
 
 let overBudget = false;
 for (const [bundle, { extension, budget, updates }] of Object.entries(system.bundles)) {
