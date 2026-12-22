@@ -381,6 +381,12 @@ window at once, and the title bars and the windows' background before the page
 paints follow it: the shell keeps the last look in `look.json` in the app's
 configuration folder for the next start.
 
+When the dump lacks the code of the program's own assemblies and their files are
+not on this computer, as for a dump that another computer wrote, the report names
+the files under its verdict and offers to choose the folder that holds them; the
+dump is then opened and analysed again with it
+([A dump from another computer](dump-access.md#a-dump-from-another-computer)).
+
 Settings also choose, from a closed list, where the host downloads what a dump
 needs and this machine lacks, the runtime's DAC and the runtime's own module
 images ([Opening dumps](dump-access.md)): Microsoft's public symbol server, the
@@ -512,9 +518,9 @@ whose `protocolVersion` is not the one the page was built for.
 
 | Method | Parameters | Result |
 |---|---|---|
-| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`21`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
+| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`22`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
 | `rules` | none | The [rule catalog](../schemas/1.2/rule-catalog.schema.json) of `dumpminer rules --json`. |
-| `open` | `path`: the full path of the dump on this machine | `handle`, which names the dump in later requests; `info`, the [dump information](../schemas/1.2/dump-info.schema.json) of `dumpminer info --json`; and `notCompared`, why `diff` would leave the dump out, known as it opens (`reason`, as `diff`'s `reasonCode`: `no-runtime` or `heap-not-in-dump`; `because`, a clause; `remedy`, a sentence or null), or null when `diff` would compare it. Opening a dump that is open returns its handle. The host finds the dump's DAC as `dumpminer analyze` does, with the options it was started with; the page cannot name a DAC, because a DAC is native code that the engine loads. |
+| `open` | `path`: the full path of the dump on this machine; optionally `programFolder`, the full path of a folder on this machine with the program's files ([A dump from another computer](dump-access.md#a-dump-from-another-computer)) | `handle`, which names the dump in later requests; `info`, the [dump information](../schemas/1.2/dump-info.schema.json) of `dumpminer info --json`; and `notCompared`, why `diff` would leave the dump out, known as it opens (`reason`, as `diff`'s `reasonCode`: `no-runtime` or `heap-not-in-dump`; `because`, a clause; `remedy`, a sentence or null), or null when `diff` would compare it. Opening a dump that is open returns its handle, except with a `programFolder` that it was not opened with, which opens it again under a handle of its own. The host finds the dump's DAC as `dumpminer analyze` does, with the options it was started with; the page cannot name a DAC, because a DAC is native code that the engine loads. |
 | `analyze` | `handle`, and optionally `rules` (IDs), `maxCost` (`stacks` or `heap`), `timeLimitSeconds` | The [analysis report](analysis-report.md). It is partial when the analysis was cancelled, ran out of time, or its engine crashed. Rules stopped by `$/cancelRequest` have the outcome `cancelled`; rules cut off by the time limit or a crash also say why in `reasonCode` (`time-limit` or `engine-crashed`). |
 | `diff` | `handles`: two or more open dumps of one process, oldest first, each once and at most as many as the host keeps open; optionally `owners` (default `true`), `minBytes`, `minCount` and `top`, with the defaults of `dumpminer diff` | The [diff report](../schemas/1.2/diff-report.schema.json) of `dumpminer diff --json`. Each dump's engine measures its heap after that dump's earlier requests, and the engines work at the same time. |
 | `explain` | `handle`; optionally `question` (at most 2,000 characters), `findingIds`, `includeExceptionMessages`, `includePaths`, `provider`, `model`, `endpoint`, with the defaults of `dumpminer explain`, and `send` (default `false`) | The [explanation](../schemas/1.2/explanation.schema.json) of `dumpminer explain --json` of the report that the dump's last `analyze` returned, a stopped or partial one too. Without `send` it is what `--dry-run` writes: what would be sent, with nothing sent. The host sends only to a model on this machine or to https://api.openai.com, and reads API keys and its AI defaults from its own environment, as the command-line tool does; no request carries a key. It needs no engine, so it does not wait for the dump's other requests. A model that cannot answer gives an explanation with the status `failed` and the reason in `error`, not a JSON-RPC error. |
@@ -697,7 +703,7 @@ not limited, and so is progress everywhere.
 ```console
 $ dumpminer host
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"21","schemaVersion":"1.2","methods":["initialize","rules","open","analyze","diff","explain","ask","models","pullModel","saveModules","saveObject","saveMemory","dumpsBeside","dumpsIn","reproduce","close","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","compare-objects","stack","method","decompile","metadata","roots","referrers","retained","whatif","memory","runtime","whatis","read-memory"]}}
+{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"22","schemaVersion":"1.2","methods":["initialize","rules","open","analyze","diff","explain","ask","models","pullModel","saveModules","saveObject","saveMemory","dumpsBeside","dumpsIn","reproduce","close","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","compare-objects","stack","method","decompile","metadata","roots","referrers","retained","whatif","memory","runtime","whatis","read-memory"]}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"path":"/dumps/app.dmp"}}
 {"jsonrpc":"2.0","id":2,"result":{"handle":"k2xq-1","info":{"schemaVersion":"1.2","dump":{...}},"notCompared":null}}
 ```

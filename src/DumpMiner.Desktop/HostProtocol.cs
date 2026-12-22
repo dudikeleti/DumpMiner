@@ -22,7 +22,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "21";
+    public const string Version = "22";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -207,6 +207,9 @@ public sealed record OpenParams
 {
     /// <summary>Full path of the dump, on this machine.</summary>
     public required string Path { get; init; }
+
+    /// <summary>Full path of the folder with the program's files, on this machine, for the code the dump leaves to them; null for none.</summary>
+    public string? ProgramFolder { get; init; }
 }
 
 /// <summary>Result of <see cref="HostProtocol.Open"/>.</summary>

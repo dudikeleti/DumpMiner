@@ -13,7 +13,7 @@ internal sealed partial class CliApp
 {
     private const string EngineCommand = "engine";
 
-    private Command CreateMcp(Option<bool> noVerifyOption, Option<Uri[]> symbolServerOption, Option<DirectoryInfo?> symbolCacheOption, Option<bool> offlineOption)
+    private Command CreateMcp(Option<bool> noVerifyOption, Option<Uri[]> symbolServerOption, Option<DirectoryInfo?> symbolCacheOption, Option<bool> offlineOption, Option<DirectoryInfo?> programOption)
     {
         var includePaths = new Option<bool>("--include-paths")
         {
@@ -74,6 +74,7 @@ internal sealed partial class CliApp
             symbolServerOption,
             symbolCacheOption,
             offlineOption,
+            programOption,
         };
         command.SetAction(parse =>
         {
@@ -107,6 +108,7 @@ internal sealed partial class CliApp
                 SymbolServers = parse.GetValue(symbolServerOption) is { Length: > 0 } servers ? servers : null,
                 SymbolCache = parse.GetValue(symbolCacheOption)?.FullName,
                 Offline = parse.GetValue(offlineOption),
+                ProgramFolder = parse.GetValue(programOption)?.FullName,
             };
             DumpMinerMcpServer.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(), settings, _cancellationToken).GetAwaiter().GetResult();
             return Success;

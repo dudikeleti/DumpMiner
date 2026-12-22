@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { HostClient } from '../host/client';
 import { HostError } from '../host/client';
 import type { AnalysisProgress, AnalysisReport, OpenResult } from '../host/protocol';
+import { DEFAULT_OPTIONS } from './analysis-options';
 import { AnalysisSession, type AnalysisState } from './analysis-session';
 
 const run = (ruleId: string, outcome = 'ruled-out') => ({ ruleId, outcome }) as unknown as NonNullable<AnalysisProgress['run']>;
@@ -120,7 +121,12 @@ describe('AnalysisSession', () => {
 
         const first = AnalysisSession.start(client, '/dumps/app.dmp');
         await settled(first);
-        const again = AnalysisSession.start(client, '/dumps/app.dmp', { timeLimitSeconds: 7200, rules: ['DM0001', 'DM0003'], leftOut: ['DM0002'] });
+        const again = AnalysisSession.start(client, '/dumps/app.dmp', {
+            ...DEFAULT_OPTIONS,
+            timeLimitSeconds: 7200,
+            rules: ['DM0001', 'DM0003'],
+            leftOut: ['DM0002'],
+        });
         await settled(again);
 
         expect(analyze.mock.calls.map(([params]) => params)).toEqual([
@@ -128,6 +134,18 @@ describe('AnalysisSession', () => {
             { handle: 'h-1', timeLimitSeconds: 7200, rules: ['DM0001', 'DM0003'] },
         ]);
         expect(again.state.options.leftOut).toEqual(['DM0002']);
+    });
+
+    it("opens the dump with the program's folder that was chosen, and with none by default", async () => {
+        const { client, open } = fakeClient(() => Promise.resolve({ status: 'complete' } as AnalysisReport));
+
+        await settled(AnalysisSession.start(client, '/dumps/app.dmp'));
+        await settled(AnalysisSession.start(client, '/dumps/app.dmp', { ...DEFAULT_OPTIONS, programFolder: '/srv/shop' }));
+
+        expect(open.mock.calls).toEqual([
+            ['/dumps/app.dmp', null],
+            ['/dumps/app.dmp', '/srv/shop'],
+        ]);
     });
 
     it('stops an analysis through its signal and keeps the partial report, then closes the dump', async () => {

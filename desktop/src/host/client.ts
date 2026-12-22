@@ -204,8 +204,9 @@ export class HostClient {
         return this.#request<RuleCatalog>(Methods.rules).result;
     }
 
-    open(path: string, signal?: AbortSignal): Promise<OpenResult> {
-        return this.#request<OpenResult>(Methods.open, { path }, signal).result;
+    /** Opens a dump; `programFolder` holds the program's files, for the code the dump leaves to them. */
+    open(path: string, programFolder: string | null = null, signal?: AbortSignal): Promise<OpenResult> {
+        return this.#request<OpenResult>(Methods.open, programFolder === null ? { path } : { path, programFolder }, signal).result;
     }
 
     /** Analyses an open dump; onProgress gets each rule and stage of this analysis as it completes. */

@@ -66,7 +66,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         ToolDefinition[] tools =
         [
             Define("open_dump", "Open a dump",
-                "Open a .NET memory dump and get a handle for the other tools, with the OS, architecture and .NET runtimes in the dump. Call this first; the same path returns the same handle.",
+                "Open a .NET memory dump and get a handle for the other tools, with the OS, architecture and .NET runtimes in the dump, and whether the code of the program's own assemblies can be read (programFiles). Call this first; the same path returns the same handle.",
                 McpArgumentsContext.Default.OpenDumpArguments, McpSchemas.OpenedDump, openWorld: online, OpenDumpAsync),
             Define("analyze_dump", "Analyse a dump",
                 "Run DumpMiner's deterministic rules on an open dump: the verdict, the findings with their severity and confidence, cause-and-effect links, and what each rule ruled out or could not check. Evidence is listed by ID; read it with get_finding or get_evidence. The rules that read thread stacks finish in seconds; the rules that walk the heap take longer as the heap holds more objects, minutes on a heap of tens of GB. With a progress token, a notification follows each rule (progress out of total rules) and the one that completes the stack rules adds their verdict, before the heap rules run.",
@@ -244,29 +244,22 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> OpenDumpAsync(OpenDumpArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(arguments.Path))
-        {
-            throw new ArgumentException("path is empty.");
-        }
-
-        if (!Path.IsPathFullyQualified(arguments.Path))
-        {
-            throw new ArgumentException("path must be absolute: the server's working folder is not the agent's.");
-        }
-
-        // On Windows, reading \\host\share (also written \\?\UNC\ or \??\UNC\) makes the machine sign in to that host
-        // with the user's credentials, so only drive paths are opened there.
-        if (OperatingSystem.IsWindows() ? !IsDrivePath(arguments.Path) : arguments.Path.StartsWith("//", StringComparison.Ordinal))
-        {
-            throw new ArgumentException(@"path must be on this machine, such as C:\dumps\app.dmp or /dumps/app.dmp: network and device paths are not opened.");
-        }
-
+        CheckLocal(arguments.Path, "path", @"C:\dumps\app.dmp or /dumps/app.dmp");
         if (!File.Exists(arguments.Path))
         {
             return Failure(FolderDumps.NotFound(arguments.Path));
         }
 
-        RegisteredDump dump = await _dumps.OpenAsync(_settings.OpenRequest(arguments.Path), cancellationToken).ConfigureAwait(false);
+        if (arguments.ProgramFolder is { } programFolder)
+        {
+            CheckLocal(programFolder, "programFolder", @"C:\apps\shop or /apps/shop");
+            if (ProgramFiles.Unusable(programFolder) is { } unusable)
+            {
+                return Failure(new ErrorDetail { Code = ErrorCode.InvalidArguments, Message = unusable, Hint = "Give programFolder as the full path of the folder with the program's files, or leave it out." });
+            }
+        }
+
+        RegisteredDump dump = await _dumps.OpenAsync(_settings.OpenRequest(arguments.Path, arguments.ProgramFolder), cancellationToken).ConfigureAwait(false);
         var redactor = Redactor();
         List<NextCall> next = [];
         if (dump.Info.Dump.Runtimes.Any(r => r.Error is null))
@@ -2280,6 +2273,26 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Message = $"The latest analysis has no {what} {id}.",
             Hint = ids.Length == 0 ? "The analysis has none; run analyze_dump to see its result." : $"It has {string.Join(", ", ids.Take(20))}{(ids.Length > 20 ? ", ..." : "")}.",
         });
+    }
+
+    // On Windows, reading \\host\share (also written \\?\UNC\ or \??\UNC\) makes the machine sign in to that host with the
+    // user's credentials, so only drive paths are opened there.
+    private static void CheckLocal(string path, string argument, string example)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new ArgumentException($"{argument} is empty.");
+        }
+
+        if (!Path.IsPathFullyQualified(path))
+        {
+            throw new ArgumentException($"{argument} must be absolute: the server's working folder is not the agent's.");
+        }
+
+        if (OperatingSystem.IsWindows() ? !IsDrivePath(path) : path.StartsWith("//", StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"{argument} must be on this machine, such as {example}: network and device paths are not opened.");
+        }
     }
 
     private static bool IsDrivePath(string path) => path is [var drive, ':', '\\' or '/', ..] && char.IsAsciiLetter(drive);

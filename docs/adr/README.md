@@ -26,6 +26,7 @@ supersedes it and links back.
 | [0017](0017-desktop-shell-tauri-with-dotnet-host.md) | The desktop app is a Tauri shell over a .NET host | Accepted |
 | [0018](0018-desktop-host-protocol.md) | The desktop page talks to a .NET host through the shell | Accepted |
 | [0019](0019-desktop-page-stack.md) | The desktop page is React with React Aria Components, typed from the schemas | Accepted |
+| [0020](0020-same-reports-on-another-computer.md) | A dump gives the same reports on a computer that did not write it | Accepted |
 
 ## Format
 

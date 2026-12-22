@@ -22,7 +22,7 @@ internal sealed partial class CliApp
     {
         (Option<string> format, Option<bool> json, Option<FileInfo?> output) = ReportOptions("reproduce-report");
         var thread = new Option<int?>("--thread") { Description = "Managed ID of the thread whose exception to run again; by default the crash's thread, else the first thread with an exception." };
-        var program = new Option<DirectoryInfo?>("--program") { Description = "Folder of the program's build to run; by default the dump's own build, from files of the same build on this machine or images in the dump." };
+        var program = new Option<DirectoryInfo?>("--program") { Description = "Folder with the program's files, also read for the code the dump leaves to them; its build is the one that runs, by default the dump's own, from files of the same build on this machine or images in the dump." };
         var fixedBuild = new Option<DirectoryInfo?>("--fixed") { Description = "Folder of a fixed build: each frame that throws the dump's exception again is run with it too." };
         var frame = new Option<int?>("--frame") { Description = "Run only this frame, by its position in the exception's stack trace (0 is the innermost)." };
         var timeLimit = NonNegative("--time-limit", "Seconds each rerun may take.", (int)ReproduceOptions.DefaultTimeLimit.TotalSeconds);
@@ -45,6 +45,11 @@ internal sealed partial class CliApp
             bool isJson = IsJson(parse, json, format);
             string? programFolder = parse.GetValue(program)?.FullName;
             string? fixedFolder = parse.GetValue(fixedBuild)?.FullName;
+            if (programFolder is not null && ProgramFiles.Unusable(programFolder) is { } unusable)
+            {
+                return Fail(ErrorCode.InvalidArguments, $"--program: {unusable}", null, isJson);
+            }
+
             if (((string?[])[programFolder, fixedFolder]).OfType<string>().Select(ReproduceOptions.Unreadable).FirstOrDefault(m => m is not null) is { } unreadable)
             {
                 return Fail(ErrorCode.InvalidArguments, unreadable, "Give the folder of the program's build itself.", isJson);
@@ -54,7 +59,7 @@ internal sealed partial class CliApp
                 parse.GetRequiredValue(dump),
                 isJson,
                 parse.GetValue(output),
-                openOptions(parse),
+                openOptions(parse) with { ProgramFolder = programFolder },
                 session => ReproduceReport.Read(
                     session,
                     new ReproduceOptions

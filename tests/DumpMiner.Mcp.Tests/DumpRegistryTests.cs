@@ -35,6 +35,39 @@ public sealed class DumpRegistryTests
     }
 
     [Fact]
+    public async Task A_dump_opened_with_a_program_folder_has_a_handle_of_its_own()
+    {
+        string dump = Dumps(1)[0];
+        string folder = Path.GetDirectoryName(typeof(DumpRegistryTests).Assembly.Location)!;
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync();
+        string without = await HandleOf(server, dump);
+
+        JsonElement[] opened = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => server.CallOkAsync("open_dump", new { path = dump, programFolder = folder })));
+        JsonElement same = await server.CallOkAsync("open_dump", new { path = dump, programFolder = folder + Path.DirectorySeparatorChar });
+
+        string with = same.GetProperty("handle").GetString()!;
+        Assert.NotEqual(without, with);
+        Assert.All(opened, o => Assert.Equal(with, o.GetProperty("handle").GetString()));
+
+        // What was read without the folder stays open, and a call that names none goes on with the dump used last.
+        await server.CallOkAsync("list_modules", new { handle = without });
+        Assert.Equal(without, await HandleOf(server, dump));
+    }
+
+    [Fact]
+    public async Task A_servers_program_folder_is_used_for_every_dump_that_names_none()
+    {
+        string dump = Dumps(1)[0];
+        string folder = Path.GetDirectoryName(typeof(DumpRegistryTests).Assembly.Location)!;
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--program", folder]);
+
+        JsonElement opened = await server.CallOkAsync("open_dump", new { path = dump });
+
+        // The folder's own path stays on this machine.
+        Assert.Equal(Path.GetFileName(folder), opened.GetProperty("dump").GetProperty("programFiles").GetProperty("folder").GetString());
+    }
+
+    [Fact]
     public async Task A_dump_that_fails_to_open_closes_nothing()
     {
         string dump = Dumps(1)[0];

@@ -894,6 +894,11 @@ ProcessMemoryCounters.workingSetBytes    dump-name
 ProgramAssembly.name                     dump-name
 ProgramAssembly.path                     path
 ProgramAssembly.source                   generated
+ProgramFileNotFound.name                 dump-name        # an assembly's file name, never a path
+ProgramFileNotFound.otherBuildInFolder   generated
+ProgramFiles.folder                      path             # the folder the user gave; its name unless --include-paths
+ProgramFiles.modules                     generated
+ProgramFiles.readable                    generated
 QueuedWorkItemView.address               dump-name
 QueuedWorkItemView.delegate              dump-name
 QueuedWorkItemView.exitedOwner           dump-name

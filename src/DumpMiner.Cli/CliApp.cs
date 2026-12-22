@@ -98,6 +98,17 @@ internal sealed partial class CliApp
             Description = $"Directory for downloaded symbol files. Default: {SymbolStoreOptions.DefaultCacheDirectory()}",
         };
         var offlineOption = new Option<bool>("--offline") { Description = "Use only this machine and the symbol cache; never access the network." };
+        var programOption = new Option<DirectoryInfo?>("--program")
+        {
+            Description = "Folder with the program's files, such as its publish folder, for the code a dump leaves to them; a computer that did not write the dump needs it. Its subfolders are searched too, and only files of the builds the dump records are used.",
+        };
+        programOption.Validators.Add(static result =>
+        {
+            if (result.GetValueOrDefault<DirectoryInfo?>() is { } folder && ProgramFiles.Unusable(folder.FullName) is { } unusable)
+            {
+                result.AddError($"--program: {unusable}");
+            }
+        });
         var jsonOption = new Option<bool>("--json") { Description = "Write the result as JSON." };
 
         var info = new Command("info", "Show the operating system, architecture and .NET runtimes found in a dump.")
@@ -108,6 +119,7 @@ internal sealed partial class CliApp
             symbolServerOption,
             symbolCacheOption,
             offlineOption,
+            programOption,
             jsonOption,
         };
         info.SetAction(parse => Info(
@@ -145,6 +157,7 @@ internal sealed partial class CliApp
             symbolServerOption,
             symbolCacheOption,
             offlineOption,
+            programOption,
         };
         analyze.SetAction(parse => Analyze(
             parse.GetRequiredValue(dumpArgument),
@@ -179,6 +192,7 @@ internal sealed partial class CliApp
             symbolServerOption,
             symbolCacheOption,
             offlineOption,
+            programOption,
         };
         eval.SetAction(parse => Eval(
             parse.GetRequiredValue(corpusArgument),
@@ -204,6 +218,7 @@ internal sealed partial class CliApp
             symbolServerOption,
             symbolCacheOption,
             offlineOption,
+            programOption,
             jsonOption,
         };
         modules.SetAction(parse => Modules(
@@ -237,13 +252,14 @@ internal sealed partial class CliApp
                 DacPath = parse.GetValue(dacOption)?.FullName,
                 VerifyDacSignature = !parse.GetValue(noVerifyOption),
                 Symbols = parse.GetValue(symbolServerOption) is { Length: > 0 } servers ? symbols with { Servers = servers } : symbols,
+                ProgramFolder = parse.GetValue(programOption)?.FullName,
             };
         }
 
-        Option[] dumpOptions = [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption];
+        Option[] dumpOptions = [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption, programOption];
         FormattedCommand explain = CreateExplain(dumpOptions, timeLimitOption, OpenOptions);
-        FormattedCommand investigate = CreateInvestigate(dumpArgument, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
-        FormattedCommand evalInvestigate = CreateEvalInvestigate(outputOption, markdownOutputOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
+        FormattedCommand investigate = CreateInvestigate(dumpArgument, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption, programOption);
+        FormattedCommand evalInvestigate = CreateEvalInvestigate(outputOption, markdownOutputOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption, programOption);
         FormattedCommand memory = CreateMemory(dumpArgument, outputOption, dumpOptions, OpenOptions);
         FormattedCommand diff = CreateDiff(dumpOptions, OpenOptions);
         FormattedCommand retained = CreateRetained(dumpArgument, dumpOptions, OpenOptions);
@@ -274,9 +290,9 @@ internal sealed partial class CliApp
         FormattedCommand threadPool = CreateThreadPool(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand timers = CreateTimers(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand asyncCalls = CreateAsync(dumpArgument, dumpOptions, OpenOptions);
-        FormattedCommand reproduce = CreateReproduce(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand reproduce = CreateReproduce(dumpArgument, [.. dumpOptions.Except([programOption])], OpenOptions);
 
-        Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
+        Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption, programOption);
         Command host = CreateHost(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
         var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, locks.Command, types.Command, objects.Command, heapObject.Command, compareObjects.Command, stack.Command, method.Command, decompile.Command, metadata.Command, roots.Command, referrers.Command, handles.Command, finalizer.Command, segments.Command, strings.Command, syncBlocks.Command, verifyHeap.Command, outOfMemory.Command, runtime.Command, whatIs.Command, read.Command, exceptions.Command, threadPool.Command, timers.Command, asyncCalls.Command, reproduce.Command, rules, schema, eval, evalInvestigate.Command, mcp, host, CreateEngine(), CreateRerun() };
         ParseResult parsed = root.Parse(args);
@@ -922,6 +938,11 @@ internal sealed partial class CliApp
             _output.WriteLine(string.Create(c, $"{(index == 0 ? "Symbol files:" : string.Empty),-15}{note}"));
         }
 
+        if (ProgramFilesText.Of(summary.ProgramFiles) is { } programFiles)
+        {
+            _output.WriteLine($"Program files: {programFiles}");
+        }
+
         if (summary.Runtimes.Count == 0)
         {
             _output.WriteLine("Runtimes:      none (no .NET runtime found in this dump)");
@@ -990,6 +1011,7 @@ internal sealed partial class CliApp
     private static string Origin(ModuleFileSource? source) => source switch
     {
         ModuleFileSource.LocalFile => "this machine",
+        ModuleFileSource.ProgramFolder => "the program's folder",
         ModuleFileSource.SymbolCache => "the symbol cache",
         ModuleFileSource.SymbolServer => "a symbol server",
         _ => "the dump",

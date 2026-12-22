@@ -173,7 +173,7 @@ export class AnalysisSession {
         let handle: string | null = null;
         try {
             // Opening is not cancelled: the host finishes an open that others may share, so a stop waits for it.
-            const opened = await this.#client.open(this.#state.path);
+            const opened = await this.#client.open(this.#state.path, this.#state.options.programFolder);
             handle = opened.handle;
             this.#handle = handle;
             if (this.#stop.signal.aborted) {

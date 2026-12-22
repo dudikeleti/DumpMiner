@@ -139,6 +139,9 @@ public enum ModuleFileSource
 
     /// <summary>Downloaded from a symbol server, with the same build.</summary>
     SymbolServer,
+
+    /// <summary>The folder the user gave with the program's files, with the same build.</summary>
+    ProgramFolder,
 }
 
 /// <summary>The result of extracting one module.</summary>

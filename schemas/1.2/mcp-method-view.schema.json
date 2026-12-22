@@ -280,6 +280,10 @@
             {
               "const": "symbol-server",
               "description": "Downloaded from a symbol server, with the same build."
+            },
+            {
+              "const": "program-folder",
+              "description": "The folder the user gave with the program's files, with the same build."
             }
           ],
           "x-dumpminer-open": true
@@ -431,6 +435,10 @@
             {
               "const": "symbol-server",
               "description": "Downloaded from a symbol server, with the same build."
+            },
+            {
+              "const": "program-folder",
+              "description": "The folder the user gave with the program's files, with the same build."
             },
             {
               "type": "null"
@@ -665,6 +673,10 @@
             {
               "const": "symbol-server",
               "description": "Downloaded from a symbol server, with the same build."
+            },
+            {
+              "const": "program-folder",
+              "description": "The folder the user gave with the program's files, with the same build."
             }
           ],
           "x-dumpminer-open": true
@@ -784,6 +796,10 @@
             {
               "const": "symbol-server",
               "description": "Downloaded from a symbol server, with the same build."
+            },
+            {
+              "const": "program-folder",
+              "description": "The folder the user gave with the program's files, with the same build."
             },
             {
               "type": "null"
@@ -1036,6 +1052,10 @@
             {
               "const": "symbol-server",
               "description": "Downloaded from a symbol server, with the same build."
+            },
+            {
+              "const": "program-folder",
+              "description": "The folder the user gave with the program's files, with the same build."
             }
           ],
           "x-dumpminer-open": true
