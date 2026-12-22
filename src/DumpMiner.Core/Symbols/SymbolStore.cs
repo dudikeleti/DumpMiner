@@ -1,8 +1,11 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text;
+using DumpMiner.Native;
 
 namespace DumpMiner.Symbols;
 
@@ -107,7 +110,9 @@ internal delegate void SymbolFileParts(IServerFile file, Stream destination);
 /// <remarks>
 /// A file enters the cache only after it has been downloaded completely and has passed the caller's check, so an
 /// interrupted or rejected download never leaves a file that a later run would trust. Cached files are checked
-/// again on every use. The API is synchronous because its callers (ClrMD's file locator and DAC loading) are.
+/// again on every use. Processes that share a cache take turns to write to it, so that one of them downloads a file for
+/// all, and a file in use is never replaced: Windows lets nobody open a file while another process puts it in place. The
+/// API is synchronous because its callers (ClrMD's file locator and DAC loading) are.
 /// </remarks>
 public sealed class SymbolStore : IDisposable
 {
@@ -116,7 +121,11 @@ public sealed class SymbolStore : IDisposable
     // What FetchParts reads of one file, in all. The .NET runtime's largest debug file needs about 2 MB.
     private const long MaxPartBytes = 64L * 1024 * 1024;
 
-    private static readonly FileStreamOptions TempFileOptions = CreateTempFileOptions();
+    // How many files of the cache can be written at a time. Which one of the locks a file has follows from its key.
+    private const uint Locks = 64;
+
+    private static readonly FileStreamOptions TempFileOptions = UserOnlyFile(FileMode.CreateNew);
+    private static readonly FileStreamOptions LockFileOptions = UserOnlyFile(FileMode.OpenOrCreate);
 
     // Where nuget.org keeps the packages themselves: <id>/<version>/<id>.<version>.nupkg.
     private static readonly Uri PackageServer = new("https://api.nuget.org/v3-flatcontainer/");
@@ -212,6 +221,7 @@ public sealed class SymbolStore : IDisposable
         ArgumentNullException.ThrowIfNull(check);
         string target = CachePath(key);
         var notes = new List<string>();
+        using FileStream? turn = File.Exists(target) || _http is not null ? WaitToWrite(key, check, target, cancellationToken) : null;
         if (FromCache(key, check, target, notes) is { } cached)
         {
             return cached;
@@ -253,6 +263,7 @@ public sealed class SymbolStore : IDisposable
         ArgumentNullException.ThrowIfNull(check);
         string target = CachePath(key);
         var notes = new List<string>();
+        using FileStream? turn = File.Exists(target) ? WaitToWrite(key, check, target, CancellationToken.None) : null;
         if (FromCache(key, check, target, notes) is { } cached)
         {
             return cached;
@@ -264,6 +275,40 @@ public sealed class SymbolStore : IDisposable
 
     /// <inheritdoc/>
     public void Dispose() => _http?.Dispose();
+
+    /// <summary>
+    /// Waits until no other process or thread writes the file for <paramref name="key"/>, or removes it, and keeps them
+    /// from it until the result is disposed. Returns <see langword="null"/> at once when the cached file can be used as it
+    /// is, and when there is no such lock to have: the cache cannot be written to, or a download went on for too long.
+    /// </summary>
+    private FileStream? WaitToWrite(SymbolKey key, SymbolFileCheck check, string target, CancellationToken cancellationToken)
+    {
+        string folder = Path.Combine(CacheDirectory, ".locks");
+        string file = Path.Combine(folder, $"{Crc32.Of(Encoding.UTF8.GetBytes(key.RelativePath)) % Locks:x2}");
+        long start = Stopwatch.GetTimestamp();
+        while (!File.Exists(target) || check(target) is not null)
+        {
+            try
+            {
+                CreateUserOnlyDirectory(folder);
+                return new FileStream(file, LockFileOptions);
+            }
+            catch (IOException ex) when (IsInUse(ex) && Stopwatch.GetElapsedTime(start) < _downloadTimeout)
+            {
+                cancellationToken.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(50));
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    // ERROR_SHARING_VIOLATION on Windows; EWOULDBLOCK from flock on Linux and on macOS.
+    private static bool IsInUse(IOException ex) => ex.HResult == (OperatingSystem.IsWindows() ? unchecked((int)0x80070020) : OperatingSystem.IsMacOS() ? 35 : 11);
 
     /// <summary>Returns the result for a usable cached file or a cached file that cannot be removed, or <see langword="null"/> to go on.</summary>
     private SymbolFetchResult? FromCache(SymbolKey key, SymbolFileCheck check, string target, List<string> notes)
@@ -323,7 +368,7 @@ public sealed class SymbolStore : IDisposable
                 return SymbolFetchStatus.Failed;
             }
 
-            File.Move(temp, target, overwrite: true);
+            File.Move(temp, target);
             notes.Add(downloaded);
             return SymbolFetchStatus.Downloaded;
         }
@@ -523,9 +568,9 @@ public sealed class SymbolStore : IDisposable
         return null;
     }
 
-    private static FileStreamOptions CreateTempFileOptions()
+    private static FileStreamOptions UserOnlyFile(FileMode mode)
     {
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None, BufferSize = CopyBufferSize };
+        var options = new FileStreamOptions { Mode = mode, Access = FileAccess.Write, Share = FileShare.None, BufferSize = CopyBufferSize };
         if (!OperatingSystem.IsWindows())
         {
             options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;

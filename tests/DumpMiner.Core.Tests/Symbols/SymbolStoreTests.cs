@@ -284,6 +284,59 @@ public sealed class SymbolStoreTests : IDisposable
     }
 
     [Fact]
+    public void Processes_that_share_a_cache_download_a_file_once_and_each_can_open_it_at_once()
+    {
+        const int Processes = 8;
+        for (byte file = 0; file < 25; file++)
+        {
+            var key = SymbolKey.ForElf("libcoreclr.so", [file], ofRuntime: false);
+            using var server = new SlowServer();
+            using var start = new Barrier(Processes);
+            var results = new (SymbolFetchStatus Status, string? Problem)[Processes];
+            Thread[] processes = [.. Enumerable.Range(0, Processes).Select(i => new Thread(() =>
+            {
+                using var store = new SymbolStore(new SymbolStoreOptions { CacheDirectory = _cache, Servers = [Primary] }, server);
+                start.SignalAndWait();
+                SymbolFetchResult result = store.Fetch(key, AcceptReadable);
+                results[i] = (result.Status, result.Path is null ? string.Join(' ', result.Notes) : AcceptReadable(result.Path));
+            }))];
+            Array.ForEach(processes, static p => p.Start());
+            Array.ForEach(processes, static p => p.Join());
+
+            Assert.All(results, static r => Assert.Null(r.Problem));
+            Assert.Single(results, static r => r.Status == SymbolFetchStatus.Downloaded);
+            Assert.Equal(1, server.Requests);
+        }
+
+        static string? AcceptReadable(string path)
+        {
+            try
+            {
+                return AcceptGood(path);
+            }
+            catch (IOException ex)
+            {
+                return ex.Message;
+            }
+        }
+    }
+
+    [Fact]
+    public void A_process_that_does_not_finish_its_download_holds_others_up_no_longer_than_a_download_may_take()
+    {
+        _server.Serve(Url(Primary), Good);
+        using var store = new SymbolStore(new SymbolStoreOptions { CacheDirectory = _cache, Servers = [Primary], DownloadTimeout = TimeSpan.FromMilliseconds(300) }, _server);
+        File.Delete(store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken).Path!);
+        using var other = new FileStream(Assert.Single(Directory.GetFiles(Path.Combine(_cache, ".locks"))), FileMode.Open, FileAccess.Write, FileShare.None);
+
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cancel.CancelAfter(TimeSpan.FromMilliseconds(50));
+        Assert.ThrowsAny<OperationCanceledException>(() => store.Fetch(Key, AcceptGood, cancel.Token));
+
+        Assert.Equal(SymbolFetchStatus.Downloaded, store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken).Status);
+    }
+
+    [Fact]
     public void A_cached_file_that_every_user_can_replace_is_not_trusted()
     {
         if (OperatingSystem.IsWindows())
@@ -349,7 +402,25 @@ public sealed class SymbolStoreTests : IDisposable
     private SymbolStore Store(bool offline, params Uri[] servers) =>
         new(new SymbolStoreOptions { CacheDirectory = _cache, Servers = servers, Offline = offline }, _server);
 
-    private string[] CacheFiles() => Directory.GetFiles(_cache, "*", SearchOption.AllDirectories);
+    // The files kept, without the locks of those that write them.
+    private string[] CacheFiles() => [.. Directory.GetFiles(_cache, "*", SearchOption.AllDirectories).Where(f => !f.StartsWith(Path.Combine(_cache, ".locks"), StringComparison.Ordinal))];
+
+    /// <summary>A server that takes a moment to send the file, so that others ask for it meanwhile.</summary>
+    private sealed class SlowServer : HttpMessageHandler
+    {
+        private int _requests;
+
+        public int Requests => _requests;
+
+        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _requests);
+            Thread.Sleep(5);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Good) };
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
 
     /// <summary>A response body that never delivers a byte until it is disposed.</summary>
     private sealed class StalledStream(Action? onRead = null) : Stream
