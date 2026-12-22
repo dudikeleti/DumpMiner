@@ -199,7 +199,8 @@ public sealed partial class DumpSession : IDisposable
                 throw Truncated(truncation, null);
             }
 
-            files.SetDump(clrs.Select(clr => DacLocator.RuntimeInstallationRoot(clr.ModuleInfo.FileName)).OfType<string>(), target.EnumerateModules(), target.DataReader.Read);
+            string[] installations = [.. clrs.Select(clr => DacLocator.RuntimeInstallationRoot(clr.ModuleInfo.FileName)).OfType<string>()];
+            files.SetDump(installations, target.EnumerateModules(), target.DataReader.Read);
             DumpOS os = DumpOS.From(target.DataReader.TargetPlatform);
             var locator = options.DacLocator ?? DacLocator.CreateDefault(symbols);
 
@@ -224,6 +225,12 @@ public sealed partial class DumpSession : IDisposable
                 {
                     runtime?.Dispose();
                 }
+            }
+
+            if (kept is not null)
+            {
+                // Now also the assemblies that the dump does not list, as one of macOS does not.
+                files.SetDump(installations, DumpModules.Images(target.DataReader, kept), target.DataReader.Read);
             }
 
             var dump = new DumpSummary(fullPath, os, target.DataReader.Architecture.ToString(), runtimes)
