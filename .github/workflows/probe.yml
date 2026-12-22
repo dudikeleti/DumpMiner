@@ -1,0 +1,60 @@
+name: Probe
+
+on:
+  push:
+    branches: [claude/project-thread-gkjntq-probe]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &setup-dotnet
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - name: Generate
+        run: |
+          dotnet build --configuration Release corpus/DumpMiner.Corpus
+          dotnet build --configuration Release probe
+          corpus() { dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out probe-corpus "$@"; }
+          corpus --scenario http-clients-shared --framework net10.0
+          corpus --scenario aspnetcore-slow-dependency --framework net11.0
+      - name: Probe
+        run: dotnet probe/bin/Release/net11.0/DumpMiner.Core.Tests.dll $(find probe-corpus -name dump.dmp)
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: probe-corpus
+          key: probe-${{ github.run_id }}
+          enableCrossOsArchive: true
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *setup-dotnet
+      - run: dotnet build --configuration Release probe
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: probe-corpus
+          key: probe-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Probe
+        shell: bash
+        run: dotnet probe/bin/Release/net11.0/DumpMiner.Core.Tests.dll $(find probe-corpus -name dump.dmp)
