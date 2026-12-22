@@ -59,6 +59,24 @@ internal static class DumpModules
             ? [.. All(target, map), new LoadedElfImage(start, KernelImageName, (long)size, [])]
             : All(target, map);
 
+    /// <summary>
+    /// The images whose files stand in for the memory a dump lacks, by address: the modules the dump lists, and the
+    /// assemblies <paramref name="runtime"/> loaded that it does not list, as a macOS core lists Mach-O images only. The
+    /// precompiled code of .NET's own assemblies is in those, with what says which method an address belongs to.
+    /// </summary>
+    public static ModuleInfo[] Images(IDataReader reader, ClrRuntime runtime)
+    {
+        List<ModuleInfo> images = [.. reader.EnumerateModules().Where(static m => m.ImageBase != 0)];
+        HashSet<ulong> bases = [.. images.Select(static m => m.ImageBase)];
+
+        // A flat image is laid out as its file is, not by its sections; it holds no code that the runtime runs.
+        images.AddRange(runtime.EnumerateModules()
+            .Where(m => m is { ImageBase: not 0, IsDynamic: false, Name.Length: > 0, Layout: not ModuleLayout.Flat } && bases.Add(m.ImageBase))
+            .Select(m => ModuleInfo.TryCreate(reader, m.ImageBase, m.Name!))
+            .OfType<ModuleInfo>());
+        return [.. images.OrderBy(static m => m.ImageBase)];
+    }
+
     /// <summary>Each file the core's file table maps, from the lowest address it maps to the highest, by path.</summary>
     private static IEnumerable<(string Path, ulong Start, ulong End)> MappedFiles(DumpMemoryMap map) =>
         map.Regions

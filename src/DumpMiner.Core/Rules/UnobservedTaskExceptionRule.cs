@@ -92,7 +92,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
         HeapGraph heap = context.Heap;
         HashSet<ulong> finalizable = [.. context.Runtime.Heap.EnumerateFinalizerRoots().Select(static r => r.Object.Address)];
         return new Detected([.. unobserved.Values
-            .GroupBy(FaultOf)
+            .GroupBy(u => FaultOf(context.RuntimeAsync, u))
             .OrderByDescending(static g => g.Count())
             .ThenBy(static g => g.Key.Origin, StringComparer.Ordinal)
             .Take(MaxFindings)
@@ -154,7 +154,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
         return removed;
     }
 
-    private static Fault FaultOf(Unobserved faulted)
+    private static Fault FaultOf(RuntimeAsyncCalls runtimeAsync, Unobserved faulted)
     {
         ClrException exception = faulted.Exception;
         string type = exception.Type?.DisplayName ?? HeapGraph.UnknownType;
@@ -165,9 +165,8 @@ internal sealed class UnobservedTaskExceptionRule : IRule
         }
 
         // A call that runtime async ran names no method once it completed; its exception's stack does.
-        ClrMethod? method = RuntimeAsyncCalls.Faulted(exception);
-        string? origin = method is null ? null : RuntimeAsyncCalls.NameOf(method);
-        return new Fault(origin, type, method is not null && RuleSupport.Thrower(exception)?.MethodDesc == method.MethodDesc ? origin : throwing);
+        string? origin = runtimeAsync.Faulted(exception);
+        return new Fault(origin, type, RuleSupport.Thrower(exception) is { } thrower && RuntimeAsyncCalls.NameOf(thrower) == origin ? origin : throwing);
     }
 
     /// <summary>

@@ -9,6 +9,8 @@ using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
+using DumpMiner.Symbols;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -127,6 +129,42 @@ public sealed class ProgramFilesTests
             var extractor = new ModuleExtractor(session);
             DumpModule module = extractor.Modules.First(m => m.Name == application);
             return (extractor.ReadImage(module), extractor.Extract(module, Path.Combine(folder, "extracted")));
+        }
+    }
+
+    // Microsoft's symbol server keeps one file where the builds of a .NET file for two systems have the same key. A macOS
+    // dump does not list its assemblies, whose headers tell which of the two the process loaded.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_file_of_the_same_build_for_another_system_is_told_apart_on_every_system(string id)
+    {
+        const ushort LinuxInMachine = 0x7B79;
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipWhen(corpusCase.IsNetFramework, ".NET Framework runs on one system.");
+        string cache = Directory.CreateTempSubdirectory("dumpminer-system-").FullName;
+        try
+        {
+            var symbols = new SymbolStoreOptions { Offline = true, CacheDirectory = cache };
+            using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions with { Symbols = symbols }, TestContext.Current.CancellationToken);
+            ClrModule library = session.Runtime!.BaseClassLibrary;
+            Assert.SkipWhen(PeImageRebuilder.ReadMachine(session.Target.DataReader.Read, library.ImageBase) is null, $"{id} lacks the header of {library.Name}.");
+
+            byte[] file = File.ReadAllBytes(library.Name!);
+            PEHeaders headers = new(new MemoryStream(file));
+            BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(headers.CoffHeaderStartOffset), (ushort)((ushort)headers.CoffHeader.Machine ^ LinuxInMachine));
+            (string name, int timeStamp, int size) = (Path.GetFileName(library.Name!), headers.CoffHeader.TimeDateStamp, headers.PEHeader!.SizeOfImage);
+            using var store = new SymbolStore(symbols);
+            string cached = store.CachePath(SymbolKey.ForPE(name, timeStamp, size));
+            Directory.CreateDirectory(Path.GetDirectoryName(cached)!);
+            File.WriteAllBytes(cached, file);
+
+            // Asked for by its name alone, so that the file the process loaded is not found on this machine.
+            Assert.NotNull(session.Files.FindImage(name, timeStamp, size)?.OtherSystem);
+            Assert.Null(session.Files.FindPEImage(name, timeStamp, size, checkProperties: true));
+        }
+        finally
+        {
+            Directory.Delete(cache, recursive: true);
         }
     }
 
