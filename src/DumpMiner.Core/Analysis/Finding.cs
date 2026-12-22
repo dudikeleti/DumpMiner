@@ -224,9 +224,15 @@ public sealed partial record Subject
 
     /// <summary>
     /// Creates a method subject from <c>Namespace.Type.Method</c>. The <c>MoveNext</c> of a compiler-generated
-    /// async or iterator state machine becomes the method it was generated from.
+    /// async or iterator state machine becomes the method it was generated from, a lambda or a local function included.
     /// </summary>
-    public static Subject Method(string fullName) => Create(SubjectKind.Method, fullName) with { Id = StateMachineMoveNext().Replace(fullName, "$1.$2") };
+    public static Subject Method(string fullName) => Create(SubjectKind.Method, fullName) with { Id = SourceMethod(fullName) };
+
+    // The compiler writes the dots of an explicit interface implementation's name as hyphens, which no C# name holds.
+    private static string SourceMethod(string fullName) =>
+        StateMachineMoveNext().Match(fullName) is { Success: true } match
+            ? $"{match.Groups["type"].Value}.{match.Groups["method"].Value.Replace('-', '.')}"
+            : fullName;
 
     /// <summary>Creates a heap object subject.</summary>
     public static Subject HeapObject(ulong address) => new() { Kind = SubjectKind.HeapObject, Id = Hex.Address(address) };
@@ -252,7 +258,8 @@ public sealed partial record Subject
         return new() { Kind = kind, Id = id };
     }
 
-    [GeneratedRegex(@"^(.+)\+<([^<>]+)>d__\d+(?:<.+>)?\.MoveNext$")]
+    // The state machine of a method is named <Method>d__4, that of a lambda or a local function <<Method>b__0>d.
+    [GeneratedRegex(@"^(?<type>.+?)\+<(?<method>[^+]+)>d(__\d+)?(<.+>)?\.MoveNext$", RegexOptions.ExplicitCapture)]
     private static partial Regex StateMachineMoveNext();
 }
 

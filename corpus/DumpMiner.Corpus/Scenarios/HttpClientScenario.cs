@@ -130,6 +130,8 @@ internal sealed class HttpClientScenario : Scenario
 
     public override string Description { get; }
 
+    public override bool HasAsyncMethods => true;
+
     public override string Problem => _mode == Mode.Shared ? "none" : "http-client-misuse";
 
     public override IReadOnlyList<string> TrapFor => Problem == "none" ? ["http-client-misuse"] : [];

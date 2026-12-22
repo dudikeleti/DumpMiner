@@ -59,6 +59,7 @@ AsyncChainWait.verdict                   generated
 AsyncCounts.chains                       generated
 AsyncCounts.live                         generated
 AsyncCounts.runtimeAsyncContinuations    generated
+AsyncCounts.runtimeAsyncMethods          generated
 AsyncCounts.runtimeAsyncTasks            generated
 AsyncCounts.stateMachines                generated
 AsyncCounts.taskOnlyChains               generated

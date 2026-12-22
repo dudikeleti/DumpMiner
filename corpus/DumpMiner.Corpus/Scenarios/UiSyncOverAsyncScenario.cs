@@ -162,6 +162,8 @@ internal sealed class UiSyncOverAsyncScenario(
 
     public override string Description { get; } = description;
 
+    public override bool HasAsyncMethods => true;
+
     public override string Problem => "sync-over-async";
 
     public override bool NeedsDesktop => true;

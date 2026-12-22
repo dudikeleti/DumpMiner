@@ -174,7 +174,7 @@ export function awaitLines(evidence: Of<'async-calls'>): { source: AwaitPoint['s
             source: waitsAt.source,
             note:
                 waitsAt.ilOffset === null
-                    ? 'the code of its state machine could not be read, or holds no store of the state it waits in'
+                    ? 'the code that waits could not be read, or does not say where the call waits'
                     : noLine({ module: null, sourceNote: waitsAt.sourceNote }),
             calls: 0,
         };
@@ -937,8 +937,8 @@ const FATAL_ERROR: Record<string, string> = {
 const fatalError = (error: string): string => FATAL_ERROR[error] ?? 'A fatal error this version of DumpMiner does not name';
 
 /**
- * The calls of an async method that wait, each of which opens the object that holds it: its state machine, with the
- * locals it keeps and where it awaits. Calls that all await one task say so once.
+ * The calls of an async method that wait, each of which opens the object that holds it: its state machine, or what
+ * runtime async keeps of it, with the locals it keeps and where it awaits. Calls that all await one task say so once.
  */
 /** Where in the source the listed calls wait: one await for all, or each await with how many calls wait at it. */
 function AwaitLines({ evidence }: { evidence: Of<'async-calls'> }) {
@@ -1020,7 +1020,7 @@ function AsyncCalls({ evidence }: { evidence: Of<'async-calls'> }) {
                         <AwaitedTask task={only.task} />.
                     </>
                 )}{' '}
-                Each call opens its state machine: the locals it keeps and where it awaits.
+                Each call opens the object that holds it: the locals it keeps and where it awaits.
             </p>
             <AwaitLines evidence={evidence} />
             {only === undefined ? (

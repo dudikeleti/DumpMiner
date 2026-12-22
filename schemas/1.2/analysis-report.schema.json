@@ -1778,7 +1778,7 @@
                   "type": "object",
                   "properties": {
                     "call": {
-                      "description": "The object that holds the call: the runtime's box of its state machine, or the state machine itself.",
+                      "description": "The object that holds the call: the runtime's box of its state machine, the state machine itself, or, for a call that runtime async runs, the object that keeps the locals of its suspended method.",
                       "type": "object",
                       "properties": {
                         "address": {
@@ -1796,7 +1796,7 @@
                       ]
                     },
                     "awaits": {
-                      "description": "The task the call awaits.",
+                      "description": "The task the call awaits, or the source of the ValueTask it awaits.",
                       "type": "object",
                       "properties": {
                         "address": {
@@ -1814,18 +1814,18 @@
                       ]
                     },
                     "waitsAt": {
-                      "description": "The await the call waits at, with its source line; null when its state machine's state cannot be read, as for a call that runtime async runs, which has no state machine.",
+                      "description": "The await the call waits at, with its source line; null when its state cannot be read.",
                       "type": [
                         "object",
                         "null"
                       ],
                       "properties": {
                         "state": {
-                          "description": "The state machine's <>1__state, the number the compiler gave the await.",
+                          "description": "The number of the await: the state machine's <>1__state, which the compiler gave it, or, for a method that runtime async runs, the State of its continuation, which the runtime's compiler gave it.",
                           "type": "integer"
                         },
                         "ilOffset": {
-                          "description": "The IL offset in the state machine's MoveNext where it stores that state before it waits; null when that IL cannot be read, as when the dump lacks the module's image and no file of the same build is found, or holds no such store, as a state machine the C# compiler did not write.",
+                          "description": "The IL offset in the state machine's MoveNext where it stores that state before it waits; null when that IL cannot be read, as when the dump lacks the module's image and no file of the same build is found, or holds no such store, as a state machine the C# compiler did not write. For a method that runtime async runs, the offset of the await in the method's own IL; null when the runtime maps the await to none.",
                           "type": [
                             "integer",
                             "null"

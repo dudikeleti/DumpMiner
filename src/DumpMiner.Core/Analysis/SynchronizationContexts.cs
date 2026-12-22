@@ -276,8 +276,9 @@ internal sealed class SynchronizationContexts
     /// <summary>
     /// The objects that cannot go on before <paramref name="obj"/> runs or completes: the continuations of a task, the
     /// target of a callback, the state machine a .NET Framework runner resumes, the continuation that a wrapper for
-    /// tracing runs, the task a state machine completes, and the action or task of a continuation. Of a task's list of
-    /// continuations, the first <paramref name="maxContinuations"/>.
+    /// tracing runs, the task a state machine completes, the action or task of a continuation, and the task of a
+    /// runtime-async call that awaits a task. Of a task's list of continuations, the first
+    /// <paramref name="maxContinuations"/>.
     /// </summary>
     internal static IEnumerable<ChainLink> Resumes(ClrObject obj, int maxContinuations = MaxVisited)
     {
@@ -317,6 +318,13 @@ internal sealed class SynchronizationContexts
             if (Reference(obj, "_continuation", "m_continuation") is { } continuation)
             {
                 yield return continuation;
+            }
+        }
+        else if (type.DisplayName == ClrTasks.RuntimeAsyncTaskContinuation)
+        {
+            if (Reference(obj, "RuntimeAsyncTask") is { } call)
+            {
+                yield return call;
             }
         }
         else if (BuilderTask(obj) is { } builderTask)
@@ -543,14 +551,17 @@ internal sealed class SynchronizationContexts
 
     /// <summary>
     /// Whether a callback that the task library posts runs the state: the continuation of an <c>await</c> or of
-    /// <c>Task.Yield</c>, or a task scheduled on the context. Any other callback, such as one an application posts, may
-    /// or may not complete a task.
+    /// <c>Task.Yield</c>, a task scheduled on the context, or a call that runtime async runs, whose lambdas all resume the
+    /// call that is their state. Any other callback, such as one an application posts, may or may not complete a task.
     /// </summary>
     private bool ResumesWork(ClrObject callback) =>
         _postedCallbacks.Contains(callback.Address) ||
-        ClrDelegates.Target(callback)?.Type?.DisplayName is "System.Threading.Tasks.SynchronizationContextAwaitTaskContinuation+<>c"
-            or "System.Threading.Tasks.SynchronizationContextTaskScheduler+<>c"
-            or "System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter+<>c";
+        (ClrDelegates.Target(callback)?.Type?.DisplayName is { } target &&
+            (target is "System.Threading.Tasks.SynchronizationContextAwaitTaskContinuation+<>c"
+                or "System.Threading.Tasks.SynchronizationContextTaskScheduler+<>c"
+                or "System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter+<>c" ||
+                target.StartsWith("System.Runtime.CompilerServices.RuntimeAsyncTaskContinuation+", StringComparison.Ordinal) ||
+                target.StartsWith("System.Runtime.CompilerServices.AsyncHelpers+", StringComparison.Ordinal)));
 
     /// <summary>
     /// Whether a task can complete without the task whose continuation it is: the promises of <c>WhenAny</c> and

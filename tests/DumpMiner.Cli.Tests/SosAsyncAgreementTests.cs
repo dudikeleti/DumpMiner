@@ -160,7 +160,7 @@ public sealed partial class SosAgreementTests
             }
         }
 
-        AsyncChain[] chains = [.. Assert.IsType<AsyncChainList>(calls.Chains).Items.OrderBy(c => c.Number)];
+        AsyncChain[] chains = AsSosSplits(Assert.IsType<AsyncChainList>(calls.Chains).Items);
         HashSet<ulong> printed = [.. stacks.SelectMany(s => s.Select(f => f.Address))];
         AsyncFrame[] unprinted = [.. chains.SelectMany(c => c.Frames).Where(f => !printed.Contains(Address(f.Address))).DistinctBy(f => f.Address)];
         if (unprinted.Length == 0)
@@ -214,6 +214,46 @@ public sealed partial class SosAgreementTests
         }
 
         Assert.SkipWhen(compared == 0, $"Every chain holds an object beyond SOS's walk of the heap ({unprinted.Length} objects), so none is compared as a stack.");
+    }
+
+    // DumpMiner's chains as dumpasync prints them. A DumpMiner chain goes on through a call that runtime async runs: how the
+    // call awaits, its suspended methods, then its task. dumpasync ends a stack at how the call awaits, does not print the
+    // methods, and starts another stack at the call's task, by whose address it takes its place among the others.
+    private static AsyncChain[] AsSosSplits(IEnumerable<AsyncChain> chains)
+    {
+        List<AsyncChain> split = [];
+        foreach (AsyncChain chain in chains)
+        {
+            // For each frame that the current one continues, the nearest last: the stack that SOS goes on with after it, null
+            // when SOS starts another, and the depth of what continues it there.
+            List<(List<AsyncFrame>? Stack, int Depth)> path = [];
+            foreach (AsyncFrame frame in chain.Frames)
+            {
+                path.RemoveRange(frame.Depth, path.Count - frame.Depth);
+                (List<AsyncFrame>? stack, int depth) = path.Count > 0 ? path[^1] : (null, 0);
+                bool howACallAwaits = frame.Kind == AsyncFrameKind.RuntimeAsyncContinuation;
+                if (frame.Kind != AsyncFrameKind.RuntimeAsyncMethod && !(howACallAwaits && stack is null))
+                {
+                    if (stack is null)
+                    {
+                        stack = [];
+                        split.Add(chain with { Frames = stack });
+                    }
+
+                    stack.Add(frame with { Depth = depth++ });
+                }
+
+                path.Add(howACallAwaits ? (null, 0) : (stack, depth));
+            }
+        }
+
+        // Chains that start apart and meet before a runtime-async call go through the same task, which SOS prints once.
+        return [.. split.GroupBy(static c => c.Frames[0].Address).Select(static same =>
+        {
+            AsyncChain first = same.First();
+            Assert.All(same.Skip(1), other => Assert.Equal(first.Frames.Select(static f => Row(f)), other.Frames.Select(static f => Row(f))));
+            return first;
+        }).OrderBy(static c => Address(c.Frames[0].Address))];
     }
 
     private static void AssertSameStack(AsyncChain chain, List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)> stack, (ulong Address, ulong MethodTable)? awaiting, HashSet<ulong>? collected = null)

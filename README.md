@@ -77,7 +77,8 @@ read what a debugger reads, without its commands:
   frames between them, named from each module's symbols as a native debugger
   names them. Locks are drawn as a graph of who waits for whom, with a deadlock
   as a red loop. Also the thread pool's queues, the timers, and the chains of
-  async calls that have not completed, with whether each can still go on.
+  async calls that have not completed, runtime async in .NET 11 included, with
+  whether each can still go on.
 - **Heap**: live objects by type; an object's fields, elements or text, its
   header, which thread holds its lock, and the methods a delegate calls; the roots
   that keep it alive, what freeing it would free, and a graph of its references;

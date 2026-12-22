@@ -42,6 +42,8 @@ internal sealed class SyncOverAsyncScenario(
 
     public override string Description { get; } = description;
 
+    public override bool HasAsyncMethods => true;
+
     public override string Problem => "sync-over-async";
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>

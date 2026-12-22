@@ -60,6 +60,8 @@ internal sealed class TaskFailuresScenario : Scenario
 
     public override string Description { get; }
 
+    public override bool HasAsyncMethods => true;
+
     public override string Problem => _observed ? "none" : "unobserved-task-exception";
 
     public override IReadOnlyList<string> TrapFor => Problem == "none" ? ["unobserved-task-exception"] : [];

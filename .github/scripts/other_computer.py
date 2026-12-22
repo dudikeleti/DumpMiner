@@ -30,6 +30,7 @@ import sys
 # profiler wrote, delegates, and every shape of object, on both runtimes.
 DEEP = [
     "aspnetcore-slow-dependency.net11.0",
+    "async-dropped-feeds.net11.0-runtime-async",
     "async-hang.net10.0",
     "async-lock-leak.net10.0",
     "async-lock-leak.net11.0",

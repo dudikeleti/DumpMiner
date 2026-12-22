@@ -52,6 +52,8 @@ internal sealed class DbContextScenario : Scenario
 
     public override string Description { get; }
 
+    public override bool HasAsyncMethods => _captive;
+
     public override string Problem => _captive ? "memory-growth" : "none";
 
     public override IReadOnlyList<string> TrapFor => _captive ? [] : ["memory-growth", "memory-leak"];

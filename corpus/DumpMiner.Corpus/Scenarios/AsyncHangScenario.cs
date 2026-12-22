@@ -91,6 +91,8 @@ internal sealed class AsyncHangScenario : Scenario
 
     public override string Description { get; }
 
+    public override bool HasAsyncMethods => true;
+
     public override string Problem => _hung ? "async-hang" : "none";
 
     public override IReadOnlyList<string> TrapFor => Problem == "none" ? ["async-hang"] : [];

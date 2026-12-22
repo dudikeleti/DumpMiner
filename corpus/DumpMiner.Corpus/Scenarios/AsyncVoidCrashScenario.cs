@@ -18,6 +18,8 @@ internal sealed class AsyncVoidCrashScenario : Scenario
         "nothing catches it there, and the process terminates. The crashing thread's stack shows only the thread " +
         "pool; OnShipped appears only in the exception's own stack trace.";
 
+    public override bool HasAsyncMethods => true;
+
     public override string Problem => "unhandled-exception";
 
     public override DumpTrigger Trigger => DumpTrigger.Crash;
