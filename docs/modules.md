@@ -108,7 +108,15 @@ DumpMiner then looks for the same build (PE timestamp and image size), in order:
 3. The symbol cache.
 4. The symbol servers, only for files directly in a runtime version folder of a
    .NET installation recorded in the dump. The names of the application's own
-   modules never leave the machine.
+   modules never leave the machine. When a server has the build for another system
+   under the same key, the right one comes from Microsoft's package of the runtime
+   on nuget.org ([Opening dumps](dump-access.md#options)).
+
+One build can have several copies that differ only in their Authenticode
+signature: the one Microsoft's symbol server holds is often signed apart from the
+one in an installer or a package. The code, the metadata and the data are the
+same; the header's checksum and the signature are the copy's own. `notes` says so
+when the file's checksum is not the one in the dump.
 
 If none has it, the missing pages are written as zeros and counted in
 `pagesMissing`, so later data never shifts. Such a file is incomplete.
@@ -163,7 +171,9 @@ the dump lacks is looked for in a file of the same build, as
 was read, and `notes` what the dump lacked. Linux and macOS dumps often lack
 pages that the process never touched, such as an assembly's version resource or
 the string a ReadyToRun header points to, so their modules are often read from a
-file. A part that neither has is listed in `missing` and not shown.
+file. When that file is another copy of the build, with another checksum, the
+headers and the signature shown are still the dump's, and `notes` says so. A part
+that neither has is listed in `missing` and not shown.
 
 A loaded image never holds the Authenticode signature: the loader does not map
 the certificate table into memory. For a module read from the dump,

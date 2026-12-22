@@ -14,9 +14,9 @@ internal sealed class NativeModuleSet : IDisposable
     private readonly NativeModule[] _modules;
     private readonly ulong[] _bases;
 
-    /// <summary>The modules of <paramref name="target"/>, with the ELF files <paramref name="map"/> shows ClrMD leaves out.</summary>
+    /// <summary>The modules of <paramref name="target"/>, with the ELF images <paramref name="map"/> shows ClrMD leaves out.</summary>
     public NativeModuleSet(DataTarget target, DumpMemoryMap? map, SymbolStoreFileLocator files)
-        : this(DumpModules.All(target, map), target.DataReader, info => Open(info, files), new NativeSymbolFiles(files, NativeSymbolFiles.DefaultDebugFolders).Find)
+        : this(DumpModules.WithKernelImage(target, map), target.DataReader, info => Open(info, files), new NativeSymbolFiles(files, NativeSymbolFiles.DefaultDebugFolders).Find)
     {
     }
 
@@ -67,7 +67,7 @@ internal sealed class NativeModuleSet : IDisposable
     {
         string? path = module.Kind switch
         {
-            ModuleKind.PortableExecutable => files.FindImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize)?.Path,
+            ModuleKind.PortableExecutable => files.FindPEImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize, checkProperties: true),
             ModuleKind.Elf => files.FindElfImage(module.FileName, module.BuildId)?.Path,
             _ => null,
         };

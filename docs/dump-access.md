@@ -21,9 +21,32 @@ Downloaded files are verified before they enter the cache and every time they ar
 used; see [ADR 0013](adr/0013-download-dacs-into-a-verified-cache.md).
 
 The DAC must also be built for this machine's operating system and for the
-architecture DumpMiner runs as, so a dump is opened on the operating system it was
-taken on, by a DumpMiner of the dumped process's architecture unless a symbol
-server publishes a DAC that reads it from another one.
+architecture DumpMiner runs as. A dump of a process of another architecture, or of
+another operating system, opens when a symbol server publishes a DAC that runs here
+and reads it.
+
+## Linux dumps on Windows
+
+Microsoft builds a DAC that runs on Windows for the .NET it builds for Linux, and
+publishes it on its symbol server under the Linux runtime's build ID. So a Linux
+dump opens on Windows as a Windows one does, with nothing to install or choose: the
+DAC, the runtime's own libraries and its assemblies are downloaded once and kept in
+the cache. The reports are the ones DumpMiner on Linux gives, and the tests hold
+them to that, field by field. Dumps from Alpine and from Arm64 Linux open the same
+way.
+
+- The program's assemblies come from `--program`, as on any computer that did not
+  write the dump ([below](#a-dump-from-another-computer)).
+- Functions of the system's own libraries, such as `libc.so.6`, have names when the
+  folder holds a copy of the file, from the image or the machine the process ran
+  on. Without it a frame shows the library and the offset in it.
+- A .NET that somebody else built, such as the one in a Linux distribution's own
+  packages, has no such DAC. Its dumps open on Linux only, and the error is
+  `cross-platform`.
+- Offline, the first open needs the files in the cache; the error names them.
+
+Nobody publishes a DAC that runs on Linux or macOS and reads another system's
+dumps, so there a dump opens on the system it was taken on.
 
 ## A dump from another computer
 
@@ -81,11 +104,12 @@ Every command that opens a dump takes the same options for it.
 | `--no-verify-dac-signature` | On Windows, skip the DAC signature check (for DACs from a trusted source). |
 
 The default cache is `DumpMiner/symbols` under the user's local application data
-folder. On Linux and macOS DumpMiner creates its cache folders so that only the
-user can write to them, because a DAC is code that DumpMiner loads. It refuses a
-cached file when every user can write to it or to a folder of the cache, but it
-does not check who owns them: give `--symbol-cache` only a folder that no
-untrusted account can write to.
+folder. Several DumpMiner processes can share a cache: one downloads a file while
+the others wait for it, by a lock in the cache's `.locks` folder. On Linux and
+macOS DumpMiner creates its cache folders so that only the user can write to them,
+because a DAC is code that DumpMiner loads. It refuses a cached file when every
+user can write to it or to a folder of the cache, but it does not check who owns
+them: give `--symbol-cache` only a folder that no untrusted account can write to.
 
 The same cache serves module images that a dump lacks, which the runtime reader
 needs for metadata in heap and mini dumps. Only files directly in a runtime
@@ -97,6 +121,17 @@ cache, so its name never leaves the machine. That includes the application's own
 are in the global assembly cache or in ASP.NET's temporary files, which are inside
 `Microsoft.NET`. `info --json` lists what was fetched or
 refused for module images in `symbolNotes`.
+
+A symbol server cannot always tell two builds of a runtime module apart: about a
+fifth of .NET's assemblies have the same name, timestamp and size built for Linux
+and for macOS, and one of the two is kept for both. Their metadata and IL are the
+same, their native code is not. DumpMiner compares the file with the header in the
+dump, and when it is the other one, takes the right one out of Microsoft's package
+of that runtime on nuget.org, such as
+`Microsoft.NETCore.App.Runtime.linux-x64`, reading only that file's part of the
+package. nuget.org is asked only when Microsoft's public symbol server is among
+the servers asked. Without it, the metadata and IL of the other file are used and
+its native code is not: `method` then says why it has no disassembly.
 
 ## Machines without network access
 
@@ -151,7 +186,7 @@ has `error` (a message) and `errorCode`:
 
 | errorCode | Meaning | What to do |
 |---|---|---|
-| `cross-platform` | The dump comes from another operating system. | Open it on that OS, for example in a container or VM. |
+| `cross-platform` | The dump comes from another operating system, and no DAC that runs on this one reads it. On Windows, a Linux dump whose .NET Microsoft did not build. | Open it on that OS, for example in a container or VM. |
 | `cross-architecture` | The dumped process has another architecture, and no DAC that runs in this process and reads it was found. | DumpMiner is published for x64 on Windows and Linux and for Arm64 on macOS. For a dump of another architecture, such as a 32-bit (x86) process, use dotnet-dump for that architecture, or a debugger of that architecture with SOS. |
 | `dac-not-found` | No DAC for this build on this machine, and the symbol servers that were asked do not have it. | Pass it with `--dac`, or add the server that has it with `--symbol-server`. |
 | `runtime-not-identified` | The dump records neither a build identity that a runtime on this machine matches nor a key to ask the symbol servers for the DAC, so they were not asked. A damaged dump is the usual cause. | Pass the DAC of the same .NET build with `--dac`. |

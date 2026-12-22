@@ -104,7 +104,7 @@ public sealed class NativeSymbolFilesTests : IDisposable
         byte[] debugFile = [.. Elf(BuildId, Functions), .. new byte[0x10000]]; // With DWARF that is not read.
         server.ServeRanges(new Uri(Server, key.RelativePath), debugFile);
         var locator = new SymbolStoreFileLocator(store, TestContext.Current.CancellationToken);
-        locator.AllowServerLookupsUnder([Installation]);
+        locator.SetDump([Installation], [], static (_, _) => 0);
 
         NativeSymbol? symbol = Find($"{Installation}/Microsoft.NETCore.App/10.0.1/libcoreclr.so", Base + Worker, locator, file);
 
@@ -128,7 +128,7 @@ public sealed class NativeSymbolFilesTests : IDisposable
         var key = SymbolKey.ForElfDebugFile(BuildId);
         server.Serve(new Uri(Server, key.RelativePath), Elf(BuildId, Functions));
         var locator = new SymbolStoreFileLocator(store, TestContext.Current.CancellationToken);
-        locator.AllowServerLookupsUnder([Installation]);
+        locator.SetDump([Installation], [], static (_, _) => 0);
 
         NativeSymbol? symbol = Find($"{Installation}/Microsoft.NETCore.App/10.0.1/libcoreclr.so", Base + Worker, locator, file);
 
@@ -145,7 +145,7 @@ public sealed class NativeSymbolFilesTests : IDisposable
         using var server = new FakeSymbolServer();
         using var store = new SymbolStore(new SymbolStoreOptions { CacheDirectory = Path.Combine(_folder, "cache"), Servers = [Server] }, server);
         var locator = new SymbolStoreFileLocator(store, TestContext.Current.CancellationToken);
-        locator.AllowServerLookupsUnder([Installation]);
+        locator.SetDump([Installation], [], static (_, _) => 0);
 
         Assert.Null(Find(module, Base + Worker, locator));
         Assert.Empty(server.Requests);

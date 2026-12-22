@@ -23,6 +23,8 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
+  <Import Project="../RuntimeAsync.props" />
+
   <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
     <LangVersion>latest</LangVersion>
     <!--
@@ -66,9 +68,14 @@
     <Reference Include="WindowsBase" />
   </ItemGroup>
 
+  <!-- Building a .NET 11 target also builds it with runtime async, as one more build for the generator to find. -->
+  <Target Name="BuildWithRuntimeAsync" AfterTargets="Build" Condition="$(TargetFramework.StartsWith('net11.0')) and '$(RuntimeAsyncBuild)' != 'true'">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build" Properties="TargetFramework=$(TargetFramework);RuntimeAsyncBuild=true" />
+  </Target>
+
   <!--
     The profiler-rewritten-il scenarios load a CLR profiler written in C (Profiler/profiler.c). Each .NET build that hosts
-    scenarios compiles it with the operating system's C compiler: cc on Linux and macOS, and on Windows Visual Studio's,
+    them compiles it with the operating system's C compiler: cc on Linux and macOS, and on Windows Visual Studio's,
     which vswhere finds. A build without a compiler leaves it out and does not host those scenarios, except in CI, where
     it fails.
   -->
@@ -80,7 +87,7 @@
     <CorpusProfilerSource>$(MSBuildProjectDirectory)/Profiler/profiler.c</CorpusProfilerSource>
   </PropertyGroup>
 
-  <Target Name="FindCorpusProfilerCompiler" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp' and '$(TargetPlatformIdentifier)' == ''">
+  <Target Name="FindCorpusProfilerCompiler" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp' and '$(TargetPlatformIdentifier)' == '' and '$(RuntimeAsyncBuild)' != 'true'">
     <PropertyGroup>
       <CorpusProfilerDirectory>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)profiler/</CorpusProfilerDirectory>
       <_CorpusProfilerArchitecture>amd64</_CorpusProfilerArchitecture>
@@ -109,7 +116,7 @@
   </Target>
 
   <Target Name="CompileCorpusProfiler" DependsOnTargets="FindCorpusProfilerCompiler" BeforeTargets="CopyFilesToOutputDirectory"
-          Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp' and '$(TargetPlatformIdentifier)' == ''"
+          Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp' and '$(TargetPlatformIdentifier)' == '' and '$(RuntimeAsyncBuild)' != 'true'"
           Inputs="$(CorpusProfilerSource);$(MSBuildProjectFullPath)" Outputs="$(CorpusProfilerDirectory)$(CorpusProfilerFile)">
     <MakeDir Condition="'$(_CorpusProfilerCompiler)' != ''" Directories="$(CorpusProfilerDirectory)" />
     <Exec Condition="'$(_CorpusProfilerCompiler)' != '' and !$([MSBuild]::IsOSPlatform('Windows'))"

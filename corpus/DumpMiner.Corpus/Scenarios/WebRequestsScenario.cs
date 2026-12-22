@@ -56,6 +56,8 @@ internal sealed class WebRequestsScenario : Scenario
 
     public override string Description { get; }
 
+    public override bool HasAsyncMethods => true;
+
     public override string Problem => _blocks ? "sync-over-async" : "none";
 
     public override IReadOnlyList<string> TrapFor => _blocks ? [] : ["sync-over-async", "thread-pool-starvation", "async-hang"];

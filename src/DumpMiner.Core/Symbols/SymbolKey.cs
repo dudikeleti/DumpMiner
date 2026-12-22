@@ -38,6 +38,16 @@ public sealed record SymbolKey
     public static SymbolKey ForPE(string fileName, int timeStamp, int sizeOfImage) =>
         new(NormalizeFileName(fileName), string.Create(CultureInfo.InvariantCulture, $"{(uint)timeStamp:x8}{(uint)sizeOfImage:x}"));
 
+    /// <summary>
+    /// Key in the cache of a PE file's build for one system, the machine of its header, when a symbol server keeps the
+    /// build for another under the key that both have (<see cref="ForPE(string, int, int)"/>).
+    /// </summary>
+    internal static SymbolKey ForPE(string fileName, int timeStamp, int sizeOfImage, ushort machine)
+    {
+        SymbolKey shared = ForPE(fileName, timeStamp, sizeOfImage);
+        return new(shared.FileName, string.Create(CultureInfo.InvariantCulture, $"{shared.Index}-{machine:x4}"));
+    }
+
     /// <summary>Key of a portable PDB, indexed by the GUID of its ID, as the module's debug directory records it.</summary>
     public static SymbolKey ForPortablePdb(string fileName, Guid id) =>
         new(NormalizeFileName(fileName), string.Create(CultureInfo.InvariantCulture, $"{id:N}ffffffff"));

@@ -59,6 +59,9 @@ internal static class DumpFormat
     /// <summary>AT_PAGESZ: the page size, in the auxiliary vector.</summary>
     public const ulong AuxiliaryPageSize = 6;
 
+    /// <summary>AT_SYSINFO_EHDR: where the kernel mapped its own shared object, the vDSO, in the auxiliary vector.</summary>
+    public const ulong AuxiliaryKernelImage = 33;
+
     /// <summary>Offset of pr_pid, the thread's ID, in a 64-bit elf_prstatus.</summary>
     public const int StatusThreadId = 32;
 

@@ -23,11 +23,11 @@ internal static class ElfSymbolParts
     private const int MaxSections = 1 << 16;
     private const ulong MaxNoteBytes = 1 << 16;
 
-    /// <summary>Writes to <paramref name="destination"/> an ELF file with the parts of the file that <paramref name="read"/> reads that name its functions.</summary>
+    /// <summary>Writes to <paramref name="destination"/> an ELF file with the parts of <paramref name="file"/> that name its functions.</summary>
     /// <exception cref="InvalidDataException">The file is not a 64-bit little-endian ELF file with a symbol table.</exception>
-    public static void Write(SymbolFileRange read, Stream destination)
+    public static void Write(IServerFile file, Stream destination)
     {
-        byte[] header = read(0, HeaderSize);
+        byte[] header = file.Read(0, HeaderSize);
         if (!header.AsSpan(0, 4).SequenceEqual("\u007fELF"u8) || header[4] != 2 || header[5] != 1)
         {
             throw new InvalidDataException("it is not a 64-bit little-endian ELF file.");
@@ -45,7 +45,7 @@ internal static class ElfSymbolParts
         // With 0xFF00 sections or more, the first section header holds the count and the section names' index.
         if (count == 0 || namesIndex == 0xFFFF)
         {
-            byte[] first = read(sectionsOffset, SectionEntrySize);
+            byte[] first = file.Read(sectionsOffset, SectionEntrySize);
             count = count == 0 ? (int)Math.Min(BinaryPrimitives.ReadUInt64LittleEndian(first.AsSpan(32)), MaxSections + 1UL) : count;
             namesIndex = namesIndex == 0xFFFF ? (int)BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(40)) : namesIndex;
         }
@@ -55,7 +55,7 @@ internal static class ElfSymbolParts
             throw new InvalidDataException($"it records {count} sections.");
         }
 
-        byte[] table = read(sectionsOffset, entrySize * count);
+        byte[] table = file.Read(sectionsOffset, entrySize * count);
         byte[] sections = new byte[SectionEntrySize * count];
         bool[] keep = new bool[count];
         bool hasSymbols = false;
@@ -94,7 +94,7 @@ internal static class ElfSymbolParts
             if (keep[index] && Type(sections, index) != ShtNobits && size > 0)
             {
                 offset = Align(offset);
-                parts.Add((offset, read(checked((long)BinaryPrimitives.ReadUInt64LittleEndian(section[24..])), checked((int)size))));
+                parts.Add((offset, file.Read(checked((long)BinaryPrimitives.ReadUInt64LittleEndian(section[24..])), checked((int)size))));
                 BinaryPrimitives.WriteUInt64LittleEndian(section[24..], (ulong)offset);
                 offset += (long)size;
             }

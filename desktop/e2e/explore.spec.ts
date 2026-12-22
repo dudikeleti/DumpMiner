@@ -225,9 +225,12 @@ interface CliTimers {
 }
 
 interface CliAsync {
-    counts: { stateMachines: number; chains: number };
+    counts: { stateMachines: number; chains: number; runtimeAsyncMethods: number | null };
     methods: unknown[];
-    chains: { total: number; items: { number: number; frames: { address: string; waitingThread: { managedThreadId: number } | null }[] }[] } | null;
+    chains: {
+        total: number;
+        items: { number: number; frames: { address: string; kind: string; method: string | null; waitingThread: { managedThreadId: number } | null }[] }[];
+    } | null;
 }
 
 interface CliExceptions {
@@ -1453,6 +1456,33 @@ test.describe('the explorer', () => {
         }
 
         await expectKeyboardReachesEverything(page);
+    });
+
+    test('async-dropped-feeds.net11.0-runtime-async: the calls that runtime async runs show as methods that await each other, as the command-line tool lists them', async ({
+        page,
+    }) => {
+        const dump = corpusDump('async-dropped-feeds.net11.0-runtime-async');
+        const [chains] = await Promise.all([cliJson<CliAsync>('async', dump, '--top', '100'), analyze(page, dump)]);
+        const suspended = chains.counts.runtimeAsyncMethods ?? 0;
+        expect(suspended).toBeGreaterThan(0);
+        await page.getByRole('tab', { name: 'Threads' }).click();
+        await page.getByRole('navigation', { name: 'Threads, thread pool, timers and async calls' }).getByRole('link', { name: 'Async calls' }).click();
+        const panel = await answered(page, 'Threads', 'async');
+        await expect(panel.locator('p.verdict-line')).toContainText(`${plural(chains.counts.stateMachines + suspended, 'async method call')} are in progress`);
+        await expect(panel.locator('table.async-methods tbody tr')).toHaveCount(chains.methods.length);
+        const tree = panel.locator('.async-chains');
+        await expect(tree).toContainText('awaited by SessionFeed.WaitForUpdateAsync, suspended at an await');
+        await expect(tree).toContainText('that nothing but calls that wait references, so no code can complete it: they wait forever.');
+        await expectReadsWell(page, 'the calls that runtime async runs');
+
+        // The expert view lists every object of a call, each suspended method by its name, and says how SOS lists them.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        const first = chains.chains?.items.find((c) => c.frames.some((f) => f.kind === 'runtime-async-method'));
+        const table = panel.locator(`table[data-chain="${String(first?.number)}"]`);
+        await expect(table.locator('tbody tr')).toHaveCount(first?.frames.length ?? 0);
+        await expect(table).toContainText(first?.frames.find((f) => f.kind === 'runtime-async-method')?.method ?? '');
+        await expect(panel.locator('.sos')).toContainText('its numbers differ from those here');
+        await expectReadsWell(page, 'the calls that runtime async runs in the expert view', ['light']);
     });
 
     test('deadlock.net11.0: saves the files of the modules a filter shows into a new folder', async ({ page }) => {

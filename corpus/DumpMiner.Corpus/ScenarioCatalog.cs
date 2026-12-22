@@ -76,6 +76,10 @@ internal static class ScenarioCatalog
         new AsyncGateScenario(),
         AsyncLockScenario.Leaked,
         AsyncLockScenario.Busy,
+        AsyncFeedScenario.Dropped,
+        AsyncFeedScenario.Live,
+        new AsyncMethodShapesScenario(),
+        new AsyncComposedWaitsScenario(),
         LohFragmentationScenario.Fragmented,
         LohFragmentationScenario.Compacted,
         LohFragmentationScenario.FewHoles,
@@ -119,12 +123,20 @@ internal static class ScenarioCatalog
     /// The scenarios this build runs. The generator knows every scenario, but a build for Windows (<c>net11.0-windows</c>)
     /// runs only the ones that need a UI framework, and the other .NET builds run the rest: on macOS only those that run
     /// there, those that need the GNU C library only where it is, and those that load the corpus profiler only where the
-    /// build compiled it.
+    /// build compiled it. A build with runtime async (<c>net11.0-runtime-async</c>) runs only the ones with async methods.
     /// </summary>
     public static IEnumerable<Scenario> Hosted =>
 #if NETFRAMEWORK
         All;
-#elif WINDOWS
+#elif RUNTIME_ASYNC
+        BuildHosts.Where(s => s.HasAsyncMethods);
+#else
+        BuildHosts;
+#endif
+
+#if !NETFRAMEWORK
+    private static IEnumerable<Scenario> BuildHosts =>
+#if WINDOWS
         All.Where(s => s.NeedsDesktop);
 #else
         All.Where(s => !s.NeedsDesktop && (s.RunsOnMacOS || !OperatingSystem.IsMacOS()) && (!s.NeedsGlibc || HasGlibc())
@@ -132,6 +144,7 @@ internal static class ScenarioCatalog
 
     private static bool HasGlibc() =>
         OperatingSystem.IsLinux() && NativeLibrary.TryLoad("libc.so.6", out nint library) && NativeLibrary.TryGetExport(library, "gnu_get_libc_version", out _);
+#endif
 #endif
 
     public static Scenario? Find(string name) => All.FirstOrDefault(s => s.Name == name);

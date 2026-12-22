@@ -22,6 +22,8 @@ internal sealed class AnalysisState : IDisposable
     private readonly Lazy<IReadOnlyList<FatalError>> _fatalErrors;
     private readonly Lazy<HeapGraph> _heap;
     private readonly Lazy<HeapInstances> _instances;
+    private readonly Lazy<RuntimeAsyncCalls> _runtimeAsync;
+    private readonly Lazy<ValueTaskWaits> _valueTaskWaits;
     private readonly Lazy<HeapDominators> _dominators;
     private readonly Lazy<IReadOnlyDictionary<ulong, ClrObject>> _threadObjects;
     private readonly Lazy<SynchronizationContexts> _synchronizationContexts;
@@ -63,6 +65,10 @@ internal sealed class AnalysisState : IDisposable
         _fatalErrors = new(() => Analysis.FatalErrors.Find(Crash, Stacks, ExceptionOf, cancellationToken, new CrashSite(Session, HeapState)), LazyThreadSafetyMode.None);
         _heap = new(() => shared?.Heap(cancellationToken) ?? new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _instances = new(() => new HeapInstances(runtime.Heap, cancellationToken), LazyThreadSafetyMode.None);
+        _runtimeAsync = new(() => new RuntimeAsyncCalls(runtime, Session), LazyThreadSafetyMode.None);
+        _valueTaskWaits = new(
+            () => new ValueTaskWaits(Instances.Of(InstanceKind.Task).Where(task => Heap.IsLive(task.Address)), RuntimeAsync, cancellationToken),
+            LazyThreadSafetyMode.None);
         _dominators = new(() => shared?.Dominators(cancellationToken) ?? HeapDominators.Compute(_heap.Value, cancellationToken), LazyThreadSafetyMode.None);
         _threadObjects = new(() => ThreadObjects.Read(runtime, runtime.EnumerateHandles(), cancellationToken), LazyThreadSafetyMode.None);
         _synchronizationContexts = new(
@@ -140,6 +146,12 @@ internal sealed class AnalysisState : IDisposable
     public HeapGraph Heap { get => _heap.Value; internal init => _heap = new(value); }
 
     public HeapInstances Instances { get => _instances.Value; internal init => _instances = new(value); }
+
+    /// <summary>Reads the calls that .NET 11's runtime async runs.</summary>
+    public RuntimeAsyncCalls RuntimeAsync { get => _runtimeAsync.Value; internal init => _runtimeAsync = new(value); }
+
+    /// <summary>The live calls that await a <c>ValueTask</c> that no task stands behind, by its source.</summary>
+    public ValueTaskWaits ValueTaskWaits => _valueTaskWaits.Value;
 
     public HeapDominators Dominators => _dominators.Value;
 

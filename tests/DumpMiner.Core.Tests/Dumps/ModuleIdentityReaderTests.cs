@@ -80,6 +80,18 @@ public sealed class ModuleIdentityReaderTests
     }
 
     [Fact]
+    public void A_pe_file_tells_the_machine_of_its_native_code_and_none_when_it_holds_il_alone()
+    {
+        using var native = new MemoryStream(PELibrary(machine: 0xFD1D));
+        using var il = File.OpenRead(typeof(ModuleIdentityReaderTests).Assembly.Location);
+        using var readyToRun = File.OpenRead(typeof(object).Assembly.Location);
+
+        Assert.Equal((ushort)0xFD1D, ModuleIdentityReader.TryReadInfo(native)?.NativeMachine);
+        Assert.Null(ModuleIdentityReader.TryReadInfo(il)!.NativeMachine);
+        Assert.NotNull(ModuleIdentityReader.TryReadInfo(readyToRun)!.NativeMachine);
+    }
+
+    [Fact]
     public void Elf_whose_section_headers_lie_past_the_end_is_incomplete()
     {
         using var stream = new MemoryStream(Elf(is64Bit: true, [BuildIdNote(BuildId)], sectionHeadersEnd: 1 << 20));
@@ -107,6 +119,30 @@ public sealed class ModuleIdentityReaderTests
     public void Finds_the_runtime_version_stamp(string data, string? expected)
     {
         Assert.Equal(expected, RuntimeBuildStamp.TryFind(System.Text.Encoding.ASCII.GetBytes(data)));
+    }
+
+    [Theory]
+    [InlineData("11,0,126,57004 @Commit: 297acf93", "11.0.126.57004 @Commit: 297acf93")]
+    [InlineData("10, 0, 1526, 53008 @Commit: 8e0f8ed2", "10.0.1526.53008 @Commit: 8e0f8ed2")]
+    [InlineData("10.0.26100.1 (WinBuild.160101.0800)", null)]
+    [InlineData("11,0,126,57004 @Commit: ", null)]
+    [InlineData(null, null)]
+    public void The_file_version_of_a_Windows_runtime_binary_is_its_stamp(string? fileVersion, string? expected)
+    {
+        Assert.Equal(expected, RuntimeBuildStamp.OfFileVersion(fileVersion));
+    }
+
+    [Fact]
+    public void The_runtime_and_its_data_access_library_have_the_same_stamp()
+    {
+        string folder = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        string runtime = OperatingSystem.IsWindows() ? "coreclr.dll" : OperatingSystem.IsMacOS() ? "libcoreclr.dylib" : "libcoreclr.so";
+
+        string? stamp = RuntimeBuildStamp.TryRead(Path.Combine(folder, runtime));
+
+        Assert.Equal(System.Diagnostics.FileVersionInfo.GetVersionInfo(typeof(object).Assembly.Location).FileVersion, RuntimeBuildStamp.FileVersion(stamp));
+        Assert.Contains(" @Commit: ", stamp, StringComparison.Ordinal);
+        Assert.Equal(stamp, RuntimeBuildStamp.TryRead(Path.Combine(folder, DacLocator.DacFileName(DumpOS.Current, RuntimeKind.Core))));
     }
 
     [Fact]

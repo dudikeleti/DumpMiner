@@ -4,6 +4,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
@@ -106,7 +107,7 @@ public sealed class NativeUnwindingTests
         Assert.SkipWhen(found is null, $"{id}: no thread runs managed code.");
         ClrStackFrame caller = found;
 
-        var stopped = new StoppedInPrecode(memory, thread.OSThreadId, precode, caller.StackPointer - 8, caller.InstructionPointer);
+        var stopped = new ThreadStoppedAt(memory, thread.OSThreadId, precode, caller.StackPointer - 8, caller.InstructionPointer);
         using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], stopped, _ => null);
         IReadOnlyList<StackEntry> entries = NativeStack.Read(modules, stopped, runtime, thread.OSThreadId, frames, cut: false, TestContext.Current.CancellationToken);
 
@@ -115,6 +116,35 @@ public sealed class NativeUnwindingTests
         // The precode stands inside the frame that called it.
         int called = Assert.Single(entries.Select((e, i) => (Entry: e, At: i)), e => e.Entry is RuntimeEntry r && frames[r.Index] == caller).At;
         Assert.InRange(entries.ToList().IndexOf(stub), 0, called - 1);
+    }
+
+    // Reading the clock, as Stopwatch and DateTime.UtcNow do, runs in the shared object the Linux kernel maps into every
+    // process, which no file table lists. Here a thread of the dump calls it from the instruction it is stopped at.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_stopped_in_the_kernels_shared_object_is_unwound_to_the_code_that_called_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        IDataReader memory = session.Target.DataReader;
+        Assert.SkipUnless(memory.TargetPlatform == OSPlatform.Linux && NativeStack.Supports(memory), $"{id} is a dump of {memory.TargetPlatform} {memory.Architecture}.");
+
+        NativeModule kernel = session.NativeModules.Find(Assert.NotNull(session.MemoryMap?.KernelImage))!;
+        Assert.Equal("linux-vdso.so.1", kernel.FileName);
+        ulong clock = Enumerable.Range(0, (int)(kernel.End - kernel.Base)).Select(i => kernel.Base + (ulong)i)
+            .First(a => kernel.FindSymbol(a) is { Offset: 0, Name: "clock_gettime" });
+
+        uint thread = ((IThreadReader)memory).EnumerateOSThreadIds().First(t => session.Runtime!.Threads.All(m => m.OSThreadId != t));
+        NativeEntry[] before = Walk(memory);
+        Assert.True(before.Length > 1, $"{id}: OS thread {thread} has {before.Length} native frames.");
+
+        NativeEntry[] after = Walk(new ThreadStoppedAt(memory, thread, clock, before[0].StackPointer - 8, before[0].InstructionPointer));
+
+        Assert.Equal((clock, before[0].StackPointer - 8, kernel, (UnwindNote?)null), (after[0].InstructionPointer, after[0].StackPointer, after[0].Module, after[0].Note));
+        Assert.Equal(before.Select(f => (f.InstructionPointer, f.StackPointer, f.Module)), after[1..].Select(f => (f.InstructionPointer, f.StackPointer, f.Module)));
+
+        NativeEntry[] Walk(IDataReader reader) =>
+            [.. NativeStack.Read(session.NativeModules, reader, session.Runtime, thread, [], cut: false, TestContext.Current.CancellationToken).Cast<NativeEntry>()];
     }
 
     // A fixup precode the runtime names a method for, from the heaps of them that the dump keeps. A fixup precode
@@ -142,8 +172,8 @@ public sealed class NativeUnwindingTests
         return 0;
     }
 
-    // The dump's memory and registers, with one thread stopped at a precode and the return address to its caller on top of its stack.
-    private sealed class StoppedInPrecode(IDataReader memory, uint threadId, ulong precode, ulong stackPointer, ulong returnAddress) : IDataReader
+    // The dump's memory and registers, with one thread stopped at another instruction and the return address to its caller on top of its stack.
+    private sealed class ThreadStoppedAt(IDataReader memory, uint threadId, ulong instruction, ulong stackPointer, ulong returnAddress) : IDataReader
     {
         public string DisplayName => memory.DisplayName;
 
@@ -169,7 +199,7 @@ public sealed class NativeUnwindingTests
             if (threadID == threadId)
             {
                 ref AMD64Context registers = ref MemoryMarshal.AsRef<AMD64Context>(context);
-                registers.Rip = precode;
+                registers.Rip = instruction;
                 registers.Rsp = stackPointer;
             }
 

@@ -8,7 +8,7 @@ using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Dumps;
 
-/// <summary>The modules loaded in a dumped process: ClrMD's list, completed where it leaves loaded files out.</summary>
+/// <summary>The modules loaded in a dumped process: ClrMD's list, completed where it leaves loaded code out.</summary>
 internal static class DumpModules
 {
     private const int ElfHeaderSize = 64;
@@ -19,6 +19,9 @@ internal static class DumpModules
     private const uint ProgramNote = 4;
     private const int MaxProgramHeaders = 4096;
     private const int MaxNotesSize = 64 * 1024;
+
+    /// <summary>What the kernel's own shared object calls itself; no file has the name.</summary>
+    private const string KernelImageName = "linux-vdso.so.1";
 
     /// <summary>
     /// <paramref name="target"/>'s modules and, in a Linux core, the ELF files its file table maps that ClrMD does not
@@ -38,14 +41,23 @@ internal static class DumpModules
         foreach (var file in MappedFiles(map))
         {
             if (!bases.Contains(file.Start) && !paths.Contains(file.Path) && !file.Path.StartsWith("/dev/", StringComparison.Ordinal)
-                && ReadElf(target.DataReader, file.Start) is { } buildId)
+                && ReadElf(target.DataReader, file.Start) is { } image)
             {
-                modules.Add(new LoadedElfFile(file.Start, file.Path, (long)(file.End - file.Start), buildId));
+                modules.Add(new LoadedElfImage(file.Start, file.Path, (long)(file.End - file.Start), image.BuildId));
             }
         }
 
         return modules;
     }
+
+    /// <summary>
+    /// The modules of <see cref="All"/> and, in a Linux core, the shared object the kernel maps into every process,
+    /// whose code reads the clock without entering the kernel. It is no file, so nothing is looked for by its build ID.
+    /// </summary>
+    public static IReadOnlyList<ModuleInfo> WithKernelImage(DataTarget target, DumpMemoryMap? map) =>
+        map?.KernelImage is { } start && ReadElf(target.DataReader, start) is { Size: > 0 and var size }
+            ? [.. All(target, map), new LoadedElfImage(start, KernelImageName, (long)size, [])]
+            : All(target, map);
 
     /// <summary>Each file the core's file table maps, from the lowest address it maps to the highest, by path.</summary>
     private static IEnumerable<(string Path, ulong Start, ulong End)> MappedFiles(DumpMemoryMap map) =>
@@ -56,9 +68,10 @@ internal static class DumpModules
 
     /// <summary>
     /// The GNU build ID of the 64-bit ELF executable or shared object whose header is at <paramref name="start"/>,
-    /// empty when it records none; null when no such header is there.
+    /// empty when it records none, and the bytes its segments span in memory, 0 when the dump lacks its program
+    /// headers; null when no such header is there.
     /// </summary>
-    internal static ImmutableArray<byte>? ReadElf(IDataReader memory, ulong start)
+    internal static (ImmutableArray<byte> BuildId, ulong Size)? ReadElf(IDataReader memory, ulong start)
     {
         Span<byte> header = stackalloc byte[ElfHeaderSize];
         if (memory.Read(start, header) != header.Length || !header[..4].SequenceEqual("\u007fELF"u8) || header[4] != 2 || header[5] != 1
@@ -72,45 +85,49 @@ internal static class DumpModules
         int count = BinaryPrimitives.ReadUInt16LittleEndian(header[56..]);
         if (entrySize < ProgramHeaderSize || count is 0 or > MaxProgramHeaders || offset > uint.MaxValue)
         {
-            return [];
+            return ([], 0);
         }
 
         byte[] table = new byte[entrySize * count];
         if (memory.Read(start + offset, table) != table.Length)
         {
-            return [];
+            return ([], 0);
         }
 
         // A shared object's addresses are relative to where it was loaded: the lowest segment is at start.
         bool shared = BinaryPrimitives.ReadUInt16LittleEndian(header[16..]) == ElfShared;
         ulong? lowest = null;
+        ulong end = 0;
         for (int i = 0; i < count; i++)
         {
             ReadOnlySpan<byte> entry = table.AsSpan(i * entrySize, entrySize);
             if (BinaryPrimitives.ReadUInt32LittleEndian(entry) == ProgramLoad)
             {
-                lowest = Math.Min(lowest ?? ulong.MaxValue, BinaryPrimitives.ReadUInt64LittleEndian(entry[16..]) & ~0xFFFUL);
+                ulong address = BinaryPrimitives.ReadUInt64LittleEndian(entry[16..]);
+                lowest = Math.Min(lowest ?? ulong.MaxValue, address & ~0xFFFUL);
+                end = Math.Max(end, address + BinaryPrimitives.ReadUInt64LittleEndian(entry[40..]));
             }
         }
 
+        ulong size = lowest is { } from && end > from ? end - from : 0;
         ulong bias = shared && lowest is { } first ? start - first : 0;
         for (int i = 0; i < count; i++)
         {
             ReadOnlySpan<byte> entry = table.AsSpan(i * entrySize, entrySize);
-            ulong size = BinaryPrimitives.ReadUInt64LittleEndian(entry[32..]);
-            if (BinaryPrimitives.ReadUInt32LittleEndian(entry) != ProgramNote || size is 0 or > MaxNotesSize)
+            ulong length = BinaryPrimitives.ReadUInt64LittleEndian(entry[32..]);
+            if (BinaryPrimitives.ReadUInt32LittleEndian(entry) != ProgramNote || length is 0 or > MaxNotesSize)
             {
                 continue;
             }
 
-            byte[] notes = new byte[size];
+            byte[] notes = new byte[length];
             if (memory.Read(BinaryPrimitives.ReadUInt64LittleEndian(entry[16..]) + bias, notes) == notes.Length && GnuBuildId(notes) is { } buildId)
             {
-                return buildId;
+                return (buildId, size);
             }
         }
 
-        return [];
+        return ([], size);
     }
 
     private static ImmutableArray<byte>? GnuBuildId(ReadOnlySpan<byte> notes)
@@ -127,8 +144,8 @@ internal static class DumpModules
         return null;
     }
 
-    /// <summary>An ELF file the core maps that ClrMD does not list, described from its headers in memory.</summary>
-    private sealed class LoadedElfFile(ulong imageBase, string fileName, long size, ImmutableArray<byte> buildId) : ModuleInfo(imageBase, fileName)
+    /// <summary>An ELF image in the core that ClrMD does not list, described from its headers in memory.</summary>
+    private sealed class LoadedElfImage(ulong imageBase, string fileName, long size, ImmutableArray<byte> buildId) : ModuleInfo(imageBase, fileName)
     {
         public override ModuleKind Kind => ModuleKind.Elf;
 

@@ -217,7 +217,7 @@
                 "oneOf": [
                   {
                     "const": "cross-platform",
-                    "description": "The dump comes from another operating system, whose DAC cannot run on this machine."
+                    "description": "The dump comes from another operating system, and no DAC that reads it runs on this machine's."
                   },
                   {
                     "const": "cross-architecture",
@@ -772,7 +772,7 @@
               },
               {
                 "const": "async-method",
-                "description": "An async method that resumes after an await: its state machine box, or a continuation that runs it."
+                "description": "An async method that resumes after an await: its state machine box, a continuation that runs it, or the task of a call that runtime async runs."
               },
               {
                 "const": "continuation",
@@ -967,7 +967,7 @@
                   },
                   {
                     "const": "async-method",
-                    "description": "An async method that resumes after an await: its state machine box, or a continuation that runs it."
+                    "description": "An async method that resumes after an await: its state machine box, a continuation that runs it, or the task of a call that runtime async runs."
                   },
                   {
                     "const": "continuation",

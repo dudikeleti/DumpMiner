@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/1.2/async-report.schema.json",
   "title": "DumpMiner async call report",
-  "description": "The async calls of a dump, as dumpminer async --json writes it and SOS's dumpasync prints them: every task on the heap that has not completed, the boxes of async methods' state machines among them, joined into chains from the task each chain waits for up to the call that awaits it, and so on to the outermost.",
+  "description": "The async calls of a dump, as dumpminer async --json writes it and SOS's dumpasync prints them: every task on the heap that has not completed, the boxes of async methods' state machines among them, joined into chains from the task each chain waits for up to the call that awaits it, and so on to the outermost. A call that .NET 11's runtime async runs has no such box: the chains list each of its methods by the object that keeps the method's locals.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -217,7 +217,7 @@
                 "oneOf": [
                   {
                     "const": "cross-platform",
-                    "description": "The dump comes from another operating system, whose DAC cannot run on this machine."
+                    "description": "The dump comes from another operating system, and no DAC that reads it runs on this machine's."
                   },
                   {
                     "const": "cross-architecture",
@@ -464,16 +464,23 @@
           "type": "integer"
         },
         "taskOnlyChains": {
-          "description": "The chains with no state machine box, which IncludeTaskOnlyChains lists.",
+          "description": "The chains with no call of an async method, which IncludeTaskOnlyChains lists.",
           "type": "integer"
         },
         "runtimeAsyncTasks": {
-          "description": "The tasks of calls that .NET 11's runtime async runs, as its own libraries are built; their chains list them as tasks, without the methods inside each call.",
+          "description": "The tasks of calls that .NET 11's runtime async runs, as its own libraries are built.",
           "type": "integer"
         },
         "runtimeAsyncContinuations": {
-          "description": "The continuations of runtime-async calls on the heap, finished or not: each keeps the locals of one method of a call until it resumes. The chains do not list them.",
+          "description": "The continuations of runtime-async calls on the heap, finished or not: one for each method that was suspended, which keeps its locals until it resumes, and one for how the innermost of a call awaits.",
           "type": "integer"
+        },
+        "runtimeAsyncMethods": {
+          "description": "The methods that runtime async suspended in calls that have not completed, which the chains list; null in a report of an earlier version, whose chains do not list them.",
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -483,11 +490,12 @@
         "chains",
         "taskOnlyChains",
         "runtimeAsyncTasks",
-        "runtimeAsyncContinuations"
+        "runtimeAsyncContinuations",
+        "runtimeAsyncMethods"
       ]
     },
     "methods": {
-      "description": "The async methods with calls that have not completed, most calls first: each call is one state machine box, which a chain lists.",
+      "description": "The async methods with calls that have not completed, most calls first: each call is one state machine box, or one method that runtime async suspended, which a chain lists.",
       "type": "array",
       "items": {
         "description": "The calls of one async method that have not completed.",
@@ -498,11 +506,11 @@
             "type": "string"
           },
           "stateMachineType": {
-            "description": "Full name of its state machine type, such as App.Client+<GetAsync>d__5.",
+            "description": "Full name of its state machine type, such as App.Client+<GetAsync>d__5; empty for a method that runtime async runs, which has none.",
             "type": "string"
           },
           "count": {
-            "description": "The calls: one state machine box each.",
+            "description": "The calls: one state machine box each, or one object that keeps the locals of the suspended method.",
             "type": "integer"
           },
           "live": {
@@ -510,14 +518,14 @@
             "type": "integer"
           },
           "states": {
-            "description": "The calls by the state their state machine is in, lowest first.",
+            "description": "The calls by the state they are in (State), lowest first.",
             "type": "array",
             "items": {
               "description": "How many calls of an async method are in one state.",
               "type": "object",
               "properties": {
                 "state": {
-                  "description": "The value of the state machine's <>1__state: 0 or more while it awaits the await of that number, counted from 0 in the method's source order; -1 before it starts or while it runs; -2 once it finished.",
+                  "description": "The value of the state machine's <>1__state: 0 or more while it awaits the await of that number, counted from 0 in the method's source order; -1 before it starts or while it runs; -2 once it finished. For a method that runtime async runs, the number the runtime gave the await.",
                   "type": "integer"
                 },
                 "count": {
@@ -601,30 +609,30 @@
           "description": "The chains.",
           "type": "array",
           "items": {
-            "description": "One async \"stack\", as SOS's dumpasync prints it: the task it starts at, which continues no other, then what continues it, and so on; a task that several continue leads to each of them.",
+            "description": "One async \"stack\", as SOS's dumpasync prints it: the task it starts at, which continues no other, then what continues it, and so on; a task that several continue leads to each of them. A call that awaits the source of a ValueTask starts its own chain. Through a call that runtime async runs the chain goes on, method by method, to the call's task and what awaits it, where SOS ends the chain and starts another at that task.",
             "type": "object",
             "properties": {
               "number": {
-                "description": "The chain's number, from 1, in the order SOS's dumpasync --tasks lists it: by the address of the task it starts at, among all chains, those of tasks alone included, whatever the filters.",
+                "description": "The chain's number, from 1, in the order SOS's dumpasync --tasks lists it: by the address of the frame it starts at, among all chains, those of tasks alone included, whatever the filters. SOS's own numbers differ in a dump with calls that runtime async runs, whose chains it splits.",
                 "type": "integer"
               },
               "frameCount": {
-                "description": "The frames of the chain: tasks and state machine boxes.",
+                "description": "The frames of the chain: tasks, state machine boxes and methods that runtime async suspended.",
                 "type": "integer"
               },
               "frames": {
-                "description": "The first MaxFrames frames, the task the chain starts at first, then each that continues one before it, depth first: a frame continues the nearest frame before it with a Depth one lower.",
+                "description": "The first MaxFrames frames, the one the chain starts at first, then each that continues one before it, depth first: a frame continues the nearest frame before it with a Depth one lower.",
                 "type": "array",
                 "items": {
-                  "description": "One frame of an async chain: a task, or the box of an async method's state machine.",
+                  "description": "One frame of an async chain: a task, the box of an async method's state machine, or a method that runtime async suspended.",
                   "type": "object",
                   "properties": {
                     "depth": {
-                      "description": "How far from the task the chain starts at: 0 for that task, 1 for what continues it, and so on.",
+                      "description": "How far from the frame the chain starts at: 0 for that one, 1 for what continues it, and so on.",
                       "type": "integer"
                     },
                     "address": {
-                      "description": "Address of the task or box.",
+                      "description": "Address of the task, box or other object.",
                       "type": "string"
                     },
                     "type": {
@@ -668,7 +676,7 @@
                         },
                         {
                           "const": "runtime-async",
-                          "description": "The task of a call that .NET 11's runtime async runs; the methods inside the call are not listed."
+                          "description": "The task of a call that .NET 11's runtime async runs: while the call waits, the frames before it are its methods (RuntimeAsyncMethod), and Method names the outermost, whose task it is."
                         },
                         {
                           "const": "blocking-wait",
@@ -676,7 +684,11 @@
                         },
                         {
                           "const": "runtime-async-continuation",
-                          "description": "Not a task: how a call that .NET 11's runtime async runs awaits the task before it (RuntimeAsyncTaskContinuation); Resumes names the task of that call."
+                          "description": "Not a task: how a call that .NET 11's runtime async runs awaits the task before it (RuntimeAsyncTaskContinuation), or the source of a ValueTask, at the start of a chain (AsyncHelpers.ValueTaskSourceContinuation): Awaits names what it awaits, and Resumes the task of the call."
+                        },
+                        {
+                          "const": "runtime-async-method",
+                          "description": "Not a task: one call of an async method that .NET 11's runtime async runs, suspended at an await: the object that keeps its locals until it resumes. The first of a call's methods waits for what the call awaits, and each other for the one before it to return."
                         },
                         {
                           "const": "other",
@@ -686,7 +698,7 @@
                       "x-dumpminer-open": true
                     },
                     "method": {
-                      "description": "The method it runs: the async method of a state machine box, as a stack names it, or the method of a task's delegate; null for a task that runs no code of its own.",
+                      "description": "The method it runs: the async method of a state machine box or of a runtime-async call, as a stack names it, or the method of a task's delegate; null for a task that runs no code of its own, and for a runtime-async method that neither the dump nor this machine tells the name of.",
                       "type": [
                         "string",
                         "null"
@@ -700,7 +712,7 @@
                       ]
                     },
                     "state": {
-                      "description": "The state machine's <>1__state (SOS: the number in parentheses): 0 or more while it awaits the await of that number, counted from 0 in source order; -1 before it starts or while it runs; -2 once it finished. Null for any other task.",
+                      "description": "The state machine's <>1__state (SOS: the number in parentheses): 0 or more while it awaits the await of that number, counted from 0 in source order; -1 before it starts or while it runs; -2 once it finished. For a method that runtime async suspended, the number the runtime gave the await. Null for any other frame.",
                       "type": [
                         "integer",
                         "null"
@@ -903,7 +915,7 @@
                       ]
                     },
                     "awaits": {
-                      "description": "What the awaiter holds: the task or value task source the state machine awaits; null when Awaiter is, and when the awaiter holds neither, as Task.Yield's does.",
+                      "description": "The task or value task source that a state machine awaits, which its awaiter holds; null when Awaiter is, and when the awaiter holds neither, as Task.Yield's does. For a runtime-async continuation, the task or source that its call awaits. Null for any other frame.",
                       "type": [
                         "object",
                         "null"
@@ -928,7 +940,7 @@
                       "type": "boolean"
                     },
                     "wait": {
-                      "description": "For a live state machine box, whether the call can still go on; null for any other frame, for a box that is garbage, and when the waits were not checked.",
+                      "description": "For a live call of an async method, its state machine box or the method that runtime async suspended, whether it can still go on; null for any other frame, for a call that is garbage, and when the waits were not checked.",
                       "oneOf": [
                         {
                           "const": "hung",
@@ -944,7 +956,7 @@
                         },
                         {
                           "const": "not-checked",
-                          "description": "The checks do not decide: it waits for something they do not follow, such as a timer, Task.WhenAny, WaitAsync or a cancellation token, which end a wait on their own, a ValueTask of a socket or a channel, a call that runtime async runs, or more than the checks follow; it waits for a lock whose code could not be read; or it is not waiting."
+                          "description": "The checks do not decide: it waits for something they do not follow, such as a timer, Task.WhenAny, WaitAsync or a cancellation token, which end a wait on their own, a ValueTask whose source nothing else reaches but does not say whether it completed, or more than the checks follow; only methods of .NET wait with it, none of the program; it waits for a lock whose code could not be read; or it is not waiting."
                         },
                         {
                           "const": "can-end",
@@ -978,7 +990,7 @@
                       ]
                     },
                     "suspendedMethods": {
-                      "description": "For a runtime-async continuation, the continuation objects after it (Continuation.Next), one for each method of the call that waits, each keeping that method's locals; this version does not name the methods. Null for any other frame.",
+                      "description": "For a runtime-async continuation, the methods of the call that wait, which are the frames after it (RuntimeAsyncMethod). Null for any other frame.",
                       "type": [
                         "integer",
                         "null"
@@ -1039,7 +1051,7 @@
                 "type": "boolean"
               },
               "root": {
-                "description": "The root that first reached the chain's first live frame, nearest the task it starts at; null when the chain is garbage.",
+                "description": "The root that first reached the chain's first live frame, nearest the one it starts at; null when the chain is garbage.",
                 "type": [
                   "object",
                   "null"
@@ -1090,14 +1102,14 @@
                 ]
               },
               "wait": {
-                "description": "The task the chain starts at, as a wait that only one party can complete, and whether code that does not wait can still complete it; null when it is another kind of task, is garbage, or the waits were not checked.",
+                "description": "What the chain waits for, as a wait that only one party can complete, and whether code that does not wait can still complete it: the task it starts at, or the source of a ValueTask that its first frame awaits. Null when it is another kind of task, is garbage, or the waits were not checked.",
                 "type": [
                   "object",
                   "null"
                 ],
                 "properties": {
                   "kind": {
-                    "description": "What the task is.",
+                    "description": "What the task or the source is.",
                     "oneOf": [
                       {
                         "const": "completion-source",
@@ -1110,6 +1122,10 @@
                       {
                         "const": "never-started",
                         "description": "A task with code to run that was created and never started."
+                      },
+                      {
+                        "const": "value-task-source",
+                        "description": "The source of a ValueTask that no task stands behind (IValueTaskSource), such as a read of a channel or of a socket: whoever ends the operation completes it."
                       }
                     ],
                     "x-dumpminer-open": true
@@ -1131,7 +1147,7 @@
                       },
                       {
                         "const": "not-checked",
-                        "description": "The checks do not decide: it waits for something they do not follow, such as a timer, Task.WhenAny, WaitAsync or a cancellation token, which end a wait on their own, a ValueTask of a socket or a channel, a call that runtime async runs, or more than the checks follow; it waits for a lock whose code could not be read; or it is not waiting."
+                        "description": "The checks do not decide: it waits for something they do not follow, such as a timer, Task.WhenAny, WaitAsync or a cancellation token, which end a wait on their own, a ValueTask whose source nothing else reaches but does not say whether it completed, or more than the checks follow; only methods of .NET wait with it, none of the program; it waits for a lock whose code could not be read; or it is not waiting."
                       },
                       {
                         "const": "can-end",
@@ -1141,7 +1157,7 @@
                     "x-dumpminer-open": true
                   },
                   "reachedFrom": {
-                    "description": "The root from which code that does not wait first reaches the task, such as a thread's stack, a handle or a static field: what can complete it. For OnlyStaticFields, the static field, when one is the first root that reaches it. Null when the task is hung, is a lock's wait, or is reached only through a weak or dependent handle or an object that waits for its finalizer.",
+                    "description": "The root from which code that does not wait first reaches the task, such as a thread's stack, a handle or a static field: what can still complete it. For OnlyStaticFields, the static field, when one is the first root that reaches it. Null when the task is hung, is a lock's wait, or is reached only through a weak or dependent handle or an object that waits for its finalizer.",
                     "type": [
                       "object",
                       "null"

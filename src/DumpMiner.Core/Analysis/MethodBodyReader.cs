@@ -316,12 +316,25 @@ internal static class MethodBodyReader
         }
 
         using var pe = new PEReader(File.OpenRead(file.Path));
-        if (CodeAddress(module, sources.Layout(), pe, definition.RelativeVirtualAddress) is not { } address)
+        int rva = definition.RelativeVirtualAddress;
+        if (file.OtherSystem is not null)
+        {
+            // The build for another system has the same IL at another place, so the process's place for it is known only
+            // from metadata the dump holds.
+            MetadataReader own = pe.GetMetadataReader();
+            rva = rid <= own.GetTableRowCount(TableIndex.MethodDef) ? own.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(rid)).RelativeVirtualAddress : 0;
+            if (rva == 0 || metadata is not { Source: ModuleFileSource.Dump })
+            {
+                return (null, "The dump lacks the method's IL and does not record where it is in the process.", null);
+            }
+        }
+
+        if (CodeAddress(module, sources.Layout(), pe, definition.RelativeVirtualAddress, rva) is not { } address)
         {
             return (null, "The dump lacks the method's IL, and does not record where the module's image is in the process.", null);
         }
 
-        (BodyParts body, byte[] stored) = BodyParts.WithBytes(pe, definition.RelativeVirtualAddress);
+        (BodyParts body, byte[] stored) = BodyParts.WithBytes(pe, rva);
         return (Describe(body, address, file.Source, metadata, token), null, stored);
     }
 
@@ -342,9 +355,14 @@ internal static class MethodBodyReader
     /// finds it: at that offset from the image base when the image is laid out as loaded, at the matching file offset
     /// when it is laid out as its file; null when the dump does not record the image base or its layout.
     /// </summary>
-    internal static ulong? CodeAddress(ClrModule module, ImageLayout? layout, PEReader file, int rva)
+    /// <param name="module">The module that defines the method.</param>
+    /// <param name="layout">How its image is laid out in the process.</param>
+    /// <param name="file">The module's file.</param>
+    /// <param name="rva">Where the process's build has the body.</param>
+    /// <param name="rvaInFile">Where <paramref name="file"/> has it, which is elsewhere in the build for another system.</param>
+    internal static ulong? CodeAddress(ClrModule module, ImageLayout? layout, PEReader file, int rva, int rvaInFile)
     {
-        if (module.ImageBase == 0 || layout is null)
+        if (module.ImageBase == 0 || layout is null || (layout == ImageLayout.Flat && rva != rvaInFile))
         {
             return null;
         }
@@ -355,7 +373,7 @@ internal static class MethodBodyReader
             return null;
         }
 
-        BlobReader header = file.GetSectionData(rva).GetReader();
+        BlobReader header = file.GetSectionData(rvaInFile).GetReader();
         byte first = header.ReadByte();
         int headerSize = (first & 0x3) == TinyFormat ? TinyHeaderSize : (header.ReadByte() >> 4) * 4;
         return module.ImageBase + (ulong)offset + (ulong)headerSize;

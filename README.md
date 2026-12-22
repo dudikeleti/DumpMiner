@@ -77,7 +77,8 @@ read what a debugger reads, without its commands:
   frames between them, named from each module's symbols as a native debugger
   names them. Locks are drawn as a graph of who waits for whom, with a deadlock
   as a red loop. Also the thread pool's queues, the timers, and the chains of
-  async calls that have not completed, with whether each can still go on.
+  async calls that have not completed, runtime async in .NET 11 included, with
+  whether each can still go on.
 - **Heap**: live objects by type; an object's fields, elements or text, its
   header, which thread holds its lock, and the methods a delegate calls; the roots
   that keep it alive, what freeing it would free, and a graph of its references;
@@ -253,15 +254,16 @@ Runtimes:
 
 Limits worth knowing before you start:
 
-- **A dump opens on the system it was taken on.** DumpMiner reads the runtime in a
-  dump with that runtime's data access component (DAC), built for the system
-  DumpMiner runs on: open a Linux dump on Linux, in a container or a VM if need be.
-  It finds the DAC on the machine or downloads it from Microsoft's symbol server,
-  with no setup in most cases ([Opening dumps](docs/dump-access.md)).
+- **A dump opens on the system it was taken on, and a Linux dump on Windows too.**
+  DumpMiner reads the runtime in a dump with that runtime's data access component
+  (DAC), built for the system DumpMiner runs on. It finds the DAC on the machine or
+  downloads it from Microsoft's symbol server, with no setup in most cases
+  ([Opening dumps](docs/dump-access.md)).
 - **Architecture.** The installers are x64 for Windows and Linux and Apple silicon
   for macOS; the Linux builds need glibc, so not Alpine. A dump of a process of
   another architecture, such as a 32-bit one, usually needs a DumpMiner built for
-  that architecture.
+  that architecture. DumpMiner on Windows opens dumps from Alpine and from Arm64
+  Linux too.
 - **Take dumps with the heap.** A mini or triage dump holds thread stacks but no
   objects: enough for a crash, not for a hang or a memory problem. Rules that
   need objects then report *inconclusive*, never *ruled out*, and the heap views

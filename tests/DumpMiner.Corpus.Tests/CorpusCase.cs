@@ -20,6 +20,8 @@ public sealed class CorpusCase
     public const string NoCorpus = "(no corpus)";
     public const string NoVariants = "(no dump variants)";
 
+    private const string RuntimeAsyncSuffix = "-runtime-async";
+
     private CorpusCase(string directory, JsonObject labels, CaseLabels parsed)
     {
         Directory = directory;
@@ -49,6 +51,12 @@ public sealed class CorpusCase
     public int RuntimeMajorVersion => Version.Parse(Labels["runtime"]!["version"]!.GetValue<string>()).Major;
 
     public string TargetFramework => Labels["runtime"]!["targetFramework"]!.GetValue<string>();
+
+    /// <summary>Whether .NET 11's runtime async ran the program's async methods, which then have no state machines.</summary>
+    public bool RuntimeAsync => TargetFramework.EndsWith(RuntimeAsyncSuffix, StringComparison.Ordinal);
+
+    /// <summary>The ID of the case that ran the same scenario on the same runtime with state machines; null when this one did.</summary>
+    public string? StateMachineCase => RuntimeAsync ? Id[..^RuntimeAsyncSuffix.Length] : null;
 
     /// <summary>Whether the case ran on .NET Framework, whose target framework monikers have no dot (net48, unlike net10.0).</summary>
     public bool IsNetFramework => !TargetFramework.Contains('.', StringComparison.Ordinal);
@@ -95,6 +103,10 @@ public sealed class CorpusCase
     /// <summary>The IDs of one scenario's cases, one for each framework it ran on; none without a corpus.</summary>
     public static IEnumerable<string> IdsOf(string scenario) =>
         CorpusDirectory is { } root ? CaseIds(root).Where(id => id.StartsWith(scenario + ".", StringComparison.Ordinal)) : [];
+
+    /// <summary>The IDs of the cases whose program .NET 11's runtime async ran; a single placeholder when no corpus is configured.</summary>
+    public static TheoryData<string> RuntimeAsyncIds() =>
+        CorpusDirectory is { } root ? [.. CaseIds(root).Where(static id => id.EndsWith(RuntimeAsyncSuffix, StringComparison.Ordinal))] : [NoCorpus];
 
     /// <summary>IDs of the form <c>case/file</c> for every dump variant; a single placeholder when there are none.</summary>
     public static TheoryData<string> VariantIds()
@@ -180,6 +192,7 @@ public readonly record struct LockWait(int OwnerManagedThreadId, ulong LockAddre
 public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int runtimeMajorVersion) : IDisposable
 {
     private Dictionary<ulong, int>? _monitorOwners;
+    private Dictionary<ulong, string>? _suspendedMethods;
 
     /// <summary>Opens a corpus dump's single runtime with a DAC that matches its build identity.</summary>
     public static OpenDump Load(string path, bool isNetFramework, bool verifyDacSignature, int runtimeMajorVersion)
@@ -243,15 +256,57 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
 
     /// <summary>
     /// The boxed state machines on the heap of an async method named <c>Namespace.Type.Method</c>, one per call. The state
-    /// machine of an async iterator is a class, which its box references: only the box counts.
+    /// machine of an async iterator is a class, which its box references: only the box counts. The name leaves out the type
+    /// arguments of a generic type, and names a lambda, a local function and an explicit implementation of an interface as
+    /// the compiler does.
     /// </summary>
     public IEnumerable<ClrObject> AsyncStateMachines(string methodId)
     {
         var (type, method) = SplitMember(methodId);
         string stateMachine = $"{type}+<{method}>d__";
-        return AllObjects().Where(o => o.IsValid && o.Type is { DisplayName: { } name } t && name.Contains(stateMachine, StringComparison.Ordinal) &&
-            (t.IsValueType || !name.StartsWith(stateMachine, StringComparison.Ordinal)));
+        return AllObjects().Where(o => o.IsValid && o.Type is { DisplayName: { } name } t && (ClrTasks.AsyncMethod(name) == methodId ||
+            (name.Contains(stateMachine, StringComparison.Ordinal) && (t.IsValueType || !name.StartsWith(stateMachine, StringComparison.Ordinal)))));
     }
+
+    /// <summary>
+    /// The objects that keep the calls of an async method named <c>Namespace.Type.Method</c>, one per call: its boxed state
+    /// machines, and the continuations of its calls that .NET 11's runtime async runs, which are those that wait.
+    /// </summary>
+    public IEnumerable<ClrObject> AsyncCalls(string methodId)
+    {
+        var (type, method) = SplitMember(methodId);
+        string stateMachine = $"{type}+<{method}>d__";
+        return AsyncStateMachines(methodId).Concat(SuspendedMethods.Where(m => m.Value == stateMachine && !IsAwait(Heap.GetObject(m.Key))).Select(m => Heap.GetObject(m.Key)));
+    }
+
+    /// <summary>
+    /// The type name of an object; for what a runtime-async call keeps while it waits, <c>Namespace.Type+&lt;Method&gt;d__</c>,
+    /// as the state machine of the method that waits would be named.
+    /// </summary>
+    public string? HolderName(ClrObject obj) => SuspendedMethods.GetValueOrDefault(obj.Address) ?? obj.Type?.DisplayName;
+
+    // By the address of each continuation of a runtime-async call, the method that waits: for one that says how the call
+    // awaits, the method that does.
+    private Dictionary<ulong, string> SuspendedMethods => _suspendedMethods ??= ReadSuspendedMethods();
+
+    private Dictionary<ulong, string> ReadSuspendedMethods()
+    {
+        var calls = new RuntimeAsyncCalls(Runtime, session: null);
+        Dictionary<ulong, string> methods = [];
+        foreach (ClrObject continuation in AllObjects().Where(static o => o is { IsValid: true, Type: { } type } && ClrTasks.IsRuntimeAsyncContinuation(type)))
+        {
+            if (calls.Method(IsAwait(continuation) ? continuation.ReadObjectField("Next") : continuation).Name is { } name)
+            {
+                var (type, method) = SplitMember(name);
+                methods.Add(continuation.Address, $"{type}+<{method}>d__");
+            }
+        }
+
+        return methods;
+    }
+
+    private static bool IsAwait(ClrObject continuation) =>
+        continuation.Type?.DisplayName is ClrTasks.RuntimeAsyncTaskContinuation or ClrTasks.RuntimeAsyncValueTaskContinuation;
 
     /// <summary>The distinct types of the objects that hold a reference to an object of <paramref name="typeName"/>.</summary>
     public IReadOnlyCollection<ClrType> ReferrerTypes(string typeName)
@@ -315,7 +370,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         SubjectKind.Type => Type(subject.Id) is not null || Objects(subject.Id).Any(),
         // The runtime's method list can miss a method that is on a stack (seen for a finalizer in a Windows .NET 10 dump).
         SubjectKind.Method => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true ||
-                              Runtime.Threads.Any(t => Frames(t).Contains(subject.Id)),
+                              Runtime.Threads.Any(t => Frames(t).Contains(subject.Id)) || AsyncCalls(subject.Id).Any(),
         SubjectKind.Field => SplitMember(subject.Id) is var (type, field) && Type(type) is { } t &&
                              (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null ||
                               t.ThreadStaticFields.Any(f => f.Name == field)),

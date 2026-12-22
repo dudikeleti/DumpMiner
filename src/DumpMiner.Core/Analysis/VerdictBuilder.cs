@@ -39,7 +39,7 @@ internal static class VerdictBuilder
             { ErrorCode: RuntimeOpenError.DacFetchFailed } =>
                 $"The dump was not analysed: {Dac}, could not be downloaded, or its downloaded copy could not be used. {NotTheDump} Opening it again once this machine can reach the symbol server, the site DumpMiner downloads the DAC from (it sends only the runtime's build ID), or on a machine with the same .NET build, can let DumpMiner analyse it.",
             { ErrorCode: RuntimeOpenError.DacSignatureRejected } => $"The dump was not analysed: {Dac}, failed the signature check, so DumpMiner did not load it. {NotTheDump}",
-            { ErrorCode: RuntimeOpenError.CrossPlatform } => $"The dump was not analysed: it comes from another operating system, and {Dac}, runs only there. Analyse it on that operating system.",
+            { ErrorCode: RuntimeOpenError.CrossPlatform } => $"The dump was not analysed: it comes from another operating system, and {Dac}, exists only for that one. Analyse it there.",
             { ErrorCode: RuntimeOpenError.CrossArchitecture } runtime => CrossArchitecture(dump, runtime.Kind),
             { ErrorCode: RuntimeOpenError.NoManagedHeap } =>
                 "The dump was not analysed: the .NET runtime in it has no managed heap that DumpMiner could read. Either the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages its memory; if the process was already running .NET code, capture the dump again.",
@@ -159,7 +159,7 @@ internal static class VerdictBuilder
         // gives both.
         { ErrorCode: RuntimeOpenError.NoManagedHeap } =>
             "which has no managed heap that DumpMiner could read: either it was loaded but not started, or not finished starting, when the dump was written, or the dump lacks or damages its memory",
-        { ErrorCode: RuntimeOpenError.CrossPlatform } => $"which DumpMiner could not read, because {ItsDac} runs only on the operating system the dump comes from",
+        { ErrorCode: RuntimeOpenError.CrossPlatform } => $"which DumpMiner could not read, because {ItsDac} exists only for the operating system the dump comes from",
         { ErrorCode: RuntimeOpenError.CrossArchitecture } => $"which DumpMiner could not read, because {ItsDac} cannot run in this process, which has another architecture",
         { ErrorCode: RuntimeOpenError.DacNotFound } => $"which DumpMiner could not read, because neither this machine nor the symbol servers have {ItsDac.TrimEnd(',')}",
         { ErrorCode: RuntimeOpenError.DacUnavailableOffline } => $"which DumpMiner could not read, because this machine does not have {ItsDac} and downloads are off",

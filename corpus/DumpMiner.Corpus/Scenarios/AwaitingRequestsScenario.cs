@@ -23,6 +23,8 @@ internal sealed class AwaitingRequestsScenario : Scenario
         "sync-over-async case, but asynchronously. No thread waits for it: the requests exist only as state " +
         "machines on the heap, and the thread pool is idle. Sync-over-async or starvation findings are false positives.";
 
+    public override bool HasAsyncMethods => true;
+
     public override string Problem => "none";
 
     public override IReadOnlyList<string> TrapFor => ["sync-over-async"];

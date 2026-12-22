@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection.PortableExecutable;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
@@ -12,7 +13,16 @@ namespace DumpMiner.Modules;
 /// <summary>A module file found outside the dump.</summary>
 /// <param name="Path">Full path of the file.</param>
 /// <param name="Source">Where it was found.</param>
-internal sealed record ModuleFile(string Path, ModuleFileSource Source);
+internal sealed record ModuleFile(string Path, ModuleFileSource Source)
+{
+    /// <summary>
+    /// The system the file's native code is for, such as "AMD64 macOS", when it is not the one the process ran on;
+    /// <see langword="null"/> when it is, or when the dump does not say. The builds of an assembly for two systems can
+    /// have the same timestamp and size, and a symbol server keeps one of them for both. Their metadata and IL are the
+    /// same, but for where in the file they are; everything else is not.
+    /// </summary>
+    public string? OtherSystem { get; init; }
+}
 
 /// <summary>Lists the modules of a dump, PE modules and native libraries, and writes the PE modules back as files.</summary>
 /// <remarks>
@@ -227,9 +237,17 @@ public sealed partial class ModuleExtractor
         }
         else if (FindSameBuild(module, timeStamp, imageSize, notes) is { } file)
         {
+            if (file.OtherSystem is { } system)
+            {
+                return image with { Notes = [.. notes, $"{file.Path} is the same build for {system}, of which only the metadata and the IL are those of the process, so it was not used.", .. image.Notes] };
+            }
+
             try
             {
-                return ModuleImageReader.FromFile(file.Path, file.Source, module.ImageBase, [lacks, .. notes]);
+                ModuleImageInfo found = ModuleImageReader.FromFile(file.Path, file.Source, module.ImageBase, [lacks, .. notes]);
+                return OtherCopy(image.Headers?.CheckSum, found.Headers?.CheckSum) is { } other
+                    ? found with { Headers = image.Headers, Signature = image.Signature, Notes = [.. found.Notes, $"{file.Path} {other} The headers and the signature here are those of the dump."] }
+                    : found;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -238,6 +256,33 @@ public sealed partial class ModuleExtractor
         }
 
         return image with { Notes = [.. notes, .. image.Notes] };
+    }
+
+    /// <summary>
+    /// Says that a file of the same build is not the very file the process loaded, by the <c>CheckSum</c> of their
+    /// headers; <see langword="null"/> when it can be. The copies of an assembly in Microsoft's installers, packages and
+    /// symbol server can each have a signature of their own, which the sum covers.
+    /// </summary>
+    private static string? OtherCopy(string? process, string? file) => process is not null && file is not null && process != file
+        ? $"has the same build but is not the very file the process loaded: its header's CheckSum is {file}, not {process}."
+        : null;
+
+    private static string? CheckSum(string path)
+    {
+        using FileStream file = File.OpenRead(path);
+        return CheckSum(file);
+    }
+
+    private static string? CheckSum(Stream file)
+    {
+        try
+        {
+            return new PEHeaders(file).PEHeader is { CheckSum: var sum } ? ModuleImageReader.Hex32(sum) : null;
+        }
+        catch (BadImageFormatException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Words of a list: "a", "a and b", "a, b and c".</summary>
@@ -319,7 +364,9 @@ public sealed partial class ModuleExtractor
         }
         else if (FindSameBuild(module, timeStamp, imageSize, notes) is { } file && Copy(directory, module, file.Path, notes) is { } copied)
         {
-            notes.Add($"Used {file.Path}, which has the same build.");
+            notes.Add(file.OtherSystem is { } system
+                ? $"Used {file.Path}, which is the same build for {system}: its metadata and IL are those of the process, its native code is not."
+                : $"Used {file.Path}, which {(image is null ? null : OtherCopy(CheckSum(new MemoryStream(image.File)), CheckSum(copied))) ?? "has the same build."}");
             return Remember(module, timeStamp, imageSize, Written(module, copied, file.Source, missing: 0, notes));
         }
 
@@ -437,7 +484,7 @@ public sealed partial class ModuleExtractor
         return Write(directory, module, file);
     }
 
-    // .NET's own native files, which stamp their version into themselves: only theirs are looked up on this machine
+    // .NET's own native files, which stamp their version into themselves: only theirs are looked for outside the dump
     // when the dump lacks the stamp's page, as reading every library's file would be slow.
     [GeneratedRegex(@"^(dotnet|lib(coreclr|clrjit\w*|clrgc\w*|hostfxr|hostpolicy|mscordaccore|mscordbi|System\.[\w.]+|Microsoft\.[\w.]+)\.(so|dylib))$")]
     private static partial Regex DotNetFile();
@@ -471,9 +518,9 @@ public sealed partial class ModuleExtractor
     }
 
     /// <summary>
-    /// The stamp of <paramref name="module"/>'s file on this machine, at the path the dump records or in the program's
-    /// folder, when it is the same build, by build ID; heap dumps leave out the read-only pages that hold it, which the
-    /// file has.
+    /// The stamp of <paramref name="module"/>'s file, when one of the same build, by build ID, is on this machine, in the
+    /// program's folder, in the symbol cache or on a symbol server; heap dumps leave out the read-only pages that hold it,
+    /// which the file has.
     /// </summary>
     private static string? StampOfSameBuild(DumpSession session, ModuleInfo module)
     {
@@ -482,9 +529,10 @@ public sealed partial class ModuleExtractor
             return null;
         }
 
-        var build = new ModuleIdentity(Convert.ToHexString(module.BuildId.AsSpan()), 0, 0);
-        ModuleFormat format = module.Kind == ModuleKind.MachO ? ModuleFormat.MachO : ModuleFormat.Elf;
-        return session.Files.FindOnThisMachine(module.FileName, SymbolFileChecks.Module(format, build: build)) is { } file ? RuntimeBuildStamp.TryRead(file.Path) : null;
+        ModuleFile? file = module.Kind == ModuleKind.Elf
+            ? session.Files.FindElfImage(module.FileName, module.BuildId)
+            : session.Files.FindOnThisMachine(module.FileName, SymbolFileChecks.Module(ModuleFormat.MachO, build: new ModuleIdentity(Convert.ToHexString(module.BuildId.AsSpan()), 0, 0)));
+        return file is null ? null : RuntimeBuildStamp.TryRead(file.Path);
     }
 
     private sealed record Candidate(DumpModule Module, ulong ImageBase, ImageLayout? Layout, int TimeStamp, int ImageSize);

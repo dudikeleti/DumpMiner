@@ -28,18 +28,64 @@ and this project adheres to
   `open_dump` takes it as `programFolder`, and `mcp --program` sets it for every
   dump. The desktop app names the files that are missing under the verdict and
   offers to choose their folder.
+- Linux dumps open on Windows, in the desktop app, the command line and MCP, with
+  nothing to set up: the DAC that Microsoft builds for this is downloaded from its
+  symbol server. The reports are the ones DumpMiner on Linux gives. Dumps from
+  Alpine and Arm64 Linux open there too. It needs a .NET that Microsoft built, not
+  one from a distribution's own packages.
 - `programFiles` in the JSON of every report about a dump, in `info` and in
   `open_dump`'s result: how many of the program's assemblies there are, how many
   can be read, and which files are missing or are another build.
+- Async calls that .NET 11 runs without a state machine (runtime async), as its
+  own libraries and ASP.NET Core do. `async`, `list_async` and the desktop app
+  list each suspended method by name inside its chain, so one chain runs from a
+  socket through `HttpClient` and the program's methods to the server's request,
+  and say for each call whether it can still go on. SOS's `dumpasync` ends the
+  chain where such a call starts and names no method.
+- DM0010 (async hang) follows these calls, and also calls that await a
+  `ValueTask` with no task behind it, such as a read of a channel, a pipe or a
+  socket. DM0006, DM0009 and DM0106 follow calls through runtime async too, and
+  `threadpool` names the method that a queued one resumes. A program built with
+  state machines and the same program built with runtime async give the same
+  findings, which the tests check on every scenario with async methods.
 
 ### Changed
 
+- An async lambda or local function is named as the compiler names it, such as
+  `Shop.Orders+<>c.<Load>b__0_0`, in findings and lists: it was named
+  after its state machine.
+- An async method of a generic type has one name whatever the type arguments,
+  such as `Shop.Cache.LoadAsync` rather than `Shop.Cache<System.String>.LoadAsync`,
+  so DM0010 counts its calls together. `async` still lists each state machine's
+  type.
+- DM0010 reports up to 20 methods, not 5, and says how many it left out: with 5,
+  a lock that was never released could be missing from the report without a word.
 - The JSON documents are at `schemaVersion` 1.2, which only adds to 1.1; the
   schemas of 1.1 stay as 2.1.0 released them, in `schemas/1.1/`.
 - The macOS disk image is about a fifth smaller, with the same app in it: it is
   compressed with LZMA instead of zlib.
 - The app, the release archives and the .NET tool no longer carry the XML
   documentation files of DumpMiner's own assemblies.
+
+### Fixed
+
+- On a computer without the dump's .NET, the machine code of some of .NET's own
+  methods could be that of another system's build, and stack frames in them could
+  lose their names. About a fifth of .NET's assemblies have the same timestamp and
+  size for Linux and macOS, and Microsoft's symbol server keeps one file for both.
+  DumpMiner now recognizes the other one and takes the right file out of
+  Microsoft's package of the runtime on nuget.org.
+- On Windows, DumpMiner processes that downloaded the same file at the same time
+  into one symbol cache could fail to read it, so that a report lacked what the
+  file holds. They now take turns, and a file is downloaded once.
+- `modules --image` could show the checksum and the signature size of another copy
+  of a file than the one the process loaded, when it read parts the dump lacks from
+  a copy that is signed on its own, as those on Microsoft's symbol server are. It
+  now shows the dump's, and says that the file is another copy.
+- The native stack of a Linux thread that was reading the clock, as `Stopwatch`
+  and `DateTime.UtcNow` do, ended at its first frame, with no module or function.
+  That code is in a shared object the kernel maps into every process and no list
+  of files names (`linux-vdso.so.1`); DumpMiner now reads it from the dump.
 
 ## [2.1.0] - 2026-12-19
 

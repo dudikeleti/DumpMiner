@@ -103,7 +103,7 @@ internal static class NativeDisassembler
             return (code, ModuleFileSource.Dump);
         }
 
-        if (module.ImageBase == 0 || start < module.ImageBase || start + (ulong)size > module.ImageBase + module.Size || sources.File() is not { } file)
+        if (module.ImageBase == 0 || start < module.ImageBase || start + (ulong)size > module.ImageBase + module.Size || sources.NativeFile() is not { } file)
         {
             return (null, null);
         }

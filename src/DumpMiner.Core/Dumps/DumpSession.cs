@@ -199,7 +199,7 @@ public sealed partial class DumpSession : IDisposable
                 throw Truncated(truncation, null);
             }
 
-            files.AllowServerLookupsUnder(clrs.Select(clr => DacLocator.RuntimeInstallationRoot(clr.ModuleInfo.FileName)).OfType<string>());
+            files.SetDump(clrs.Select(clr => DacLocator.RuntimeInstallationRoot(clr.ModuleInfo.FileName)).OfType<string>(), target.EnumerateModules(), target.DataReader.Read);
             DumpOS os = DumpOS.From(target.DataReader.TargetPlatform);
             var locator = options.DacLocator ?? DacLocator.CreateDefault(symbols);
 
@@ -457,7 +457,7 @@ public sealed partial class DumpSession : IDisposable
             var error = lookup.Error ?? throw new UnreachableException("A lookup without a DAC always has an error.");
             return Failed(error, error switch
             {
-                RuntimeOpenError.CrossPlatform => $"The dump was taken on {os}; analyse it on {os}.",
+                RuntimeOpenError.CrossPlatform => $"The dump was taken on {os}, and no DAC that reads its runtime build runs on {locator.HostOS}; analyse it on {os}.",
                 RuntimeOpenError.CrossArchitecture => $"The dumped process is {target.DataReader.Architecture}; analyse it with DumpMiner running as {target.DataReader.Architecture}.",
                 RuntimeOpenError.DacUnavailableOffline => "The DAC for this runtime build is not on this machine or in the symbol cache.",
                 RuntimeOpenError.DacFetchFailed => "The DAC for this runtime build could not be downloaded, or its cached copy could not be used.",

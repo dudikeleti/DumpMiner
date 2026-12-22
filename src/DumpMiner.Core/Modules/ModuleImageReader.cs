@@ -159,7 +159,7 @@ internal static class ModuleImageReader
     /// The machine's name and, for ReadyToRun code, the operating system: crossgen2 XORs the machine with a value per
     /// system (IMAGE_FILE_MACHINE_NATIVE_OS_OVERRIDE in the runtime's pedecoder.h).
     /// </summary>
-    private static (string Name, string? OS) MachineOf(ushort machine)
+    internal static (string Name, string? OS) MachineOf(ushort machine)
     {
         if (MachineNames.TryGetValue(machine, out string? name))
         {
@@ -176,6 +176,9 @@ internal static class ModuleImageReader
 
         return (Hex16(machine), null);
     }
+
+    /// <summary>A PE header's machine in words, such as <c>AMD64 Linux</c>.</summary>
+    internal static string Describe(ushort machine) => MachineOf(machine) is (var name, { } os) ? $"{name} {os}" : MachineOf(machine).Name;
 
     private static ClrHeader? ReadCliHeader(ImageView view, ulong imageBase, PEHeaders headers)
     {
@@ -670,7 +673,7 @@ internal static class ModuleImageReader
 
     private static string Hex16(ushort value) => string.Create(CultureInfo.InvariantCulture, $"0x{value:x4}");
 
-    private static string Hex32(uint value) => string.Create(CultureInfo.InvariantCulture, $"0x{value:x8}");
+    internal static string Hex32(uint value) => string.Create(CultureInfo.InvariantCulture, $"0x{value:x8}");
 
     private static readonly Dictionary<ushort, string> MachineNames = new()
     {

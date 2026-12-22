@@ -25,7 +25,11 @@ internal enum ModuleFormat
 /// <param name="Architecture">Processor architecture, or <see langword="null"/> when the format names one DumpMiner does not know.</param>
 /// <param name="Identity">Build identity, or <see langword="null"/> when the file does not record one.</param>
 /// <param name="IsComplete">Whether the file is long enough to hold every section its headers describe.</param>
-internal sealed record ModuleFileInfo(ModuleFormat Format, Architecture? Architecture, ModuleIdentity? Identity, bool IsComplete);
+/// <param name="NativeMachine">
+/// The machine in the header of a PE file with native code, which for ReadyToRun code also tells the operating system;
+/// <see langword="null"/> for a file of IL alone, which runs the same everywhere.
+/// </param>
+internal sealed record ModuleFileInfo(ModuleFormat Format, Architecture? Architecture, ModuleIdentity? Identity, bool IsComplete, ushort? NativeMachine = null);
 
 /// <summary>Reads the <see cref="ModuleIdentity"/> and format of a module file on disk (ELF, Mach-O or PE).</summary>
 public static class ModuleIdentityReader
@@ -124,7 +128,8 @@ public static class ModuleIdentityReader
             };
 
             var identity = new ModuleIdentity(null, headers.CoffHeader.TimeDateStamp, peHeader.SizeOfImage);
-            return new ModuleFileInfo(ModuleFormat.PE, architecture, identity, stream.Length >= required);
+            bool isILAlone = headers.CorHeader is { ManagedNativeHeaderDirectory.Size: 0 } cor && cor.Flags.HasFlag(CorFlags.ILOnly);
+            return new ModuleFileInfo(ModuleFormat.PE, architecture, identity, stream.Length >= required, isILAlone ? null : (ushort)headers.CoffHeader.Machine);
         }
         catch (BadImageFormatException)
         {

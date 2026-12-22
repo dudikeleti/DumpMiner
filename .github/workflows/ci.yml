@@ -354,15 +354,15 @@ jobs:
 
   # Each corpus job builds and generates the corpus itself, which takes about as long as fetching one would. The two jobs
   # that must read the very same dumps on different computers pass them through the cache.
-  # The corpus tests are split in two jobs, the dumps' own tests and the tools' tests, which take about as long as
-  # each other on macOS, so that neither waits for the other.
+  # The corpus tests are split in two jobs, the dumps' own tests and the tests of the tools and the desktop host, so that
+  # neither waits for the other.
   corpus-tests:
     name: Corpus tests (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # macOS runners took 42 minutes to build, generate the corpus and run these tests, and more than 45 once the corpus
-    # grew by four scenarios.
+    # macOS runners took up to 41 minutes to build, generate the corpus and run these tests, before the scenarios with
+    # async methods ran with runtime async too, which made the corpus a fifth larger.
     timeout-minutes: 60
     strategy: *os-matrix
 
@@ -384,14 +384,6 @@ jobs:
       - name: Check corpus labels against the dumps
         run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
         env:
-          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-
-      - *allow-sandbox
-
-      - name: Test the desktop host on the corpus
-        run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
-        env:
-          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
   corpus-tool-tests:
@@ -455,6 +447,13 @@ jobs:
           DUMPMINER_CORPUS_PART: ${{ matrix.part }}
           DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_DOTNET_DUMP: ${{ runner.os != 'macOS' && format('{0}/tools/dotnet-dump{1}', runner.temp, runner.os == 'Windows' && '.exe' || '') || '' }}
+
+      - name: Test the desktop host on the corpus
+        if: matrix.part != '2/2'
+        run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
+        env:
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
   # The MCP server on the corpus runs apart from the command-line tool's tests: on Windows the two took over an hour
   # together.
@@ -821,6 +820,15 @@ jobs:
           cp -r corpus/DumpMiner.Corpus/bin/Release other-computer/program
           python3 .github/scripts/other_computer.py read "$DUMPMINER_CLI" other-computer/corpus other-computer/writer
 
+      # The system's own libraries that the processes loaded, as their user copies them from the image one ran in: no
+      # symbol server has them, and the names of their functions are in the files alone.
+      - name: Add the system's libraries to the program's files
+        run: |
+          mkdir other-computer/program/system
+          jq -r '.nativeLibraries[].path' other-computer/writer/*.modules.json | grep -E '^/(usr/)?lib' | grep -v /dotnet/ | sort -u | tee libraries.txt
+          test -s libraries.txt
+          xargs -I {} cp -L {} other-computer/program/system/ < libraries.txt
+
       - name: Name the cache
         id: key
         run: echo "key=other-computer-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
@@ -841,7 +849,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - *checkout
@@ -867,7 +875,7 @@ jobs:
       - name: Compare with the reports of the computer that wrote the dumps
         shell: bash
         run: |
-          python .github/scripts/other_computer.py compare other-computer/writer other-computer/reader > comparison.txt || code=$?
+          python .github/scripts/other_computer.py compare other-computer/writer other-computer/reader ${{ runner.os != 'Linux' && '--other-system' || '' }} > comparison.txt || code=$?
           cat comparison.txt
           sed '/^$/,$d' comparison.txt >> "$GITHUB_STEP_SUMMARY"
           exit "${code:-0}"

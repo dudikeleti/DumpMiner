@@ -50,6 +50,7 @@ public sealed class CorpusLabelTests
 
     // The namespace of the async-busy-locks program, with its trailing dot.
     private const string Backoffice = "DumpMiner.Corpus.Scenarios.Backoffice.";
+    private const string Feeds = "DumpMiner.Corpus.Scenarios.Feeds.";
     private const string RegexRunnerType = "System.Text.RegularExpressions.RegexRunner";
 
     /// <summary>The app every corpus dump is of: the corpus program, by its assembly's file name.</summary>
@@ -712,7 +713,7 @@ public sealed class CorpusLabelTests
 
                     // One call of the awaiting method, still suspended: when its continuation is queued, it waits in
                     // the UI thread's queue, otherwise for data that never arrives.
-                    Assert.Single(dump.AsyncStateMachines(facts["awaitingMethod"]!.GetValue<string>()));
+                    Assert.Single(dump.AsyncCalls(facts["awaitingMethod"]!.GetValue<string>()));
 
                     // The callbacks the thread queued to itself before it blocked are still queued.
                     int queuedAhead = facts["queuedAhead"]!.GetValue<int>();
@@ -735,7 +736,7 @@ public sealed class CorpusLabelTests
                     string awaitingMethod = facts["awaitingMethod"]!.GetValue<string>();
                     var (client, _) = OpenDump.SplitMember(awaitingMethod);
                     Assert.DoesNotContain(dump.Runtime.Threads, t => OpenDump.Frames(t).Any(f => f.StartsWith(client, StringComparison.Ordinal)));
-                    Assert.Equal(facts["pendingRequests"]!.GetValue<int>(), dump.AsyncStateMachines(awaitingMethod).Count());
+                    Assert.Equal(facts["pendingRequests"]!.GetValue<int>(), dump.AsyncCalls(awaitingMethod).Count());
 
                     // The downstream call's completion source is held as pending I/O is, by a GC handle.
                     Assert.True(facts["pendingIoHandle"]!.GetValue<bool>());
@@ -752,7 +753,7 @@ public sealed class CorpusLabelTests
                     foreach (string group in new[] { "gate", "archive", "replica" })
                     {
                         string method = facts[$"{group}Method"]!.GetValue<string>();
-                        Assert.Equal(facts[$"{group}Calls"]!.GetValue<int>(), dump.AsyncStateMachines(method).Count());
+                        Assert.Equal(facts[$"{group}Calls"]!.GetValue<int>(), dump.AsyncCalls(method).Count());
                         string gateway = method[..method.LastIndexOf('.')];
                         ClrObject source = dump.StaticObject(facts[$"{group}Field"]!.GetValue<string>());
                         Assert.Equal(0, source.ReadObjectField("_task").ReadField<int>("m_stateFlags") & TaskCompleted);
@@ -1188,7 +1189,12 @@ public sealed class CorpusLabelTests
                     var kept = TaskFaults(dump.StaticObject(facts["keptIn"]!.GetValue<string>()));
                     Assert.Equal(facts["keptFaulted"]!.GetValue<int>(), kept.Count);
                     Assert.All(kept, f => Assert.Equal((true, false, facts["exceptionType"]!.GetValue<string>()), (f.Faulted, f.Handled, f.ExceptionType)));
-                    Assert.Equal(facts["keptFaulted"]!.GetValue<int>() + facts["droppedFaulted"]!.GetValue<int>(), dump.AsyncStateMachines(facts["faultedMethod"]!.GetValue<string>()).Count());
+
+                    // A call that runtime async ran keeps no method once it faulted, only its task.
+                    IEnumerable<ClrObject> calls = corpusCase.RuntimeAsync
+                        ? dump.AllObjects().Where(static o => o is { IsValid: true, Type: { } type } && ClrTasks.IsRuntimeAsyncTask(type) && TaskFault(o).Faulted)
+                        : dump.AsyncCalls(facts["faultedMethod"]!.GetValue<string>());
+                    Assert.Equal(facts["keptFaulted"]!.GetValue<int>() + facts["droppedFaulted"]!.GetValue<int>(), calls.Count());
                     break;
                 }
 
@@ -1433,7 +1439,7 @@ public sealed class CorpusLabelTests
                     // Every waiting call is alive after a full collection, and no thread runs one: they all wait.
                     foreach (string group in facts.Select(static fact => fact.Key).Where(static key => key.EndsWith("Method", StringComparison.Ordinal)).Select(static key => key[..^"Method".Length]))
                     {
-                        Assert.Equal(facts[$"{group}Calls"]!.GetValue<int>(), dump.AsyncStateMachines(facts[$"{group}Method"]!.GetValue<string>()).Count());
+                        Assert.Equal(facts[$"{group}Calls"]!.GetValue<int>(), dump.AsyncCalls(facts[$"{group}Method"]!.GetValue<string>()).Count());
                     }
 
                     Assert.DoesNotContain(dump.Runtime.Threads, t => OpenDump.Frames(t).Any(f => f.StartsWith(Fulfillment, StringComparison.Ordinal)));
@@ -1445,7 +1451,8 @@ public sealed class CorpusLabelTests
                     // delivery a notice follows, are held by the closures that the watchers' events call, and the
                     // watchers, which were never started, by the calls.
                     // The render task of the label sheet was never started, and only the sheet and the calls that print
-                    // its labels hold it.
+                    // its labels hold it. A state machine keeps its sheet; runtime async does not, as the method no longer
+                    // uses it when it waits, so the sheet is gone.
                     Assert.True(facts["noGcRegion"]!.GetValue<bool>());
                     int rpcCalls = facts["rpcCalls"]!.GetValue<int>();
                     string rpcCall = $"{Fulfillment}InventoryRpc+<CallAsync>d__";
@@ -1469,13 +1476,13 @@ public sealed class CorpusLabelTests
                     Assert.All(renders, t => Assert.Equal(0, t.ReadField<int>("m_stateFlags") & TaskStarted));
                     var renderHolders = Holders(dump, "System.Threading.Tasks.Task<System.Byte[]>");
                     Assert.All(renders, t => Assert.Equal(
-                        [.. Enumerable.Repeat($"{Fulfillment}LabelPrinter+<PrintAsync>d__", labelsPerSheet), $"{Fulfillment}LabelSheet"],
+                        [.. Enumerable.Repeat($"{Fulfillment}LabelPrinter+<PrintAsync>d__", labelsPerSheet), .. corpusCase.RuntimeAsync ? [] : new[] { $"{Fulfillment}LabelSheet" }],
                         renderHolders[t.Address].Select(static h => h!.Contains("+<PrintAsync>d__", StringComparison.Ordinal) ? $"{Fulfillment}LabelPrinter+<PrintAsync>d__" : h).Order(StringComparer.Ordinal)));
-                    Assert.All(Holders(dump, $"{Fulfillment}LabelSheet"), sheet => Assert.All(sheet, h => Assert.Matches(@"\+<(ShipAsync|PrintAsync)>d__\d+>$", h)));
+                    Assert.All(Holders(dump, $"{Fulfillment}LabelSheet"), sheet => Assert.All(sheet, h => Assert.Matches(@"\+<(ShipAsync|PrintAsync)>d__(\d+>)?$", h)));
 
                     // The notice's iterator and the first parcel's call await one task, which only they, the notice's
                     // Task.WhenAll and the task's completion source reference.
-                    var notice = Assert.Single(dump.AsyncStateMachines(facts["noticeMethod"]!.GetValue<string>()));
+                    var notice = Assert.Single(dump.AsyncCalls(facts["noticeMethod"]!.GetValue<string>()));
                     Assert.Equal(
                         [$"{Fulfillment}CarrierDesk+<WaitForPickupAsync>d__", $"{Fulfillment}PickupNotice+<FollowAsync>d__", "System.Threading.Tasks.Task<System.String>[]", "System.Threading.Tasks.TaskCompletionSource<System.String>"],
                         replies[notice.ReadObjectField("StateMachine").ReadObjectField("pickup").Address]
@@ -1488,6 +1495,60 @@ public sealed class CorpusLabelTests
                     Assert.Equal(facts["exports"]!.GetValue<int>(), gates.Count);
                     Assert.All(gates, g => Assert.Equal(0, g.ReadField<int>("m_currentCount")));
                     Assert.Equal(facts["exportCalls"]!.GetValue<int>(), gates.Sum(static g => AsyncWaiters(g.ReadObjectField("m_asyncHead"))));
+                    break;
+                }
+
+            case "async-dropped-feeds":
+            case "async-live-feeds":
+                {
+                    // Every call waits, and no thread runs one.
+                    Dictionary<string, int> calls = facts["canEnd"] is JsonObject canEnd
+                        ? canEnd.ToDictionary(static m => m.Key, static m => m.Value!.GetValue<int>())
+                        : facts.Where(static f => f.Key.EndsWith("Method", StringComparison.Ordinal)).ToDictionary(static f => f.Value!.GetValue<string>(), f => facts[f.Key[..^"Method".Length] + "Calls"]!.GetValue<int>());
+                    Assert.All(calls, m => Assert.Equal(m.Value, dump.AsyncCalls(m.Key).Count()));
+                    Assert.DoesNotContain(dump.Runtime.Threads, t => OpenDump.Frames(t).Any(f => f.StartsWith(Feeds, StringComparison.Ordinal)));
+
+                    // What could end the waits: the writers of the sessions' channels in the publisher's list, those of the
+                    // tickers' in the list of feeds, and the acknowledgements that the link expects. The trap keeps them
+                    // all, and the defect none.
+                    bool live = corpusCase.Scenario == "async-live-feeds";
+                    HashSet<ulong> reachable = Reachable(dump);
+                    int Expected(string method) => live ? calls[$"{Feeds}{method}"] : 0;
+                    ClrObject[] Values(string key, string value) =>
+                        [.. dump.Objects($"System.Collections.Concurrent.ConcurrentDictionary<{key}, {value}>+Node").Where(n => reachable.Contains(n.Address)).Select(static n => n.ReadObjectField("_value"))];
+                    Assert.Equal(Expected("SessionFeed.WaitForUpdateAsync"), Values("System.String", "System.Collections.Generic.List<System.Threading.Channels.ChannelWriter<System.String>>").Sum(static l => l.ReadField<int>("_size")));
+                    Assert.Equal(Expected("PriceTicker.FollowAsync"), dump.StaticObject($"{Feeds}PriceTicker.Feeds").ReadField<int>("_size"));
+                    Assert.Equal(Expected("DeviceLink.SendAsync"), Values("System.Int32", $"{Feeds}Acknowledgement").Length);
+                    if (live)
+                    {
+                        Assert.Equal(Expected("SocketFeed.ReceiveAsync"), dump.StaticObject($"{Feeds}SocketFeed.s_senders").ReadField<int>("_size"));
+                        Assert.Equal(Expected("PipeFeed.ReadFrameAsync"), dump.StaticObject($"{Feeds}PipeFeed.s_writers").ReadField<int>("_size"));
+                    }
+
+                    break;
+                }
+
+            case "async-method-shapes":
+            case "async-composed-waits":
+                {
+                    // Every labelled call is alive after a full collection and waits, and so is every task in flight.
+                    Dictionary<string, int> calls = facts["canEnd"]!.AsObject().ToDictionary(static m => m.Key, static m => m.Value!.GetValue<int>());
+                    foreach (string group in facts.Select(static f => f.Key).Where(static key => key.EndsWith("Method", StringComparison.Ordinal)).Select(static key => key[..^"Method".Length]))
+                    {
+                        string method = facts[$"{group}Method"]!.GetValue<string>();
+                        calls[method] = calls.GetValueOrDefault(method) + facts[$"{group}Calls"]!.GetValue<int>();
+                    }
+
+                    Assert.All(calls, m => Assert.Equal((m.Key, m.Value), (m.Key, dump.AsyncCalls(m.Key).Count())));
+                    Assert.All(facts["inFlight"]!.AsObject(), list => Assert.Equal((list.Key, list.Value!.GetValue<int>()), (list.Key, PendingTasks(dump.StaticObject(list.Key)))));
+
+                    // A gate that calls wait for was taken whole, and its list holds a wait for each of them.
+                    foreach ((string field, JsonNode? waits) in facts["gates"]!.AsObject())
+                    {
+                        ClrObject gate = Gate(dump, field);
+                        Assert.Equal((0, waits!.GetValue<int>()), (gate.ReadField<int>("m_currentCount"), AsyncWaiters(gate.ReadObjectField("m_asyncHead"))));
+                    }
+
                     break;
                 }
 
@@ -1535,7 +1596,7 @@ public sealed class CorpusLabelTests
                     // for their finalizers.
                     Assert.True(facts["noGcRegion"]!.GetValue<bool>());
                     HashSet<ulong> reachable = Reachable(dump);
-                    var forgotten = dump.AsyncStateMachines(facts["forgottenCall"]!.GetValue<string>()).ToList();
+                    var forgotten = dump.AsyncCalls(facts["forgottenCall"]!.GetValue<string>()).ToList();
                     Assert.Equal(facts["forgotten"]!.GetValue<int>(), forgotten.Count);
                     Assert.DoesNotContain(forgotten, box => reachable.Contains(box.Address));
                     var abandoned = dump.Objects(facts["abandonedType"]!.GetValue<string>()).ToList();
@@ -1563,7 +1624,7 @@ public sealed class CorpusLabelTests
                     string controller = facts["controllerType"]!.GetValue<string>();
                     int requests = facts["requests"]!.GetValue<int>();
                     Assert.Equal(requests, facts["callsTheServiceGot"]!.GetValue<int>());
-                    Assert.Equal(requests, dump.AsyncStateMachines($"{controller}.GetAvailabilityAsync").Count());
+                    Assert.Equal(requests, dump.AsyncCalls($"{controller}.GetAvailabilityAsync").Count());
                     Assert.DoesNotContain(dump.Runtime.Threads, t => OpenDump.Frames(t).Any(f => f.StartsWith(controller + ".", StringComparison.Ordinal)));
                     break;
                 }
@@ -1635,7 +1696,7 @@ public sealed class CorpusLabelTests
                     string[] groups = [.. facts.Select(static fact => fact.Key).Where(static key => key.EndsWith("Method", StringComparison.Ordinal)).Select(static key => key[..^"Method".Length])];
                     foreach (string group in groups)
                     {
-                        Assert.Equal(facts[$"{group}Calls"]!.GetValue<int>(), dump.AsyncStateMachines(facts[$"{group}Method"]!.GetValue<string>()).Count());
+                        Assert.Equal(facts[$"{group}Calls"]!.GetValue<int>(), dump.AsyncCalls(facts[$"{group}Method"]!.GetValue<string>()).Count());
                     }
 
                     int onItsLock = facts["threadOnItsLock"]!.GetValue<int>();
@@ -1671,8 +1732,9 @@ public sealed class CorpusLabelTests
                     // catalog's sync, which holds its gate, is the continuation of a page load that waits for the gate.
                     ClrObject reply = Assert.Single(dump.Objects("System.Threading.Tasks.Task<System.Decimal>"));
                     Assert.True(HeldOnlyBy(Holders(dump, "System.Threading.Tasks.Task<System.Decimal>")[reply.Address], "RateTable+<RefreshAsync>d__"));
-                    ClrObject sync = Assert.Single(dump.AsyncStateMachines("DumpMiner.UnoptimizedCorpus.CatalogSync.SyncAllAsync"));
-                    Assert.Single(dump.AsyncStateMachines(facts["loadMethod"]!.GetValue<string>()), load => load.ReadObjectField("m_continuationObject").Address == sync.Address);
+                    ClrObject sync = Assert.Single(dump.AsyncCalls("DumpMiner.UnoptimizedCorpus.CatalogSync.SyncAllAsync"));
+                    string continuation = corpusCase.RuntimeAsync ? "Next" : "m_continuationObject";
+                    Assert.Single(dump.AsyncCalls(facts["loadMethod"]!.GetValue<string>()), load => load.ReadObjectField(continuation).Address == sync.Address);
                     break;
                 }
 
@@ -1713,20 +1775,29 @@ public sealed class CorpusLabelTests
                         ($"{Backoffice}Vault.CountAsync", 1),
                     })
                     {
-                        var boxes = dump.AsyncStateMachines(method).ToList();
-                        Assert.Equal(calls, boxes.Count);
-                        Assert.All(boxes, static box => Assert.Equal(0, box.ReadField<int>("m_stateFlags") & TaskCompleted));
+                        // Only a call that waits has a continuation, so one that runtime async runs is pending.
+                        var waiting = dump.AsyncCalls(method).ToList();
+                        Assert.Equal(calls, waiting.Count);
+                        Assert.All(waiting.Where(_ => !corpusCase.RuntimeAsync), static box => Assert.Equal(0, box.ReadField<int>("m_stateFlags") & TaskCompleted));
                     }
 
-                    // The ledger's recalculation, which holds its gate, is a box of a pooled ValueTask builder, not a
-                    // task, and only the delay it awaits references it, but for the box itself.
-                    ClrObject recalculation = Assert.Single(
-                        dump.AllObjects(),
-                        static o => o.Type?.DisplayName is { } name && name.StartsWith("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder", StringComparison.Ordinal)
-                            && name.Contains("GeneralLedger+<RecalculateAsync>d__", StringComparison.Ordinal));
-                    Assert.Equal(
-                        ["System.Threading.Tasks.Task+DelayPromise"],
-                        Holders(dump, recalculation.Type!.DisplayName!)[recalculation.Address].Where(holder => holder != recalculation.Type!.DisplayName));
+                    if (corpusCase.RuntimeAsync)
+                    {
+                        // Runtime async does not use the method's builder.
+                        Assert.Single(dump.AsyncCalls($"{Backoffice}GeneralLedger.RecalculateAsync"));
+                    }
+                    else
+                    {
+                        // The ledger's recalculation, which holds its gate, is a box of a pooled ValueTask builder, not a
+                        // task, and only the delay it awaits references it, but for the box itself.
+                        ClrObject recalculation = Assert.Single(
+                            dump.AllObjects(),
+                            static o => o.Type?.DisplayName is { } name && name.StartsWith("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder", StringComparison.Ordinal)
+                                && name.Contains("GeneralLedger+<RecalculateAsync>d__", StringComparison.Ordinal));
+                        Assert.Equal(
+                            ["System.Threading.Tasks.Task+DelayPromise"],
+                            Holders(dump, recalculation.Type!.DisplayName!)[recalculation.Address].Where(holder => holder != recalculation.Type!.DisplayName));
+                    }
 
                     ClrObject searchGate = Gate(dump, $"{Backoffice}SearchIndex._gate");
                     Assert.Equal((0, 0, true), (searchGate.ReadField<int>("m_currentCount"), searchGate.ReadField<int>("m_waitCount"), searchGate.ReadObjectField("m_asyncHead").IsNull));
@@ -1943,13 +2014,13 @@ public sealed class CorpusLabelTests
         Assert.Equal(Timeout.InfiniteTimeSpan.Ticks, regex.ReadValueTypeField("internalMatchTimeout").ReadField<long>("_ticks"));
     }
 
-    /// <summary>The type names of the objects that reference each object of <paramref name="typeName"/>, one per reference.</summary>
+    /// <summary>The names (<see cref="OpenDump.HolderName"/>) of the objects that reference each object of <paramref name="typeName"/>, one per reference.</summary>
     private static ILookup<ulong, string?> Holders(OpenDump dump, string typeName)
     {
         var targets = dump.Objects(typeName).Select(static o => o.Address).ToHashSet();
         return dump.AllObjects()
             .Where(static o => o.IsValid)
-            .SelectMany(o => o.EnumerateReferenceAddresses().Where(targets.Contains).Select(target => (Target: target, Holder: o.Type?.DisplayName)))
+            .SelectMany(o => o.EnumerateReferenceAddresses().Where(targets.Contains).Select(target => (Target: target, Holder: dump.HolderName(o))))
             .ToLookup(static r => r.Target, static r => r.Holder);
     }
 
