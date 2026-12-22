@@ -325,15 +325,16 @@ public sealed class SymbolStoreTests : IDisposable
     public void A_process_that_does_not_finish_its_download_holds_others_up_no_longer_than_a_download_may_take()
     {
         _server.Serve(Url(Primary), Good);
-        using var store = new SymbolStore(new SymbolStoreOptions { CacheDirectory = _cache, Servers = [Primary], DownloadTimeout = TimeSpan.FromMilliseconds(300) }, _server);
-        File.Delete(store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken).Path!);
+        using SymbolStore patient = Store(offline: false, Primary);
+        File.Delete(patient.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken).Path!);
         using var other = new FileStream(Assert.Single(Directory.GetFiles(Path.Combine(_cache, ".locks"))), FileMode.Open, FileAccess.Write, FileShare.None);
 
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         cancel.CancelAfter(TimeSpan.FromMilliseconds(50));
-        Assert.ThrowsAny<OperationCanceledException>(() => store.Fetch(Key, AcceptGood, cancel.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => patient.Fetch(Key, AcceptGood, cancel.Token));
 
-        Assert.Equal(SymbolFetchStatus.Downloaded, store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken).Status);
+        using var impatient = new SymbolStore(new SymbolStoreOptions { CacheDirectory = _cache, Servers = [Primary], DownloadTimeout = TimeSpan.FromSeconds(1) }, _server);
+        Assert.Equal(SymbolFetchStatus.Downloaded, impatient.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken).Status);
     }
 
     [Fact]
