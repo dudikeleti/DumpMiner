@@ -1,0 +1,116 @@
+name: Linux dumps on Windows (trial)
+
+# A trial: do dumps taken on Linux give the same reports when a Windows machine reads them? One job generates the
+# corpus on Linux, a second Linux machine and a Windows machine, neither of which has the programs that were dumped,
+# read it, and the reports of the two are compared.
+
+on:
+  push:
+    branches: [claude/project-thread-mjhgoa]
+    paths: ['.github/workflows/linux-on-windows.yml', '.github/scripts/probe.py', 'src/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  TOOL: src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll
+  DEEP: unhandled-exception.net11.0,deadlock.net11.0,async-hang.net11.0,native-crash.net11.0,stack-overflow.net11.0,aspnetcore-slow-dependency.net11.0,delegate-kinds.net11.0,native-waits.net11.0,memory-shapes.net11.0,unhandled-exception.net10.0,async-hang.net10.0,pool-consumers.net10.0
+
+jobs:
+  generate:
+    name: Generate the corpus on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &setup-dotnet
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - name: Build the corpus tool
+        run: dotnet build --configuration Release corpus/DumpMiner.Corpus
+      - name: Generate
+        run: |
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out linux-corpus
+          find linux-corpus -name 'dump.mini.dmp' -delete
+          du -sh linux-corpus
+          find linux-corpus -name dump.dmp | wc -l
+      - name: Keep the corpus for the other jobs
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: linux-corpus
+          key: linux-corpus-${{ github.run_id }}
+          enableCrossOsArchive: true
+
+  linux:
+    name: Read it on another Linux machine
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *setup-dotnet
+      - &build
+        name: Build the tool
+        run: dotnet build --configuration Release src/DumpMiner.Cli
+      - &corpus
+        name: Get the corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: linux-corpus
+          key: linux-corpus-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Allow the reproduce sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - &read
+        name: Read the dumps
+        shell: bash
+        run: python .github/scripts/probe.py run "$TOOL" linux-corpus reports-${{ runner.os }} --deep "$DEEP"
+      - &evaluate
+        name: Measure rule accuracy
+        shell: bash
+        run: dotnet "$TOOL" eval linux-corpus --markdown-output evaluation.md > /dev/null; code=$?; cat evaluation.md; exit $code
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports-Linux
+          key: linux-reports-${{ github.run_id }}
+          enableCrossOsArchive: true
+
+  windows:
+    name: Read it on Windows
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - *setup-dotnet
+      - *build
+      - *corpus
+      - name: Open one dump
+        shell: bash
+        run: |
+          dotnet "$TOOL" info linux-corpus/unhandled-exception.net11.0/dump.dmp
+          dotnet "$TOOL" info linux-corpus/unhandled-exception.net10.0/dump.dmp
+          dotnet "$TOOL" analyze linux-corpus/unhandled-exception.net11.0/dump.dmp
+      - *read
+      - *evaluate
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: reports-Linux
+          key: linux-reports-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Compare with the Linux machine's reports
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python .github/scripts/probe.py compare reports-Linux reports-Windows

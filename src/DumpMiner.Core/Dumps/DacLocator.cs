@@ -263,7 +263,9 @@ public sealed class DacLocator
         ArgumentNullException.ThrowIfNull(request);
         var notes = new List<string>();
 
-        if (request.OS != _hostOS)
+        // The symbol servers have a DAC that runs on Windows and reads a Linux dump, indexed under the Linux runtime.
+        bool crossPlatform = request.OS != _hostOS;
+        if (crossPlatform && request.SymbolIndexes.Count == 0)
         {
             notes.Add($"The dump was taken on {request.OS}; a {request.OS} DAC cannot be loaded on {_hostOS}.");
             return DacLookup.Failed(RuntimeOpenError.CrossPlatform, notes);
@@ -278,7 +280,7 @@ public sealed class DacLocator
             return DacLookup.Failed(RuntimeOpenError.CrossArchitecture, notes);
         }
 
-        if (!crossArchitecture && LocateLocal(request, notes) is { } local)
+        if (!crossPlatform && !crossArchitecture && LocateLocal(request, notes) is { } local)
         {
             return DacLookup.Found(local, notes);
         }
