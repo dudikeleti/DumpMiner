@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Reflection.PortableExecutable;
+using System.Text;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -28,8 +29,9 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
     // Methods of one call: a damaged dump can make the list endless.
     private const int MaxSuspendedMethods = 4096;
 
-    private readonly Dictionary<ulong, (ClrMethod Method, int? IlOffset)?> _awaits = [];
+    private readonly Dictionary<ulong, (ClrMethod? Method, string Name, int? IlOffset)?> _awaits = [];
     private readonly Dictionary<ulong, ModuleImage?> _images = [];
+    private readonly Dictionary<ulong, string?> _names = [];
     private ModuleInfo[]? _modules;
 
     /// <summary>
@@ -78,22 +80,53 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
             return new SuspendedMethod(continuation, null, null, state, null);
         }
 
-        if (!_awaits.TryGetValue(resumeInfo, out (ClrMethod Method, int? IlOffset)? at))
+        if (!_awaits.TryGetValue(resumeInfo, out (ClrMethod? Method, string Name, int? IlOffset)? at))
         {
             _awaits[resumeInfo] = at = AwaitAt(resumeInfo);
         }
 
-        return at is var (method, ilOffset)
-            ? new SuspendedMethod(continuation, method, NameOf(method), state, ilOffset)
+        return at is var (method, name, ilOffset)
+            ? new SuspendedMethod(continuation, method, name, state, ilOffset)
             : new SuspendedMethod(continuation, null, null, state, null);
     }
 
     /// <summary>
-    /// The method whose call faulted with <paramref name="exception"/>, as the call's task no longer says: the outermost
-    /// method on the exception's stack, past the runtime's own that resumed it. Null when the dump does not name it.
+    /// The name of the method whose call faulted with <paramref name="exception"/>, as the call's task no longer says: the
+    /// outermost method on the exception's stack, past the runtime's own that resumed it. Null when that method has no name.
     /// </summary>
-    public static ClrMethod? Faulted(ClrException exception) =>
-        exception.EnumerateExceptionStackTrace().LastOrDefault(static f => f.Method?.Type.DisplayName?.StartsWith(Helpers, StringComparison.Ordinal) != true)?.Method;
+    public string? Faulted(ClrException exception) =>
+        Faulted(exception.EnumerateExceptionStackTrace().Select(static f => (f.Method, f.InstructionPointer)));
+
+    // Taking a frame whose method ClrMD lacks for the call's would leave the call without a name: it can be the runtime's own.
+    internal string? Faulted(IEnumerable<(ClrMethod? Method, ulong InstructionPointer)> frames)
+    {
+        foreach ((ClrMethod? method, ulong ip) in frames.Reverse())
+        {
+            // The instruction after a call, where its caller goes on, can belong to the next method.
+            string? name = method is null ? NameAt(ip - 1) ?? NameAt(ip) : NameOf(method);
+            if (name?.StartsWith(Helpers, StringComparison.Ordinal) != true)
+            {
+                return name;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The method whose code holds the instruction at <paramref name="ip"/>, as <see cref="NameOf"/> names it, by the
+    /// runtime's own library: it reads the precompiled code of assemblies that the dump does not list, which ClrMD does not
+    /// (<see cref="DumpModules.Images"/>). Null when it finds none.
+    /// </summary>
+    internal string? NameAt(ulong ip)
+    {
+        if (!_names.TryGetValue(ip, out string? name))
+        {
+            _names[ip] = name = session?.Dac?.MethodAt(ip)?.Name is { } signature ? NameIn(signature) : null;
+        }
+
+        return name;
+    }
 
     /// <summary>
     /// A method that runtime async runs, named as <see cref="ClrTasks.AsyncMethod"/> names the async method of a state
@@ -104,6 +137,28 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
     /// <summary>A generic method's name without the instantiation ClrMD adds: <c>Find[[System.__Canon, System.Private.CoreLib]]</c> is <c>Find</c>.</summary>
     internal static string WithoutInstantiation(string method) => method.IndexOf("[[", StringComparison.Ordinal) is > 0 and var at ? method[..at] : method;
 
+    // Shop.Cache`1[[System.Int32, System.Private.CoreLib]].LoadAsync(System.String), as the runtime writes a method, is
+    // Shop.Cache.LoadAsync.
+    private static string NameIn(string signature)
+    {
+        var name = new StringBuilder(signature.Length);
+        int depth = 0;
+        bool arity = false;
+        foreach (char c in signature.TakeWhile(static c => c != '('))
+        {
+            arity = c == '`' || (arity && char.IsAsciiDigit(c));
+            depth += c == '[' ? 1 : 0;
+            if (depth == 0 && !arity)
+            {
+                name.Append(c);
+            }
+
+            depth -= c == ']' ? 1 : 0;
+        }
+
+        return name.ToString();
+    }
+
     private static bool IsContinuation(ClrObject obj) => obj is { IsNull: false, IsValid: true, Type: { } type } && ClrTasks.IsRuntimeAsyncContinuation(type);
 
     private static bool IsLeaf(ClrObject continuation) =>
@@ -111,14 +166,16 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
 
     private static ClrObject Next(ClrObject continuation) => continuation.TryReadObjectField("Next", out ClrObject next) ? next : default;
 
-    private (ClrMethod, int?)? AwaitAt(ulong resumeInfo)
+    private (ClrMethod?, string, int?)? AwaitAt(ulong resumeInfo)
     {
-        if (DiagnosticIP(resumeInfo + (uint)runtime.DataTarget.DataReader.PointerSize) is not { } ip || ip == 0 || runtime.GetMethodByInstructionPointer(ip) is not { } method)
+        if (DiagnosticIP(resumeInfo + (uint)runtime.DataTarget.DataReader.PointerSize) is not { } ip || ip == 0)
         {
             return null;
         }
 
-        return (method, StackReport.IlOffset(method, ip, session?.Dac).Offset);
+        return runtime.GetMethodByInstructionPointer(ip) is { } method ? (method, NameOf(method), StackReport.IlOffset(method, ip, session?.Dac).Offset)
+            : NameAt(ip) is { } name ? (null, name, null)
+            : null;
     }
 
     private ulong? DiagnosticIP(ulong address)
@@ -128,7 +185,7 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
             return ip;
         }
 
-        _modules ??= [.. runtime.DataTarget.EnumerateModules().OrderBy(static m => m.ImageBase)];
+        _modules ??= DumpModules.Images(runtime.DataTarget.DataReader, runtime);
         int index = Array.FindLastIndex(_modules, m => m.ImageBase <= address);
         if (index < 0 || address - _modules[index].ImageBase >= (ulong)_modules[index].ImageSize)
         {
@@ -206,8 +263,8 @@ internal sealed record RuntimeAsyncCall(ClrObject Task, ClrObject? Leaf, ClrObje
 
 /// <summary>A method of a runtime-async call, suspended at an await.</summary>
 /// <param name="Continuation">The object that keeps its locals until it resumes.</param>
-/// <param name="Method">The method; null when the dump does not tell which it is, nor a file of the same build.</param>
-/// <param name="Name">Its name, as a method subject names it; null when <paramref name="Method"/> is.</param>
+/// <param name="Method">The method; null when ClrMD does not read it.</param>
+/// <param name="Name">Its name, as a method subject names it; null when neither the dump nor a file of the same build tells which it is.</param>
 /// <param name="State">The number the runtime gave the await; null when it cannot be read.</param>
 /// <param name="IlOffset">The await's offset in the method's IL; null when the runtime maps the await to none.</param>
 internal readonly record struct SuspendedMethod(ClrObject Continuation, ClrMethod? Method, string? Name, int? State, int? IlOffset);

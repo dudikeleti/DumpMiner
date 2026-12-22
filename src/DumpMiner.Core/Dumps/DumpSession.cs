@@ -87,7 +87,7 @@ public sealed partial class DumpSession : IDisposable
                     }
                     else
                     {
-                        _dac = DacProcess.TryCreate(Target.DataReader, Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, _verifyDac, out string? failure);
+                        _dac = DacProcess.TryCreate(Target.DataReader, DumpModules.Images(Target.DataReader, runtime), Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, _verifyDac, out string? failure);
                         DacFailure = failure;
                     }
 

@@ -139,12 +139,12 @@ internal sealed unsafe class DacProcess : IDisposable
     private nint _library;
     private nint _process;
 
-    private DacProcess(IDataReader reader, SymbolStoreFileLocator files, ulong runtimeBase)
+    private DacProcess(IDataReader reader, ModuleInfo[] images, SymbolStoreFileLocator files, ulong runtimeBase)
     {
         _reader = reader;
         _files = files;
         _runtimeBase = runtimeBase;
-        _modules = [.. reader.EnumerateModules().Where(m => m.ImageBase != 0).OrderBy(m => m.ImageBase)];
+        _modules = images;
         _self = GCHandle.Alloc(this);
         _target = Instance(TargetMethods);
         _locator = Instance(LocatorMethods);
@@ -155,12 +155,13 @@ internal sealed unsafe class DacProcess : IDisposable
     /// was opened with; null when it cannot be made, or the dumped process is not 64-bit.
     /// </summary>
     /// <param name="reader">The dump.</param>
-    /// <param name="files">Finds the module files the dump lacks.</param>
+    /// <param name="images">The images whose files stand in for the memory the dump lacks: <see cref="DumpModules.Images"/>.</param>
+    /// <param name="files">Finds those files.</param>
     /// <param name="dacPath">The library.</param>
     /// <param name="runtimeBase">Where the runtime module is loaded in the dumped process.</param>
     /// <param name="verifySignature">Whether a Windows library must be signed by Microsoft, as ClrMD checks it.</param>
     /// <param name="failure">Why it could not be made; null when it was.</param>
-    public static DacProcess? TryCreate(IDataReader reader, SymbolStoreFileLocator files, string dacPath, ulong runtimeBase, bool verifySignature, out string? failure)
+    public static DacProcess? TryCreate(IDataReader reader, ModuleInfo[] images, SymbolStoreFileLocator files, string dacPath, ulong runtimeBase, bool verifySignature, out string? failure)
     {
         if (reader.PointerSize != 8 || !Environment.Is64BitProcess)
         {
@@ -168,7 +169,7 @@ internal sealed unsafe class DacProcess : IDisposable
             return null;
         }
 
-        var lookup = new DacProcess(reader, files, runtimeBase);
+        var lookup = new DacProcess(reader, images, files, runtimeBase);
         try
         {
             lookup.Open(dacPath, verifySignature);
