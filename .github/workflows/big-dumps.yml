@@ -35,22 +35,26 @@ jobs:
           - scenario: large-heap
             heap-gb: 8
             type: DumpMiner.Corpus.Scenarios.History.OrderEntry
+            key: Id
             analyze-seconds: 150
             analyze-mb: 5000
             retained-seconds: 120
             retained-mb: 5000
             objects-seconds: 90
             objects-mb: 1500
+            holders-mb: 5000
           # Every item has several referrers, as in a production cache: the dominator computation covers most of the heap.
           - scenario: large-cache
             heap-gb: 4
             type: DumpMiner.Corpus.Scenarios.Lookups.CachedProduct
+            key: Sku
             analyze-seconds: 150
             analyze-mb: 10000
             retained-seconds: 150
             retained-mb: 10000
             objects-seconds: 90
             objects-mb: 1500
+            holders-mb: 10000
 
     steps:
       - name: Check out
@@ -103,6 +107,25 @@ jobs:
             -- dotnet "$DUMPMINER_CLI" objects "$dump" --type "${{ matrix.type }}" --top 5 --json --offline
           measure --name eval --stdout "$BIG/out/eval.txt" --max-seconds ${{ matrix.analyze-seconds }} --max-private-mb ${{ matrix.analyze-mb }} \
             -- dotnet "$DUMPMINER_CLI" eval "$BIG/corpus" --json --output "$BIG/out/evaluation.json" --markdown-output "$BIG/out/evaluation.md" --offline
+
+      # A field of every object of a type, a group for each object, and every object of the heap with what holds it.
+      - name: Query
+        run: |
+          export TMPDIR="$BIG/tmp"
+          dump=$(ls "$BIG"/corpus/*/dump.dmp)
+          query() {
+            python3 .github/scripts/big_dumps.py run --results "$BIG/results.jsonl" --name "query: $1" --stdout "$BIG/out/$2.json" --max-seconds "$3" --max-private-mb "$4" --status complete \
+              -- dotnet "$DUMPMINER_CLI" query "$dump" --json --offline "${@:5}"
+          }
+          query "objects by a field" by-field 90 1500 --type "${{ matrix.type }}" --where "${{ matrix.key }} ends-with 99"
+          query "a group for each object" by-key 120 5000 --type "${{ matrix.type }}" --group-by "${{ matrix.key }}"
+          query "biggest collections" biggest-collections 150 "${{ matrix.holders-mb }}" --ready biggest-collections
+          query "text in strings" text-in-strings 150 "${{ matrix.holders-mb }}" --ready text-in-strings --set text=99
+          # Every object has a key of its own, and every key that ends with 99 is one of the strings that contain it.
+          jq -es '.[0].objects.total as $all | .[1].result as $keys | .[2].result.matched.count as $some | .[3].result.matched.count as $strings
+            | {$all, matched: $keys.matched.count, distinct: $keys.groups.distinct, $some, $strings}
+            | ., (.all == .matched and .all == .distinct and .some > 0 and .some < .all and .some <= .strings)' \
+            "$BIG/out/objects.json" "$BIG/out/by-key.json" "$BIG/out/by-field.json" "$BIG/out/text-in-strings.json"
 
       - name: Check the evaluation
         run: |

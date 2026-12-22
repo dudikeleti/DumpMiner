@@ -8,6 +8,19 @@ and this project adheres to
 
 ## [2.2.0] - Unreleased
 
+### Added
+
+- Heap queries: `dumpminer query` finds the objects of a type, or of the whole
+  heap, by the values of their fields, or counts them by those values, and says
+  what holds them. Eight queries come with it, whose numbers can be changed:
+  objects by the value of a field, how many objects have each value, a key
+  loaded again and again, the biggest collections, collections that are nearly
+  empty, objects that were disposed and are still alive, a text in strings, and
+  events with many subscribers. `dumpminer queries` lists them, and
+  `dumpminer fields` lists the fields that a query can use for a type. A query
+  is a JSON file that can be saved, changed and kept with the code
+  ([heap queries](docs/heap-queries.md)).
+
 ### Changed
 
 - The JSON documents are at `schemaVersion` 1.2, which only adds to 1.1; the

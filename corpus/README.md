@@ -97,6 +97,10 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `delegate-kinds` | none (control case: any finding is a false positive); static fields of `RuleBook` hold one delegate of each kind, and the labels give the method each calls, whether it is static, and its target: an instance method of the generic class `PriceRule<String, Object>`; a multicast delegate that calls a lambda that captures nothing, an instance method and a static method; an instance method of another class; lambdas that capture a local variable, a field, and both; the extension method `Enumerable.Take` bound to the sequence it extends; an instance method and a virtual method with no object bound; two compiled expressions, methods emitted at run time, one of which ran once; and a delegate made for a function pointer | live |
 | `profiler-rewritten-il` | a CLR profiler gave methods of `InstrumentedMethods` new IL, with `SetILFunctionBody` when the module loaded and with ReJIT once the program ran them, and some bodies are broken: the JIT rejects seven with `InvalidProgramException` (stack underflow, maximum stack too small, stack not empty at `ret`, a `finally` that overlaps its `try` or ends past the code, a branch into an instruction, and, after ReJIT, `RejitBroken`), one with `BadImageFormatException` (a local signature token past its table), and the type loader two with `TypeLoadException` and `MissingMethodException` (references the profiler added to a type and a method that do not exist); `WrongArgType` passes an `int` as the `this` of `String.get_Length`, which the JIT accepts, and throws `NullReferenceException`; the `InstrumentedWaiter` thread waits inside `ParkedWrongArgType`, whose body makes the same mistake once the wait ends. The program keeps each exception in `CallLog.Failures`, and the module's own IL of every method is valid | live |
 | `profiler-rewritten-il-crash` | the profiler of `profiler-rewritten-il`; the JIT rejects the ReJIT body of `RejitBroken` with `InvalidProgramException` on the `InstrumentedWorker` thread, and nothing catches it | crash dump written by the runtime |
+| `stored-orders` | none (control case: any finding is a false positive); `Archive.Current` keeps 600 orders of four types with fields of every kind: enums, text, a typed ID, nullable values, times, boxed keys and a hidden base field, with equal texts and boxed keys in separate objects, dropped orders that no collection found yet, a type with the same simple name, and products loaded more than once | live |
+| `collection-shapes` | none (control case); `Stockroom.Current` keeps one collection of each kind .NET programs use, with a known number of items, and collections and arrays with few items in much room, beside near misses | live |
+| `held-objects` | none (control case); objects that say in three ways that they are disposed, events with 40, 25 and 3 subscribers, and a text in strings that fields, a list, an array and a dictionary hold | live |
+| `clinic-records` | none (control case); held out: queries over visits with random values, composite keys, nested structs and generic base types, which measure heap queries and were not used to develop them | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 | `large-cache` | on demand: a least-recently-used cache that never evicts, an index and a linked list over the same items, in a heap of 10 GB or more | live |
 
@@ -267,6 +271,13 @@ artifacts/corpus/
 | `runtime` | `targetFramework` and the exact runtime `version` (for .NET Framework, the file version of mscorlib, such as `4.8.9363.0`) |
 | `facts` | scenario-specific ground truth, for example the deadlocked threads and the lock type |
 | `generator` | version of the generator that wrote the case |
+
+Two facts hold heap queries and their answers, which the program worked out from
+its own objects with LINQ before the dump was taken: `queries` (`name`, `query`,
+as `dumpminer query --file` reads it or the name and parameters of a ready-made
+one, and `answer`: the objects or groups with the values shown, and what holds
+them) and `fields` (a type, and what reflection says that each of its fields
+holds). The corpus tests ask every query of the dump and compare the answers.
 
 A finding matches an expected or tolerated entry when it has the same `problem`
 and names every listed subject; it may name more. A finding that matches neither
