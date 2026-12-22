@@ -682,6 +682,16 @@
             "null"
           ]
         },
+        "similarTypes": {
+          "description": "When no object looked at is of the query's type: types of the heap whose names resemble it, closest first, for a name that was cut short or misspelled. Null when there are none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "notRead": {
           "description": "Number of the objects looked at that may match or not: the dump lacks the memory of a value a condition compares. They are not among Matched.",
           "type": "integer"
@@ -1268,6 +1278,7 @@
       "required": [
         "examined",
         "derivedNotExamined",
+        "similarTypes",
         "notRead",
         "matched",
         "types",

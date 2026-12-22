@@ -169,15 +169,16 @@ public sealed record ReadyQuery
         }
 
         JsonNode query = JsonNode.Parse(Query.ToJson())!;
+        QueryParameter[] missing = [.. Parameters.Where(p => p.Required && !values.ContainsKey(p.Name))];
+        if (missing.Length > 0)
+        {
+            throw new ArgumentException($"{Name} needs {string.Join(", ", missing.Select(static p => p.Name))}. {string.Join(" ", missing.Select(static p => $"{p.Name}: {p.Description}"))}");
+        }
+
         foreach (QueryParameter parameter in Parameters)
         {
             if (!values.TryGetValue(parameter.Name, out QueryLiteral value))
             {
-                if (parameter.Required)
-                {
-                    throw new ArgumentException($"{Name} needs {parameter.Name}: {parameter.Description}");
-                }
-
                 value = parameter.Default ?? QueryLiteral.Null;
             }
 

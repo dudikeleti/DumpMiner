@@ -415,6 +415,16 @@
         "type": "string"
       }
     },
+    "similarTypes": {
+      "description": "When the dump has no such type: types of its live objects whose names resemble the one asked for, closest first. Null when there are none.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
     "fields": {
       "description": "The fields, those of the most derived type last, in the order types declare them; null when the heap was not measured.",
       "type": [
@@ -568,6 +578,7 @@
     "derived",
     "path",
     "types",
+    "similarTypes",
     "fields",
     "computedValues",
     "timing"

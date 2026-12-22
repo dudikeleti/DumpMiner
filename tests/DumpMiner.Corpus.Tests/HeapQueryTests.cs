@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
@@ -54,6 +55,54 @@ public sealed class HeapQueryTests
 
         Assert.NotEqual(0, count);
         Assert.True(wrong.Length == 0, wrong.ToString());
+    }
+
+    /// <summary>
+    /// With text withheld, no answer gives any, and none is given to a query that compares what is in a text: how many
+    /// strings contain a guess tells as much as the text does.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void With_text_withheld_no_query_gives_away_what_is_in_a_text(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using var measurements = new HeapMeasurements(session);
+        int texts = 0;
+        foreach (JsonNode? question in corpusCase.Facts[Queries]!.AsArray())
+        {
+            string name = question!["name"]!.GetValue<string>();
+            HeapQuery query = Query(question["query"]!);
+            HeapQueryResult open = Ask(query, withhold: false);
+            if (query.Where?.Any(c => ComparesText(query, c)) == true)
+            {
+                Exception? refusal = Record.Exception(() => Ask(query, withhold: true));
+                Assert.True(refusal is ArgumentException { Message: { } message } && message.Contains("withheld", StringComparison.Ordinal), name);
+                continue;
+            }
+
+            HeapQueryResult withheld = Ask(query, withhold: true);
+            Assert.True(open.Matched.Count == withheld.Matched.Count, name);
+            foreach ((HeapQueryValue given, HeapQueryValue kept) in Values(open).Zip(Values(withheld)))
+            {
+                bool isText = given.Kind == QueryValueKind.Text;
+                texts += isText ? 1 : 0;
+                Assert.Equal(isText ? given with { Text = null, Length = given.Text!.Length } : given, kept);
+            }
+        }
+
+        Assert.True(id == CorpusCase.NoCorpus || texts > 0 || !id.StartsWith("stored-orders", StringComparison.Ordinal));
+
+        HeapQueryResult Ask(HeapQuery query, bool withhold) =>
+            measurements.Query(query, new HeapQueryOptions { Top = 0, MaxTextLength = 0, WithholdText = withhold }, onePage: false, TestContext.Current.CancellationToken).Result!;
+
+        // Whether a condition compared a text of an object, asked of the values it compared.
+        bool ComparesText(HeapQuery query, HeapQueryCondition condition) =>
+            condition.Op != QueryOperator.SameAs && condition.Value.Kind == JsonValueKind.String &&
+            Ask(new HeapQuery { From = query.From, Where = [HeapQueryCondition.Read("size() > 0", ignoreCase: false)], Show = [condition.Field] }, withhold: false).Objects!.Items.Any(static o => o.Values[0].Kind == QueryValueKind.Text);
+
+        static IEnumerable<HeapQueryValue> Values(HeapQueryResult result) =>
+            (result.Objects?.Items.SelectMany(static o => o.Values) ?? []).Concat(result.Groups?.Items.SelectMany(static g => g.Keys) ?? []);
     }
 
     /// <summary>The names a page or an agent offers to choose from are the fields the objects have, and hold what they say.</summary>

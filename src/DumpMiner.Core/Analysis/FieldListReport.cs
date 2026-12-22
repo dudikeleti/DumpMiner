@@ -49,6 +49,12 @@ public sealed record FieldListReport
     /// </summary>
     public required IReadOnlyList<string>? Types { get; init; }
 
+    /// <summary>
+    /// When the dump has no such type: types of its live objects whose names resemble the one asked for, closest first.
+    /// Null when there are none.
+    /// </summary>
+    public required IReadOnlyList<string>? SimilarTypes { get; init; }
+
     /// <summary>The fields, those of the most derived type last, in the order types declare them; null when the heap was not measured.</summary>
     public required IReadOnlyList<QueryField>? Fields { get; init; }
 
@@ -81,6 +87,7 @@ public sealed record FieldListReport
         {
             Status = RetainedAnalysis.StatusOf(dump, measured: true),
             Types = lister.Types,
+            SimilarTypes = lister.SimilarTypes,
             Fields = lister.Fields,
             ComputedValues = lister.ComputedValues,
             Timing = new FieldListTiming(RetainedAnalysis.Elapsed(start)),
@@ -101,6 +108,7 @@ public sealed record FieldListReport
         Derived = options.Derived,
         Path = options.Path,
         Types = null,
+        SimilarTypes = null,
         Fields = null,
         ComputedValues = null,
         Timing = new FieldListTiming(0),

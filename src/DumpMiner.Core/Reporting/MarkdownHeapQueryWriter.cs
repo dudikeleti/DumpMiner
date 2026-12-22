@@ -88,9 +88,10 @@ public static class MarkdownHeapQueryWriter
         writer.WriteLine();
         writer.WriteLine((result.Matched.Count, result.Examined) switch
         {
-            (_, 0) when query.From?.Type is { } type => $"There are no {(query.From.Liveness switch { Liveness.Dead => "dead", Liveness.All => "live or dead", _ => "live" })} objects of {Escape(type)}.",
+            (_, 0) when query.From?.Type is { } type => $"There are no {(query.From.Liveness switch { Liveness.Dead => "dead", Liveness.All => "live or dead", _ => "live" })} objects of {Escape(type)}.{Similar(result.SimilarTypes)}",
             (0, var examined) => string.Create(Invariant, $"None of the {examined:N0} objects looked at matches."),
-            var (matched, examined) => string.Create(Invariant, $"{matched:N0} of the {examined:N0} objects looked at {(matched == 1 ? "matches" : "match")}, {Size(result.Matched.Bytes)} by themselves.{Total(query, result.Matched)}"),
+            var (matched, _) when query.Where is not { Count: > 0 } => string.Create(Invariant, $"{matched:N0} {(matched == 1 ? "object" : "objects")}, {Size(result.Matched.Bytes)} by {(matched == 1 ? "itself" : "themselves")}.{Total(query, result.Matched)}"),
+            var (matched, examined) => string.Create(Invariant, $"{matched:N0} of the {examined:N0} objects looked at {(matched == 1 ? "matches" : "match")}, {Size(result.Matched.Bytes)} by {(matched == 1 ? "itself" : "themselves")}.{Total(query, result.Matched)}"),
         });
         if (result.Matched.Count == 0)
         {
@@ -190,6 +191,9 @@ public static class MarkdownHeapQueryWriter
     private static string Page(int shown, long total, int skip, string noun) => shown == total ? string.Empty
         : string.Create(Invariant, $" Listed: {shown:N0} of the {total:N0} {noun}s, from {noun} {skip + 1:N0}.");
 
+    internal static string Similar(IReadOnlyList<string>? types) => types is null ? string.Empty
+        : $" {(types.Count == 1 ? "A type with a similar name" : "Types with similar names")}: {string.Join(", ", types.Select(Escape))}.";
+
     private static void WriteMore(int total, int shown, string what, TextWriter writer)
     {
         if (total > shown)
@@ -244,7 +248,7 @@ public static class MarkdownFieldListWriter
         writer.WriteLine();
         if (types.Count == 0)
         {
-            writer.WriteLine(report.Path is null ? "No live object is of this type, and the dump does not describe it." : "None of the first objects of this type references an object there.");
+            writer.WriteLine(report.Path is null ? $"No live object is of this type, and the dump does not describe it.{MarkdownHeapQueryWriter.Similar(report.SimilarTypes)}" : "None of the first objects of this type references an object there.");
             return;
         }
 

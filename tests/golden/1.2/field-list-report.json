@@ -44,6 +44,7 @@
     "Shop.OnlineOrder",
     "Shop.Order"
   ],
+  "similarTypes": null,
   "fields": [
     {
       "name": "Status",

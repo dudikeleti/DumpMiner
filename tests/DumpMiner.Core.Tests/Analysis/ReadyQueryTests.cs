@@ -78,7 +78,7 @@ public sealed class ReadyQueryTests
         ReadyQuery byField = ReadyQueries.Get("objects-by-field");
 
         Assert.Equal("group-by-field has no parameter tenant. It has type, field, minCount, derived.", Refused(group, ("tenant", QueryLiteral.Of("a"))));
-        Assert.StartsWith("group-by-field needs field: ", Refused(group, ("type", QueryLiteral.Of("Shop.Order"))), StringComparison.Ordinal);
+        Assert.StartsWith("group-by-field needs field. field: ", Refused(group, ("type", QueryLiteral.Of("Shop.Order"))), StringComparison.Ordinal);
         Assert.Equal("items of biggest-collections must be a whole number of 1 or more, not 0.", Refused(big, ("items", QueryLiteral.Of(0))));
         Assert.Equal("items of biggest-collections must be a whole number of 1 or more, not \"many\".", Refused(big, ("items", QueryLiteral.Of("many"))));
         Assert.Equal("fillPercent of nearly-empty-collections must be a whole number from 0 to 100, not 101.", Refused(empty, ("fillPercent", QueryLiteral.Of(101))));

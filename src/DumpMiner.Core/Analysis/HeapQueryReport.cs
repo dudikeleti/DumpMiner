@@ -111,6 +111,12 @@ public sealed record HeapQueryResult
     public required long? DerivedNotExamined { get; init; }
 
     /// <summary>
+    /// When no object looked at is of the query's type: types of the heap whose names resemble it, closest first, for a
+    /// name that was cut short or misspelled. Null when there are none.
+    /// </summary>
+    public required IReadOnlyList<string>? SimilarTypes { get; init; }
+
+    /// <summary>
     /// Number of the objects looked at that may match or not: the dump lacks the memory of a value a condition compares.
     /// They are not among <see cref="Matched"/>.
     /// </summary>

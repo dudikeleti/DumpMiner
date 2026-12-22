@@ -22,6 +22,9 @@ internal sealed class FieldLister(ClrHeap heap, HeapGraph graph, FieldListOption
 
     public IReadOnlyList<string> Types => [.. _types];
 
+    public IReadOnlyList<string>? SimilarTypes =>
+        _types.Count == 0 && options.Path is null && Analysis.SimilarTypes.To(options.Type, (graph.Census ?? []).Select(static t => t.Type.DisplayName ?? HeapGraph.UnknownType)) is { Count: > 0 } similar ? similar : null;
+
     public IReadOnlyList<QueryField> Fields => [.. _inOrder.Select(static f => f.Field with { Kinds = [.. f.Kinds.Order()] })];
 
     public IReadOnlyList<string> ComputedValues => [.. ValuePath.Computed.Where(c => _computed.Contains(c.Value)).Select(static c => c.Name)];

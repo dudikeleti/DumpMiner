@@ -91,6 +91,7 @@
   "result": {
     "examined": 96,
     "derivedNotExamined": 12,
+    "similarTypes": null,
     "notRead": 1,
     "matched": {
       "count": 42,

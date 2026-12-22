@@ -144,6 +144,7 @@ internal sealed class HeapQueryRun : IDisposable
             {
                 Examined = _examined,
                 DerivedNotExamined = _query.From is { Type: { } type, Derived: false } ? DerivedFrom(type) : null,
+                SimilarTypes = _examined == 0 && _query.From?.Type is { } missing && SimilarTypes.To(missing, _types.Values.Select(static t => t.Type.DisplayName ?? HeapGraph.UnknownType)) is { Count: > 0 } similar ? similar : null,
                 NotRead = _notRead,
                 Matched = TotalOf(_matched, _matchedBytes, _total),
                 Types = ListTypes(),
