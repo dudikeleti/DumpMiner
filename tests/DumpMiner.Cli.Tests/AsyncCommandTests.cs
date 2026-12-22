@@ -202,7 +202,8 @@ public sealed class AsyncCommandTests
     }
 
     // The same program, run once with state machines and once by .NET 11's runtime async, waits alike: as many calls of each
-    // of its methods, with the same verdicts, in as many chains.
+    // of its methods, with the same verdicts, in as many chains. Where each call blocks a thread of the pool, the pool adds
+    // threads until the dump is taken, so the calls are counted only up to the number the scenario waits for.
     [Theory]
     [InlineData("async-busy-locks", PooledMethod)]
     [InlineData("async-composed-waits")]
@@ -217,12 +218,12 @@ public sealed class AsyncCommandTests
     [InlineData("aspnetcore-slow-dependency")]
     [InlineData("efcore-captive-context")]
     [InlineData("http-client-per-request-plain")]
-    [InlineData("sync-over-async")]
-    [InlineData("sync-over-async-result")]
-    public void A_program_waits_alike_with_state_machines_and_runtime_async(string scenario, string? onlyRuntimeAsync = null)
+    [InlineData("sync-over-async", null, 8)]
+    [InlineData("sync-over-async-result", null, 8)]
+    public void A_program_waits_alike_with_state_machines_and_runtime_async(string scenario, string? onlyRuntimeAsync = null, int countedUpTo = int.MaxValue)
     {
-        AsyncReport machines = Read(AnalysisJsonContext.Default.AsyncReport, "async", CorpusDump($"{scenario}.net11.0"), "--tasks", "--top", "1");
-        AsyncReport runtime = Read(AnalysisJsonContext.Default.AsyncReport, "async", CorpusDump($"{scenario}.net11.0-runtime-async"), "--tasks", "--top", "1");
+        AsyncReport machines = Read(AnalysisJsonContext.Default.AsyncReport, "async", CorpusDump($"{scenario}.net11.0"), "--top", "0", "--frames", "0");
+        AsyncReport runtime = Read(AnalysisJsonContext.Default.AsyncReport, "async", CorpusDump($"{scenario}.net11.0-runtime-async"), "--top", "0", "--frames", "0");
 
         // A box of the pooled ValueTask builder is no task, so with state machines its method is not counted; runtime
         // async uses no builder.
@@ -230,7 +231,7 @@ public sealed class AsyncCommandTests
         Dictionary<string, (int, int, AsyncWaitCounts?)> expected = OfTheProgram(machines);
         Assert.NotEmpty(expected);
         Assert.Equal(expected, OfTheProgram(runtime).Where(m => m.Key != onlyRuntimeAsync).ToDictionary());
-        Assert.Equal(machines.Counts.Chains + (onlyRuntimeAsync is null ? 0 : 1), runtime.Counts.Chains);
+        Assert.Equal(ChainsOfTheProgram(machines) + (onlyRuntimeAsync is null ? 0 : 1), ChainsOfTheProgram(runtime));
 
         // The program's async methods have no state machine in the second form, but for the iterators and async void.
         Assert.Contains(runtime.Methods, HasNoStateMachine);
@@ -239,14 +240,18 @@ public sealed class AsyncCommandTests
 
         static bool HasNoStateMachine(AsyncMethodGroup m) => m.StateMachineType.Length == 0 && m.Method.StartsWith(Program, StringComparison.Ordinal);
 
+        static int ChainsOfTheProgram(AsyncReport report) => report.Chains!.Items.Count(c => c.Frames.Any(f => f.Method?.StartsWith(Program, StringComparison.Ordinal) == true));
+
         // With state machines, a method of a generic type has a row for each set of type arguments.
-        static Dictionary<string, (int, int, AsyncWaitCounts?)> OfTheProgram(AsyncReport report) =>
+        Dictionary<string, (int, int, AsyncWaitCounts?)> OfTheProgram(AsyncReport report) =>
             report.Methods.Where(m => m.Method.StartsWith(Program, StringComparison.Ordinal))
                 .GroupBy(m => m.Method, StringComparer.Ordinal)
-                .ToDictionary(g => g.Key, g => (g.Sum(m => m.Count), g.Sum(m => m.Live), g.Select(m => m.Waits).Aggregate(Add)), StringComparer.Ordinal);
+                .ToDictionary(g => g.Key, g => (Sum(g, m => m.Count), Sum(g, m => m.Live), Waits(g)), StringComparer.Ordinal);
 
-        static AsyncWaitCounts? Add(AsyncWaitCounts? a, AsyncWaitCounts? b) =>
-            a is null || b is null ? null : new(a.Hung + b.Hung, a.UnheldLock + b.UnheldLock, a.OnlyStaticFields + b.OnlyStaticFields, a.NotChecked + b.NotChecked, a.CanEnd + b.CanEnd);
+        AsyncWaitCounts? Waits(IEnumerable<AsyncMethodGroup> rows) => rows.Any(m => m.Waits is null) ? null : new(
+            Sum(rows, m => m.Waits!.Hung), Sum(rows, m => m.Waits!.UnheldLock), Sum(rows, m => m.Waits!.OnlyStaticFields), Sum(rows, m => m.Waits!.NotChecked), Sum(rows, m => m.Waits!.CanEnd));
+
+        int Sum(IEnumerable<AsyncMethodGroup> rows, Func<AsyncMethodGroup, int> count) => Math.Min(rows.Sum(count), countedUpTo);
     }
 
     private const string Program = "DumpMiner.";
