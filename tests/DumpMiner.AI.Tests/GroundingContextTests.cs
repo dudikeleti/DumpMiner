@@ -161,7 +161,30 @@ public sealed class GroundingContextTests
         Assert.Null(JsonNode.Parse(GroundingContext.Build(sample, All).Json)!["evidence"]!["E6"]!["caughtBy"]);
     }
 
-    // A new property in the report must not reach a model unnoticed: add it here only after deciding it may be sent.
+    // A report of many hung methods must still fit a small model: the calls of one method look alike, so each shows fewer,
+    // while the count still says how many there are.
+    [Theory]
+    [InlineData(1, 5)]
+    [InlineData(5, 5)]
+    [InlineData(9, 2)]
+    [InlineData(40, 1)]
+    public void Hung_calls_are_sent_fewer_of_each_method_the_more_methods_there_are(int methods, int sent)
+    {
+        AnalysisReport sample = SampleReport.Create();
+        var hung = (AsyncCallsEvidence)sample.Evidence["E8"];
+        string[] ids = [.. Enumerable.Range(100, methods).Select(static i => $"E{i}")];
+        AnalysisReport report = sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence.Where(static e => e.Key != "E8")
+                .Concat(ids.Select(id => KeyValuePair.Create<string, Evidence>(id, hung with { Count = 12, Calls = [.. Enumerable.Repeat(hung.Calls[0], 12)] })))),
+            Findings = [sample.Findings[0] with { EvidenceIds = [.. sample.Findings[0].EvidenceIds.Where(static id => id != "E8"), .. ids] }, .. sample.Findings.Skip(1)],
+        };
+
+        JsonNode evidence = JsonNode.Parse(GroundingContext.Build(report, All).Json)!["evidence"]!;
+
+        Assert.All(ids, id => Assert.Equal((12, sent), (evidence[id]!["count"]!.GetValue<int>(), evidence[id]!["calls"]!.AsArray().Count)));
+    }
+
     [Fact]
     public void A_hung_call_is_sent_with_the_name_of_the_file_it_waits_in_and_the_line_never_with_the_path_the_PDB_records()
     {
@@ -177,6 +200,7 @@ public sealed class GroundingContextTests
         }
     }
 
+    // A new property in the report must not reach a model unnoticed: add it here only after deciding it may be sent.
     [Fact]
     public void Only_reviewed_properties_are_sent()
     {

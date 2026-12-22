@@ -447,6 +447,7 @@ public sealed class AsyncHangRuleTests
         foreach (int limit in (int[])[1, all.Findings.Count - 1])
         {
             AnalysisReport some = Analyze(corpusCase, new AsyncHangRule(maxFindings: limit));
+            Assert.Equal((RuleOutcome.Found, null), (some.Rules.Single().Outcome, some.Rules.Single().Message));
             Assert.Equal(all.Findings.Take(limit).Select(static f => f.Message.Text), some.Findings.Select(static f => f.Message.Text));
             CounterEvidence leftOut = Assert.Single(some.Evidence.Values.OfType<CounterEvidence>(), static c => c.Name == "findings-left-out");
             Assert.Equal((all.Findings.Count - limit, CounterUnit.Count), (leftOut.Value, leftOut.Unit));

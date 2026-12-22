@@ -192,7 +192,9 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
         string[] leftOutIds = LeftOut(context, groups.Count + lockGroups.Count + staticGroups.Count);
         string[] caveatIds = [.. StackGapEvidence(context, heap), .. notFollowedIds, .. waitsNotCheckedIds, .. leftOutIds];
-        string[] sleepIds = staticGroups.Count + lockGroups.Count > 0 ? [.. SleepEvidence.ReadOutsideTheDump(context, sleeps), .. SleepsNotChecked(context, sleeps, out _)] : [];
+        // Only findings about locks and static fields cite the threads that sleep, and they come after the others.
+        bool citesSleeps = groups.Count < _maxFindings && staticGroups.Count + lockGroups.Count > 0;
+        string[] sleepIds = citesSleeps ? [.. SleepEvidence.ReadOutsideTheDump(context, sleeps), .. SleepsNotChecked(context, sleeps, out _)] : [];
         Confidence confidence = GivenStackGaps(Confidence.High, heap.UnscannedThreads.Count);
         return new Detected(
         [
