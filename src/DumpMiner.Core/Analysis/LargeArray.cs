@@ -211,6 +211,13 @@ internal sealed class LargeList<T> : IDisposable
     /// <summary>Removes every value, keeping the storage for the next ones.</summary>
     public void Clear() => Count = 0;
 
+    /// <summary>Leaves out the values from <paramref name="count"/> on, which must be at most <see cref="Count"/>.</summary>
+    public void Truncate(int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, Count);
+        Count = count;
+    }
+
     /// <summary>Hands the storage over, holding the values at the start, and leaves the list empty and unusable.</summary>
     public LargeArray<T> Detach()
     {

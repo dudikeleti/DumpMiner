@@ -410,7 +410,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         (value, value is not null && type is { IsEnum: true } && EnumOf(type) is { } values ? values.Members.GetValueOrDefault(value) : null);
 
     // ClrMD reports an enum as Int32 whatever its underlying type, which the enum's metadata gives when the dump has it.
-    private ClrElementType ValueKind(ClrElementType kind, ClrType? type) =>
+    internal ClrElementType ValueKind(ClrElementType kind, ClrType? type) =>
         type is { IsEnum: true } && EnumOf(type) is { Kind: not ClrElementType.Unknown } values ? values.Kind : kind;
 
     /// <summary>The bytes a value field of kind <paramref name="kind"/> and declared type <paramref name="type"/> takes; 0 for a reference or a struct.</summary>
@@ -426,7 +426,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         _ => 0,
     };
 
-    private EnumValues? EnumOf(ClrType type)
+    internal EnumValues? EnumOf(ClrType type)
     {
         if (!_enums.TryGetValue(type, out EnumValues? values))
         {
@@ -456,7 +456,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         _ => null,
     };
 
-    private static string Character(char c) =>
+    internal static string Character(char c) =>
         char.IsControl(c) || char.IsSurrogate(c) ? string.Create(CultureInfo.InvariantCulture, $"U+{(int)c:X4}") : c.ToString();
 
     /// <summary>The text with each half of a surrogate pair that has no other half replaced by U+FFFD.</summary>
@@ -487,7 +487,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     }
 
     /// <summary>An enum's underlying type and the name of each value, by its invariant text.</summary>
-    private sealed record EnumValues(ClrElementType Kind, Dictionary<string, string> Members)
+    internal sealed record EnumValues(ClrElementType Kind, Dictionary<string, string> Members)
     {
         public static EnumValues Of(ClrEnum type)
         {
