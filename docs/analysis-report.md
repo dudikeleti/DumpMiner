@@ -3,15 +3,16 @@
 Every DumpMiner front end reads the same report: the command-line tool's JSON
 output, the in-process .NET API, the MCP server, and later the desktop app.
 It is a public contract, published as a JSON Schema in
-[`schemas/1.1/analysis-report.schema.json`](../schemas/1.1/analysis-report.schema.json).
+[`schemas/1.2/analysis-report.schema.json`](../schemas/1.2/analysis-report.schema.json).
 The schema is generated from the .NET types in `src/DumpMiner.Core/Analysis` and
 their documentation, and a test fails if the two drift apart.
 
 ## Versioning
 
 `schemaVersion` is `MAJOR.MINOR`. Version 1.0 comes with DumpMiner 2.0, its
-first public release, and version 1.1 with DumpMiner 2.1. A minor version only adds properties and enum values, and
-a breaking change needs a new major version. The 0.x versions came before it
+first public release, version 1.1 with DumpMiner 2.1, and version 1.2 with
+DumpMiner 2.2. A minor version only adds properties and enum values, and a
+breaking change needs a new major version. The 0.x versions came before it
 and could break compatibility in a minor version; their changes are listed at
 the end of this page. A property that a minor version
 adds can be `null`, so a reader of that version reads an older document, which
@@ -33,7 +34,7 @@ A consumer must:
 Each version of each schema is published once, as
 `schemas/<schemaVersion>/<name>.schema.json`, and its `$id` is that file's URL,
 for example
-`https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/1.1/analysis-report.schema.json`.
+`https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/1.2/analysis-report.schema.json`.
 So a document's `schemaVersion` names the schema that describes it, and an old
 document never points at a newer schema. The file of a released version never
 changes. The 0.x schemas are not kept.
@@ -298,80 +299,86 @@ starting, when the dump was written, or the dump lacks or damages its memory."
 Other documents share the report's `schemaVersion` and conventions:
 
 - the rule catalog, written by `dumpminer rules --json`
-  ([`rule-catalog.schema.json`](../schemas/1.1/rule-catalog.schema.json));
+  ([`rule-catalog.schema.json`](../schemas/1.2/rule-catalog.schema.json));
 - the dump information, written by `dumpminer info --json`
-  ([`dump-info.schema.json`](../schemas/1.1/dump-info.schema.json));
+  ([`dump-info.schema.json`](../schemas/1.2/dump-info.schema.json));
 - the module report, written by `dumpminer modules --json`
-  ([`module-report.schema.json`](../schemas/1.1/module-report.schema.json), described in
+  ([`module-report.schema.json`](../schemas/1.2/module-report.schema.json), described in
   [Extracting modules](modules.md));
 - the error report, written instead of JSON output when a command cannot run
-  ([`error-report.schema.json`](../schemas/1.1/error-report.schema.json));
+  ([`error-report.schema.json`](../schemas/1.2/error-report.schema.json));
 - the explanation, written by `dumpminer explain --json`
-  ([`explanation.schema.json`](../schemas/1.1/explanation.schema.json), described in
+  ([`explanation.schema.json`](../schemas/1.2/explanation.schema.json), described in
   [Explanations by a language model](ai.md#output));
 - the memory report, written by `dumpminer memory --json`
-  ([`memory-report.schema.json`](../schemas/1.1/memory-report.schema.json), described in
+  ([`memory-report.schema.json`](../schemas/1.2/memory-report.schema.json), described in
   [Memory composition](memory.md));
 - the diff report, written by `dumpminer diff --json`
-  ([`diff-report.schema.json`](../schemas/1.1/diff-report.schema.json), described in
+  ([`diff-report.schema.json`](../schemas/1.2/diff-report.schema.json), described in
   [Comparing dumps](diff.md#the-report));
 - the retained report, written by `dumpminer retained --json`
-  ([`retained-report.schema.json`](../schemas/1.1/retained-report.schema.json), described in
+  ([`retained-report.schema.json`](../schemas/1.2/retained-report.schema.json), described in
   [Retained size and owners](retained-report.md));
 - the thread report, written by `dumpminer threads --json`
-  ([`thread-report.schema.json`](../schemas/1.1/thread-report.schema.json), described in
+  ([`thread-report.schema.json`](../schemas/1.2/thread-report.schema.json), described in
   [the command-line tool](cli.md#threads-dump)), whose groups are `thread-group`
   evidence;
 - the stack report, written by `dumpminer stack --json`
-  ([`stack-report.schema.json`](../schemas/1.1/stack-report.schema.json), described in
+  ([`stack-report.schema.json`](../schemas/1.2/stack-report.schema.json), described in
   [the command-line tool](cli.md#stack-dump---thread-id));
 - the lock report, written by `dumpminer locks --json`
-  ([`lock-report.schema.json`](../schemas/1.1/lock-report.schema.json), described in
+  ([`lock-report.schema.json`](../schemas/1.2/lock-report.schema.json), described in
   [the command-line tool](cli.md#locks-dump)), whose locks are the entries of
   `lock-table` evidence;
 - the type report, written by `dumpminer types --json`
-  ([`type-report.schema.json`](../schemas/1.1/type-report.schema.json), described in
+  ([`type-report.schema.json`](../schemas/1.2/type-report.schema.json), described in
   [the command-line tool](cli.md#types-dump));
 - the object list, written by `dumpminer objects --json`
-  ([`object-list-report.schema.json`](../schemas/1.1/object-list-report.schema.json), described in
+  ([`object-list-report.schema.json`](../schemas/1.2/object-list-report.schema.json), described in
   [the command-line tool](cli.md#objects-dump---type-name-objects-dump---min-bytes-n));
 - the object report, written by `dumpminer object --json`
-  ([`object-report.schema.json`](../schemas/1.1/object-report.schema.json), described in
+  ([`object-report.schema.json`](../schemas/1.2/object-report.schema.json), described in
   [the command-line tool](cli.md#object-dump-address));
 - the string report, written by `dumpminer strings --json`
-  ([`string-report.schema.json`](../schemas/1.1/string-report.schema.json), described in
+  ([`string-report.schema.json`](../schemas/1.2/string-report.schema.json), described in
   [the command-line tool](cli.md#strings-dump));
 - the sync block report, written by `dumpminer sync-blocks --json`
-  ([`sync-block-report.schema.json`](../schemas/1.1/sync-block-report.schema.json), described in
+  ([`sync-block-report.schema.json`](../schemas/1.2/sync-block-report.schema.json), described in
   [the command-line tool](cli.md#sync-blocks-dump));
 - the heap verification report, written by `dumpminer verify-heap --json`
-  ([`heap-verification-report.schema.json`](../schemas/1.1/heap-verification-report.schema.json), described in
+  ([`heap-verification-report.schema.json`](../schemas/1.2/heap-verification-report.schema.json), described in
   [the command-line tool](cli.md#verify-heap-dump));
 - the out-of-memory report, written by `dumpminer out-of-memory --json`
-  ([`out-of-memory-report.schema.json`](../schemas/1.1/out-of-memory-report.schema.json), described in
+  ([`out-of-memory-report.schema.json`](../schemas/1.2/out-of-memory-report.schema.json), described in
   [the command-line tool](cli.md#out-of-memory-dump));
 - the method report, written by `dumpminer method --json`
-  ([`method-report.schema.json`](../schemas/1.1/method-report.schema.json), described in
+  ([`method-report.schema.json`](../schemas/1.2/method-report.schema.json), described in
   [the command-line tool](cli.md#method-dump-address)), whose `method` is a method reference: name, signature, module, metadata token and method descriptor;
 - the decompile report, written by `dumpminer decompile --json`
-  ([`decompile-report.schema.json`](../schemas/1.1/decompile-report.schema.json), described in
+  ([`decompile-report.schema.json`](../schemas/1.2/decompile-report.schema.json), described in
   [the command-line tool](cli.md#decompile-dump-target)): what the target was found to be, where the module's image came from, the decompiler, and the C# or the project written;
 - the metadata report, written by `dumpminer metadata --json`
-  ([`metadata-report.schema.json`](../schemas/1.1/metadata-report.schema.json), described in
+  ([`metadata-report.schema.json`](../schemas/1.2/metadata-report.schema.json), described in
   [the command-line tool](cli.md#metadata-dump-target)): a module's identity, references and types, or one type's members, with their tokens, C# declarations and attributes, and the method tables and method descriptors the runtime made for them;
 - the root path report, written by `dumpminer roots --json`
-  ([`root-path-report.schema.json`](../schemas/1.1/root-path-report.schema.json), described in
+  ([`root-path-report.schema.json`](../schemas/1.2/root-path-report.schema.json), described in
   [the command-line tool](cli.md#roots-dump-address)), whose chains have the steps and signature of `object-path` evidence;
 - the reproduce report, written by `dumpminer reproduce --json`
-  ([`reproduce-report.schema.json`](../schemas/1.1/reproduce-report.schema.json), described in
+  ([`reproduce-report.schema.json`](../schemas/1.2/reproduce-report.schema.json), described in
   [the command-line tool](cli.md#reproduce-dump)): each of the program's own frames of an exception, its code tier, which arguments the dump holds, and what its rerun in the sandbox did;
-- the results of the MCP server's tools (`schemas/1.1/mcp-*.schema.json`, described
+- the results of the MCP server's tools (`schemas/1.2/mcp-*.schema.json`, described
   in [Serving AI agents over MCP](mcp.md#tools)), which reuse the report's types.
 
 `dumpminer schema <name>` writes the schema of any of these documents for the
 installed version. In .NET, `PublishedSchema` opens them.
 
 ## Changes
+
+### 1.2
+
+- What DumpMiner 2.2 writes. It only adds to 1.1.
+- Schemas are published in `schemas/1.2/`. The files of 1.1 stay as DumpMiner
+  2.1.0 released them.
 
 ### 1.1
 

@@ -5,7 +5,7 @@ what would the garbage collector free, and what would keep the rest alive?". It
 removes the references from the live heap of the dump, computes the heap and
 its [dominators](retained-report.md) again, and reports the difference. The
 JSON report
-([`whatif-report.schema.json`](../schemas/1.1/whatif-report.schema.json)) is
+([`whatif-report.schema.json`](../schemas/1.2/whatif-report.schema.json)) is
 the same document that agents read.
 
 ```shell

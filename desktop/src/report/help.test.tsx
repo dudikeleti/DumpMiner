@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { RuleCatalog } from '../host/protocol';
-import goldenCatalog from '../../../tests/golden/1.1/rule-catalog.json';
+import goldenCatalog from '../../../tests/golden/1.2/rule-catalog.json';
 import { Help, plainHelp } from './Help';
 
 const catalog = goldenCatalog as unknown as RuleCatalog;

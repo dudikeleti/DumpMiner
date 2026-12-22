@@ -122,7 +122,7 @@ what is counted, the report and the limits.
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`diff-report.schema.json`](../schemas/1.1/diff-report.schema.json)). |
+| `--json` | Same as `--format json` ([`diff-report.schema.json`](../schemas/1.2/diff-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. The file cannot be one of the dumps or the DAC. |
 | `--top <n>` | List at most this many changed types, and as many changed owners, growing ones first; `0` lists all. Default: 50. |
 | `--skip <n>` | Leave out this many changed types, and as many changed owners, first, each list in its own order. Default: 0. |
@@ -176,7 +176,7 @@ It takes the same DAC and symbol options as `analyze`. When a runtime cannot be
 opened, `errorCode` says why; the codes are listed in
 [Opening dumps](dump-access.md#errors). `--json` writes the same data as the
 `dump` property of the analysis report
-([`dump-info.schema.json`](../schemas/1.1/dump-info.schema.json)).
+([`dump-info.schema.json`](../schemas/1.2/dump-info.schema.json)).
 
 `entryAssembly` names the app: the file name, without `.dll` or `.exe`, of the
 program the runtime was started with, so a process started as
@@ -204,7 +204,7 @@ cannot step over.
 Shows where the process's memory goes: the managed heap by generation, the
 runtime's own heaps, thread stacks, images, mapped files, and native memory that
 none of these accounts for, each byte counted once. `--json` writes the result
-([`memory-report.schema.json`](../schemas/1.1/memory-report.schema.json)), and
+([`memory-report.schema.json`](../schemas/1.2/memory-report.schema.json)), and
 `--no-free-space` skips the heap walk that measures free space between objects.
 It takes the same DAC and symbol options as `analyze`. The exit code is 1 when
 some categories could not be measured: the dump does not describe all of the
@@ -220,7 +220,7 @@ a new or empty folder, `--name <text>` keeps only modules and libraries whose fi
 contains the text (repeat it for several), `--image` also reads what each PE
 module's file says about itself (PE and CLI headers, assembly attributes, PDB,
 signature, imports, exports and version resource), and `--json` writes the result
-([`module-report.schema.json`](../schemas/1.1/module-report.schema.json)). It takes
+([`module-report.schema.json`](../schemas/1.2/module-report.schema.json)). It takes
 the same DAC and symbol options as `analyze`. The exit code is 1 when a runtime
 could not be opened or a module could not be extracted complete. See
 [Extracting modules](modules.md).
@@ -248,7 +248,7 @@ See [Retained size and owners](retained-report.md).
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`retained-report.schema.json`](../schemas/1.1/retained-report.schema.json)). |
+| `--json` | Same as `--format json` ([`retained-report.schema.json`](../schemas/1.2/retained-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many roots and owners; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many of the largest roots, and as many of the largest owners, first. Default: 0. |
@@ -274,7 +274,7 @@ what would keep the rest alive. See [What if](whatif-report.md).
 |---|---|
 | `--cut <cut>` | References to remove: `root:<name>`, `field:<Type>.<field>` or `owner:<signature>`. Required; repeat to remove several together. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`whatif-report.schema.json`](../schemas/1.1/whatif-report.schema.json)). |
+| `--json` | Same as `--format json` ([`whatif-report.schema.json`](../schemas/1.2/whatif-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many freed types and owners; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many of the freed types, and as many of the owners, that free or retain the most first. Default: 0. |
@@ -344,7 +344,7 @@ allocation context, domain, lock count, apartment, exception and tags.
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`thread-report.schema.json`](../schemas/1.1/thread-report.schema.json)). |
+| `--json` | Same as `--format json` ([`thread-report.schema.json`](../schemas/1.2/thread-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
@@ -588,7 +588,7 @@ value.
 | `--thread`, `-t <id>` | The thread's managed ID. Give it or `--os-thread`. |
 | `--os-thread <id>` | Instead of `--thread`, the thread's operating system ID: `0x` and hexadecimal digits, or decimal digits. Any thread of the dump, also one the runtime has no record of, whose frames are then all native. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`stack-report.schema.json`](../schemas/1.1/stack-report.schema.json)). |
+| `--json` | Same as `--format json` ([`stack-report.schema.json`](../schemas/1.2/stack-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | Show at most this many frames; 0 shows all. Default: 100. |
 | `--skip <n>` | Leave out this many frames first, from the innermost. Default: 0. |
@@ -625,7 +625,7 @@ entry of the sync block table, those no thread waits for included.
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`lock-report.schema.json`](../schemas/1.1/lock-report.schema.json)). |
+| `--json` | Same as `--format json` ([`lock-report.schema.json`](../schemas/1.2/lock-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many locks; 0 lists all. Default: 0. |
 | `--skip <n>` | Leave out this many locks first. Default: 0. |
@@ -674,7 +674,7 @@ heap that is empty.
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`type-report.schema.json`](../schemas/1.1/type-report.schema.json)). |
+| `--json` | Same as `--format json` ([`type-report.schema.json`](../schemas/1.2/type-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many types; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many of the types first, most bytes first. Default: 0. |
@@ -720,7 +720,7 @@ gen0` what `dumpheap -mt <MT> -gen gen0` lists.
 | `--liveness live\|dead\|all` | Which objects to list. Default: `live`. |
 | `--generation <part>` | List only the objects of this part of the heap: `gen0`, `gen1`, `gen2`, `large`, `pinned` or `frozen`. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`object-list-report.schema.json`](../schemas/1.1/object-list-report.schema.json)). |
+| `--json` | Same as `--format json` ([`object-list-report.schema.json`](../schemas/1.2/object-list-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many objects; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many of the largest objects first. Default: 0. |
@@ -757,7 +757,7 @@ holds the object it keeps alive. `segments` gives each segment's blocks by type.
 | `--kind <kind>` | List only handles of this kind; repeat it for several kinds. |
 | `--type <name>` | List only handles whose object has this full type name. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`handle-report.schema.json`](../schemas/1.1/handle-report.schema.json)). |
+| `--json` | Same as `--format json` ([`handle-report.schema.json`](../schemas/1.2/handle-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many handles; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many handles first. Default: 0. |
@@ -800,7 +800,7 @@ heap parts, and leave the generation 0 part out; its ready line is right.
 | `--ready` | List only the objects queued for the finalizer thread. |
 | `--type <name>` | List only the objects of this full type name. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`finalizer-queue-report.schema.json`](../schemas/1.1/finalizer-queue-report.schema.json)). |
+| `--json` | Same as `--format json` ([`finalizer-queue-report.schema.json`](../schemas/1.2/finalizer-queue-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many objects; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many objects first. Default: 0. |
@@ -824,7 +824,7 @@ the runtime's description of it, as SOS `eeheap -gc` names it.
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`segment-report.schema.json`](../schemas/1.1/segment-report.schema.json)). |
+| `--json` | Same as `--format json` ([`segment-report.schema.json`](../schemas/1.2/segment-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many segments or regions; 0 lists all. Default: 0. |
 | `--skip <n>` | Leave out this many segments or regions first. Default: 0. |
@@ -856,7 +856,7 @@ gives only lengths and hashes. SOS `dumpheap -strings` counts the same strings
 | `--min-count <n>` | List only values kept at least this many times; 1 lists every value. Default: 2. |
 | `--max-length <n>` | Give at most this many characters of each value, from 0 to 4096. Default: 100. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`string-report.schema.json`](../schemas/1.1/string-report.schema.json)). |
+| `--json` | Same as `--format json` ([`string-report.schema.json`](../schemas/1.2/string-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many values; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many values first. Default: 0. |
@@ -894,7 +894,7 @@ runtime's data access library, as SOS reads it, or its data descriptor.
 |---|---|
 | `--held-only` | List only the entries whose monitor a thread holds, as SOS `syncblk` without `-all`. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`sync-block-report.schema.json`](../schemas/1.1/sync-block-report.schema.json)). |
+| `--json` | Same as `--format json` ([`sync-block-report.schema.json`](../schemas/1.2/sync-block-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many entries; 0 lists all. Default: 100. |
 | `--skip <n>` | Leave out this many entries first. Default: 0. |
@@ -925,7 +925,7 @@ a damaged dump.
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`heap-verification-report.schema.json`](../schemas/1.1/heap-verification-report.schema.json)). |
+| `--json` | Same as `--format json` ([`heap-verification-report.schema.json`](../schemas/1.2/heap-verification-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many corruptions; 0 lists all. Default: 100. |
 | `--skip <n>` | Leave out this many corruptions first. Default: 0. |
@@ -954,7 +954,7 @@ thrown by code, leaves no record: `exceptions` lists it.
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`out-of-memory-report.schema.json`](../schemas/1.1/out-of-memory-report.schema.json)). |
+| `--json` | Same as `--format json` ([`out-of-memory-report.schema.json`](../schemas/1.2/out-of-memory-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1, with
@@ -1018,7 +1018,7 @@ both against SOS `dumpmt`, `dumpvc` and `dumpobj` on the corpus's
 |---|---|
 | `--type <type>` | A type's method table, or the full name of a loaded type, such as `System.String`. Instantiations of a generic type share its name: give their method tables. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`runtime-report.schema.json`](../schemas/1.1/runtime-report.schema.json)). |
+| `--json` | Same as `--format json` ([`runtime-report.schema.json`](../schemas/1.2/runtime-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1,
@@ -1073,7 +1073,7 @@ hexadecimal), and `links` lead to what the row names, each as a value
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`whatis-report.schema.json`](../schemas/1.1/whatis-report.schema.json)). |
+| `--json` | Same as `--format json` ([`whatis-report.schema.json`](../schemas/1.2/whatis-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1,
@@ -1116,7 +1116,7 @@ range with why (`reason`):
 | `--save <file>` | Also write the bytes read to this new file, exactly as the process held them. A file is never replaced. |
 | `--fill-unreadable` | With `--save`, write zeros for the bytes the dump does not hold; `saved.filledBytes` counts them. Without it, a range the dump does not hold whole is not saved. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`memory-read-report.schema.json`](../schemas/1.1/memory-read-report.schema.json)). |
+| `--json` | Same as `--format json` ([`memory-read-report.schema.json`](../schemas/1.2/memory-read-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 
 It takes the same DAC and symbol options as `analyze`. The bytes are read
@@ -1160,7 +1160,7 @@ walks the heap.
 | `--live` | List only the exceptions that are still in use. |
 | `--type <name>` | List only the exceptions of this full type name. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`exception-list-report.schema.json`](../schemas/1.1/exception-list-report.schema.json)). |
+| `--json` | Same as `--format json` ([`exception-list-report.schema.json`](../schemas/1.2/exception-list-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many exceptions; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many exceptions first. Default: 0. |
@@ -1205,7 +1205,7 @@ among its type's slots, as SOS's `dumpmt -md` lists them.
 | `--queue <queue>` | List only the work items of this queue: `high-priority`, `global`, `low-priority`, `assignable`, `local`. |
 | `--callback <method>` | List only the work items that will run this method, as `Namespace.Type.Method`, as the report names it. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`threadpool-report.schema.json`](../schemas/1.1/threadpool-report.schema.json)). |
+| `--json` | Same as `--format json` ([`threadpool-report.schema.json`](../schemas/1.2/threadpool-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many work items; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many work items first. Default: 0. |
@@ -1240,7 +1240,7 @@ period they share.
 | `--kind <kind>` | List only timers of this kind: `timer`, `timers-timer`, `periodic-timer`, `task-delay`, `cancel-after`. |
 | `--callback <method>` | List only the timers that call this method, as the report names it. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`timer-report.schema.json`](../schemas/1.1/timer-report.schema.json)). |
+| `--json` | Same as `--format json` ([`timer-report.schema.json`](../schemas/1.2/timer-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many timers; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many timers first. Default: 0. |
@@ -1299,7 +1299,7 @@ notes say: its async calls resume through objects the checks do not follow.
 | `--garbage` | List only chains that no root reaches, which nothing can resume. |
 | `--wait <verdict>` | List only chains with a call of this verdict: `hung`, `unheld-lock`, `only-static-fields`, `not-checked` or `can-end`. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`async-report.schema.json`](../schemas/1.1/async-report.schema.json)). |
+| `--json` | Same as `--format json` ([`async-report.schema.json`](../schemas/1.2/async-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many chains; 0 lists all. Default: 50. |
 | `--skip <n>` | Leave out this many chains first. Default: 0. |
@@ -1386,7 +1386,7 @@ of the dumped process, such as an `OutOfMemoryException`, may not throw again.
 | `--frame <n>` | Run only this frame, by its position in the exception's stack trace (0 is the innermost). |
 | `--time-limit <seconds>` | How long each rerun may take. Default: 20. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`reproduce-report.schema.json`](../schemas/1.1/reproduce-report.schema.json)). |
+| `--json` | Same as `--format json` ([`reproduce-report.schema.json`](../schemas/1.2/reproduce-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 
 It takes the same DAC and symbol options as `analyze`, and exits like
@@ -1538,7 +1538,7 @@ does not have to be live: `object` reads what is at the address, and
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`object-report.schema.json`](../schemas/1.1/object-report.schema.json)). |
+| `--json` | Same as `--format json` ([`object-report.schema.json`](../schemas/1.2/object-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--max-elements <n>` | Show at most this many elements of an array, or methods of a delegate; 0 shows all. Default: 100. |
 | `--element-offset <n>` | Start at this element of an array, or method of a delegate. Default: 0. |
@@ -1598,7 +1598,7 @@ each character of the longest strings.
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`object-comparison.schema.json`](../schemas/1.1/object-comparison.schema.json)). |
+| `--json` | Same as `--format json` ([`object-comparison.schema.json`](../schemas/1.2/object-comparison.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--max-elements <n>` | List at most this many elements that differ between two arrays; 0 lists all. Every element is compared. Default: 100. |
 | `--element-offset <n>` | List the elements that differ from this index on. Default: 0. |
@@ -1728,7 +1728,7 @@ write barrier show their address only.
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`method-report.schema.json`](../schemas/1.1/method-report.schema.json)). |
+| `--json` | Same as `--format json` ([`method-report.schema.json`](../schemas/1.2/method-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 
 It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
@@ -1801,7 +1801,7 @@ line inside the lock, which a thread waiting for the lock has not reached.
 |---|---|
 | `--project <folder>` | Write the module the target names as a project into this new or empty folder. A folder that holds anything is the error `output-not-writable`, before the dump is read. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`decompile-report.schema.json`](../schemas/1.1/decompile-report.schema.json)). |
+| `--json` | Same as `--format json` ([`decompile-report.schema.json`](../schemas/1.2/decompile-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 
 It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
@@ -1843,7 +1843,7 @@ with `method`, or give its type.
 | `--top <n>` | List at most this many of the module's types, or of the type's members; 0 lists all. Default: 100. |
 | `--skip <n>` | Leave out this many of the module's types, or of the type's members, first. Default: 0. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`metadata-report.schema.json`](../schemas/1.1/metadata-report.schema.json)). |
+| `--json` | Same as `--format json` ([`metadata-report.schema.json`](../schemas/1.2/metadata-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 
 It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
@@ -1907,7 +1907,7 @@ thread whose stack could not be read also reads as not live;
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`root-path-report.schema.json`](../schemas/1.1/root-path-report.schema.json)). |
+| `--json` | Same as `--format json` ([`root-path-report.schema.json`](../schemas/1.2/root-path-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--skip <n>` | Leave out this many of the nearest roots first. Default: 0. |
 | `--max-paths <n>` | Show at most this many roots; 0 shows all. Default: 10. |
@@ -1938,7 +1938,7 @@ that no root reaches are not listed (`live` false, `roots` and `referrers` null)
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`referrer-report.schema.json`](../schemas/1.1/referrer-report.schema.json)). |
+| `--json` | Same as `--format json` ([`referrer-report.schema.json`](../schemas/1.2/referrer-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--type <name>` | List only the referrers of this type, by its full name as `byType` gives it. Every referrer is still counted by type. |
 | `--skip <n>` | Leave out this many referrers first. Default: 0. |
@@ -1950,7 +1950,7 @@ symbol options as `analyze`, and exits and fails like `roots`.
 ### `rules`
 
 Lists the rules of this version. `--json` writes them with their descriptions
-and message templates ([`rule-catalog.schema.json`](../schemas/1.1/rule-catalog.schema.json)).
+and message templates ([`rule-catalog.schema.json`](../schemas/1.2/rule-catalog.schema.json)).
 
 ### `eval <corpus>`
 
@@ -2123,12 +2123,12 @@ Error messages go to standard error, and nothing else goes to standard output.
 When the output format is JSON or SARIF (`--json`, `--format json`,
 `--format sarif`),
 an error is also written to standard output as JSON
-([`error-report.schema.json`](../schemas/1.1/error-report.schema.json)), so a
+([`error-report.schema.json`](../schemas/1.2/error-report.schema.json)), so a
 program that expects JSON always gets it:
 
 ```json
 {
-  "schemaVersion": "1.1",
+  "schemaVersion": "1.2",
   "error": {
     "code": "unknown-rule",
     "message": "There is no rule DM0999.",

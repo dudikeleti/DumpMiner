@@ -2,7 +2,7 @@
 
 `dumpminer retained <dump>` answers "what keeps this memory alive?": for each
 root and for each *owner*, the bytes that would be freed if it let go. The JSON
-report ([`retained-report.schema.json`](../schemas/1.1/retained-report.schema.json))
+report ([`retained-report.schema.json`](../schemas/1.2/retained-report.schema.json))
 is the same document that agents and dump comparison read.
 
 ```shell

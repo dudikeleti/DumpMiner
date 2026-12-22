@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "thresholds": {
+    "liveness": "live",
+    "minCount": 2,
+    "maxLength": 100
+  },
+  "heap": {
+    "liveObjects": 888,
+    "liveBytes": 129540,
+    "typeCount": 282,
+    "unscannedThreadStacks": 0
+  },
+  "strings": {
+    "objects": 2790,
+    "bytes": 188410,
+    "values": 1893,
+    "wastedBytes": 40652
+  },
+  "values": {
+    "total": 205,
+    "skip": 0,
+    "truncated": true,
+    "items": [
+      {
+        "value": "Pending",
+        "length": 7,
+        "hash": "0f3e1c2a9b8d7c6e5f4a3b2c1d0e9f8a",
+        "count": 640,
+        "bytes": 23040,
+        "wastedBytes": 23004,
+        "example": "0x7f3a2c020a18"
+      },
+      {
+        "value": "SELECT Id, Total FROM Orders WHERE CustomerId = @customer",
+        "length": 57,
+        "hash": "8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d",
+        "count": 40,
+        "bytes": 5760,
+        "wastedBytes": 5616,
+        "example": "0x7f3a2c032b40"
+      }
+    ]
+  },
+  "timing": {
+    "totalMs": 41.5
+  }
+}

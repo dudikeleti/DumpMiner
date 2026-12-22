@@ -8,6 +8,11 @@ and this project adheres to
 
 ## [2.2.0] - Unreleased
 
+### Changed
+
+- The JSON documents are at `schemaVersion` 1.2, which only adds to 1.1; the
+  schemas of 1.1 stay as 2.1.0 released them, in `schemas/1.1/`.
+
 ## [2.1.0] - 2026-12-19
 
 DumpMiner 2.1 shows, byte by byte, how the runtime lays out what it keeps in

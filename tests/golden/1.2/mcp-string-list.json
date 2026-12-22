@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "1.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "thresholds": {
+    "liveness": "live",
+    "minCount": 2,
+    "maxLength": 0
+  },
+  "heap": {
+    "liveObjects": 888,
+    "liveBytes": 129540,
+    "typeCount": 282,
+    "unscannedThreadStacks": 0
+  },
+  "strings": {
+    "objects": 2790,
+    "bytes": 188410,
+    "values": 1893,
+    "wastedBytes": 40652
+  },
+  "page": {
+    "total": 205,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "values": [
+    {
+      "value": null,
+      "length": 7,
+      "hash": "0f3e1c2a9b8d7c6e5f4a3b2c1d0e9f8a",
+      "count": 640,
+      "bytes": 23040,
+      "wastedBytes": 23004,
+      "example": "0x7f3a2c020a18"
+    },
+    {
+      "value": null,
+      "length": 57,
+      "hash": "8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d",
+      "count": 40,
+      "bytes": 5760,
+      "wastedBytes": 5616,
+      "example": "0x7f3a2c032b40"
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 2
+  },
+  "next": [
+    {
+      "tool": "list_strings",
+      "arguments": {
+        "handle": "abcd-1",
+        "liveness": "live",
+        "minCount": 2,
+        "maxLength": 100,
+        "cursor": "c2",
+        "maxItems": 2
+      },
+      "reason": "More values follow."
+    },
+    {
+      "tool": "find_roots",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7f3a2c020a18"
+      },
+      "reason": "Find what keeps the first copy of the value that wastes the most bytes alive."
+    }
+  ]
+}
