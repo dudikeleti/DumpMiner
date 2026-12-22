@@ -100,6 +100,15 @@ public sealed class RuleContext
     /// </summary>
     internal HeapInstances Instances => _state.Instances;
 
+    /// <summary>Reads the calls that .NET 11's runtime async runs: which methods of each wait, and where.</summary>
+    internal RuntimeAsyncCalls RuntimeAsync => _state.RuntimeAsync;
+
+    /// <summary>
+    /// The live calls that await a <c>ValueTask</c> that no task stands behind, by its source; found on first use among
+    /// <see cref="Instances"/> and shared by all rules.
+    /// </summary>
+    internal ValueTaskWaits ValueTaskWaits => _state.ValueTaskWaits;
+
     /// <summary>
     /// The dominator tree of <see cref="Heap"/> and the exact retained size of each live object and root, built on first
     /// use and shared by all rules. Building it reads every live object's references again.

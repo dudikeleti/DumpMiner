@@ -435,7 +435,7 @@ internal static class Generator
         var builds = new Dictionary<string, HostBuild>(StringComparer.Ordinal);
         foreach (string directory in Directory.EnumerateDirectories(parent, "net*"))
         {
-            if (directory.EndsWith("-windows", StringComparison.Ordinal) && !OperatingSystem.IsWindows())
+            if (Path.GetFileName(directory).Contains("-windows", StringComparison.Ordinal) && !OperatingSystem.IsWindows())
             {
                 continue;
             }

@@ -80,7 +80,7 @@ internal sealed partial class CliApp
     {
         var (format, json, output) = ReportOptions("async-report");
         var method = new Option<string>("--method") { Description = "List only chains with a call of this async method, as Namespace.Type.Method, as the report names it." };
-        var address = new Option<string>("--address") { Description = "List only the chain with the task or state machine box at this address, such as 0x7f3a2c01d2e8." };
+        var address = new Option<string>("--address") { Description = "List only the chain with the task, state machine box or suspended runtime-async method at this address, such as 0x7f3a2c01d2e8." };
         address.Validators.Add(result =>
         {
             if (result.GetValueOrDefault<string>() is { } value && !ObjectReport.TryParseAddress(value, out _))
@@ -97,7 +97,7 @@ internal sealed partial class CliApp
         var frames = NonNegative("--frames", "List at most this many frames of each chain; 0 lists all.", AsyncOptions.DefaultMaxFrames);
         var command = new Command(
             "async",
-            "Show the async calls of a dump, as SOS's dumpasync prints them: every task not completed, joined into chains from what each waits for to the calls that await it, with each state machine's state and whether each call can still go on.")
+            "Show the async calls of a dump, as SOS's dumpasync prints them: every task not completed, joined into chains from what each waits for to the calls that await it, with each call's method and state and whether it can still go on.")
         {
             dump, method, address, tasks, garbage, wait, format, json, output, top, skip, frames,
         };

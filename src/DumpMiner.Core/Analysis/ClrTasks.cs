@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Diagnostics.Runtime;
 
@@ -17,7 +18,7 @@ internal static partial class ClrTasks
     // Runtime async: the task of a call, the continuation that resumes a call awaiting a ValueTask, and the base type of
     // the continuations the runtime generates for each frame (named such as Continuation_48_0_6, with no namespace).
     private const string RuntimeAsyncTask = "System.Runtime.CompilerServices.AsyncHelpers+RuntimeAsyncTask";
-    private const string RuntimeAsyncValueTaskContinuation = "System.Runtime.CompilerServices.AsyncHelpers+ValueTaskSourceContinuation";
+    public const string RuntimeAsyncValueTaskContinuation = "System.Runtime.CompilerServices.AsyncHelpers+ValueTaskSourceContinuation";
     private const string RuntimeAsyncContinuation = "System.Runtime.CompilerServices.Continuation";
 
     // How a runtime-async call awaits a task: the task's continuation, which resumes the call's continuations.
@@ -53,8 +54,10 @@ internal static partial class ClrTasks
     /// continuation, which keeps the locals of one of its frames until it resumes. Such a call has no state machine box.
     /// </summary>
     public static bool IsRuntimeAsync(ClrType type) =>
-        type.DisplayName?.StartsWith(RuntimeAsyncTask, StringComparison.Ordinal) == true || type.DisplayName == RuntimeAsyncValueTaskContinuation ||
-        ClrMapping.DerivesFrom(type, RuntimeAsyncContinuation);
+        IsRuntimeAsyncTask(type) || IsRuntimeAsyncContinuation(type);
+
+    /// <summary>Whether a type is the task of a call that runtime async runs, <c>AsyncHelpers+RuntimeAsyncTask&lt;T&gt;</c>.</summary>
+    public static bool IsRuntimeAsyncTask(ClrType type) => type.DisplayName?.StartsWith(RuntimeAsyncTask, StringComparison.Ordinal) == true;
 
     /// <summary>Whether a type is a continuation of a runtime-async call, which keeps the locals of one of its methods.</summary>
     public static bool IsRuntimeAsyncContinuation(ClrType type) =>
@@ -119,7 +122,8 @@ internal static partial class ClrTasks
     /// <summary>
     /// The method a task runs, as a method subject names it: the async method of a state machine box, or the method of the
     /// delegate that <c>Task.Run</c>, <c>StartNew</c> or <c>ContinueWith</c> started. Null for a promise, such as the task of
-    /// a <c>TaskCompletionSource</c>, which runs no code of its own.
+    /// a <c>TaskCompletionSource</c>, which runs no code of its own, and for the task of a call that runtime async runs,
+    /// whose delegate is the runtime's own: <see cref="RuntimeAsyncCalls"/> tells its methods.
     /// </summary>
     public static string? Origin(ClrObject task)
     {
@@ -128,7 +132,7 @@ internal static partial class ClrTasks
             return asyncMethod;
         }
 
-        return task.TryReadObjectField("m_action", out ClrObject action) && action.IsValid && action.IsDelegate &&
+        return task.Type is { } type && !IsRuntimeAsyncTask(type) && task.TryReadObjectField("m_action", out ClrObject action) && action.IsValid && action.IsDelegate &&
             ClrDelegates.Method(action) is { } method
             ? ClrMapping.MethodName(method)
             : null;
@@ -137,12 +141,52 @@ internal static partial class ClrTasks
     /// <summary>
     /// The async method a state machine box type runs, as a method subject names it; null for any other type. The box is
     /// <c>...AsyncStateMachineBox&lt;Namespace.Type+&lt;Method&gt;d__N&gt;</c> (or its debug variant), so the state machine
-    /// type is the box's last generic argument, named as a stack names its <c>MoveNext</c>.
+    /// type is the box's last generic argument. A method of a generic type has one name whatever its type arguments: it is
+    /// one method of the program, and a call that runtime async runs does not tell which reference types it was made with.
     /// </summary>
     public static string? AsyncMethod(string boxTypeName) =>
-        BoxedStateMachine().Match(boxTypeName) is { Success: true } match
-            ? Subject.Method($"{match.Groups["stateMachine"].Value}.MoveNext").Id
+        StateMachineType(boxTypeName) is { } stateMachine
+            ? Subject.Method($"{WithoutTypeArguments(stateMachine)}.MoveNext").Id
             : null;
+
+    /// <summary>
+    /// A type's name without type arguments, its own and those of the types it is nested in:
+    /// <c>Shop.Cache&lt;System.String&gt;+Entry</c> is <c>Shop.Cache+Entry</c>. What the compiler puts in angle brackets at
+    /// the start of a name stays, as in <c>Shop.Cart+&lt;&gt;c</c>.
+    /// </summary>
+    internal static string WithoutTypeArguments(string type)
+    {
+        var name = new StringBuilder(type.Length);
+        int next = 0;
+        for (int i = 0; i < type.Length; i = next)
+        {
+            bool bracket = type[i] == '<';
+            next = bracket ? AfterBrackets(type, i) : type.IndexOf('<', i) is > 0 and var open ? open : type.Length;
+            bool typeArguments = bracket && i > 0 && type[i - 1] is not ('.' or '+');
+            if (!typeArguments)
+            {
+                name.Append(type, i, next - i);
+            }
+        }
+
+        return name.ToString();
+    }
+
+    // The index after the bracket that closes the one at start, or the length when none does.
+    private static int AfterBrackets(string type, int start)
+    {
+        int depth = 0;
+        for (int i = start; i < type.Length; i++)
+        {
+            depth += type[i] switch { '<' => 1, '>' => -1, _ => 0 };
+            if (depth == 0)
+            {
+                return i + 1;
+            }
+        }
+
+        return type.Length;
+    }
 
     /// <summary>
     /// Full name of the state machine type a state machine box type runs, such as <c>App.Client+&lt;GetAsync&gt;d__5</c>, as

@@ -101,6 +101,8 @@ internal sealed class ExceptionStormScenario : Scenario
 
     public override string Description { get; }
 
+    public override bool HasAsyncMethods => _variant == Variant.Storm;
+
     public override string Problem => _variant == Variant.Storm ? "exception-storm" : "none";
 
     public override IReadOnlyList<string> TrapFor => _variant == Variant.Storm ? [] : ["exception-storm"];

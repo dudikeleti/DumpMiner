@@ -97,7 +97,7 @@ public sealed class AsyncCommandTests
         Assert.Equal(3, chains.Length);
         Assert.True(chains[0].FrameCount >= chains[1].FrameCount && chains[1].FrameCount >= chains[2].FrameCount);
         Assert.All(chains, c => Assert.True(c.Frames.Count == Math.Min(4, c.FrameCount)));
-        Assert.Equal(calls.Counts.StateMachines, calls.Methods.Sum(m => m.Count));
+        Assert.Equal(calls.Counts.StateMachines + calls.Counts.RuntimeAsyncMethods, calls.Methods.Sum(m => m.Count));
 
         // Each state machine frame awaits the frame it continues.
         AsyncFrame machine = chains[0].Frames.First(f => f.Kind == AsyncFrameKind.StateMachine);
@@ -116,22 +116,39 @@ public sealed class AsyncCommandTests
 
     // The verdicts are the checks of DM0010 for every call: the calls the rule reports of a method are those that async
     // says wait forever, on a lock nothing holds or on a source only static fields reach, and async finds such calls only
-    // where the rule finds some. It finds more methods: the rule names at most five, and of the calls on a source only
-    // static fields reach, only the methods that await the source, while their callers wait as long. The trap and the
-    // dump of pending requests have none.
+    // where the rule finds some. It finds more methods: the rule names only the first of the program's on each chain, while
+    // their callers wait as long. The trap and the dump of pending requests have none.
     [Theory]
     [InlineData("async-hang.net10.0")]
     [InlineData("async-hang.net11.0")]
+    [InlineData("async-hang.net11.0-runtime-async")]
     [InlineData("async-waits.net10.0")]
     [InlineData("async-waits.net11.0")]
+    [InlineData("async-waits.net11.0-runtime-async")]
     [InlineData("async-static-gate.net10.0")]
     [InlineData("async-static-gate.net11.0")]
+    [InlineData("async-static-gate.net11.0-runtime-async")]
     [InlineData("async-lock-leak.net10.0")]
     [InlineData("async-lock-leak.net11.0")]
+    [InlineData("async-lock-leak.net11.0-runtime-async")]
     [InlineData("async-busy-locks.net10.0")]
     [InlineData("async-busy-locks.net11.0")]
+    [InlineData("async-busy-locks.net11.0-runtime-async")]
     [InlineData("awaiting-requests.net10.0")]
     [InlineData("awaiting-requests.net11.0")]
+    [InlineData("awaiting-requests.net11.0-runtime-async")]
+    [InlineData("async-dropped-feeds.net10.0")]
+    [InlineData("async-dropped-feeds.net11.0")]
+    [InlineData("async-dropped-feeds.net11.0-runtime-async")]
+    [InlineData("async-live-feeds.net10.0")]
+    [InlineData("async-live-feeds.net11.0")]
+    [InlineData("async-live-feeds.net11.0-runtime-async")]
+    [InlineData("async-method-shapes.net10.0")]
+    [InlineData("async-method-shapes.net11.0")]
+    [InlineData("async-method-shapes.net11.0-runtime-async")]
+    [InlineData("async-composed-waits.net10.0")]
+    [InlineData("async-composed-waits.net11.0")]
+    [InlineData("async-composed-waits.net11.0-runtime-async")]
     public void A_call_waits_forever_where_rule_DM0010_finds_it_does(string corpusCase)
     {
         string dump = CorpusDump(corpusCase);
@@ -146,11 +163,12 @@ public sealed class AsyncCommandTests
         Assert.All(reported, r => Assert.Equal((r.Key, r.Value), (r.Key, stuck.GetValueOrDefault(r.Key))));
         Assert.Equal(findings.Length == 0, stuck.Count == 0);
 
-        if (corpusCase.StartsWith("async-hang.", StringComparison.Ordinal))
+        string scenario = corpusCase[..corpusCase.IndexOf('.', StringComparison.Ordinal)];
+        if (scenario is "async-hang" or "async-dropped-feeds" or "async-method-shapes" or "async-composed-waits")
         {
             Assert.NotEmpty(findings);
         }
-        else if (corpusCase.StartsWith("async-waits.", StringComparison.Ordinal) || corpusCase.StartsWith("awaiting-requests.", StringComparison.Ordinal))
+        else if (scenario is "async-waits" or "async-live-feeds" or "awaiting-requests")
         {
             Assert.Empty(stuck);
         }
@@ -165,6 +183,7 @@ public sealed class AsyncCommandTests
     [Theory]
     [InlineData("async-hang.net10.0")]
     [InlineData("async-hang.net11.0")]
+    [InlineData("async-hang.net11.0-runtime-async")]
     public void Wait_lists_the_chains_of_calls_that_wait_forever(string corpusCase)
     {
         string dump = CorpusDump(corpusCase);
@@ -180,6 +199,123 @@ public sealed class AsyncCommandTests
         var (exitCode, _, error) = Run("async", dump, "--wait", "stuck");
         Assert.Equal(CliApp.UsageError, exitCode);
         Assert.Contains("hung", error, StringComparison.Ordinal);
+    }
+
+    // The same program, run once with state machines and once by .NET 11's runtime async, waits alike: as many calls of each
+    // of its methods, with the same verdicts, in as many chains. Where each call blocks a thread of the pool, the pool adds
+    // threads until the dump is taken, so the calls are counted only up to the number the scenario waits for.
+    [Theory]
+    [InlineData("async-busy-locks", PooledMethod)]
+    [InlineData("async-composed-waits")]
+    [InlineData("async-dropped-feeds")]
+    [InlineData("async-hang")]
+    [InlineData("async-live-feeds")]
+    [InlineData("async-lock-leak")]
+    [InlineData("async-method-shapes")]
+    [InlineData("async-static-gate")]
+    [InlineData("async-waits")]
+    [InlineData("awaiting-requests")]
+    [InlineData("aspnetcore-slow-dependency")]
+    [InlineData("efcore-captive-context")]
+    [InlineData("http-client-per-request-plain")]
+    [InlineData("sync-over-async", null, 8)]
+    [InlineData("sync-over-async-result", null, 8)]
+    public void A_program_waits_alike_with_state_machines_and_runtime_async(string scenario, string? onlyRuntimeAsync = null, int countedUpTo = int.MaxValue)
+    {
+        AsyncReport machines = Read(AnalysisJsonContext.Default.AsyncReport, "async", CorpusDump($"{scenario}.net11.0"), "--top", "0", "--frames", "0");
+        AsyncReport runtime = Read(AnalysisJsonContext.Default.AsyncReport, "async", CorpusDump($"{scenario}.net11.0-runtime-async"), "--top", "0", "--frames", "0");
+
+        // A box of the pooled ValueTask builder is no task, so with state machines its method is not counted; runtime
+        // async uses no builder.
+        Assert.Contains(runtime.Methods, m => onlyRuntimeAsync is null || m.Method == onlyRuntimeAsync);
+        Dictionary<string, (int, int, AsyncWaitCounts?)> expected = OfTheProgram(machines);
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, OfTheProgram(runtime).Where(m => m.Key != onlyRuntimeAsync).ToDictionary());
+        Assert.Equal(ChainsOfTheProgram(machines) + (onlyRuntimeAsync is null ? 0 : 1), ChainsOfTheProgram(runtime));
+
+        // The program's async methods have no state machine in the second form, but for the iterators and async void.
+        Assert.Contains(runtime.Methods, HasNoStateMachine);
+        Assert.DoesNotContain(machines.Methods, HasNoStateMachine);
+        Assert.DoesNotContain(runtime.Notes, n => n.Contains("no name", StringComparison.Ordinal));
+
+        static bool HasNoStateMachine(AsyncMethodGroup m) => m.StateMachineType.Length == 0 && m.Method.StartsWith(Program, StringComparison.Ordinal);
+
+        static int ChainsOfTheProgram(AsyncReport report) => report.Chains!.Items.Count(c => c.Frames.Any(f => f.Method?.StartsWith(Program, StringComparison.Ordinal) == true));
+
+        // With state machines, a method of a generic type has a row for each set of type arguments.
+        Dictionary<string, (int, int, AsyncWaitCounts?)> OfTheProgram(AsyncReport report) =>
+            report.Methods.Where(m => m.Method.StartsWith(Program, StringComparison.Ordinal))
+                .GroupBy(m => m.Method, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => (Sum(g, m => m.Count), Sum(g, m => m.Live), Waits(g)), StringComparer.Ordinal);
+
+        AsyncWaitCounts? Waits(IEnumerable<AsyncMethodGroup> rows) => rows.Any(m => m.Waits is null) ? null : new(
+            Sum(rows, m => m.Waits!.Hung), Sum(rows, m => m.Waits!.UnheldLock), Sum(rows, m => m.Waits!.OnlyStaticFields), Sum(rows, m => m.Waits!.NotChecked), Sum(rows, m => m.Waits!.CanEnd));
+
+        int Sum(IEnumerable<AsyncMethodGroup> rows, Func<AsyncMethodGroup, int> count) => Math.Min(rows.Sum(count), countedUpTo);
+    }
+
+    private const string Program = "DumpMiner.";
+    private const string PooledMethod = "DumpMiner.Corpus.Scenarios.Backoffice.GeneralLedger.RecalculateAsync";
+
+    // 48 requests of an ASP.NET Core app wait for a slow service: each is one chain, from the read of the service's socket
+    // through HttpClient, the program's methods and MVC to the server's connection, all of .NET 11's libraries by runtime
+    // async, and something that does not wait reaches the socket, so none is stuck.
+    [Theory]
+    [InlineData("net11.0")]
+    [InlineData("net11.0-runtime-async")]
+    public void Each_request_is_one_chain_from_the_socket_to_the_server_and_can_go_on(string framework)
+    {
+        const string Action = "DumpMiner.Corpus.Scenarios.Storefront.OrdersController.GetAvailabilityAsync";
+        AsyncReport calls = Read(AnalysisJsonContext.Default.AsyncReport, "async", CorpusDump($"aspnetcore-slow-dependency.{framework}"), "--method", Action, "--top", "0", "--frames", "0");
+
+        AsyncMethodGroup group = Assert.Single(calls.Methods, m => m.Method == Action);
+        Assert.Equal((48, 48, new AsyncWaitCounts(0, 0, 0, 0, 48)), (group.Count, group.Live, group.Waits));
+        Assert.Equal(48, calls.Chains!.Items.Count);
+        string[] through =
+        [
+            "System.Net.Http.HttpConnection.SendAsync",
+            "System.Net.Http.HttpClient.<SendAsync>g__Core|83_0",
+            "DumpMiner.Corpus.Scenarios.Storefront.InventoryClient.GetStockAsync",
+            Action,
+            "Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpProtocol.ProcessRequestsAsync",
+        ];
+        Assert.All(calls.Chains.Items, chain =>
+        {
+            Assert.Equal((AsyncWaitKind.ValueTaskSource, AsyncWaitVerdict.CanEnd), (chain.Wait?.Kind, chain.Wait?.Verdict));
+            AsyncFrame first = chain.Frames[0];
+            Assert.Equal((AsyncFrameKind.RuntimeAsyncContinuation, "System.Net.Sockets.Socket+AwaitableSocketAsyncEventArgs"), (first.Kind, first.Awaits?.Type));
+            string?[] methods = [.. chain.Frames.Where(f => f.Wait is not null).Select(f => f.Method)];
+            Assert.Equal(through, methods.Where(m => through.Contains(m, StringComparer.Ordinal)));
+            Assert.All(chain.Frames.Where(f => f.Wait is not null), f => Assert.Equal(AsyncWaitVerdict.CanEnd, f.Wait));
+
+            // Every method of a runtime-async call, then the call's task, which carries the name of the outermost.
+            for (int i = 1; i < chain.Frames.Count; i++)
+            {
+                if (chain.Frames[i - 1].Kind == AsyncFrameKind.RuntimeAsyncMethod && chain.Frames[i].Kind == AsyncFrameKind.RuntimeAsync)
+                {
+                    Assert.Equal(chain.Frames[i - 1].Method, chain.Frames[i].Method);
+                }
+            }
+        });
+    }
+
+    // What the calls of the trap wait for can still be completed, whatever they read: a channel, a socket, a pipe, a
+    // timer that ticks or a source of the program's own.
+    [Theory]
+    [InlineData("net10.0")]
+    [InlineData("net11.0")]
+    [InlineData("net11.0-runtime-async")]
+    public void Calls_that_wait_for_the_source_of_a_ValueTask_can_go_on_while_something_reaches_it(string framework)
+    {
+        string dump = CorpusDump($"async-live-feeds.{framework}");
+        AsyncReport calls = Read(AnalysisJsonContext.Default.AsyncReport, "async", dump, "--top", "0");
+
+        using JsonDocument labels = JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(dump)!, "labels.json")));
+        Dictionary<string, int> expected = labels.RootElement.GetProperty("facts").GetProperty("canEnd").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetInt32(), StringComparer.Ordinal);
+        Assert.NotEmpty(expected);
+        Assert.All(expected, e => Assert.Equal(new AsyncWaitCounts(0, 0, 0, 0, e.Value), Assert.Single(calls.Methods, m => m.Method == e.Key).Waits));
+        Assert.All(calls.Chains!.Items.Where(c => c.Wait?.Kind == AsyncWaitKind.ValueTaskSource), c => Assert.NotNull(c.Wait!.ReachedFrom));
+        Assert.Equal(expected.Values.Sum(), calls.Chains.Items.Count(c => c.Wait?.Kind == AsyncWaitKind.ValueTaskSource));
     }
 
     [Fact]

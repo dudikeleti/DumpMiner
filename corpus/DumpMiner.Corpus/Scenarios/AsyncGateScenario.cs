@@ -32,6 +32,8 @@ internal sealed class AsyncGateScenario : Scenario
         "slot of its own. Code could still complete each source through its field, so the rule can only suspect that " +
         "the calls wait forever.";
 
+    public override bool HasAsyncMethods => true;
+
     public override string Problem => "async-hang";
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>

@@ -387,7 +387,7 @@ export interface TimersParams {
 /** Parameters of the engine's `async` method on an open dump. */
 export interface AsyncParams {
     handle: string;
-    /** Also chains with no state machine, as SOS's `dumpasync --tasks` lists them. */
+    /** Also chains with no async method, as SOS's `dumpasync --tasks` lists them. */
     includeTaskOnlyChains?: boolean;
     skip?: number;
     /** How many chains to list after `skip`; 0 for all. */

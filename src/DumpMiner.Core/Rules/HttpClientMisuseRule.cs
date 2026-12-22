@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using DumpMiner.Analysis;
@@ -28,6 +29,8 @@ internal sealed class HttpClientMisuseRule : IRule
 
     // The objects read, at most, to find the clients that the awaited calls of System.Net.Http hold.
     private const int MaxAwaitedObjects = 256;
+
+    private const int CancellationInterval = 4096;
 
     // The field of a state machine that holds the object an instance method runs for.
     private const string CapturedThis = "<>4__this";
@@ -287,7 +290,8 @@ internal sealed class HttpClientMisuseRule : IRule
     /// For each reported group, by its index, the async methods still running that hold an <c>HttpClient</c>, or a
     /// handler, in use in the group, with the handlers their calls hold. A method holds a client when its state machine
     /// references it, or when the call of <c>System.Net.Http</c> it awaits does: a client that the method does not use
-    /// after the await is not kept in its own state machine.
+    /// after the await is not kept in its own state machine. For a method that runtime async runs, its continuation
+    /// stands for the state machine.
     /// </summary>
     private static Dictionary<int, Dictionary<string, HashSet<ulong>>> RunningMethods(RuleContext context, Dictionary<ulong, List<int>> groupsOf, CancellationToken cancellationToken)
     {
@@ -297,68 +301,160 @@ internal sealed class HttpClientMisuseRule : IRule
         HashSet<ulong> seen = [];
         Queue<ClrObject> pending = [];
         HashSet<ulong> owned = [];
+        List<(string Method, string Owner, ulong Manager, List<int> Groups)> ownerless = [];
         foreach (ClrObject task in context.Instances.Of(InstanceKind.Task))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             // .NET's own methods, such as System.Net.Http.Json's, which holds the client it reads with, are not named: the
             // method to name is the program's. A completed call keeps its result, such as a client it returned, but runs no more.
-            if (!heap.IsLive(task.Address) || task.Type is not { } taskType || KindOf(taskType).AsyncMethod is not { } method ||
-                !ClrTasks.IsProgramMethod(method) ||
-                ClrTasks.State(task) is not { } state || (state & ClrTasks.Completed) != 0)
+            if (!heap.IsLive(task.Address) || task.Type is not { } taskType || ClrTasks.State(task) is not { } state || (state & ClrTasks.Completed) != 0)
             {
                 continue;
             }
 
-            // The handlers of the object a method runs for belong to that object when something else references it too, as
-            // a route of a reverse proxy keeps a handler for its cluster; an object that only the call references was made for it.
-            owned.Clear();
-            if (Instance(task) is { IsValid: true } instance && !heap.HasSingleReferrer(instance.Address))
+            TypeKind kind = KindOf(taskType);
+            if (kind.AsyncMethod is { } method)
             {
-                foreach (ClrObject handler in instance.EnumerateReferences(carefully: true).Prepend(instance))
+                if (ClrTasks.IsProgramMethod(method))
                 {
-                    if (handler.Type is { } type && KindOf(type).LeadsToManager && ClrHttp.Manager(handler) is { } manager)
+                    AddHeld(method, Instance(task), null, () => Enqueue(task));
+                }
+            }
+            else if (kind.RuntimeAsync && context.RuntimeAsync.Of(task) is { } call)
+            {
+                for (int i = 0; i < call.Methods.Count; i++)
+                {
+                    if (call.Methods[i] is { Name: { } name } suspended && ClrTasks.IsProgramMethod(name))
                     {
-                        owned.Add(manager.Address);
+                        int position = i;
+                        ClrObject? instance = Instance(suspended);
+                        string? owner = instance is null && suspended.Method is { } running && (running.Attributes & MethodAttributes.Static) == 0 ? running.Type.DisplayName : null;
+                        AddHeld(name, instance, owner, () =>
+                        {
+                            Enqueue(suspended.Continuation);
+                            EnqueueAwaited(call, position);
+                        });
                     }
                 }
             }
+        }
 
-            foreach (ClrObject handler in Held(task))
+        if (ownerless.Count > 0)
+        {
+            HashSet<(string Owner, ulong Manager)> kept = KeptByObjectsOf([.. ownerless.Select(static h => h.Owner)]);
+            foreach ((string method, string owner, ulong manager, List<int> groups) in ownerless)
             {
-                if (ClrHttp.Manager(handler) is not { } manager || owned.Contains(manager.Address) || !groupsOf.TryGetValue(manager.Address, out List<int>? groups))
+                if (!kept.Contains((owner, manager)))
                 {
-                    continue;
-                }
-
-                foreach (int group in groups)
-                {
-                    Dictionary<string, HashSet<ulong>> held = CollectionsMarshal.GetValueRefOrAddDefault(methods, group, out _) ??= new(StringComparer.Ordinal);
-                    (CollectionsMarshal.GetValueRefOrAddDefault(held, method, out _) ??= []).Add(manager.Address);
+                    Add(method, manager, groups);
                 }
             }
         }
 
         return methods;
 
+        // The handlers a method holds, but for those of the object it runs for: runsFor, or when the dump does not say which
+        // object that is, any object of the type named ownerType, which the caller sorts out.
+        void AddHeld(string method, ClrObject? runsFor, string? ownerType, Action start)
+        {
+            // The handlers of the object a method runs for belong to that object when something else references it too, as
+            // a route of a reverse proxy keeps a handler for its cluster; an object that only the call references was made for it.
+            owned.Clear();
+            if (runsFor is { IsValid: true } instance && !heap.HasSingleReferrer(instance.Address))
+            {
+                owned.UnionWith(ManagersOf(instance));
+            }
+
+            foreach (ClrObject handler in Held(start))
+            {
+                if (ClrHttp.Manager(handler) is not { } manager || owned.Contains(manager.Address) || !groupsOf.TryGetValue(manager.Address, out List<int>? groups))
+                {
+                    continue;
+                }
+
+                if (ownerType is not null)
+                {
+                    ownerless.Add((method, ownerType, manager.Address, groups));
+                    continue;
+                }
+
+                Add(method, manager.Address, groups);
+            }
+        }
+
+        void Add(string method, ulong manager, List<int> groups)
+        {
+            foreach (int group in groups)
+            {
+                Dictionary<string, HashSet<ulong>> held = CollectionsMarshal.GetValueRefOrAddDefault(methods, group, out _) ??= new(StringComparer.Ordinal);
+                (CollectionsMarshal.GetValueRefOrAddDefault(held, method, out _) ??= []).Add(manager);
+            }
+        }
+
+        // The pool managers of the clients and handlers that an object is or references.
+        IEnumerable<ulong> ManagersOf(ClrObject instance)
+        {
+            foreach (ClrObject handler in instance.EnumerateReferences(carefully: true).Prepend(instance))
+            {
+                if (handler.Type is { } type && KindOf(type).LeadsToManager && ClrHttp.Manager(handler) is { } manager)
+                {
+                    yield return manager.Address;
+                }
+            }
+        }
+
+        // The continuation of a method that runtime async runs keeps the object the method runs for only when the method
+        // uses it after the await. When it does not, that object is alive only while something else references it, so a
+        // live object of the method's type that references a handler keeps it whoever calls the method.
+        HashSet<(string Owner, ulong Manager)> KeptByObjectsOf(HashSet<string> owners)
+        {
+            HashSet<(string, ulong)> kept = [];
+            Dictionary<ClrType, string[]> ownersOf = [];
+            long count = 0;
+            foreach (ClrObject obj in context.Runtime.Heap.EnumerateObjects(carefully: true))
+            {
+                if (++count % CancellationInterval == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                if (obj.Type is not { } type)
+                {
+                    continue;
+                }
+
+                if (!ownersOf.TryGetValue(type, out string[]? names))
+                {
+                    ownersOf[type] = names = [.. owners.Where(name => ClrMapping.IsOrDerivesFrom(type, name))];
+                }
+
+                if (names.Length > 0 && heap.IsLive(obj.Address))
+                {
+                    kept.UnionWith(ManagersOf(obj).SelectMany(manager => names.Select(owner => (owner, manager))));
+                }
+            }
+
+            return kept;
+        }
+
         TypeKind KindOf(ClrType type)
         {
             ref TypeKind kind = ref CollectionsMarshal.GetValueRefOrAddDefault(kinds, type, out bool known);
             if (!known)
             {
-                kind = new TypeKind(type.DisplayName is { } name ? ClrTasks.AsyncMethod(name) : null, ClrHttp.IsInvokerOrHandler(type), ClrTasks.IsRuntimeAsync(type));
+                kind = new TypeKind(type.DisplayName is { } name ? ClrTasks.AsyncMethod(name) : null, ClrHttp.IsInvokerOrHandler(type), ClrTasks.IsRuntimeAsyncTask(type));
             }
 
             return kind;
         }
 
         // The clients and handlers a running method holds, itself or through the calls of System.Net.Http it awaits.
-        IEnumerable<ClrObject> Held(ClrObject box)
+        IEnumerable<ClrObject> Held(Action start)
         {
             seen.Clear();
             pending.Clear();
-            seen.Add(box.Address);
-            Enqueue(box);
+            start();
             for (int read = 0; read < MaxAwaitedObjects && pending.TryDequeue(out ClrObject next); read++)
             {
                 if (!seen.Add(next.Address) || next.Type is not { } type)
@@ -371,9 +467,13 @@ internal sealed class HttpClientMisuseRule : IRule
                 {
                     yield return next;
                 }
-                else if (kind.AsyncMethod is { } awaited ? awaited.StartsWith(HttpNamespace, StringComparison.Ordinal) : kind.RuntimeAsync)
+                else if (kind.AsyncMethod?.StartsWith(HttpNamespace, StringComparison.Ordinal) == true)
                 {
                     Enqueue(next);
+                }
+                else if (kind.RuntimeAsync && context.RuntimeAsync.Of(next) is { } call)
+                {
+                    EnqueueAwaited(call, call.Methods.Count);
                 }
             }
         }
@@ -381,9 +481,12 @@ internal sealed class HttpClientMisuseRule : IRule
         // A task's continuation is its caller, which is not followed: a method of the program that System.Net.Http awaits,
         // such as an HttpContent's SerializeToStreamAsync, would hold the client of the request through it. In a debug
         // build the state machine is a class of its own, which holds the locals.
+        // A continuation of a runtime-async call leads to its caller's through Next.
         void Enqueue(ClrObject box)
         {
-            ulong caller = box.TryReadObjectField("m_continuationObject", out ClrObject continuation) ? continuation.Address : 0;
+            seen.Add(box.Address);
+            string callerField = box.Type is { } type && ClrTasks.IsRuntimeAsyncContinuation(type) ? "Next" : "m_continuationObject";
+            ulong caller = box.TryReadObjectField(callerField, out ClrObject continuation) ? continuation.Address : 0;
             IEnumerable<ClrObject> references = box.TryReadObjectField("StateMachine", out ClrObject stateMachine) && stateMachine.IsValid
                 ? box.EnumerateReferences(carefully: true).Concat(stateMachine.EnumerateReferences(carefully: true))
                 : box.EnumerateReferences(carefully: true);
@@ -393,6 +496,26 @@ internal sealed class HttpClientMisuseRule : IRule
                 {
                     pending.Enqueue(reference);
                 }
+            }
+        }
+
+        // What a method of a runtime-async call awaits, by its position: the methods inside it, while they are of
+        // System.Net.Http or the dump does not name them, then what the innermost of them awaits.
+        void EnqueueAwaited(RuntimeAsyncCall call, int position)
+        {
+            while (--position >= 0)
+            {
+                if (call.Methods[position].Name?.StartsWith(HttpNamespace, StringComparison.Ordinal) == false)
+                {
+                    return;
+                }
+
+                Enqueue(call.Methods[position].Continuation);
+            }
+
+            if (call.Awaited is { IsNull: false, IsValid: true })
+            {
+                pending.Enqueue(call.Awaited);
             }
         }
     }
@@ -414,6 +537,16 @@ internal sealed class HttpClientMisuseRule : IRule
         ClrValueType value = box.ReadValueTypeField(field);
         return value.Type?.GetFieldByName(CapturedThis) is { IsObjectReference: true } ? value.ReadObjectField(CapturedThis) : null;
     }
+
+    /// <summary>
+    /// The object an instance method that runtime async runs belongs to: the first of its type that its continuation
+    /// keeps, as the continuation's fields have no names; null for a static method, and when it keeps none.
+    /// </summary>
+    internal static ClrObject? Instance(SuspendedMethod suspended) =>
+        suspended.Method is { Type.DisplayName: { } owner } method && (method.Attributes & MethodAttributes.Static) == 0 &&
+        suspended.Continuation.EnumerateReferences(carefully: true).FirstOrDefault(o => o.Type is { } type && ClrMapping.IsOrDerivesFrom(type, owner)) is { IsNull: false } instance
+            ? instance
+            : null;
 
     private static Finding Report(RuleContext context, string origin, string identity, Group group, Dictionary<string, HashSet<ulong>>? methods, List<string> caveatIds, Confidence confidence, string? doubt)
     {
@@ -496,7 +629,7 @@ internal sealed class HttpClientMisuseRule : IRule
     /// <summary>What a type is to the search for the clients a running method holds.</summary>
     /// <param name="AsyncMethod">The async method of a state machine box, as a method subject names it; null for any other type.</param>
     /// <param name="LeadsToManager">Whether the type is a client or a handler, whose chain leads to a pool manager.</param>
-    /// <param name="RuntimeAsync">Whether the type belongs to a call that runtime async runs.</param>
+    /// <param name="RuntimeAsync">Whether the type is the task of a call that runtime async runs.</param>
     private readonly record struct TypeKind(string? AsyncMethod, bool LeadsToManager, bool RuntimeAsync);
 
     /// <summary>How many objects of each kind the rule could not read.</summary>

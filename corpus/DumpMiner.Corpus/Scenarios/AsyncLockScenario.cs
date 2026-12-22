@@ -74,6 +74,8 @@ internal sealed class AsyncLockScenario : Scenario
 
     public override string Description { get; }
 
+    public override bool HasAsyncMethods => true;
+
     public override string Problem => _leaked ? "async-hang" : "none";
 
     public override IReadOnlyList<string> TrapFor => _leaked ? [] : ["async-hang"];

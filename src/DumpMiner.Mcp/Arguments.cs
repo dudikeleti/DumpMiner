@@ -475,7 +475,7 @@ internal sealed record ListAsyncArguments
     [Description("Only chains with a call of this async method, as Namespace.Type.Method, as methods names it.")]
     public string? Method { get; init; }
 
-    [Description("Only the chain with the task or state machine box at this address (0x...).")]
+    [Description("Only the chain with the task, state machine box or suspended runtime-async method at this address (0x...).")]
     public string? Address { get; init; }
 
     [Description("Also chains of tasks with no async method call, as SOS's dumpasync --tasks lists them.")]

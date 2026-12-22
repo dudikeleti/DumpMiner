@@ -189,8 +189,11 @@ public static class MarkdownAsyncWriter
         }
 
         AsyncCounts counts = report.Counts;
+        string suspended = counts.RuntimeAsyncMethods is { } methods and > 0
+            ? string.Create(Invariant, $"; {counts.RuntimeAsyncTasks:N0} calls that runtime async runs, with {methods:N0} async methods suspended in them")
+            : string.Empty;
         writer.WriteLine(string.Create(Invariant,
-            $"- Tasks not completed: {counts.Tasks:N0} ({counts.Live:N0} live), of them {counts.StateMachines:N0} async method calls"));
+            $"- Tasks not completed: {counts.Tasks:N0} ({counts.Live:N0} live), of them {counts.StateMachines:N0} async method calls with a state machine{suspended}"));
         writer.WriteLine(string.Create(Invariant, $"- Chains: {counts.Chains:N0} with an async method call, {counts.TaskOnlyChains:N0} of tasks only"));
         foreach (string note in report.Notes)
         {
@@ -208,8 +211,8 @@ public static class MarkdownAsyncWriter
                 writer.WriteLine(
                     "Can go on counts the live calls by what the checks of rule DM0010 find: hung, nothing but calls that wait reaches what they wait for; "
                     + "unheld lock, a SemaphoreSlim used as a lock that nothing that can run holds; only static fields, a source many calls share that only "
-                    + "the program's static fields reach; not checked, a wait the checks do not follow, such as a timer, Task.WhenAny or I/O; can end, code "
-                    + "that does not wait reaches what they wait for.");
+                    + "the program's static fields reach; not checked, a wait the checks do not follow, such as a timer or Task.WhenAny, or one of .NET's methods "
+                    + "alone; can end, code that does not wait reaches what they wait for.");
                 writer.WriteLine();
             }
 
@@ -244,6 +247,8 @@ public static class MarkdownAsyncWriter
                 string what = frame switch
                 {
                     { StateMachineType: { } machine } => $"{Escape(machine)}, state {frame.State?.ToString(Invariant) ?? "unknown"}",
+                    { Kind: AsyncFrameKind.RuntimeAsyncMethod } => $"{Escape(frame.Method ?? "a method with no name")} (runtime async), state {frame.State?.ToString(Invariant) ?? "unknown"}",
+                    { Kind: AsyncFrameKind.RuntimeAsync, Method: { } outermost } => $"{Escape(frame.Type)} of {Escape(outermost)}",
                     { Kind: AsyncFrameKind.BlockingWait } => $"{Escape(frame.Type)}: {(frame.WaitingThread is { } thread ? $"thread {MarkdownReportWriter.Thread(thread)}" : "a thread")} blocks until the task above completes",
                     { Method: { } method } => $"{Escape(frame.Type)} running {Escape(method)}",
                     _ => Escape(frame.Type),
@@ -275,7 +280,7 @@ public static class MarkdownAsyncWriter
         return string.Join(", ", all.Where(static c => c.Count > 0).Select(static c => string.Create(Invariant, $"{Words(c.Verdict)} {c.Count:N0}")));
     }
 
-    // What the task a chain starts at is, whether code can still complete it, and what reaches it.
+    // What a chain waits for, whether code can still complete it, and what reaches it.
     private static string Wait(AsyncChainWait wait)
     {
         string what = wait.Kind switch
@@ -283,6 +288,7 @@ public static class MarkdownAsyncWriter
             AsyncWaitKind.CompletionSource => "the task of a TaskCompletionSource",
             AsyncWaitKind.Semaphore => "a SemaphoreSlim",
             AsyncWaitKind.NeverStarted => "a task that was never started",
+            AsyncWaitKind.ValueTaskSource => "the source of a ValueTask",
             _ => "a task",
         };
         string from = wait.ReachedFrom is { } r ? MarkdownRetainedWriter.RootName(r.Kind, r.Name) : "a weak or dependent handle, or an object that waits for its finalizer,";
@@ -294,8 +300,10 @@ public static class MarkdownAsyncWriter
             AsyncWaitVerdict.OnlyStaticFields => wait.ReachedFrom is { } field
                 ? $"Waits for {what}: only static fields, {MarkdownRetainedWriter.RootName(field.Kind, field.Name)} is all that reaches it besides calls that wait; it ends only if code that reads that field completes it."
                 : $"Waits for {what}: only static fields, the program's static fields are all that reach it besides calls that wait; it ends only if code that reads them completes it.",
+            AsyncWaitVerdict.NotChecked when wait.Kind == AsyncWaitKind.ValueTaskSource =>
+                $"Waits for {what}: not checked, nothing but calls that wait reaches it, but its type does not say whether it completed.",
             AsyncWaitVerdict.NotChecked => $"Waits for {what}: not checked, the code that releases {holder} could not be read.",
-            _ => $"Waits for {what}: can end, {from} reaches it, which is what can complete it.",
+            _ => $"Waits for {what}: can end, {from} reaches it, so code that does not wait can still complete it.",
         };
     }
 }

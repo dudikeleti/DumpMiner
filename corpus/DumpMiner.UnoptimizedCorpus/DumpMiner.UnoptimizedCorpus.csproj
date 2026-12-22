@@ -18,4 +18,6 @@
     <NoWarn>$(NoWarn);CA1001</NoWarn>
   </PropertyGroup>
 
+  <Import Project="../RuntimeAsync.props" />
+
 </Project>
