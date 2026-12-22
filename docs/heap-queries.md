@@ -93,7 +93,8 @@ the way makes the value null. When a type hides a field of its base type, the
 name means the field as seen from `from.type`.
 
 A name with `()` is computed from the object, or from the one a field
-references:
+references. A number or another value that a field holds in the object itself is
+no object, so only `value()` applies to it:
 
 | Name | Value |
 |---|---|
@@ -156,7 +157,9 @@ What the dump cannot tell is said, not dropped:
 
 A name that no object has, a value that means nothing for a field (`Units = many`)
 and an enum member that does not exist are errors, whose message lists what there
-is. They never give an answer of 0.
+is. They never give an answer of 0. When every object has a null on the way, as
+in `Buyer.Address` where no order has a buyer, the dump cannot tell whether the
+rest of the name exists, and the value is null.
 
 ### What holds the objects
 

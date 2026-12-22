@@ -31,9 +31,30 @@ internal static class SimilarTypes
             return type == name ? 0
                 : type.Equals(name, StringComparison.OrdinalIgnoreCase) ? 1
                 : typeSimple.Equals(simple, StringComparison.OrdinalIgnoreCase) ? 2
-                : simple.Length >= ShortestPart && typeSimple.Contains(simple, StringComparison.OrdinalIgnoreCase) ? 3
+                : simple.Length > ShortestPart && IsOneSlipFrom(typeSimple, simple) ? 3
+                : simple.Length >= ShortestPart && typeSimple.Contains(simple, StringComparison.OrdinalIgnoreCase) ? 4
                 : null;
         }
+    }
+
+    // Whether one letter that was added, left out, changed or swapped with the next one turns a name into the other.
+    private static bool IsOneSlipFrom(ReadOnlySpan<char> name, ReadOnlySpan<char> typed)
+    {
+        while (name.Length > 0 && typed.Length > 0 && Same(name[..1], typed[..1]))
+        {
+            name = name[1..];
+            typed = typed[1..];
+        }
+
+        return (name.Length - typed.Length) switch
+        {
+            0 => name.Length > 0 && (Same(name[1..], typed[1..]) || (name.Length > 1 && Same(name[..1], typed[1..2]) && Same(name[1..2], typed[..1]) && Same(name[2..], typed[2..]))),
+            1 => Same(name[1..], typed),
+            -1 => Same(name, typed[1..]),
+            _ => false,
+        };
+
+        static bool Same(ReadOnlySpan<char> one, ReadOnlySpan<char> other) => one.Equals(other, StringComparison.OrdinalIgnoreCase);
     }
 
     // The name without its namespace, the types it is nested in and its generic arguments.

@@ -14,7 +14,7 @@ namespace DumpMiner.Analysis;
 /// </summary>
 internal sealed class HeapQueryRun : IDisposable
 {
-    /// <summary>Objects of each type whose every value is read, whatever the first conditions say: enough to tell a wrong name from an object that does not match.</summary>
+    /// <summary>Objects of each type that every condition is asked of, whatever the first ones say: enough to tell a constant that means nothing for a value from an object that does not match.</summary>
     private const int CheckedPerType = 64;
 
     private const int MaxTypes = 50;
@@ -37,6 +37,7 @@ internal sealed class HeapQueryRun : IDisposable
     private readonly ValueReader.CompiledPath[] _show;
     private readonly ValueReader.CompiledPath? _sum;
     private readonly ValueReader.CompiledPath? _orderBy;
+    private readonly List<ValueReader.CompiledPath> _notFound; // Those no object has had yet: until one has, each is asked, to tell a wrong name from an object that does not match.
     private readonly bool _readsItems;
     private readonly Dictionary<ulong, TypePlan> _types = [];
     private readonly LargeList<Row> _rows = new();
@@ -73,6 +74,7 @@ internal sealed class HeapQueryRun : IDisposable
         _show = [.. (query.Show ?? []).Select(Compile)];
         _sum = query.Sum is { } sum ? Compile(sum) : null;
         _orderBy = query is { IsGrouped: false, OrderBy: { } orderBy } ? Compile(orderBy) : null;
+        _notFound = [.. _where.Concat(_groupBy).Concat(_show).Append(_sum).Append(_orderBy).OfType<ValueReader.CompiledPath>()];
         _readsItems = _where.Concat(_groupBy).Append(_sum).Append(_orderBy).Any(static p => p is { Path: { Fields.Length: 0, Function: { } function } } && CollectionReader.IsOfItems(function));
         _groups = query.IsGrouped ? new GroupTable(totals: _sum is not null) : null;
         _descending = query.Descending ?? true;
@@ -127,13 +129,13 @@ internal sealed class HeapQueryRun : IDisposable
     /// <param name="query">The query, for its name and description.</param>
     /// <param name="options">The page.</param>
     /// <param name="cancellationToken">Cancels reading the values of the page.</param>
-    /// <exception cref="ArgumentException">The query compares text, and <paramref name="options"/> withhold it.</exception>
+    /// <exception cref="WithheldTextException">The query compares text, and <paramref name="options"/> withhold it.</exception>
     public HeapQueryReport Report(HeapQuery query, HeapQueryOptions options, CancellationToken cancellationToken)
     {
         // How many strings contain a guess tells what is in them, whether or not their text is given.
         if (options.WithholdText && Array.Find(_comparers, static c => c.ComparedText) is { Condition: { } condition })
         {
-            throw new ArgumentException($"{condition.Field} is text, and this query compares what is in it, which is withheld here. Compare it with null, with length(), or with another object's by same-as, or group by it.");
+            throw new WithheldTextException($"{condition.Field} is text, and this query compares what is in it, which is withheld here. Compare it with null, with length(), or with another object's by same-as, or group by it.");
         }
 
         var writer = new ValueWriter(_heap, _reader.Objects, options.MaxTextLength, options.WithholdText);
@@ -332,12 +334,14 @@ internal sealed class HeapQueryRun : IDisposable
             matches &= match != false;
         }
 
-        if (check)
+        if (_notFound.Count > 0)
         {
-            foreach (ValueReader.CompiledPath path in _groupBy.Concat(_show).Append(_sum).Append(_orderBy).OfType<ValueReader.CompiledPath>())
+            foreach (ValueReader.CompiledPath path in _notFound)
             {
                 _ = _reader.Read(address, plan.Type, path);
             }
+
+            _notFound.RemoveAll(static p => p.Found);
         }
 
         if (!matches || notRead)
@@ -415,7 +419,7 @@ internal sealed class HeapQueryRun : IDisposable
 
             if (value.Form == ValueForm.Struct)
             {
-                throw new ArgumentException($"{_groupBy[i].Path} is a struct of type {value.Type?.DisplayName ?? HeapGraph.UnknownType}: group by one of its fields. {FieldsOf(value.Type)}");
+                throw new ArgumentException($"{_groupBy[i].Path} is a struct of type {value.Type?.DisplayName ?? HeapGraph.UnknownType}: group by one of its fields. {ValueReader.FieldsOf(value.Type, _groupBy[i].Path.Fields)}");
             }
 
             keys[i] = _keys.Of(value) ?? new ValueKey(0, (ulong)ValueForm.Unreadable);
@@ -433,7 +437,7 @@ internal sealed class HeapQueryRun : IDisposable
         }
 
         int index = Array.FindIndex(_comparers, c => ReferenceEquals(c.Condition, condition));
-        HeapValue value = _reader.Read(address, type, _where[index]);
+        HeapValue value = _reader.Read(address, type, new ValueReader.CompiledPath(_where[index].Path, _query.From?.Type)); // Not a query's object, so it does not tell that one has the value.
         if (value.Form is ValueForm.Absent or ValueForm.Unreadable or ValueForm.Struct || _keys.Of(value) is null)
         {
             throw new ArgumentException($"{condition.Field} same-as {condition.Value.Text}: the object there, of type {type.DisplayName}, has no {condition.Field} that can be read and compared.");
@@ -450,12 +454,9 @@ internal sealed class HeapQueryRun : IDisposable
             return;
         }
 
-        foreach (ValueReader.CompiledPath path in _where.Concat(_groupBy).Concat(_show).Append(_sum).Append(_orderBy).OfType<ValueReader.CompiledPath>())
+        if (_notFound.Find(static p => p.IsMisnamed) is { } misnamed)
         {
-            if (!path.Found)
-            {
-                throw new ArgumentException(Misnamed(path));
-            }
+            throw new ArgumentException(Misnamed(misnamed));
         }
 
         foreach (QueryComparer comparer in _comparers)
@@ -474,21 +475,11 @@ internal sealed class HeapQueryRun : IDisposable
 
     private string Misnamed(ValueReader.CompiledPath path)
     {
-        if (path.Lost is var (lost, rest))
-        {
-            return $"{path.Path}: an object of type {lost.DisplayName ?? HeapGraph.UnknownType} it leads to has no {rest}. {FieldsOf(lost)}";
-        }
-
         ClrType? type = _types.Values.Where(static t => t.Examined > 0).MaxBy(static t => t.Examined)?.Type;
-        return _query.From?.Type is not { } name ? $"No object has a value {path.Path}."
+        return path.Why ?? (_query.From?.Type is not { } name ? $"No object has a value {path.Path}."
             : path.Path.Fields.Length == 0 ? $"No object of type {name} has a value {path.Path}."
-            : $"No object of type {name} has a field {path.Path.Fields}. {FieldsOf(type)}";
+            : $"No object of type {name} has a field {path.Path.Fields}. {ValueReader.FieldsOf(type, path.Path.Fields)}");
     }
-
-    /// <summary>The names of a type's fields as a sentence, for a message about a name it does not have.</summary>
-    internal static string FieldsOf(ClrType? type) => type is null || type.Fields.Length == 0
-        ? string.Empty
-        : $"{type.DisplayName} has {string.Join(", ", type.Fields.Select(static f => HeapGraph.FieldName(f.Name)).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase))}.";
 
     private void Order()
     {

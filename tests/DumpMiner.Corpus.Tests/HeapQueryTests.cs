@@ -80,6 +80,59 @@ public sealed class HeapQueryTests
     }
 
     /// <summary>
+    /// A name that no object has is refused, wherever in a query it is and however far its path leads: an answer of
+    /// nothing would say that no object has the value.
+    /// </summary>
+    [Theory]
+    [InlineData("Tenant", "has a field Tenant. DumpMiner.Corpus.Scenarios.Marketplace.Order has ")]
+    [InlineData("length()", "No object of type DumpMiner.Corpus.Scenarios.Marketplace.Order has a value length().")]
+    [InlineData("Buyer.Cty", "Buyer leads to an object of type DumpMiner.Corpus.Scenarios.Marketplace.Buyer, which has no Cty. DumpMiner.Corpus.Scenarios.Marketplace.Buyer has ")]
+    [InlineData("Buyer.Address.Cty", "Buyer.Address leads to an object of type DumpMiner.Corpus.Scenarios.Marketplace.Address, which has no Cty.")]
+    [InlineData("Buyer.length()", "Buyer references no object that has length().")]
+    [InlineData("Total.Amnt", "Total is a struct of type DumpMiner.Corpus.Scenarios.Marketplace.Money, which has no Amnt. DumpMiner.Corpus.Scenarios.Marketplace.Money has ")]
+    [InlineData("Total.count()", "Total holds a value (struct), which has no count(): that is of an object.")]
+    [InlineData("Units.Boxes", "Units holds a value (integer), which has no fields.")]
+    [InlineData("Units.length()", "Units holds a value (integer), which has no length(): that is of an object.")]
+    [InlineData("Discount.size()", "which has no size(): that is of an object.")]
+    [InlineData("TenantId._firstChar", "TenantId leads to an object of type System.String, which has no _firstChar. A string has value(), its text, and length().")]
+    public void A_name_no_object_has_is_refused_wherever_it_is(string path, string says)
+    {
+        var corpusCase = CorpusCase.Load(StoredOrders());
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using var measurements = new HeapMeasurements(session);
+        var orders = new HeapQuery { From = new HeapQuerySource { Type = "DumpMiner.Corpus.Scenarios.Marketplace.Order", Derived = true } };
+        HeapQueryCondition none = HeapQueryCondition.Read("Id = -1");
+
+        Assert.All(
+            [
+                orders with { Show = [path] },
+                orders with { Where = [none], Show = [path] },
+                orders with { Where = [HeapQueryCondition.Read($"{path} = null")] },
+                orders with { Where = [none, HeapQueryCondition.Read($"{path} != null")] },
+                orders with { GroupBy = [path] },
+                orders with { OrderBy = path },
+                orders with { Sum = path },
+            ],
+            query => Assert.Contains(says, Assert.Throws<ArgumentException>(() => measurements.Query(query, new HeapQueryOptions(), onePage: false, TestContext.Current.CancellationToken)).Message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_null_on_the_way_is_a_null_and_tells_nothing_about_the_names_after_it()
+    {
+        var corpusCase = CorpusCase.Load(StoredOrders());
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using var measurements = new HeapMeasurements(session);
+        var exceptions = new HeapQuery { From = new HeapQuerySource { Type = "System.OutOfMemoryException" }, Show = ["_innerException._message", "_innerException.length()", "_message.length()"] };
+
+        HeapQueryResult result = measurements.Query(exceptions, new HeapQueryOptions(), onePage: false, TestContext.Current.CancellationToken).Result!;
+
+        // The runtime makes one at startup, never thrown, which no exception caused.
+        Assert.NotEmpty(result.Objects!.Items);
+        Assert.All(result.Objects.Items, static o => Assert.Equal((QueryValueKind.Null, QueryValueKind.Null), (o.Values[0].Kind, o.Values[1].Kind)));
+        Assert.Contains("Buyer leads to", Assert.Throws<ArgumentException>(() => measurements.Fields(new FieldListOptions { Type = "DumpMiner.Corpus.Scenarios.Marketplace.Order", Path = "Buyer.Addres" }, TestContext.Current.CancellationToken)).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// With text withheld, no answer gives any, and none is given to a query that compares what is in a text: how many
     /// strings contain a guess tells as much as the text does.
     /// </summary>
@@ -154,6 +207,8 @@ public sealed class HeapQueryTests
 
         static string Joined(JsonNode? values) => string.Join('/', (values?.AsArray() ?? []).Select(static v => v!.GetValue<string>()).Order(StringComparer.Ordinal));
     }
+
+    private static string StoredOrders() => Cases.Select(static row => row.Data).FirstOrDefault(static id => id.StartsWith("stored-orders", StringComparison.Ordinal)) ?? CorpusCase.NoCorpus;
 
     // A query, or the name of one that comes with DumpMiner and its parameters.
     private static HeapQuery Query(JsonNode asked) => asked["ready"]?.GetValue<string>() is { } ready

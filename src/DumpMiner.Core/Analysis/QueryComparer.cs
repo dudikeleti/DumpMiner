@@ -241,7 +241,7 @@ internal sealed class QueryComparer(HeapQueryCondition condition, ValueKeys keys
 
         return Wrong(names.Count == 0
             ? $"is an enum of type {enumType.DisplayName} whose names the dump does not have: compare with a number"
-            : $"has no member {text}. {enumType.DisplayName} has {string.Join(", ", names)}");
+            : $"has no member {text}. {enumType.DisplayName} has {NameChoices.Of(text, names)}");
     }
 
     private Operand WantsOther(string what) => Wrong($"is {what}, and {Condition.Value} is not");

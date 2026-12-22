@@ -20,12 +20,19 @@ public sealed class SimilarTypesTests
     [InlineData("list", "System.Collections.Generic.List<Shop.Sales.Invoice>")]
     [InlineData("List<Shop.Order>", "System.Collections.Generic.List<Shop.Sales.Invoice>")]
     [InlineData("string", "System.String")]
+    [InlineData("Shop.Ordr", "Shop.Sales.Order", "Shop.Archive.Order")]
+    [InlineData("Shop.Odrer", "Shop.Sales.Order", "Shop.Archive.Order")]
+    [InlineData("Shop.Orderr", "Shop.Sales.Order", "Shop.Archive.Order")]
+    [InlineData("OrderLane", "Shop.Sales.OrderLine")]
+    [InlineData("orders", "Shop.Sales.Order", "Shop.Archive.Order")]
     public void Names_that_resemble_the_one_asked_for_come_closest_first(string name, params string[] similar) =>
         Assert.Equal(similar, SimilarTypes.To(name, s_types));
 
     [Theory]
     [InlineData("Shop.Sales.Order")]
     [InlineData("Invoice")]
+    [InlineData("Orrde")]
+    [InlineData("Itm")]
     [InlineData("Shop.Sales")]
     [InlineData("in")]
     [InlineData("")]

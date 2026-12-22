@@ -125,9 +125,9 @@ internal sealed class FieldLister(ClrHeap heap, HeapGraph graph, FieldListOption
             }
         }
 
-        if (from.Count > 0 && from.Exists(static t => t.Objects.Count > 0) && !compiled.Found)
+        if (from.Count > 0 && from.Exists(static t => t.Objects.Count > 0) && compiled.IsMisnamed)
         {
-            throw new ArgumentException($"No object of type {options.Type} has a field {path}. {HeapQueryRun.FieldsOf(from[0].Type)}");
+            throw new ArgumentException(compiled.Why ?? $"No object of type {options.Type} has a field {path}. {ValueReader.FieldsOf(from[0].Type, path)}");
         }
 
         if (reached.Count == 0 && other.Form == ValueForm.Struct)

@@ -40,13 +40,14 @@ internal sealed class ValueReader
     {
         ulong at = address;
         ClrType current = type;
-        FieldAccess access = path.In(type, this);
+        CompiledPath.Lead lead = path.In(type, this);
+        FieldAccess access = lead.Access;
         while (true)
         {
             HeapValue value = Read(at, current, access, path);
             if (access.Rest is null || value.Form != ValueForm.Object && value.Form != ValueForm.Text)
             {
-                path.Found |= value.Form != ValueForm.Absent;
+                path.Note(lead, access, value);
                 return value;
             }
 
@@ -75,6 +76,12 @@ internal sealed class ValueReader
         if (access.IsObject)
         {
             return Compute(address, type, path.Path.Function ?? ComputedValue.Value);
+        }
+
+        // What a field holds in the object itself is no object to compute from.
+        if (access.Form != ValueForm.Object && path.Path.Function is not (null or ComputedValue.Value))
+        {
+            return HeapValue.Absent;
         }
 
         foreach (int guard in access.HasValue)
@@ -239,7 +246,8 @@ internal sealed class ValueReader
 
     /// <summary>
     /// Where <paramref name="fields"/> leads in an object of <paramref name="type"/>. A field that a derived type hides
-    /// is the one <paramref name="seenAs"/> sees, as C# code that has the object as that type does.
+    /// is the one <paramref name="seenAs"/> sees, as C# code that has the object as that type does. When it leads
+    /// nowhere past a field of the object, the access says why.
     /// </summary>
     public FieldAccess Resolve(ClrType type, string fields, string? seenAs)
     {
@@ -262,7 +270,7 @@ internal sealed class ValueReader
         {
             if (Match(holder, rest, interior ? null : seenAs) is not (var field, var after))
             {
-                return FieldAccess.Absent;
+                return !interior ? FieldAccess.Absent : FieldAccess.Nowhere($"{fields[..^(rest.Length + 1)]} is a struct of type {holder.DisplayName ?? HeapGraph.UnknownType}, which has no {rest}. {FieldsOf(holder, rest)}");
             }
 
             offset += field.Offset + (interior ? 0 : (int)_pointerSize);
@@ -300,12 +308,24 @@ internal sealed class ValueReader
                 }
             }
 
-            // A path that goes on after a value that has no fields leads nowhere.
-            return after is not null ? FieldAccess.Absent
-                : ValueAccess(kind, fieldType, offset) is { } access ? access with { HasValue = [.. guards], Field = field }
+            FieldAccess? held = ValueAccess(kind, fieldType, offset);
+            return after is not null ? FieldAccess.Nowhere($"{fields[..^(after.Length + 1)]} holds a value{KindOf(held)}, which has no fields.")
+                : held is not null ? held with { HasValue = [.. guards], Field = field }
                 : FieldAccess.Unreadable;
         }
     }
+
+    private static string? KindOf(FieldAccess? held) => held is null ? null : $" ({AnalysisJsonContext.Wire(ValueWriter.KindOf(held.Form))})";
+
+    /// <summary>The names of a type's fields as a sentence, for a message about a name it does not have.</summary>
+    internal static string? FieldsOf(ClrType? type, string asked) => type switch
+    {
+        null => null,
+        { IsString: true } => "A string has value(), its text, and length().",
+        { IsArray: true } => "An array has length() and, when it holds objects or structs, count().",
+        { Fields.Length: 0 } => "It has no fields.",
+        _ => $"{type.DisplayName} has {NameChoices.Of(asked, [.. type.Fields.Select(static f => HeapGraph.FieldName(f.Name)).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase)])}.",
+    };
 
     private static bool IsNullable(ClrType type) => type.DisplayName?.StartsWith("System.Nullable<", StringComparison.Ordinal) == true;
 
@@ -410,29 +430,35 @@ internal sealed class ValueReader
     /// <summary>A path of a query, with where it leads in each type met so far.</summary>
     internal sealed class CompiledPath(ValuePath path, string? seenAs)
     {
-        private readonly Dictionary<ulong, FieldAccess> _types = [];
+        private readonly Dictionary<ulong, Lead> _types = [];
         private readonly Dictionary<(ulong MethodTable, string Path), FieldAccess> _further = [];
         private ulong _lastType;
-        private FieldAccess _last = FieldAccess.Absent;
+        private Lead? _last;
 
         public ValuePath Path { get; } = path;
 
-        /// <summary>Whether any object had the value.</summary>
-        public bool Found { get; set; }
+        /// <summary>Whether any object had the value, be it null.</summary>
+        public bool Found { get; private set; }
 
-        /// <summary>A type the path led to by a reference and that has no field of the next name, and that name; for an error.</summary>
-        public (ClrType Type, string Path)? Lost { get; private set; }
+        /// <summary>
+        /// Whether the objects read show that the path names nothing: it leads nowhere from any of them. A null on the way
+        /// says nothing about the names after it, unless another object of the type went on from there and found none.
+        /// </summary>
+        public bool IsMisnamed => !Found && !_types.Values.Any(static l => l is { Stopped: true, Why: null });
 
-        public FieldAccess In(ClrType type, ValueReader reader)
+        /// <summary>Why the path leads nowhere past the first of its fields, as a sentence; null when no object has that one.</summary>
+        public string? Why => _types.Values.Select(static l => l.Why).FirstOrDefault(static w => w is not null);
+
+        public Lead In(ClrType type, ValueReader reader)
         {
-            if (type.MethodTable != _lastType)
+            if (_last is null || type.MethodTable != _lastType)
             {
-                if (!_types.TryGetValue(type.MethodTable, out FieldAccess? access))
+                if (!_types.TryGetValue(type.MethodTable, out Lead? lead))
                 {
-                    _types.Add(type.MethodTable, access = reader.Resolve(type, Path.Fields, seenAs));
+                    _types.Add(type.MethodTable, lead = new Lead(reader.Resolve(type, Path.Fields, seenAs)));
                 }
 
-                (_lastType, _last) = (type.MethodTable, access);
+                (_lastType, _last) = (type.MethodTable, lead);
             }
 
             return _last;
@@ -442,14 +468,58 @@ internal sealed class ValueReader
         {
             if (!_further.TryGetValue((type.MethodTable, rest), out FieldAccess? access))
             {
-                _further.Add((type.MethodTable, rest), access = reader.Resolve(type, rest, seenAs: null));
-                if (access.Problem == ValueForm.Absent)
+                access = reader.Resolve(type, rest, seenAs: null);
+                if (access is { Problem: ValueForm.Absent, Why: null })
                 {
-                    Lost = (type, rest);
+                    access = FieldAccess.Nowhere($"{Path.Fields[..^(rest.Length + 1)]} leads to an object of type {type.DisplayName ?? HeapGraph.UnknownType}, which has no {rest}. {FieldsOf(type, rest)}");
                 }
+
+                _further.Add((type.MethodTable, rest), access);
             }
 
             return access;
+        }
+
+        /// <summary>Keeps what reading the value of an object told of the path's names.</summary>
+        /// <param name="lead">Where the path leads from the object's type.</param>
+        /// <param name="access">Where the path led in the object it ended or stopped at.</param>
+        /// <param name="value">What was read there.</param>
+        public void Note(Lead lead, FieldAccess access, HeapValue value)
+        {
+            if (Found)
+            {
+                return;
+            }
+
+            ComputedValue? function = Path.Function is ComputedValue.Value ? null : Path.Function;
+            if (value.Form == ValueForm.Absent)
+            {
+                lead.Why ??= access.Why ?? (Path.Fields.Length == 0 || access.Problem == ValueForm.Absent ? null : DoesNotApply(function!.Value, access));
+            }
+            else if (access.Rest is not null || (function is not null && value.Form is ValueForm.Null or ValueForm.Unreadable))
+            {
+                lead.Stopped = true;
+            }
+            else
+            {
+                Found = true;
+            }
+        }
+
+        private string DoesNotApply(ComputedValue function, FieldAccess access) => access.Form == ValueForm.Object
+            ? $"{Path.Fields} references no object that has {ValuePath.NameOf(function)}."
+            : $"{Path.Fields} holds a value{KindOf(access)}, which has no {ValuePath.NameOf(function)}: that is of an object.";
+
+        /// <summary>Where the path leads from the objects of one type, and what reading them told.</summary>
+        internal sealed class Lead(FieldAccess access)
+        {
+            public FieldAccess Access { get; } = access;
+
+            /// <summary>Whether a null, or a value the dump lacks, ended the path before its last name in some object.</summary>
+            public bool Stopped { get; set; }
+
+            /// <summary>Why the path leads nowhere from some object, past the first of its fields.</summary>
+            public string? Why { get; set; } = access.Why;
         }
     }
 
@@ -460,11 +530,16 @@ internal sealed class ValueReader
 
         public static FieldAccess Unreadable { get; } = new() { Problem = ValueForm.Unreadable };
 
+        /// <summary>An absent value whose path leads to a field, and nowhere from there: <paramref name="why"/>, as a sentence.</summary>
+        public static FieldAccess Nowhere(string why) => new() { Problem = ValueForm.Absent, Why = why };
+
         /// <summary>The object itself, for a computed value of it.</summary>
         public static FieldAccess Object { get; } = new() { IsObject = true };
 
         /// <summary><see cref="ValueForm.Absent"/> or <see cref="ValueForm.Unreadable"/> when there is nothing to read; otherwise <see cref="ValueForm.Null"/>.</summary>
         public ValueForm Problem { get; init; } = ValueForm.Null;
+
+        public string? Why { get; private init; }
 
         public bool IsObject { get; init; }
 

@@ -74,6 +74,9 @@ public sealed record HeapQueryOptions
     /// <summary>Default <see cref="MaxTextLength"/>.</summary>
     public const int DefaultMaxTextLength = 200;
 
+    /// <summary>What to do about a query that is refused because of <see cref="WithholdText"/>.</summary>
+    public const string WithheldHint = "The user can allow what is in strings with --include-object-contents when starting the server.";
+
     /// <summary>Number of objects or groups to leave out first.</summary>
     public int Skip { get; init; }
 
@@ -97,6 +100,10 @@ public sealed record HeapQueryOptions
         ArgumentOutOfRangeException.ThrowIfNegative(options.MaxTextLength);
     }
 }
+
+/// <summary>A query compares what is in strings, and <see cref="HeapQueryOptions.WithholdText"/> leaves that out.</summary>
+/// <param name="message">Which value it compares, and what can be asked instead.</param>
+public sealed class WithheldTextException(string message) : ArgumentException(message);
 
 /// <summary>What a <see cref="HeapQuery"/> found.</summary>
 public sealed record HeapQueryResult
