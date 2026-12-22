@@ -66,6 +66,11 @@ class ComparableTests(unittest.TestCase):
                 self.assertFalse(self.same(change))
 
 
+def compare_quietly(writer: pathlib.Path, reader: pathlib.Path, other_system: bool = False) -> int:
+    with contextlib.redirect_stdout(io.StringIO()):
+        return compare(writer, reader, other_system)
+
+
 class CompareTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -95,6 +100,19 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("| stack | 1 | 1 |", output)
         self.assertIn("stack .dump.bytes: 1 in 1 reports", output)
+
+    def test_assemblies_the_process_never_loaded_count_only_on_the_same_system(self):
+        note = "The process had not loaded the assembly System.Xml, which the module's code names, so it was read on this machine."
+        for side, notes, read, code in (
+            (self.writer, [note, "Optimized."], [{"name": "System.Xml"}], "return 1;"),
+            (self.reader, ["Neither the dump nor this machine holds System.Xml.", "Optimized."], [], "return 1;"),
+        ):
+            self.write(side, "deadlock.net11.0.csharp-0.json", {"code": code, "notes": notes, "readOnThisMachine": read})
+        self.assertEqual(compare_quietly(self.writer, self.reader), 1)
+        self.assertEqual(compare_quietly(self.writer, self.reader, other_system=True), 0)
+
+        self.write(self.reader, "deadlock.net11.0.csharp-0.json", {"code": "return 2;", "notes": ["Optimized."], "readOnThisMachine": []})
+        self.assertEqual(compare_quietly(self.writer, self.reader, other_system=True), 1)
 
     def test_a_report_that_only_one_side_has_fails(self):
         self.write(self.writer, "deadlock.net11.0.info.json", REPORT)
