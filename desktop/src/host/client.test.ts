@@ -88,6 +88,19 @@ class FakeShell extends FakeHost {
 }
 
 describe('HostClient', () => {
+    it("names the program's folder only when there is one", async () => {
+        const host = new FakeHost();
+        const client = await HostClient.connect(host);
+
+        void client.open('/dumps/a.dmp');
+        void client.open('/dumps/a.dmp', '/srv/shop');
+
+        expect((await host.all('open', 2)).map((request) => request.params)).toEqual([
+            { path: '/dumps/a.dmp' },
+            { path: '/dumps/a.dmp', programFolder: '/srv/shop' },
+        ]);
+    });
+
     it('has the saved OpenAI key given to the host before a request to OpenAI itself, and only then', async () => {
         const shell = new FakeShell();
         const client = await HostClient.connect(shell);
@@ -218,7 +231,7 @@ describe('HostClient', () => {
         const client = await HostClient.connect(host);
         const abort = new AbortController();
 
-        const opening = client.open('/dumps/a.dmp', abort.signal);
+        const opening = client.open('/dumps/a.dmp', null, abort.signal);
         const request = await host.next('open');
         host.write({ jsonrpc: '2.0', id: request.id, result: { handle: 'a' } });
         await opening;
@@ -233,7 +246,7 @@ describe('HostClient', () => {
         const client = await HostClient.connect(host);
         const abort = new AbortController();
 
-        const opening = client.open('/dumps/a.dmp', abort.signal).catch((error: unknown) => error);
+        const opening = client.open('/dumps/a.dmp', null, abort.signal).catch((error: unknown) => error);
         await host.next('open');
         abort.abort();
         await client.stop();

@@ -14,6 +14,7 @@ import { messageSegments, type Segment } from './message';
 import { reasonAdvice, reasonText, VERDICT_ADVISES } from './reasons';
 import { Breakable, NameBreaks } from './Breakable';
 import { AnalyseAgain, LeftOut } from './AnalyseAgain';
+import { ProgramFiles } from './ProgramFiles';
 import { DEFAULT_OPTIONS, type AnalysisOptions } from '../app/analysis-options';
 import { copyText, shellArgument } from './clipboard';
 import { showSettings } from '../app/SettingsDialog';
@@ -68,6 +69,7 @@ export function Report({
                 {report.verdict.kind !== 'not-analyzed' && onAgain !== undefined && (
                     <AnalyseAgain report={report} catalog={catalog} options={options} onAgain={onAgain} />
                 )}
+                <ProgramFiles report={report} options={options} onAgain={onAgain} />
                 {report.verdict.kind !== 'not-analyzed' && (
                     <AskButton place={lead === undefined ? null : { kind: 'finding', value: lead.id }} question={EXPLAIN_VERDICT}>
                         Explain this verdict
@@ -150,7 +152,8 @@ function ReportWords({ words }: { words: readonly string[] }) {
  */
 function HandOn({ report }: { report: AnalysisReport }) {
     const [copied, setCopied] = useState<string | null>(null);
-    const command = `dumpminer analyze ${shellArgument(report.dump.path)} --json`;
+    const folder = report.dump.programFiles?.folder ?? null;
+    const command = `dumpminer analyze ${shellArgument(report.dump.path)}${folder === null ? '' : ` --program ${shellArgument(folder)}`} --json`;
     const copy = (what: string, text: string) => {
         void copyText(text).then((done) =>
             setCopied(done ? `Copied ${what}.` : `Could not copy ${what}: this window has no clipboard. Select it and copy it by hand.`),
@@ -164,8 +167,14 @@ function HandOn({ report }: { report: AnalysisReport }) {
                 <code className="command">
                     <Breakable text={command} />
                 </code>
-                . An AI agent reads it through DumpMiner&apos;s MCP server: <span className="mono">open_dump</span>, then{' '}
-                <span className="mono">analyze_dump</span>, and <span className="mono">get_finding</span> for each finding.
+                . An AI agent reads it through DumpMiner&apos;s MCP server: <span className="mono">open_dump</span>
+                {folder !== null && (
+                    <>
+                        {' '}
+                        with <span className="mono">programFolder</span> <Breakable text={folder} />
+                    </>
+                )}
+                , then <span className="mono">analyze_dump</span>, and <span className="mono">get_finding</span> for each finding.
             </p>
             <div className="setup-actions">
                 <Button className="react-aria-Button quiet" onPress={() => copy('the command', command)}>

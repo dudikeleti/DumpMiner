@@ -132,6 +132,7 @@ internal sealed partial class CliApp
         SymbolServers = options.Symbols.Servers,
         SymbolCache = options.Symbols.CacheDirectory,
         Offline = options.Symbols.Offline,
+        ProgramFolder = options.ProgramFolder,
     };
 
     private static string Seconds(TimeSpan time) => string.Create(CultureInfo.InvariantCulture, $"{time.TotalSeconds:0.###} s");

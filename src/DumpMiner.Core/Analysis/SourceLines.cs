@@ -11,8 +11,9 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// Source lines of the managed methods of a dump, from the portable PDBs of its modules. A module's PDB is looked for
-/// where its debug directory says it was written, next to the module, embedded in the module, then in the symbol cache
-/// and, for a module of the .NET runtime, on symbol servers; a PDB counts only when its ID is the one the module records.
+/// where its debug directory says it was written, next to the module, in the program's folder, embedded in the module,
+/// then in the symbol cache and, for a module of the .NET runtime, on symbol servers; a PDB counts only when its ID is
+/// the one the module records.
 /// </summary>
 internal sealed class SourceLines(DumpSession session) : IDisposable
 {
@@ -151,7 +152,7 @@ internal sealed class SourceLines(DumpSession session) : IDisposable
         {
             string fileName = DacLocator.FileName(recordedPath);
             string? moduleFolder = module.Name is { } modulePath && DacLocator.IsLocalPath(modulePath) ? Path.GetDirectoryName(modulePath) : null;
-            foreach (string? candidate in (string?[])[DacLocator.IsLocalPath(recordedPath) ? recordedPath : null, moduleFolder is null ? null : Path.Combine(moduleFolder, fileName)])
+            foreach (string? candidate in (string?[])[DacLocator.IsLocalPath(recordedPath) ? recordedPath : null, moduleFolder is null ? null : Path.Combine(moduleFolder, fileName), .. session.Files.Program?.Named(fileName) ?? []])
             {
                 switch (candidate is null ? PdbKind.None : Classify(candidate, id))
                 {

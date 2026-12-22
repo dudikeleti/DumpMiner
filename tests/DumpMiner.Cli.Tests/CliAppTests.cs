@@ -75,6 +75,32 @@ public sealed class CliAppTests
     }
 
     [Theory]
+    [InlineData("info")]
+    [InlineData("analyze")]
+    [InlineData("threads")]
+    [InlineData("eval")]
+    [InlineData("reproduce")]
+    [InlineData("mcp")]
+    public void A_program_folder_that_is_no_folder_is_a_usage_error_in_every_command(string command)
+    {
+        string file = Path.GetTempFileName();
+        try
+        {
+            string[] target = command == "mcp" ? [] : [file];
+            var missing = Run([command, .. target, "--program", file + ".missing"]);
+            var notAFolder = Run([command, .. target, "--program", file]);
+
+            Assert.Equal((CliApp.UsageError, CliApp.UsageError), (missing.ExitCode, notAFolder.ExitCode));
+            Assert.Contains($"--program: There is no folder {file}.missing.", missing.Error, StringComparison.Ordinal);
+            Assert.Contains($"--program: {file} is a file, not the folder with the program's files.", notAFolder.Error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Theory]
     [InlineData("not a dump")]
     [InlineData("")]
     public void File_that_is_not_a_dump_is_reported(string content)

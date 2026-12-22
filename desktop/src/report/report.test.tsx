@@ -180,6 +180,10 @@ describe('Report', () => {
 
     it('gives the command that writes the same report and the MCP tools that read it, and copies either', () => {
         const report = sample();
+        expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />))).toContain(
+            "dumpminer analyze /dumps/shop.dmp --program /srv/shop --json. An AI agent reads it through DumpMiner's MCP server: open_dump with programFolder /srv/shop, then analyze_dump",
+        );
+        report.dump.programFiles = null;
         const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
         expect(text).toContain(
             "Use the report elsewhereThe command-line tool writes the same report as JSON, with the same IDs: dumpminer analyze /dumps/shop.dmp --json. An AI agent reads it through DumpMiner's MCP server: open_dump, then analyze_dump, and get_finding for each finding.Copy the commandCopy the report as JSON",

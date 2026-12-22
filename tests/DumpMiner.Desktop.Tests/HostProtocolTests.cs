@@ -98,6 +98,23 @@ public sealed partial class HostProtocolTests
     }
 
     [Fact]
+    public async Task Open_refuses_a_program_folder_that_is_no_folder_on_this_machine()
+    {
+        await using HostProcess host = HostProcess.Start();
+        string path = typeof(HostProtocolTests).Assembly.Location;
+        string missing = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}");
+
+        JsonElement network = await host.ErrorAsync("open", new { path, programFolder = "//server/share/shop" });
+        JsonElement noFolder = await host.ErrorAsync("open", new { path, programFolder = missing });
+        JsonElement file = await host.ErrorAsync("open", new { path, programFolder = path });
+
+        Assert.Equal(JsonRpc.InvalidParams, network.GetProperty("code").GetInt32());
+        Assert.Contains("on this machine", network.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(("invalid-arguments", $"There is no folder {missing}."), (Code(noFolder), noFolder.GetProperty("message").GetString()));
+        Assert.Equal(("invalid-arguments", $"{path} is a file, not the folder with the program's files."), (Code(file), file.GetProperty("message").GetString()));
+    }
+
+    [Fact]
     public async Task Open_reports_a_missing_dump_and_a_file_that_is_no_dump()
     {
         await using HostProcess host = HostProcess.Start();

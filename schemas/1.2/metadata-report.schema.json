@@ -300,6 +300,58 @@
             "string",
             "null"
           ]
+        },
+        "programFiles": {
+          "description": "Whether the code of the program's assemblies can be read, and which of their files are missing; null when no runtime was opened.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "folder": {
+              "description": "Full path of the folder the user gave with the program's files; null when none was given.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "modules": {
+              "description": "How many assemblies of the program the process had loaded, without those generated at run time.",
+              "type": "integer"
+            },
+            "readable": {
+              "description": "How many of them can be read whole: the dump holds their image, or a file of the same build is on this machine where the dump records it, in the folder given, or in the symbol cache.",
+              "type": "integer"
+            },
+            "notFound": {
+              "description": "The others: first those of which the folder given holds another build, then by name; at most 20 of them, so the numbers tell how many more there are.",
+              "type": "array",
+              "items": {
+                "description": "An assembly of the program that can be read neither from the dump nor from a file.",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "description": "Its file name.",
+                    "type": "string"
+                  },
+                  "otherBuildInFolder": {
+                    "description": "Whether the folder with the program's files holds a file of that name, but of another build than the dump records.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "otherBuildInFolder"
+                ]
+              }
+            }
+          },
+          "required": [
+            "folder",
+            "modules",
+            "readable",
+            "notFound"
+          ]
         }
       },
       "required": [
@@ -309,7 +361,8 @@
         "runtimes",
         "symbolNotes",
         "capturedAt",
-        "entryAssembly"
+        "entryAssembly",
+        "programFiles"
       ]
     },
     "status": {
@@ -509,6 +562,10 @@
         {
           "const": "symbol-server",
           "description": "Downloaded from a symbol server, with the same build."
+        },
+        {
+          "const": "program-folder",
+          "description": "The folder the user gave with the program's files, with the same build."
         },
         {
           "type": "null"

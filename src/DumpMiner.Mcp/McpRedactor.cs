@@ -185,6 +185,7 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
             RuntimeModulePath = Redaction.FileNameOf(r.RuntimeModulePath),
             Dac = r.Dac is { } dac ? dac with { Path = Redaction.FileNameOf(dac.Path) } : null,
         })],
+        ProgramFiles = dump.ProgramFiles is { Folder: { } folder } files ? files with { Folder = Redaction.FileNameOf(folder) } : dump.ProgramFiles,
     };
 
     /// <summary>

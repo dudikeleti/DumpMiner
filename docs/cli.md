@@ -62,6 +62,7 @@ problems it ruled out.
 | `--dac <file>` | The DAC library to use instead of searching for one. |
 | `--no-verify-dac-signature` | Do not check the DAC signature on Windows. Use it only for dumps from a trusted source. |
 | `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | Where to download the DAC from and keep it; see [Opening dumps](dump-access.md). |
+| `--program <folder>` | Folder with the program's files, such as its publish folder, for the code the dump leaves to them. A computer that did not write the dump needs it; see [A dump from another computer](dump-access.md#a-dump-from-another-computer). |
 
 The JSON report is described in [The analysis report](analysis-report.md). The
 SARIF report follows SARIF 2.1.0: findings are `fail` results; ruled-out,
@@ -128,7 +129,7 @@ what is counted, the report and the limits.
 | `--skip <n>` | Leave out this many changed types, and as many changed owners, first, each list in its own order. Default: 0. |
 | `--min-bytes <n>`, `--min-count <n>` | How much a type or an owner must gain over the series, its share in every interval, to count as growing. Defaults: 1048576 and 1000. |
 | `--no-owners` | Compare types only: skips measuring owners, a second pass over each heap. The report's `owners` is `null`. |
-| `--dac`, `--no-verify-dac-signature`, `--symbol-server`, `--symbol-cache`, `--offline` | As for `analyze`, for every dump. |
+| `--dac`, `--no-verify-dac-signature`, `--symbol-server`, `--symbol-cache`, `--offline`, `--program` | As for `analyze`, for every dump. |
 
 `types` and `owners` are [pages](#pages-of-a-list) of every changed type and
 owner. The verdict weighs every changed type, whichever page is
@@ -186,6 +187,11 @@ instead and names the one with a managed entry point. A Windows dump written
 without the heap holds neither, so it names no app. `capturedAt` is when the dump was
 written, which only Windows minidumps record; DumpMiner does not use the file's
 modified time instead, because a copied dump has the time of the copy.
+
+`programFiles` says whether the code of the program's own assemblies can be read,
+from the dump or a file of the same build, and names those it cannot; `--program`
+gives the folder that holds them
+([A dump from another computer](dump-access.md#a-dump-from-another-computer)).
 
 `managedHeapCoverage` is the share of the managed heap's objects that the dump
 holds, from 0 to 1. A dump written without the heap (for example a crash dump of
@@ -1381,7 +1387,7 @@ of the dumped process, such as an `OutOfMemoryException`, may not throw again.
 | Option | Meaning |
 |---|---|
 | `--thread <id>` | Run the exception of the thread with this managed ID. |
-| `--program <folder>` | Run this build of the program instead of the dump's own. |
+| `--program <folder>` | Folder with the program's files, read as for `analyze`, whose build is also the one to run instead of the dump's own. |
 | `--fixed <folder>` | Run each frame that throws the dump's exception again with this build too, and say whether it still throws. |
 | `--frame <n>` | Run only this frame, by its position in the exception's stack trace (0 is the innermost). |
 | `--time-limit <seconds>` | How long each rerun may take. Default: 20. |
@@ -1679,10 +1685,10 @@ runs; on .NET 11 and later that metadata is rebuilt from the runtime's own copy
 in the dump, so the tokens a profiler added are named (`il.metadataChange`
 `read`); when that copy cannot be read, `il.metadataChange` is `unread`, and
 before .NET 11, which does not describe it, null; `il.metadataNote` says why.
-When the dump lacks
-it, as a Windows heap dump lacks module images, the same build of the module is
-used: the file on this machine, the symbol cache, or a symbol server for files of
-the runtime (see [Dump access](dump-access.md)); `il.source` says which. When
+When the dump lacks it, as a Windows heap dump lacks module images, the same build
+of the module is used: the file on this machine, the program's folder
+(`--program`), the symbol cache, or a symbol server for files of the runtime (see
+[Dump access](dump-access.md)); `il.source` says which. When
 the dump lacks even where the IL is, as a heap dump can for a method that never
 ran, the method's metadata gives it, and `il.address` is where the runtime reads
 it from the module's image. The names come from the module's metadata, read the
@@ -1758,10 +1764,11 @@ decompiler library (ICSharpCode.Decompiler):
 
 The image is the module as the dump holds it. When the dump lacks pages of it,
 as a heap dump lacks the pages of module images, the same build of the module
-is used: the file on this machine, the symbol cache, or a symbol server for files
-of the runtime (see [Dump access](dump-access.md)); `source` says which. A module
-generated at run time with Reflection.Emit has no image to decompile: the report
-says so with the reason `image-not-found`.
+is used: the file on this machine, the program's folder (`--program`), the symbol
+cache, or a symbol server for files of the runtime (see
+[Dump access](dump-access.md)); `source` says which. A module generated at run
+time with Reflection.Emit has no image to decompile: the report says so with the
+reason `image-not-found`.
 
 The decompiler resolves the assemblies the code references from the dump first,
 then from this machine: the folder of the module's file, and the same build of the

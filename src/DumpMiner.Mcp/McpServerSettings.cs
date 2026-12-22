@@ -53,6 +53,9 @@ public sealed record McpServerSettings
     /// <summary>Whether to use only this machine and the symbol cache.</summary>
     public bool Offline { get; init; }
 
+    /// <summary>Full path of the folder with the program's files, for a dump opened without one of its own; null for none.</summary>
+    public string? ProgramFolder { get; init; }
+
     /// <summary>Default of <see cref="MaxOpenDumps"/>.</summary>
     public const int DefaultMaxOpenDumps = 4;
 
@@ -79,12 +82,13 @@ public sealed record McpServerSettings
         TimeLimitHint = "The runtime's DAC can loop on a damaged dump. The user can change the limit with --call-time-limit when starting the server.",
     };
 
-    internal OpenRequest OpenRequest(string path) => new()
+    internal OpenRequest OpenRequest(string path, string? programFolder = null) => new()
     {
         Path = path,
         VerifyDacSignature = VerifyDacSignature,
         SymbolServers = SymbolServers,
         SymbolCache = SymbolCache,
         Offline = Offline,
+        ProgramFolder = programFolder ?? ProgramFolder,
     };
 }

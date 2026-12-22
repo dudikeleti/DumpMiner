@@ -3,6 +3,7 @@
 
 using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
+using DumpMiner.Modules;
 using DumpMiner.Symbols;
 using DumpMiner.Tests.TestSupport;
 using Microsoft.Diagnostics.Runtime;
@@ -16,6 +17,7 @@ public sealed class SymbolStoreFileLocatorTests : IDisposable
     private static readonly Uri Server = new("https://symbols.example/");
 
     private readonly string _cache = Directory.CreateTempSubdirectory("dumpminer-locator-").FullName;
+    private readonly string _program = Directory.CreateTempSubdirectory("dumpminer-program-").FullName;
     private readonly FakeSymbolServer _server = new();
     private readonly SymbolStore _store;
     private readonly string _assembly = typeof(SymbolStoreFileLocatorTests).Assembly.Location;
@@ -32,6 +34,7 @@ public sealed class SymbolStoreFileLocatorTests : IDisposable
         _store.Dispose();
         _server.Dispose();
         Directory.Delete(_cache, recursive: true);
+        Directory.Delete(_program, recursive: true);
     }
 
     [Fact]
@@ -117,9 +120,52 @@ public sealed class SymbolStoreFileLocatorTests : IDisposable
         Assert.Empty(_server.Requests);
     }
 
-    private SymbolStoreFileLocator Locator()
+    [Fact]
+    public void A_file_the_dump_records_elsewhere_is_taken_from_the_programs_folder_when_it_is_the_same_build()
     {
-        var locator = new SymbolStoreFileLocator(_store, TestContext.Current.CancellationToken);
+        SymbolStoreFileLocator locator = Locator(Path.GetDirectoryName(_assembly));
+        string recorded = $"/srv/app/{Path.GetFileName(_assembly)}";
+
+        Assert.Equal(new ModuleFile(_assembly, ModuleFileSource.ProgramFolder), locator.FindImage(recorded, _identity.TimeStamp, _identity.ImageSize));
+        Assert.Equal(new ModuleFile(_assembly, ModuleFileSource.ProgramFolder), locator.FindKeptImage(recorded, _identity));
+        Assert.Null(locator.FindImage(recorded, _identity.TimeStamp + 1, _identity.ImageSize));
+        Assert.Null(locator.FindKeptImage(recorded, _identity with { TimeStamp = _identity.TimeStamp + 1 }));
+        Assert.Empty(_server.Requests);
+    }
+
+    [Fact]
+    public void The_file_at_the_path_the_dump_records_comes_before_the_programs_folder()
+    {
+        Assert.Equal(ModuleFileSource.LocalFile, Locator(Path.GetDirectoryName(_assembly)).FindImage(_assembly, _identity.TimeStamp, _identity.ImageSize)!.Source);
+    }
+
+    [Fact]
+    public void A_native_file_in_the_programs_folder_is_used_by_its_build_id()
+    {
+        string library = Path.Combine(_program, "libshop.so");
+        File.WriteAllBytes(library, TestModules.ElfLibrary("abcd", TestModules.ElfX64));
+        SymbolStoreFileLocator locator = Locator(_program);
+
+        Assert.Equal(new ModuleFile(library, ModuleFileSource.ProgramFolder), locator.FindElfImage("/srv/app/libshop.so", [0xAB, 0xCD]));
+        Assert.Null(locator.FindElfImage("/srv/app/libshop.so", [0xAB, 0xCE]));
+        Assert.Empty(_server.Requests);
+    }
+
+    [Fact]
+    public void Looking_for_a_file_that_is_kept_asks_no_server_and_notes_nothing()
+    {
+        SymbolStoreFileLocator locator = Locator();
+
+        Assert.Null(locator.FindKeptImage(FrameworkModule, _identity));
+        Assert.Null(locator.FindKeptImage("/srv/app/Shop.dll", _identity));
+
+        Assert.Empty(_server.Requests);
+        Assert.Empty(locator.Notes);
+    }
+
+    private SymbolStoreFileLocator Locator(string? programFolder = null)
+    {
+        var locator = new SymbolStoreFileLocator(_store, TestContext.Current.CancellationToken, programFolder is null ? null : new ProgramFolder(programFolder));
         locator.AllowServerLookupsUnder([Installation]);
         return locator;
     }

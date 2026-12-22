@@ -17,7 +17,7 @@ namespace DumpMiner.Engine;
 public static class EngineProtocol
 {
     /// <summary>Version of this protocol; a host refuses an engine with another one.</summary>
-    public const string Version = "3";
+    public const string Version = "4";
 
     /// <summary>First request: returns <see cref="EngineInfo"/>.</summary>
     public const string Initialize = "initialize";
@@ -329,6 +329,9 @@ public sealed record OpenRequest
 
     /// <summary>Whether to use only this machine and the symbol cache.</summary>
     public bool Offline { get; init; }
+
+    /// <summary>Full path of the folder with the program's files, for the code the dump leaves to them; null when none is given.</summary>
+    public string? ProgramFolder { get; init; }
 }
 
 /// <summary>Parameters of <see cref="EngineProtocol.Analyze"/>.</summary>

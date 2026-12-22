@@ -108,6 +108,7 @@ public static class MarkdownDecompileWriter
     {
         ModuleFileSource.Dump => "the dump",
         ModuleFileSource.LocalFile => "the module's file on this machine (the dump lacks part of it)",
+        ModuleFileSource.ProgramFolder => "the module's file in the program's folder (the dump lacks part of it)",
         ModuleFileSource.SymbolCache => "the symbol cache (the dump lacks part of it)",
         ModuleFileSource.SymbolServer => "a symbol server (the dump lacks part of it)",
         _ => "an unknown place",

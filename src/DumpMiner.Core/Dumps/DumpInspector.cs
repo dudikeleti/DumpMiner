@@ -21,6 +21,13 @@ public sealed record DumpOpenOptions
     public SymbolStoreOptions Symbols { get; init; } = new();
 
     /// <summary>
+    /// Gets the folder with the dumped program's files, such as its publish folder, searched with its subfolders for what
+    /// the dump lacks: a dump leaves code to the files, which a machine that did not write the dump does not have. Only
+    /// files of the builds the dump records are used, and they are read, never loaded.
+    /// </summary>
+    public string? ProgramFolder { get; init; }
+
+    /// <summary>
     /// Gets the DAC locator; defaults to <see cref="DacLocator.CreateDefault"/> over a store built from <see cref="Symbols"/>.
     /// A custom locator brings its own store, so give it the same symbol options: <see cref="Symbols"/> still serves
     /// the module images the runtime reader fetches.
@@ -55,6 +62,9 @@ public sealed record DumpSummary(string Path, DumpOS OS, string Architecture, IR
     /// .NET), or when assemblies of different names do.
     /// </summary>
     public string? EntryAssembly { get; init; }
+
+    /// <summary>Whether the code of the program's assemblies can be read, and which of their files are missing; null when no runtime was opened.</summary>
+    public ProgramFiles? ProgramFiles { get; init; }
 }
 
 /// <summary>Summary of one CLR instance in a dump.</summary>

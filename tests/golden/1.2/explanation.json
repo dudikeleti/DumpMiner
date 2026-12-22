@@ -119,7 +119,8 @@
       ],
       "symbolNotes": [],
       "capturedAt": null,
-      "entryAssembly": null
+      "entryAssembly": null,
+      "programFiles": null
     },
     "status": "partial",
     "verdict": {

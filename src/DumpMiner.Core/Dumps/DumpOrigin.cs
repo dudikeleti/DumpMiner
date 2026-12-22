@@ -155,7 +155,7 @@ internal static class DumpOrigin
     /// Whether reading a damaged or cut-short dump threw <paramref name="ex"/>: ClrMD reports a read past the end of a
     /// cut-short file as running out of memory.
     /// </summary>
-    private static bool IsDamage(Exception ex) =>
+    internal static bool IsDamage(Exception ex) =>
         ex is BadImageFormatException or InvalidOperationException or IOException or ArgumentException or OverflowException
             or OutOfMemoryException { InnerException: IOException };
 

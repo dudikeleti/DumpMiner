@@ -241,6 +241,36 @@ public sealed class PeImageRebuilderTests
     }
 
     [Fact]
+    public void An_image_is_whole_only_when_memory_holds_every_page_of_it()
+    {
+        const ulong Base = 0x7f00_0000_0000;
+        (FakeMemory Memory, ulong Base)[] images = [(FakeMemory.Loaded(Assembly, PreferredBase), PreferredBase), (FakeMemory.Flat(Assembly, Base), Base)];
+        Assert.All(images, static image =>
+        {
+            Assert.True(PeImageRebuilder.IsWhole(image.Memory.Read, image.Base));
+            foreach (ulong page in image.Memory.Pages.ToArray())
+            {
+                byte[] removed = image.Memory.Remove(page);
+                bool isWhole = PeImageRebuilder.IsWhole(image.Memory.Read, image.Base);
+                image.Memory.Write(page, removed);
+
+                Assert.False(isWhole, $"without the page at 0x{page:x}");
+            }
+
+            Assert.True(PeImageRebuilder.IsWhole(image.Memory.Read, image.Base));
+        });
+    }
+
+    [Fact]
+    public void Memory_that_holds_no_image_is_not_a_whole_one()
+    {
+        const ulong Base = 0x7f00_0000_0000;
+
+        Assert.False(PeImageRebuilder.IsWhole(new FakeMemory().Read, Base));
+        Assert.False(PeImageRebuilder.IsWhole(FakeMemory.Flat(new byte[0x2000], Base).Read, Base));
+    }
+
+    [Fact]
     public void A_loaded_image_lacks_the_signature_and_says_so()
     {
         byte[] signed = Signed(Assembly);
@@ -436,7 +466,13 @@ public sealed class PeImageRebuilderTests
             return done;
         }
 
-        public void Remove(ulong page) => Assert.True(_pages.Remove(page));
+        public IEnumerable<ulong> Pages => _pages.Keys;
+
+        public byte[] Remove(ulong page)
+        {
+            Assert.True(_pages.Remove(page, out byte[]? bytes));
+            return bytes;
+        }
 
         /// <summary>Does what the loader does when it maps the image away from its preferred base.</summary>
         public int ApplyRelocations(PEHeaders headers, ulong actualBase, ulong preferredBase)
