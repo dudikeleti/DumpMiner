@@ -14,6 +14,7 @@ concurrency:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DUMPMINER_CLI: src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll
 
 jobs:
   linux:
@@ -27,19 +28,30 @@ jobs:
         with:
           global-json-file: global.json
           dotnet-version: 10.0.x
+      - name: Build
+        run: |
+          dotnet build --configuration Release src/DumpMiner.Cli
+          dotnet build --configuration Release corpus/DumpMiner.Corpus
       - name: Generate
         run: |
-          dotnet build --configuration Release corpus/DumpMiner.Corpus
-          dotnet build --configuration Release probe
-          corpus() { dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out probe-corpus "$@"; }
-          corpus --scenario http-clients-shared --framework net10.0
-          corpus --scenario aspnetcore-slow-dependency --framework net11.0
-      - name: Probe
-        run: dotnet probe/bin/Release/net11.0/DumpMiner.Core.Tests.dll $(find probe-corpus -name dump.dmp)
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/corpus" \
+            --scenario aspnetcore-slow-dependency --scenario async-hang --scenario async-lock-leak --scenario deadlock --scenario delegate-kinds --scenario memory-shapes \
+            --scenario native-crash --scenario native-waits --scenario object-headers --scenario pool-consumers --scenario profiler-rewritten-il --scenario sleeping-pool \
+            --scenario stack-overflow --scenario type-layouts --scenario unhandled-exception --scenario http-clients-shared --scenario http-client-per-request
+      - name: Read
+        run: |
+          mkdir other-computer
+          find "$RUNNER_TEMP/corpus" -name dump.mini.dmp -delete
+          mv "$RUNNER_TEMP/corpus" other-computer/corpus
+          cp -r corpus/DumpMiner.Corpus/bin/Release other-computer/program
+          python3 .github/scripts/other_computer.py read "$DUMPMINER_CLI" other-computer/corpus other-computer/writer
+          mkdir other-computer/program/system
+          jq -r '.nativeLibraries[].path' other-computer/writer/*.modules.json | grep -v -e /dotnet/ -e /corpus/ | sort -u | tee /dev/stderr | xargs -I {} cp -L {} other-computer/program/system/
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: probe-corpus
-          key: probe-${{ github.run_id }}
+          path: other-computer
+          key: probe2-${{ github.run_id }}
           enableCrossOsArchive: true
   windows:
     needs: linux
@@ -48,13 +60,23 @@ jobs:
     steps:
       - *checkout
       - *setup-dotnet
-      - run: dotnet build --configuration Release probe
+      - run: dotnet build --configuration Release src/DumpMiner.Cli
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: probe-corpus
-          key: probe-${{ github.run_id }}
+          path: other-computer
+          key: probe2-${{ github.run_id }}
           enableCrossOsArchive: true
           fail-on-cache-miss: true
-      - name: Probe
+      - name: Read
         shell: bash
-        run: dotnet probe/bin/Release/net11.0/DumpMiner.Core.Tests.dll $(find probe-corpus -name dump.dmp)
+        run: |
+          python .github/scripts/other_computer.py read "$DUMPMINER_CLI" other-computer/corpus other-computer/reader --program other-computer/program
+          python .github/scripts/other_computer.py compare other-computer/writer other-computer/reader || true
+      - name: Notes
+        shell: bash
+        run: |
+          dotnet "$DUMPMINER_CLI" info other-computer/corpus/http-clients-shared.net10.0/dump.dmp || true
+          for r in aspnetcore-slow-dependency.net11.0.stack-1 deadlock.net11.0.stack-1 async-hang.net10.0.modules native-crash.net11.0.modules; do
+            [ -f other-computer/reader/$r.json ] && jq -r '.dump.symbolNotes[]?, .symbolNotes[]?' other-computer/reader/$r.json
+          done | sort -u | cut -c1-300 | head -100
+          find "$LOCALAPPDATA/DumpMiner/symbols" -type f | sed 's/.*symbols.//' | sort | head -150
