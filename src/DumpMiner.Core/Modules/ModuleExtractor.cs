@@ -437,7 +437,7 @@ public sealed partial class ModuleExtractor
         return Write(directory, module, file);
     }
 
-    // .NET's own native files, which stamp their version into themselves: only theirs are looked up on this machine
+    // .NET's own native files, which stamp their version into themselves: only theirs are looked for outside the dump
     // when the dump lacks the stamp's page, as reading every library's file would be slow.
     [GeneratedRegex(@"^(dotnet|lib(coreclr|clrjit\w*|clrgc\w*|hostfxr|hostpolicy|mscordaccore|mscordbi|System\.[\w.]+|Microsoft\.[\w.]+)\.(so|dylib))$")]
     private static partial Regex DotNetFile();

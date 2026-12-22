@@ -3,7 +3,7 @@
 """Checks that a dump gives the same reports on a computer that did not write it.
 
 usage: other_computer.py read <dumpminer.dll> <corpus> <reports> [--program <folder>]
-       other_computer.py compare <reports of the writer> <reports of the reader>
+       other_computer.py compare <reports of the writer> <reports of the reader> [--other-system]
 
 read runs `analyze` on the dump of every corpus case, every command that reads a dump on those of DEEP, and `eval` on
 the corpus, and writes their JSON into <reports>. The computer that wrote the corpus reads it without --program, from
@@ -11,6 +11,10 @@ the files the program ran from; another one, which does not have them, names the
 
 compare lists every value that differs between the two, grouped by command and property, and exits with 1 when there
 is any. What says where or when the tool ran, or from which copy of a file it read what both copies hold, does not count.
+
+With --other-system, neither does what the reports say of assemblies that the process never loaded. The dump has no
+build of them to look for, so the decompiler reads them only in the runtime's own folder, which a computer has for its
+own system. The code it writes still has to be the same.
 """
 
 import argparse
@@ -145,12 +149,17 @@ PLACE_AND_TIME = re.compile(
     | (^|\.)(durationMs|elapsedMs)$
     | ^\.dump\.(path|programFiles\.folder)$
     | \.(dac\.(path|source|verification)|dacNotes|symbolNotes)(\.|\[|$)
+    | ^\.sandbox\.kind$
     """,
     re.VERBOSE,
 )
 
 # The copy of a file that each computer read, of which the name counts.
 COPY = re.compile(r"\.(readOnThisMachine\[\d+\]\.path|images\[\d+\]\.sourcePath|program\[\d+\]\.path)$")
+
+# What a report says of assemblies that the process never loaded.
+NEVER_LOADED = "readOnThisMachine"
+NEVER_LOADED_NOTES = ("The process had not loaded ", "Neither the dump nor this machine holds ")
 
 # The same file, said to be where each computer has it.
 PLACES = {"on this machine", "in the program's folder", "in the symbol cache", "from a symbol server"}
@@ -185,12 +194,17 @@ def without_place(path: str, value: object) -> object:
     return value
 
 
+def without_never_loaded(report: dict) -> dict:
+    notes = [note for note in report.get("notes") or [] if not note.startswith(NEVER_LOADED_NOTES)]
+    return {name: notes if name == "notes" else value for name, value in report.items() if name != NEVER_LOADED}
+
+
 def command_of(report: str) -> str:
     """The command that wrote a report named <case>.<command>[-<number>].json."""
     return re.sub(r"-\d+$", "", report.removesuffix(".json").rsplit(".", 1)[-1])
 
 
-def differences(writer: pathlib.Path, reader: pathlib.Path) -> tuple[collections.Counter, dict[tuple[str, str], list[tuple[str, str, object, object]]]]:
+def differences(writer: pathlib.Path, reader: pathlib.Path, other_system: bool = False) -> tuple[collections.Counter, dict[tuple[str, str], list[tuple[str, str, object, object]]]]:
     """How many reports there are of each command, and the values that differ by command and property."""
     compared: collections.Counter = collections.Counter()
     found = collections.defaultdict(list)
@@ -200,7 +214,8 @@ def differences(writer: pathlib.Path, reader: pathlib.Path) -> tuple[collections
         if not (writer / name).exists() or not (reader / name).exists():
             found[command, "(the report)"].append((name, "", (writer / name).exists(), (reader / name).exists()))
             continue
-        left, right = comparable(read_json(writer / name)), comparable(read_json(reader / name))
+        reports = [read_json(side / name) for side in (writer, reader)]
+        left, right = (comparable(without_never_loaded(report) if other_system else report) for report in reports)
         for path in sorted(left.keys() | right.keys()):
             ours, theirs = left.get(path, "(none)"), right.get(path, "(none)")
             if ours != theirs:
@@ -208,8 +223,8 @@ def differences(writer: pathlib.Path, reader: pathlib.Path) -> tuple[collections
     return compared, dict(found)
 
 
-def compare(writer: pathlib.Path, reader: pathlib.Path) -> int:
-    compared, found = differences(writer, reader)
+def compare(writer: pathlib.Path, reader: pathlib.Path, other_system: bool = False) -> int:
+    compared, found = differences(writer, reader, other_system)
     if not compared:
         print("::error::There are no reports to compare.")
         return 1
@@ -239,10 +254,11 @@ def main() -> int:
     comparing = commands.add_parser("compare")
     comparing.add_argument("writer", type=pathlib.Path)
     comparing.add_argument("reader", type=pathlib.Path)
+    comparing.add_argument("--other-system", action="store_true")
     arguments = parser.parse_args()
     if arguments.command == "read":
         return read(arguments.tool, arguments.corpus, arguments.reports, arguments.program)
-    return compare(arguments.writer, arguments.reader)
+    return compare(arguments.writer, arguments.reader, arguments.other_system)
 
 
 if __name__ == "__main__":
