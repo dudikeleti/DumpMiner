@@ -85,15 +85,16 @@ internal static class TestModules
         return stamp is null ? elf : [.. elf, .. System.Text.Encoding.ASCII.GetBytes($"@(#)Version {stamp}\0")];
     }
 
-    /// <summary>A 64-bit Windows library for x64 without sections.</summary>
-    public static byte[] PELibrary()
+    /// <summary>A 64-bit PE library without sections, for x64 Windows unless told otherwise.</summary>
+    public static byte[] PELibrary(ushort machine = 0x8664, int timeStamp = 0)
     {
         var file = new byte[0x200];
         "MZ"u8.CopyTo(file);
         BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(0x3C), 0x80);
         "PE\0\0"u8.CopyTo(file.AsSpan(0x80));
         var coff = file.AsSpan(0x84);
-        BinaryPrimitives.WriteUInt16LittleEndian(coff, 0x8664); // IMAGE_FILE_MACHINE_AMD64
+        BinaryPrimitives.WriteUInt16LittleEndian(coff, machine);
+        BinaryPrimitives.WriteInt32LittleEndian(coff[4..], timeStamp);
         BinaryPrimitives.WriteUInt16LittleEndian(coff[16..], 240);
         BinaryPrimitives.WriteUInt16LittleEndian(coff[18..], 0x2022); // executable, large addresses, DLL
         var optional = file.AsSpan(0x98);

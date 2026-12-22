@@ -80,6 +80,18 @@ public sealed class ModuleIdentityReaderTests
     }
 
     [Fact]
+    public void A_pe_file_tells_the_machine_of_its_native_code_and_none_when_it_holds_il_alone()
+    {
+        using var native = new MemoryStream(PELibrary(machine: 0xFD1D));
+        using var il = File.OpenRead(typeof(ModuleIdentityReaderTests).Assembly.Location);
+        using var readyToRun = File.OpenRead(typeof(object).Assembly.Location);
+
+        Assert.Equal((ushort)0xFD1D, ModuleIdentityReader.TryReadInfo(native)?.NativeMachine);
+        Assert.Null(ModuleIdentityReader.TryReadInfo(il)!.NativeMachine);
+        Assert.NotNull(ModuleIdentityReader.TryReadInfo(readyToRun)!.NativeMachine);
+    }
+
+    [Fact]
     public void Elf_whose_section_headers_lie_past_the_end_is_incomplete()
     {
         using var stream = new MemoryStream(Elf(is64Bit: true, [BuildIdNote(BuildId)], sectionHeadersEnd: 1 << 20));

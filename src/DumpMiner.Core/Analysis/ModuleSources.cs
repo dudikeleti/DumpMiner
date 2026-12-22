@@ -111,7 +111,25 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
         || (FileName is { } name && Build() is (not 0 and var timeStamp, not 0 and var imageSize)
             && session.Files.FindKeptImage(name, new ModuleIdentity(null, timeStamp, imageSize)) is not null);
 
-    /// <summary>The same build of the module's file outside the dump; null, with <see cref="FileNote"/> saying why, when none is found.</summary>
+    /// <summary>
+    /// The same build of the module's file outside the dump, for the system the process ran on: the one to read native
+    /// code from; null, with <see cref="FileNote"/> saying why, when none is found.
+    /// </summary>
+    public ModuleFile? NativeFile()
+    {
+        if (File() is not { OtherSystem: { } system })
+        {
+            return _file;
+        }
+
+        FileNote = $"the file found of the module's build is the one for {system}, whose native code is not what the process ran.";
+        return null;
+    }
+
+    /// <summary>
+    /// The same build of the module's file outside the dump, whose metadata and IL are those of the process; null, with
+    /// <see cref="FileNote"/> saying why, when none is found.
+    /// </summary>
     public ModuleFile? File()
     {
         if (_looked)

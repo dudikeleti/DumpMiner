@@ -199,7 +199,7 @@ public sealed partial class DumpSession : IDisposable
                 throw Truncated(truncation, null);
             }
 
-            files.AllowServerLookupsUnder(clrs.Select(clr => DacLocator.RuntimeInstallationRoot(clr.ModuleInfo.FileName)).OfType<string>(), target.EnumerateModules());
+            files.SetDump(clrs.Select(clr => DacLocator.RuntimeInstallationRoot(clr.ModuleInfo.FileName)).OfType<string>(), target.EnumerateModules(), target.DataReader.Read);
             DumpOS os = DumpOS.From(target.DataReader.TargetPlatform);
             var locator = options.DacLocator ?? DacLocator.CreateDefault(symbols);
 

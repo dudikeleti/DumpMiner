@@ -12,7 +12,16 @@ namespace DumpMiner.Modules;
 /// <summary>A module file found outside the dump.</summary>
 /// <param name="Path">Full path of the file.</param>
 /// <param name="Source">Where it was found.</param>
-internal sealed record ModuleFile(string Path, ModuleFileSource Source);
+internal sealed record ModuleFile(string Path, ModuleFileSource Source)
+{
+    /// <summary>
+    /// The system the file's native code is for, such as "AMD64 macOS", when it is not the one the process ran on;
+    /// <see langword="null"/> when it is, or when the dump does not say. The builds of an assembly for two systems can
+    /// have the same timestamp and size, and a symbol server keeps one of them for both. Their metadata and IL are the
+    /// same, but for where in the file they are; everything else is not.
+    /// </summary>
+    public string? OtherSystem { get; init; }
+}
 
 /// <summary>Lists the modules of a dump, PE modules and native libraries, and writes the PE modules back as files.</summary>
 /// <remarks>
@@ -227,6 +236,11 @@ public sealed partial class ModuleExtractor
         }
         else if (FindSameBuild(module, timeStamp, imageSize, notes) is { } file)
         {
+            if (file.OtherSystem is { } system)
+            {
+                return image with { Notes = [.. notes, $"{file.Path} is the same build for {system}, of which only the metadata and the IL are those of the process, so it was not used.", .. image.Notes] };
+            }
+
             try
             {
                 return ModuleImageReader.FromFile(file.Path, file.Source, module.ImageBase, [lacks, .. notes]);
@@ -319,7 +333,9 @@ public sealed partial class ModuleExtractor
         }
         else if (FindSameBuild(module, timeStamp, imageSize, notes) is { } file && Copy(directory, module, file.Path, notes) is { } copied)
         {
-            notes.Add($"Used {file.Path}, which has the same build.");
+            notes.Add(file.OtherSystem is { } system
+                ? $"Used {file.Path}, which is the same build for {system}: its metadata and IL are those of the process, its native code is not."
+                : $"Used {file.Path}, which has the same build.");
             return Remember(module, timeStamp, imageSize, Written(module, copied, file.Source, missing: 0, notes));
         }
 

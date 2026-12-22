@@ -31,7 +31,8 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
     private readonly Lock _notesLock = new();
     private readonly List<string> _notes = [];
     private volatile string[] _runtimeInstallations = [];
-    private volatile ILookup<string, ModuleInfo> _runtimeModules = Enumerable.Empty<ModuleInfo>().ToLookup(static _ => "");
+    private volatile ILookup<string, ModuleInfo> _modules = Enumerable.Empty<ModuleInfo>().ToLookup(static _ => "");
+    private volatile ReadMemory _read = static (_, _) => 0;
 
     /// <summary>Gets what each lookup so far fetched or refused.</summary>
     public IReadOnlyList<string> Notes
@@ -70,26 +71,43 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
     }
 
     /// <summary>
-    /// Sets the installation folders of the dumped runtimes. Files in their runtime version folders may be requested
-    /// from symbol servers; see <see cref="DacLocator.IsRuntimeFile"/>.
+    /// Sets the dump whose files are looked for. Files in the runtime version folders of its runtimes' installations may
+    /// be requested from symbol servers; see <see cref="DacLocator.IsRuntimeFile"/>.
     /// </summary>
     /// <param name="runtimeInstallations">Folders as recorded in the dump; see <see cref="DacLocator.RuntimeInstallationRoot"/>.</param>
     /// <param name="modules">
     /// The dump's modules, which tell where a file is that is asked for by its name alone: ClrMD on Windows drops the
     /// folders of a path that is not one of Windows, as every path in a Linux dump.
     /// </param>
-    public void AllowServerLookupsUnder(IEnumerable<string> runtimeInstallations, IEnumerable<ModuleInfo> modules)
+    /// <param name="read">Reads the dump's memory, for the headers of those modules.</param>
+    public void SetDump(IEnumerable<string> runtimeInstallations, IEnumerable<ModuleInfo> modules, ReadMemory read)
     {
         _runtimeInstallations = [.. runtimeInstallations];
-        _runtimeModules = modules.Where(m => IsRuntimeFile(m.FileName)).ToLookup(static m => DacLocator.FileName(m.FileName), StringComparer.Ordinal);
+        _modules = modules.ToLookup(static m => DacLocator.FileName(m.FileName), StringComparer.Ordinal);
+        _read = read;
     }
 
-    public string? FindPEImage(string fileName, int buildTimeStamp, int imageSize, bool checkProperties) =>
-        FindImage(fileName, buildTimeStamp, imageSize, checkProperties)?.Path;
+    /// <remarks>ClrMD reads a file where the dump lacks the memory of its image, which only a build for the same system matches.</remarks>
+    public string? FindPEImage(string fileName, int buildTimeStamp, int imageSize, bool checkProperties)
+    {
+        ModuleFile? file = FindImage(fileName, buildTimeStamp, imageSize, checkProperties);
+        if (file?.OtherSystem is not { } system)
+        {
+            return file?.Path;
+        }
+
+        lock (_notesLock)
+        {
+            _notes.Add($"Did not read memory the dump lacks from {file.Path}: it is the same build for {system}.");
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Finds the PE file recorded at <paramref name="fileName"/> by its build: the file itself when it is on this
-    /// machine, then the program's folder, then the cache, then symbol servers for files of a runtime installation.
+    /// machine, then the program's folder, then the cache, then symbol servers for files of a runtime installation. The
+    /// same build for another system comes last on this machine and says so in <see cref="ModuleFile.OtherSystem"/>.
     /// </summary>
     /// <param name="fileName">Path recorded in the dump, or a file name.</param>
     /// <param name="buildTimeStamp">The PE <c>TimeDateStamp</c>.</param>
@@ -103,9 +121,10 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
             return null;
         }
 
-        var expected = new ModuleIdentity(null, buildTimeStamp, imageSize);
-        SymbolFileCheck sameBuild = SymbolFileChecks.Module(ModuleFormat.PE, build: expected);
-        if (FindOnThisMachine(fileName, sameBuild) is { } local)
+        ModuleInfo? recorded = Recorded(fileName, buildTimeStamp, imageSize);
+        ushort? machine = recorded is null ? null : PeImageRebuilder.ReadMachine(_read, recorded.ImageBase);
+        SymbolFileCheck sameBuild = SymbolFileChecks.Module(ModuleFormat.PE, build: new ModuleIdentity(null, buildTimeStamp, imageSize));
+        if (FindOnThisMachine(fileName, path => sameBuild(path) ?? OtherSystem(path, machine)) is { } local)
         {
             return local;
         }
@@ -117,10 +136,10 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
 
         var key = SymbolKey.ForPE(fileName, buildTimeStamp, imageSize);
         SymbolFileCheck check = checkProperties ? sameBuild : SymbolFileChecks.Module(ModuleFormat.PE);
-        SymbolFetchResult result = Record(IsRuntimeFile(fileName) || _runtimeModules[fileName].Any(m => m.IndexTimeStamp == buildTimeStamp && m.IndexFileSize == imageSize)
+        SymbolFetchResult result = Record(IsRuntimeFile(fileName) || (recorded is not null && IsRuntimeFile(recorded.FileName))
             ? store.Fetch(key, check, cancellationToken)
             : store.FetchCached(key, check, NotRuntimeFile));
-        return FileOf(result);
+        return (FileOf(result) ?? FindOnThisMachine(fileName, sameBuild)) is { } file ? file with { OtherSystem = OtherSystem(file.Path, machine) } : null;
     }
 
     /// <summary>
@@ -178,6 +197,12 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         DacLocator.IsLocalPath(fileName) && sameBuild(fileName) is null ? new ModuleFile(fileName, ModuleFileSource.LocalFile)
         : program?.Find(fileName, sameBuild) is { } path ? new ModuleFile(path, ModuleFileSource.ProgramFolder)
         : null;
+
+    private ModuleInfo? Recorded(string fileName, int buildTimeStamp, int imageSize) =>
+        _modules[DacLocator.FileName(fileName)].FirstOrDefault(m => m.IndexTimeStamp == buildTimeStamp && m.IndexFileSize == imageSize);
+
+    private static string? OtherSystem(string path, ushort? machine) =>
+        machine is { } ran && ModuleIdentityReader.TryReadInfo(path)?.NativeMachine is { } built && built != ran ? ModuleImageReader.Describe(built) : null;
 
     private static ModuleFile? FileOf(SymbolFetchResult result) => result switch
     {

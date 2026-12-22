@@ -130,9 +130,11 @@ public sealed record MetadataReport
 
         using (file)
         {
-            var references = new DumpAssemblies(session, runtime, new ModuleSources(session, found.Module).File(), referenceFolder: null);
+            ModuleFile? moduleFile = new ModuleSources(session, found.Module).File();
+            string? otherSystem = source is ModuleFileSource.Dump ? null : moduleFile?.OtherSystem;
+            var references = new DumpAssemblies(session, runtime, moduleFile, referenceFolder: null);
             var typeSystem = new DecompilerTypeSystem(file, references, new DecompilerSettings { ThrowOnAssemblyResolveErrors = false });
-            var reader = new Reader(runtime, found.Module, file.Metadata, typeSystem.MainModule, options.WithholdStrings, cancellationToken);
+            var reader = new Reader(runtime, found.Module, file.Metadata, typeSystem.MainModule, hasRvas: otherSystem is null, options.WithholdStrings, cancellationToken);
             report = report with
             {
                 Status = RetainedAnalysis.StatusOf(dump, measured: true),
@@ -144,12 +146,13 @@ public sealed record MetadataReport
             report = found.Item.Kind == CodeItemKind.Module
                 ? report with { References = reader.References(), Types = reader.Types(options) }
                 : report with { Type = reader.Type((TypeDefinitionHandle)found.Handle!.Value, options.MemberSkip, options.MemberTop) };
-            return report with { WithheldStrings = reader.Withheld, Notes = references.Notes() };
+            string[] elsewhere = otherSystem is null ? [] : [$"The metadata was read from the module's build for {otherSystem}, which is the same but for where the methods are in the file, so their RVAs are left out."];
+            return report with { WithheldStrings = reader.Withheld, Notes = [.. elsewhere, .. references.Notes()] };
         }
     }
 
     // Reads one module's metadata, through the decompiler's type system so that signatures and attribute values resolve.
-    private sealed class Reader(ClrRuntime runtime, ClrModule module, MetadataReader metadata, ICSharpCode.Decompiler.TypeSystem.MetadataModule typeSystem, bool withhold, CancellationToken cancellationToken)
+    private sealed class Reader(ClrRuntime runtime, ClrModule module, MetadataReader metadata, ICSharpCode.Decompiler.TypeSystem.MetadataModule typeSystem, bool hasRvas, bool withhold, CancellationToken cancellationToken)
     {
         private static readonly CSharpAmbience Declarations = new() { ConversionFlags = ConversionFlags.StandardConversionFlags & ~ConversionFlags.ShowBody };
         private Dictionary<int, ulong>? _methodTables;
@@ -323,7 +326,7 @@ public sealed record MetadataReport
                     { IsAccessor: true, AccessorOwner: { } owner } => $"{Declarations.ConvertSymbol(owner)} {{ {AccessorKeyword(method.AccessorKind)}; }}",
                     _ => Declarations.ConvertSymbol(method),
                 },
-                Rva = definition.RelativeVirtualAddress == 0 ? null : Hex.Address((ulong)definition.RelativeVirtualAddress),
+                Rva = !hasRvas || definition.RelativeVirtualAddress == 0 ? null : Hex.Address((ulong)definition.RelativeVirtualAddress),
                 Attributes = method is null ? [] : Attributes(method.GetAttributes()),
                 MethodDesc = runtimeMethod is { MethodDesc: not 0 } ? Hex.Address(runtimeMethod.MethodDesc) : null,
                 Compiled = runtimeMethod is null ? null : runtimeMethod.CompilationType != MethodCompilationType.None,
@@ -624,7 +627,7 @@ public sealed record MetadataMethod
     /// <summary>Its declaration in C#.</summary>
     public required string Declaration { get; init; }
 
-    /// <summary>Where its IL starts, relative to the image; null for a method with no IL.</summary>
+    /// <summary>Where its IL starts, relative to the image; null for a method with no IL, and when the notes say that the file read does not tell.</summary>
     public required string? Rva { get; init; }
 
     /// <summary>Its custom attributes.</summary>

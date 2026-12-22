@@ -271,6 +271,18 @@ internal static class PeImageRebuilder
             && BinaryPrimitives.ReadUInt32LittleEndian(signature) == PESignature;
     }
 
+    /// <summary>The machine in the PE header of the image at <paramref name="imageBase"/>; null when the dump lacks the header.</summary>
+    public static ushort? ReadMachine(ReadMemory read, ulong imageBase)
+    {
+        Span<byte> offset = stackalloc byte[4];
+        Span<byte> machine = stackalloc byte[2];
+        return HasPEHeader(read, imageBase)
+            && read(imageBase + 0x3C, offset) == offset.Length
+            && read(imageBase + BinaryPrimitives.ReadUInt32LittleEndian(offset) + 4, machine) == machine.Length
+                ? BinaryPrimitives.ReadUInt16LittleEndian(machine)
+                : null;
+    }
+
     /// <summary>
     /// Parses the headers through a zero-filled view of memory, as a loaded image first and then as a flat file:
     /// <see cref="PEHeaders"/> finds the CLI header by virtual address in one and by file offset in the other. A flat

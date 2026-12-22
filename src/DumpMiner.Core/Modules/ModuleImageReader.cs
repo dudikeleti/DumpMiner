@@ -177,6 +177,9 @@ internal static class ModuleImageReader
         return (Hex16(machine), null);
     }
 
+    /// <summary>A PE header's machine in words, such as <c>AMD64 Linux</c>.</summary>
+    internal static string Describe(ushort machine) => MachineOf(machine) is (var name, { } os) ? $"{name} {os}" : MachineOf(machine).Name;
+
     private static ClrHeader? ReadCliHeader(ImageView view, ulong imageBase, PEHeaders headers)
     {
         // The directory entry as the dump holds it: when the dump lacks the CLI header's page, the headers were parsed without it.

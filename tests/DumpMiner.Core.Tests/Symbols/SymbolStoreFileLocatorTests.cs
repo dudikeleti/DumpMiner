@@ -14,6 +14,12 @@ public sealed class SymbolStoreFileLocatorTests : IDisposable
 {
     private const string Installation = "/usr/share/dotnet/shared";
     private const string FrameworkModule = Installation + "/Microsoft.NETCore.App/10.0.1/Missing.dll";
+    private const ulong Address = 0x7f00_0000_0000;
+
+    // The machine of ReadyToRun code: the processor's, XORed with a value per system.
+    private const ushort LinuxX64 = 0x8664 ^ 0x7B79;
+    private const ushort LinuxArm64 = 0xAA64 ^ 0x7B79;
+    private const ushort MacOSX64 = 0x8664 ^ 0x4644;
     private static readonly Uri Server = new("https://symbols.example/");
 
     private readonly string _cache = Directory.CreateTempSubdirectory("dumpminer-locator-").FullName;
@@ -116,6 +122,51 @@ public sealed class SymbolStoreFileLocatorTests : IDisposable
         Assert.Empty(_server.Requests);
     }
 
+    [Theory]
+    [InlineData(MacOSX64, "AMD64 macOS")]
+    [InlineData(LinuxArm64, "ARM64 Linux")]
+    public void The_build_for_another_system_says_so_and_clrmd_does_not_get_it(ushort served, string system)
+    {
+        ModuleIdentity build = ServeFor(served);
+        SymbolStoreFileLocator locator = Locator(modules: [new RecordedModule(FrameworkModule, build)], memory: HeadersFor(LinuxX64));
+
+        Assert.Equal(system, locator.FindImage(FrameworkModule, build.TimeStamp, build.ImageSize)?.OtherSystem);
+        Assert.Null(locator.FindPEImage(FrameworkModule, build.TimeStamp, build.ImageSize, checkProperties: true));
+        Assert.EndsWith($"it is the same build for {system}.", locator.Notes[^1], StringComparison.Ordinal);
+        Assert.Single(_server.Requests);
+    }
+
+    [Fact]
+    public void A_file_for_the_system_of_the_dump_is_taken_as_such_and_so_is_any_when_the_dump_lacks_the_header()
+    {
+        ModuleIdentity build = ServeFor(LinuxX64);
+        RecordedModule recorded = new(FrameworkModule, build);
+
+        Assert.Null(Locator(modules: [recorded], memory: HeadersFor(LinuxX64)).FindImage(FrameworkModule, build.TimeStamp, build.ImageSize)!.OtherSystem);
+        Assert.Null(Locator(modules: [recorded]).FindImage(FrameworkModule, build.TimeStamp, build.ImageSize)!.OtherSystem);
+    }
+
+    [Fact]
+    public void A_file_of_il_alone_is_for_every_system()
+    {
+        SymbolStoreFileLocator locator = Locator(modules: [new RecordedModule(_assembly, _identity)], memory: HeadersFor(LinuxX64));
+
+        Assert.Equal(new ModuleFile(_assembly, ModuleFileSource.LocalFile), locator.FindImage(_assembly, _identity.TimeStamp, _identity.ImageSize));
+    }
+
+    [Fact]
+    public void The_programs_file_for_another_system_is_taken_only_when_no_server_has_the_build()
+    {
+        ModuleIdentity build = ServeFor(LinuxX64);
+        string programs = Path.Combine(_program, "Missing.dll");
+        File.WriteAllBytes(programs, TestModules.PELibrary(MacOSX64, build.TimeStamp));
+        const string appModule = "/srv/app/Missing.dll";
+        SymbolStoreFileLocator locator = Locator(_program, [new RecordedModule(appModule, build)], HeadersFor(LinuxX64));
+
+        Assert.Equal(new ModuleFile(programs, ModuleFileSource.ProgramFolder) { OtherSystem = "AMD64 macOS" }, locator.FindImage(appModule, build.TimeStamp, build.ImageSize));
+        Assert.Equal(ModuleFileSource.SymbolServer, locator.FindImage(FrameworkModule, build.TimeStamp, build.ImageSize)?.Source);
+    }
+
     [Fact]
     public void A_library_archived_under_the_runtime_is_fetched_by_its_coreclr_key()
     {
@@ -187,14 +238,24 @@ public sealed class SymbolStoreFileLocatorTests : IDisposable
         Assert.Empty(locator.Notes);
     }
 
-    private SymbolStoreFileLocator Locator(string? programFolder = null, IEnumerable<ModuleInfo>? modules = null)
+    private static RangeMemory HeadersFor(ushort machine) => new(new() { [Address] = TestModules.PELibrary(machine) });
+
+    private ModuleIdentity ServeFor(ushort machine)
+    {
+        byte[] file = TestModules.PELibrary(machine, timeStamp: 0x1234);
+        ModuleIdentity build = ModuleIdentityReader.TryRead(new MemoryStream(file))!;
+        _server.Serve(new Uri(Server, SymbolKey.ForPE("Missing.dll", build.TimeStamp, build.ImageSize).RelativePath), file);
+        return build;
+    }
+
+    private SymbolStoreFileLocator Locator(string? programFolder = null, IEnumerable<ModuleInfo>? modules = null, RangeMemory? memory = null)
     {
         var locator = new SymbolStoreFileLocator(_store, TestContext.Current.CancellationToken, programFolder is null ? null : new ProgramFolder(programFolder));
-        locator.AllowServerLookupsUnder([Installation], modules ?? []);
+        locator.SetDump([Installation], modules ?? [], (memory ?? new RangeMemory([])).Read);
         return locator;
     }
 
-    private sealed class RecordedModule(string path, ModuleIdentity build) : ModuleInfo(0x7f00_0000_0000, path)
+    private sealed class RecordedModule(string path, ModuleIdentity build) : ModuleInfo(Address, path)
     {
         public override ModuleKind Kind => ModuleKind.PortableExecutable;
 
