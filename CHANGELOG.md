@@ -44,6 +44,10 @@ and this project adheres to
   size for Linux and macOS, and Microsoft's symbol server keeps one file for both.
   DumpMiner now recognizes the other one and takes the right file out of
   Microsoft's package of the runtime on nuget.org.
+- The native stack of a Linux thread that was reading the clock, as `Stopwatch`
+  and `DateTime.UtcNow` do, ended at its first frame, with no module or function.
+  That code is in a shared object the kernel maps into every process and no list
+  of files names (`linux-vdso.so.1`); DumpMiner now reads it from the dump.
 
 ## [2.1.0] - 2026-12-19
 

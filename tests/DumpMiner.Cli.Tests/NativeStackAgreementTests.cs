@@ -28,8 +28,8 @@ public sealed partial class NativeStackAgreementTests
     // CONTEXT_AMD64 | CONTEXT_CONTROL | CONTEXT_INTEGER
     private const uint ControlAndInteger = 0x100003;
 
-    // gdb's Python prints each thread's physical frames, inlined ones left out, whether each is in a shared library, and
-    // why the last one has no caller.
+    // gdb's Python prints each thread's physical frames, inlined ones left out, whether each is in a file gdb knows
+    // or in the kernel's shared object, and why the last one has no caller.
     private const string GdbScript = """
         import gdb
         for thread in gdb.selected_inferior().threads():
@@ -39,7 +39,7 @@ public sealed partial class NativeStackAgreementTests
             last = None
             while frame is not None:
                 if frame.type() != gdb.INLINE_FRAME:
-                    print(f"F {frame.pc():x} {int(frame.read_register('rsp')):x} {'library' if gdb.solib_name(frame.pc()) else 'other'}")
+                    print(f"F {frame.pc():x} {int(frame.read_register('rsp')):x} {'known' if gdb.current_progspace().objfile_for_address(frame.pc()) else 'other'}")
                 last = frame
                 try:
                     frame = frame.older()
@@ -70,14 +70,14 @@ public sealed partial class NativeStackAgreementTests
         IReadOnlyList<DebuggerThread> threads = windows ? Cdb(debugger, dump) : Gdb(debugger, dump, modules);
         Assert.NotEmpty(threads);
         // The debugger unwinds code in modules, managed code aside: precompiled managed code is in a module too. ClrMD
-        // does not list the dynamic loader of a Linux process, which gdb knows as one of its shared libraries. A
-        // precode, the runtime's stub that a call to a method goes through, is in no module, and the runtime names the
-        // method at its address as if it were the method's code; it keeps nothing on the stack, so debuggers unwind it.
+        // does not list a Linux process's dynamic loader and the kernel's shared object, which gdb knows. A precode, the
+        // runtime's stub that a call to a method goes through, is in no module, and the runtime names the method at its
+        // address as if it were the method's code; it keeps nothing on the stack, so debuggers unwind it.
         MemoryRange[] precodes = [.. session.Runtime?.EnumerateClrNativeHeaps()
             .Where(h => h.Kind is NativeHeapKind.FixupPrecodeHeap or NativeHeapKind.NewStubPrecodeHeap).Select(h => h.MemoryRange) ?? []];
         bool IsNative(ulong address) =>
             precodes.Any(p => p.Contains(address))
-            || (modules.Any(m => address >= m.ImageBase && address < m.ImageBase + (ulong)m.ImageSize) || threads.Any(t => t.LibraryCode.Contains(address)))
+            || (modules.Any(m => address >= m.ImageBase && address < m.ImageBase + (ulong)m.ImageSize) || threads.Any(t => t.KnownCode.Contains(address)))
                 && session.Runtime?.GetMethodByInstructionPointer(address) is null;
 
         int compared = 0;
@@ -165,9 +165,9 @@ public sealed partial class NativeStackAgreementTests
                     case ['F', ' ', .. var frame] when frame.Split(' ') is [var ip, var sp, var place]:
                         ulong instruction = ulong.Parse(ip, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
                         threads[^1].Frames.Add((instruction, ulong.Parse(sp, NumberStyles.HexNumber, CultureInfo.InvariantCulture)));
-                        if (place == "library")
+                        if (place == "known")
                         {
-                            threads[^1].LibraryCode.Add(instruction);
+                            threads[^1].KnownCode.Add(instruction);
                         }
 
                         break;
@@ -253,10 +253,10 @@ public sealed partial class NativeStackAgreementTests
     /// <summary>One thread as the debugger unwound it.</summary>
     /// <param name="Id">The thread's operating system ID.</param>
     /// <param name="Frames">Its physical frames, innermost first.</param>
-    /// <param name="LibraryCode">The instructions of its frames that gdb finds in a shared library; empty for cdb.</param>
+    /// <param name="KnownCode">The instructions of its frames that gdb finds in a file or in the kernel's shared object; empty for cdb.</param>
     /// <param name="Output">What the debugger wrote about the thread.</param>
     /// <param name="Outermost">Whether the debugger's last frame is where the thread started.</param>
     /// <param name="FirstInstructionUnknown">Whether the debugger does not print the innermost frame's instruction.</param>
     /// <param name="UnwindsManagedCode">Whether the debugger unwinds managed code too, as cdb does through the runtime's library.</param>
-    private sealed record DebuggerThread(uint Id, List<(ulong InstructionPointer, ulong StackPointer)> Frames, HashSet<ulong> LibraryCode, List<string> Output, bool Outermost, bool FirstInstructionUnknown, bool UnwindsManagedCode);
+    private sealed record DebuggerThread(uint Id, List<(ulong InstructionPointer, ulong StackPointer)> Frames, HashSet<ulong> KnownCode, List<string> Output, bool Outermost, bool FirstInstructionUnknown, bool UnwindsManagedCode);
 }
