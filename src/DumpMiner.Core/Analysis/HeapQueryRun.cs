@@ -51,6 +51,7 @@ internal sealed class HeapQueryRun : IDisposable
     private int _groupsListed;
     private HolderIndex? _holders;
     private HeapQueryHolders? _holderList;
+    private ObjectMarks? _parts; // The arrays that collections keep their items in, until the holders are known.
     private string? _notNumber;
     private double _totalMs;
 
@@ -233,6 +234,9 @@ internal sealed class HeapQueryRun : IDisposable
                 Examine(address, PlanOf(address)!);
             }
         }
+
+        // What holds the objects of groups is worked out by walking them again.
+        _parts = _query is { Holders: true, IsGrouped: true } ? parts : null;
     }
 
     // The objects the query looks at: those of its types, liveness and part of the heap. With collections, those too
@@ -527,6 +531,7 @@ internal sealed class HeapQueryRun : IDisposable
             }
         }
 
+        _parts = null;
         HeapQueryHolder[] all = [.. totals.Select((t, i) => new HeapQueryHolder(holders[i].Name, holders[i].Root, t.Count, t.Bytes)).Where(static h => h.Count > 0)
             .OrderByDescending(static h => h.Count).ThenBy(static h => h.Name, StringComparer.Ordinal)];
         _holderList = new HeapQueryHolders(all.Length, 0, all.Length > MaxHolders, [.. all.Take(MaxHolders)]);
@@ -556,7 +561,7 @@ internal sealed class HeapQueryRun : IDisposable
     {
         foreach ((ulong address, TypePlan plan, _) in Objects())
         {
-            if (plan.Matched > 0 && KeyOf(address, plan.Type) is not null && _where.Zip(_comparers).All(c => c.Second.Matches(_reader.Read(address, plan.Type, c.First)) == true))
+            if (plan.Matched > 0 && _parts?.IsReached(address) != true && KeyOf(address, plan.Type) is not null && _where.Zip(_comparers).All(c => c.Second.Matches(_reader.Read(address, plan.Type, c.First)) == true))
             {
                 yield return (address, plan);
             }

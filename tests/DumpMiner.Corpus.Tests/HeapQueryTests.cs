@@ -57,6 +57,28 @@ public sealed class HeapQueryTests
         Assert.True(wrong.Length == 0, wrong.ToString());
     }
 
+    /// <summary>Listed or grouped, the same objects match, and the same fields hold them.</summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Grouping_a_query_changes_neither_what_matches_nor_what_holds_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using var measurements = new HeapMeasurements(session);
+        HeapQuery[] queries = [.. corpusCase.Facts[Queries]!.AsArray().Select(static q => Query(q!["query"]!)).Where(static q => q is { IsGrouped: false, Holders: true })];
+        foreach (HeapQuery query in queries)
+        {
+            HeapQueryResult listed = Ask(query);
+            HeapQueryResult grouped = Ask(query with { GroupBy = ["type()"], Show = null, OrderBy = null, Descending = null });
+
+            Assert.Equal(listed.Matched, grouped.Matched);
+            Assert.Equal(listed.Types.Items, grouped.Types.Items);
+            Assert.Equal(listed.Holders!.Items, grouped.Holders!.Items);
+        }
+
+        HeapQueryResult Ask(HeapQuery query) => measurements.Query(query, new HeapQueryOptions { Top = 0 }, onePage: false, TestContext.Current.CancellationToken).Result!;
+    }
+
     /// <summary>
     /// With text withheld, no answer gives any, and none is given to a query that compares what is in a text: how many
     /// strings contain a guess tells as much as the text does.
