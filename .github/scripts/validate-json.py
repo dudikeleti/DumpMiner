@@ -4,13 +4,15 @@
 
 With --schema, every document is validated against that file. With --versioned NAME, each document is validated
 against schemas/<its schemaVersion>/NAME.schema.json, whose $id must name that same file, so a document's version is
-proven to identify the schema that describes it.
+proven to identify the schema that describes it. A document that people write, such as a heap query, has no
+schemaVersion: its $schema must be the $id.
 """
 
 import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 
 from jsonschema import validators
@@ -29,6 +31,16 @@ def load_validator(path: str, expected_sha256: str | None):
     validator_class = validators.validator_for(schema)
     validator_class.check_schema(schema)
     return schema, validator_class(schema, format_checker=validator_class.FORMAT_CHECKER)
+
+
+def version_of(document: object, name: str) -> str | None:
+    """The version of the schema that a document says describes it; None when it names none."""
+    if not isinstance(document, dict):
+        return None
+    if isinstance(version := document.get("schemaVersion"), str):
+        return version
+    named = re.fullmatch(rf"{re.escape(ID_PREFIX)}schemas/(\d+\.\d+)/{re.escape(name)}\.schema\.json", str(document.get("$schema")))
+    return named and named[1]
 
 
 def main() -> int:
@@ -50,9 +62,9 @@ def main() -> int:
         if args.schema:
             schema_path = args.schema
         else:
-            version = document.get("schemaVersion") if isinstance(document, dict) else None
-            if not isinstance(version, str):
-                print(f"{path}: no schemaVersion")
+            version = version_of(document, args.versioned)
+            if version is None:
+                print(f"{path}: neither a schemaVersion nor a $schema that is a published {args.versioned}")
                 invalid += 1
                 continue
             schema_path = os.path.join(args.schemas, version, f"{args.versioned}.schema.json")
