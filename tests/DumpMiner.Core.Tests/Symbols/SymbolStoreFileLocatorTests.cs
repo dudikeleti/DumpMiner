@@ -195,6 +195,37 @@ public sealed class SymbolStoreFileLocatorTests : IDisposable
     }
 
     [Fact]
+    public void A_connection_cut_at_any_request_for_a_part_of_a_package_does_not_lose_the_file()
+    {
+        ModuleIdentity build = ServeFor(MacOSX64, SymbolStoreOptions.MicrosoftSymbolServer);
+        byte[] expected = TestModules.PELibrary(LinuxX64, build.TimeStamp);
+        Uri package = ServePackage("microsoft.netcore.app.runtime.linux-x64", expected);
+        int parts = Fetch(cut: 0);
+        Assert.True(parts > 2, $"The package was read in {parts} parts.");
+
+        // One of them is the list of files, whose failure ZipArchive reports as a corrupt package.
+        for (int cut = 1; cut <= parts; cut++)
+        {
+            Assert.Equal(cut + parts, Fetch(cut));
+        }
+
+        int Fetch(int cut)
+        {
+            _server.Requests.Clear();
+            _server.CutAnswer(package, cut);
+            using var store = new SymbolStore(new SymbolStoreOptions { CacheDirectory = Path.Combine(_cache, $"cut-{cut}"), PauseBeforeSecondTry = TimeSpan.Zero }, _server);
+            SymbolStoreFileLocator locator = Locator(modules: [new RecordedModule(FrameworkModule, build)], memory: HeadersFor(LinuxX64), store: store);
+
+            ModuleFile file = locator.FindImage(FrameworkModule, build.TimeStamp, build.ImageSize)!;
+
+            Assert.Null(file.OtherSystem);
+            Assert.Equal(expected, File.ReadAllBytes(file.Path));
+            Assert.Equal(cut > 0, locator.Notes.Any(static n => n.Contains(" again after a failure: The response ended prematurely.", StringComparison.Ordinal)));
+            return _server.Requests.Count(r => r == package);
+        }
+    }
+
+    [Fact]
     public void A_package_that_lacks_the_file_or_has_it_for_another_system_too_changes_nothing()
     {
         ModuleIdentity build = ServeFor(MacOSX64, SymbolStoreOptions.MicrosoftSymbolServer);

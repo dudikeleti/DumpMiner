@@ -200,7 +200,10 @@ PLACE_AND_TIME = re.compile(
 COPY = re.compile(r"\.(readOnThisMachine\[\d+\]\.path|images\[\d+\]\.sourcePath|program\[\d+\]\.path)$")
 
 # How a file that both computers read was looked for, and that it is another copy of the build than the process's.
-LOOKUP_NOTES = re.compile(r"^(Downloaded|Found) | has the same build but is not the very file the process loaded: ")
+LOOKUP_NOTES = re.compile(r"^(Downloaded|Found|Tried to download) | has the same build but is not the very file the process loaded: ")
+
+# A file that a report may lack because of the network, not because of DumpMiner.
+FAILED_DOWNLOAD = re.compile(r"^(Could not|Tried to) download | answered \d{3} ")
 
 # What a report says of assemblies that the process never loaded.
 NEVER_LOADED = "readOnThisMachine"
@@ -251,6 +254,11 @@ def without_never_loaded(report: dict) -> dict:
     return {name: notes if name == "notes" else value for name, value in report.items() if name != NEVER_LOADED}
 
 
+def failed_downloads(path: pathlib.Path) -> list[str]:
+    dump = read_json(path).get("dump") if path.exists() else None
+    return [note for note in (dump or {}).get("symbolNotes") or [] if FAILED_DOWNLOAD.search(note)]
+
+
 def command_of(report: str) -> str:
     """The command that wrote a report named <case>.<command>[-<number>].json."""
     return re.sub(r"-\d+$", "", report.removesuffix(".json").rsplit(".", 1)[-1])
@@ -289,6 +297,9 @@ def compare(writer: pathlib.Path, reader: pathlib.Path, other_system: bool = Fal
         print(f"\n{command} {path}: {len(rows)} in {len({row[0] for row in rows})} reports")
         for name, place, ours, theirs in rows[:3]:
             print(f"  {name} {place}\n    written there: {str(ours)[:400]}\n    read here    : {str(theirs)[:400]}")
+    for name in sorted({row[0] for rows in found.values() for row in rows}):
+        for note in failed_downloads(reader / name):
+            print(f"\n{name}: a download failed here: {note}")
     if found:
         print(f"\n::error::{sum(differing.values())} of {sum(compared.values())} reports differ from those of the computer that wrote the dumps.")
         return 1

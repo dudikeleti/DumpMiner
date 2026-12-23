@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
@@ -27,8 +28,11 @@ public sealed record SymbolStoreOptions
     /// <summary>Gets the largest file that is downloaded.</summary>
     internal long MaxFileBytes { get; init; } = 512L * 1024 * 1024;
 
-    /// <summary>Gets the time one download may take, from request to the last byte.</summary>
+    /// <summary>Gets the time one download may take, from request to the last byte, with its second try.</summary>
     internal TimeSpan DownloadTimeout { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Gets the pause before a download that failed in a way that may pass is tried a second time.</summary>
+    internal TimeSpan PauseBeforeSecondTry { get; init; } = TimeSpan.FromSeconds(1);
 
     /// <summary>Returns the per-user default cache directory.</summary>
     public static string DefaultCacheDirectory() =>
@@ -134,6 +138,11 @@ public sealed class SymbolStore : IDisposable
     private readonly HttpClient? _http;
     private readonly long _maxFileBytes;
     private readonly TimeSpan _downloadTimeout;
+    private readonly TimeSpan _pauseBeforeSecondTry;
+
+    // Whether each server is down: a second try that failed too tells of that, not of a moment's trouble. Until the server
+    // answers again, its files are tried once, so that the many files of a dump do not each wait for a second try.
+    private readonly ConcurrentDictionary<string, bool> _down = new(StringComparer.Ordinal);
 
     /// <summary>Creates a store.</summary>
     /// <param name="options">Servers, cache and offline mode; defaults to Microsoft's server and the default cache.</param>
@@ -155,6 +164,7 @@ public sealed class SymbolStore : IDisposable
         _servers = [.. options.Servers.Select(EnsureTrailingSlash)];
         _maxFileBytes = options.MaxFileBytes;
         _downloadTimeout = options.DownloadTimeout;
+        _pauseBeforeSecondTry = options.PauseBeforeSecondTry;
         if (!Offline && _servers.Count > 0)
         {
             _http = handler is null ? new HttpClient(CreateHandler()) : new HttpClient(handler, disposeHandler: false);
@@ -334,76 +344,112 @@ public sealed class SymbolStore : IDisposable
         return TryDelete(target, notes) ? null : new SymbolFetchResult(key, SymbolFetchStatus.Failed, null, notes);
     }
 
+    /// <summary>Downloads the file from <paramref name="source"/>, with a second try when the first one failed in a way that may pass.</summary>
     private SymbolFetchStatus Download(HttpClient http, Source source, SymbolKey key, string target, SymbolFileCheck check, SymbolFileParts? parts, List<string> notes, CancellationToken cancellationToken)
     {
         Uri uri = source.Uri;
-        string temp = $"{target}.{Guid.NewGuid():N}.partial";
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(_downloadTimeout);
-        try
+        if (!_down.GetValueOrDefault(uri.Host))
         {
-            string downloaded = $"Downloaded {key} from {uri.Host}.";
-            using Stream content = parts is null
-                ? OpenWhole(http, uri, key, deadline.Token)
-                : ReadParts(http, source, parts, deadline.Token, out downloaded);
-
-            // Synchronous reads ignore the token, so a stalled body is aborted by disposing it.
-            using var abort = deadline.Token.Register(content.Dispose);
-            string directory = Path.GetDirectoryName(target)!;
-            CreateUserOnlyDirectory(directory);
-            if (WritableByOthers(directory) is { } exposed)
+            if (Try(again: true) is { } first)
             {
-                notes.Add($"Did not download {key}: every user can write to {exposed}, so the file could be replaced before it is used.");
-                return SymbolFetchStatus.Failed;
+                return first;
             }
 
-            using (var file = new FileStream(temp, TempFileOptions))
-            {
-                CopyAtMost(content, file, _maxFileBytes, deadline.Token);
-            }
+            deadline.Token.WaitHandle.WaitOne(_pauseBeforeSecondTry);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
 
-            if (check(temp) is { } reason)
-            {
-                notes.Add($"Rejected {key} from {uri.Host}: {reason}");
-                return SymbolFetchStatus.Failed;
-            }
+        SymbolFetchStatus last = Try(again: false)!.Value;
+        _down[uri.Host] = last == SymbolFetchStatus.Failed;
+        return last;
 
-            File.Move(temp, target);
-            notes.Add(downloaded);
-            return SymbolFetchStatus.Downloaded;
-        }
-        catch (Refusal refusal)
+        // Returns null for a failure that may pass, when another try comes after this one.
+        SymbolFetchStatus? Try(bool again)
         {
-            notes.Add(refusal.Message);
-            return refusal.Status;
-        }
-        catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
-        {
-            throw new OperationCanceledException("The download was cancelled.", ex, cancellationToken);
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested
-            && ex is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or OperationCanceledException or ObjectDisposedException)
-        {
-            // Another process may have published the same file while this one downloaded it.
-            if (File.Exists(target) && check(target) is null)
+            string temp = $"{target}.{Guid.NewGuid():N}.partial";
+            try
             {
-                notes.Add($"Found {key} in the symbol cache after another download completed.");
+                string downloaded = $"Downloaded {key} from {uri.Host}.";
+                using Stream content = parts is null
+                    ? OpenWhole(http, uri, key, deadline.Token)
+                    : ReadParts(http, source, parts, deadline.Token, out downloaded);
+
+                // Synchronous reads ignore the token, so a stalled body is aborted by disposing it.
+                using var abort = deadline.Token.Register(content.Dispose);
+                string directory = Path.GetDirectoryName(target)!;
+                CreateUserOnlyDirectory(directory);
+                if (WritableByOthers(directory) is { } exposed)
+                {
+                    notes.Add($"Did not download {key}: every user can write to {exposed}, so the file could be replaced before it is used.");
+                    return SymbolFetchStatus.Failed;
+                }
+
+                using (var file = new FileStream(temp, TempFileOptions))
+                {
+                    CopyAtMost(content, file, _maxFileBytes, deadline.Token);
+                }
+
+                if (check(temp) is { } reason)
+                {
+                    notes.Add($"Rejected {key} from {uri.Host}: {reason}");
+                    return SymbolFetchStatus.Failed;
+                }
+
+                File.Move(temp, target);
+                notes.Add(downloaded);
                 return SymbolFetchStatus.Downloaded;
             }
-
-            string reason = deadline.IsCancellationRequested ? $"no complete answer within {_downloadTimeout.TotalSeconds:0} seconds." : ex.Message;
-            // The same way out as offline: whoever can fetch the file elsewhere can put it where the next attempt looks.
-            notes.Add($"Could not download {key} from {uri.Host}: {reason.TrimEnd('.')}. To provide it, copy the file to {target}.");
-            return SymbolFetchStatus.Failed;
-        }
-        finally
-        {
-            if (File.Exists(temp))
+            catch (Exception ex) when (again && MayPass(ex) && !deadline.IsCancellationRequested && !File.Exists(target))
             {
-                TryDelete(temp, notes);
+                notes.Add($"Tried to download {key} from {uri.Host} again after a failure: {ex.Message}");
+                return null;
+            }
+            catch (Refusal refusal)
+            {
+                notes.Add(refusal.Message);
+                return refusal.Status;
+            }
+            catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
+            {
+                throw new OperationCanceledException("The download was cancelled.", ex, cancellationToken);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+                && ex is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or OperationCanceledException or ObjectDisposedException)
+            {
+                // Another process may have published the same file while this one downloaded it.
+                if (File.Exists(target) && check(target) is null)
+                {
+                    notes.Add($"Found {key} in the symbol cache after another download completed.");
+                    return SymbolFetchStatus.Downloaded;
+                }
+
+                string reason = deadline.IsCancellationRequested ? $"no complete answer within {_downloadTimeout.TotalSeconds:0} seconds." : ex.Message;
+                // The same way out as offline: whoever can fetch the file elsewhere can put it where the next attempt looks.
+                notes.Add($"Could not download {key} from {uri.Host}: {reason.TrimEnd('.')}. To provide it, copy the file to {target}.");
+                return SymbolFetchStatus.Failed;
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                {
+                    TryDelete(temp, notes);
+                }
             }
         }
     }
+
+    /// <summary>
+    /// Returns whether a download that failed so can succeed a moment later: the connection was refused or cut, or the
+    /// server is busy. A connection that got no answer has already waited for one, and is not tried again.
+    /// </summary>
+    private static bool MayPass(Exception failure) => failure switch
+    {
+        Refusal { Answer: HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError } => true,
+        HttpRequestException or IOException => true,
+        _ => false,
+    };
 
     /// <summary>Returns the body of the server's answer for the whole file.</summary>
     /// <exception cref="Refusal">The server has no such file to give.</exception>
@@ -418,7 +464,7 @@ public sealed class SymbolStore : IDisposable
         if (refused is not null)
         {
             response.Dispose();
-            throw new Refusal(response.StatusCode == HttpStatusCode.NotFound ? SymbolFetchStatus.NotFound : SymbolFetchStatus.Failed, refused);
+            throw new Refusal(response.StatusCode, refused);
         }
 
         return response.Content.ReadAsStream(cancellationToken);
@@ -480,10 +526,9 @@ public sealed class SymbolStore : IDisposable
             using var abort = cancellationToken.Register(response.Dispose);
             if (response.StatusCode != HttpStatusCode.PartialContent)
             {
-                throw response.StatusCode == HttpStatusCode.NotFound ? new Refusal(SymbolFetchStatus.NotFound, $"{_host} does not have {source.Name}.")
-                    : new Refusal(SymbolFetchStatus.Failed, response.IsSuccessStatusCode
-                        ? $"{_host} sends {source.Name} only whole, and it is not downloaded for the few parts that DumpMiner reads of it."
-                        : $"{_host} answered {(int)response.StatusCode} {response.ReasonPhrase} for part of {source.Name}.");
+                throw new Refusal(response.StatusCode, response.StatusCode == HttpStatusCode.NotFound ? $"{_host} does not have {source.Name}."
+                    : response.IsSuccessStatusCode ? $"{_host} sends {source.Name} only whole, and it is not downloaded for the few parts that DumpMiner reads of it."
+                    : $"{_host} answered {(int)response.StatusCode} {response.ReasonPhrase} for part of {source.Name}.");
             }
 
             if (response.Content.Headers.ContentRange is not { From: { } from, Length: { } length } || from != offset)
@@ -502,9 +547,11 @@ public sealed class SymbolStore : IDisposable
     }
 
     /// <summary>A server's answer that is not the file: none to give, or only in a way that is not used.</summary>
-    private sealed class Refusal(SymbolFetchStatus status, string message) : Exception(message)
+    private sealed class Refusal(HttpStatusCode answer, string message) : Exception(message)
     {
-        public SymbolFetchStatus Status { get; } = status;
+        public HttpStatusCode Answer { get; } = answer;
+
+        public SymbolFetchStatus Status => Answer == HttpStatusCode.NotFound ? SymbolFetchStatus.NotFound : SymbolFetchStatus.Failed;
     }
 
     private static void CopyAtMost(Stream source, Stream destination, long limit, CancellationToken cancellationToken)
