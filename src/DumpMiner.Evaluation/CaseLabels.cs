@@ -54,6 +54,15 @@ public sealed record CrashLabel(string Program, bool HeldOut, CrashThreadLabel T
     /// <summary>What a correct analysis says of the other objects of the type, or of the other elements; null when the program was not made to compare any.</summary>
     public ComparisonLabel? Comparison { get; init; }
 
+    /// <summary>The type of the exception.</summary>
+    public string? ExceptionType { get; init; }
+
+    /// <summary>The method that threw it, <c>Namespace.Type.Method</c>.</summary>
+    public string? Method { get; init; }
+
+    /// <summary>What the program's other code does with the member that had no value; null when the program was not made to have any.</summary>
+    public UsageLabel? Usages { get; init; }
+
     /// <summary>Whether the exception tells of no value, so that naming any is wrong.</summary>
     [JsonIgnore]
     public bool IsTrap => Value == "none";
@@ -78,6 +87,22 @@ public sealed record ComparisonLabel(bool Elements, long Objects, long Missing, 
 /// <param name="Shared">How many of the objects without the value have it.</param>
 /// <param name="Others">How many of the others do.</param>
 public sealed record TraitLabel(string Kind, string Field, long Shared, long Others);
+
+/// <summary>The code around the member whose value was missing, as the living process saw each piece of it run.</summary>
+/// <param name="Uses">The methods, other than the one that crashed, that read the field or call the method.</param>
+/// <param name="Sets">The methods that set the field.</param>
+/// <param name="Makes">The methods that make an object which has the field.</param>
+public sealed record UsageLabel(IReadOnlyList<UseLabel> Uses, IReadOnlyList<ChangeLabel> Sets, IReadOnlyList<ChangeLabel> Makes);
+
+/// <summary>A method that uses a member.</summary>
+/// <param name="Method">The method, <c>Namespace.Type.Method</c>.</param>
+/// <param name="Throws">The type of the exception that it throws itself while the member has no value; null when it throws none.</param>
+public sealed record UseLabel(string Method, string? Throws);
+
+/// <summary>A method that sets a field, or makes an object that has it.</summary>
+/// <param name="Method">The method, <c>Namespace.Type.Method</c>.</param>
+/// <param name="LeavesNothing">Whether the field has no value when the method is done.</param>
+public sealed record ChangeLabel(string Method, bool LeavesNothing);
 
 /// <summary>The thread of a crash.</summary>
 /// <param name="ManagedThreadId">Its managed ID.</param>

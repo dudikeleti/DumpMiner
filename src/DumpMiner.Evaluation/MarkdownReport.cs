@@ -102,6 +102,11 @@ public static class MarkdownReport
             WriteComparisons(output, comparisons, report.Cases);
         }
 
+        if (report.Usages is { } usages)
+        {
+            WriteUsages(output, usages, report.Cases);
+        }
+
         if (corpus.Failed > 0)
         {
             output.WriteLine("## Failed cases");
@@ -216,6 +221,53 @@ public static class MarkdownReport
     [
         programs, scenario, os, framework, Percent(accuracy.RightComparison), Percent(accuracy.WrongComparison), Percent(accuracy.Trait),
         Number(accuracy.Incomplete), Number(accuracy.Silent), Number(accuracy.Traps),
+    ];
+
+    private static void WriteUsages(TextWriter output, UsageEvaluation usages, IReadOnlyList<CaseResult> cases)
+    {
+        output.WriteLine("## Code that sets and uses the value");
+        output.WriteLine();
+        output.WriteLine(
+            "Each crash labels the methods that use the member whose value was missing, set it, or make an object that has it, " +
+            "and what each did when the living process ran it without the value. Uses: of the methods that fail as the one that " +
+            "crashed did, how many the analysis found. Wrong: of the methods that it said use the value without a check, how " +
+            "many do not fail. Setters: of the methods that set the field, how many it found. Writers: of the methods that " +
+            "leave the field without a value, how many it found.");
+        output.WriteLine();
+        Table(
+            output,
+            ["Programs", "Scenario", "OS", "Runtime", "Uses", "Wrong", "Setters", "Writers", "Silent"],
+            [
+                .. Rows("development", usages.Development, static s => s.Development),
+                .. Rows("held out", usages.HeldOut, static s => s.HeldOut),
+            ]);
+
+        output.WriteLine("### Code not found, or found wrong");
+        output.WriteLine();
+        TableOrNone(
+            output,
+            ["Case", "Program", "Uses not found", "Wrong", "Setters not found", "Writers not found"],
+            [
+                .. cases.SelectMany(static c => c.Crashes
+                    .Where(static r => r.Usage is { } usage && (usage.Unchecked.Except(usage.Reported).Any() || usage.Wrong.Count + usage.SettersMissed.Count + usage.WritersMissed.Count > 0))
+                    .Select(r => (string[])
+                    [
+                        c.Case, r.Program, string.Join(", ", r.Usage!.Unchecked.Except(r.Usage.Reported)), string.Join(", ", r.Usage.Wrong),
+                        string.Join(", ", r.Usage.SettersMissed), string.Join(", ", r.Usage.WritersMissed),
+                    ])),
+            ]);
+
+        IEnumerable<string[]> Rows(string programs, UsageAccuracy all, Func<UsageSlice, UsageAccuracy> of) => all.Crashes == 0 ? [] :
+        [
+            Usage(programs, "all", "", "", all),
+            .. usages.Slices.Where(s => of(s).Crashes > 0).Select(s => Usage(programs, s.Scenario, s.Os, s.TargetFramework, of(s))),
+        ];
+    }
+
+    private static string[] Usage(string programs, string scenario, string os, string framework, UsageAccuracy accuracy) =>
+    [
+        programs, scenario, os, framework, Percent(accuracy.Use), Percent(accuracy.WrongUse), Percent(accuracy.Setter), Percent(accuracy.Writer),
+        Number(accuracy.Silent),
     ];
 
     private static void WriteSeries(TextWriter output, SeriesEvaluation series)

@@ -80,5 +80,12 @@ internal static class Build
             },
         };
 
+    public static ExceptionEvidence Thrown(int thread) => new()
+    {
+        Title = "An exception",
+        Thread = new ThreadRef { ManagedThreadId = thread, OSThreadId = 1 },
+        Exception = new ExceptionDetail { Address = "0x2", Type = "System.NullReferenceException", HResult = 0, Frames = [], FrameCount = 0, FrameCountIsLowerBound = false, FaultingValue = null },
+    };
+
     public static ToolInfo Tool { get; } = new() { Name = "DumpMiner", Version = "test" };
 }

@@ -41,6 +41,9 @@ public sealed record EvaluationReport
     /// <summary>How the analysis compared the objects whose values were missing with the others of their type; null when no analysed case labels that.</summary>
     public required ComparisonEvaluation? Comparisons { get; init; }
 
+    /// <summary>What the analysis found of the code that sets and uses the members whose values were missing; null when no analysed case labels that.</summary>
+    public required UsageEvaluation? Usages { get; init; }
+
     /// <summary>Every case with each finding's verdict, ordered by case ID.</summary>
     public required IReadOnlyList<CaseResult> Cases { get; init; }
 

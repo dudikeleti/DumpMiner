@@ -83,7 +83,7 @@ public sealed class ValueComparisonTests
         using var measurements = new HeapMeasurements(session);
         HashSet<int> heldOut = [.. corpusCase.Parsed.Facts!.Crashes!.Where(static c => c.HeldOut).Select(static c => c.Thread.ManagedThreadId)];
         List<string> wrong = [];
-        foreach ((int thread, ValueComparisonEvidence compared) in ComparisonScorer.ByThread(report))
+        foreach ((int thread, ValueComparisonEvidence compared) in CrashScorer.ByThread<ValueComparisonEvidence>(report))
         {
             if (compared.Query is not { } query)
             {
