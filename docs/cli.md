@@ -2103,7 +2103,7 @@ truth that DumpMiner finds today.
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`evaluation-report.schema.json`](../schemas/0.2/evaluation-report.schema.json)). |
+| `--json` | Same as `--format json` ([`evaluation-report.schema.json`](../schemas/0.3/evaluation-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--markdown-output <file>` | Also write the Markdown report to a file, for example for a CI job summary. |
 | `--rule <id>` | Run only this rule; repeat the option to run several. The other rules count as not applicable. |
@@ -2160,7 +2160,7 @@ the method and the scores.
 | `--investigations <folder>` | Also write each case's investigation, with what was sent, to `<case>.json` in this folder. |
 | `--combine <report>...` | Instead of investigating, combine the JSON reports of parts of a corpus, run with one model under one condition. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`investigation-evaluation.schema.json`](../schemas/0.2/investigation-evaluation.schema.json)). |
+| `--json` | Same as `--format json` ([`investigation-evaluation.schema.json`](../schemas/0.3/investigation-evaluation.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--markdown-output <file>` | Also write the Markdown report to a file. |
 

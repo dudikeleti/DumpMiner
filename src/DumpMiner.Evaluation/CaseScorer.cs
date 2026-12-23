@@ -68,6 +68,7 @@ internal static class CaseScorer
                 Outcome = r.Outcome,
                 Counts = Applies(r.Outcome) ? CountRule(r, labels, findings, hits, toleratedHits) : new Counts(),
             })],
+            Crashes = CrashScorer.Score(labels, report),
         };
     }
 
@@ -82,6 +83,7 @@ internal static class CaseScorer
         Findings = [],
         Expected = [],
         Rules = [],
+        Crashes = [],
     };
 
     /// <summary>

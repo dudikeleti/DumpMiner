@@ -85,6 +85,7 @@ public static class Evaluator
             Overall = new Accuracy(Counts.Sum(problems.Select(p => p.Accuracy.Counts))),
             Rules = Rules(analyzed),
             Problems = problems,
+            FaultingValues = CrashScorer.Summarize(analyzed),
             Cases = results,
             Series = series,
             Timing = new EvaluationTiming

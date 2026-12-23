@@ -44,6 +44,7 @@ public sealed class MarkdownReportTests
             Findings = [],
             Expected = [],
             Rules = [],
+            Crashes = [],
         };
         using var writer = new StringWriter();
 

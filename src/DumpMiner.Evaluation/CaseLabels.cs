@@ -20,7 +20,52 @@ public sealed record CaseLabels(
     IReadOnlyList<LabelledFinding> Expected,
     IReadOnlyList<LabelledFinding> Tolerated,
     DumpLabel Dump,
-    RuntimeLabel Runtime);
+    RuntimeLabel Runtime)
+{
+    /// <summary>What the scenario knows of its own state; null when it says nothing that is scored, and in labels written before it existed.</summary>
+    public FactsLabel? Facts { get; init; }
+}
+
+/// <summary>What a scenario knows of its own state. A scenario writes more than this library reads.</summary>
+public sealed record FactsLabel
+{
+    /// <summary>The crashes the dump holds, each on a thread of its own, with what was null or zero there.</summary>
+    public IReadOnlyList<CrashLabel>? Crashes { get; init; }
+}
+
+/// <summary>One crash of a dump and what a correct analysis says was null or zero at the statement that crashed.</summary>
+/// <param name="Program">The program that crashed, such as <c>order-discount</c>.</param>
+/// <param name="HeldOut">Whether nobody looked at what the analysis says of it while the analysis was built.</param>
+/// <param name="Thread">The thread that crashed.</param>
+/// <param name="Value"><c>null</c> or <c>zero</c>; <c>none</c> for a trap.</param>
+/// <param name="Sources">
+/// The places that held the null or the zero, from the expression the statement used back to where it came from; empty for a
+/// trap, whose exception tells of no value.
+/// </param>
+public sealed record CrashLabel(string Program, bool HeldOut, CrashThreadLabel Thread, string Value, IReadOnlyList<CrashSourceLabel> Sources)
+{
+    /// <summary>The caller that the program's method can be a part of in optimized code; null when it cannot.</summary>
+    public string? InlinedInto { get; init; }
+}
+
+/// <summary>The thread of a crash.</summary>
+/// <param name="ManagedThreadId">Its managed ID.</param>
+public sealed record CrashThreadLabel(int ManagedThreadId);
+
+/// <summary>One place that held the null or the zero.</summary>
+/// <param name="Kind">What it is, such as <c>field</c>: the names of <see cref="ValueSourceKind"/>.</param>
+/// <param name="Name">Its name, as the analysis report writes it.</param>
+public sealed record CrashSourceLabel(string Kind, string Name)
+{
+    /// <summary>The method of an argument or a local variable; null for the other kinds.</summary>
+    public string? Method { get; init; }
+
+    /// <summary>Whether an analysis must name this one to be right.</summary>
+    public bool Key { get; init; }
+
+    /// <summary>Other correct ways to name the same place.</summary>
+    public IReadOnlyList<CrashSourceLabel>? OrAs { get; init; }
+}
 
 /// <summary>The scenario a case reproduces.</summary>
 /// <param name="Name">Scenario name, such as <c>deadlock</c>.</param>

@@ -92,6 +92,11 @@ public static class MarkdownReport
             .ToList();
         TableOrNone(output, ["Case", "Problem", "Subjects", "Missed by"], missed);
 
+        if (report.FaultingValues is { } values)
+        {
+            WriteFaultingValues(output, values, report.Cases);
+        }
+
         if (corpus.Failed > 0)
         {
             output.WriteLine("## Failed cases");
@@ -111,6 +116,52 @@ public static class MarkdownReport
             ["", "Median", "Max"],
             [["First verdict", .. Durations(report.Timing.FirstVerdictMs)], ["Whole analysis", .. Durations(report.Timing.TotalMs)]]);
     }
+
+    private static void WriteFaultingValues(TextWriter output, FaultingValueEvaluation values, IReadOnlyList<CaseResult> cases)
+    {
+        output.WriteLine("## What was null or zero");
+        output.WriteLine();
+        output.WriteLine(
+            "Each crash labels the place whose null or zero made its statement fail. Right: the analysis named that place and no " +
+            "wrong one. Wrong: it named a place that held a value, or any place in a trap, whose exception tells of none. " +
+            "Origin: it also followed the value back to where it came from. Held-out programs are those whose results " +
+            "nobody looked at while the analysis was built.");
+        output.WriteLine();
+        Table(
+            output,
+            ["Programs", "Scenario", "OS", "Runtime", "Right", "Wrong", "Origin", "Incomplete", "Silent", "Traps"],
+            [
+                .. Rows("development", values.Development, static s => s.Development),
+                .. Rows("held out", values.HeldOut, static s => s.HeldOut),
+            ]);
+
+        output.WriteLine("### Not named right");
+        output.WriteLine();
+        TableOrNone(
+            output,
+            ["Case", "Program", "Verdict", "Said to be null or zero", "Named", "Wrong places"],
+            [
+                .. cases.SelectMany(c => c.Crashes
+                    .Where(static r => r.Trap ? r.Verdict != CrashVerdict.Silent : r.Verdict != CrashVerdict.Right || !r.OriginFound)
+                    .Select(r => (string[])
+                    [
+                        c.Case, r.Program, r.Verdict == CrashVerdict.Right ? "right, without its origin" : r.Verdict.ToString().ToLowerInvariant() + (r.Trap ? " (trap)" : ""),
+                        r.Expression ?? "", string.Join(", ", r.Named), string.Join(", ", r.Unexpected),
+                    ])),
+            ]);
+
+        IEnumerable<string[]> Rows(string programs, FaultingValueAccuracy all, Func<FaultingValueSlice, FaultingValueAccuracy> of) => all.Crashes + all.Traps == 0 ? [] :
+        [
+            Values(programs, "all", "", "", all),
+            .. values.Slices.Where(s => of(s).Crashes + of(s).Traps > 0).Select(s => Values(programs, s.Scenario, s.Os, s.TargetFramework, of(s))),
+        ];
+    }
+
+    private static string[] Values(string programs, string scenario, string os, string framework, FaultingValueAccuracy accuracy) =>
+    [
+        programs, scenario, os, framework, Percent(accuracy.RightValue), Percent(accuracy.WrongValue), Percent(accuracy.Origin),
+        Number(accuracy.Incomplete), Number(accuracy.Silent), Number(accuracy.Traps),
+    ];
 
     private static void WriteSeries(TextWriter output, SeriesEvaluation series)
     {

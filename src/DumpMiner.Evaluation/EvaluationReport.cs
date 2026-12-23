@@ -12,7 +12,7 @@ namespace DumpMiner.Evaluation;
 public sealed record EvaluationReport
 {
     /// <summary>Schema version this library writes.</summary>
-    public const string CurrentSchemaVersion = "0.2";
+    public const string CurrentSchemaVersion = "0.3";
 
     /// <summary>The JSON Schema of this report.</summary>
     public static PublishedSchema Schema { get; } = new("evaluation-report", CurrentSchemaVersion, "DumpMiner evaluation report", typeof(EvaluationReport));
@@ -34,6 +34,9 @@ public sealed record EvaluationReport
 
     /// <summary>Accuracy for each problem category, ordered by name.</summary>
     public required IReadOnlyList<ProblemAccuracy> Problems { get; init; }
+
+    /// <summary>How the analysis named what was null or zero at the statements that crashed; null when no analysed case labels that.</summary>
+    public required FaultingValueEvaluation? FaultingValues { get; init; }
 
     /// <summary>Every case with each finding's verdict, ordered by case ID.</summary>
     public required IReadOnlyList<CaseResult> Cases { get; init; }
