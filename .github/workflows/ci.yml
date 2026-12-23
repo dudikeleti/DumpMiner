@@ -357,14 +357,26 @@ jobs:
   # The corpus tests are split in two jobs, the dumps' own tests and the tests of the tools and the desktop host, so that
   # neither waits for the other.
   corpus-tests:
-    name: Corpus tests (${{ matrix.os }})
+    name: Corpus tests (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # macOS runners took up to 41 minutes to build, generate the corpus and run these tests, before the scenarios with
-    # async methods ran with runtime async too, which made the corpus a fifth larger.
+    # macOS runners take about 12 minutes to build and generate the corpus and took over 48 for the tests in one part, so
+    # macOS runs them in two: the first the test classes that walk whole heaps, which take about half of the time, and the
+    # second every other class.
     timeout-minutes: 60
-    strategy: *os-matrix
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: windows-latest
+          - os: macos-latest
+            part: 1/2
+            filter: --filter-class
+          - os: macos-latest
+            part: 2/2
+            filter: --filter-not-class
 
     steps:
       - *checkout
@@ -382,7 +394,9 @@ jobs:
           generate --out "${{ runner.temp }}/corpus"
 
       - name: Check corpus labels against the dumps
-        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+        run: >-
+          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+          ${{ matrix.filter && format('{0} "*.WhatIfTests" "*.HeapDominatorTests" "*.ObjectReportTests" "*.ReferrerReportTests"', matrix.filter) || '' }}
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
