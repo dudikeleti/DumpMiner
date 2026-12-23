@@ -54,7 +54,15 @@ jobs:
       - name: Measure
         run: |
           tool="src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll"
-          dotnet $tool eval "$RUNNER_TEMP/corpus" --json --output "$RUNNER_TEMP/eval.json"
+          for case in "$RUNNER_TEMP"/corpus/*/; do
+            mini="$RUNNER_TEMP/mini/$(basename "$case")"
+            mkdir -p "$mini"
+            cp "$case/labels.json" "$mini/"
+            cp "$case/dump.mini.dmp" "$mini/dump.dmp"
+          done
+          for set in corpus mini; do
+          echo "== $set"
+          dotnet $tool eval "$RUNNER_TEMP/$set" --json --output "$RUNNER_TEMP/eval.json"
           python - <<'PY'
           import collections, json, os
           report = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "eval.json"), encoding="utf-8"))
@@ -69,6 +77,7 @@ jobs:
           for key, cases in sorted(found.items(), key=str):
               print(*key, "|", *cases)
           PY
+          done
 
       - name: Show what the search saw of the silent ones
         if: success() || failure()
