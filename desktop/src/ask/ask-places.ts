@@ -1,6 +1,6 @@
 import type { Investigation, InvestigationPlace } from '../host/protocol';
 import { csharpNames, type Names } from '../report/format';
-import { objectPlace, threadPlace, typePlace, type Place } from '../explore/places';
+import { memberWords, objectPlace, threadPlace, typePlace, type Place } from '../explore/places';
 
 export type Statement = Investigation['statements'][number];
 export type Mention = NonNullable<Statement['mentions']>[number];
@@ -216,6 +216,8 @@ export function stepWords(tool: string, args: Readonly<Record<string, unknown>>,
             return `Read the IL of the method at ${text(args.address) ?? '?'}`;
         case 'decompile':
             return `Decompile ${text(args.target) === null ? 'the method' : `the method at ${String(args.target)}`} into C#`;
+        case 'find_usages':
+            return text(args.target) === null ? 'Find the code that uses a member' : `Find the code that uses ${memberWords(String(args.target), names)}`;
         case 'get_trace':
             return `Read trace ${text(args.traceId) ?? ''}`.trim();
         default:

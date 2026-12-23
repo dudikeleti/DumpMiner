@@ -10,7 +10,7 @@ import { ask } from './explore-session';
 import { Pager } from './HeapParts';
 import { useLastDone, useSettled } from './HeapView';
 import { MethodTableLink, PlaceLink } from './links';
-import { codePlace, metadataPlace, moduleOf, runtimeTypePlace, typePlace } from './places';
+import { codePlace, metadataPlace, moduleOf, runtimeTypePlace, typePlace, usagesPlace } from './places';
 import { Breakable } from '../report/Breakable';
 
 /**
@@ -340,11 +340,18 @@ function TypeFacts({ report }: { report: MetadataReport }) {
                 )}
             </dl>
             <Members title="Fields" id="metadata-fields" count={type.members.fields.length}>
+                <p className="small mute">A field opens the code that sets and uses it; a constant has none.</p>
                 <ul className="members">
                     {type.members.fields.map((f) => (
                         <li key={f.token}>
                             <Attributes attributes={f.attributes} />
-                            <code>{f.declaration}</code>
+                            {f.constant === null ? (
+                                <PlaceLink to={usagesPlace(`${module}!${f.token}`)} mono>
+                                    {f.declaration}
+                                </PlaceLink>
+                            ) : (
+                                <code>{f.declaration}</code>
+                            )}
                             {f.constant !== null && <span className="small mute"> = {f.constant}</span>}
                             {f.offset !== null && <span className="small mute"> at offset {f.offset}</span>}
                             {expert && <span className="small mute mono"> · {f.token}</span>}

@@ -122,8 +122,13 @@ export type Place =
      * metadata token names, as `Module.dll!0x11000002`.
      */
     | { readonly tab: 'modules'; readonly module: string | null; readonly metadata?: string; readonly runtime?: string; readonly token?: string }
-    /** A method, by its descriptor or an address in its native code, or a type by its full name; null before one is opened. */
-    | { readonly tab: 'code'; readonly target: string | null };
+    /**
+     * A method, by its descriptor, an address in its native code or `Module.dll!0x06…`, or a type by its full name; null
+     * before one is opened. `at` marks the C# made from that offset in the method's IL. With `usages`, the code that sets
+     * and uses a member: `Module.dll!0x04000012`, or its name; `skip` leaves out the first places of each kind.
+     */
+    | { readonly tab: 'code'; readonly target: string | null; readonly at?: number; readonly usages?: undefined }
+    | { readonly tab: 'code'; readonly target: string; readonly usages: true; readonly skip?: number };
 
 export type Tab = Place['tab'];
 
@@ -232,8 +237,18 @@ export const comparePlace = (left: string, right: string): Place => ({
     heap: { kind: 'compare', left: left.toLowerCase(), right: right.toLowerCase(), elementOffset: 0 },
 });
 
-/** A method's code, by its descriptor or an address in its native code, or a type's C#, by its full name. */
-export const codePlace = (target: string): Place => ({ tab: 'code', target: isAddress(target) ? target.toLowerCase() : target });
+/**
+ * A method's code, by its descriptor, an address in its native code or its token in a module, or a type's C#, by its full
+ * name; `at` marks the C# made from an offset in the method's IL.
+ */
+export const codePlace = (target: string, at?: number): Place => ({
+    tab: 'code',
+    target: isAddress(target) ? target.toLowerCase() : target,
+    ...(at === undefined ? {} : { at }),
+});
+
+/** The code that sets and uses a member, from a page of its places on: by its token in a module, or as the user typed it. */
+export const usagesPlace = (target: string, skip = 0): Place => ({ tab: 'code', target, usages: true, ...(skip === 0 ? {} : { skip }) });
 
 export const isAddress = (text: string): boolean => /^0x[0-9a-f]+$/i.test(text);
 
@@ -242,6 +257,13 @@ function codeName(target: string, names: Names): string {
     const bang = target.indexOf('!');
     const name = target.slice(bang + 1);
     return isAddress(name) ? `the method ${name} of ${target.slice(0, bang)}` : `the code of ${names.type(name)}`;
+}
+
+/** A member by its name as the view writes it; one named by its metadata token by that. */
+export function memberWords(target: string, names: Names): string {
+    const bang = target.indexOf('!');
+    const name = target.slice(bang + 1);
+    return isAddress(name) ? (bang < 0 ? `the method ${name}` : `${name} of ${target.slice(0, bang)}`) : names.member(name);
 }
 
 /**
@@ -317,7 +339,13 @@ export function describePlace(place: Place, names: Names = csharpNames): string 
                       ? 'the modules'
                       : `module ${place.module}`;
         case 'code':
-            return place.target === null ? 'the code view' : isAddress(place.target) ? `the method at ${place.target}` : codeName(place.target, names);
+            return place.usages === true
+                ? `the code that uses ${memberWords(place.target, names)}`
+                : place.target === null
+                  ? 'the code view'
+                  : isAddress(place.target)
+                    ? `the method at ${place.target}`
+                    : codeName(place.target, names);
         case 'heap':
             switch (place.heap.kind) {
                 case 'types':

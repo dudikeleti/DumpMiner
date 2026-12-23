@@ -307,6 +307,8 @@ describe('Places to ask about', () => {
         expect(stepWords('get_evidence', { evidenceIds: ['E1', 'E2'] })).toBe('Read evidence E1, E2');
         expect(stepWords('get_method', { address: '0x7f2000' })).toBe('Read the IL of the method at 0x7f2000');
         expect(stepWords('decompile', { target: '0x7f2000' })).toBe('Decompile the method at 0x7f2000 into C#');
+        expect(stepWords('find_usages', { target: 'Shop.dll!Shop.Orders.Order.Customer' })).toBe('Find the code that uses Order.Customer');
+        expect(stepWords('find_usages', { target: 'Shop.dll!0x04000012' })).toBe('Find the code that uses 0x04000012 of Shop.dll');
         expect(stepWords('get_metadata', { target: 'Shop.Banking.Ledger' })).toBe('Read the metadata of Shop.Banking.Ledger');
         expect(stepWords('list_async', { method: 'Shop.Orders.OrderDesk.ReserveAsync' })).toBe('List the async calls of OrderDesk.ReserveAsync');
         expect(stepWords('list_async', {})).toBe('List the chains of async calls');

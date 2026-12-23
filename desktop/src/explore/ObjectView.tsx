@@ -26,7 +26,7 @@ import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { ReferenceGraph } from './graphs/ReferenceGraph';
 import { Segmented } from './graphs/ViewSwitch';
 import { LayoutView } from './LayoutView';
-import { codePlace, memoryPlace, type Place, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
+import { codePlace, memoryPlace, type Place, runtimeTypePlace, typeDefinition, usagesPlace, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 import { PulsedWords, SyncBlockEntryView } from './SyncBlockView';
 import { Breakable } from '../report/Breakable';
@@ -162,7 +162,9 @@ export function ObjectView({
                                 {report.exception !== null && <ExceptionPart exception={report.exception} />}
                                 {report.header !== null && <Header address={report.target.address} header={report.header} fields={report.fields ?? []} />}
                                 {report.delegate !== null && <Calls report={report} elementOffset={elementOffset} />}
-                                {report.fields !== null && <Fields fields={report.fields} structs={report.structs ?? []} typeModule={report.typeModule} />}
+                                {report.fields !== null && (
+                                    <Fields fields={report.fields} structs={report.structs ?? []} typeModule={report.typeModule} type={report.target.type} />
+                                )}
                                 {report.elements !== null && <Elements report={report} elementOffset={elementOffset} />}
                                 {report.text !== null && <Text text={report.text} onMore={setTextLength} />}
                                 {expert && (
@@ -286,14 +288,27 @@ export function Quoted({ address }: { address: string }) {
     );
 }
 
-function Fields({ fields, structs, typeModule }: { fields: readonly ObjectField[]; structs: readonly InlineStruct[]; typeModule: string | null }) {
+function Fields({
+    fields,
+    structs,
+    typeModule,
+    type,
+}: {
+    fields: readonly ObjectField[];
+    structs: readonly InlineStruct[];
+    typeModule: string | null;
+    type: string;
+}) {
     return (
         <section aria-labelledby="fields">
             <h3 id="fields">Fields</h3>
             {fields.length === 0 ? (
                 <p className="mute">It has no fields.</p>
             ) : (
-                <FieldTable fields={fields} label="Fields" structs={structs} typeModule={typeModule} />
+                <>
+                    <FieldTable fields={fields} label="Fields" structs={structs} typeModule={typeModule} type={type} />
+                    <p className="small mute">A field’s name opens the code that sets and uses it.</p>
+                </>
             )}
         </section>
     );
@@ -309,11 +324,14 @@ function FieldTable({
     label,
     structs = [],
     typeModule = null,
+    type = null,
 }: {
     fields: readonly ObjectField[];
     label?: string;
     structs?: readonly InlineStruct[];
     typeModule?: string | null;
+    /** The object's type, whose fields lead to the code that sets them; null for a struct's. */
+    type?: string | null;
 }) {
     const expert = useExpert();
     const held = holders(expert ? structs : []);
@@ -321,6 +339,13 @@ function FieldTable({
         const found = tokenModule(field, held);
         return found === typeModule ? null : found;
     };
+    // A struct's field is named after the one that holds it, with a dot between, and its type is not always known.
+    const member = (field: ObjectField) =>
+        type === null || field.name.includes('.')
+            ? null
+            : field.declaringType !== null
+              ? `${field.declaringType}.${field.name}`
+              : `${typeModule === null ? '' : `${typeModule}!`}${type}.${field.name}`;
     const rows = fieldRows(fields, held);
     // A table of its own scrolls sideways on a narrow window, so the keyboard reaches it; a struct's fields inside an
     // element's row scroll with the elements.
@@ -354,6 +379,7 @@ function FieldTable({
                                     key={`${row.field.declaringType ?? ''}.${row.field.name}.${String(i)}`}
                                     field={row.field}
                                     tokenFrom={module(row.field)}
+                                    member={member(row.field)}
                                 />
                             ) : row.kind === 'known' ? (
                                 <KnownRows key={`${row.struct.name}.${String(i)}`} struct={row.struct} holder={row.holder} module={module} />
@@ -420,12 +446,22 @@ function ForeignTokens({ fields, held, module }: { fields: readonly ObjectField[
     );
 }
 
-/** A field's row; tokenFrom names the module of its token when that is not the object's type's. */
-function FieldRow({ field, part = false, tokenFrom = null }: { field: ObjectField; part?: boolean; tokenFrom?: string | null }) {
+/** A field's row; tokenFrom names the module of its token when that is not the object's type's, and member the field for its code. */
+function FieldRow({
+    field,
+    part = false,
+    tokenFrom = null,
+    member = null,
+}: {
+    field: ObjectField;
+    part?: boolean;
+    tokenFrom?: string | null;
+    member?: string | null;
+}) {
     const expert = useExpert();
     return (
         <tr className={part ? 'part' : undefined}>
-            <FieldName field={field} />
+            <FieldName field={field} member={member} />
             {expert && <td className="num mono small">0x{field.offset.toString(16)}</td>}
             <td className="mono small">{field.type === null ? <UnnamedType kind={field.kind} /> : <TypeName type={field.type} />}</td>
             {expert && (
@@ -462,14 +498,13 @@ function UnnamedType({ kind }: { kind: ObjectField['kind'] }) {
  * A field's name; in Expert, the name as metadata stores it, as dumpobj prints it, such as <Balance>k__BackingField,
  * with the name shown elsewhere.
  */
-function FieldName({ field }: { field: Pick<ObjectField, 'name' | 'storedName' | 'declaringType'> }) {
+function FieldName({ field, member = null }: { field: Pick<ObjectField, 'name' | 'storedName' | 'declaringType'>; member?: string | null }) {
     const expert = useExpert();
     const stored = expert && typeof field.storedName === 'string' ? field.storedName : null;
+    const name = <Breakable text={stored ?? field.name} />;
     return (
         <th scope="row" className="mono">
-            <span>
-                <Breakable text={stored ?? field.name} />
-            </span>
+            {member === null ? <span>{name}</span> : <PlaceLink to={usagesPlace(member)}>{name}</PlaceLink>}
             {stored !== null && (
                 <span className="small mute">
                     {' '}

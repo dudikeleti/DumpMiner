@@ -16,6 +16,7 @@ import { ModulesView } from '../explore/ModulesView';
 import { CodeView } from '../explore/CodeView';
 import { describePlace, isTab, Navigation, type Place } from '../explore/places';
 import { exploreItems, lookUpQuery, queryItems } from '../explore/palette';
+import { UsagesView } from '../explore/UsagesView';
 import { ThreadsView } from '../explore/ThreadsView';
 import { ThreadsLists, ThreadsNav } from '../explore/AsyncViews';
 import '../explore/explore.css';
@@ -411,7 +412,14 @@ export function AnalysisScreen({
                                         />
                                     )}
                                 </TabPanel>
-                                <TabPanel id="code">{place.tab === 'code' && <CodeView target={place.target} />}</TabPanel>
+                                <TabPanel id="code">
+                                    {place.tab === 'code' &&
+                                        (place.usages === true ? (
+                                            <UsagesView target={place.target} skip={place.skip ?? 0} />
+                                        ) : (
+                                            <CodeView target={place.target} at={place.at ?? null} />
+                                        ))}
+                                </TabPanel>
                             </Tabs>
                             {askOpen && (
                                 <AskPanel

@@ -11,6 +11,7 @@ import type {
     HeapVerificationReport,
     Liveness,
     LockReport,
+    MemberUsageReport,
     MemoryReadReport,
     MemoryUnit,
     MetadataReport,
@@ -72,6 +73,7 @@ export type Query =
     | { readonly method: 'method'; readonly address: string }
     | { readonly method: 'decompile'; readonly target: string }
     | { readonly method: 'metadata'; readonly target: string; readonly name: string; readonly skip: number }
+    | { readonly method: 'usages'; readonly target: string; readonly skip: number }
     | { readonly method: 'exceptions'; readonly skip: number }
     | { readonly method: 'finalizer'; readonly skip: number }
     | { readonly method: 'handles'; readonly skip: number }
@@ -112,6 +114,7 @@ interface Results {
     method: MethodReport;
     decompile: DecompileReport;
     metadata: MetadataReport;
+    usages: MemberUsageReport;
     exceptions: ExceptionListReport;
     finalizer: FinalizerQueueReport;
     handles: HandleReport;
@@ -202,6 +205,8 @@ export const ask = {
     method: (address: string): QueryOf<'method'> => ({ method: 'method', address: address.toLowerCase() }),
     decompile: (target: string): QueryOf<'decompile'> => ({ method: 'decompile', target }),
     metadata: (target: string, name = '', skip = 0): QueryOf<'metadata'> => ({ method: 'metadata', target, name: name.trim(), skip }),
+    /** A page of each kind of place in the code that sets or uses a member: `Module.dll!0x04000012`, or as the user typed it. */
+    usages: (target: string, skip = 0): QueryOf<'usages'> => ({ method: 'usages', target: target.trim(), skip }),
     exceptions: (skip: number): QueryOf<'exceptions'> => ({ method: 'exceptions', skip }),
     finalizer: (skip: number): QueryOf<'finalizer'> => ({ method: 'finalizer', skip }),
     handles: (skip: number): QueryOf<'handles'> => ({ method: 'handles', skip }),
@@ -463,6 +468,8 @@ export class ExploreSession {
                     { handle, target: query.target, skip: query.skip, top: PAGE, ...(query.name === '' ? {} : { name: query.name }) },
                     signal,
                 );
+            case 'usages':
+                return this.#client.usages({ handle, target: query.target, skip: query.skip, top: PAGE }, signal);
             case 'exceptions':
                 return this.#client.exceptions({ handle, skip: query.skip, top: PAGE }, signal);
             case 'finalizer':

@@ -29,6 +29,8 @@ import type {
     HeapQueryReport,
     HeapQueryResult,
     HeapQueryValue,
+    MemberUsage,
+    MemberUsageReport,
     ModuleReport,
     ObjectListReport,
     ObjectReport,
@@ -1534,7 +1536,7 @@ test.describe('the explorer', () => {
     }) => {
         const dump = corpusDump('imported-order-crash.net11.0');
         const [report] = await Promise.all([cliJson<AnalysisReport>('analyze', dump), analyze(page, dump)]);
-        const finding = report.findings.find((f) => f.problem === 'missing-value');
+        const finding = report.findings.find((f) => f.evidenceIds.some((id) => report.evidence[id]?.kind === 'value-comparison'));
         const compared = Object.values(report.evidence).find((e) => e.kind === 'value-comparison');
         const [trait, ...others] = compared?.traits ?? [];
         if (finding === undefined || compared === undefined || trait === undefined) {
@@ -1565,6 +1567,72 @@ test.describe('the explorer', () => {
         await expect(heap.locator('table.query-objects tbody tr')).toHaveCount(compared.countMissing);
         await expect(heap.locator('table.query-objects tbody')).toContainText(compared.used[0]?.address ?? '');
         await expectAccessible(page);
+
+        // A field of an object leads to the code that sets and uses it.
+        await heap.locator('table.query-objects tbody').getByRole('link').first().click();
+        await answered(page, 'Heap', 'object');
+        await heap.getByRole('table').getByRole('link', { name: 'Customer', exact: true }).click();
+        const usages = await answered(page, 'Code', 'usages');
+        await expect(usages.getByRole('heading', { level: 3 })).toHaveText('Order.Customer');
+        await expect(usages.getByRole('table', { name: 'Code that sets it' })).toBeVisible();
+    });
+
+    test('imported-order-crash.net11.0: the code that sets and uses the missing value, each place marked in its C#, as the command-line tool finds it', async ({
+        page,
+    }) => {
+        const dump = corpusDump('imported-order-crash.net11.0');
+        const contact = 'DumpMiner.CrashPrograms.dll!DumpMiner.CrashPrograms.OrderContacts.Order.Contact';
+        const [report, { members }] = await Promise.all([
+            cliJson<AnalysisReport>('analyze', dump),
+            cliJson<MemberUsageReport>('usages', dump, contact),
+            analyze(page, dump),
+        ]);
+        const evidence = Object.values(report.evidence).find((e) => e.kind === 'member-usage');
+        const finding = report.findings.find((f) => f.evidenceIds.some((id) => report.evidence[id]?.kind === 'member-usage'));
+        const [searched] = members ?? [];
+        if (finding === undefined || evidence === undefined || searched === undefined) {
+            throw new Error('The command-line tool finds no code that uses the value.');
+        }
+
+        const methods = (usage: MemberUsage) =>
+            [usage.sets, usage.creations, usage.uses].flatMap((list) => list?.items.map((place) => csharpMember(place.method)) ?? []);
+
+        // The finding: who leaves it null, and the way to the line that does.
+        await page
+            .getByRole('region', { name: 'Other findings' })
+            .getByRole('listitem')
+            .filter({ hasText: finding.message.text })
+            .getByRole('button')
+            .first()
+            .click();
+        const drawer = page.getByRole('dialog');
+        await expect(drawer.locator('table.usage').getByRole('rowheader').getByRole('link')).toHaveText(methods(evidence.usage));
+        await expectAccessible(page);
+        const creates = drawer.getByRole('table', { name: 'Code that creates an object and leaves it null' });
+        await creates.getByRole('link').first().click();
+        const code = await answered(page, 'Code', 'code');
+        await expect(code.getByText('The marked line is the place you opened.')).toBeVisible();
+        await expect(code.locator('pre.code mark.code-here')).toHaveText(/new Order/);
+        await expectAccessible(page);
+
+        // Any other field, by its name.
+        await code.getByRole('link', { name: 'Other code' }).click();
+        const asked = code.getByLabel('A field, a property or a method, as Namespace.Type.Member');
+        await asked.fill(`${contact}s`);
+        await asked.press('Enter');
+        const usages = await answered(page, 'Code', 'usages');
+        await expect(usages.getByText('has no field, property or method named Contacts')).toBeVisible();
+        const corrected = usages.getByLabel('Correct the name, or give another');
+        await corrected.fill(contact);
+        await corrected.press('Enter');
+        await expect(usages.locator('table.usage').getByRole('rowheader').getByRole('link')).toHaveText(methods(searched));
+        await expect(usages.getByText(`${count(searched.countReaders)} methods read it.`)).toBeVisible();
+        await expectReadsWell(page, 'the code that uses a value');
+        await usages.getByRole('table', { name: 'Code that uses it without a check for null' }).getByRole('link').first().click();
+        await answered(page, 'Code', 'code');
+        await expect(code.locator('pre.code mark.code-here')).toHaveText(/Contact/);
+        await page.keyboard.press(backKey);
+        await expect(usages.locator('table.usage')).toHaveCount(3);
     });
 
     test('requests-in-flight.net11.0: the web requests that were not answered, and how many of them have each value of a field', async ({ page }) => {

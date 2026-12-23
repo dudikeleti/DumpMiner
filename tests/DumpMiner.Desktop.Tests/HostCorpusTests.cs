@@ -114,6 +114,11 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         Assert.True(JsonElement.DeepEquals(cli.GetProperty("code"), code.GetProperty("code")));
         Assert.Equal("unknown-method", unknown.GetProperty("data").GetProperty("code").GetString());
 
+        JsonElement usages = await host.ResultAsync("usages", new { handle, target = "DumpMiner.Corpus.Scenarios.Banking.Account.Name", skip = 0, top = 1 });
+        JsonElement cliUsages = await RunCliAsync(["usages", dump, "DumpMiner.Corpus.Scenarios.Banking.Account.Name", "--top", "1", "--json", "--offline"]);
+        Assert.True(JsonElement.DeepEquals(cliUsages.GetProperty("members"), usages.GetProperty("members")));
+        Assert.Equal(1, usages.GetProperty("members")[0].GetProperty("sets").GetProperty("total").GetInt32());
+
         int thread = (await host.ResultAsync("locks", new { handle })).GetProperty("locks").GetProperty("items")[0].GetProperty("owner").GetProperty("managedThreadId").GetInt32();
         JsonElement stack = await host.ResultAsync("stack", new { handle, thread });
         JsonElement cliStack = await RunCliAsync(["stack", dump, "--thread", thread.ToString(CultureInfo.InvariantCulture), "--json", "--offline"]);

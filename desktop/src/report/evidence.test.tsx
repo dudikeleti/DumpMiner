@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AnalysisReport, Finding } from '../host/protocol';
 import golden from '../../../tests/golden/1.3/analysis-report.json';
+import goldenUsages from '../../../tests/golden/1.3/member-usage-report.json';
 import { setExpert } from '../app/expert';
 import { BrokenIL, EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
 import { textOf } from '../testing/text';
@@ -229,6 +230,63 @@ describe('how an object compares with the others of its type', () => {
             'The code used Account 0x7f1000.The one that the code used has a value in the dump, so the program set one after the exception was thrown.',
         );
         expect(textWith({ traits: [], noTraits: 'elements', compared: 'elements', query: null })).toBe('The elements are those of Account 0x7f1000.');
+    });
+});
+
+describe('the code that sets and uses the value that was missing', () => {
+    type Usage = Extract<Evidence, { kind: 'member-usage' }>['usage'];
+    afterEach(() => setExpert(false));
+
+    const [golden] = goldenUsages.members as [Usage];
+    const markupWith = (change: Partial<Usage> = {}): string =>
+        renderToStaticMarkup(
+            <EvidenceBody evidence={{ kind: 'member-usage', title: 'Code that sets and uses Shop.Account.Owner', usage: { ...golden, ...change } }} />,
+        );
+    const textWith = (change: Partial<Usage> = {}): string => textOf(markupWith(change));
+
+    it('lists what each method stores, what it creates without a value, and what it needs the value for, then what was not searched', () => {
+        expect(textWith()).toBe(
+            'Neither the dump nor this machine has the code of Shop.Plugins.dll, so it was not searched, and there can be more places than these.' +
+                'Code that sets it: 2 placesMethodStores' +
+                'Ledger.Release Ledger.cs:88null' +
+                'Account.Account Account.cs:14owner, its parameter' +
+                'Code that creates an object and leaves it null: 1 placeMethodCreates' +
+                'Import.Read Shop.Import.dllAccount, on some ways through the method' +
+                'Code that uses it without a check for null in the same method: 2 of 14 placesMethodUses' +
+                'Mail.Greet Mail.cs:23account.Owner, for Customer.Name' +
+                'Mail.Remind Mail.cs:31accounts["acting owner"].Owner, which it passes to Mail.Send' +
+                'Not searched for a use without a check, as it has no code to read or too many ways through it: Rules.Evaluate.' +
+                'This is the code of the 6 modules that the dump or this machine has. ' +
+                'Reflection, serializers and native code can set the field too, and a caller may have checked it.' +
+                'List every place',
+        );
+    });
+
+    it('leads to every place only when it lists a part, and says nothing of what there is none of', () => {
+        const none = { total: 0, skip: 0, truncated: false, items: [] };
+        const text = textWith({ sets: { ...none, countClearing: 0 }, creations: none, uses: none, notFollowed: [], modulesNotRead: [], countModules: 1 });
+        expect(text).toBe(
+            'No code was found that sets it.' +
+                'No code was found that uses it without a check for null in the same method.' +
+                'This is the code of the module that the dump or this machine has. ' +
+                'Reflection, serializers and native code can set the field too, and a caller may have checked it.',
+        );
+    });
+
+    it('says what a method stores that names no expression, and that a struct needs no check', () => {
+        const sets = (expression: string | null) =>
+            golden.sets && { ...golden.sets, total: 1, items: golden.sets.items.slice(0, 1).map((set) => ({ ...set, clears: false, expression })) };
+        expect(textWith({ sets: sets('…') })).toContain('Ledger.Release Ledger.cs:88a computed value');
+        expect(textWith({ sets: sets(null) })).toContain('Ledger.cs:88whatever a method stores that it passes the field’s address to');
+        expect(textWith({ missing: 'zero' })).toContain('Ledger.Release Ledger.cs:880Account.Account');
+        expect(textWith({ uses: null, type: 'System.DateTime' })).toContain('A DateTime is never null, so no code has to check it.');
+        expect(textWith({ kind: 'method', sets: null, creations: null })).toContain('native code can set the value too');
+    });
+
+    it('adds the IL offset of each place in the expert view', () => {
+        setExpert(true);
+        expect(textWith()).toContain('Shop.Ledger.Release /src/Shop/Ledger.cs:88 · IL_0009');
+        expect(textWith()).toContain('Shop.Import.Read Shop.Import.dll · IL_001a');
     });
 });
 
