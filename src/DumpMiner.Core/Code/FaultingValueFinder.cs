@@ -475,9 +475,9 @@ internal sealed class FaultingValueFinder
         {
             Found = first;
         }
-        else if (WithoutCopies([.. distinct.Where(static c => c.Origin == Agreement.Fits)]) is [{ Shape: Agreement.Agrees } fits])
+        else if (WithoutCopies([.. distinct.Where(static c => c.Shape == Agreement.Agrees)]) is [{ Origin: Agreement.Fits } fits])
         {
-            // The instruction got its value from as far into an object as this one is, and nothing says so of the others.
+            // Only this one is needed as the instruction needed it, and is as far into an object as where that got its value.
             Found = fits;
         }
     }

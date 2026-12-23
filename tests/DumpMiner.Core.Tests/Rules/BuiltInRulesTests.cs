@@ -30,7 +30,7 @@ public sealed partial class BuiltInRulesTests
             AssertPromisedMarkdown(rule.Id, "What to do", rule.WhatToDo);
             AssertPromisedMarkdown(rule.Id, "When it can be wrong", rule.WhenItCanBeWrong);
         });
-        Assert.StartsWith("Open the exception's stack and look at the innermost frames of your own code. For a `NullReferenceException`,", catalog.Rules[0].WhatToDo, StringComparison.Ordinal);
+        Assert.StartsWith("Open the exception's stack and look at the innermost frames of your own code. When the finding names what was null or zero,", catalog.Rules[0].WhatToDo, StringComparison.Ordinal);
     }
 
     [Fact]

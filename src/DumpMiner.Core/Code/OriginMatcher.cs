@@ -317,7 +317,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return value.Kind != NativeValueKind.Loaded || (at == field && value.Base?.Now is { } now && expressions.TypeAt(now) is { } type && ExpressionReader.Declares(type, at.Field) == false) ? Agreement.Contradicts
-            : expressions.OffsetOf(place, at) is { } start ? Loaded(place.With(at.Target!), offset + start + ObjectHeader, value, depth, ofObject: at == field)
+            : expressions.OffsetOf(place, at) is { } start ? Loaded(place.With(at.Target!), offset + start + ObjectHeader, value, depth, at == field ? LoadBase.Object : LoadBase.Inside)
             : Agreement.Unknown;
     }
 
@@ -392,8 +392,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     }
 
     // Whether a value was loaded from a distance into the object or struct that an expression reads.
-    private Agreement Loaded(CodePlace holder, long offset, NativeValue value, int depth, bool ofObject = false)
+    private Agreement Loaded(CodePlace holder, long offset, NativeValue value, int depth, LoadBase from = LoadBase.Any)
     {
+        bool ofObject = from == LoadBase.Object;
         if (value.Base is not { } start || value.Index is not null)
         {
             return value.Base is null ? Agreement.Unknown : Agreement.Contradicts;
@@ -410,7 +411,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         return ofObject && IsComputed(start) ? Agreement.Contradicts
             : distance == offset ? Holder(holder, start, depth)
-            : ofObject || IsDefinite(start) ? Agreement.Contradicts
+            : ofObject || IsDefinite(start) || (from == LoadBase.Inside && distance > offset) ? Agreement.Contradicts
             : Agreement.Unknown;
 
         static bool IsDefinite(NativeValue from) => from.Kind == NativeValueKind.Choice ? from.Choices.All(IsDefinite) : from.Kind is not (NativeValueKind.Computed or NativeValueKind.Unknown);
@@ -461,6 +462,19 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return any ? best : Agreement.Unknown;
+    }
+
+    // What the pointer is that the code loads through, when that is known of the expression.
+    private enum LoadBase
+    {
+        // It can be anything.
+        Any,
+
+        // The object that holds what is loaded.
+        Object,
+
+        // The object, or the struct inside it that holds what is loaded: never before the object.
+        Inside,
     }
 
     // An expression and a value, by identity: their contents can be as large as the method.

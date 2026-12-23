@@ -108,6 +108,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `clinic-records` | none (control case); held out: queries over visits with random values, composite keys, nested structs and generic base types, which measure heap queries and were not used to develop them | live |
 | `requests-in-flight` | none (control case); a minimal API on Kestrel with 26 requests it has not answered, over HTTP/1.1 and HTTP/2, among them three whose clients are gone, three that stream and two whose bodies come slowly, beside connections that wait for another request and requests whose headers came in half | live |
 | `crash-programs-debug`, `crash-programs-release`, `crash-programs-optimized`, `crash-programs-hot` | on demand: 51 small [crash programs](#crash-programs) in one process, each on a thread of its own, held where it threw; the labels say what was null or zero in each | live |
+| `crash-shapes-debug`, `crash-shapes-release`, `crash-shapes-optimized`, `crash-shapes-hot` | on demand: 190 single statements that crash, in one process like the crash programs, with the same labels | live |
 | `crashed-<build>-<program>` | on demand: one crash program in a process that its exception ends, compiled as `<build>` says: `debug`, `release` or `optimized` | crash dump written by the runtime |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 | `large-cache` | on demand: a least-recently-used cache that never evicts, an index and a linked list over the same items, in a heap of 10 GB or more | live |
@@ -169,8 +170,10 @@ the `thread` it crashed on, `exceptionType`, `method`, `inlinedInto` (the method
 that runs the statement when the runtime inlined `method`, else null), `value`
 (`null`, `zero`, or `none` for a trap) and `sources`, each with its `kind`
 (`field`, `static`, `element`, `argument`, `local`, `captured`, `return` or
-`cast`), `name`, the `method` of an argument or a local variable, `key`, and
-`orAs`: other correct names of the same place.
+`cast`), `name`, the `method` of an argument or a local variable, `key`,
+`orAs`: other correct names of the same place, and `readBy`: the getters that only
+read a field, which are true names of it but less exact. A value that was computed
+and that no place held has its `expression` instead.
 
 15 programs are held out, in the folder `HeldOut`: they measure what is built on
 the others, and no output of an analysis on their dumps is looked at before that.
@@ -184,10 +187,17 @@ Each scenario runs all the programs, compiled in one way:
 | `crash-programs-optimized` | release build | optimized at once (`DOTNET_TieredCompilation=0`) |
 | `crash-programs-hot` | release build | optimized again with the profile of 1,200 runs of each repaired program |
 
+The scenarios `crash-shapes-debug`, `crash-shapes-release`, `crash-shapes-optimized`
+and `crash-shapes-hot`, compiled in the same ways, hold 190 single
+[statements](DumpMiner.CrashPrograms/Shapes) that crash, 7 of them traps: ways to
+write an access, a call, a division, a loop or an `await`, rather than programs.
+Their labels are checked against the runtime in the same tests.
+
 An exception filter that never answers holds each exception before anything
 catches it, so that one dump of about 150 MB shows every program as its own crash
 dump would. `crashed-<build>-<program>` makes that crash dump, to check that the
-two agree.
+two agree. CI generates these scenarios on each OS in a job of their own, and fails
+when the analysis names a value that was not null or zero, or too few that were.
 
 ```shell
 dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build -- generate --out artifacts/crashes --scenario crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot
