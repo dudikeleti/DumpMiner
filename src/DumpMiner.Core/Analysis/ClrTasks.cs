@@ -247,8 +247,27 @@ internal static partial class ClrTasks
             return false;
         }
 
-        byte[] bytes = new byte[Math.Max(0, type.StaticSize - (2 * reader.PointerSize))];
+        byte[] bytes = new byte[Math.Max(0, Math.Min(type.StaticSize - (2 * reader.PointerSize), Room(machine.Type, field)))];
         return reader.Read(field.GetAddress(machine.Address, machine.Interior), bytes) == bytes.Length && bytes.AsSpan().ContainsAnyExcept((byte)0);
+    }
+
+    /// <summary>
+    /// How many bytes a field has at most: up to the next field, or to the end of the type's fields. A generic struct can
+    /// take fewer than its type here says: the data access library of .NET 10 for Windows gives no type for one over a
+    /// primitive type, and the generic definition, which then stands for it, has the size it has over a reference type.
+    /// </summary>
+    internal static int Room(ClrType type, ClrInstanceField field)
+    {
+        int end = type.StaticSize - (2 * type.Heap.Runtime.DataTarget.DataReader.PointerSize);
+        foreach (ClrInstanceField other in type.Fields)
+        {
+            if (other.Offset > field.Offset && other.Offset < end)
+            {
+                end = other.Offset;
+            }
+        }
+
+        return end - field.Offset;
     }
 
     private static Awaiter? AwaiterIn(StateMachine machine, ClrInstanceField field)
