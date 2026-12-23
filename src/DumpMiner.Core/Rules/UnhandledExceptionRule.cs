@@ -36,7 +36,7 @@ internal sealed class UnhandledExceptionRule : IRule
             + "confidence. When the dump records no crash, as on macOS and in the crash dumps the runtime writes on "
             + "Windows, a thread stopped at the throw of its exception is reported with medium confidence.",
         MessageFormat = Ended,
-        OtherMessageFormats = [WrittenFor, StoppedAtThrow, .. new[] { Ended, WrittenFor, StoppedAtThrow }.Select(RuleSupport.WithValue)],
+        OtherMessageFormats = [WrittenFor, StoppedAtThrow, .. RuleSupport.EachWithMissing(Ended, WrittenFor, StoppedAtThrow)],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -237,7 +237,7 @@ internal sealed class UnhandledExceptionRule : IRule
         }
 
         CompositeFormat format = confidence == Confidence.High ? Ended : crashId is null ? StoppedAtThrow : WrittenFor;
-        MessageArgument[]? value = RuleSupport.ValueArguments(exception.Exception, exceptionId);
+        FaultingValue? value = exception.Exception.FaultingValue;
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Critical,
@@ -247,11 +247,11 @@ internal sealed class UnhandledExceptionRule : IRule
                 new MessageArgument { Text = RuleSupport.Id(thread), EvidenceId = crashId ?? stackId ?? exceptionId },
                 new MessageArgument { Text = exception.Exception.Type, EvidenceId = exceptionId },
                 new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
-                .. value ?? [],
+                .. RuleSupport.MissingArgument(value, exceptionId),
             ],
             subjects: subjects,
             evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>()],
-            messageFormat: value is null ? format : RuleSupport.WithValue(format),
+            messageFormat: RuleSupport.WithMissing(format, value),
             doubt: confidence == Confidence.High ? null
                 // The sentence already says that no handler had run.
                 : crashId is null ? "The dump does not record a crash, so a handler may still have caught the exception."

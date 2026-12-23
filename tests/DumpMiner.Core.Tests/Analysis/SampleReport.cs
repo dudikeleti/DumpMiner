@@ -242,12 +242,8 @@ internal static class SampleReport
             Message = new FindingMessage
             {
                 Text = text,
-                Template = "Thread {0} was throwing {1}: {2} was {3}.",
-                Arguments =
-                [
-                    new() { Text = "4", EvidenceId = "E6" }, new() { Text = "System.InvalidOperationException", EvidenceId = "E6" },
-                    new() { Text = expression, EvidenceId = "E6" }, new() { Text = "null", EvidenceId = "E6" },
-                ],
+                Template = "Thread {0} was throwing {1}: {2} was null.",
+                Arguments = [new() { Text = "4", EvidenceId = "E6" }, new() { Text = "System.InvalidOperationException", EvidenceId = "E6" }, new() { Text = expression, EvidenceId = "E6" }],
             },
             Subjects = [Subject.Thread(4)],
             EvidenceIds = ["E6"],

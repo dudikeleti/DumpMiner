@@ -34,17 +34,23 @@ internal static class RuleSupport
     public static List<string> AddStacksOf(this RuleContext context, IEnumerable<ClrThread> threads) =>
         [.. threads.Select(context.AddStackOf).OfType<string>().Distinct(StringComparer.Ordinal)];
 
-    /// <summary>A message template that goes on to say what was null or zero, with two more arguments: what <see cref="ValueArguments"/> gives.</summary>
-    public static CompositeFormat WithValue(CompositeFormat format)
-    {
-        int next = format.MinimumArgumentCount;
-        return CompositeFormat.Parse(string.Create(CultureInfo.InvariantCulture, $"{format.Format.TrimEnd('.')}: {{{next}}} was {{{next + 1}}}."));
-    }
+    /// <summary>
+    /// The message template, going on to say what was null or zero when <paramref name="value"/> is known. It then takes one
+    /// argument more, last, which <see cref="MissingArgument"/> gives.
+    /// </summary>
+    public static CompositeFormat WithMissing(CompositeFormat format, FaultingValue? value) => value is null ? format : WithMissing(format, value.Missing);
 
-    /// <summary>The expression that was null or zero where an exception was thrown, and which of the two; null when the dump does not show it.</summary>
-    public static MessageArgument[]? ValueArguments(ExceptionDetail exception, string evidenceId) => exception.FaultingValue is { } value
-        ? [new MessageArgument { Text = value.Expression, EvidenceId = evidenceId }, new MessageArgument { Text = value.Missing == MissingValue.Zero ? "zero" : "null", EvidenceId = evidenceId }]
-        : null;
+    /// <summary>Every template that <see cref="WithMissing(CompositeFormat, FaultingValue?)"/> can make of these.</summary>
+    public static IEnumerable<CompositeFormat> EachWithMissing(params IEnumerable<CompositeFormat> formats) =>
+        formats.SelectMany(static f => new[] { WithMissing(f, MissingValue.Null), WithMissing(f, MissingValue.Zero) });
+
+    /// <summary>The expression that was null or zero, for the last argument of its template; empty when it is not known.</summary>
+    public static MessageArgument[] MissingArgument(FaultingValue? value, string evidenceId) =>
+        value is null ? [] : [new MessageArgument { Text = value.Expression, EvidenceId = evidenceId }];
+
+    private static CompositeFormat WithMissing(CompositeFormat format, MissingValue missing) => CompositeFormat.Parse(string.Create(
+        CultureInfo.InvariantCulture,
+        $"{format.Format.TrimEnd('.')}: {{{format.MinimumArgumentCount}}} was {(missing == MissingValue.Zero ? "zero" : "null")}."));
 
     /// <summary>
     /// The frame that threw: the first managed frame outside the core library, so that a throw helper such as
