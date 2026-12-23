@@ -3,6 +3,8 @@
 
 using System.Net;
 using System.Net.Sockets;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using DumpMiner.Engine;
 using DumpMiner.Reproduce;
 
@@ -135,6 +137,29 @@ public sealed class SandboxTests : IDisposable
             CancellationToken.None);
         Assert.True(curlExit != 0, curlOutput);
         Assert.False(listener.Pending());
+    }
+
+    [Fact]
+    public void Runs_at_the_same_time_each_read_the_folder_they_share_and_leave_no_entry_in_its_access_list()
+    {
+        if (!OperatingSystem.IsWindows() || Unavailable() is not { } sandbox)
+        {
+            return;
+        }
+
+        const int Runs = 32;
+        DirectoryInfo build = Directory.CreateDirectory(Path.Combine(_root.FullName, "build"));
+        string library = Touch(Path.Combine(build.FullName, "Shop.dll"));
+        string[] read = new string[Runs];
+
+        Parallel.For(0, Runs, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
+        {
+            string work = Directory.CreateDirectory(Path.Combine(_root.FullName, $"work{i}")).FullName;
+            read[i] = Check(sandbox, work, library, "read", "type", library);
+        });
+
+        Assert.All(read, static r => Assert.Equal("read yes", r));
+        Assert.Empty(build.GetAccessControl().GetAccessRules(includeExplicit: true, includeInherited: false, typeof(SecurityIdentifier)));
     }
 
     // Runs one command of cmd.exe in the sandbox, which may read the folder of the library: whether it succeeded. The
