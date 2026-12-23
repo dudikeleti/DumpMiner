@@ -127,6 +127,10 @@ public static class MarkdownReportWriter
                 {
                     string header = string.Create(Invariant, $"{detail.Type}: {detail.Message ?? "(no message)"} (HRESULT 0x{detail.HResult:x8})");
                     WriteStack(detail.Frames, detail.FrameCount, detail.FrameCountIsLowerBound, detail == exception.Exception ? header : $"Inner: {header}", writer);
+                    if (detail.FaultingValue is { } missing)
+                    {
+                        FaultingValueText.Write(missing, writer);
+                    }
                 }
 
                 break;

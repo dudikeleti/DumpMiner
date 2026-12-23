@@ -152,6 +152,12 @@ public sealed record ExceptionDetail
     /// <summary>True when reading stopped at 4096 frames: the stack is deeper than <see cref="FrameCount"/>.</summary>
     public required bool FrameCountIsLowerBound { get; init; }
 
+    /// <summary>
+    /// The value that was null or zero where the exception was thrown, and where it came from; null when the exception is
+    /// not about one, or the dump does not show which it was.
+    /// </summary>
+    public FaultingValue? FaultingValue { get; init; }
+
     /// <summary>The inner exception; null when there is none. A chain is cut after 8 inner exceptions.</summary>
     public ExceptionDetail? InnerException { get; init; }
 }

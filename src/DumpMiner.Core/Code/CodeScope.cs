@@ -44,6 +44,9 @@ internal sealed class CodeScope
     /// <summary>How many calls lead to it from the frame of the stack.</summary>
     public int Depth { get; }
 
+    /// <summary>Whether it is a run of the method, or a run of the method leads to it.</summary>
+    public bool IsIn(ILMethod method) => ReferenceEquals(Flow.Method, method) || Caller?.IsIn(method) == true;
+
     /// <summary>What the caller passes as an argument, counting <c>this</c>; null in a frame of the stack and for a new object.</summary>
     public CodePlace? Passed(int argument) => argument < _arguments.Length ? _arguments[argument] : null;
 }

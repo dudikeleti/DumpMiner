@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
@@ -33,6 +34,7 @@ internal sealed class AnalysisState : IDisposable
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
     private readonly HeapMeasurements? _shared;
     private SourceLines? _sources;
+    private FaultingValues? _faultingValues;
 
     public AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
         : this(dump, runtime, synchronizationContexts: null, cancellationToken)
@@ -130,18 +132,26 @@ internal sealed class AnalysisState : IDisposable
             return null;
         }
 
-        ExceptionDetail detail = ClrMapping.Exception(exception, Session?.Dac);
+        ExceptionDetail detail = Describe(exception, thread);
         ThreadRef threadRef = ClrMapping.Thread(thread);
         evidence = new ExceptionEvidence
         {
             Title = string.Create(CultureInfo.InvariantCulture, $"{detail.Type} on thread {threadRef.ManagedThreadId}"),
             Thread = threadRef,
             Exception = detail,
-            CaughtBy = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, _sources ??= new SourceLines(session)) : null,
+            CaughtBy = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, Sources(session)) : null,
         };
         _exceptions.Add(thread.Address, evidence);
         return evidence;
     }
+
+    /// <summary>An exception as evidence shows it, with what was null or zero where it was thrown.</summary>
+    /// <param name="exception">The exception.</param>
+    /// <param name="thread">The thread that is throwing it; null when none is.</param>
+    public ExceptionDetail Describe(ClrException exception, ClrThread? thread) =>
+        ClrMapping.Exception(exception, Session?.Dac, Session is { } session ? e => (_faultingValues ??= new FaultingValues(session, Runtime, Sources(session))).Of(e, thread) : null);
+
+    private SourceLines Sources(DumpSession session) => _sources ??= new SourceLines(session);
 
     public HeapGraph Heap { get => _heap.Value; internal init => _heap = new(value); }
 

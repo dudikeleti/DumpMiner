@@ -165,16 +165,21 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
             found.Add(new ValueSource { Kind = ValueSourceKind.Argument, Name = name, Method = MethodName(place.Scope) });
         }
 
-        return written is not [null] ? Written(place, native) is { } chosen ? (chosen, frame, native) : null
-            : passed is not { } given ? null
-            : (given.Place, given.Frame, given.Native);
+        if (written is [null])
+        {
+            return passed is { } given ? (given.Place, given.Frame, given.Native) : null;
+        }
+
+        bool cameWithValue = passed is { } came && expressions.Read(came.Place).IsMissing(memory, zero) == false;
+        return Written(place, native, cameWithValue) is { } chosen ? (chosen, frame, native) : null;
     }
 
-    // What wrote the variable last, on a way that the method can have taken with the variable missing.
-    private CodePlace? Written(CodePlace variable, NativeValue? native)
+    // What wrote the variable last, on a way that the method can have taken with the variable missing. An argument can also
+    // be what the caller passed, unless that was a value.
+    private CodePlace? Written(CodePlace variable, NativeValue? native, bool cameWithValue = false)
     {
         IReadOnlyList<CodePlace?> written = ExpressionReader.Sources(variable, (tested, set) => (set && ILExpression.Same(tested, variable.Expression)) || IsImpossible(variable.With(tested), set));
-        return Pick([.. written.Where(v => v is not { } value || value.Expression.At < 0 || !IsRuledOut(value, value.Expression.At, -1))], native);
+        return Pick([.. written.Where(v => v is not { } value ? !cameWithValue : value.Expression.At < 0 || !IsRuledOut(value, value.Expression.At, -1))], native);
     }
 
     // Whether the method went another way than the one a value came by, or found on that way that the value was not missing.
@@ -359,10 +364,12 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
         }
 
         List<CodePlace> possible = [.. places.OfType<CodePlace>()];
-        if (native is not null)
+        if (native?.WhenMissing() is { } came)
         {
-            possible = [.. possible.Where(p => origins.Match(p, native) != Agreement.Contradicts)];
-            if (possible.Where(p => origins.Match(p, native) == Agreement.Agrees).ToList() is [var agrees])
+            possible = [.. possible.Where(p => origins.Match(p, came) != Agreement.Contradicts)];
+
+            // When the instruction can have got the value in several ways too, each place agrees with its own.
+            if (came.Kind != NativeValueKind.Choice && possible.Where(p => origins.Match(p, came) == Agreement.Agrees).ToList() is [var agrees])
             {
                 return agrees;
             }

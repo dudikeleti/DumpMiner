@@ -458,6 +458,17 @@ internal sealed class GroundingContext : IGrounding
             node["frames"] = Frames(exception.Frames);
             node["frameCount"] = exception.FrameCount;
             node["frameCountIsLowerBound"] = exception.FrameCountIsLowerBound;
+            if (exception.FaultingValue is { } value)
+            {
+                JsonObject missing = Node(value);
+                if (value.Source is { } source)
+                {
+                    missing["source"] = new JsonObject { ["file"] = Redaction.FileNameOf(source.File), ["line"] = source.Line };
+                }
+
+                node["faultingValue"] = missing;
+            }
+
             if (exception.InnerException is { } inner)
             {
                 node["innerException"] = Exception(inner);

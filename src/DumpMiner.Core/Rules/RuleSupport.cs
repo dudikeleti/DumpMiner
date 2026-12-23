@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -32,6 +33,18 @@ internal static class RuleSupport
     /// <summary>Adds the stack groups of threads, each once, in the order of the threads.</summary>
     public static List<string> AddStacksOf(this RuleContext context, IEnumerable<ClrThread> threads) =>
         [.. threads.Select(context.AddStackOf).OfType<string>().Distinct(StringComparer.Ordinal)];
+
+    /// <summary>A message template that goes on to say what was null or zero, with two more arguments: what <see cref="ValueArguments"/> gives.</summary>
+    public static CompositeFormat WithValue(CompositeFormat format)
+    {
+        int next = format.MinimumArgumentCount;
+        return CompositeFormat.Parse(string.Create(CultureInfo.InvariantCulture, $"{format.Format.TrimEnd('.')}: {{{next}}} was {{{next + 1}}}."));
+    }
+
+    /// <summary>The expression that was null or zero where an exception was thrown, and which of the two; null when the dump does not show it.</summary>
+    public static MessageArgument[]? ValueArguments(ExceptionDetail exception, string evidenceId) => exception.FaultingValue is { } value
+        ? [new MessageArgument { Text = value.Expression, EvidenceId = evidenceId }, new MessageArgument { Text = value.Missing == MissingValue.Zero ? "zero" : "null", EvidenceId = evidenceId }]
+        : null;
 
     /// <summary>
     /// The frame that threw: the first managed frame outside the core library, so that a throw helper such as

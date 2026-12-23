@@ -132,6 +132,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private readonly SymbolStoreFileLocator _files;
     private readonly ulong _runtimeBase;
     private readonly ModuleInfo[] _modules;
+    private readonly IReadOnlySet<ulong> _flat;
     private readonly Dictionary<ulong, ImageFile?> _images = [];
     private readonly List<ulong> _unreadable = [];
     private GCHandle _self;
@@ -140,12 +141,13 @@ internal sealed unsafe class DacProcess : IDisposable
     private nint _library;
     private nint _process;
 
-    private DacProcess(IDataReader reader, ModuleInfo[] images, SymbolStoreFileLocator files, ulong runtimeBase)
+    private DacProcess(IDataReader reader, ModuleInfo[] images, IReadOnlySet<ulong> flat, SymbolStoreFileLocator files, ulong runtimeBase)
     {
         _reader = reader;
         _files = files;
         _runtimeBase = runtimeBase;
         _modules = images;
+        _flat = flat;
         _self = GCHandle.Alloc(this);
         _target = Instance(TargetMethods);
         _locator = Instance(LocatorMethods);
@@ -157,12 +159,13 @@ internal sealed unsafe class DacProcess : IDisposable
     /// </summary>
     /// <param name="reader">The dump.</param>
     /// <param name="images">The images whose files stand in for the memory the dump lacks: <see cref="DumpModules.Images"/>.</param>
+    /// <param name="flat">Which of the images are laid out as their files are: <see cref="DumpModules.FlatImages"/>.</param>
     /// <param name="files">Finds those files.</param>
     /// <param name="dacPath">The library.</param>
     /// <param name="runtimeBase">Where the runtime module is loaded in the dumped process.</param>
     /// <param name="verifySignature">Whether a Windows library must be signed by Microsoft, as ClrMD checks it.</param>
     /// <param name="failure">Why it could not be made; null when it was.</param>
-    public static DacProcess? TryCreate(IDataReader reader, ModuleInfo[] images, SymbolStoreFileLocator files, string dacPath, ulong runtimeBase, bool verifySignature, out string? failure)
+    public static DacProcess? TryCreate(IDataReader reader, ModuleInfo[] images, IReadOnlySet<ulong> flat, SymbolStoreFileLocator files, string dacPath, ulong runtimeBase, bool verifySignature, out string? failure)
     {
         if (reader.PointerSize != 8 || !Environment.Is64BitProcess)
         {
@@ -170,7 +173,7 @@ internal sealed unsafe class DacProcess : IDisposable
             return null;
         }
 
-        var lookup = new DacProcess(reader, images, files, runtimeBase);
+        var lookup = new DacProcess(reader, images, flat, files, runtimeBase);
         try
         {
             lookup.Open(dacPath, verifySignature);
@@ -1523,7 +1526,7 @@ internal sealed unsafe class DacProcess : IDisposable
         {
             image = module.Kind == ModuleKind.Elf
                 ? _files.FindElfImage(module.FileName, module.BuildId) is { } elf ? ElfImage.Open(elf.Path) : null
-                : _files.FindPEImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize, checkProperties: true) is { } path ? PEImage.Open(path) : null;
+                : _files.FindPEImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize, checkProperties: true) is { } path ? PEImage.Open(path, _flat.Contains(module.ImageBase)) : null;
             _images[module.ImageBase] = image;
         }
 
@@ -1549,10 +1552,11 @@ internal sealed unsafe class DacProcess : IDisposable
         public void Dispose() => Handle.Dispose();
     }
 
-    // A PE file read as the loader lays it out: the headers at the start, each section at its relative address.
-    private sealed class PEImage(SafeFileHandle file, PEHeaders headers) : ImageFile(file)
+    // A PE file read as the loader lays it out, the headers at the start and each section at its relative address, or for a
+    // flat image as the file is.
+    private sealed class PEImage(SafeFileHandle file, PEHeaders headers, bool flat) : ImageFile(file)
     {
-        public static PEImage? Open(string path)
+        public static PEImage? Open(string path, bool flat)
         {
             PEHeaders headers;
             try
@@ -1565,11 +1569,16 @@ internal sealed unsafe class DacProcess : IDisposable
                 return null;
             }
 
-            return new PEImage(File.OpenHandle(path), headers);
+            return new PEImage(File.OpenHandle(path), headers, flat);
         }
 
         public override int Read(int rva, Span<byte> buffer)
         {
+            if (flat)
+            {
+                return RandomAccess.Read(Handle, buffer, rva);
+            }
+
             if (headers.PEHeader is { } pe && rva < pe.SizeOfHeaders)
             {
                 return RandomAccess.Read(Handle, buffer[..Math.Min(buffer.Length, pe.SizeOfHeaders - rva)], rva);

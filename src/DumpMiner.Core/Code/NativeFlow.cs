@@ -36,6 +36,9 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     private const int Rdi = 7;
     private const int MaxDepth = 24;
 
+    // Code that gets a value from more places than this tells nothing about where it came from.
+    private const int MaxChoices = 32;
+
     // A method's own part of the stack is smaller; an address further from the stack pointer is something else.
     private const ulong MaxFrameBytes = 1 << 20;
 
@@ -226,15 +229,23 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
             values.Add(new NativeValue { Kind = NativeValueKind.Passed, Register = place.IsRegister ? place.Register : null });
         }
 
-        NativeValue value = values switch
-        {
-            [] => NativeValue.Unknown,
-            [var only] => only,
-            _ => new NativeValue { Kind = NativeValueKind.Choice, Choices = [.. values] },
-        };
+        NativeValue value = Either(values);
         value = value with { Now = now ?? value.Now };
         _resolved[(place, index)] = value;
         return value;
+    }
+
+    // One of several values, each once: a choice among choices is one among all of theirs.
+    private static NativeValue Either(IEnumerable<NativeValue> values)
+    {
+        List<NativeValue> distinct = [.. values.SelectMany(static v => v.Kind == NativeValueKind.Choice ? v.Choices : (IEnumerable<NativeValue>)[v])
+            .DistinctBy(static v => (v.Kind, v.At, v.Register, v.Displacement, Fixed: v.Kind == NativeValueKind.Constant ? v.Now : null))];
+        return distinct switch
+        {
+            [var only] => only,
+            [_, .. { Count: < MaxChoices }] => new NativeValue { Kind = NativeValueKind.Choice, Choices = [.. distinct] },
+            _ => NativeValue.Unknown,
+        };
     }
 
     // What the dump shows a place held where the instruction at a position started, when nothing wrote it from there on.
@@ -360,9 +371,9 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
                 return new NativeValue { Kind = NativeValueKind.Constant, Now = 0 };
             case Mnemonic.Add or Mnemonic.Sub when IsImmediate(instruction.Op1Kind):
                 long added = (long)instruction.GetImmediate(1);
-                return Sum(Resolve(place, index, depth), null, 1, instruction.Mnemonic == Mnemonic.Add ? added : -added);
+                return Sum(Resolve(place, index, depth), null, 1, instruction.Mnemonic == Mnemonic.Add ? added : -added, index);
             case >= Mnemonic.Cmova and <= Mnemonic.Cmovs:
-                return new NativeValue { Kind = NativeValueKind.Choice, Choices = [Resolve(place, index, depth), Source(instruction, 1, index, depth)] };
+                return Either([Resolve(place, index, depth), Source(instruction, 1, index, depth)]);
             default:
                 return NativeValue.Unknown;
         }
@@ -413,11 +424,12 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         NativeValue? offset = NativeCode.Number(instruction.MemoryIndex) is { } second ? Resolve(new Place(second, 0, sizeof(ulong)), index, depth) : null;
         return start is null && offset is null
             ? new NativeValue { Kind = NativeValueKind.Constant, Displacement = (long)instruction.MemoryDisplacement64, Now = instruction.MemoryDisplacement64 }
-            : Sum(start, offset, instruction.MemoryIndexScale, (long)instruction.MemoryDisplacement64);
+            : Sum(start, offset, instruction.MemoryIndexScale, (long)instruction.MemoryDisplacement64, index);
     }
 
-    private static NativeValue Sum(NativeValue? start, NativeValue? offset, int scale, long displacement) => new()
+    private static NativeValue Sum(NativeValue? start, NativeValue? offset, int scale, long displacement, int at) => new()
     {
+        At = at,
         Kind = NativeValueKind.Computed,
         Base = start,
         Index = offset,
@@ -530,4 +542,22 @@ internal sealed record NativeValue
     public int At { get; init; } = -1;
 
     public ImmutableArray<NativeValue> Choices { get; init; } = [];
+
+    /// <summary>The value, known to have been null or zero: without the ways that the registers show to have given another.</summary>
+    public NativeValue WhenMissing()
+    {
+        if (Kind != NativeValueKind.Choice)
+        {
+            return this;
+        }
+
+        // What memory holds can have been written since.
+        ImmutableArray<NativeValue> left = Choices.RemoveAll(static c => c is { Kind: NativeValueKind.Passed or NativeValueKind.Returned or NativeValueKind.Constant, Now: not (null or 0) });
+        return left switch
+        {
+            [] => Unknown,
+            [var only] => only,
+            _ => this with { Choices = left },
+        };
+    }
 }

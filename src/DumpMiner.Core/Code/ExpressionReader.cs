@@ -19,16 +19,32 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     // A longer method does more than give back a value it finds.
     private const int MaxGetterOperations = 64;
 
+    // Six times the most that a search took in the code of .NET, ASP.NET Core and Entity Framework.
+    private const int MaxSteps = 500_000;
+
     private readonly IDataReader _memory = session.Target.DataReader;
     private readonly FieldSignatures _signatures = new(session);
     private readonly Dictionary<ILMethod, ILFlow?> _flows = [];
     private readonly Dictionary<ulong, ClrObject?> _objects = [];
+
+    /// <summary>How many expressions the search looked at so far.</summary>
+    public int Steps { get; private set; }
 
     /// <summary>
     /// Finds what the caller of a frame passed as an argument, for one that the frame no longer keeps; null when nothing
     /// looks for it.
     /// </summary>
     public Func<CrashFrame, int, CodePlace?>? Calls { get; set; }
+
+    /// <summary>Counts one more expression that the search looks at.</summary>
+    /// <exception cref="SearchTooLongException">There were too many.</exception>
+    public void Step()
+    {
+        if (++Steps > MaxSteps)
+        {
+            throw new SearchTooLongException();
+        }
+    }
 
     /// <summary>
     /// The place an expression reads its value from, written with the variables of the frame: through conversions, the
@@ -52,7 +68,8 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             arguments = function.IsStatic ? arguments.RemoveAt(0) : arguments.SetItem(0, target);
         }
 
-        if (method is null || code.Method(method) is not { } body || body.ArgumentCount != arguments.Length)
+        // What a method that calls itself gives back depends on how deep it is: a few of its runs do not tell.
+        if (method is null || code.Method(method) is not { } body || body.ArgumentCount != arguments.Length || caller.IsIn(body))
         {
             return null;
         }
@@ -279,6 +296,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
     private CodePlace Simplify(CodePlace place, int depth)
     {
+        Step();
         if (depth > MaxDepth)
         {
             return place;
@@ -389,6 +407,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
     private DumpValue Read(CodePlace place, int depth)
     {
+        Step();
         if (depth > MaxDepth)
         {
             return DumpValue.Unknown;

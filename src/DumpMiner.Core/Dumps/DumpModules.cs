@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using DumpMiner.Memory;
+using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Dumps;
@@ -76,6 +77,13 @@ internal static class DumpModules
             .OfType<ModuleInfo>());
         return [.. images.OrderBy(static m => m.ImageBase)];
     }
+
+    /// <summary>
+    /// The images, by address, that <paramref name="runtime"/> read into memory as their files are, and did not lay out by
+    /// their sections: assemblies without native code, outside Windows.
+    /// </summary>
+    public static IReadOnlySet<ulong> FlatImages(ClrRuntime runtime) =>
+        runtime.EnumerateModules().Where(static m => m.ImageBase != 0 && PeImageRebuilder.LayoutOf(m.Layout) == ImageLayout.Flat).Select(static m => m.ImageBase).ToHashSet();
 
     /// <summary>Each file the core's file table maps, from the lowest address it maps to the highest, by path.</summary>
     private static IEnumerable<(string Path, ulong Start, ulong End)> MappedFiles(DumpMemoryMap map) =>

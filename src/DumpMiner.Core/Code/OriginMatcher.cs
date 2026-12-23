@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
+using System.Runtime.CompilerServices;
 using DumpMiner.Analysis;
 using Microsoft.Diagnostics.Runtime;
 
@@ -38,6 +39,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private const int LengthOffset = 8;
     private const int ElementsOffset = 16;
 
+    // What was compared, and at which depth: a large method leads to the same expression and value in many ways.
+    private readonly Dictionary<Compared, (Agreement Found, int Depth)> _compared = [];
+
     /// <summary>Compares an expression with a value.</summary>
     public Agreement Match(CodePlace place, NativeValue value) => Match(place, value, 0);
 
@@ -47,6 +51,21 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         {
             return Agreement.Unknown;
         }
+
+        // A comparison that started deeper had less room, and may know less.
+        var compared = new Compared(place, value);
+        if (!_compared.TryGetValue(compared, out (Agreement Found, int Depth) done) || done.Depth > depth)
+        {
+            done = (Compare(place, value, depth), depth);
+            _compared[compared] = done;
+        }
+
+        return done.Found;
+    }
+
+    private Agreement Compare(CodePlace place, NativeValue value, int depth)
+    {
+        expressions.Step();
 
         if (value.Kind == NativeValueKind.Choice)
         {
@@ -408,5 +427,21 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return any ? best : Agreement.Unknown;
+    }
+
+    // An expression and a value, by identity: their contents can be as large as the method.
+    private readonly struct Compared(CodePlace place, NativeValue value) : IEquatable<Compared>
+    {
+        private readonly CodeScope _scope = place.Scope;
+        private readonly ILExpression _expression = place.Expression;
+        private readonly NativeValue _value = value;
+
+        public bool Equals(Compared other) =>
+            ReferenceEquals(_scope, other._scope) && ReferenceEquals(_expression, other._expression) && ReferenceEquals(_value, other._value);
+
+        public override bool Equals(object? obj) => obj is Compared other && Equals(other);
+
+        public override int GetHashCode() =>
+            HashCode.Combine(RuntimeHelpers.GetHashCode(_scope), RuntimeHelpers.GetHashCode(_expression), RuntimeHelpers.GetHashCode(_value));
     }
 }

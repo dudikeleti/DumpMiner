@@ -13,6 +13,8 @@ namespace DumpMiner.Rules;
 /// <summary>DM0002: an unhandled managed exception ended the process.</summary>
 internal sealed class UnhandledExceptionRule : IRule
 {
+    private static readonly CompositeFormat Ended = CompositeFormat.Parse("Thread {0} ended the process with an unhandled {1} thrown in {2}.");
+
     // At medium confidence the exception may still have been caught, so the sentence says what the rule saw, not that the
     // process ended.
     private static readonly CompositeFormat WrittenFor = CompositeFormat.Parse("The dump was written for an exception on thread {0}, which was throwing {1} in {2}.");
@@ -33,8 +35,8 @@ internal sealed class UnhandledExceptionRule : IRule
             + "records an exception, but tools also write one for a first-chance exception, so the finding has medium "
             + "confidence. When the dump records no crash, as on macOS and in the crash dumps the runtime writes on "
             + "Windows, a thread stopped at the throw of its exception is reported with medium confidence.",
-        MessageFormat = CompositeFormat.Parse("Thread {0} ended the process with an unhandled {1} thrown in {2}."),
-        OtherMessageFormats = [WrittenFor, StoppedAtThrow],
+        MessageFormat = Ended,
+        OtherMessageFormats = [WrittenFor, StoppedAtThrow, .. new[] { Ended, WrittenFor, StoppedAtThrow }.Select(RuleSupport.WithValue)],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -234,6 +236,8 @@ internal sealed class UnhandledExceptionRule : IRule
             subjects.Add(thrower);
         }
 
+        CompositeFormat format = confidence == Confidence.High ? Ended : crashId is null ? StoppedAtThrow : WrittenFor;
+        MessageArgument[]? value = RuleSupport.ValueArguments(exception.Exception, exceptionId);
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Critical,
@@ -243,10 +247,11 @@ internal sealed class UnhandledExceptionRule : IRule
                 new MessageArgument { Text = RuleSupport.Id(thread), EvidenceId = crashId ?? stackId ?? exceptionId },
                 new MessageArgument { Text = exception.Exception.Type, EvidenceId = exceptionId },
                 new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
+                .. value ?? [],
             ],
             subjects: subjects,
             evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>()],
-            messageFormat: confidence == Confidence.High ? null : crashId is null ? StoppedAtThrow : WrittenFor,
+            messageFormat: value is null ? format : RuleSupport.WithValue(format),
             doubt: confidence == Confidence.High ? null
                 // The sentence already says that no handler had run.
                 : crashId is null ? "The dump does not record a crash, so a handler may still have caught the exception."

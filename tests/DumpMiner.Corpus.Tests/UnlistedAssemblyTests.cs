@@ -35,7 +35,7 @@ public sealed class UnlistedAssemblyTests
 
         Assert.True(session.Dac is not null, session.DacFailure);
         string dacPath = session.Summary.Runtimes.Single(r => r.RuntimeModulePath == runtime.ClrInfo.ModuleInfo.FileName).Dac!.Path;
-        using DacProcess? dac = DacProcess.TryCreate(unlisted, images, session.Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, corpusCase.OpenOptions.VerifyDacSignature, out string? failure);
+        using DacProcess? dac = DacProcess.TryCreate(unlisted, images, flat, session.Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, corpusCase.OpenOptions.VerifyDacSignature, out string? failure);
         Assert.True(dac is not null, failure);
         ulong[] calls =
         [

@@ -160,12 +160,34 @@ public sealed class HeapExceptions
 
         ClrRuntime runtime = session.Runtime!;
         var graph = new HeapGraph(runtime, cancellationToken);
-        Dictionary<ulong, ThreadRef> throwing = [];
+        Dictionary<ulong, ClrThread> throwing = Throwing(runtime);
+        List<(ulong Address, ExceptionEntry Exception)> exceptions = [];
+        ClrHeap heap = runtime.Heap;
+        foreach (ClrObject obj in new HeapInstances(heap, cancellationToken, InstanceKind.Exception).Of(InstanceKind.Exception))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (obj.AsException() is { } exception && heap.GetSegmentByAddress(obj.Address) is { } segment)
+            {
+                exceptions.Add((obj.Address, Describe(exception, session.Dac, segment, graph.IsLive(obj.Address), throwing.GetValueOrDefault(obj.Address) is { } thread ? ClrMapping.Thread(thread) : null)));
+            }
+        }
+
+        exceptions.Sort(static (a, b) =>
+            (a.Exception.Thread is null).CompareTo(b.Exception.Thread is null) is not 0 and var thrown ? thrown
+            : b.Exception.Live.CompareTo(a.Exception.Live) is not 0 and var live ? live
+            : a.Address.CompareTo(b.Address));
+        return new HeapExceptions(dump, null, [.. exceptions.Select(static e => e.Exception)], RetainedAnalysis.Elapsed(start));
+    }
+
+    /// <summary>The threads that are throwing an exception, by the address of the exception.</summary>
+    internal static Dictionary<ulong, ClrThread> Throwing(ClrRuntime runtime)
+    {
+        Dictionary<ulong, ClrThread> throwing = [];
         foreach (ClrThread thread in runtime.Threads)
         {
             if (thread.IsAlive && thread.CurrentException is { } current)
             {
-                throwing.TryAdd(current.Address, ClrMapping.Thread(thread));
+                throwing.TryAdd(current.Address, thread);
             }
         }
 
@@ -175,27 +197,12 @@ public sealed class HeapExceptions
             {
                 if (dispatched.GetValueOrDefault(thread.Address) is { Object: not 0 and var address })
                 {
-                    throwing.TryAdd(address, ClrMapping.Thread(thread));
+                    throwing.TryAdd(address, thread);
                 }
             }
         }
 
-        List<(ulong Address, ExceptionEntry Exception)> exceptions = [];
-        ClrHeap heap = runtime.Heap;
-        foreach (ClrObject obj in new HeapInstances(heap, cancellationToken, InstanceKind.Exception).Of(InstanceKind.Exception))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (obj.AsException() is { } exception && heap.GetSegmentByAddress(obj.Address) is { } segment)
-            {
-                exceptions.Add((obj.Address, Describe(exception, session.Dac, segment, graph.IsLive(obj.Address), throwing.GetValueOrDefault(obj.Address))));
-            }
-        }
-
-        exceptions.Sort(static (a, b) =>
-            (a.Exception.Thread is null).CompareTo(b.Exception.Thread is null) is not 0 and var thrown ? thrown
-            : b.Exception.Live.CompareTo(a.Exception.Live) is not 0 and var live ? live
-            : a.Address.CompareTo(b.Address));
-        return new HeapExceptions(dump, null, [.. exceptions.Select(static e => e.Exception)], RetainedAnalysis.Elapsed(start));
+        return throwing;
     }
 
     /// <summary>The report of these exceptions with <paramref name="options"/>.</summary>

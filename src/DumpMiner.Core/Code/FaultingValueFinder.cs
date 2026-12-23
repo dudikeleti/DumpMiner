@@ -63,7 +63,7 @@ internal sealed class FaultingValueFinder
     /// <summary>Searches for the value; null when the exception tells of none, or its stack is not known.</summary>
     public static FaultingValueFinder? Search(DumpSession session, ClrRuntime runtime, CodeReader code, ClrException exception, ClrThread? thread)
     {
-        string? type = exception.Type.Name;
+        string? type = exception.Type?.Name;
         if (type is not ("System.NullReferenceException" or "System.DivideByZeroException" or "System.ArgumentNullException" or "System.InvalidOperationException")
             || CrashStack.Read(session, runtime, code, exception, thread) is not { } stack)
         {
@@ -185,7 +185,7 @@ internal sealed class FaultingValueFinder
             return;
         }
 
-        Native = native?.Pointer;
+        Native = native?.Pointer.WhenMissing();
         bool throughCall = _stack.Stop == CrashStop.FaultInCall;
         Decide(Uses(_calls.Statement(failing)), failing, proven: false);
         if (Found is null && native is not null && _calls.Method(failing) is { } method)
@@ -228,7 +228,7 @@ internal sealed class FaultingValueFinder
                     Agreement shape = throughCall ? operation.Code == OpCodes.Callvirt ? Agreement.Agrees : Agreement.Contradicts
                         : only is not null ? Agreement.Agrees
                         : native is { } used ? Shape(operation, used.Displacement) : Agreement.Unknown;
-                    candidates.Add(Weigh(operation.Place(pointer), at, shape, native?.Pointer));
+                    candidates.Add(Weigh(operation.Place(pointer), at, shape, Native));
                 }
             }
 
@@ -244,7 +244,7 @@ internal sealed class FaultingValueFinder
         if (_stack.Stop == CrashStop.Fault || IsHelper(frame, "ThrowDivideByZeroException"))
         {
             int at = _stack.Stop == CrashStop.Fault ? 0 : 1;
-            NativeValue? divisor = at == 0 ? frame.NativeFlow?.ZeroDivisor() : null;
+            NativeValue? divisor = at == 0 ? frame.NativeFlow?.ZeroDivisor()?.WhenMissing() : null;
             if (_stack[at] is not { } failing || (at == 0 && frame.NativeFlow is not null && divisor is null))
             {
                 return;
@@ -292,7 +292,7 @@ internal sealed class FaultingValueFinder
         {
             // The code that throws, or calls what throws, runs where a value was found to be null.
             CrashFrame frame = _stack.Frames[i];
-            NativeValue? tested = frame.NativeFlow?.FoundZero().FirstOrDefault();
+            NativeValue? tested = frame.NativeFlow?.FoundZero().FirstOrDefault()?.WhenMissing();
             if (!string.IsNullOrEmpty(parameter))
             {
                 Named(parameter, i, tested);
