@@ -15,6 +15,9 @@ internal sealed class FakeSymbolServer : HttpMessageHandler
 {
     private readonly Dictionary<string, Func<HttpRequestMessage, HttpResponseMessage>> _responses = new(StringComparer.Ordinal);
 
+    // What CutAnswer cuts, so that cutting another answer replaces the last cut.
+    private readonly Dictionary<string, Func<HttpRequestMessage, HttpResponseMessage>> _uncut = new(StringComparer.Ordinal);
+
     public List<Uri> Requests { get; } = [];
 
     public List<RangeHeaderValue?> Ranges { get; } = [];
@@ -39,6 +42,27 @@ internal sealed class FakeSymbolServer : HttpMessageHandler
     public void Respond(Uri uri, Func<HttpResponseMessage> respond) => _responses[uri.AbsoluteUri] = _ => respond();
 
     public void Fail(Uri uri, Exception exception) => _responses[uri.AbsoluteUri] = _ => throw exception;
+
+    /// <summary>Cuts the connection halfway the answer to request <paramref name="number"/> for <paramref name="uri"/>, which counts from 1; 0 cuts none.</summary>
+    public void CutAnswer(Uri uri, int number)
+    {
+        int asked = 0;
+        var respond = _uncut.TryGetValue(uri.AbsoluteUri, out var kept) ? kept : _uncut[uri.AbsoluteUri] = _responses[uri.AbsoluteUri];
+        _responses[uri.AbsoluteUri] = request =>
+        {
+            HttpResponseMessage response = respond(request);
+            if (++asked != number)
+            {
+                return response;
+            }
+
+            byte[] body = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            var cut = new StreamContent(new CutStream(body[..(body.Length / 2)]));
+            cut.Headers.ContentRange = response.Content.Headers.ContentRange;
+            response.Content = cut;
+            return response;
+        };
+    }
 
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
     {

@@ -49,6 +49,11 @@ and this project adheres to
   chains lead to once, and names a thread that blocks on it once. With 100 calls
   under one `Task.WhenAll`, it said "100 of them" of the `Task.WhenAll` and of
   the method that awaits it, and named the thread that blocks 100 times.
+- A symbol download that failed for a moment, because the connection was refused
+  or cut or the server was busy, is tried a second time. Until now the report
+  went on without that file, and could miss what only the file tells.
+- `analyze` lists in `symbolNotes` also the files it looked for while its rules
+  ran, as every other report does, and so says which download failed.
 
 ## [2.2.0] - 2026-12-23
 

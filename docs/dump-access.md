@@ -103,6 +103,11 @@ Every command that opens a dump takes the same options for it.
 | `--program <folder>` | Folder with the program's files, for the code the dump leaves to them; see [A dump from another computer](#a-dump-from-another-computer). |
 | `--no-verify-dac-signature` | On Windows, skip the DAC signature check (for DACs from a trusted source). |
 
+A download is tried a second time when the connection was refused or cut, or the
+server answered that it is busy, and `dacNotes` or `symbolNotes` in the JSON says
+so. When the second try fails too, that server's other files are tried once, until
+it answers again.
+
 The default cache is `DumpMiner/symbols` under the user's local application data
 folder. Several DumpMiner processes can share a cache: one downloads a file while
 the others wait for it, by a lock in the cache's `.locks` folder. On Linux and
