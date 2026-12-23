@@ -15,6 +15,7 @@ internal sealed class AsyncFeedScenario : Scenario
     private const int Sessions = 25;
     private const int Tickers = 15;
     private const int Commands = 10;
+    private const int Relays = 8;
     private const int Waits = 5;
     private const string Topic = "orders";
 
@@ -34,19 +35,20 @@ internal sealed class AsyncFeedScenario : Scenario
         "SessionFeed.Open makes a channel for each of 25 sessions and drops its writer, because the topic has no " +
         "publisher, so SessionFeed.WaitForUpdateAsync reads a channel that nothing writes to. 15 calls of " +
         "PriceTicker.FollowAsync read such channels with await foreach over ReadAllAsync. 10 calls of DeviceLink.SendAsync " +
-        "await an IValueTaskSource<bool> of their own that DeviceLink.Reset forgot. No task stands for any of these waits: " +
-        "each awaits a ValueTask whose source only the waiting call can reach. Every call is still referenced, as a server " +
-        "keeps the requests it serves, and waits forever.",
+        "await an IValueTaskSource<bool> of their own that DeviceLink.Reset forgot. 8 calls of AlarmRelay.RelayAsync got " +
+        "past such a wait, and read a channel that nothing writes to. No task stands for any of these waits: each awaits a " +
+        "ValueTask whose source only the waiting call can reach. Every call is still referenced, as a server keeps the " +
+        "requests it serves, and waits forever.",
         dropped: true);
 
     public static AsyncFeedScenario Live { get; } = new(
         "async-live-feeds",
         "Trap: async calls wait for ValueTasks whose sources something can still complete",
         "The calls of async-dropped-feeds, but the writers of the 25 sessions' channels are in the publisher's list and " +
-        "those of the 15 tickers in the list of feeds, and the link that sent the 10 commands still expects their " +
-        "acknowledgements. 5 calls receive from sockets whose other ends are open and silent, 5 read pipes whose writers a " +
-        "static list keeps, and 5 wait for the next tick of a PeriodicTimer of an hour. No call waits forever, so an " +
-        "async-hang finding is a false positive.",
+        "those of the 15 tickers in the list of feeds, those of the 8 relays in the list of devices, and the link that sent " +
+        "the 10 commands still expects their acknowledgements. 5 calls receive from sockets whose other ends are open and " +
+        "silent, 5 read pipes whose writers a static list keeps, and 5 wait for the next tick of a PeriodicTimer of an " +
+        "hour. No call waits forever, so an async-hang finding is a false positive.",
         dropped: false);
 
     public override string Name { get; }
@@ -89,6 +91,11 @@ internal sealed class AsyncFeedScenario : Scenario
                 PriceTicker.Open(connected: !_dropped);
             }
 
+            for (int i = 0; i < Relays; i++)
+            {
+                AlarmRelay.Open(connected: !_dropped);
+            }
+
             DeviceLink link = _dropped ? new DeviceLink() : DeviceLink.Current;
             for (int i = 0; i < Commands; i++)
             {
@@ -123,6 +130,9 @@ internal sealed class AsyncFeedScenario : Scenario
                 ["commandMethod"] = Feeds + "DeviceLink.SendAsync",
                 ["commandCalls"] = Commands,
                 ["commandWaits"] = "value-task-source",
+                ["relayMethod"] = Feeds + "AlarmRelay.RelayAsync",
+                ["relayCalls"] = Relays,
+                ["relayWaits"] = "value-task-source",
             }
             : new JsonObject
             {
@@ -132,6 +142,7 @@ internal sealed class AsyncFeedScenario : Scenario
                     [Feeds + "SessionFeed.WaitForUpdateAsync"] = Sessions,
                     [Feeds + "PriceTicker.FollowAsync"] = Tickers,
                     [Feeds + "DeviceLink.SendAsync"] = Commands,
+                    [Feeds + "AlarmRelay.RelayAsync"] = Relays,
                     [Feeds + "SocketFeed.ReceiveAsync"] = Waits,
                     [Feeds + "PipeFeed.ReadFrameAsync"] = Waits,
                     [Feeds + "TokenRefresh.RunAsync"] = Waits,

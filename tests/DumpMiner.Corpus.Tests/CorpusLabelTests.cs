@@ -1521,6 +1521,7 @@ public sealed class CorpusLabelTests
                         [.. dump.Objects($"System.Collections.Concurrent.ConcurrentDictionary<{key}, {value}>+Node").Where(n => reachable.Contains(n.Address)).Select(static n => n.ReadObjectField("_value"))];
                     Assert.Equal(Expected("SessionFeed.WaitForUpdateAsync"), Values("System.String", "System.Collections.Generic.List<System.Threading.Channels.ChannelWriter<System.String>>").Sum(static l => l.ReadField<int>("_size")));
                     Assert.Equal(Expected("PriceTicker.FollowAsync"), dump.StaticObject($"{Feeds}PriceTicker.Feeds").ReadField<int>("_size"));
+                    Assert.Equal(Expected("AlarmRelay.RelayAsync"), dump.StaticObject($"{Feeds}AlarmRelay.Devices").ReadField<int>("_size"));
                     Assert.Equal(Expected("DeviceLink.SendAsync"), Values("System.Int32", $"{Feeds}Acknowledgement").Length);
                     if (live)
                     {

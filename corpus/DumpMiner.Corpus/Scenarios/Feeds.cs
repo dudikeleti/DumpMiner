@@ -40,6 +40,40 @@ internal static class SessionFeed
     }
 }
 
+/// <summary>Relays the alarms of a device that said it is ready. The defect is that of <see cref="SessionFeed"/>.</summary>
+internal static class AlarmRelay
+{
+    public static readonly List<Task> InFlight = [];
+
+    /// <summary>The devices that raise alarms.</summary>
+    public static readonly List<ChannelWriter<string>> Devices = [];
+
+    public static void Open(bool connected)
+    {
+        Channel<string> alarms = Channel.CreateUnbounded<string>();
+        if (connected)
+        {
+            Devices.Add(alarms.Writer);
+        }
+
+        var ready = new Acknowledgement();
+        ready.Receive(true);
+        InFlight.Add(RelayAsync(ready, alarms.Reader));
+    }
+
+    // Its first await is over, and was of a ValueTask that is smaller than the one it waits for now.
+    public static async Task<string> RelayAsync(Acknowledgement ready, ChannelReader<string> alarms)
+    {
+        if (!await ready.Received.ConfigureAwait(false))
+        {
+            return string.Empty;
+        }
+
+        string alarm = await alarms.ReadAsync().ConfigureAwait(false);
+        return alarm.Trim();
+    }
+}
+
 /// <summary>Follows the prices of a symbol for as long as its feed writes them. The defect is that of <see cref="SessionFeed"/>.</summary>
 internal static class PriceTicker
 {
