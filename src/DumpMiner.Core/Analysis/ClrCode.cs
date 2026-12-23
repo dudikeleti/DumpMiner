@@ -72,6 +72,23 @@ internal static class ClrCode
     }
 
     /// <summary>
+    /// The method table that the chunk of the method descriptor at <paramref name="methodDesc"/> records, read as .NET 8 and
+    /// later lay it out, and a .NET whose version the dump does not tell, as on Linux; null for an earlier runtime, or when
+    /// the dump lacks it. The chunk's header (its method table, the next chunk, and four bytes, aligned to a pointer) comes
+    /// as many pointers before the descriptor as the descriptor's byte at offset 2 says.
+    /// </summary>
+    public static ulong? MethodTableOf(ClrRuntime runtime, ulong methodDesc)
+    {
+        IDataReader memory = runtime.DataTarget.DataReader;
+        ulong pointer = (ulong)memory.PointerSize;
+        return runtime.ClrInfo is { Flavor: ClrFlavor.Core, Version.Major: 0 or >= 8 } && memory.Read(methodDesc + 2, out byte index)
+            && methodDesc - (((2 * pointer) + 4 + pointer - 1) / pointer * pointer) - (index * pointer) is var chunk && chunk < methodDesc
+            && memory.ReadPointer(chunk, out ulong table) && table != 0 && table % pointer == 0
+                ? table
+                : null;
+    }
+
+    /// <summary>
     /// Where the stub precode at <paramref name="address"/> keeps its data, from the instruction that loads the secret
     /// parameter: the first, <c>mov r10, [rip+disp32]</c>, on x64; on Arm64 the second, <c>ldr x12, literal</c>, after
     /// <c>ldr x10, literal</c> of the target, the next pointer of the data. Null for any other code.

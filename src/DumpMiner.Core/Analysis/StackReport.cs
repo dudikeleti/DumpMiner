@@ -371,9 +371,12 @@ public sealed record StackReport
     // class: one whose token has no row, or no name; null for any other method.
     private static string? DynamicMethodSignature(DacProcess dac, ClrMethod method) =>
         (method.Type.DisplayName is null || (method.Type.MetadataToken & 0x00FFFFFF) == 0)
-        && dac.MethodName(method.MethodDesc) is { } name && name.StartsWith("DynamicClass.", StringComparison.Ordinal)
+        && dac.MethodName(method.MethodDesc) is { } name && IsDynamicMethod(name)
             ? name
             : null;
+
+    /// <summary>Whether the runtime's name for a method is that of a dynamic method, all of which it gives the same class.</summary>
+    internal static bool IsDynamicMethod(string? signature) => signature?.StartsWith("DynamicClass.", StringComparison.Ordinal) == true;
 
     // The runtime's library names a dynamic method as SOS's clrstack does, and maps its code to its IL; no module defines
     // it, and no PDB has its lines.
@@ -410,7 +413,7 @@ public sealed record StackReport
         };
     }
 
-    private const string UnnamedDynamicMethod = "(dynamic method)";
+    internal const string UnnamedDynamicMethod = "(dynamic method)";
 
     /// <summary>The name of a frame as the report gives it: that of its method or runtime frame, or of the dynamic method it runs.</summary>
     internal static string FrameName(DacProcess? dac, ClrStackFrame frame) => MappedFrame(dac, frame)?.Name ?? UnnamedDynamicMethod;

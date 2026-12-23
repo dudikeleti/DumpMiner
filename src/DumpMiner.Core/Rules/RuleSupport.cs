@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Rules;
@@ -44,11 +45,29 @@ internal static class RuleSupport
     /// The method that threw, chosen as <see cref="ThrowingFrame"/> chooses its frame, read straight from the exception
     /// object for rules that look at many exceptions; named as a method subject names it.
     /// </summary>
-    public static string? ThrowingMethod(ClrException exception) => Thrower(exception) is { } method ? Subject.Method(ClrMapping.MethodName(method)).Id : null;
+    public static string? ThrowingMethod(ClrException exception, DacProcess? dac) => Thrower(exception, dac)?.Mapped is { } frame ? Subject.Method(frame.Name).Id : null;
 
-    /// <summary>The method that <see cref="ThrowingMethod"/> names.</summary>
-    public static ClrMethod? Thrower(ClrException exception) =>
-        Thrower(exception.EnumerateExceptionStackTrace().Select(static f => f.Method).OfType<ClrMethod>(), ClrMapping.IsCoreLibrary);
+    /// <summary>The frame of the method that <see cref="ThrowingMethod"/> names.</summary>
+    public static ExceptionFrame? Thrower(ClrException exception, DacProcess? dac)
+    {
+        ExceptionFrame? first = null;
+        foreach (ExceptionFrame frame in ExceptionStack.Read(exception, dac))
+        {
+            if (frame is { Frame.Method: null, Name: null })
+            {
+                continue;
+            }
+
+            if (!frame.InCoreLibrary)
+            {
+                return frame;
+            }
+
+            first ??= frame;
+        }
+
+        return first;
+    }
 
     private static T? Thrower<T>(IEnumerable<T> frames, Func<T, bool> inCoreLibrary)
         where T : class
