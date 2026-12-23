@@ -93,6 +93,10 @@ internal sealed unsafe class DacProcess : IDisposable
     private const uint LocationInRegister = 1;
     private const int MaxValueBytes = 1 << 16;
     private const int MaxNameLength = 512;
+
+    // The most arguments, or local variables, that the JIT compiles: a count above it is damage.
+    private const uint MaxVariables = ushort.MaxValue;
+
     private const int MaxTieredVersions = 16;
     private const int MaxExceptionClauses = 4096;
     private const int MaxSlots = 1 << 16;
@@ -232,14 +236,20 @@ internal sealed unsafe class DacProcess : IDisposable
     /// -1 for no IL, -2 for the prolog, -3 for the epilog. Null when no method's native code holds the address, or the
     /// runtime's map of that code cannot be read.
     /// </summary>
-    public int? IlOffset(ulong address) => IlOffsets(address, 1) is [var (_, offset)] ? offset : null;
+    public int? IlOffset(ulong address) => IlOffsets(address, 1, address) is [var (_, offset)] ? offset : null;
 
     /// <summary>
     /// What <see cref="IlOffset"/> gives for each byte of a method's native code, as the addresses where it changes, in
     /// order. Empty when the runtime's map of the code cannot be read.
     /// </summary>
+    /// <param name="start">The first byte.</param>
+    /// <param name="size">How many bytes.</param>
+    /// <param name="known">
+    /// An address in the same method's code whose byte the dump has: the library finds the method by it, and then maps the
+    /// other bytes without reading them, of which a heap dump that Windows wrote can have only those next to a frame's stop.
+    /// </param>
     /// <remarks>Unlike the map as a whole, which the runtime gives for a method's current code alone, this is of the code at the address.</remarks>
-    public IReadOnlyList<(ulong Start, int Offset)> IlOffsets(ulong start, ulong size)
+    public IReadOnlyList<(ulong Start, int Offset)> IlOffsets(ulong start, ulong size, ulong known)
     {
         lock (_lock)
         {
@@ -250,7 +260,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
             nint* methods = *(nint**)_process;
             ulong handle;
-            if (((delegate* unmanaged<nint, ulong, nint, ulong*, int>)methods[StartEnumMethodInstancesByAddress])(_process, start, 0, &handle) != S_OK)
+            if (((delegate* unmanaged<nint, ulong, nint, ulong*, int>)methods[StartEnumMethodInstancesByAddress])(_process, known, 0, &handle) != S_OK)
             {
                 return [];
             }
@@ -389,9 +399,9 @@ internal sealed unsafe class DacProcess : IDisposable
 
             try
             {
-                List<DacVariable>? arguments = Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex, out bool failed);
-                List<DacVariable>? locals = failed ? null : Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex, out failed);
-                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), failed ? null : arguments, locals, failed)
+                List<DacVariable?>? arguments = Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex);
+                List<DacVariable?>? locals = Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex);
+                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), arguments, locals)
                 {
                     Registers = X64Registers.From(*(AMD64Context*)context),
                     RuntimeFrame = interruption,
@@ -413,11 +423,10 @@ internal sealed unsafe class DacProcess : IDisposable
         return frames;
     }
 
-    // The arguments, or the local variables, of a frame; null when the library cannot read the method's signature, or
-    // for locals its IL header, which lists them, or fails to read one of them. The library knows no names of locals.
-    private static List<DacVariable>? Variables(nint frame, int countSlot, int itemSlot, out bool failed)
+    // The arguments, or the local variables, of a frame, null for each that the library fails to read; null when it cannot
+    // read the method's signature, or for locals its IL header, which lists them. The library knows no names of locals.
+    private static List<DacVariable?>? Variables(nint frame, int countSlot, int itemSlot)
     {
-        failed = false;
         nint* methods = *(nint**)frame;
         uint count;
         // S_FALSE with a count of 0 when the method has no arguments, or its signature no locals.
@@ -426,9 +435,9 @@ internal sealed unsafe class DacProcess : IDisposable
             return null;
         }
 
-        List<DacVariable> variables = new((int)Math.Min(count, 64));
+        List<DacVariable?> variables = new((int)Math.Min(count, 64));
         char* name = stackalloc char[MaxNameLength];
-        for (uint i = 0; i < count; i++)
+        for (uint i = 0; i < Math.Min(count, MaxVariables); i++)
         {
             name[0] = '\0';
             uint nameLength;
@@ -438,9 +447,8 @@ internal sealed unsafe class DacProcess : IDisposable
             string variableName = new(name);
             if (result != S_OK || value == 0)
             {
-                // SOS prints no further variable of the frame either.
-                failed = true;
-                return null;
+                variables.Add(null);
+                continue;
             }
 
             try
@@ -1815,14 +1823,25 @@ internal sealed unsafe class DacProcess : IDisposable
 /// <summary>A managed frame as the runtime's data access library walks it.</summary>
 /// <param name="StackPointer">The frame's stack pointer.</param>
 /// <param name="InstructionPointer">The frame's instruction pointer.</param>
-/// <param name="Arguments">The arguments, <c>this</c> first; null when the library cannot read the method's signature.</param>
-/// <param name="Locals">
-/// The local variables, by slot; null when the library cannot read the method's IL header, as for a method without
-/// locals or a dump that lacks the header.
+/// <param name="ReadArguments">
+/// The arguments, <c>this</c> first, null for one that the library failed to read, as it does when the dump lacks its type;
+/// null when the library cannot read the method's signature.
 /// </param>
-/// <param name="Failed">Whether the library failed to read one of the variables, when neither list is given.</param>
-internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacVariable>? Arguments, IReadOnlyList<DacVariable>? Locals, bool Failed)
+/// <param name="ReadLocals">
+/// The local variables, by slot, in the same way; null when the library cannot read the method's IL header, as for a method
+/// without locals or a dump that lacks the header.
+/// </param>
+internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacVariable?>? ReadArguments, IReadOnlyList<DacVariable?>? ReadLocals)
 {
+    /// <summary>Whether the library failed to read one of the variables. SOS then prints no further one of the frame.</summary>
+    public bool Failed => ReadArguments?.Contains(null) == true || ReadLocals?.Contains(null) == true;
+
+    /// <summary>The arguments, when the library read all variables; null otherwise.</summary>
+    public IReadOnlyList<DacVariable>? Arguments { get; } = Whole(ReadArguments, ReadLocals);
+
+    /// <summary>The local variables, when the library read all variables; null otherwise.</summary>
+    public IReadOnlyList<DacVariable>? Locals { get; } = Whole(ReadLocals, ReadArguments);
+
     /// <summary>
     /// The registers as the library unwinds them to the frame. In a frame that a fault interrupted, all are as they were at
     /// the instruction that faulted; in any other, only those that a call preserves are the frame's own.
@@ -1834,6 +1853,9 @@ internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IR
     /// that faulted or a method that throws; 0 when none does.
     /// </summary>
     public ulong RuntimeFrame { get; init; }
+
+    private static IReadOnlyList<DacVariable>? Whole(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? others) =>
+        variables is null || variables.Contains(null) || others?.Contains(null) == true ? null : [.. variables.OfType<DacVariable>()];
 }
 
 /// <summary>An argument or a local variable of a frame as the runtime's data access library reads it.</summary>

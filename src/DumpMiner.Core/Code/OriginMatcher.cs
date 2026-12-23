@@ -362,7 +362,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return value is { Displacement: > 0, Base.Kind: NativeValueKind.Loaded or NativeValueKind.Passed or NativeValueKind.Returned } ? Agreement.Contradicts : Agreement.Unknown;
         }
 
-        return value.Base is { } start && value.Displacement >= ElementsOffset ? Holder(place.With(element.Array), start, depth) : Agreement.Unknown;
+        return value.Base is not { } start || value.Displacement < ElementsOffset ? Agreement.Unknown
+            : start.Now is { } now && expressions.TypeAt(now) is { IsArray: false } ? Agreement.Contradicts
+            : Holder(place.With(element.Array), start, depth);
     }
 
     // Where a pointer that a loop moves started: an object and how far into it.

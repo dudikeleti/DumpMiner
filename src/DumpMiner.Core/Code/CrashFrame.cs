@@ -87,10 +87,10 @@ internal sealed class CrashFrame
             return DumpValue.Unknown;
         }
 
-        (IReadOnlyList<DacVariable>? variables, int index, DeclaredType? declared) = variable switch
+        (IReadOnlyList<DacVariable?>? variables, int index, DeclaredType? declared) = variable switch
         {
-            ILArgument argument => (Live.Arguments, argument.Index, method.Parameter(argument.Index)?.Type),
-            ILLocal local => (Live.Locals, local.Index, local.Index < method.Locals.Length ? method.Locals[local.Index] : null),
+            ILArgument argument => (Live.ReadArguments, argument.Index, method.Parameter(argument.Index)?.Type),
+            ILLocal local => (Live.ReadLocals, local.Index, local.Index < method.Locals.Length ? method.Locals[local.Index] : null),
             _ => (null, 0, null),
         };
         return variables is not null && index < variables.Count && variables[index] is { Bytes: { } bytes } read ? Value(read, bytes, declared) : DumpValue.Unknown;
@@ -188,9 +188,10 @@ internal sealed class CrashFrame
     // another version of its code, or lacking, but asking for each byte of very large code takes long.
     private IEnumerable<int> MappedOffsets(DacProcess dac)
     {
-        IReadOnlyList<(ulong Start, ulong Size)> regions = NativeCode.Regions(_session, Faulted ? Address : Address - 1);
+        ulong known = Faulted ? Address : Address - 1;
+        IReadOnlyList<(ulong Start, ulong Size)> regions = NativeCode.Regions(_session, known);
         return regions.Sum(static r => (long)r.Size) <= MaxSampledBytes
-            ? regions.SelectMany(r => dac.IlOffsets(r.Start, r.Size)).Select(static m => m.Offset)
+            ? regions.SelectMany(r => dac.IlOffsets(r.Start, r.Size, known)).Select(static m => m.Offset)
             : Method.ILOffsetMap.Select(static m => m.ILOffset);
     }
 }
