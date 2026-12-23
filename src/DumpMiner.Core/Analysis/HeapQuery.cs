@@ -152,6 +152,29 @@ public sealed record HeapQuery
         }
     }
 
+    /// <summary>
+    /// The query for the objects that <paramref name="group"/> of this query's answer counts; null when no condition can
+    /// name them, as for a value that could not be read.
+    /// </summary>
+    public HeapQuery? ObjectsOf(HeapQueryGroup group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        List<HeapQueryCondition> where = [.. Where ?? []];
+        foreach ((string field, HeapQueryValue key) in (GroupBy ?? []).Zip(group.Keys))
+        {
+            if (key.Kind is QueryValueKind.Absent or QueryValueKind.Unreadable or QueryValueKind.Struct or QueryValueKind.Unknown)
+            {
+                return null;
+            }
+
+            where.Add(key.Kind == QueryValueKind.Null
+                ? new HeapQueryCondition { Field = field, Op = QueryOperator.Eq, Value = QueryLiteral.Null }
+                : new HeapQueryCondition { Field = field, Op = QueryOperator.SameAs, Value = QueryLiteral.Of(group.Example) });
+        }
+
+        return where.Count > MaxConditions ? null : new HeapQuery { From = From, Where = where, Sum = Sum, Show = GroupBy, Holders = Holders };
+    }
+
     /// <summary>The query as JSON, as <see cref="Parse"/> reads it.</summary>
     public string ToJson() => JsonSerializer.Serialize(this, Strict.HeapQuery);
 
@@ -375,6 +398,12 @@ public sealed record HeapQueryCondition
         return condition;
     }
 
+    /// <summary>
+    /// The condition as <see cref="Read"/> reads it: <c>Status = "Paid"</c>. <see cref="IgnoreCase"/> is not in it, as it
+    /// is not in what a person types.
+    /// </summary>
+    public string Write() => $"{Field} {s_operators.FirstOrDefault(o => o.Value == Op).Key ?? AnalysisJsonContext.Wire(Op)} {Value}";
+
     internal static void Validate(HeapQueryCondition condition)
     {
         ArgumentNullException.ThrowIfNull(condition);
@@ -511,7 +540,7 @@ public readonly record struct QueryLiteral
         JsonValueKind.True => "true",
         JsonValueKind.False => "false",
         JsonValueKind.Number => Text,
-        JsonValueKind.String => $"\"{Text}\"",
+        JsonValueKind.String => $"\"{JsonEncodedText.Encode(Text, JavaScriptEncoder.UnsafeRelaxedJsonEscaping)}\"",
         _ => "null",
     };
 

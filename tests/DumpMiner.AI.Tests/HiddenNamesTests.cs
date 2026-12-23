@@ -184,6 +184,20 @@ public sealed class HiddenNamesTests
     }
 
     [Fact]
+    public void The_names_a_query_of_the_heap_shows_are_hidden_in_its_result_and_in_its_error()
+    {
+        var hidden = new HiddenNames();
+
+        JsonNode fields = hidden.Hide(JsonNode.Parse($$$"""{"types":["Plugins.{{{Sentence}}}"],"fields":[{"name":"Status","members":["Paid","{{{RunTogether}}}"]}]}""")!);
+        JsonNode objects = hidden.Hide(JsonNode.Parse($$$"""{"objects":[{"values":[{"kind":"integer","member":"{{{RunTogether}}}"}],"heldBy":["Shop.Cache.{{{RunTogether}}}2"]}]}""")!);
+        JsonNode error = hidden.Hide(JsonNode.Parse($$$"""{"error":{"code":"invalid-arguments","message":"No object of type Shop.Order has a field Stat. Shop.Order has {{{RunTogether}}}3, Status.","hint":null}}""")!);
+
+        Assert.Equal("""{"types":["Plugins.Hidden1"],"fields":[{"name":"Status","members":["Paid","Hidden2"]}]}""", fields.ToJsonString());
+        Assert.Equal("""{"objects":[{"values":[{"kind":"integer","member":"Hidden2"}],"heldBy":["Shop.Cache.Hidden3"]}]}""", objects.ToJsonString());
+        Assert.Equal("""{"error":{"code":"invalid-arguments","message":"No object of type Shop.Order has a field Stat. Shop.Order has Hidden4, Status.","hint":null}}""", error.ToJsonString());
+    }
+
+    [Fact]
     public void Without_sentences_nothing_changes()
     {
         var hidden = new HiddenNames();

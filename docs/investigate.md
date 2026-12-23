@@ -98,9 +98,10 @@ process. The steps are the same, with three differences:
   placeholder, as results show it.
 - **Calls.** The model may also call `list_exceptions`, `list_handles`,
   `get_finalizer_queue`, `list_segments`, `get_metadata`, `get_threadpool`,
-  `list_timers` and `list_sync_blocks` (10 items a page) and `list_async` (5
-  chains of at most 12 frames), which an investigation without a question does
-  not offer until an evaluation measures what they change there. `get_method`
+  `list_timers`, `list_sync_blocks` and `query_heap` (10 items a page),
+  `list_fields` (50 fields) and `list_async` (5 chains of at most 12 frames),
+  which an investigation without a question does not offer until an evaluation
+  measures what they change there. `get_method`
   (100 IL instructions) and `decompile` (120 lines of C#) show only the method a
   question is about: the model reads frames without their instruction pointers,
   so it has no address to give them.

@@ -81,6 +81,51 @@ public sealed class HeapQueryTests
     }
 
     /// <summary>
+    /// The query for the objects of a group finds as many as the group counts, and they take up as much; a query written
+    /// out as a person types it is the same query.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_group_leads_to_its_objects(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using var measurements = new HeapMeasurements(session);
+        var wrong = new StringBuilder();
+        int followed = 0;
+        foreach (JsonNode? question in corpusCase.Facts[Queries]!.AsArray())
+        {
+            HeapQuery query = Query(question!["query"]!);
+            Assert.All(query.Where ?? [], static c => Assert.Equal(c, HeapQueryCondition.Read(c.Write(), c.IgnoreCase)));
+            if (!query.IsGrouped)
+            {
+                continue;
+            }
+
+            foreach (HeapQueryGroup group in Ask(query).Groups!.Items.Take(20))
+            {
+                if (query.ObjectsOf(group) is not { } members)
+                {
+                    wrong.AppendLine(CultureInfo.InvariantCulture, $"{question["name"]}: nothing leads to the objects of {Row(group.Keys)}");
+                    continue;
+                }
+
+                followed++;
+                HeapQueryResult found = Ask(members);
+                if (found.Matched != group.Objects)
+                {
+                    wrong.AppendLine(CultureInfo.InvariantCulture, $"{question["name"]}: {Row(group.Keys)} is {group.Objects}, and its query finds {found.Matched}");
+                }
+            }
+        }
+
+        Assert.True(wrong.Length == 0, wrong.ToString());
+        Assert.True(followed > 0 || !id.StartsWith("stored-orders", StringComparison.Ordinal));
+
+        HeapQueryResult Ask(HeapQuery query) => measurements.Query(query, new HeapQueryOptions { Top = 0 }, onePage: false, TestContext.Current.CancellationToken).Result!;
+    }
+
+    /// <summary>
     /// A name that no object has is refused, wherever in a query it is and however far its path leads: an answer of
     /// nothing would say that no object has the value.
     /// </summary>

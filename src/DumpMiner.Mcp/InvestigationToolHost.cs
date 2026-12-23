@@ -21,18 +21,19 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
 
     // The tools a model may ask for, in the order it reads them. The opening already called analyze_dump and
     // get_memory with every argument that matters, and analysing again would renumber the findings and evidence it
-    // cites; list_rules, diff_dumps, open_dump and close_dump do not read this dump.
+    // cites; list_rules, list_queries, diff_dumps, open_dump and close_dump do not read this dump.
     private static readonly string[] ModelTools =
     [
         "get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if",
         "list_modules", "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "list_async", "get_threadpool",
-        "list_timers", "list_sync_blocks", "get_method", "decompile",
+        "list_timers", "list_sync_blocks", "list_fields", "query_heap", "get_method", "decompile",
     ];
 
     // Tools offered only to a model that answers a question, until an evaluation of investigations measures what they
     // change there: every tool's description in a small model's prompt changes which tools it picks.
     private static readonly FrozenSet<string> QuestionOnly = FrozenSet.Create(
-        StringComparer.Ordinal, "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "list_async", "get_threadpool", "list_timers", "list_sync_blocks");
+        StringComparer.Ordinal, "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "list_async", "get_threadpool", "list_timers", "list_sync_blocks",
+        "list_fields", "query_heap");
 
     // Tools that only DumpMiner calls, to show the place a question is about. A model reads frames without their
     // instruction pointers, so it has no address to give get_method; decompile waits for a check on code that calls a
@@ -62,6 +63,8 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["get_threadpool"] = [("maxItems", 10)],
         ["list_timers"] = [("maxItems", 10)],
         ["list_sync_blocks"] = [("maxItems", 10)],
+        ["list_fields"] = [("maxItems", 50)],
+        ["query_heap"] = [("maxItems", 10)],
         ["get_method"] = [("maxItems", 100)],
         ["decompile"] = [("maxLines", 120)],
     }.ToFrozenDictionary(StringComparer.Ordinal);
@@ -112,7 +115,8 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     /// <inheritdoc/>
     /// <remarks>
     /// The tools of an investigation, the exceptions, GC handles, finalizer queue and segments of the heap, the
-    /// metadata of a module or type, the chains of async calls, the thread pool, the timers and the sync block table.
+    /// metadata of a module or type, the chains of async calls, the thread pool, the timers, the sync block table, and
+    /// the objects of the heap by the values of their fields.
     /// </remarks>
     public IReadOnlyList<InvestigationTool> QuestionTools =>
         [

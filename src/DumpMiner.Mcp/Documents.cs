@@ -452,6 +452,119 @@ public sealed record StringListView
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>Result of <c>list_fields</c>: one page of what <c>query_heap</c> can read of the objects of a type.</summary>
+public sealed record FieldListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The full name of the type asked about.</summary>
+    public required string Type { get; init; }
+
+    /// <summary>Whether the fields of the types that derive from it are listed too.</summary>
+    public required bool Derived { get; init; }
+
+    /// <summary>The field whose object's fields are listed; null for the fields of the type itself.</summary>
+    public required string? Path { get; init; }
+
+    /// <summary>The types whose fields are listed, by name: empty when no live object is of the type; null when the heap was not measured.</summary>
+    public required IReadOnlyList<string>? Types { get; init; }
+
+    /// <summary>When the dump has no such type: types whose names resemble the one asked for, closest first. Null when there are none.</summary>
+    public required IReadOnlyList<string>? SimilarTypes { get; init; }
+
+    /// <summary>Where this page is in the list of the fields that pass the filter.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The fields on this page, each by the name <c>query_heap</c> takes.</summary>
+    public required IReadOnlyList<QueryField> Fields { get; init; }
+
+    /// <summary>The computed values that apply to an object of these types, such as <c>count()</c>; <c>list_queries</c> says what each is. Null when the heap was not measured.</summary>
+    public required IReadOnlyList<string>? ComputedValues { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// Result of <c>query_heap</c>: one page of the objects whose fields have the values asked for, or of how many objects
+/// share each value. It states what is on the heap and judges nothing.
+/// </summary>
+public sealed record HeapQueryView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The query that was asked, in the format that <c>dumpminer query --file</c> reads.</summary>
+    public required HeapQuery Query { get; init; }
+
+    /// <summary>The whole live heap; null when it was not measured.</summary>
+    public required LiveHeapTotals? Heap { get; init; }
+
+    /// <summary>Number of objects looked at: those of the query's type, liveness and part of the heap. Null when the heap was not measured.</summary>
+    public required long? Examined { get; init; }
+
+    /// <summary>Number of live objects of types that derive from the query's type, which were not looked at because the query asks for the type alone; null when it does not.</summary>
+    public required long? DerivedNotExamined { get; init; }
+
+    /// <summary>When no object looked at is of the query's type: types whose names resemble it, closest first. Null when there are none.</summary>
+    public required IReadOnlyList<string>? SimilarTypes { get; init; }
+
+    /// <summary>Number of the objects looked at that may match or not, as the dump lacks the memory of a value a condition compares. Null when the heap was not measured.</summary>
+    public required long? NotRead { get; init; }
+
+    /// <summary>The objects that match, on every page; null when the heap was not measured.</summary>
+    public required HeapQueryTotal? Matched { get; init; }
+
+    /// <summary>The types of the objects that match, most objects first; null when the heap was not measured.</summary>
+    public required HeapQueryTypes? Types { get; init; }
+
+    /// <summary>Number of different values, or combinations of them, however many objects have each; null when the query does not group.</summary>
+    public required int? Distinct { get; init; }
+
+    /// <summary>Where this page is in the list of the objects that match, or of the groups of at least <c>minCount</c> objects.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>
+    /// The objects on this page, each by the address that <c>get_object</c> and <c>find_roots</c> take; null when the query
+    /// groups them. A text gives only its length unless the user started the server with --include-object-contents.
+    /// </summary>
+    public required IReadOnlyList<HeapQueryObject>? Objects { get; init; }
+
+    /// <summary>The groups on this page; null when the query does not group.</summary>
+    public required IReadOnlyList<HeapQueryGroup>? Groups { get; init; }
+
+    /// <summary>What holds the objects that match, those of every page; null when the query does not ask.</summary>
+    public required HeapQueryHolders? Holders { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Result of <c>list_sync_blocks</c>: the runtime's sync block table, one page of entries.</summary>
 public sealed record SyncBlockListView
 {

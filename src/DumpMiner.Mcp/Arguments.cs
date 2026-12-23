@@ -239,6 +239,89 @@ internal sealed record ListStringsArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>list_fields</c>.</summary>
+internal sealed record ListFieldsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Full type name, exactly as list_types gives it.")]
+    public required string Type { get; init; }
+
+    [Description("A field that references objects, such as Customer, to list the fields of those.")]
+    public string? Path { get; init; }
+
+    [Description("Also list the fields of types that derive from it.")]
+    public bool Derived { get; init; } = true;
+
+    [Description("Only fields whose name contains this text.")]
+    public string? NameContains { get; init; }
+
+    [Range(1, Limits.MaxItems)]
+    [Description("Most fields to return.")]
+    public int MaxItems { get; init; } = Limits.DefaultFields;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>query_heap</c>: a ready-made query, or one written out as the options of <c>dumpminer query</c> do.</summary>
+internal sealed record QueryHeapArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("A ready-made query instead of a written one.")]
+    public string? Ready { get; init; }
+
+    [Description("Its parameters, as items=5000.")]
+    public IReadOnlyList<string>? Set { get; init; }
+
+    [Description("Full type name from list_types; omit for every type.")]
+    public string? Type { get; init; }
+
+    [Description("Also look at types that derive from it.")]
+    public bool Derived { get; init; }
+
+    [Description("What an object must match, all of it: \"Status = Paid\", \"Customer.Name contains van\", \"Lines.count() >= 9\". Operators: = != < <= > >= contains starts-with ends-with same-as (as the object at an address has).")]
+    public IReadOnlyList<string>? Where { get; init; }
+
+    [Description("Text in any case.")]
+    public bool IgnoreCase { get; init; }
+
+    [Description("Up to 4 fields to count by.")]
+    public IReadOnlyList<string>? GroupBy { get; init; }
+
+    [Range(1, double.PositiveInfinity)]
+    [Description("Smallest group to list.")]
+    public long? MinCount { get; init; }
+
+    [Description("A number to add up.")]
+    public string? Sum { get; init; }
+
+    [Description("A field (default size()); for groups count (default), bytes or sum.")]
+    public string? OrderBy { get; init; }
+
+    [Description("Smallest first.")]
+    public bool Ascending { get; init; }
+
+    [Description("Fields to give of each object.")]
+    public IReadOnlyList<string>? Show { get; init; }
+
+    [Description("Say what holds the objects.")]
+    public bool Holders { get; init; }
+
+    [Description("dead: no root reaches them.")]
+    public Liveness Liveness { get; init; }
+
+    [Range(1, Limits.MaxItems)]
+    [Description("Most objects or groups to return.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>list_sync_blocks</c>.</summary>
 internal sealed record ListSyncBlocksArguments
 {
@@ -825,6 +908,9 @@ internal static class Limits
 {
     public const int DefaultItems = 20;
     public const int MaxItems = 200;
+
+    /// <summary>Fields <c>list_fields</c> returns by default: most types have fewer, so one call lists them all.</summary>
+    public const int DefaultFields = 100;
     public const int DefaultInstructions = 200;
     public const int MaxInstructions = 1000;
     public const int DefaultLines = 400;
