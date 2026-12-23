@@ -94,6 +94,8 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int MaxValueBytes = 1 << 16;
     private const int MaxNameLength = 512;
 
+    internal static List<(ulong Address, uint Size, int Count, string Where)>? Log;
+
     // The most arguments, or local variables, that the JIT compiles: a count above it is damage.
     private const uint MaxVariables = ushort.MaxValue;
 
@@ -447,6 +449,7 @@ internal sealed unsafe class DacProcess : IDisposable
             string variableName = new(name);
             if (result != S_OK || value == 0)
             {
+                Log?.Add((0, i, result, $"variable {i} hresult {result:x}"));
                 variables.Add(null);
                 continue;
             }
@@ -1757,6 +1760,11 @@ internal sealed unsafe class DacProcess : IDisposable
             if (count <= 0 && lookup._process == 0 && lookup._unreadable.Count < 5)
             {
                 lookup._unreadable.Add(address);
+            }
+
+            if (Log is { } log && count < (int)size)
+            {
+                log.Add((address, size, count, lookup.Describe(address)));
             }
 
             *read = (uint)Math.Max(count, 0);

@@ -1,6 +1,6 @@
 name: Probe
 
-# A narrow run of one branch: how the crash corpus does on Windows. It never reaches the default branch.
+# A narrow run of one branch: what the dumps of the crash corpus lack on Windows. It never reaches the default branch.
 on:
   push:
     branches: [claude/project-thread-w6wn9a-probe]
@@ -12,7 +12,7 @@ jobs:
   crashes:
     name: Crash corpus (windows-latest)
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -29,34 +29,16 @@ jobs:
           dotnet restore --locked-mode
           dotnet build corpus/DumpMiner.Corpus --no-restore -c Release
           dotnet build tests/DumpMiner.Corpus.Tests --no-restore -c Release
-          dotnet build src/DumpMiner.Cli --no-restore -c Release
 
       - name: Generate
         run: >-
           dotnet run --project corpus/DumpMiner.Corpus --no-build -c Release -f net11.0 -- generate --out "$RUNNER_TEMP/corpus"
-          --scenario crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot
-          crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
+          --scenario crash-programs-debug --framework net10.0
 
-      - name: Measure
+      - name: Show what is lacking
         run: |
-          tool="src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll"
-          for case in "$RUNNER_TEMP"/corpus/*/; do
-            mini="$RUNNER_TEMP/mini/$(basename "$case")"
-            mkdir -p "$mini"
-            cp "$case/labels.json" "$mini/"
-            cp "$case/dump.mini.dmp" "$mini/dump.dmp"
-          done
-          for set in corpus mini; do
-          echo "== $set"
-          dotnet $tool eval "$RUNNER_TEMP/$set" --json --output "$RUNNER_TEMP/eval.json"
-          python - <<'PY'
-          import json, os
-          report = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "eval.json"), encoding="utf-8"))["faultingValues"]
-          # The programs held out are counted, and none is named.
-          for s in report["slices"]:
-              for part in ("development", "heldOut"):
-                  print(s["scenario"], s["targetFramework"], part, {k: v for k, v in s[part].items() if not isinstance(v, dict)})
-          print("development", report["development"])
-          print("heldOut", report["heldOut"])
-          PY
-          done
+          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build -c Release -- --filter-class "*ReadsProbe" | tail -8
+          cut -c1-600 "$RUNNER_TEMP/probe.txt"
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+          PROBE_OUT: ${{ runner.temp }}/probe.txt
