@@ -60,6 +60,7 @@ class ComparableTests(unittest.TestCase):
         self.assertTrue(self.same(lambda report: report["modules"][0].update(source="program-folder", note="Its code is in a file in the program's folder.")))
         self.assertTrue(self.same(lambda report: report["images"][0].update(sourcePath="C:\\cache\\app.dll")))
         self.assertTrue(self.same(lambda report: report["images"][0]["notes"].append("Downloaded app.dll/12/app.dll from symbols.example.")))
+        self.assertTrue(self.same(lambda report: report["images"][0]["notes"].append("Tried to download app.dll/12/app.dll from symbols.example again after a failure: reset")))
 
     def test_another_copy_of_the_same_build_does_not_count_when_what_it_differs_in_is_the_dumps(self):
         note = "C:\\cache\\app.dll has the same build but is not the very file the process loaded: its header's CheckSum is 0x2, not 0x1."
@@ -121,6 +122,21 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("| stack | 1 | 1 |", output)
         self.assertIn("stack .dump.bytes: 1 in 1 reports", output)
+
+    def test_a_failed_download_is_named_beside_the_difference_it_may_explain(self):
+        failure = "Could not download libc.so/1/libc.so from symbols.example: reset."
+
+        def without_the_file(report: dict) -> None:
+            report["dump"].update(symbolNotes=["Downloaded a.dll/1/a.dll from symbols.example.", failure])
+            report["modules"][0].update(source="missing")
+
+        for name in ("deadlock.net11.0.analyze.json", "deadlock.net11.0.threads.json"):
+            self.write(self.writer, name, REPORT)
+        self.write(self.reader, "deadlock.net11.0.analyze.json", changed(without_the_file))
+        self.write(self.reader, "deadlock.net11.0.threads.json", changed(lambda report: report["dump"].update(symbolNotes=[failure])))
+        code, output = self.result()
+        self.assertEqual(code, 1)
+        self.assertEqual([line for line in output.splitlines() if "download" in line], [f"deadlock.net11.0.analyze.json: a download failed here: {failure}"])
 
     def test_assemblies_the_process_never_loaded_count_only_on_the_same_system(self):
         note = "The process had not loaded the assembly System.Xml, which the module's code names, so it was read on this machine."

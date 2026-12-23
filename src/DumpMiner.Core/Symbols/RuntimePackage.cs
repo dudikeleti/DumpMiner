@@ -49,16 +49,24 @@ internal sealed partial record RuntimePackage(string Id, string Version)
     /// <summary>Reads the framework's file <paramref name="fileName"/> out of the package.</summary>
     public static SymbolFileParts File(string fileName) => (package, destination) =>
     {
-        using var zip = new ZipArchive(new ServerFileStream(package), ZipArchiveMode.Read);
-        ZipArchiveEntry entry = zip.Entries.FirstOrDefault(e => e.FullName.StartsWith("runtimes/", StringComparison.Ordinal) && e.Name.Equals(fileName, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidDataException($"the package does not hold {fileName}.");
-        if (entry.Length > MaxFileBytes)
+        try
         {
-            throw new InvalidDataException($"{fileName} is over the {MaxFileBytes} byte limit.");
-        }
+            using var zip = new ZipArchive(new ServerFileStream(package), ZipArchiveMode.Read);
+            ZipArchiveEntry entry = zip.Entries.FirstOrDefault(e => e.FullName.StartsWith("runtimes/", StringComparison.Ordinal) && e.Name.Equals(fileName, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidDataException($"the package does not hold {fileName}.");
+            if (entry.Length > MaxFileBytes)
+            {
+                throw new InvalidDataException($"{fileName} is over the {MaxFileBytes} byte limit.");
+            }
 
-        using Stream content = entry.Open();
-        content.CopyTo(destination);
+            using Stream content = entry.Open();
+            content.CopyTo(destination);
+        }
+        catch (InvalidDataException ex) when (ex.InnerException is IOException cut and not EndOfStreamException)
+        {
+            // ZipArchive calls the package corrupt when the connection is cut while it reads the list of files.
+            throw new IOException(cut.Message, cut);
+        }
     };
 
     // The parts go into a request, so only the names Microsoft gives them pass.
