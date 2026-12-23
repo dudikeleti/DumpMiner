@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Code;
 using DumpMiner.Dumps;
@@ -100,6 +101,23 @@ public sealed class ValueComparisonTests
     }
 
     /// <summary>
+    /// Compiled code often keeps the object in a register only until it has read the field. The class that the code declares
+    /// the object as must then lead to the same objects.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Compared))]
+    public void Without_the_object_itself_the_same_objects_are_compared(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        var rule = new LostObjectRule([.. corpusCase.Parsed.Facts!.Crashes!.Where(static c => c.HeldOut).Select(static c => c.Thread.ManagedThreadId)]);
+
+        _ = new AnalysisRunner([rule]).Analyze(corpusCase.DumpPath, new AnalysisOptions { Dump = corpusCase.OpenOptions }, Cancellation);
+
+        Assert.Empty(rule.Wrong);
+        Assert.True(rule.Compared >= 10, $"Only {rule.Compared} crashes show the object.");
+    }
+
+    /// <summary>
     /// What sets some objects apart is told from chance by the numbers of the dump at hand, which this measures on the
     /// objects of whole applications: of ones picked at random, hardly any may share something that the others do not.
     /// </summary>
@@ -125,7 +143,7 @@ public sealed class ValueComparisonTests
 
             random.Shuffle(CollectionsMarshal.AsSpan(addresses));
             (ulong, ClrType)[] objects = [.. addresses.Take(count).Select(a => (a, type))];
-            using var field = new ComparedField(type, derived: false, "(none)", token: 0, MissingValue.Null);
+            using var field = new ComparedField(type, derived: false, declaredAs: null, "(none)", token: 0, MissingValue.Null);
             TraitColumn[] columns = [.. comparer.Columns(field, comparer.OthersOf(field), objects).Select(static c => c with { Codes = [.. c.Codes] })];
             var found = new int[sizes.Length];
             Parallel.For(0, sizes.Length, s => found[s] = PicksWithTraits(columns, count, sizes[s], Picks));
@@ -209,4 +227,52 @@ public sealed class ValueComparisonTests
 
     // A program that is held out measures the analysis only as long as nobody has read what the analysis says of it.
     private static string Shown(CrashResult crash, string found) => crash.HeldOut ? "a program held out" : $"{crash.Program}: {found}";
+
+    /// <summary>Compares the objects for each crash whose object the dump shows, once with it and once as if the dump did not show it.</summary>
+    /// <param name="heldOut">The threads of the programs of which only a number may be told.</param>
+    private sealed class LostObjectRule(HashSet<int> heldOut) : IRule
+    {
+        public RuleDescriptor Descriptor { get; } = new()
+        {
+            Id = "DM0001",
+            Title = "Lost object (test stub)",
+            Problem = "lost-object",
+            Cost = RuleCost.Heap,
+            HeapAccess = HeapAccess.Objects,
+            Description = "Compares the objects without the one that the code used.",
+            MessageFormat = CompositeFormat.Parse("Other objects are compared."),
+        };
+
+        public int Compared { get; private set; }
+
+        public List<string> Wrong { get; } = [];
+
+        public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
+        {
+            using var comparer = new FieldComparer(context.Session!, cancellationToken);
+            foreach (ClrThread thread in context.Runtime.Threads)
+            {
+                if (context.ExceptionOf(thread)?.Exception.FaultingValue is not { } value || context.PlaceOf(value) is not MissingField { Holder: { } holder } place)
+                {
+                    continue;
+                }
+
+                using ComparedField shown = comparer.FieldOf(place, value.Missing)!;
+                using ComparedField lost = comparer.FieldOf(place with { Holder = null }, value.Missing)!;
+                shown.Used.Add(holder);
+                comparer.Count(context.Heap, [shown, lost]);
+                Compared++;
+
+                // The object can be of a class derived from the declared one, whose other objects count then too. It can also be dead.
+                bool same = lost.Derived ? lost.Count >= shown.Count - 1 : lost.Name == shown.Name && shown.Count - lost.Count is 0 or 1 && shown.CountMissing - lost.CountMissing is 0 or 1;
+                if (!same)
+                {
+                    Wrong.Add(heldOut.Contains(thread.ManagedThreadId) ? "a program held out"
+                        : $"{value.Expression}: {lost.CountMissing} of {lost.Count} {lost.Name} instead of {shown.CountMissing} of {shown.Count} {shown.Name}");
+                }
+            }
+
+            return new RuledOut("Nothing to report.");
+        }
+    }
 }

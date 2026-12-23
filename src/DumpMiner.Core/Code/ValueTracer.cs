@@ -451,7 +451,7 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
         }
 
         return outer is { Target: { } on, Field: { OfClosure: false, OfStateMachine: false } } && field.Field.Definition is (_, _, var handle)
-            ? new MissingField(path, MetadataTokens.GetToken(handle), expressions.DeclaringType(outer.Field), expressions.Read(place.With(on)).Object)
+            ? new MissingField(path, MetadataTokens.GetToken(handle), expressions.DeclaringType(outer.Field), expressions.Read(place.With(on)).Object, ExpressionReader.DeclaredClass(place.With(on)))
             : null;
     }
 

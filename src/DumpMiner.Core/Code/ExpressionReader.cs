@@ -273,6 +273,14 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             _ => false,
         }));
 
+    /// <summary>The class that the code declares an object as, by the name the runtime has for it; null when it does not say, or names a type parameter.</summary>
+    public static string? DeclaredClass(CodePlace place) => DeclaredTypeOf(place) switch
+    {
+        { Kind: ClrElementType.Class, NamesParameter: false, Name: var name } => name,
+        null when place is { Expression: ILArgument { Index: 0 }, Scope: { Caller: null, Flow.Method.Member: { IsStatic: false, Type: var type } } } && !type.Contains('<') => type,
+        _ => null,
+    };
+
     // What the code declares the type of an expression as; null for one whose type it does not say.
     private static DeclaredType? DeclaredTypeOf(CodePlace place) => place.Expression switch
     {

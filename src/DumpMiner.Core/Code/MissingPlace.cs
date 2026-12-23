@@ -13,7 +13,8 @@ internal abstract record MissingPlace;
 /// <param name="Token">The field's token in the metadata of the module of the type that declares it.</param>
 /// <param name="Declaring">The type that declares the first field of the path; null when the runtime does not list it.</param>
 /// <param name="Holder">The object's address; null when the dump does not show it.</param>
-internal sealed record MissingField(string Path, int Token, ClrType? Declaring, ulong? Holder) : MissingPlace;
+/// <param name="As">The class that the code declares the object as, by the name the runtime has for it; null when it does not say, or names a type parameter.</param>
+internal sealed record MissingField(string Path, int Token, ClrType? Declaring, ulong? Holder, string? As) : MissingPlace;
 
 /// <summary>An element of an array or a list.</summary>
 /// <param name="Collection">The address of the array or the list.</param>
