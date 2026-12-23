@@ -40,8 +40,10 @@ claude mcp add --transport stdio dumpminer -- dumpminer mcp
 On Windows the tool's command is a batch file, `dumpminer.cmd`, which clients
 start through `cmd`: `claude mcp add --transport stdio dumpminer -- cmd /c dumpminer mcp`.
 
-Without installing the tool, `dnx dumpminer --yes -- mcp` downloads its latest
-release and starts the server; on Windows, `cmd /c dnx dumpminer --yes -- mcp`.
+Without installing the tool, `dnx --verbosity quiet dumpminer --yes -- mcp`
+downloads its latest release and starts the server; on Windows, put `cmd /c`
+before it. `--verbosity quiet` keeps `dnx`'s own messages off the output the
+server answers on.
 
 ## Documentation
 

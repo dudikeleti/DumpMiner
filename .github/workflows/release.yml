@@ -278,7 +278,7 @@ jobs:
           fi
           "$python" .github/scripts/mcp_handshake.py --dump "$DUMP" "$RUNNER_TEMP/tool/$exe"
           # As a client starts the server from the MCP Registry or nuget.org's page, without installing the tool.
-          "$python" .github/scripts/mcp_handshake.py dnx "dumpminer@$VERSION" --yes --add-source "$RUNNER_TEMP/packages" --
+          "$python" .github/scripts/mcp_handshake.py dnx --verbosity quiet "dumpminer@$VERSION" --yes --add-source "$RUNNER_TEMP/packages" --
 
       # The app and the tool are signed ad hoc and not notarized. What Gatekeeper does with a downloaded copy goes to
       # the job's summary; the step fails only when they do not run once the quarantine attribute is removed.

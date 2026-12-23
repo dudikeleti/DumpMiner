@@ -23,7 +23,7 @@ command with the argument `mcp`, followed by any of the server's
 | The desktop app, on Windows | `%LOCALAPPDATA%\DumpMiner\host\dumpminer.exe` |
 | The desktop app, on macOS | `/Applications/DumpMiner.app/Contents/Resources/host/dumpminer` |
 | The desktop app, on Linux | `/usr/lib/DumpMiner/host/dumpminer` |
-| Not installed, with the .NET SDK 10 or later | `dnx` with `dumpminer --yes --` before the server's arguments, which downloads the .NET tool's latest release and runs it; on Windows, `cmd` with `/c dnx dumpminer --yes --` |
+| Not installed, with the .NET SDK 10 or later | `dnx` with `--verbosity quiet dumpminer --yes --` before the server's arguments, which downloads the .NET tool's latest release and runs it; on Windows, `cmd` with `/c dnx --verbosity quiet dumpminer --yes --`. Without `--verbosity quiet`, `dnx` can write a line of its own to the output the server answers on, as on macOS when it downloads the tool |
 
 The examples below use `dumpminer`; put your command in its place.
 

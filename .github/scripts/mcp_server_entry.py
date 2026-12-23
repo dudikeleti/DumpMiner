@@ -11,6 +11,8 @@ Reads .mcp/server.json from the .nupkg that lists the systems and fails unless:
 - the package's README has the line `mcp-name: <the entry's name>`, by which the registry knows that who publishes the
   entry owns the package. nuget.org keeps a version's README for good, so without the line the version could never be
   registered;
+- the entry has clients start the package with `dnx --verbosity quiet`: dnx otherwise writes a line of its own to the
+  output the server answers on, where only messages may be, when it downloads a package on macOS;
 - the title and the description have at most the 100 characters that the registry takes.
 
 With --out, the entry is written to the file, for mcp-publisher.
@@ -26,6 +28,7 @@ from pathlib import Path
 
 ENTRY = ".mcp/server.json"
 PACKAGE_TYPES = {"DotnetTool", "McpServer"}
+QUIET = {"type": "named", "name": "--verbosity", "value": "quiet"}
 MAX_TEXT = 100
 
 
@@ -47,6 +50,8 @@ def check(entry: dict, package_id: str, package_types: set[str], readme: str, ve
             problems.append(f"the entry names the package {packages[0].get('identifier')!r}, not {package_id}")
         if packages[0].get("version") != version:
             problems.append(f"the entry names version {packages[0].get('version')!r} of the package, not {version}")
+        if packages[0].get("runtimeHint") != "dnx" or QUIET not in packages[0].get("runtimeArguments", []):
+            problems.append("the entry does not start the package with dnx --verbosity quiet")
     if missing := sorted(PACKAGE_TYPES - package_types):
         problems.append(f"the package does not have the type {', '.join(missing)}")
     # On its own, since the registry refuses a name with another character right after it.

@@ -16,6 +16,10 @@
       "identifier": "dumpminer",
       "version": "$version$",
       "transport": { "type": "stdio" },
+      "runtimeHint": "dnx",
+      "runtimeArguments": [
+        { "type": "named", "name": "--verbosity", "value": "quiet" }
+      ],
       "packageArguments": [
         { "type": "positional", "value": "mcp" }
       ]
