@@ -31,7 +31,6 @@ public sealed class ChatRoomsProgram : UsageProgram
         new(At + ".ChatRoom.History", static () => _ = Dropped().History().ToArray()),
         new(At + ".ChatRoom.Pending", static () => Dropped().Pending(["a", "b"])),
         new(At + ".ChatRoom.get_Online", static () => _ = Dropped().Online),
-        new(At + ".ChatRoom.GreetAsync", static () => Dropped().GreetAsync().GetAwaiter().GetResult()),
     ];
 
     public override IReadOnlyList<MemberChange> Sets =>
